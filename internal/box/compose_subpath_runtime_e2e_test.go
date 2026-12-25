@@ -258,7 +258,21 @@ func TestRuntimeComposeSubpathMountsBehaveLikeBinds(t *testing.T) {
 		t.Fatal(err)
 	}
 	privateVolume := ""
-	if !rt.AppleReady() {
+	if rt.AppleReady() {
+		rows, err := rt.AppleResources(t.Context(), "container", false, map[string]string{composeProjectLabel: ComposeProject(repo)})
+		if err != nil || len(rows) != 1 {
+			t.Fatalf("missing Apple service: %v", err)
+		}
+		host := root
+		for _, m := range rows[0].Configuration.Mounts {
+			if m.Destination == runtime.AppleServiceSource && strings.Contains(m.Source, "/service-views/") {
+				root = m.Source
+			}
+		}
+		if root == host {
+			t.Fatal("no private Apple service tree")
+		}
+	} else {
 		list, err := dockerOutput(t, rt, "volume", "ls", "-q", "--filter", "label="+composeProjectLabel+"="+ComposeProject(repo), "--filter", "label="+composeVolumeLabel+"="+serviceSourceVolume)
 		privateVolume = strings.TrimSpace(list)
 		if err != nil || !privateSourceVolume(ComposeProject(repo), privateVolume) {

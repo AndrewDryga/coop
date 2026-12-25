@@ -131,35 +131,52 @@ time.sleep(120)`
 	if _, err := UpServicesReviewed(rt, repo, file, nil, &output, &output); err != nil {
 		t.Fatalf("service start: %v\n%s", err, output.String())
 	}
-	proof, err := os.ReadFile(filepath.Join(repo, "service-proof"))
-	if err != nil || string(proof) != "guarded service works" {
-		t.Fatalf("service proof: %q %v", proof, err)
-	}
+	waitForServiceSave(t, repo, "service-proof", "guarded service works")
 	t.Log("actual Compose service and guarded shell healthcheck passed")
 	if rt.AppleReady() {
 		// Apple replaces a stopped service VM. Require the replacement to
 		// produce the same denial proof again, without a stale marker.
+		var source string
 		instance := func() string {
 			t.Helper()
 			rows, err := rt.AppleResources(t.Context(), "container", false, map[string]string{composeProjectLabel: ComposeProjectFor(repo, ""), composeServiceLabel: "fixture"})
 			if err != nil || len(rows) != 1 || rows[0].Configuration.Labels[runtime.AppleInstance] == "" {
 				t.Fatalf("service identity: %d running, %v", len(rows), err)
 			}
+			for _, m := range rows[0].Configuration.Mounts {
+				if m.Destination == runtime.AppleServiceSource {
+					source = m.Source
+				}
+			}
 			return rows[0].Configuration.Labels[runtime.AppleInstance]
 		}
 		before := instance()
+		if source == "" {
+			t.Fatal("missing private service source")
+		}
+		waitForServiceSave(t, source, "service-proof", "guarded service works")
 		if code, err := rt.RunInterruptible(t.Context(), nil, &output, &output, "stop", ComposeProjectFor(repo, "")+"-fixture"); err != nil || code != 0 {
 			t.Fatalf("stop: %d %v %s", code, err, output.String())
 		}
 		if err := os.Remove(filepath.Join(repo, "service-proof")); err != nil {
 			t.Fatal(err)
 		}
+		deadline := time.Now().Add(10 * time.Second)
+		for {
+			if _, err := os.Lstat(filepath.Join(source, "service-proof")); os.IsNotExist(err) {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("private service proof survived removal")
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
 		if _, err := UpServicesReviewed(rt, repo, file, nil, &output, &output); err != nil {
 			t.Fatalf("service restart: %v %s", err, output.String())
 		}
-		again, err := os.ReadFile(filepath.Join(repo, "service-proof"))
-		if err != nil || !bytes.Equal(again, proof) || instance() == before {
-			t.Fatalf("replacement service proof: %q %v", again, err)
+		waitForServiceSave(t, repo, "service-proof", "guarded service works")
+		if instance() == before {
+			t.Fatal("old service instance survived replacement")
 		}
 		return
 	}

@@ -19,11 +19,13 @@ const AppleCompleted = "coop.apple.completed."
 const AppleStopSeconds = "coop.apple.stop-seconds"
 const AppleInstance = "coop.apple.instance"
 const AppleWorkspace = "/run/coop-workspace"
+const AppleServiceSource = "/run/coop-service-source"
 const AppleSubpathLabel = "coop.apple.sources"
 
 type AppleSubpath struct {
 	Path, Target string
 	ReadOnly     bool
+	Private      bool `json:",omitempty"`
 }
 
 // AppleResource contains only inventory fields Coop needs. In particular,
@@ -121,6 +123,10 @@ func (r Runtime) appleBindings(ctx context.Context, labels map[string]string, al
 	if err != nil {
 		return nil, nil, err
 	}
+	return appleMountInventory(rows, writable)
+}
+
+func appleMountInventory(rows []AppleResource, writable bool) ([]BindMount, map[string]MountHolder, error) {
 	holders := map[string]MountHolder{}
 	var binds []BindMount
 	for _, row := range rows {
@@ -137,7 +143,7 @@ func (r Runtime) appleBindings(ctx context.Context, labels map[string]string, al
 			if m.Destination == "/run/coop-admission" {
 				continue
 			}
-			if m.Destination == AppleWorkspace {
+			if m.Destination == AppleWorkspace || m.Destination == AppleServiceSource {
 				var entries []AppleSubpath
 				if json.Unmarshal([]byte(row.Configuration.Labels[AppleSubpathLabel]), &entries) != nil || len(entries) == 0 {
 					return nil, nil, errors.New("missing Apple service subpaths")
@@ -146,7 +152,7 @@ func (r Runtime) appleBindings(ctx context.Context, labels map[string]string, al
 					if !filepath.IsLocal(e.Path) {
 						return nil, nil, errors.New("invalid Apple service path")
 					}
-					if writable && e.ReadOnly {
+					if e.Private != (m.Destination == AppleServiceSource) || writable && e.ReadOnly {
 						continue
 					}
 					src := filepath.Join(m.Source, e.Path)

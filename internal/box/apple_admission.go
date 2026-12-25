@@ -81,12 +81,16 @@ func prepareAppleGuest(ctx context.Context, rt runtime.Runtime, cfg *config.Conf
 	}()
 	progress("Preparing Apple Container filesystem protection")
 	var policies []fsfilter.Policy
-	for _, root := range sources {
+	for i, root := range sources {
 		profile, err := filesystemVolumeProfile(root, dir)
 		if err != nil {
 			return nil, err
 		}
-		snapshot, err := captureRememberedFilesystemSnapshot(ctx, root, profile, grants, taskViews...)
+		allowed := grants
+		if service && targets[i] == runtime.AppleServiceSource {
+			allowed = nil
+		}
+		snapshot, err := captureRememberedFilesystemSnapshot(ctx, root, profile, allowed, taskViews...)
 		if err != nil {
 			return nil, err
 		}

@@ -63,7 +63,7 @@ func (v *serviceView) workspace() string { return filepath.Join(v.dir, "tree") }
 // the running watcher. A stopped watcher cannot retire during this span.
 func prepareServiceView(ctx context.Context, rt runtime.Runtime, repo, file, owner string, data []byte, selected []string) (_ *serviceView, err error) {
 	scope, _ := ctx.Value(isolatedServiceParentKey{}).(gateMountScope)
-	if !rt.IsDocker() || scope.disposable || ctx.Value(gateServiceKey{}) != nil {
+	if (!rt.IsDocker() && !rt.AppleReady()) || scope.disposable || ctx.Value(gateServiceKey{}) != nil {
 		return nil, nil
 	}
 	sources, err := writableServiceSources(repo, file, data, selected)
@@ -98,7 +98,7 @@ func prepareServiceView(ctx context.Context, rt runtime.Runtime, repo, file, own
 		return nil, err
 	}
 	endpoint, daemon := rt.ComposeBinding()
-	if endpoint == "" || daemon == "" {
+	if rt.IsDocker() && endpoint == "" || daemon == "" {
 		return nil, errors.New("missing service runtime binding")
 	}
 	bin, err := exec.LookPath(rt.Name)
@@ -133,13 +133,15 @@ func prepareServiceView(ctx context.Context, rt runtime.Runtime, repo, file, own
 	if err := flockWait(ctx, lock, unix.LOCK_SH); err != nil {
 		return nil, err
 	}
-	docker, err := runtime.InspectDocker(ctx, rt)
-	if err != nil {
-		return nil, err
-	}
-	defer docker.Close()
-	if err := docker.VerifyServiceSource(ctx, v.volume(), v.workspace()); err != nil {
-		return nil, err
+	if rt.IsDocker() {
+		docker, err := runtime.InspectDocker(ctx, rt)
+		if err != nil {
+			return nil, err
+		}
+		defer docker.Close()
+		if err := docker.VerifyServiceSource(ctx, v.volume(), v.workspace()); err != nil {
+			return nil, err
+		}
 	}
 	if err := v.start(ctx, root, snap); err != nil {
 		return nil, fmt.Errorf("prepare private service sources: %w", err)
@@ -280,6 +282,47 @@ func (v *serviceView) start(ctx context.Context, root *os.Root, snap *filesystem
 	return nil
 }
 
+// An existing VM, even a stopped one, can restart on its original share.
+// Only follow the runtime and checkout the launching host pinned.
+func (r serviceRelay) observe(ctx context.Context, tree string) (func(context.Context) (bool, error), func(), error) {
+	rt := runtime.Runtime{Name: r.Runtime}
+	if rt.IsDocker() {
+		d, err := runtime.BindDocker(ctx, rt, r.Endpoint, r.Daemon)
+		if err != nil {
+			return nil, nil, err
+		}
+		return func(ctx context.Context) (bool, error) {
+			return d.ServiceSourceInUse(ctx, r.Project, r.volume())
+		}, func() { d.Close() }, nil
+	}
+	if !rt.IsApple() {
+		return nil, nil, errors.New("unknown service runtime")
+	}
+	rt, err := runtime.DetectContext(ctx, r.Runtime)
+	if err != nil {
+		return nil, nil, err
+	}
+	bound, err := rt.FreezeCompose(ctx)
+	endpoint, daemon := bound.ComposeBinding()
+	if err != nil || !bound.AppleReady() || daemon == "" || daemon != r.Daemon || endpoint != r.Endpoint {
+		return nil, nil, errors.Join(err, errors.New("the Apple service runtime changed"))
+	}
+	return func(ctx context.Context) (bool, error) {
+		rows, err := bound.AppleResources(ctx, "container", true, map[string]string{composeProjectLabel: r.Project})
+		if err != nil {
+			return false, err
+		}
+		for _, row := range rows {
+			for _, m := range row.Configuration.Mounts {
+				if _, share := m.Type["virtiofs"]; share && m.Destination == runtime.AppleServiceSource && m.Source == tree {
+					return true, nil
+				}
+			}
+		}
+		return false, nil
+	}, func() {}, nil
+}
+
 // RunServiceRelay serves one frozen development stack. It has no network
 // listener and no authority to create containers or publish Git changes.
 func RunServiceRelay() (result error) {
@@ -328,11 +371,11 @@ func RunServiceRelay() (result error) {
 		return err
 	}
 	ctx := context.Background()
-	docker, err := runtime.BindDocker(ctx, runtime.Runtime{Name: r.Runtime}, r.Endpoint, r.Daemon)
+	inUse, release, err := r.observe(ctx, filepath.Join(dir, "tree"))
 	if err != nil {
 		return err
 	}
-	defer docker.Close()
+	defer release()
 	edits, err := r.Sources.open(ctx, r.Repo, dir, r.Private, true)
 	if err != nil {
 		return err
@@ -382,14 +425,14 @@ func RunServiceRelay() (result error) {
 			return err
 		}
 		check, cancel := context.WithTimeout(ctx, 10*time.Second)
-		inUse, err := docker.ServiceSourceInUse(check, r.Project, r.volume())
+		busy, err := inUse(check)
 		cancel()
 		if err != nil {
 			failures++
 			if failures >= 3 {
 				return err
 			}
-		} else if !inUse {
+		} else if !busy {
 			return nil
 		} else {
 			failures = 0

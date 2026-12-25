@@ -26,6 +26,7 @@ const appleProtectionLabel = "coop.apple.protection"
 const appleStackLaunch = "coop.apple.launch"
 
 type appleStack struct {
+	view                                           *serviceView
 	checkout                                       serviceCheckout
 	review                                         *ServiceStartReview
 	scope                                          *appleServiceScope
@@ -172,9 +173,14 @@ func (a *appleStack) mounts(ctx context.Context, p appleStep, entries *[]runtime
 				if !ok || !filepath.IsLocal(rel) || target == runtime.AppleWorkspace {
 					return nil, nil, errors.New("service path escapes workspace")
 				}
-				*entries = append(*entries, runtime.AppleSubpath{Path: rel, Target: target, ReadOnly: ro})
-				if len(binds) == 0 {
-					binds = []Mount{{Kind: Bind, Source: root, Target: runtime.AppleWorkspace}}
+				private := a.view != nil && !ro
+				*entries = append(*entries, runtime.AppleSubpath{Path: rel, Target: target, ReadOnly: ro, Private: private})
+				destination := runtime.AppleWorkspace
+				if private {
+					root, destination = a.view.workspace(), runtime.AppleServiceSource
+				}
+				if !slices.ContainsFunc(binds, func(m Mount) bool { return m.Target == destination }) {
+					binds = append(binds, Mount{Kind: Bind, Source: root, Target: destination})
 				}
 				continue
 			}
@@ -215,7 +221,14 @@ func (a *appleStack) mounts(ctx context.Context, p appleStep, entries *[]runtime
 		if err != nil {
 			return nil, nil, err
 		}
-		args = append(args, "-v", binds[0].Source+":"+runtime.AppleWorkspace, "--label", runtime.AppleSubpathLabel+"="+string(data))
+		for _, bind := range binds {
+			value := bind.Source + ":" + bind.Target
+			if bind.Target == runtime.AppleWorkspace && !slices.ContainsFunc(*entries, func(e runtime.AppleSubpath) bool { return !e.Private && !e.ReadOnly }) {
+				value += ":ro"
+			}
+			args = append(args, "-v", value)
+		}
+		args = append(args, "--label", runtime.AppleSubpathLabel+"="+string(data))
 	}
 	return args, binds, nil
 }
@@ -427,10 +440,10 @@ func (a *appleStack) policyCopy(d serviceDecoy) ([]byte, error) {
 	return body, nil
 }
 
-// Exact decoys have no guest filesystem admission. Other workspace
-// subpaths share a single guarded root, regardless of the bind count.
+// Exact decoys need no workspace admission. Keep the remaining roots
+// in first-mount order to compare a new admission with a running VM.
 func (a *appleStack) protection(name string, guard *appleAdmission) (string, error) {
-	var live bool
+	var privateRoots []bool
 	parts := []string{a.pins[name]}
 volumes:
 	for _, v := range a.doc.Services[name].Volumes {
@@ -459,32 +472,48 @@ volumes:
 			parts = append(parts, target, kind)
 			continue volumes
 		}
-		live = true
+		_, write := serviceVolumeTargetAccess(v)
+		private := a.view != nil && write
+		if !slices.Contains(privateRoots, private) {
+			privateRoots = append(privateRoots, private)
+		}
 	}
-	if !live {
+	if len(privateRoots) == 0 {
 		return serviceDefinition([]byte("decoys"), parts), nil
 	}
-	var snapshot *filesystemSnapshot
-	if guard != nil {
-		if len(guard.snapshots) != 1 {
-			return "", errors.New("missing service workspace admission")
+	if guard != nil && len(guard.snapshots) != len(privateRoots) {
+		return "", errors.New("missing service workspace admission")
+	}
+	_, host, err := workspaceRoots(a.workspace)
+	if err != nil {
+		return "", err
+	}
+	var snapshots []*filesystemSnapshot
+	for i, private := range privateRoots {
+		root, grants := host, a.grants[name]
+		var shares *checkShares
+		if private {
+			root, grants, shares = a.view.workspace(), nil, &a.view.shares
+			parts = append(parts, "service-source:"+a.view.key())
 		}
-		snapshot = guard.snapshots[0]
-	} else {
-		_, root, err := workspaceRoots(a.workspace)
-		if err != nil {
-			return "", err
+		if guard != nil {
+			if guard.snapshots[i].root != root {
+				return "", errors.New("wrong service workspace admission")
+			}
+			snapshots = append(snapshots, guard.snapshots[i])
+			continue
 		}
 		profile, err := filesystemVolumeProfile(root, a.dir)
 		if err != nil {
 			return "", err
 		}
-		snapshot, err = captureFilesystemSnapshot(root, profile, a.grants[name], nil)
+		snapshot, err := captureRootSnapshot(root, profile, grants, nil, nil, shares)
 		if err != nil {
 			return "", err
 		}
+		snapshots = append(snapshots, snapshot)
 	}
-	digest, err := snapshot.digest()
+	digest, err := serviceProtectionDigest(snapshots)
 	if err != nil {
 		return "", err
 	}
@@ -845,6 +874,17 @@ func startAppleServices(ctx context.Context, rt runtime.Runtime, checkout servic
 	if err != nil {
 		return result, err
 	}
+	a.view, err = prepareServiceView(ctx, rt, workspace, file, owner, data, selected)
+	if err != nil {
+		return result, err
+	}
+	defer a.view.close()
+	if a.view != nil {
+		if shadowPlansFrom(ctx) == nil {
+			ctx = withShadowPlans(ctx)
+		}
+		shadowPlansFrom(ctx).view = a.view
+	}
 	maps.Copy(a.labels, labels)
 	a.labels[composeProjectLabel] = project
 	a.labels[composeWorkingDirLabel] = filepath.Clean(filepath.Dir(file))
@@ -919,7 +959,7 @@ func startAppleServices(ctx context.Context, rt runtime.Runtime, checkout servic
 }
 
 func appleReservedTarget(target string) bool {
-	for _, r := range []string{"/run/coop-admission", "/.coop-service-init", "/.coop-direct.sock", "/.coop-filtered.sock", runtime.AppleWorkspace} {
+	for _, r := range []string{"/run/coop-admission", "/.coop-service-init", "/.coop-direct.sock", "/.coop-filtered.sock", runtime.AppleWorkspace, runtime.AppleServiceSource} {
 		if target == "/" || target == r || strings.HasPrefix(target, r+"/") || strings.HasPrefix(r, target+"/") {
 			return true
 		}

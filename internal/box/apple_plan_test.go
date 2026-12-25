@@ -1,6 +1,7 @@
 package box
 
 import (
+	"path/filepath"
 	"slices"
 	"testing"
 	"time"
@@ -165,5 +166,41 @@ func TestAppleComposeOptions(t *testing.T) {
 		if err := db.health(map[string]any{"test": "true", "start_interval": duration}); err == nil {
 			t.Fatal(duration)
 		}
+	}
+}
+
+func TestAppleServiceSourceShares(t *testing.T) {
+	host, private := realPath(t, t.TempDir()), realPath(t, t.TempDir())
+	putHostFile(t, host, "src/main", "source", 0644)
+	putHostFile(t, host, "data", "seed", 0644)
+	putHostFile(t, private, "tree/src/main", "source", 0644)
+	stack := appleStack{workspace: host, file: filepath.Join(host, "compose.yml"), dir: t.TempDir(), view: &serviceView{dir: private}}
+	if err := yaml.Unmarshal([]byte("services:\n  app:\n    image: alpine\n    volumes: ['./src:/app', './data:/seed:ro']\n"), &stack.doc); err != nil {
+		t.Fatal(err)
+	}
+	step := appleStep{name: "app", service: stack.doc.Services["app"]}
+	var entries []runtime.AppleSubpath
+	args, binds, err := stack.mounts(t.Context(), step, &entries)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 2 || !entries[0].Private || entries[0].ReadOnly || entries[1].Private || !entries[1].ReadOnly ||
+		len(binds) != 2 || binds[0].Source != stack.view.workspace() || binds[1].Source != host ||
+		!slices.Contains(args, stack.view.workspace()+":"+runtime.AppleServiceSource) || !slices.Contains(args, host+":"+runtime.AppleWorkspace+":ro") {
+		t.Fatalf("entries %+v roots %+v args %q", entries, binds, args)
+	}
+	if !appleReservedTarget(runtime.AppleServiceSource+"/src") || !appleReservedTarget("/run") {
+		t.Fatal("workspace target not reserved")
+	}
+	got, err := stack.protection("app", nil)
+	if err != nil || got == "" {
+		t.Fatalf("protection: %v", err)
+	}
+	stack.view.Policy = "changed"
+	if next, err := stack.protection("app", nil); err != nil || next == got {
+		t.Fatalf("source permission changes must renew admission: %v", err)
+	}
+	if _, err := stack.protection("app", &appleAdmission{}); err == nil {
+		t.Fatal("missing admission accepted")
 	}
 }

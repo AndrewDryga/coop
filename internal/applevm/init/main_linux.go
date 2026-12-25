@@ -188,7 +188,7 @@ func admit(config string) error {
 		if len(request.Covers) != 0 {
 			return errors.New("unexpected agent covers in service")
 		}
-		if err = serviceMounts(config, raw, shares["/run/coop-workspace"], request.Subpaths); err != nil {
+		if err = serviceMounts(config, raw, shares, request.Subpaths); err != nil {
 			_ = os.WriteFile(dir+"/refusal", []byte("service_subpath"), 0600)
 			return err
 		}
@@ -707,15 +707,15 @@ func sample(dir string, end bool) error {
 	return os.Rename(dir+"/next", dir+"/sample")
 }
 
-// Apple shares the stable workspace root once. Resolve every service
-// subpath inside that share, then bind the open inode into private staging.
+// Resolve each service bind inside its admitted share. Keep the host
+// read-only inputs separate from the private writable checkout.
 // A host-side rename can never redirect the runtime's later mount lookup.
 type subpath struct {
-	Path, Target string
-	ReadOnly     bool
+	Path, Target      string
+	ReadOnly, Private bool
 }
 
-func serviceMounts(config string, raw []byte, root string, entries []subpath) error {
+func serviceMounts(config string, raw []byte, shares map[string]string, entries []subpath) error {
 	var err error
 	var doc map[string]json.RawMessage
 	if err = json.Unmarshal(raw, &doc); err != nil {
@@ -726,39 +726,43 @@ func serviceMounts(config string, raw []byte, root string, entries []subpath) er
 		return err
 	}
 	out := make([]map[string]any, 0, len(mounts)+len(entries))
-	found := false
+	const host, private = "/run/coop-workspace", "/run/coop-service-source"
+	roots := map[bool]string{}
 	for _, m := range mounts {
-		if m["destination"] != "/run/coop-workspace" {
+		target, _ := m["destination"].(string)
+		if target != host && target != private {
 			out = append(out, m)
 			continue
 		}
-		if found || m["source"] != root {
+		root := shares[target]
+		if root == "" || roots[target == private] != "" || m["source"] != root {
 			return errors.New("invalid workspace share")
 		}
-		found = true
-		for i, e := range entries {
-			if !filepath.IsLocal(e.Path) || !filepath.IsAbs(e.Target) || filepath.Clean(e.Target) != e.Target || e.Target == control || e.Target == "/run/coop-workspace" {
-				return errors.New("invalid service subpath")
-			}
-			file, err := openServicePath(root, e.Path)
-			if err != nil {
-				return fmt.Errorf("service path escapes its workspace or disappeared: %w", err)
-			}
-			destination := fmt.Sprintf("/state/mount-%d", i)
-			if err = pinSubpath(file, destination, e.ReadOnly); err != nil {
-				file.Close()
-				return err
-			}
-			file.Close()
-			opts := []string{"bind", "nosuid", "nodev"}
-			if e.ReadOnly {
-				opts = append(opts, "ro")
-			}
-			out = append(out, map[string]any{"source": destination, "destination": e.Target, "type": "none", "options": opts})
-		}
+		roots[target == private] = root
 	}
-	if !found {
-		return errors.New("missing service workspace")
+	for i, e := range entries {
+		root := roots[e.Private]
+		if root == "" || (!e.Private && !e.ReadOnly && roots[true] != "") {
+			return errors.New("missing or inconsistent service workspace")
+		}
+		if !filepath.IsLocal(e.Path) || !filepath.IsAbs(e.Target) || filepath.Clean(e.Target) != e.Target || e.Target == control || e.Target == host || e.Target == private {
+			return errors.New("invalid service subpath")
+		}
+		file, err := openServicePath(root, e.Path)
+		if err != nil {
+			return fmt.Errorf("service path escapes its workspace or disappeared: %w", err)
+		}
+		destination := fmt.Sprintf("/state/mount-%d", i)
+		if err = pinSubpath(file, destination, e.ReadOnly); err != nil {
+			file.Close()
+			return err
+		}
+		file.Close()
+		opts := []string{"bind", "nosuid", "nodev"}
+		if e.ReadOnly {
+			opts = append(opts, "ro")
+		}
+		out = addServiceMount(out, map[string]any{"source": destination, "destination": e.Target, "type": "none", "options": opts})
 	}
 	doc["mounts"], err = json.Marshal(out)
 	if err != nil {
@@ -769,6 +773,19 @@ func serviceMounts(config string, raw []byte, root string, entries []subpath) er
 		return err
 	}
 	return os.WriteFile(config, body, 0600)
+}
+
+// Installing a parent after a nested mount would hide the child.
+// Preserve the original order of unrelated image and data mounts.
+func addServiceMount(mounts []map[string]any, entry map[string]any) []map[string]any {
+	prefix := entry["destination"].(string) + "/"
+	for i, m := range mounts {
+		target, _ := m["destination"].(string)
+		if strings.HasPrefix(target, prefix) {
+			return slices.Insert(mounts, i, entry)
+		}
+	}
+	return append(mounts, entry)
 }
 
 func openServicePath(root, path string) (*os.File, error) {
