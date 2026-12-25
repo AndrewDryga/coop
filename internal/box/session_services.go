@@ -6,16 +6,16 @@ import (
 	"path/filepath"
 
 	"github.com/AndrewDryga/coop/internal/forkspace"
-	"go.yaml.in/yaml/v3"
 )
 
-// A local development stack without checkout mounts belongs to coop up,
-// not to the command that happens to start it. Never let a draft's Compose
-// edits select a host stack or bind a service to a different workspace.
+// Keep the checkout's development stack across direct commands. Its own
+// private mounts relay ordinary saves. A modified Compose file, an editor,
+// or an unrelated fork must never acquire that stack.
 func (s *RunSpec) sessionCompose(file string) string {
 	g := s.gateCheckout
-	if g == nil || g.worker == nil || g.worker.session == nil || s.ActivityKind != forkspace.ExecutionInteractive || s.Repo != g.dir ||
-		s.ActivityRepo != g.parent || s.PolicyRepo != g.parent || runServiceOwner(*s) != "" || s.Review || s.ControllerJob {
+	if g == nil || g.worker == nil || g.worker.session == nil || s.Repo != g.dir ||
+		(s.ActivityKind != forkspace.ExecutionInteractive && s.ActivityKind != forkspace.ExecutionForkInteractive) ||
+		runServiceOwner(*s) != "" || !g.worker.session.accepts(g.parent, *s) || g.worker.session.checkWorkspace(g.parent) != nil {
 		return file
 	}
 	if file == "" {
@@ -35,18 +35,6 @@ func (s *RunSpec) sessionCompose(file string) string {
 	if err != nil || !bytes.Equal(data, draft) {
 		return file
 	}
-	var doc composeDoc
-	if err := yaml.Unmarshal(data, &doc); err != nil {
-		return file
-	}
-	for _, svc := range doc.Services {
-		for _, v := range svc.Volumes {
-			src, _ := bindSourceTarget(v)
-			if serviceVolumeIsBind(v, src) {
-				return file
-			}
-		}
-	}
 	s.devStack = true
 	s.devDefinition = data
 	return host
@@ -56,7 +44,7 @@ func (s *RunSpec) sessionCompose(file string) string {
 // its runtime binding, provider and filesystem grants on the original spec.
 func (s RunSpec) serviceLaunchSpec() RunSpec {
 	if s.devStack {
-		s.Repo = s.ActivityRepo
+		s.Repo = s.PolicyRepo
 		s.gateCheckout = nil
 	}
 	return s

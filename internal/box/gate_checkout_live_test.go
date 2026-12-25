@@ -748,7 +748,7 @@ func TestFilesystemSessionDevServicesRuntime(t *testing.T) {
 	ctx := t.Context()
 	rel := ".agent/compose.yml"
 	file := filepath.Join(host, rel)
-	putHostFile(t, host, rel, "services:\n  probe:\n    image: "+image+"\n    command: [sleep, '180']\n    volumes: [state:/tmp]\nvolumes:\n  state: {}\n", 0644)
+	putHostFile(t, host, rel, "services:\n  probe:\n    image: "+image+"\n    command: [sleep, '180']\n    volumes: [state:/tmp, ../src:/code]\nvolumes:\n  state: {}\n", 0644)
 	var output bytes.Buffer
 	defer func() {
 		if err := DownServicesFile(rt, host, file, true, &output, &output); err != nil {
@@ -774,6 +774,11 @@ func TestFilesystemSessionDevServicesRuntime(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		if i == 0 {
+			run.Cmd = []string{"sh", "-ec", "getent hosts probe; printf generated > src/from-session"}
+		} else {
+			run.Cmd = []string{"sh", "-ec", "getent hosts probe; test \"$(cat src/from-service)\" = reply"}
+		}
 		code, runErr := g.Run(cfg, rt, run)
 		closeErr := g.Close()
 		if code != 0 || runErr != nil || closeErr != nil {
@@ -781,6 +786,12 @@ func TestFilesystemSessionDevServicesRuntime(t *testing.T) {
 		}
 		if marker := composeExec(t, rt, host, file, "", "cat /tmp/marker"); marker != "retained" {
 			t.Fatalf("lost named storage: %q", marker)
+		}
+		if i == 0 {
+			if got := composeExec(t, rt, host, file, "", `for i in $(seq 1 100); do test -e /code/from-session && break; sleep .1; done; cat /code/from-session; printf reply > /code/from-service`); got != "generated" {
+				t.Fatalf("service missed session save: %q", got)
+			}
+			waitForServiceSave(t, host, "src/from-service", "reply")
 		}
 		if got := identity(); got != started {
 			t.Fatal("checkout exit changed the existing development service")

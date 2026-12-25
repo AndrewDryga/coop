@@ -22,8 +22,8 @@ func TestSessionServiceScope(t *testing.T) {
 	}{
 		{"named", named, named, true},
 		{"different", named, bind, false},
-		{"readonly", bind, bind, false},
-		{"long form", long, long, false},
+		{"readonly", bind, bind, true},
+		{"long form", long, long, true},
 		{"empty", "", "", true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -53,7 +53,7 @@ func TestSessionServiceScope(t *testing.T) {
 				if err := checkServiceFilesExist(stack, file, grants); err != nil {
 					t.Fatal(err)
 				}
-				if env := filteredServiceEnv(file, stack, grants); len(env) != 2 || env[1] != "COOP_SERVICE_DB_URL=postgresql://db:5432" {
+				if env := filteredServiceEnv(file, stack, grants); test.host == named && (len(env) != 2 || env[1] != "COOP_SERVICE_DB_URL=postgresql://db:5432") {
 					t.Fatalf("changed service URL: %v", env)
 				}
 				data, err := serviceComposeDefinition(stack.serviceDefinitionContext(t.Context()), file, host, false)
@@ -75,5 +75,22 @@ func TestSessionServiceScope(t *testing.T) {
 				t.Fatalf("cache: %s %s %v", name, original, err)
 			}
 		})
+	}
+}
+
+func TestSessionServiceScopeFork(t *testing.T) {
+	spec, _ := forkSessionFixture(t)
+	cfg := &config.Config{ConfigDir: t.TempDir(), LocalDir: t.TempDir()}
+	const rel = ".agent/compose.yml"
+	putHostFile(t, spec.Repo, rel, "services:\n  db:\n    image: db\n    volumes: ['../src:/code']\n", 0644)
+	g, run, _, err := OpenSessionCheckout(cfg, runtime.Runtime{}, spec, SessionCheckpoint{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer g.Close()
+	run.gateCheckout = g
+	file := run.sessionCompose(filepath.Join(run.Repo, rel))
+	if file != filepath.Join(spec.Repo, rel) || run.serviceLaunchSpec().Repo != spec.Repo || run.serviceLaunchSpec().Repo == spec.ActivityRepo {
+		t.Fatalf("fork stack redirected to %q, %q", file, run.serviceLaunchSpec().Repo)
 	}
 }
