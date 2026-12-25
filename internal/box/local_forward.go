@@ -75,8 +75,8 @@ func (e *sourceEdits) advanceLocal(ctx context.Context, before, tip string) erro
 		}
 	}
 	for _, item := range p.Paths {
-		src, found := readSource(e.roots[0], item.Name)
-		dst, ok := readSource(e.roots[1], item.Name)
+		src, found := readWorkingSource(e.roots[0], item.Name, false)
+		dst, ok := readWorkingSource(e.roots[1], item.Name, false)
 		if !ok || !found || !src.matches(item.After.Sum, item.After.Mode) || staged[hostsurface.Key(item.Name)] {
 			return ErrHostFilesChanged
 		}
@@ -147,7 +147,7 @@ func (e *sourceEdits) incomingPaths(ctx context.Context, tip string, staged map[
 		return p, err
 	}
 	seen := map[string]bool{}
-	budget := 128 << 20
+	budget := sourceFileBudget
 	err = forkspace.VisitTreeDelta(ctx, host, base.Head, tip, func(header, name string) error {
 		fields, key := strings.Fields(header), hostsurface.Key(name)
 		if len(fields) != 5 || !utf8.ValidString(name) || !filepath.IsLocal(name) || filepath.Clean(name) != name || seen[key] || len(seen) >= 100000 {
@@ -157,16 +157,16 @@ func (e *sourceEdits) incomingPaths(ctx context.Context, tip string, staged map[
 		if staged[key] || private[key] || e.Outside[key] || e.Outside[name] || !e.authority.allows(name) || hasNestedStore(e.roots[0], name) || hasNestedStore(e.roots[1], name) {
 			return fmt.Errorf("cannot advance the parked task over %q", name)
 		}
-		old, err := checkoutVersion(ctx, work, fields[2], name, strings.TrimPrefix(fields[0], ":"), &budget)
+		old, err := checkoutVersion(ctx, work, fields[2], name, strings.TrimPrefix(fields[0], ":"), &budget, false)
 		if err != nil {
 			return err
 		}
-		next, err := checkoutVersion(ctx, host, fields[3], name, fields[1], &budget)
+		next, err := checkoutVersion(ctx, host, fields[3], name, fields[1], &budget, false)
 		if err != nil {
 			return err
 		}
-		src, found := readSource(e.roots[0], name)
-		dst, ok := readSource(e.roots[1], name)
+		src, found := readWorkingSource(e.roots[0], name, false)
+		dst, ok := readWorkingSource(e.roots[1], name, false)
 		common := e.Common[name]
 		if !ok || !found || !dst.matches(common.Sum, common.Mode) || !common.matchesGit(old) || !e.Original[name].matchesGit(old) || !(sourceVersion{src.sha256, src.mode}).matchesGit(next) {
 			return fmt.Errorf("preserving changes at %q while resuming the parked task", name)

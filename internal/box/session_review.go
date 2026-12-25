@@ -86,8 +86,9 @@ func (g *GateCheckout) sessionPreview(ctx context.Context, p localPublication) (
 		if staged[hostsurface.Key(f.Name)] || !e.authority.eligible(f.Name, f.Review) || hasNestedStore(e.roots[0], f.Name) || hasNestedStore(e.roots[1], f.Name) {
 			return empty, ErrHostFilesChanged
 		}
-		a, ok := readSource(e.roots[0], f.Name)
-		b, found := readSource(e.roots[1], f.Name)
+		review := f.Review || helpers[hostsurface.Key(f.Name)]
+		a, ok := readWorkingSource(e.roots[0], f.Name, review)
+		b, found := readWorkingSource(e.roots[1], f.Name, review)
 		if !ok || !found || !a.matches(f.Before.Sum, f.Before.Mode) || !b.matches(f.After.Sum, f.After.Mode) {
 			return empty, ErrHostFilesChanged
 		}
@@ -104,7 +105,7 @@ func (g *GateCheckout) sessionPreview(ctx context.Context, p localPublication) (
 		default:
 			change.Operation = "modify"
 		}
-		if f.Review || helpers[hostsurface.Key(f.Name)] {
+		if review {
 			budget -= len(a.data) + len(b.data)
 			if budget < 0 {
 				return empty, errors.New("session settings exceed the review limit")
@@ -241,7 +242,7 @@ func (e *sourceEdits) checkSessionHelpers(ctx context.Context, p localPublicatio
 				return ErrHostFilesChanged
 			}
 			cur, ok := readSource(e.roots[1], name)
-			next, err := checkoutVersion(ctx, draft, fields[3], name, fields[1], &remaining)
+			next, err := checkoutVersion(ctx, draft, fields[3], name, fields[1], &remaining, true)
 			if err != nil || !ok || !(sourceVersion{cur.sha256, cur.mode}).matchesGit(next) {
 				return errors.Join(err, ErrHostFilesChanged)
 			}

@@ -263,22 +263,105 @@ func TestSessionQueueBinding(t *testing.T) {
 	}
 }
 
+func TestSessionLargeWorkingFile(t *testing.T) {
+	for _, scenario := range []string{"save", "stage", "commit", "conflict", "delete", "oversized"} {
+		t.Run(scenario, func(t *testing.T) {
+			host, _, _, git := sourcePair(t)
+			cfg := &config.Config{ConfigDir: t.TempDir(), LocalDir: t.TempDir()}
+			spec := RunSpec{Ctx: t.Context(), Repo: host, ActivityRepo: host, ActivityKind: forkspace.ExecutionInteractive}
+			const name = "asset.bin"
+			body := strings.Repeat("a\x00", 4<<20)
+			putHostFile(t, host, name, body, 0644)
+			git("add", name)
+			git("commit", "-qm", "large file", "--only", "--", name)
+			g, _, record, err := OpenSessionCheckout(cfg, runtime.Runtime{}, spec, SessionCheckpoint{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			changed := "b" + body[1:]
+			putHostFile(t, g.Dir(), name, changed, 0644)
+			switch scenario {
+			case "stage", "commit":
+				localFixtureGit(t, g.Dir(), "add", name)
+				if scenario == "commit" {
+					localFixtureGit(t, g.Dir(), "commit", "-qm", "session edit", "--only", "--", name)
+				}
+			case "oversized":
+				if err := os.Truncate(g.Dir()+"/"+name, sourceFileBudget+1); err != nil {
+					t.Fatal(err)
+				}
+			case "conflict":
+				putHostFile(t, host, name, "other save", 0644)
+			case "delete":
+				if err := os.Remove(g.Dir() + "/" + name); err != nil {
+					t.Fatal(err)
+				}
+			}
+			err = g.PublishSession(t.Context())
+			if closeErr := g.Close(); closeErr != nil {
+				t.Fatal(closeErr)
+			}
+			if scenario == "oversized" {
+				if err == nil {
+					t.Fatal("accepted an oversized sparse change")
+				}
+				data, err := os.ReadFile(host + "/" + name)
+				if err != nil || string(data) != body {
+					t.Fatalf("lost original: %d bytes, %v", len(data), err)
+				}
+				return
+			}
+			if scenario == "conflict" {
+				if err == nil {
+					t.Fatal("overwrote a concurrent save")
+				}
+				assertSource(t, host, name, "other save")
+				recovered, _, _, err := OpenSessionCheckout(cfg, runtime.Runtime{}, spec, record)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer recovered.Close()
+				host = recovered.Dir()
+			} else if err != nil {
+				t.Fatal(err)
+			}
+			if scenario == "delete" {
+				assertSource(t, host, name, "")
+				return
+			}
+			data, err := os.ReadFile(host + "/" + name)
+			if err != nil || string(data) != changed {
+				t.Fatalf("working file: %d bytes, %v", len(data), err)
+			}
+			if scenario == "stage" || scenario == "commit" {
+				rev := ":" + name
+				if scenario == "commit" {
+					rev = "HEAD:" + name
+				}
+				if localFixtureGit(t, host, "rev-parse", rev) != localFixtureGit(t, host, "hash-object", name) {
+					t.Fatal("Git did not receive the edited version")
+				}
+			}
+		})
+	}
+}
+
 func TestSessionRetainsUnverifiedFile(t *testing.T) {
 	host, _, _, _ := sourcePair(t)
 	cfg := &config.Config{ConfigDir: t.TempDir(), LocalDir: t.TempDir()}
 	spec := RunSpec{Ctx: t.Context(), Repo: host, ActivityRepo: host, ActivityKind: forkspace.ExecutionInteractive}
 	body := strings.Repeat("a", maxHostFileBytes+1)
-	putHostFile(t, host, "large", body, 0644)
+	putHostFile(t, host, "src/check.sh", body, 0644)
 	g, _, record, err := OpenSessionCheckout(cfg, runtime.Runtime{}, spec, SessionCheckpoint{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !g.draft.edits.sameLargeSource("large") {
+	if !g.draft.edits.sameLargeSource("src/check.sh") {
 		t.Fatal("unchanged large file not recognized")
 	}
-	putHostFile(t, g.Dir(), "large", body+"b", 0644)
+	putHostFile(t, g.Dir(), "src/check.sh", body+"b", 0644)
 	if err := g.PublishSession(t.Context()); err == nil {
-		t.Fatal("silently skipped a large edit")
+		t.Fatal("accepted an oversized startup helper")
 	}
 	if err := g.Close(); err != nil {
 		t.Fatal(err)
@@ -288,12 +371,12 @@ func TestSessionRetainsUnverifiedFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer g.Close()
-	assertSource(t, g.Dir(), "large", body+"b")
-	assertSource(t, host, "large", body)
+	assertSource(t, g.Dir(), "src/check.sh", body+"b")
+	assertSource(t, host, "src/check.sh", body)
 }
 
 func TestSessionApproval(t *testing.T) {
-	for _, scenario := range []string{"accept", "decline", "interrupted", "cross device", "stale", "altered", "different index", "lock", "helper", "working only", "new helper", "helper versions", "decline after policy", "display", "resumed helper", "installed", "resume with writer"} {
+	for _, scenario := range []string{"accept", "decline", "interrupted", "cross device", "stale", "altered", "different index", "lock", "helper", "working only", "new helper", "oversized helper", "helper versions", "decline after policy", "display", "resumed helper", "installed", "resume with writer"} {
 		t.Run(scenario, func(t *testing.T) {
 			host, _, _, _ := sourcePair(t)
 			if scenario == "cross device" {
@@ -319,11 +402,14 @@ func TestSessionApproval(t *testing.T) {
 			old := localFixtureGit(t, host, "rev-parse", "HEAD")
 			const setting = ".claude/settings.json"
 			updated := `{"hooks":{"PreToolUse":[{"hooks":[{"type":"command","command":"bash src/check.sh"}]}]},"env":{"COOP_TEST":"on"}}`
-			if scenario == "new helper" || scenario == "helper versions" {
+			if scenario == "new helper" || scenario == "oversized helper" || scenario == "helper versions" {
 				updated = strings.Replace(updated, "src/check.sh", "source", 1)
 			}
 			putHostFile(t, work, setting, updated, 0644)
 			putHostFile(t, work, "source", "also changed", 0644)
+			if scenario == "oversized helper" {
+				putHostFile(t, work, "source", strings.Repeat("a", maxHostFileBytes+1), 0644)
+			}
 			if scenario != "working only" {
 				localFixtureGit(t, work, "commit", "-qm", "update", "--only", "--", "source", setting)
 			}
@@ -341,7 +427,7 @@ func TestSessionApproval(t *testing.T) {
 			if err := g.Close(); err != nil {
 				t.Fatal(err)
 			}
-			if scenario == "different index" || scenario == "helper versions" {
+			if scenario == "different index" || scenario == "helper versions" || scenario == "oversized helper" {
 				if proposalErr == nil || errors.Is(proposalErr, ErrSessionApproval) {
 					t.Fatalf("reviewed ambiguous versions: %v", proposalErr)
 				}

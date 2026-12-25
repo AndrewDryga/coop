@@ -72,6 +72,39 @@ func assertSource(t *testing.T, dir, name, want string) {
 	}
 }
 
+func TestSourceEditsStreamLargeFile(t *testing.T) {
+	host, work, stage, _ := sourcePair(t)
+	e := seedSourcePair(t, host, work, stage)
+	const name = "output.bin"
+	for _, pair := range [][2]string{{work, host}, {host, work}} {
+		data := pair[0] + strings.Repeat("\x00", maxHostFileBytes)
+		putHostFile(t, pair[0], name, data, 0644)
+		result, err := e.reconcile(t.Context(), []string{name})
+		if err != nil || len(result.Sent)+len(result.Received) != 1 {
+			t.Fatalf("%+v %v", result, err)
+		}
+		got, err := os.ReadFile(filepath.Join(pair[1], name))
+		if err != nil || string(got) != data {
+			t.Fatalf("streamed %d bytes: %v", len(got), err)
+		}
+	}
+	for _, root := range e.roots {
+		state, ok := readWorkingSource(root, name, false)
+		if !ok || state.data != nil || state.sha256 == "" {
+			t.Fatal("lost streamed source digest")
+		}
+		if _, ok := readWorkingSource(root, name, true); ok {
+			t.Fatal("review accepted an oversized file")
+		}
+	}
+	if err := os.Truncate(filepath.Join(work, name), sourceFileBudget+1); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := readWorkingSource(e.roots[1], name, false); ok {
+		t.Fatal("unbounded sparse file")
+	}
+}
+
 func TestSourceEditsMixedDirectory(t *testing.T) {
 	ctx := t.Context()
 	host, work, stage, _ := sourcePair(t)

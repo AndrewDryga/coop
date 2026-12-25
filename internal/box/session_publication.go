@@ -28,7 +28,7 @@ import (
 func (e *sourceEdits) sessionChanges(ctx context.Context, tip string, update forkspace.ReviewedIndexUpdate) (map[string]string, error) {
 	draft := e.roots[1].Name()
 	names := map[string]string{}
-	budget := 128 << 20
+	budget := sourceFileBudget
 	payloads := map[string]map[string]bool{}
 	delta := func(before, after string) error {
 		paths := map[string]bool{}
@@ -50,7 +50,7 @@ func (e *sourceEdits) sessionChanges(ctx context.Context, tip string, update for
 				return fmt.Errorf("preserving an outside change to %q", name)
 			}
 			if names[key] == "" {
-				old, err := checkoutVersion(ctx, e.roots[0].Name(), fields[2], name, strings.TrimPrefix(fields[0], ":"), &budget)
+				old, err := checkoutVersion(ctx, e.roots[0].Name(), fields[2], name, strings.TrimPrefix(fields[0], ":"), &budget, !e.authority.allows(name))
 				original := e.Original[name]
 				if err != nil || !original.matchesGit(old) && (original.Mode&0100 != old.Mode&0100 || !forkspace.MatchesHydratedLFS(ctx, e.roots[0].Name(), e.Host.Head, name, original.Sum)) {
 					return errors.Join(err, fmt.Errorf("preserving work that preceded the session at %q", name))
@@ -63,7 +63,7 @@ func (e *sourceEdits) sessionChanges(ctx context.Context, tip string, update for
 					return fmt.Errorf("kept %q in the private session", name)
 				}
 				current, ok := readSource(e.roots[1], name)
-				next, err := checkoutVersion(ctx, draft, fields[3], name, fields[1], &budget)
+				next, err := checkoutVersion(ctx, draft, fields[3], name, fields[1], &budget, true)
 				if err != nil || !ok || !(sourceVersion{current.sha256, current.mode}).matchesGit(next) {
 					return errors.Join(err, fmt.Errorf("kept different versions of %q in the session", name))
 				}
@@ -191,7 +191,8 @@ func (e *sourceEdits) prepareSession(ctx context.Context, initial, declined stri
 	// files held during a Git transition and any overlapping edits.
 	for _, set := range []map[string]bool{e.pending, e.conflicts} {
 		for name := range set {
-			if !e.authority.allows(name) && !e.authority.eligible(name, true) {
+			review := !e.authority.allows(name)
+			if review && !e.authority.eligible(name, true) {
 				continue
 			}
 			key := hostsurface.Key(name)
@@ -201,7 +202,7 @@ func (e *sourceEdits) prepareSession(ctx context.Context, initial, declined stri
 			if names[key] != "" {
 				continue
 			}
-			src, ok := readSource(e.roots[1], name)
+			src, ok := readWorkingSource(e.roots[1], name, review)
 			base := e.Common[name]
 			if !ok {
 				if !e.sameLargeSource(name) {
@@ -241,8 +242,8 @@ func (e *sourceEdits) prepareSession(ctx context.Context, initial, declined stri
 		if staged[hostsurface.Key(name)] || !e.authority.eligible(name, review) || !now.eligible(name, review) || hasNestedStore(e.roots[0], name) || hasNestedStore(e.roots[1], name) {
 			return p, fmt.Errorf("kept %q for session review", name)
 		}
-		live, ok := readSource(e.roots[0], name)
-		src, found := readSource(e.roots[1], name)
+		live, ok := readWorkingSource(e.roots[0], name, review)
+		src, found := readWorkingSource(e.roots[1], name, review)
 		common := e.Common[name]
 		if !ok || !found || !live.matches(common.Sum, common.Mode) {
 			return p, fmt.Errorf("%w at %q", ErrHostFilesChanged, name)
@@ -284,6 +285,7 @@ func (p localPublication) sessionProposal() string {
 // still match. Stream the comparison without following links.
 func (e *sourceEdits) sameLargeSource(name string) bool {
 	var first sourceVersion
+	var size int64
 	for i, root := range e.roots {
 		dir, leaf, err := openParentAt(root, name, false)
 		if err != nil {
@@ -299,6 +301,10 @@ func (e *sourceEdits) sameLargeSource(name string) bool {
 		if unix.Fstat(int(f.Fd()), &before) != nil || before.Nlink != 1 || before.Size <= maxHostFileBytes {
 			return false
 		}
+		if i == 1 && (before.Size != size || fs.FileMode(before.Mode) != first.Mode) {
+			return false
+		}
+		size = before.Size
 		sum := sha256.New()
 		if n, err := io.CopyN(sum, f, before.Size); err != nil || n != before.Size || unix.Fstat(int(f.Fd()), &after) != nil || before.Ctim != after.Ctim || !sameNamedFile(dir, leaf, int(f.Fd())) {
 			return false

@@ -205,6 +205,12 @@ When the command ends, co:op checks the branch, staged files and working files
 before bringing your changes back. If the update includes startup settings,
 review it in `coop approve`. The host keeps its own Git configuration.
 
+Ordinary edits, including binary files, can be up to 128 MiB each. When
+bringing back Git changes, co:op compares up to 128 MiB of content in total,
+including old and new versions. Files that need startup approval, including
+scripts named by settings, must fit in a 1 MiB review per file. If a change
+is too large to check, co:op keeps the private checkout for recovery.
+
 A paused merge or rebase stays in the private checkout. Use the key co:op
 prints in the same project to finish it. For example, to continue a rebase
 after resolving conflicts, run `coop run --resume-checkout <key> -- git rebase --continue`.

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash"
 	"os"
 	"path/filepath"
 	"slices"
@@ -116,7 +117,22 @@ func (v sourceVersion) matchesGit(blob sourceVersion) bool {
 	return v.Sum == blob.Sum && v.Mode&0100 == blob.Mode&0100
 }
 
-func checkoutVersion(ctx context.Context, repo, object, name, mode string, budget *int) (sourceVersion, error) {
+type checkoutHash struct {
+	hash.Hash
+	budget    *int
+	remaining int
+}
+
+func (h *checkoutHash) Write(data []byte) (int, error) {
+	if len(data) > h.remaining || len(data) > *h.budget {
+		return 0, errors.New("checkout content exceeds the comparison limit")
+	}
+	h.remaining -= len(data)
+	*h.budget -= len(data)
+	return h.Hash.Write(data)
+}
+
+func checkoutVersion(ctx context.Context, repo, object, name, mode string, budget *int, review bool) (sourceVersion, error) {
 	var v sourceVersion
 	switch mode {
 	case "000000":
@@ -128,12 +144,14 @@ func checkoutVersion(ctx context.Context, repo, object, name, mode string, budge
 	default:
 		return v, fmt.Errorf("keep the private checkout for the file type change at %q", name)
 	}
-	buf := &rebaseBlobBuffer{budget: budget}
+	buf := &checkoutHash{Hash: sha256.New(), budget: budget, remaining: sourceFileBudget}
+	if review {
+		buf.remaining = maxHostFileBytes
+	}
 	if err := forkspace.ObserveCheckoutBlob(ctx, repo, object, name, buf); err != nil {
 		return v, err
 	}
-	sum := sha256.Sum256(buf.out.Bytes())
-	v.Sum = hex.EncodeToString(sum[:])
+	v.Sum = hex.EncodeToString(buf.Sum(nil))
 	return v, nil
 }
 
@@ -167,7 +185,7 @@ func (p localPublication) checked(ctx context.Context, e *sourceEdits) error {
 
 func (p localPublication) verifyFiles(e *sourceEdits, finished bool) error {
 	for i, file := range p.Paths {
-		state, ok := readSource(e.roots[0], file.Name)
+		state, ok := readWorkingSource(e.roots[0], file.Name, file.Review)
 		if !ok || !state.matches(file.After.Sum, file.After.Mode) && (finished || i < p.Attempted || !state.matches(file.Before.Sum, file.Before.Mode)) {
 			return fmt.Errorf("%w: host edit at %q", ErrHostFilesChanged, file.Name)
 		}
@@ -245,7 +263,7 @@ func (g *GateCheckout) prepareLocal(ctx context.Context, tip string, kind localU
 	if err != nil {
 		return p, err
 	}
-	budget := 128 << 20
+	budget := sourceFileBudget
 	seen := map[string]bool{}
 	err = forkspace.VisitTreeDelta(ctx, g.dir, e.Host.Head, tip, func(header, name string) error {
 		fields := strings.Fields(header)
@@ -261,18 +279,18 @@ func (g *GateCheckout) prepareLocal(ctx context.Context, tip string, kind localU
 		if (review && (!now.eligible(name, true) || !e.authority.eligible(name, true))) || hasNestedStore(e.roots[0], name) || hasNestedStore(e.roots[1], name) {
 			return fmt.Errorf("kept %q for protected file review", name)
 		}
-		old, err := checkoutVersion(ctx, host, fields[2], name, strings.TrimPrefix(fields[0], ":"), &budget)
+		old, err := checkoutVersion(ctx, host, fields[2], name, strings.TrimPrefix(fields[0], ":"), &budget, review)
 		if err != nil {
 			return err
 		}
-		next, err := checkoutVersion(ctx, g.dir, fields[3], name, fields[1], &budget)
+		next, err := checkoutVersion(ctx, g.dir, fields[3], name, fields[1], &budget, review)
 		if err != nil {
 			return err
 		}
 		if original := e.Original[name]; !original.matchesGit(old) {
 			return fmt.Errorf("preserving changes that preceded this task at %q", name)
 		}
-		draft, ok := readSource(e.roots[1], name)
+		draft, ok := readWorkingSource(e.roots[1], name, review)
 		if !ok || !(sourceVersion{draft.sha256, draft.mode}).matchesGit(next) {
 			return fmt.Errorf("worker still has uncommitted changes at %q", name)
 		}
@@ -280,7 +298,7 @@ func (g *GateCheckout) prepareLocal(ctx context.Context, tip string, kind localU
 		// An ordinary save may have reached the owner before the commit.
 		// Compare against the last common bytes, never a fresh host baseline.
 		common := e.Common[name]
-		live, ok := readSource(e.roots[0], name)
+		live, ok := readWorkingSource(e.roots[0], name, review)
 		if !ok || !live.matches(common.Sum, common.Mode) {
 			return fmt.Errorf("host file changed at %q", name)
 		}
@@ -410,7 +428,7 @@ func (p localPublication) finish(ctx context.Context, e *sourceEdits) error {
 		if p.Authorized && !p.sameInputs(current) {
 			return ErrHostFilesChanged
 		}
-		budget := 128 << 20
+		budget := sourceFileBudget
 		staging, err := p.Base.staged(ctx, host)
 		if err != nil {
 			return err
@@ -419,12 +437,12 @@ func (p localPublication) finish(ctx context.Context, e *sourceEdits) error {
 			if staging[hostsurface.Key(item.Name)] {
 				return fmt.Errorf("host staging changed at %q", item.Name)
 			}
-			src, ok := readSource(e.roots[1], item.Name)
+			src, ok := readWorkingSource(e.roots[1], item.Name, item.Review)
 			if !ok || !src.matches(item.After.Sum, item.After.Mode) {
 				return ErrHostFilesChanged
 			}
 			if p.Staging == nil {
-				want, err := checkoutVersion(ctx, host, item.Object, item.Name, item.GitMode, &budget)
+				want, err := checkoutVersion(ctx, host, item.Object, item.Name, item.GitMode, &budget, item.Review)
 				if err != nil || !item.After.matchesGit(want) {
 					return errors.Join(err, fmt.Errorf("checkout conversion differs at %q", item.Name))
 				}
@@ -440,11 +458,11 @@ func (p localPublication) finish(ctx context.Context, e *sourceEdits) error {
 			if err := p.checkHelpers(e.roots[0], item); err != nil {
 				return err
 			}
-			live, ok := readSource(e.roots[0], item.Name)
+			live, ok := readWorkingSource(e.roots[0], item.Name, item.Review)
 			if ok && live.matches(item.After.Sum, item.After.Mode) {
 				continue
 			}
-			src, found := readSource(e.roots[1], item.Name)
+			src, found := readWorkingSource(e.roots[1], item.Name, item.Review)
 			if !ok || !found || !src.matches(item.After.Sum, item.After.Mode) || !live.matches(item.Before.Sum, item.Before.Mode) {
 				return ErrHostFilesChanged
 			}

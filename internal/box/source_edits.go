@@ -416,22 +416,33 @@ func openSourceBaseline(ctx context.Context, host, work, stage string, views, pr
 	}
 	// Policy evaluation memoizes names. Finish it before reading the file pairs.
 	var names []string
+	reviews := map[string]bool{}
 	for name, obj := range s.objects {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		if !obj.mode.IsRegular() || nested(name) || (!e.authority.allows(name) && !e.authority.eligible(name, true)) {
+		if !obj.mode.IsRegular() || nested(name) {
 			continue
+		}
+		if !e.authority.allows(name) {
+			if !e.authority.eligible(name, true) {
+				continue
+			}
+			reviews[name] = true
 		}
 		names = append(names, name)
 	}
 	var mu sync.Mutex
 	err = visitCheckoutFiles(ctx, names, func(name string) error {
-		a, ok := e.readEdit(e.roots[0], name)
+		read := e.readEdit
+		if e.service == nil && reviews[name] {
+			read = readSource
+		}
+		a, ok := read(e.roots[0], name)
 		if !ok {
 			return nil
 		}
-		b, ok := e.readEdit(e.roots[1], name)
+		b, ok := read(e.roots[1], name)
 		mu.Lock()
 		defer mu.Unlock()
 		if !ok || !b.matches(a.sha256, a.mode) {
@@ -454,10 +465,23 @@ func openSourceBaseline(ctx context.Context, host, work, stage string, views, pr
 	return e, nil
 }
 
-// Keep links, devices, ambiguous aliases and large files for the complete
-// checkout transaction. Never replace a directory with a regular file.
+// Approval reviews need the actual bytes. Never accept an oversized
+// proposal as an empty diff just because its digest can be streamed.
 func readSource(root *os.File, name string) (hostFileState, bool) {
 	return readSourceInto(root, name, nil)
+}
+
+// Match the existing Git comparison budget. Keep small files in memory
+// for atomic replacement. For larger ordinary files, stream the digest
+// and verify it again when filling the temporary file.
+const sourceFileBudget = 128 << 20
+
+func readWorkingSource(root *os.File, name string, review bool) (hostFileState, bool) {
+	if review {
+		return readSource(root, name)
+	}
+	state, err := copySourceLimited(root, name, nil, sourceFileBudget)
+	return state, err == nil
 }
 
 // Ordinary service output is not an approval proposal. Stream it and
@@ -466,7 +490,7 @@ func (e *sourceEdits) readEdit(root *os.File, name string) (hostFileState, bool)
 	if e.service != nil {
 		return readSourceInto(root, name, io.Discard)
 	}
-	return readSource(root, name)
+	return readWorkingSource(root, name, false)
 }
 
 func readSourceInto(root *os.File, name string, out io.Writer) (hostFileState, bool) {
@@ -475,6 +499,14 @@ func readSourceInto(root *os.File, name string, out io.Writer) (hostFileState, b
 }
 
 func copySourceInto(root *os.File, name string, out io.Writer) (hostFileState, error) {
+	limit := int64(-1)
+	if out == nil {
+		limit = maxHostFileBytes
+	}
+	return copySourceLimited(root, name, out, limit)
+}
+
+func copySourceLimited(root *os.File, name string, out io.Writer, limit int64) (hostFileState, error) {
 	var st unix.Stat_t
 	dir, leaf, err := openParentAt(root, name, false)
 	if errors.Is(err, os.ErrNotExist) {
@@ -488,7 +520,7 @@ func copySourceInto(root *os.File, name string, out io.Writer) (hostFileState, e
 	if errors.Is(err, os.ErrNotExist) {
 		return hostFileState{}, nil
 	}
-	if err != nil || st.Nlink != 1 || st.Mode&unix.S_IFMT != unix.S_IFREG || st.Mode&07000 != 0 {
+	if err != nil || st.Nlink != 1 || st.Mode&unix.S_IFMT != unix.S_IFREG || st.Mode&07000 != 0 || limit >= 0 && st.Size > limit {
 		return hostFileState{}, ErrHostFilesChanged
 	}
 	file, err := safefile.OpenRegular(dir, leaf)
@@ -496,6 +528,9 @@ func copySourceInto(root *os.File, name string, out io.Writer) (hostFileState, e
 		return hostFileState{}, ErrHostFilesChanged
 	}
 	defer file.Close()
+	if out == nil && st.Size > maxHostFileBytes {
+		out = io.Discard
+	}
 	verify := func() bool {
 		var opened unix.Stat_t
 		return unix.Fstat(int(file.Fd()), &opened) == nil && opened.Ino == st.Ino && opened.Dev == st.Dev && opened.Mode == st.Mode && opened.Nlink == 1 && opened.Size == st.Size && opened.Ctim == st.Ctim && (out != nil || opened.Size <= maxHostFileBytes) && sameNamedFile(dir, leaf, int(file.Fd()))
@@ -731,10 +766,10 @@ func (e *sourceEdits) transfer(ctx context.Context, dst int, name string, from, 
 			}
 			return nil
 		}}
-	if e.service != nil {
+	if e.service != nil || from.stamp.size > maxHostFileBytes {
 		install.sourceHash = from.sha256
 		install.writeSource = func(file *os.File) error {
-			got, err := copySourceInto(e.roots[1-dst], name, file)
+			got, err := copySourceLimited(e.roots[1-dst], name, file, from.stamp.size)
 			if err != nil {
 				return err
 			}
