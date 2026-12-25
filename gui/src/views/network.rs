@@ -1798,6 +1798,9 @@ fn host_files_buttons(files: &crate::approve::HostFiles, cx: &mut Context<Shell>
 /// What a group of proposed files is, and what a yes to it does.
 fn host_files_words(first: &crate::approve::FileChange) -> (String, &'static str) {
     if !first.rebase_fork.is_empty() {
+        if first.fork_review {
+            return (format!("Review commits for fork {}", first.rebase_fork), "The fork applies the whole update and continues review when its loop resumes. Some files can run on this computer.");
+        }
         return (format!("Rebase of fork {}", first.rebase_fork), "When its loop resumes, this fork applies the entire Git update. Some files can run on this computer.");
     }
     let agent = personal_origin(&first.origin).0;
@@ -1816,7 +1819,7 @@ fn host_files_words(first: &crate::approve::FileChange) -> (String, &'static str
 
 /// The files under one heading: the project's own, or one kind of one agent's.
 fn file_groups(changes: &[crate::approve::FileChange]) -> impl Iterator<Item = &[crate::approve::FileChange]> {
-    changes.chunk_by(|a, b| a.rebase_fork == b.rebase_fork && a.kind == b.kind && (a.kind.is_empty() || a.origin == b.origin))
+    changes.chunk_by(|a, b| a.rebase_fork == b.rebase_fork && a.fork_review == b.fork_review && a.kind == b.kind && (a.kind.is_empty() || a.origin == b.origin))
 }
 
 /// The files boxes propose to change on this computer, and each agent's own for its future
@@ -1889,6 +1892,9 @@ fn asked_words(review: &crate::approve::Review, changed: &[crate::approve::Part]
     if let Some(files) = files {
         let fork = &files.changes[0].rebase_fork;
         if !fork.is_empty() {
+            if files.changes[0].fork_review {
+                return format!("Approve the review commits for fork {fork}?");
+            }
             return format!("Approve the rebase of fork {fork}?");
         }
         return match files.changes[0].kind.as_str() {

@@ -1,0 +1,180 @@
+package tasks
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"os"
+
+	"github.com/AndrewDryga/coop/internal/forkspace"
+)
+
+// ErrForkReviewStale means the subject no longer matches. A failure to
+// acquire authority or read state must remain retryable instead.
+var ErrForkReviewStale = errors.New("the fork assignment or its pending review changed")
+
+func staleReview(err error) error {
+	if err != nil {
+		return err
+	}
+	return ErrForkReviewStale
+}
+
+// ForkReviewUpdate binds an installation to one host-accepted completion,
+// including the exact review round and receipt. It grants no task verdict.
+type ForkReviewUpdate struct {
+	Assignment, Subject, Digest string
+	Audit                       string `json:",omitempty"`
+}
+
+func forkReviewDigest(record PendingReviewRecord) (string, error) {
+	data, err := json.Marshal(record)
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:]), err
+}
+
+func RequireForkReview(repo string, id forkspace.Identity, assignment string, plan PendingReviewPlan) (ForkReviewUpdate, error) {
+	update := ForkReviewUpdate{Assignment: assignment}
+	err := update.withSubject(repo, id, func(_ string, current PendingReviewRecord) error {
+		if !pendingReviewPlanEqual(plan, current.Plan) {
+			return errors.New("fork review plan changed")
+		}
+		update.Subject = current.Task.Ref.ID
+		var err error
+		update.Digest, err = forkReviewDigest(current)
+		return err
+	})
+	return update, err
+}
+
+// Check is idempotent after a crash between checkpoint and journal cleanup.
+func (u ForkReviewUpdate) Check(repo string, id forkspace.Identity, head string, checkpoint bool) error {
+	return u.withSubject(repo, id, func(queue string, record PendingReviewRecord) error {
+		if record.Task.Ref.ID != u.Subject || !forkspace.ValidObjectID(head) || len(u.Digest) != 64 {
+			return errors.New("invalid fork review subject")
+		}
+		if record.ForkUpdate != nil && *record.ForkUpdate == u && record.EndHead == head {
+			return nil
+		}
+		if digest, err := forkReviewDigest(record); err != nil || digest != u.Digest {
+			return staleReview(err)
+		}
+		if checkpoint {
+			record.EndHead, record.ForkUpdate = head, &u
+			return writePendingReviewRecord(queue, record)
+		}
+		return nil
+	})
+}
+
+func (u ForkReviewUpdate) withSubject(repo string, id forkspace.Identity, use func(string, PendingReviewRecord) error) error {
+	assignments, err := ForkAssignments(repo, id)
+	if err != nil {
+		return err
+	}
+	for _, a := range assignments {
+		owner := a.Record.Fork
+		if owner == nil || owner.AssignmentID != u.Assignment {
+			continue
+		}
+		if owner.Phase != ForkAssignmentWorking && owner.Phase != ForkAssignmentPaused {
+			break
+		}
+		queue, err := forkProjectionQueue(repo, *owner)
+		if err != nil {
+			return err
+		}
+		authority, err := lockLeaseAuthorityExclusive(queue, a.Item.ID, false)
+		if err != nil {
+			return err
+		}
+		defer unlockLeaseFile(authority)
+		record, err := projectedReview(repo, a, queue, authority)
+		if err != nil {
+			return err
+		}
+		return use(queue, record)
+	}
+	return ErrForkReviewStale
+}
+
+func projectedReview(repo string, a LocatedForkAssignment, queue string, authority *os.File) (PendingReviewRecord, error) {
+	owner, id := *a.Record.Fork, a.Item.ID
+	projection, err := openAssignedProjection(repo, owner)
+	if err != nil {
+		return PendingReviewRecord{}, err
+	}
+	defer projection.Close()
+	result, err := validateForkProjectionOpened(a.Root, id, owner, projection)
+	if err != nil || result.State != StateDone {
+		return PendingReviewRecord{}, staleReview(err)
+	}
+	task, ok, err := CurrentTask(queue, id)
+	if err != nil || !ok || task.State != StateDone {
+		return PendingReviewRecord{}, staleReview(err)
+	}
+	record, ok, err := readPendingReviewRecord(queue, id)
+	if err != nil || !ok || record.Prepared || record.Phase == PendingReviewReopened {
+		return PendingReviewRecord{}, staleReview(err)
+	}
+	instance, err := ReadTaskInstance(queue, task)
+	if err != nil || !sameTaskInstance(instance, record.Task) {
+		return PendingReviewRecord{}, staleReview(err)
+	}
+	fingerprint, err := completionFingerprintLocked(task, crashCompletionLock{authority: authority})
+	if err != nil || fingerprint.Receipt == "" || !record.Fingerprint.Matches(fingerprint) {
+		return PendingReviewRecord{}, staleReview(err)
+	}
+	ws := forkspace.Workspace(repo, owner.Fork.Name)
+	if err := pendingReviewPlanMatches(ws, []string{queue}, record.Plan); err != nil {
+		return PendingReviewRecord{}, err
+	}
+	return record, nil
+}
+
+// ResumeForkReview recognizes only the host checkpoint of an installed
+// review. A rejected or interrupted worker completion still follows normal
+// projection recovery. No task is accepted by this check.
+func ResumeForkReview(repo string, owner ForkTaskOwner, subject string) (bool, error) {
+	queue, err := forkProjectionQueue(repo, owner)
+	if err != nil {
+		return false, err
+	}
+	record, ok, err := readPendingReviewRecord(queue, subject)
+	if err != nil || !ok || record.ForkUpdate == nil || record.Phase == PendingReviewReopened {
+		return false, err
+	}
+	// A crash can split the host's authorized reopen from the phase
+	// checkpoint. Let normal projection recovery settle that transition.
+	if item, found, err := CurrentTask(queue, subject); err != nil {
+		return false, err
+	} else if found && item.State != StateDone {
+		if _, authorized, err := ReadAuditReopenRecord(queue, subject); err != nil || authorized {
+			return false, err
+		}
+	}
+	u := *record.ForkUpdate
+	if u.Assignment != owner.AssignmentID || u.Subject != subject {
+		return false, errors.New("fork review assignment changed")
+	}
+	ws := forkspace.Workspace(repo, owner.Fork.Name)
+	head, err := forkspace.GitOutErr(ws, "rev-parse", "--verify", "HEAD^{commit}")
+	if err != nil || head != record.EndHead {
+		return false, errors.Join(errors.New("fork moved after review publication"), err)
+	}
+	if err := u.Check(repo, owner.Fork, head, false); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// FinishForkAudit records the actual verdict separately from installation.
+// A stop before this checkpoint reruns the audit on the installed tree.
+func FinishForkAudit(hosts []string, expected []PendingReviewRecord) error {
+	return updateExpectedPendingReviewRecords(hosts, expected, func(record *PendingReviewRecord) {
+		if record.ForkUpdate != nil {
+			record.ForkUpdate.Audit = ""
+		}
+	})
+}

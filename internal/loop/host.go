@@ -106,6 +106,7 @@ type Control struct {
 	preset         *preset.Preset
 	forkOwner      string
 	forkGeneration string
+	publishReview  ReviewPublisher
 	activityRepo   string
 	activityKind   forkspace.ExecutionKind
 	activityTask   *forkspace.ExecutionTaskRef
@@ -196,10 +197,10 @@ func admitRepair(grantsServices func() (bool, error), admit func() (*box.Capture
 // a convention: the frozen capture and the report hook are attached in ONE place,
 // and so is the start record coop eval reads.
 func (c *Control) runBox(spec box.RunSpec) (int, error) {
-	return c.runAttemptBox(spec, nil)
+	return c.runAttemptBox(spec, iterationRecovery{})
 }
 
-func (c *Control) runAttemptBox(spec box.RunSpec, attempt *rebaseAttempt) (int, error) {
+func (c *Control) runAttemptBox(spec box.RunSpec, recovery iterationRecovery) (int, error) {
 	spec.CapturedEgress = c.capture
 	if spec.FormatCorrection && c.repairCapture != nil {
 		spec.CapturedEgress = c.repairCapture
@@ -216,7 +217,10 @@ func (c *Control) runAttemptBox(spec box.RunSpec, attempt *rebaseAttempt) (int, 
 			}
 		}
 	}
-	if attempt != nil {
+	if recovery.review != nil {
+		return recovery.review.run(c, spec)
+	}
+	if attempt := recovery.rebase; attempt != nil {
 		if attempt.pass.CheckOnly {
 			return c.runRebaseCheck(spec, attempt.pass)
 		}
@@ -259,9 +263,11 @@ func New(cfg *config.Config, rt runtime.Runtime, version string, host Host) *Con
 // RunSpec is one loop run's inputs: what to work, who works it, and the caps. It is also where a
 // fork's container owner arrives.
 type RunSpec struct {
-	Repo  string // the checkout the loop works (a fork loop passes its own worktree)
-	Image string // the box image, already resolved for Repo
-	Agent string // the lead provider for the first iteration; a rotation may swap it
+	// PublishReview carries only the active controller’s authority for this assignment.
+	PublishReview ReviewPublisher
+	Repo          string // the checkout the loop works (a fork loop passes its own worktree)
+	Image         string // the box image, already resolved for Repo
+	Agent         string // the lead provider for the first iteration; a rotation may swap it
 
 	ForkName       string // the fork's name, "" for a local loop
 	ForkOwner      string // repo-scoped runtime owner label for a fork's boxes, "" for a local loop

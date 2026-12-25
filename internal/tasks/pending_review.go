@@ -94,6 +94,9 @@ func reviewOnlyCommand(resume string) string {
 // Reviewed is what its latest signoff round started on. A verdict covers only that content, so a
 // subject whose commits changed since goes back to signoff instead of being cleared.
 type PendingReviewRecord struct {
+	// A private reviewer advanced this exact projection. Resume the
+	// outstanding verdict instead of reopening the worker's commit.
+	ForkUpdate            *ForkReviewUpdate      `json:"fork_update,omitempty"`
 	Version               int                    `json:"version"`
 	Plan                  PendingReviewPlan      `json:"plan"`
 	Task                  TaskInstance           `json:"task"`
@@ -932,7 +935,9 @@ func retireDepartedPendingReview(root string, expected PendingReviewRecord) (tas
 }
 
 func pendingReviewRecordMatchesExpected(current, expected PendingReviewRecord) bool {
-	return current.Version == expected.Version && pendingReviewPlanEqual(current.Plan, expected.Plan) &&
+	return (current.ForkUpdate == nil) == (expected.ForkUpdate == nil) &&
+		(current.ForkUpdate == nil || *current.ForkUpdate == *expected.ForkUpdate) &&
+		current.Version == expected.Version && pendingReviewPlanEqual(current.Plan, expected.Plan) &&
 		sameTaskInstance(current.Task, expected.Task) && current.Fingerprint.Matches(expected.Fingerprint) &&
 		current.Base == expected.Base && current.EndHead == expected.EndHead && (current.Reviewed == nil) == (expected.Reviewed == nil) &&
 		(current.Reviewed == nil || *current.Reviewed == *expected.Reviewed) &&

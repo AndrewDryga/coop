@@ -26,6 +26,7 @@ type GateCheckout struct {
 	parent, dir, fork string
 	identity          forkspace.Identity
 	preview           bool
+	forkReview        bool
 	root, git         *os.File
 	mergeSource       *os.File // pinned for the full merge gate, including legacy workspaces
 	stopServices      func() error
@@ -272,6 +273,9 @@ func (g *GateCheckout) KeepChanges() error {
 	}
 	err := errors.Join(g.root.Close(), g.git.Close())
 	what := "rebase"
+	if g.forkReview {
+		what = "fork review"
+	}
 	if g.mergeSource != nil {
 		what = "merge check"
 		err = errors.Join(err, g.mergeSource.Close())

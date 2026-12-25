@@ -204,6 +204,7 @@ func (l *loopTaskLimit) observe(snapshot map[string]string) (bool, error) {
 // credential scope, so mounting peers into every loop box stays a deliberate choice.
 func (c *Control) Run(spec RunSpec) (int, error) {
 	c.preset, c.forkOwner, c.forkGeneration = spec.Preset, spec.ForkOwner, spec.ForkGeneration
+	c.publishReview = spec.PublishReview
 	c.activityRepo, c.activityKind, c.activityTask, c.forkWorker = spec.ActivityRepo, spec.ActivityKind, spec.ActivityTask, spec.ForkWorker
 	c.proposalOutbox, c.logMarks = spec.ProposalOutbox, spec.MarkLog
 	c.markLog("") // a fork loop runs passes one after another, and their output is no task's
@@ -936,6 +937,54 @@ func (c *Control) Run(spec RunSpec) (int, error) {
 	// task it does not name would work that task first, so it waits until the review is settled.
 	if limit.only {
 		if err := refuseReviewOutsideChosen(pendingReviewIDs(pendingReview), spec.OnlyTasks, continueCmd); err != nil {
+			return 1, err
+		}
+	}
+	if record, ok := interruptedForkAudit(pendingReview); ok {
+		ids := []string{record.Task.Ref.ID}
+		actual, err := reviewSubject(hosts, ids[0])
+		if err != nil {
+			return 1, err
+		}
+		dirs := []string{ids[0] + " — " + actual.Item.Dir}
+		changes, err := signoffChanges(repo, loopStartHead, record.EndHead, gateSources, []tasks.PendingReviewRecord{record})
+		if err != nil {
+			return 1, err
+		}
+		protected := record.ForkUpdate.Audit == "protected audit"
+		files := tasks.ProtectedGateFiles(changes.gateFiles(), gateSources)
+		setPrompt := lc.Between.Prompt
+		if protected && (!currentBetweenEnabled || len(files) == 0) {
+			setPrompt = defaultProtectedBetweenPrompt
+		}
+		prompt, err := seedReviewPrompt(
+			loopBetweenPrompt(repo, queues, substituteLoopVars(setPrompt, changes, health, nil), dirs, files, nil),
+			reviewContext{text: changes.reviewBlock(health, nil)},
+			reviewContext{text: reviewPacket(repo, startupProject, dirs, changes), standIn: reviewPacketStandIn})
+		if err != nil {
+			return 1, err
+		}
+		observe := func(run reviewRunResult, start time.Time, headBefore string) {
+			c.recordStage(repo, runid, "between", run.outcome, run.target, start, run.exit, run.retries, len(run.reopened), headBefore, hosts, nil, files, run.usage)
+		}
+		ui.Note("Resuming the %s for %s before signoff.", record.ForkUpdate.Audit, ids[0])
+		run, err := c.runReviewVerdict(iterCtx, repo, img, activeRotations.between, forkName, prompt, reviewActivity(record.ForkUpdate.Audit, ids), reviewCmd, hosts, ids, record.EndHead, &reviewPlan, lc.Between.Writes, sink, peers, iterCtx.Done(), observe)
+		if err != nil {
+			return 1, err
+		}
+		records := []tasks.PendingReviewRecord{record}
+		checkpointReviewRecords(records, run)
+		if len(run.reopened) > 0 {
+			err = tasks.MarkExpectedPendingReviewsReopened(hosts, records)
+		} else if len(run.blocked) == 0 {
+			err = tasks.FinishForkAudit(hosts, records)
+			audits.capture(ids, nil, protected, run.output)
+		}
+		if err != nil {
+			return 1, err
+		}
+		pendingReview, err = tasks.LoadPendingReviewCohort(repo, hosts, reviewPlan)
+		if err != nil {
 			return 1, err
 		}
 	}
@@ -2088,6 +2137,11 @@ reviewAgain:
 							// A reopened or blocked task keeps what it owes: its next completion is
 							// audited on the same files, as its commits are.
 							if len(reopenedIDs) == 0 && len(btRun.blocked) == 0 {
+								if btRun.forkUpdate != nil {
+									if err := tasks.FinishForkAudit(hosts, betweenRecords); err != nil {
+										return 1, err
+									}
+								}
 								uncommittedGate.Passed()
 							}
 							audits.capture(finishedIDs, append(slices.Clone(reopenedIDs), btRun.blocked...), protectedAudit, btRun.output)

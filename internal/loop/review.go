@@ -165,7 +165,8 @@ type reviewRunResult struct {
 	// commits are the ones a repository-writable review added, oldest first.
 	commits []string
 	// reviewEnd is set only after the host checkpoints a writable review that moved HEAD.
-	reviewEnd string
+	reviewEnd  string
+	forkUpdate *tasks.ForkReviewUpdate
 }
 
 func interruptedReviewResult(last reviewRunResult, retries int) reviewRunResult {
@@ -232,7 +233,7 @@ func reviewReadOnlyPaths(mode completionWindowMode, repoReadOnly bool, hosts []s
 // stage's completion window, while a non-subject task a parallel host session completes during the
 // window is reported as concurrent activity instead of killing the run.
 // Local counters keep review trouble out of the work loop's stop accounting.
-func (c *Control) runReview(ctx context.Context, repo, img string, rev *ladder.Rotation, forkName, prompt, activity string, reviewCmd reviewCmdBuilder, hosts, subjects []string, pendingReview *tasks.PendingReviewPlan, writes loopcfg.ReviewWrites, sink io.Writer, peers []agents.Target, wake <-chan struct{}, observeHandoff reviewAttemptObserver) (reviewRunResult, error) {
+func (c *Control) runReview(ctx context.Context, repo, img string, rev *ladder.Rotation, forkName, prompt, activity string, reviewCmd reviewCmdBuilder, hosts, subjects []string, pendingReview *tasks.PendingReviewPlan, writes loopcfg.ReviewWrites, sink io.Writer, peers []agents.Target, wake <-chan struct{}, observeHandoff reviewAttemptObserver, private *forkReviewAttempt) (reviewRunResult, error) {
 	var fails, waits, outputRetries, totalRetries, handoffs, timeouts int
 	var concurrent []string
 	last := reviewRunResult{target: rev.Active()}
@@ -250,7 +251,7 @@ func (c *Control) runReview(ctx context.Context, repo, img string, rev *ladder.R
 		c.net.setStage(fmt.Sprintf("Review attempt %d", totalRetries+1))
 		start, headBefore := time.Now(), forkspace.GitOut(repo, "rev-parse", "HEAD")
 		repoReadOnly := reviewRepoReadOnly(writes)
-		recovery := iterationRecovery{reuseServices: totalRetries > 0 && repoReadOnly}
+		recovery := iterationRecovery{review: private, reuseServices: totalRetries > 0 && repoReadOnly}
 		code, out, usage, classification, windows, runErr := c.runIterationWithMode(ctx, repo, img, agent, forkName, cmd, streaming, agentCommand, hosts, completionWindowReview, subjects, pendingReview, repoReadOnly, sink, peers, activity, "", nil, recovery)
 		if usage != nil && usage.SessionID != "" {
 			sessionID = usage.SessionID
@@ -631,7 +632,23 @@ func (c *Control) runReviewVerdict(ctx context.Context, repo, img string, rev *l
 	if head != "" && sourceSnapshot.head != head {
 		return reviewRunResult{target: rev.Active()}, fmt.Errorf("%w: HEAD moved from %s to %s after the final-review round recorded what it covers", tasks.ErrCompletionWindowSetup, head, sourceSnapshot.head)
 	}
-	if pendingReview != nil && !reviewRepoReadOnly(writes) {
+	var private *forkReviewAttempt
+	if c.publishReview != nil && !reviewRepoReadOnly(writes) {
+		if c.activityTask == nil || pendingReview == nil {
+			return reviewRunResult{target: rev.Active()}, tasks.ErrCompletionWindowSetup
+		}
+		id := forkspace.Identity{Name: forkName, Generation: forkspace.Generation(c.forkGeneration)}
+		update, err := tasks.RequireForkReview(c.activityRepo, id, c.activityTask.Assignment, *pendingReview)
+		if err != nil || !slices.Equal(subjects, []string{update.Subject}) {
+			return reviewRunResult{target: rev.Active()}, errors.Join(tasks.ErrCompletionWindowSetup, err)
+		}
+		if stage, _, _ := strings.Cut(activity, ": "); stage == "protected audit" || stage == "between audit" {
+			update.Audit = stage
+		}
+		private = &forkReviewAttempt{original: sourceSnapshot, plan: pendingReview, publish: c.publishReview, update: update}
+		defer func() { resultErr = errors.Join(resultErr, private.close()) }()
+	}
+	if private == nil && pendingReview != nil && !reviewRepoReadOnly(writes) {
 		prior, err := tasks.OpenPendingReviewRange(*pendingReview)
 		if err != nil {
 			return reviewRunResult{target: rev.Active()}, err
@@ -656,10 +673,34 @@ func (c *Control) runReviewVerdict(ctx context.Context, repo, img string, rev *l
 		runBase = pendingReview.BaseHead
 	}
 	start, headBefore := time.Now(), sourceSnapshot.head
-	run, runErr := c.runReview(ctx, repo, img, rev, forkName, prompt, activity, reviewCmd, hosts, subjects, pendingReview, writes, sink, peers, wake, observe)
+	run, runErr := c.runReview(ctx, repo, img, rev, forkName, prompt, activity, reviewCmd, hosts, subjects, pendingReview, writes, sink, peers, wake, observe, private)
 	run.output = normalizeReviewVerdictOutput(run.output)
 	// checkSource audits the checkout the review left and records the commits it added as its own.
 	checkSource := func() error {
+		if private != nil && !private.installed {
+			if err := validateReviewSubjects(hosts, subjectSnapshots); err != nil {
+				return fmt.Errorf("%w: review subjects changed before publication: %v", tasks.ErrCompletionWindowAudit, err)
+			}
+			if err := private.install(ctx, repo, runBase); err != nil {
+				return fmt.Errorf("%w: %w", tasks.ErrCompletionWindowAudit, err)
+			}
+		}
+		if private != nil {
+			// Extra untagged commits can be valid Git but cannot have
+			// come from the reviewer. Check again after format correction.
+			expected := sourceSnapshot
+			if private.end != "" {
+				expected.head = private.end
+			}
+			if err := validateReviewSource(repo, expected); err != nil {
+				return errors.Join(tasks.ErrCompletionWindowAudit, err)
+			}
+			run.commits = private.commits
+			if private.end != "" {
+				run.reviewEnd, run.forkUpdate = private.end, &private.update
+			}
+			return nil
+		}
 		commits, err := validateReviewSourceAfterConcurrent(repo, sourceSnapshot, run.concurrent, runBase, writes)
 		if err != nil {
 			return fmt.Errorf("%w: %v", tasks.ErrCompletionWindowAudit, err)
@@ -766,7 +807,7 @@ func (c *Control) runCandidateReviewVerdict(ctx context.Context, repo, img strin
 		return reviewRunResult{target: rev.Active()}, fmt.Errorf("%w: snapshot candidate review source: %v", tasks.ErrCompletionWindowSetup, err)
 	}
 	start, headBefore := time.Now(), sourceSnapshot.head
-	run, runErr := c.runReview(ctx, repo, img, rev, forkName, prompt, activity, reviewCmd, hosts, subjects, nil, loopcfg.ReviewWritesTasks, sink, peers, wake, observe)
+	run, runErr := c.runReview(ctx, repo, img, rev, forkName, prompt, activity, reviewCmd, hosts, subjects, nil, loopcfg.ReviewWritesTasks, sink, peers, wake, observe, nil)
 	run.output = normalizeReviewVerdictOutput(run.output)
 	apply := func() error {
 		if len(run.concurrent) > 0 {

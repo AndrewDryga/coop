@@ -1660,7 +1660,7 @@ func (a *app) runForkLoop(repo, ws string, identity forkspace.Identity, agent st
 		defer func() { forkctl.NoteForkLoopExit(repo, identity, code, err) }()
 	}
 	if err := a.forkctl().RecoverRebase(repo, identity, controller); err != nil {
-		return 1, fmt.Errorf("fork %s: resume private rebase: %w", name, err)
+		return 1, fmt.Errorf("fork %s: resume private Git update: %w", name, err)
 	}
 	authorityQueues, err := forkCanonicalQueues(repo, queues)
 	if err != nil {
@@ -2000,7 +2000,11 @@ func (a *app) runForkLoop(repo, ws string, identity forkspace.Identity, agent st
 		default:
 			return 1, errors.New("fork scheduler returned an unknown assignment outcome")
 		}
-		if err := tasks.PrepareForkProjectionForRun(repo, assignment.Task.Root, assignment.Task.Item.ID, assignment.Owner); err != nil {
+		resumeReview, err := tasks.ResumeForkReview(repo, assignment.Owner, assignment.Task.Item.ID)
+		if err == nil && !resumeReview {
+			err = tasks.PrepareForkProjectionForRun(repo, assignment.Task.Root, assignment.Task.Item.ID, assignment.Owner)
+		}
+		if err != nil {
 			return 1, errors.Join(err, assignment.Lease.Release())
 		}
 		if err := assignment.Lease.Release(); err != nil {
@@ -2022,8 +2026,19 @@ func (a *app) runForkLoop(repo, ws string, identity forkspace.Identity, agent st
 			QueueID: record.Task.Ref.QueueID, TaskID: record.Task.Ref.TaskID, ID: record.Task.Ref.ID,
 			Assignment: assignment.Owner.AssignmentID,
 		}
+		var publish loop.ReviewPublisher
+		isolated, err := forkspace.IsolatedGeneration(repo, identity)
+		if err != nil {
+			return 1, err
+		}
+		if !isolated {
+			publish = func(ctx context.Context, update tasks.ForkReviewUpdate, plan tasks.PendingReviewPlan, before, source, head string) error {
+				return a.forkctl().InstallReview(ctx, repo, controller, assignment.Owner, update, plan, before, source, head)
+			}
+		}
 		code, runErr := a.forkLoopPass(loop.RunSpec{
-			Repo: ws, Image: img, Agent: agent,
+			PublishReview: publish,
+			Repo:          ws, Image: img, Agent: agent,
 			ForkName: name, ForkOwner: forkctl.ForkContainerOwner(repo, name, identity.Generation),
 			ForkGeneration: string(identity.Generation), ForkWorker: detached,
 			ActivityRepo: repo, ActivityKind: forkspace.ExecutionForkLoop, ActivityTask: activityTask,
@@ -2037,6 +2052,17 @@ func (a *app) runForkLoop(repo, ws string, identity forkspace.Identity, agent st
 		// so the fork stops for the decision only once nothing else is workable.
 		parked := runErr == nil && code == loopDecisionExit
 		if !parked && (runErr != nil || code != 0) {
+			// A pending or installed review owns the projected completion.
+			// Reopening here would detach the controller's exact subject.
+			if pending := forkspace.RequireNoRebaseInstall(repo, identity); pending != nil {
+				if errors.Is(runErr, forkctl.ErrRebaseWaiting) {
+					return 1, runErr
+				}
+				return 1, errors.Join(runErr, pending)
+			}
+			if resume, err := tasks.ResumeForkReview(repo, assignment.Owner, assignment.Task.Item.ID); err != nil || resume {
+				return 1, errors.Join(runErr, err)
+			}
 			// A provider or final-signoff failure is never review authority. If the execution-local
 			// queue reached done before the failure surfaced, restore it to in-progress first; then
 			// accept only the paused/blocked metadata so the exact generation can resume safely.

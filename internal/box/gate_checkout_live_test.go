@@ -312,3 +312,70 @@ git add source`)
 		})
 	}
 }
+
+func TestFilesystemForkReviewRuntime(t *testing.T) {
+	image := filesystemClientImage()
+	if image == "" || os.Getenv("COOP_FILESYSTEM_RUNTIME_TEST") != "1" {
+		t.Skip("requires explicit runtime qualification")
+	}
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	liveServiceState(t)
+	for _, backend := range []string{"bpf", "mounts"} {
+		if backend == "mounts" && os.Getenv("COOP_RUNTIME") == "container" {
+			continue
+		}
+		t.Run(backend, func(t *testing.T) {
+			cfg := &config.Config{ConfigDir: t.TempDir(), LocalDir: t.TempDir(), HomeInBox: "/home/node", BaseImage: image, Egress: "none", NoNewPrivileges: backend == "bpf", Memory: "512m", Pids: "128", CPUs: "1"}
+			spec, head := rebaseFixture(t)
+			g, attempt, err := NewForkReviewCheckout(cfg, spec, head)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() {
+				if err := g.Close(); err != nil {
+					t.Error(err)
+				}
+			}()
+			rt := fixtureRuntime(t, cfg)
+			for _, script := range []string{
+				`test "$(cat .agent/tasks/README.md)" = "original tasks"
+if echo nope > .agent/tasks/README.md; then exit 2; fi
+test ! -s .env.tracked
+test ! -s .local && test "$(cat .shared)" = approved
+git config box.review private
+echo reviewer > review-scratch
+echo reviewed > source
+git add source
+git -c user.name=Reviewer -c user.email=review@example.org commit -qm reviewed`,
+				`test "$(git config --get box.review)" = private
+test ! -s .local && test "$(cat review-scratch)" = reviewer
+test "$(git log -1 --format=%s)" = reviewed
+test "$(cat source)" = reviewed`,
+			} {
+				var output bytes.Buffer
+				var actual string
+				attempt.Image, attempt.Stdout, attempt.Stderr = image, &output, &output
+				attempt.OnFilesystemReport = func(r FilesystemReport) { actual = r.Backend }
+				attempt.Cmd = []string{"sh", "-ec", script}
+				if code, err := g.Run(cfg, rt, attempt); err != nil || code != 0 || actual != backend {
+					t.Fatalf("backend %s, exit %d: %v\n%s", actual, code, err, output.String())
+				}
+				if _, err := os.Stat(filepath.Join(spec.Repo, "review-scratch")); !os.IsNotExist(err) {
+					t.Fatalf("untracked scratch escaped: %v", err)
+				}
+				if forkspace.GitOut(spec.Repo, "rev-parse", "HEAD") != head || forkspace.GitOut(spec.Repo, "config", "box.review") != "" {
+					t.Fatal("review moved live Git")
+				}
+				for rel, want := range map[string]string{"source": "original", ".local": "private", ".agent/tasks/README.md": "original tasks"} {
+					data, err := os.ReadFile(filepath.Join(spec.Repo, rel))
+					if err != nil || string(data) != want {
+						t.Fatalf("live %s: %q %v", rel, data, err)
+					}
+				}
+			}
+			if err := g.Validate(); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}

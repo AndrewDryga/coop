@@ -68,6 +68,20 @@ func NewMergeGateCheckout(ctx context.Context, cfg *config.Config, parent, ws, f
 	return g, nil
 }
 
+// NewForkReviewCheckout starts a review on the same independent source
+// and queue layout as the fork checks. The caller owns it across retries.
+func NewForkReviewCheckout(cfg *config.Config, spec RunSpec, head string) (*GateCheckout, RunSpec, error) {
+	g, attempt, err := newRebaseCheckout(cfg, spec, head, "")
+	if err != nil {
+		return nil, RunSpec{}, err
+	}
+	if !g.preview {
+		return nil, RunSpec{}, errors.Join(errors.New("a private review requires an ordinary fork"), g.Close())
+	}
+	g.forkReview = true
+	return g, attempt, nil
+}
+
 // NewRebaseGateCheckout keeps the fork's execution identity, policy, guest
 // path and queue snapshots. Only the new working tree can reach the check.
 func NewRebaseGateCheckout(cfg *config.Config, spec RunSpec, head string) (*GateCheckout, RunSpec, error) {

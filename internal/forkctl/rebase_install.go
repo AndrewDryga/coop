@@ -20,6 +20,7 @@ import (
 // The record is host-owned and names objects, never a directory supplied
 // by the resolver. Recovery needs neither a live box nor its private .git.
 type rebaseInstall struct {
+	Review                                  *tasks.ForkReviewUpdate `json:",omitempty"`
 	Version                                 int
 	Fork                                    forkspace.Identity
 	Candidate, CandidateHead, CandidateTree string
@@ -44,6 +45,12 @@ func (i rebaseInstall) verify(repo string, controller forkspace.ExecutionRecord)
 	if _, err := os.Lstat(landIntentPath(repo, id)); !errors.Is(err, os.ErrNotExist) {
 		return errors.Join(errors.New("cannot install a rebase during fork landing"), err)
 	}
+	if i.Review != nil {
+		if i.Candidate != "" || i.Cause != "" || i.Onto != "" || i.Version != 1 {
+			return errors.New("conflicting fork publication authority")
+		}
+		return i.Review.Check(repo, id, i.Head, false)
+	}
 	candidate, current, err := tasks.ReadForkCandidate(repo, id)
 	if err != nil || !current || candidate.ID != i.Candidate || candidate.Head != i.CandidateHead || candidate.Tree != i.CandidateTree {
 		return errors.Join(errors.New("fork candidate changed while resolving the rebase"), err)
@@ -57,6 +64,9 @@ func (i rebaseInstall) verify(repo string, controller forkspace.ExecutionRecord)
 }
 
 func (i rebaseInstall) parentCurrent(repo string) error {
+	if i.Review != nil {
+		return nil // A fork review has no parent rebase target.
+	}
 	ref := "HEAD"
 	if i.Branch != "HEAD" {
 		ref = "refs/heads/" + i.Branch
@@ -76,7 +86,7 @@ func newRebaseInstall(candidate tasks.ForkCandidate, request tasks.ForkCandidate
 
 // ErrRebaseWaiting means the controller has taken custody of the complete
 // result. It is safe to retire the temporary working tree.
-var ErrRebaseWaiting = errors.New("a private rebase changes files this computer can run")
+var ErrRebaseWaiting = errors.New("a private fork update changes files this computer can run")
 
 // Keep an unmerged commit reachable during an arbitrarily long review.
 // This ref never controls which commit is installed. Creation and removal
@@ -118,11 +128,41 @@ func (i rebaseInstall) cancel(repo, path string, reason error) error {
 	return fmt.Errorf("%w. The resolution is saved in fork %s at %s (%s)", reason, i.Fork.Name, i.recoveryRef(), i.Head)
 }
 
+func (i rebaseInstall) digest() string {
+	if i.Review != nil {
+		return i.Review.Digest
+	}
+	return ""
+}
+
+// InstallReview installs only an audited descendant of the assigned work.
+// Acceptance of a Git update is separate from the review verdict.
+func (c *Control) InstallReview(ctx context.Context, repo string, controller forkspace.ExecutionRecord, owner tasks.ForkTaskOwner, expected tasks.ForkReviewUpdate, plan tasks.PendingReviewPlan, before, source, head string) error {
+	review, err := tasks.RequireForkReview(repo, owner.Fork, owner.AssignmentID, plan)
+	switch expected.Audit {
+	case "protected audit", "between audit":
+		review.Audit = expected.Audit
+	}
+	if err != nil || review != expected {
+		return errors.Join(errors.New("fork review changed while the reviewer was working"), err)
+	}
+	commits, err := tasks.ReviewCommits(source, plan.BaseHead, before, head, nil)
+	if err != nil || len(commits) == 0 || commits[len(commits)-1] != head {
+		return errors.Join(errors.New("invalid fork review history"), err)
+	}
+	i := rebaseInstall{Version: 1, Fork: owner.Fork, Review: &review}
+	return c.installForkUpdate(ctx, repo, controller, i, before, source, head)
+}
+
 // InstallRebase is called only after the host has accepted the completed
 // attempt and checked the rebase ancestry and task bindings. Transport one
 // commit closure. Do not adopt box refs, settings, index or operation files.
 func (c *Control) InstallRebase(ctx context.Context, repo string, controller forkspace.ExecutionRecord, candidate tasks.ForkCandidate, request tasks.ForkCandidateRebase, before, source, head string) error {
-	id := candidate.Fork
+	return c.installForkUpdate(ctx, repo, controller, newRebaseInstall(candidate, request), before, source, head)
+}
+
+func (c *Control) installForkUpdate(ctx context.Context, repo string, controller forkspace.ExecutionRecord, i rebaseInstall, before, source, head string) error {
+	id := i.Fork
 	ws := forkspace.Workspace(repo, id.Name)
 	unlock, err := forkspace.LockState(repo, id.Name)
 	if err != nil {
@@ -134,7 +174,6 @@ func (c *Control) InstallRebase(ctx context.Context, repo string, controller for
 	if exists, err := readIsolatedRecord(path, &pending); err != nil || exists {
 		return errors.Join(errors.New("an earlier rebase installation needs recovery"), err)
 	}
-	i := newRebaseInstall(candidate, request)
 	i.Head, i.Phase, i.Request = head, "prepared", randid.Hex(16)
 	if err := i.verify(repo, controller); err != nil {
 		return err
@@ -179,7 +218,7 @@ func (c *Control) InstallRebase(ctx context.Context, repo string, controller for
 	if err := i.parentCurrent(repo); err != nil {
 		return err
 	}
-	review, err := box.ReviewRebase(ctx, repo, id, before, head, i.Request)
+	review, err := box.ReviewForkUpdate(ctx, repo, id, before, head, i.Request, i.digest())
 	if err != nil {
 		return err
 	}
@@ -256,6 +295,9 @@ func inspectRebase(ws, expected string) (isolatedParent, error) {
 // can be a deliberate rollback and must never trigger a second ref move.
 func (i rebaseInstall) advance(ctx context.Context, repo string, controller forkspace.ExecutionRecord) error {
 	if err := i.verify(repo, controller); err != nil {
+		if i.Review != nil && i.Phase == "waiting" && errors.Is(err, tasks.ErrForkReviewStale) {
+			return i.cancel(repo, forkspace.RebaseInstallPath(repo, i.Fork), err)
+		}
 		return err
 	}
 	ws := forkspace.Workspace(repo, i.Fork.Name)
@@ -299,7 +341,7 @@ func (i rebaseInstall) advance(ctx context.Context, repo string, controller fork
 				return err
 			}
 		case "no":
-			return i.cancel(repo, path, errors.New("rebase declined, left the fork unchanged"))
+			return i.cancel(repo, path, errors.New("fork update declined, left the fork unchanged"))
 		default:
 			return fmt.Errorf("fork %s: %w. Run coop approve in the parent project, then resume the fork loop", i.Fork.Name, ErrRebaseWaiting)
 		}
@@ -316,7 +358,7 @@ func (i rebaseInstall) advance(ctx context.Context, repo string, controller fork
 					return i.cancel(repo, path, err)
 				}
 			}
-			review, err := box.ReviewRebase(ctx, repo, i.Fork, original.Head, i.Head, i.Request)
+			review, err := box.ReviewForkUpdate(ctx, repo, i.Fork, original.Head, i.Head, i.Request, i.digest())
 			if err != nil {
 				return err
 			}
@@ -366,7 +408,11 @@ func (i rebaseInstall) advance(ctx context.Context, repo string, controller fork
 		if err := writeIsolatedRecord(repo, path, i); err != nil {
 			return err
 		}
-		cas := forkspace.GitRefCommand(ctx, ws, "update-ref", "-m", "co:op fork rebase", "--no-deref", original.Target, i.Head, original.Head)
+		message := "co:op fork rebase"
+		if i.Review != nil {
+			message = "co:op fork review"
+		}
+		cas := forkspace.GitRefCommand(ctx, ws, "update-ref", "-m", message, "--no-deref", original.Target, i.Head, original.Head)
 		cas.Env = forkspace.IndependentGitEnv()
 		if err := cas.Run(); err != nil {
 			return fmt.Errorf("could not advance the fork after rebase: %w", err)
@@ -385,6 +431,11 @@ func (i rebaseInstall) advance(ctx context.Context, repo string, controller fork
 }
 
 func (i rebaseInstall) finish(repo, path string) error {
+	if i.Review != nil {
+		if err := i.Review.Check(repo, i.Fork, i.Head, true); err != nil {
+			return err
+		}
+	}
 	if err := removeStateRecord(repo, path); err != nil {
 		return err
 	}

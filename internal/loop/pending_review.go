@@ -301,6 +301,12 @@ func (c *Control) notePendingFinalReview(ids []string) {
 func checkpointReviewRecords(records []tasks.PendingReviewRecord, run reviewRunResult) {
 	if run.reviewEnd != "" {
 		for i := range records {
+			if run.forkUpdate != nil {
+				if records[i].Task.Ref.ID != run.forkUpdate.Subject {
+					continue
+				}
+				records[i].ForkUpdate = run.forkUpdate
+			}
 			records[i].EndHead = run.reviewEnd
 		}
 	}

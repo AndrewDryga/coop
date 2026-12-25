@@ -67,7 +67,7 @@ func TestReadOnlyReviewFallbackReusesPreparedServices(t *testing.T) {
 		{Provider: "claude", Accounts: []string{"second"}},
 	})
 	if _, err := c.runReview(context.Background(), repo, "image", rot, "", "review", "signoff", command,
-		[]string{repo}, []string{task.ID}, nil, loopcfg.ReviewWritesTasks, io.Discard, nil, nil, nil); err != nil {
+		[]string{repo}, []string{task.ID}, nil, loopcfg.ReviewWritesTasks, io.Discard, nil, nil, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if len(launches) != 2 || launches[0].ReuseServices || launches[0].Quiet || !launches[0].LoopPresentation ||
@@ -93,7 +93,7 @@ func TestReviewAttemptsNameTheirCause(t *testing.T) {
 		output := captureStderr(t, func() {
 			synctest.Test(t, func(t *testing.T) {
 				_, err = c.runReview(context.Background(), repo, "image", ladder.NewRotation([]agents.Target{{Provider: "claude"}}),
-					"", "review", "signoff", command, []string{repo}, []string{task.ID}, nil, loopcfg.ReviewWritesTasks, io.Discard, nil, nil, nil)
+					"", "review", "signoff", command, []string{repo}, []string{task.ID}, nil, loopcfg.ReviewWritesTasks, io.Discard, nil, nil, nil, nil)
 			})
 		})
 		return output, err
@@ -149,7 +149,7 @@ func TestReviewNamesTasksMovedToDoneOutsideTheLoop(t *testing.T) {
 	var err error
 	output := captureStderr(t, func() {
 		_, err = c.runReview(context.Background(), root, "image", ladder.NewRotation([]agents.Target{{Provider: "claude"}}),
-			"", "review", "signoff", command, []string{root}, []string{subject.ID}, nil, loopcfg.ReviewWritesTasks, io.Discard, nil, nil, nil)
+			"", "review", "signoff", command, []string{root}, []string{subject.ID}, nil, loopcfg.ReviewWritesTasks, io.Discard, nil, nil, nil, nil)
 	})
 	if err != nil {
 		t.Fatalf("review beside tasks moved outside the loop = %v\n%s", err, output)

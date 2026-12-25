@@ -24,6 +24,7 @@ import (
 // The loop retains the whole transaction. Approval can only record a
 // decision on this exact version. It never writes the individual files.
 type rebaseReview struct {
+	ReviewDigest           string `json:",omitempty"`
 	Parent                 string
 	Fork                   forkspace.Identity
 	Before, After, Request string
@@ -47,6 +48,9 @@ func (r HostFilesReview) RebaseFork() string {
 	return r.rebase.Fork.Name
 }
 
+// ForkReview reports whether this approval covers review commits.
+func (r HostFilesReview) ForkReview() bool { return r.rebase != nil && r.rebase.ReviewDigest != "" }
+
 type rebasePath struct {
 	path, trigger, settings    string
 	from, to, oldMode, newMode string
@@ -55,6 +59,12 @@ type rebasePath struct {
 // Collect the complete delta before deciding whether any part needs review.
 // Tracked editor settings remain ordinary Git edits.
 func ReviewRebase(ctx context.Context, parent string, id forkspace.Identity, before, after, request string) (HostFilesReview, error) {
+	return ReviewForkUpdate(ctx, parent, id, before, after, request, "")
+}
+
+// ReviewForkUpdate binds approval to a particular review receipt when
+// a writable reviewer produced the commits.
+func ReviewForkUpdate(ctx context.Context, parent string, id forkspace.Identity, before, after, request, digest string) (HostFilesReview, error) {
 	var empty HostFilesReview
 	if err := forkspace.ValidateGenerationWorkspace(parent, id); err != nil {
 		return empty, err
@@ -117,7 +127,7 @@ func ReviewRebase(ctx context.Context, parent string, id forkspace.Identity, bef
 	if len(delta) > maxHostFileCount {
 		return empty, errors.New("too many changes to review the rebase as one update")
 	}
-	group := HostFilesReview{Repo: ws, rebase: &rebaseReview{Parent: parent, Fork: id, Before: before, After: after, Request: request}}
+	group := HostFilesReview{Repo: ws, rebase: &rebaseReview{ReviewDigest: digest, Parent: parent, Fork: id, Before: before, After: after, Request: request}}
 	for _, target := range append(rules.git, named.targets...) {
 		group.rebase.Git = append(group.rebase.Git, target.Origin+"\x00"+target.Kind+"\x00"+target.Path)
 	}
@@ -140,10 +150,14 @@ func ReviewRebase(ctx context.Context, parent string, id forkspace.Identity, bef
 		}
 		return -1
 	})
+	origin := fmt.Sprintf("Fork %s rebase %s to %s. On resume the whole update goes to that fork for review.", id.Name, before, after)
+	if digest != "" {
+		origin = fmt.Sprintf("Review commits for fork %s from %s to %s. On resume the fork applies the whole update and continues its review.", id.Name, before, after)
+	}
 	helpers := map[string]bool{}
 	for _, p := range delta {
 		change := HostFileChange{Box: id.Name, Path: p.path, Trigger: p.trigger,
-			Origin: fmt.Sprintf("Fork %s rebase %s to %s. On resume the whole update goes to that fork for review.", id.Name, before, after)}
+			Origin: origin}
 		if change.Trigger == "" && !helpers[hostsurface.Key(p.path)] {
 			// Companion files can be huge, binary or links. Bind their precise
 			// Git identities without interpreting or disclosing their contents.
@@ -269,6 +283,7 @@ func waitingRebase(ctx context.Context, parent string, id forkspace.Identity) (H
 		Phase, Head, Request, Approval string
 		Fork                           forkspace.Identity
 		Original                       struct{ Head string }
+		Review                         struct{ Digest string }
 	}
 	if err = json.Unmarshal(body, &record); err != nil {
 		return empty, "", err
@@ -279,7 +294,7 @@ func waitingRebase(ctx context.Context, parent string, id forkspace.Identity) (H
 	if record.Version != 1 || record.Fork != id || record.Request == "" || len(record.Approval) != 64 {
 		return empty, "", ErrHostFilesChanged
 	}
-	group, err := ReviewRebase(ctx, parent, id, record.Original.Head, record.Head, record.Request)
+	group, err := ReviewForkUpdate(ctx, parent, id, record.Original.Head, record.Head, record.Request, record.Review.Digest)
 	if err != nil {
 		return empty, "", err
 	}

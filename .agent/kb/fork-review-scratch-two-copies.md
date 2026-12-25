@@ -2,7 +2,7 @@
 name: fork-review-scratch-two-copies
 description: forkctl and sessionsvc share Git transport but review different inputs
 subsystem: fork
-sources: [internal/forkctl/review.go, internal/forkctl/checks.go, internal/forkctl/merge.go, internal/forkctl/land.go, internal/forkctl/worktree_clean.go, internal/sessionsvc/review.go, internal/forkspace/git.go, internal/forkspace/create.go, internal/forkspace/review_copy.go, internal/box/gate_checkout.go, internal/forkctl/isolated_parent.go, internal/forkctl/rebase_install.go, internal/loop/rebase.go, internal/box/rebase_checkout.go, internal/box/rebase_review.go]
+sources: [internal/loop/fork_review.go, internal/tasks/fork_review_update.go, internal/forkctl/review.go, internal/forkctl/checks.go, internal/forkctl/merge.go, internal/forkctl/land.go, internal/forkctl/worktree_clean.go, internal/sessionsvc/review.go, internal/forkspace/git.go, internal/forkspace/create.go, internal/forkspace/review_copy.go, internal/box/gate_checkout.go, internal/forkctl/isolated_parent.go, internal/forkctl/rebase_install.go, internal/loop/rebase.go, internal/box/rebase_checkout.go, internal/box/rebase_review.go]
 updated: 2026-12-24
 ---
 
@@ -82,7 +82,20 @@ finish publication from its exact endpoint. A moving record only recognizes an
 already finished branch move. Replaying the move could undo a manual rollback.
 A native paused rebase belongs to the person using the checkout.
 
+A writable task review in an ordinary fork uses one private checkout across
+provider attempts. Completion windows and projected task authority stay in
+the original fork. Bind the pending record before starting. Keep its endpoint
+intact during the review. Require the same assignment, projection, receipt,
+review round, branch and original tip before importing audited descendants.
+An approval covers the entire update. The controller checkpoints the review
+endpoint before retiring its journal. On resume, an exact publication record
+returns to the outstanding review without reopening the worker commit.
+A format correction rechecks the installed tip and cannot add commits.
+A final candidate review still has read-only access.
+
 ## Changelog
+
+- 2026-12-24. Mapped writable task reviews and interrupted signoff after publication.
 
 - 2026-12-24. Updated ordinary merge checks, service reuse and recovery ownership.
 

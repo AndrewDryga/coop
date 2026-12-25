@@ -134,6 +134,14 @@ coop fork logs api --task <id>  # only that task's attempts
 [The loop](loop.md) explains how iterations work. [Parallel forks](loop.md#parallel-forks) shows how
 to run several forks at once and how `--tasks` chooses a queue.
 
+In an ordinary fork, a task reviewer with `writes: repo` works in a private copy.
+Retries keep that copy. The reviewer can commit fixes without changing your Git settings
+or staging. co:op checks the task and the commits before advancing the fork. If the update
+changes files that can run on your computer, use `coop approve` in the parent project,
+then resume the fork loop. The review continues after the update. Approval alone does
+not complete the task. If you edited the fork in the meantime, co:op keeps your edits and
+reports where it saved the reviewer's work.
+
 `coop fork ls` shows each fork's state and last activity, then its agent, branch, tasks and changes.
 A summary line at the end counts the forks and names the ones that failed, conflict with your
 branch or are ready to merge:
