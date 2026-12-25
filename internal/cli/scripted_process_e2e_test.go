@@ -448,14 +448,7 @@ func assertWorkerProcessMounts(t *testing.T, layout procharness.Layout, provider
 	localProcessCheckout(t, layout, run)
 	assertProcessMountSources(t, layout, layout.Repo, run.HostWorkdir, run.Workdir, provider, account, run.Mounts)
 }
-func assertProcessMounts(t *testing.T, layout procharness.Layout, provider, account string, mounts []processMount) {
-	assertProcessMountsAtTarget(t, layout, layout.Repo, processTracePath(layout.Root, layout.Repo), provider, account, mounts)
-}
 
-func assertProcessMountsAtTarget(t *testing.T, layout procharness.Layout, repo, repoTarget, provider, account string, mounts []processMount) {
-	t.Helper()
-	assertProcessMountSources(t, layout, repo, processTracePath(layout.Root, repo), repoTarget, provider, account, mounts)
-}
 func assertProcessMountSources(t *testing.T, layout procharness.Layout, repo, repoSource, repoTarget, provider, account string, mounts []processMount) {
 	t.Helper()
 	profileSource := processNativeHome(t, layout, provider, account, repo)
