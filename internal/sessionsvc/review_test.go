@@ -23,6 +23,40 @@ import (
 	"github.com/AndrewDryga/coop/internal/workerproto"
 )
 
+func assertIndependentReviewGate(t *testing.T, request ReviewGateRequest) {
+	t.Helper()
+	root := filepath.Dir(request.Candidate)
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if !strings.HasPrefix(entry.Name(), request.OperationID+"-") || entry.Name() == filepath.Base(request.Candidate) {
+			continue
+		}
+		if data, err := os.ReadFile(filepath.Join(request.Candidate, "change.txt")); err != nil || string(data) != "reviewed\n" {
+			t.Fatalf("check inherited local checkout conversions: %q, %v", data, err)
+		}
+		frozen := filepath.Join(root, entry.Name())
+		head := sessionWorkspaceGit(t, frozen, "rev-parse", "HEAD")
+		if got := sessionWorkspaceGit(t, request.Candidate, "rev-parse", "HEAD"); got != head {
+			t.Fatalf("gate received %s instead of frozen commit %s", got, head)
+		}
+		for _, name := range []string{"change.txt", ".git/index", ".git/objects/" + head[:2] + "/" + head[2:]} {
+			original, err := os.Stat(filepath.Join(frozen, name))
+			if err != nil {
+				t.Fatal(err)
+			}
+			copyInfo, err := os.Stat(filepath.Join(request.Candidate, name))
+			if err != nil || os.SameFile(original, copyInfo) {
+				t.Fatalf("gate needs its own %s: %v", name, err)
+			}
+		}
+		return
+	}
+	t.Fatal("no independent frozen review candidate during gate")
+}
+
 func TestSessionServiceRunReviewCleanGreenReplayAndIsolation(t *testing.T) {
 	repo, _ := gitrepo.NewCommitted(t)
 	var gateCalls atomic.Int32
@@ -31,6 +65,7 @@ func TestSessionServiceRunReviewCleanGreenReplayAndIsolation(t *testing.T) {
 	service := newReviewTestService(t, repo, 1<<20, ReviewGateFunc(func(_ context.Context, request ReviewGateRequest) (ReviewGateResult, error) {
 		gateCalls.Add(1)
 		gateRequest = request
+		assertIndependentReviewGate(t, request)
 		if request.Repository != stagedRepository || request.Repository == repo || request.Candidate == request.Repository || request.Candidate == repo || !pathExists(request.Candidate) {
 			t.Errorf("gate inputs = (%q, %q)", request.Repository, request.Candidate)
 		}
@@ -51,6 +86,11 @@ func TestSessionServiceRunReviewCleanGreenReplayAndIsolation(t *testing.T) {
 	parentBefore, sourceBefore := reviewSourceSnapshot(repo), reviewSourceSnapshot(sess.Workspace)
 	tmp := t.TempDir()
 	t.Setenv("TMPDIR", tmp)
+	global := filepath.Join(t.TempDir(), "gitconfig")
+	if err := os.WriteFile(global, []byte("[core]\n\tautocrlf = true\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GIT_CONFIG_GLOBAL", global)
 
 	dossier, err := service.RunReview(context.Background(), "review-clean", RunReviewRequest{SessionID: sess.ID, ExpectedRevision: sess.Revision})
 	if err != nil {
@@ -413,6 +453,12 @@ func TestSessionServiceRunReviewAllowsBuildOutputButRejectsSourceMutation(t *tes
 				}
 			},
 			wantPublish: true,
+		},
+		{
+			name: "changed check base",
+			gateWrite: func(t *testing.T, candidate string) {
+				sessionWorkspaceGit(t, candidate, "update-ref", "refs/coop/session-parent", "HEAD")
+			},
 		},
 		{
 			name: "tracked mutation hidden by index",

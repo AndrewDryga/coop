@@ -641,19 +641,29 @@ func (s *Service) executeReviewIntent(ctx context.Context, op session.Operation,
 	}
 	var gateResult ReviewGateResult
 	if s.reviewGate != nil {
+		// Only the second checkout reaches the worker. Scanning, rendering
+		// and retention must never read a store the check could write.
+		check, copyErr := s.copyReviewForGate(ctx, op.ID, candidate, candidateHead, candidateTree)
+		if copyErr != nil {
+			return ReviewDossier{}, s.failServiceOperation(ctx, op.ID, fmt.Errorf("prepare review gate: %w", copyErr))
+		}
+		defer check.cleanup()
 		gateEnvironment := maps.Clone(policy.Environment)
 		for key, value := range policy.Check.Environment {
 			gateEnvironment[key] = value
 		}
 		gateLog, openErr := s.openReviewGateOutput(op.ID)
 		gateResult, err = s.reviewGate.Run(ctx, ReviewGateRequest{
-			Repository: intent.Repository, Candidate: candidate.dir, StateRoot: s.stateRoot, OperationID: op.ID,
+			Repository: intent.Repository, Candidate: check.dir, StateRoot: s.stateRoot, OperationID: op.ID,
 			SessionID: bound.ID, JobDigest: bound.JobDigest, NetworkMode: string(policy.Egress.Mode),
 			NetworkFingerprint: bound.NetworkFingerprint, NetworkQualification: bound.NetworkQualification,
 			Command: append([]string(nil), policy.Check.Argv...), Environment: gateEnvironment, Resources: policy.Resources, Runtime: policy.Runtime,
 			Output: gateLog,
 		})
 		output := gateLog.finish(gateResult, openErr)
+		if err == nil && !check.matches(ctx, candidateHead, candidateTree) {
+			dossier.NotPublishableReasons = append(dossier.NotPublishableReasons, "gate_modified_candidate")
+		}
 		if err == nil && (gateResult.Configured || gateResult.StartupError != "" || output.Bytes > 0) {
 			dossier.GateOutput = output
 		} else if path, pathErr := s.reviewGateOutputPath(op.ID); pathErr == nil {
@@ -771,7 +781,7 @@ func nameReviewDefaultBranch(ctx context.Context, dir string, source *session.So
 	return forkspace.GitRefCommand(ctx, dir, "update-ref", "refs/remotes/origin/"+branch, commit).Run()
 }
 
-func (s *Service) newReviewScratch(ctx context.Context, operationID, repo, commit string) (reviewScratch, error) {
+func (s *Service) allocateReviewScratch(operationID string) (reviewScratch, error) {
 	path, err := s.reviewCandidatePath(operationID)
 	if err != nil {
 		return reviewScratch{}, err
@@ -784,8 +794,44 @@ func (s *Service) newReviewScratch(ctx context.Context, operationID, repo, commi
 	if err != nil {
 		return reviewScratch{}, err
 	}
-	c := reviewScratch{dir: dir}
-	if err := forkspace.GitClonePinnedContext(ctx, repo, dir, commit); err != nil {
+	return reviewScratch{dir: dir}, nil
+}
+
+func (s *Service) copyReviewForGate(ctx context.Context, operationID string, source reviewScratch, head, tree string) (reviewScratch, error) {
+	check, err := s.allocateReviewScratch(operationID)
+	if err != nil {
+		return reviewScratch{}, err
+	}
+	check.base, check.name = source.base, source.name
+	err = forkspace.CopyReviewStore(ctx, source.dir, check.dir, head, check.name)
+	if err == nil {
+		err = forkspace.CheckoutIndependent(ctx, check.dir, head, check.name)
+	}
+	if err == nil {
+		err = materializeSessionSubmodules(ctx, source.dir, check.dir, head)
+	}
+	if err != nil {
+		check.cleanup()
+		return reviewScratch{}, err
+	}
+	if !check.matches(ctx, head, tree) {
+		check.cleanup()
+		return reviewScratch{}, errors.Join(errors.New("review copy does not match the frozen candidate"), ctx.Err())
+	}
+	return check, nil
+}
+
+func (c reviewScratch) matches(ctx context.Context, head, tree string) bool {
+	base, err := sessionWorkspaceCommitContext(ctx, c.dir, "refs/coop/session-parent")
+	return err == nil && base == c.base && ReviewCandidateUnchanged(c.dir, c.name, head, tree)
+}
+
+func (s *Service) newReviewScratch(ctx context.Context, operationID, repo, commit string) (reviewScratch, error) {
+	c, err := s.allocateReviewScratch(operationID)
+	if err != nil {
+		return reviewScratch{}, err
+	}
+	if err := forkspace.GitClonePinnedContext(ctx, repo, c.dir, commit); err != nil {
 		c.cleanup()
 		return reviewScratch{}, fmt.Errorf("clone parent into review scratch: %w", err)
 	}

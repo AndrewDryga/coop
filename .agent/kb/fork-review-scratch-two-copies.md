@@ -41,6 +41,13 @@ exited successfully. Keep the edits and the rebased task intent so the user
 can resolve the change and retry. These checks compare the two endpoints.
 They do not isolate individual commands from concurrent writers.
 
+The controller's gate gets a separate working tree with the same frozen commit,
+named session parent, default branch and independent Git objects. Use the controller's
+checkout environment before hydrating LFS and recursive modules. Ordinary local
+conversion settings can otherwise change bytes before the first command. Check
+the gate tree and its parent ref again after the run. Scan, render and retain only
+from the original, which stays outside the worker mounts.
+
 Session review rebuilds an existing intent. It verifies the captured parent and
 source commits and trees plus the creation base ancestry. The preview anchors
 to current commits and cannot replace that verification.
@@ -55,6 +62,8 @@ Keep the anchoring and replay decisions in each owner. Revisit that split if
 both start accepting the same captured intent. See [[fork-lifecycle-state-file]].
 
 ## Changelog
+
+- 2026-12-24 — Keep the frozen session review separate from its checker and services.
 
 - 2026-12-24 — Bind ordinary merge results to the checked branch, parent and clean tracked tree.
 

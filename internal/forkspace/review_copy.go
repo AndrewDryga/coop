@@ -13,6 +13,15 @@ import (
 // no other writers. Keep its exact refs and projected settings without
 // packing the entire history again. No writable inode crosses to the gate.
 func CopyReviewCheckout(ctx context.Context, preview, dst, head, branch string) error {
+	if err := CopyReviewStore(ctx, preview, dst, head, branch); err != nil {
+		return err
+	}
+	return GitSwitchBranch(ctx, dst, branch)
+}
+
+// CopyReviewStore copies the same host-owned preview metadata without
+// checkout conversions. Controller jobs materialize it with CheckoutIndependent.
+func CopyReviewStore(ctx context.Context, preview, dst, head, branch string) error {
 	if err := ValidateIndependentGit(preview); err != nil {
 		return err
 	}
@@ -73,5 +82,5 @@ func CopyReviewCheckout(ctx context.Context, preview, dst, head, branch string) 
 	if id, err := ObserveGit(ctx, dst, "rev-parse", "--verify", "refs/heads/"+branch+"^{commit}"); err != nil || string(id) != head+"\n" {
 		return errors.Join(errors.New("review copy does not contain the pinned branch"), err)
 	}
-	return GitSwitchBranch(ctx, dst, branch)
+	return nil
 }
