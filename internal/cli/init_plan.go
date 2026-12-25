@@ -374,7 +374,7 @@ type initChangeJSON struct {
 }
 
 type initEffectJSON struct {
-	Hooks *initHookActivation `json:"hooks,omitempty"`
+	Hooks *scaffold.HookActivation `json:"hooks,omitempty"`
 	// Kind is git_init, git_config, git_hook or settings_file.
 	Kind   string `json:"kind"`
 	Detail string `json:"detail"`
@@ -636,6 +636,10 @@ func (a *app) initPreview(repo string, p initPreview, c initChoices) (int, error
 		return 1, setupFailure(repo, err)
 	}
 	if err := a.writeMCPStub(); err != nil {
+		return 1, setupFailure(repo, err)
+	}
+	done.notices, err = box.FinishSetup(context.Background(), repo, c.langs, done.notices, false)
+	if err != nil {
 		return 1, setupFailure(repo, err)
 	}
 	out.Applied = true

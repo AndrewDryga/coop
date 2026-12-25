@@ -976,7 +976,7 @@ const TASK_STEPS: &[&str] = &[
     "project-menu", "queue-menu", "missing", "worktree-wait", "long-queues", "fork-queue", "net-loading",
     "unread-destination", "service-rules", "approval", "blocked", "approval-files", "approval-wait", "approval-saving",
     "approval-personal", "approval-refused", "approval-unread", "approval-range", "approval-rules", "unapproved", "signing", "host-files", "approval-host-files",
-    "approval-mcp", "approval-skills", "approval-worker", "approval-all", "approval-roles", "approval-accounts", "approval-folders", "approval-fork", "approval-ssh", "approval-ssh-keys", "services", "services-files",
+    "approval-mcp", "approval-skills", "approval-worker", "approval-setup", "approval-all", "approval-roles", "approval-accounts", "approval-folders", "approval-fork", "approval-ssh", "approval-ssh-keys", "services", "services-files",
     "services-started", "serve", "serve-restart", "serve-started", "serve-uses", "serve-downloading",
     "preview", "preview-starting", "preview-running", "preview-failed", "services-refused", "services-in",
     "approval-terminal", "stuck", "new", "opening", "opening-late", "open", "folder", "attach",
@@ -2858,6 +2858,16 @@ fn main() {
                                 shell.approve = Some(approve::Session::simulated(project, Some(doc)));
                             }
                             // A task update that needs approval before review.
+                            ("approval-setup", project) => {
+                                shell.open_approval(project, cx);
+                                let doc = serde_json::json!({"version": 2, "project": project, "pending": false,
+                                    "host_files": {"setup":true, "digest":"demo", "changes":[
+                                        {"path":".githooks","path_display":".githooks","operation":"enable","origin":"coop init",
+                                         "trigger":"Git can run these hooks in every worktree on this computer.",
+                                         "diff":[{"kind":"add","text":"core.hooksPath = .githooks"},
+                                                 {"kind":"note","text":"Executable \".githooks/pre-push\""}]}]}});
+                                shell.approve = Some(approve::Session::simulated(project, Some(doc)));
+                            }
                             ("approval-worker", project) => {
                                 shell.open_approval(project, cx);
                                 let doc = serde_json::json!({"version": 2, "project": project, "pending": false,

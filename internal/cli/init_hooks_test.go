@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/AndrewDryga/coop/internal/box"
 	"github.com/AndrewDryga/coop/internal/scaffold"
 )
 
@@ -209,5 +210,149 @@ func TestInitHookRedirectedWorktreeHoldsActivation(t *testing.T) {
 	plan.reviewHooks(repo)
 	if plan.heldHooks == nil || len(plan.Effects) != 0 {
 		t.Fatal("did not hold unverified effective worktree")
+	}
+}
+
+func TestOrdinaryInitHookApproval(t *testing.T) {
+	for _, which := range []string{"generated", "custom", "decline", "configured", "changed", "claude", "both"} {
+		t.Run(which, func(t *testing.T) {
+			t.Setenv("XDG_STATE_HOME", t.TempDir())
+			hermeticGit(t)
+			const hook = ".githooks/pre-push"
+			const gate = ".claude/hooks/commit-gate.sh"
+			files := map[string]string{}
+			if which != "generated" && which != "claude" {
+				files[hook] = "existing hook\n"
+			}
+			claude := which == "claude" || which == "both"
+			if claude {
+				files[gate] = "custom gate\n"
+			}
+			f := planFixture{agent: "claude", files: files}
+			if which == "configured" {
+				f.hooks = "local-hooks"
+			}
+			a, repo := f.build(t)
+			for path := range files {
+				if err := os.Chmod(filepath.Join(repo, path), 0755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			setup := func() {
+				t.Helper()
+				if code, err := a.cmdInit([]string{"--services", "none", "--agents", "claude"}); code != 0 || err != nil {
+					t.Fatal(code, err)
+				}
+			}
+			groups := func() []box.HostFilesReview {
+				t.Helper()
+				g, err := box.ReviewApprovalGroups(a.cfg, repo)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return g
+			}
+			setup()
+			want := ""
+			switch which {
+			case "generated", "claude":
+				want = ".githooks"
+			case "configured":
+				want = f.hooks
+			}
+			if got := scaffold.HooksPath(repo); got != want {
+				t.Fatalf("hooksPath = %q, want %q", got, want)
+			}
+			settings := filepath.Join(repo, ".claude/settings.json")
+			if _, err := os.Lstat(settings); claude && !os.IsNotExist(err) || !claude && err != nil {
+				t.Fatalf("settings before answer: %v", err)
+			}
+			if which == "configured" || which == "generated" {
+				if len(groups()) != 0 {
+					t.Fatal("routine setup asked for review")
+				}
+				return
+			}
+			g := groups()
+			if len(g) != 1 {
+				t.Fatalf("groups = %v", g)
+			}
+			r := g[0]
+			if got := groups(); len(got) != 1 || got[0].Digest() != r.Digest() {
+				t.Fatal("lost pending review")
+			}
+			if which == "decline" {
+				if _, err := r.Dismiss(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+				setup()
+				if len(groups()) != 0 || scaffold.HooksPath(repo) != "" {
+					t.Fatal("declined files reactivated")
+				}
+				return
+			}
+			if which == "changed" {
+				if err := os.WriteFile(filepath.Join(repo, hook), []byte("changed"), 0755); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := r.Publish(t.Context()); err == nil || scaffold.HooksPath(repo) != "" {
+					t.Fatal("stale approval applied")
+				}
+				return
+			}
+			if _, err := r.Publish(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if len(groups()) != 0 || scaffold.HooksPath(repo) != ".githooks" {
+				t.Fatal("did not enable reviewed hooks")
+			}
+			if _, err := os.Stat(settings); err != nil {
+				t.Fatal(err)
+			}
+			for path, want := range files {
+				if got, err := os.ReadFile(filepath.Join(repo, path)); err != nil || string(got) != want {
+					t.Errorf("%s changed: %v", path, err)
+				}
+			}
+		})
+	}
+}
+
+func TestInitHookApplyDefersCustomClaudeGate(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	hermeticGit(t)
+	const gate = ".claude/hooks/commit-gate.sh"
+	a, repo := planFixture{agent: "claude", files: map[string]string{gate: "custom\n"}}.build(t)
+	if err := os.Chmod(filepath.Join(repo, gate), 0755); err != nil {
+		t.Fatal(err)
+	}
+	var plan initPlanJSON
+	opts := []string{"--json", "--agents", "claude", "--services", "none"}
+	if code := runInitJSON(t, a, append([]string{"--plan"}, opts...), &plan); code != 0 {
+		t.Fatal(code)
+	}
+	if groups, err := box.ReviewApprovalGroups(a.cfg, repo); err != nil || len(groups) != 0 {
+		t.Fatalf("preview persisted a proposal: %v %v", groups, err)
+	}
+	var apply initApplyJSON
+	if code := runInitJSON(t, a, append([]string{"--apply", plan.Digest}, opts...), &apply); code != 0 || !apply.Applied || len(apply.Differences) != 0 {
+		t.Fatalf("apply %d: %+v", code, apply)
+	}
+	if _, err := os.Stat(filepath.Join(repo, ".claude/settings.json")); !os.IsNotExist(err) {
+		t.Fatal("unreviewed gate enabled")
+	}
+	groups, err := box.ReviewApprovalGroups(a.cfg, repo)
+	if err != nil || len(groups) != 1 || !groups[0].Setup() {
+		t.Fatalf("approval missing: %v %v", groups, err)
+	}
+	doc := hostFilesDocument(groups[0])
+	if !doc.Setup || len(doc.Changes) != 1 || !strings.Contains(doc.Changes[0].Trigger, "every Bash command") {
+		t.Fatal("incomplete disclosure")
+	}
+	if err := os.Chmod(filepath.Join(repo, gate), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := groups[0].Publish(t.Context()); err == nil {
+		t.Fatal("stale gate mode accepted")
 	}
 }

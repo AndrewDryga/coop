@@ -25,6 +25,7 @@ const (
 
 // approveHostFilesJSON is the host files review in coop approve --json.
 type approveHostFilesJSON struct {
+	Setup        bool   `json:"setup,omitempty"`
 	PersonalKind string `json:"personal_kind,omitempty"`
 	RebaseFork   string `json:"rebase_fork,omitempty"`
 	WorkerTask   string `json:"worker_task,omitempty"`
@@ -85,12 +86,15 @@ func hostFilesDocument(review box.HostFilesReview) *approveHostFilesJSON {
 	if !review.Pending() {
 		return nil
 	}
-	doc := &approveHostFilesJSON{PersonalKind: review.PersonalKind(), RebaseFork: review.RebaseFork(), WorkerTask: review.WorkerTask(), ForkReview: review.ForkReview(), Digest: review.Digest(), Changes: make([]approveHostFileJSON, 0, len(review.Changes))}
+	doc := &approveHostFilesJSON{Setup: review.Setup(), PersonalKind: review.PersonalKind(), RebaseFork: review.RebaseFork(), WorkerTask: review.WorkerTask(), ForkReview: review.ForkReview(), Digest: review.Digest(), Changes: make([]approveHostFileJSON, 0, len(review.Changes))}
 	for _, c := range review.Changes {
 		entry := approveHostFileJSON{Path: c.Path, PathDisplay: ui.SafeInline(c.Path), Operation: c.Operation, Trigger: c.Trigger,
 			Box: c.Box, Origin: ui.SafeInline(c.Origin), BoxRunning: c.Running, BaseSHA256: c.BaseSHA256, CandidateSHA256: c.CandidateSHA256,
 			BaseMode: hostFileMode(c.BaseSHA256, c.BaseMode), Mode: hostFileMode(c.CandidateSHA256, c.Mode),
 			Refused: ui.SafeInline(c.Refused), Conflict: ui.SafeInline(c.Conflict), Applied: c.Applied}
+		if c.Operation == "enable" {
+			entry.Mode = ""
+		}
 		if utf8.ValidString(c.Location) {
 			entry.Location = c.Location
 		}
@@ -105,7 +109,7 @@ func hostFilesDocument(review box.HostFilesReview) *approveHostFilesJSON {
 		for _, command := range c.Unread {
 			entry.Unread = append(entry.Unread, ui.SafeInline(command))
 		}
-		if !c.Applicable() {
+		if !c.Applicable() && !review.Setup() {
 			if folder := review.CandidateFolder(c.Box); utf8.ValidString(folder) {
 				entry.CandidateFolder = folder
 			}
@@ -156,6 +160,9 @@ func writeHostFilesReview(w io.Writer, pal ui.Palette, review box.HostFilesRevie
 	}
 	plain := func(s string) string { return s }
 	heading := "Files that run on this computer"
+	if review.Setup() {
+		heading = "Hooks from coop init"
+	}
 	if kind := review.PersonalKind(); kind != "" {
 		heading = "Personal " + kind + " for future sessions"
 	}
@@ -204,7 +211,9 @@ func writeHostFilesReview(w io.Writer, pal ui.Palette, review box.HostFilesRevie
 		case c.BaseSHA256 != "":
 			row("sha256", c.BaseSHA256[:12]+" -> removed")
 		}
-		row("mode", hostFileMode(c.CandidateSHA256, c.Mode))
+		if c.Operation != "enable" {
+			row("mode", hostFileMode(c.CandidateSHA256, c.Mode))
+		}
 		row("read it", ui.SafeInline(c.Location))
 		for _, name := range c.Names {
 			chosen("names", ui.SafeInline(name)+"  writable in running boxes")
@@ -217,7 +226,7 @@ func writeHostFilesReview(w io.Writer, pal ui.Palette, review box.HostFilesRevie
 		}
 		chosen("refused", ui.SafeInline(c.Refused))
 		chosen("conflict", ui.SafeInline(c.Conflict))
-		if !c.Applicable() {
+		if !c.Applicable() && !review.Setup() {
 			row("proposal", ui.SafeInline(review.CandidateFolder(c.Box)))
 		}
 		for _, line := range c.Diff {
@@ -269,6 +278,9 @@ func approveHostFilesGroup(ctx context.Context, w io.Writer, review box.HostFile
 		return hostFilesAnswered(0, result, err)
 	}
 	prompt := hostFilesPrompt
+	if review.Setup() {
+		prompt = "Enable these hooks on this computer?"
+	}
 	if kind := review.PersonalKind(); kind != "" {
 		prompt = "Use these personal " + kind + " in future sessions for this project?"
 	}
@@ -312,6 +324,10 @@ func (a *app) answerHostFiles(ctx context.Context, repo, digest string, yes bool
 
 func publishHostFiles(ctx context.Context, review box.HostFilesReview) (int, error) {
 	result, err := review.Publish(ctx)
+	if review.Setup() && err == nil {
+		ui.OK("Setup hooks enabled")
+		result.Published = nil
+	}
 	if name := review.RebaseFork(); name != "" && err == nil {
 		ui.OK("Approved the Git update. Resume the loop for fork %s to apply it.", ui.SafeInline(name))
 	}

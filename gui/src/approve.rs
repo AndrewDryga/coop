@@ -135,6 +135,7 @@ pub struct FileChange {
     pub rebase_fork: String,
     pub fork_review: bool,
     pub worker_task: String,
+    pub setup: bool,
     /// The path as coop prints it for a person, and create, modify, delete or mode.
     pub path: String,
     pub operation: String,
@@ -999,7 +1000,7 @@ fn group_changes(files: &Value) -> Vec<FileChange> {
                     _ => row('$', 0, said),
                 });
             }
-            FileChange { worker_task: files["worker_task"].as_str().map(drawn).unwrap_or_default(), fork_review: files["fork_review"].as_bool().unwrap_or(false), rebase_fork: files["rebase_fork"].as_str().map(drawn).unwrap_or_default(), kind: files["personal_kind"].as_str().unwrap_or("").to_string(), path: text(c, "path_display"), operation: text(c, "operation"), left_out: !refused.is_empty() || !conflict.is_empty(), origin: text(c, "origin"), location: c["location"].as_str().unwrap_or("").to_string(), rows }
+            FileChange { setup: files["setup"].as_bool().unwrap_or(false), worker_task: files["worker_task"].as_str().map(drawn).unwrap_or_default(), fork_review: files["fork_review"].as_bool().unwrap_or(false), rebase_fork: files["rebase_fork"].as_str().map(drawn).unwrap_or_default(), kind: files["personal_kind"].as_str().unwrap_or("").to_string(), path: text(c, "path_display"), operation: text(c, "operation"), left_out: !refused.is_empty() || !conflict.is_empty(), origin: text(c, "origin"), location: c["location"].as_str().unwrap_or("").to_string(), rows }
         })
         .collect()
 }
@@ -2554,6 +2555,17 @@ esac
         let mut null = doc;
         null["host_files"] = Value::Null;
         assert!(Session::simulated("p", Some(null)).review().host_files.is_none());
+    }
+
+    #[test]
+    fn setup_hooks_keep_their_own_digest_and_origin() {
+        let doc = json!({"host_files": {"setup": true, "digest": "hooks", "changes": [
+            {"operation": "enable", "path_display": ".githooks", "origin": "coop init"}]}});
+        let files = host_files_changes(&doc);
+        assert!(files[0].setup);
+        assert_eq!(files[0].origin, "coop init");
+        assert_eq!(host_files_args(&doc, true)[0][2], "hooks");
+        assert_eq!(host_files_args(&doc, false)[0][2], "hooks");
     }
 
     /// Every group of files is asked about at once, and each is answered by its own digest.

@@ -654,6 +654,12 @@ hold other sessions open. <code>coop init</code> sets the hook up in new project
 </table></div></div>
 <p>Git tracks the hook files, but <code>core.hooksPath</code> is local, so run <code>coop init</code> in each new clone to
 enable them there. To skip the check for one commit, use <code>git commit --no-verify</code>.</p>
+<p>A fresh setup enables the generated checks automatically. If enabling Git hooks would
+also run existing scripts, <code>coop init</code> lists them for review in <code>coop approve</code>. The
+review includes linked worktrees. A setup plan can also include those hooks directly.
+If new Claude settings would run a custom commit gate, review it in <code>coop approve</code>.
+Claude can run that script before every Bash command. Declining leaves your files
+in place. Other programs can still run hooks they already have enabled.</p>
 <p>The tracked <code>.githooks/prepare-commit-msg</code> hook calls co:op&#39;s box-attribution hook when a box
 mounts it, and does nothing on a normal host.</p>
 <p><code>coop init</code> leaves an existing custom <code>core.hooksPath</code> unchanged. Copy both tracked hooks into

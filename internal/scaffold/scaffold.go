@@ -116,6 +116,25 @@ func initProject(repo, stack string, gateLangs, agentDirs []string, configure bo
 		if has(name) {
 			layout = ag.Scaffold().Project
 		}
+		if gate := ag.Scaffold().CommitGate; gate != nil && layout.CommitGatePath != "" {
+			// A settings file may turn on a script the project already has.
+			// Install and check its target before writing the settings.
+			body := GeneratedGate(name, gateLangs)
+			if err := s.writeContentIfAbsent(filepath.Join(repo, layout.CommitGatePath), body, 0o755); err != nil {
+				return s.notices, err
+			}
+			if has(name) && len(layout.Files) == 1 && (!configure || !stockGate(repo, layout.CommitGatePath, body)) {
+				if _, err := os.Lstat(filepath.Join(repo, layout.Files[0].Path)); errors.Is(err, os.ErrNotExist) {
+					s.notices = append(s.notices, Notice{
+						Headline:    "co:op kept your " + name + " commit hook",
+						Reason:      "Creating " + layout.Files[0].Path + " would enable an existing script.",
+						Action:      "Run coop approve to review it first.",
+						PendingGate: name,
+					})
+					continue
+				}
+			}
+		}
 		for _, f := range layout.Files {
 			files = append(files, scaffFile{filepath.Join(repo, f.Path), f.Template, f.Mode})
 		}
@@ -204,7 +223,7 @@ func initProject(repo, stack string, gateLangs, agentDirs []string, configure bo
 	}
 	// The shared Claude fallback needs the same stack-aware commit gate even when the repo keeps no
 	// project .claude/ adapter. A selected Claude adapter also receives its project copy.
-	if err := s.installGitHooks(gateLangs, agentDirs, configure); err != nil {
+	if err := s.installGitHooks(gateLangs, configure); err != nil {
 		return s.notices, err
 	}
 
@@ -238,6 +257,8 @@ type Notice struct {
 	Headline string
 	Reason   string
 	Action   string
+	// PendingGate identifies the adapter whose settings need review.
+	PendingGate string
 }
 
 // Validate and render before any scaffold or Git hook writes. Re-init follows the
@@ -551,7 +572,7 @@ func (s *scaffolder) copySkills() error {
 // installGitHooks generates the tracked git hooks and Claude's commit gate — the project-scoped
 // copy when the repo keeps a .claude/ adapter, the .agent/claude/ fallback otherwise. A repo with
 // no detected stack gets a neutral gate. A user's custom hooksPath or existing hook is never clobbered.
-func (s *scaffolder) installGitHooks(langs, agentDirs []string, configure bool) error {
+func (s *scaffolder) installGitHooks(langs []string, configure bool) error {
 	if err := s.writeContentIfAbsent(filepath.Join(s.repo, ".githooks", "pre-commit"), preCommitHook(langs), 0o755); err != nil {
 		return err
 	}
@@ -565,25 +586,6 @@ func (s *scaffolder) installGitHooks(langs, agentDirs []string, configure bool) 
 	// path whose documented composition contract preserves non-regular entries.
 	if !prepareExists {
 		if err := s.writeContentIfAbsent(preparePath, prepareCommitMsgChainHook, 0o755); err != nil {
-			return err
-		}
-	}
-	for _, name := range agents.Names() {
-		ag, _ := agents.Get(name)
-		spec := ag.Scaffold()
-		if spec.CommitGate == nil {
-			continue
-		}
-		layout := spec.Fallback
-		if slices.Contains(agentDirs, name) {
-			layout = spec.Project
-		}
-		if layout.CommitGatePath == "" {
-			continue
-		}
-		gate := spec.CommitGate
-		body := gate.Prefix + gateBody(langs, gate.FailureCode) + gate.Suffix
-		if err := s.writeContentIfAbsent(filepath.Join(s.repo, layout.CommitGatePath), body, 0o755); err != nil {
 			return err
 		}
 	}

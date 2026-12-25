@@ -790,8 +790,9 @@ func ReviewApprovalGroups(cfg *config.Config, repo string) ([]HostFilesReview, e
 		groups, err = reviewPersonalFiles(cfg, normal.Repo)
 	}
 	rebases, rebaseErr := rebaseGroups(normal.Repo)
-	groups = append(groups, rebases...)
-	err = errors.Join(err, rebaseErr)
+	setup, setupErr := setupGroups(normal.Repo)
+	groups = append(append(groups, rebases...), setup...)
+	err = errors.Join(err, rebaseErr, setupErr)
 	if normal.Pending() {
 		if normal.Waiting() && len(normal.Applicable()) == 0 {
 			// Nothing in it can be answered yet, so what can be comes first.
@@ -819,10 +820,15 @@ func FindApprovalGroup(groups []HostFilesReview, digest string) (HostFilesReview
 // PendingApprovalFilePaths is the files of every waiting group, without the full checkout diffs.
 func PendingApprovalFilePaths(cfg *config.Config, repo string) ([]string, error) {
 	paths, err := PendingHostFilePaths(repo)
-	if err != nil || cfg == nil || cfg.ConfigDir == "" {
+	if err != nil {
 		return paths, err
 	}
-	groups, err := reviewPersonalFiles(cfg, hostFilesProject(repo))
+	groups, err := setupGroups(hostFilesProject(repo))
+	if cfg != nil && cfg.ConfigDir != "" {
+		personal, personalErr := reviewPersonalFiles(cfg, hostFilesProject(repo))
+		groups = append(groups, personal...)
+		err = errors.Join(err, personalErr)
+	}
 	rebases, rebaseErr := rebaseGroups(hostFilesProject(repo))
 	err = errors.Join(err, rebaseErr)
 	for _, group := range append(groups, rebases...) {

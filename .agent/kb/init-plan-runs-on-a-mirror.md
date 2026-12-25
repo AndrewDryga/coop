@@ -2,7 +2,7 @@
 name: init-plan-runs-on-a-mirror
 description: coop init --plan runs the real setup on a mirror of the project and reports the difference; what the mirror holds, why a recording dry run was rejected, what the digest binds, and what --apply checks afterwards
 subsystem: cli
-sources: [internal/forkspace/hook_worktrees.go, internal/cli/init_hooks_test.go, internal/cli/init_hooks.go, internal/cli/init_recovery.go, internal/cli/init_recovery_test.go, gui/src/model.rs, internal/scaffold/stock.go, internal/scaffold/templates/skills/coop-setup/SKILL.md, internal/cli/build_cmd.go, internal/box/project_preparation.go, skills/coop/SKILL.md, skills/coop/references/setup.md, gui/src/onboard.rs, gui/src/views/setup.rs, gui/src/setup.rs, internal/cli/init_plan.go, internal/cli/init_commit.go, internal/forkspace/gitindex.go, internal/forkspace/reviewed_index.go, internal/cli/init_cmd.go, internal/scaffold/mirror.go, internal/scaffold/scaffold.go, internal/scaffold/instructions.go, internal/cli/init_plan_test.go, internal/cli/init_instructions_test.go, internal/cli/init_tools.go, internal/scaffold/toolprobe.go, internal/scaffold/gates.go, internal/box/network_admission.go, internal/box/derived_image.go, internal/box/filtered.go, internal/box/run.go]
+sources: [internal/scaffold/hooks.go, internal/scaffold/gate_settings.go, internal/box/setup_review.go, internal/box/setup_review_test.go, internal/forkspace/hook_worktrees.go, internal/cli/init_hooks_test.go, internal/cli/init_hooks.go, internal/cli/init_recovery.go, internal/cli/init_recovery_test.go, gui/src/model.rs, internal/scaffold/stock.go, internal/scaffold/templates/skills/coop-setup/SKILL.md, internal/cli/build_cmd.go, internal/box/project_preparation.go, skills/coop/SKILL.md, skills/coop/references/setup.md, gui/src/onboard.rs, gui/src/views/setup.rs, gui/src/setup.rs, internal/cli/init_plan.go, internal/cli/init_commit.go, internal/forkspace/gitindex.go, internal/forkspace/reviewed_index.go, internal/cli/init_cmd.go, internal/scaffold/mirror.go, internal/scaffold/scaffold.go, internal/scaffold/instructions.go, internal/cli/init_plan_test.go, internal/cli/init_instructions_test.go, internal/cli/init_tools.go, internal/scaffold/toolprobe.go, internal/scaffold/gates.go, internal/box/network_admission.go, internal/box/derived_image.go, internal/box/filtered.go, internal/box/run.go]
 updated: 2026-12-24
 ---
 
@@ -66,6 +66,13 @@ The copy stops at 20,000 entries or 256 MiB; the walk stops at 2,000,000 entries
 **Git.** The mirror gets `git init --template=` and the project's `core.hooksPath`, since that
 value decides whether setup points Git at `.githooks`. A changed value is reported as an effect,
 not a file change. The settings stub `mcp.json` is outside the project and is an effect too.
+
+Ordinary setup and reviewed apply both use `InitFiles` for real writes. Only the
+mirror can simulate activation without checking host approvals. `FinishSetup`
+checks the generated gate before creating its settings. It queues retained
+programs under the host file lock for `coop approve`. A matching decline applies
+only to that checkout and version. Pending settings are created exclusively.
+If Git configuration fails, remove only the newly installed settings version.
 
 When setup would set `core.hooksPath`, the plan binds the expected hook
 tree in each registered checkout. The hook inventory uses rooted reads from the
@@ -248,6 +255,8 @@ inside the project. The plan does not get that far: `planToolchains` sees the li
 and returns a notice with the lines to add to the link's target.
 
 ## Changelog
+
+- 2026-12-24: Shared the Git hook manifest with ordinary setup and checked retained Claude helpers before activation.
 
 - 2026-12-24. Verify retained and generated hooks across registered worktrees before changing the Git hooks path.
 

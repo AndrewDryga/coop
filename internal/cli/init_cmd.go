@@ -364,11 +364,15 @@ func (a *app) cmdInit(args []string) (int, error) {
 	if !agentsSet {
 		agentDirs = scaffoldAgentSet(a.cfg)
 	}
-	done, err := a.scaffoldProject(repo, initChoices{stack: stack, langs: langs, agentDirs: agentDirs, services: services, instructions: instructions})
+	done, err := a.scaffoldProject(repo, initChoices{deferHooks: true, stack: stack, langs: langs, agentDirs: agentDirs, services: services, instructions: instructions})
 	if errors.Is(err, scaffold.ErrInstructionsChanged) {
 		return 1, initFailed("Could not add co:op's instructions to AGENTS.md", "AGENTS.md changed after the preview.",
 			"Run coop init --add-instructions again to preview the file as it is now.", "AGENTS.md was not changed.")
 	}
+	if err != nil {
+		return 1, setupFailure(repo, err)
+	}
+	done.notices, err = box.FinishSetup(context.Background(), repo, langs, done.notices, true)
 	if err != nil {
 		return 1, setupFailure(repo, err)
 	}

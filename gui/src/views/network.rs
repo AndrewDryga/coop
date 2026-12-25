@@ -1683,6 +1683,7 @@ fn file_change(shell: &Shell, at: usize, change: &crate::approve::FileChange, lo
     let (lines, says): (Vec<_>, Vec<_>) = change.rows.iter().cloned().partition(|r| matches!(r.mark, '+' | '-' | '$'));
     let count = |mark: char| lines.iter().filter(|r| r.mark == mark).count();
     let what = match change.operation.as_str() {
+        "enable" => "enable",
         "create" => "new",
         "delete" => "removed",
         "mode" => "permissions",
@@ -1777,7 +1778,9 @@ fn host_files_buttons(files: &crate::approve::HostFiles, cx: &mut Context<Shell>
         Some(false) => ButtonSize::LARGE.idle("host-files-yes", apply, "co:op is declining the files"),
         None if files.applicable == 0 => ButtonSize::LARGE.idle("host-files-yes", apply, "co:op cannot apply any of these changes. Each one says why"),
         None => crate::controls::grants(ButtonSize::LARGE.button("host-files-yes", apply, true), "host-files-yes")
-            .tipped(if files.changes.iter().any(|c| !c.rebase_fork.is_empty()) {
+            .tipped(if files.changes.iter().all(|c| c.setup) {
+                "Enables the hooks shown here. Network access stays as it is."
+            } else if files.changes.iter().any(|c| !c.rebase_fork.is_empty()) {
                 "Approves the changes shown. A fork applies its Git update when its loop resumes."
             } else if files.changes.iter().all(|c| !c.kind.is_empty()) {
                 "Saves the files shown here for future sessions. Network access stays as it is."
@@ -1797,6 +1800,9 @@ fn host_files_buttons(files: &crate::approve::HostFiles, cx: &mut Context<Shell>
 
 /// What a group of proposed files is, and what a yes to it does.
 fn host_files_words(first: &crate::approve::FileChange) -> (String, &'static str) {
+    if first.setup {
+        return ("Hooks from coop init".into(), "Check the existing scripts before enabling them. They can run automatically on this computer.");
+    }
     if !first.rebase_fork.is_empty() {
         if !first.worker_task.is_empty() {
             return (format!("Task {} in fork {}", first.worker_task, first.rebase_fork), "When the loop resumes, the fork applies the whole update before review. Some files can run on this computer.");
@@ -1822,7 +1828,7 @@ fn host_files_words(first: &crate::approve::FileChange) -> (String, &'static str
 
 /// The files under one heading: the project's own, or one kind of one agent's.
 fn file_groups(changes: &[crate::approve::FileChange]) -> impl Iterator<Item = &[crate::approve::FileChange]> {
-    changes.chunk_by(|a, b| a.rebase_fork == b.rebase_fork && a.worker_task == b.worker_task && a.fork_review == b.fork_review && a.kind == b.kind && (a.kind.is_empty() || a.origin == b.origin))
+    changes.chunk_by(|a, b| a.setup == b.setup && a.rebase_fork == b.rebase_fork && a.worker_task == b.worker_task && a.fork_review == b.fork_review && a.kind == b.kind && (a.kind.is_empty() || a.origin == b.origin))
 }
 
 /// The files boxes propose to change on this computer, and each agent's own for its future
@@ -1893,6 +1899,9 @@ fn asked_words(review: &crate::approve::Review, changed: &[crate::approve::Part]
         return format!("Approve {several} changes?");
     }
     if let Some(files) = files {
+        if files.changes[0].setup {
+            return "Enable these hooks on this computer?".into();
+        }
         let fork = &files.changes[0].rebase_fork;
         if !fork.is_empty() {
             if !files.changes[0].worker_task.is_empty() {
