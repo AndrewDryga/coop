@@ -1097,3 +1097,81 @@ func TestHostFilesRetainTheNextEdit(t *testing.T) {
 		})
 	}
 }
+
+func TestHostFilesCreateWithoutExclusiveRename(t *testing.T) {
+	repo, start := hostFilesFixture(t)
+	box := start()
+	const rel = ".claude/hooks/new.sh"
+	putHostFile(t, box.Source(), rel, "approved\n", 0755)
+	ran := false
+	hostFilePublishStep = func(step string, _ *os.File, _ string) error {
+		if step == "installing" {
+			ran = true
+			return unix.ENOTSUP
+		}
+		return nil
+	}
+	t.Cleanup(func() { hostFilePublishStep = nil })
+	if _, err := hostFileReview(t, repo).Publish(t.Context()); err != nil || !ran || hostFileBody(t, filepath.Join(repo, rel)) != "approved\n" {
+		t.Fatalf("exclusive creation fallback: %v, %v", ran, err)
+	}
+}
+
+func TestHostFilesKeepEditorSaveDuringPublication(t *testing.T) {
+	for _, at := range []string{"new file", "new file fallback", "same inode", "permissions"} {
+		t.Run(at, func(t *testing.T) {
+			repo, start := hostFilesFixture(t)
+			box := start()
+			rel := "tools/check.sh"
+			if strings.HasPrefix(at, "new file") {
+				rel = ".claude/hooks/new.sh"
+			}
+			putHostFile(t, box.Source(), rel, "approved\n", 0755)
+			review := hostFileReview(t, repo)
+			target := filepath.Join(repo, rel)
+			fired := false
+			hostFilePublishStep = func(step string, dir *os.File, name string) error {
+				if name != filepath.Base(rel) {
+					return nil
+				}
+				if strings.HasPrefix(at, "new file") && step == "installing" {
+					fired = true
+					if err := os.WriteFile(target, []byte("personal\n"), 0644); err != nil {
+						t.Fatal(err)
+					}
+					if at == "new file fallback" {
+						return unix.ENOTSUP
+					}
+					return nil
+				}
+				if step == "renamed" && !strings.HasPrefix(at, "new file") {
+					fired = true
+					if at == "permissions" {
+						if err := os.Chmod(target, 0600); err != nil {
+							t.Fatal(err)
+						}
+					} else if err := os.WriteFile(target, []byte("personal\n"), 0644); err != nil {
+						t.Fatal(err)
+					}
+					return errors.New("interrupted after the editor saved")
+				}
+				return nil
+			}
+			t.Cleanup(func() { hostFilePublishStep = nil })
+			result, err := review.Publish(t.Context())
+			if !fired || !errors.Is(err, ErrHostFilesConflict) || len(result.Restored) != 0 {
+				t.Fatalf("racing save: fired %v, result %+v, error %v", fired, result, err)
+			}
+			want := "personal\n"
+			if at == "permissions" {
+				want = "approved\n"
+				if info, err := os.Stat(target); err != nil || info.Mode().Perm() != 0600 {
+					t.Fatalf("changed permissions lost: %v, %v", info, err)
+				}
+			}
+			if got := hostFileBody(t, target); got != want {
+				t.Fatalf("saved %q, want %q", got, want)
+			}
+		})
+	}
+}

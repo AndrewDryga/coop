@@ -406,6 +406,32 @@ func TestEditProjectSkillWhileItChanges(t *testing.T) {
 			t.Fatalf("wrote into a folder nobody read: %q", got)
 		}
 	})
+	t.Run("an editor saves before restoration", func(t *testing.T) {
+		folder, err := start(t, "renamed", func(folder string) error {
+			hostFilePublishStep = func(step string, _ *os.File, _ string) error {
+				if step == "installing" {
+					return os.WriteFile(filepath.Join(folder, "SKILL.md"), []byte("theirs"), 0644)
+				}
+				return nil
+			}
+			return os.Link(filepath.Join(folder, "SKILL.md"), filepath.Join(folder, "second"))
+		})
+		if err == nil || read(t, filepath.Join(folder, "SKILL.md")) != "theirs" {
+			t.Fatalf("editor save lost: %v", err)
+		}
+		backups, globErr := filepath.Glob(filepath.Join(os.Getenv("XDG_STATE_HOME"), "coop", "host-files", "*", "previous-skill-*.md"))
+		if globErr != nil || len(backups) != 1 || !strings.Contains(err.Error(), backups[0]) || read(t, backups[0]) != before {
+			t.Fatalf("missing earlier skill: %v, %v, %v", backups, globErr, err)
+		}
+	})
+	t.Run("an editor deletes the new file", func(t *testing.T) {
+		folder, err := start(t, "renamed", func(folder string) error {
+			return os.Remove(filepath.Join(folder, "SKILL.md"))
+		})
+		if _, statErr := os.Lstat(filepath.Join(folder, "SKILL.md")); err == nil || !errors.Is(statErr, os.ErrNotExist) {
+			t.Fatalf("editor deletion lost: %v, %v", err, statErr)
+		}
+	})
 	t.Run("the new file gets a second name", func(t *testing.T) {
 		folder, err := start(t, "renamed", func(folder string) error {
 			return os.Link(filepath.Join(folder, "SKILL.md"), filepath.Join(folder, "second"))

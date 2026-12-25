@@ -13,7 +13,8 @@ import (
 // A filesystem without a rename that refuses to replace (NFS, SMB, exFAT) answers EINVAL, ENOTSUP or
 // ENOSYS, and staging moves the workspace with a plain rename there. Any other failure keeps it.
 func TestStageWorkspaceDiscardRenamesPlainlyWhereNoReplaceIsMissing(t *testing.T) {
-	t.Cleanup(func() { renameNoReplace = renameAtNoReplace })
+	original := renameNoReplace
+	t.Cleanup(func() { renameNoReplace = original })
 	for _, tc := range []struct {
 		err    error
 		staged bool

@@ -100,8 +100,8 @@ func StageWorkspaceDiscardLocked(repo, name string, pinned os.FileInfo) (string,
 	return target, nil
 }
 
-// renameNoReplace is renameAtNoReplace; a test replaces it to stand for a filesystem without one.
-var renameNoReplace = renameAtNoReplace
+// renameNoReplace is safefile.RenameNew; a test replaces it to stand for a filesystem without one.
+var renameNoReplace = safefile.RenameNew
 
 // renameIntoStaging moves from in fromDir to the new name to in toDir. A filesystem without a
 // rename that refuses to replace (NFS, SMB, exFAT) answers EINVAL, ENOTSUP or ENOSYS, and there a

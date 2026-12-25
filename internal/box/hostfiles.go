@@ -271,7 +271,7 @@ func prepareHostFiles(ctx context.Context, repo string, snapshot *filesystemSnap
 func seedHostFile(files *os.File, rel string, state hostFileState) (hostFileBase, error) {
 	// A whole second, so the time reads back the same from every filesystem.
 	stamp := time.Now().Truncate(time.Second)
-	if err := replaceFileAt(files, files, nil, rel, state.data, state.mode, &stamp, nil); err != nil {
+	if err := replaceFileAt(files, files, nil, rel, state.data, state.mode, hostFileInstall{modTime: &stamp}); err != nil {
 		return hostFileBase{}, err
 	}
 	base := hostFileBase{Path: rel, SHA256: state.sha256, Mode: uint32(state.mode), Size: int64(len(state.data)), ModTime: stamp.UnixNano()}
@@ -770,7 +770,7 @@ func refreshHostFile(files *os.File, base hostFileBase, host hostFileState) bool
 		}
 		return nil
 	}
-	return replaceFileAt(parent, files, nil, name, host.data, host.mode, nil, verify) == nil
+	return replaceFileAt(parent, files, nil, name, host.data, host.mode, hostFileInstall{create: base.SHA256 == "", step: verify}) == nil
 }
 
 func (base hostFileBase) copyStat(files *os.File) (unix.Stat_t, bool) {
@@ -1235,8 +1235,11 @@ func previousHostFile(stage string, i int) string {
 
 // restoreHostFile puts a project file back to the version it had before a publication: its bytes
 // and mode through the staging folder, or gone when it did not exist.
-func restoreHostFile(root *os.File, staging *hostFileStaging, rel string, previous hostFileState) error {
+func restoreHostFile(root *os.File, staging *hostFileStaging, rel string, previous hostFileState, missing bool) error {
 	if !previous.exists {
+		if missing {
+			return nil // Cleanup already removed our failed creation.
+		}
 		dir, err := staging.parents.walk(root, path.Dir(rel), checkParent)
 		if err != nil || dir == nil {
 			return ErrHostFilesChanged
@@ -1255,7 +1258,7 @@ func restoreHostFile(root *os.File, staging *hostFileStaging, rel string, previo
 	if err != nil {
 		return err
 	}
-	return replaceFileAt(root, stage, staging, rel, previous.data, previous.mode, nil, nil)
+	return replaceFileAt(root, stage, staging, rel, previous.data, previous.mode, hostFileInstall{create: missing})
 }
 
 // ErrHostFilesChanged is a review that is no longer what the person saw.
@@ -1378,7 +1381,7 @@ func (r HostFilesReview) Dismiss(ctx context.Context) (HostFilesResult, error) {
 
 // hostFilePublishStep is a test-only point in a publication: "prepared" before rechecking
 // the checkout, "staged" before a file is renamed
-// into place, "renamed" after, "restoring" before a file is put back, "recorded" after its record
+// into place, "installing" at exclusive creation, "renamed" after, "restoring" before a file is put back, "recorded" after its record
 // is written; dir is the open folder that holds name, and nil for the last two. Production leaves
 // it nil.
 var hostFilePublishStep func(step string, dir *os.File, name string) error
@@ -1530,7 +1533,7 @@ func (r HostFilesReview) Publish(ctx context.Context) (HostFilesResult, error) {
 				if restore == nil {
 					now := readHostFile(root, rel)
 					if now.matches(changes[k].CandidateSHA256, changes[k].Mode) || k == i && errors.Is(err, errHostFileRemoved) && !now.exists {
-						restore = restoreHostFile(root, staging, rel, previous[k])
+						restore = restoreHostFile(root, staging, rel, previous[k], !now.exists)
 					} else {
 						restore = ErrHostFilesChanged
 					}
@@ -1729,13 +1732,15 @@ func writeHostFile(root *os.File, staging *hostFileStaging, change HostFileChang
 		return false, err
 	}
 	renamed := false
-	err = replaceFileAt(root, stage, staging, change.Path, data, change.Mode, nil, func(step string, dir *os.File, name string) error {
+	check := func(step string, dir *os.File, name string) error {
 		renamed = step == "renamed"
 		if err := publishStep(step, dir, name); err != nil {
 			return err
 		}
 		return verify(change, !renamed)
-	})
+	}
+	install := hostFileInstall{create: change.BaseSHA256 == "", step: check}
+	err = replaceFileAt(root, stage, staging, change.Path, data, change.Mode, install)
 	return renamed, err
 }
 
@@ -1745,12 +1750,19 @@ var errHostFileRemoved = errors.New("removed the failed write")
 
 var errHostFileAliased = errors.New("the new file got a second name while it was written, so it was removed")
 
+type hostFileInstall struct {
+	create  bool
+	modTime *time.Time
+	step    func(step string, dir *os.File, name string) error
+}
+
 // replaceFileAt writes data to a temporary file in stage and renames it to rel below root, making
 // rel's folders when they are missing. stage and rel are on one filesystem. The temporary file's
 // descriptor stays open across the rename: before it and after it the file must have one name, and
 // after it that name must be rel, or the file is removed and the write fails. modTime, when given,
 // is the time the file gets.
-func replaceFileAt(root, stage *os.File, staging *hostFileStaging, rel string, data []byte, mode fs.FileMode, modTime *time.Time, step func(step string, dir *os.File, name string) error) error {
+func replaceFileAt(root, stage *os.File, staging *hostFileStaging, rel string, data []byte, mode fs.FileMode, install hostFileInstall) error {
+	modTime, step := install.modTime, install.step
 	var dir *os.File
 	var err error
 	if staging == nil {
@@ -1808,7 +1820,30 @@ func replaceFileAt(root, stage *os.File, staging *hostFileStaging, rel string, d
 		}
 		return err
 	}
-	if err := unix.Renameat(int(stage.Fd()), temporary, int(dir.Fd()), name); err != nil {
+	rename := unix.Renameat
+	if install.create {
+		// The host can save a new file after the last review check.
+		rename = safefile.RenameNew
+		err = publishStep("installing", dir, name)
+	}
+	if install.create && !sameNamedFile(stage, temporary, fd) {
+		return ErrHostFilesChanged
+	}
+	if err == nil {
+		err = rename(int(stage.Fd()), temporary, int(dir.Fd()), name)
+	}
+	if install.create && (errors.Is(err, unix.ENOTSUP) || errors.Is(err, unix.EINVAL) || errors.Is(err, unix.ENOSYS)) {
+		// Link never replaces an entry. Only the staged regular file is
+		// eligible. A failed unlink trips the one-name check below.
+		err = unix.Linkat(int(stage.Fd()), temporary, int(dir.Fd()), name, 0)
+		if err == nil && sameNamedFile(stage, temporary, fd) {
+			_ = unix.Unlinkat(int(stage.Fd()), temporary, 0)
+		}
+	}
+	if err != nil {
+		if errors.Is(err, unix.EEXIST) {
+			err = ErrHostFilesChanged
+		}
 		if sameNamedFile(stage, temporary, fd) {
 			_ = unix.Unlinkat(int(stage.Fd()), temporary, 0)
 		}
@@ -1827,7 +1862,16 @@ func replaceFileAt(root, stage *os.File, staging *hostFileStaging, rel string, d
 		return errHostFileAliased
 	}
 	if err != nil {
-		// Remove only the file we wrote. Another editor may already have replaced it.
+		// Editors also save in place. Matching the inode alone would let
+		// error recovery discard a new version or a permission change.
+		info, statErr := file.Stat()
+		if statErr != nil || info.Mode() != mode.Perm() || info.Size() != int64(len(data)) {
+			return errors.Join(err, ErrHostFilesChanged, statErr)
+		}
+		saved := make([]byte, len(data))
+		if _, readErr := file.ReadAt(saved, 0); readErr != nil || !bytes.Equal(data, saved) || !sameNamedFile(dir, name, fd) {
+			return errors.Join(err, ErrHostFilesChanged, readErr)
+		}
 		if unlinkErr := unix.Unlinkat(int(dir.Fd()), name, 0); unlinkErr == nil {
 			return errors.Join(err, errHostFileRemoved)
 		}

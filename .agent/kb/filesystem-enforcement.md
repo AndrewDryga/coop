@@ -798,6 +798,13 @@ created by this publication can fill missing components. File identity can chang
 on an editor save when the reviewed bytes and mode still match. Publication checks
 the open destination against the current path before and after replacement. If a
 folder moves, rollback keeps the backup instead of writing into the new folder.
+Install into an empty slot with exclusive rename or a link from the regular
+staged file. This includes restoration after a failed write. Never replace an
+editor's intervening creation. Check the open file's contents and permissions
+before removing a failed write. A project skill that cannot be restored keeps
+its previous text under the host files state directory and reports the path.
+Ordinary replacement and deletion still have a window between checking an
+existing entry and changing its name. These checks do not lock outside writers.
 
 `Dismiss` and `Publish` run under `lock`, re-read, and
 require the same digest. `Publish` copies each candidate to `review-*` and hashes the copy,
@@ -1336,6 +1343,8 @@ The Docker preload fixture adds its failure cases to a private build of `shared.
 Each function needs its own fault setting or the test loader fails to compile.
 
 ## Changelog
+
+- 2026-12-24 — Preserve intervening creations and in-place saves on approval failure.
 
 - 2026-12-24 — Verify whole-store Docker service copies across live host config saves, restarts and new containers.
 

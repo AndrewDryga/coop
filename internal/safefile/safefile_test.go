@@ -171,3 +171,43 @@ func TestBoundedReadsShareTheirRefusals(t *testing.T) {
 		})
 	}
 }
+
+func TestRenameNewNeverReplacesAnEntry(t *testing.T) {
+	base := t.TempDir()
+	dir, err := OpenRoot(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dir.Close()
+	fd := int(dir.Fd())
+	put := func(name, body string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(base, name), []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put("temp", "candidate")
+	put("present", "owner")
+	if err := os.Symlink("absent", filepath.Join(base, "link")); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"present", "link"} {
+		if err := RenameNew(fd, "temp", fd, name); !errors.Is(err, os.ErrExist) {
+			t.Fatalf("existing %q: %v", name, err)
+		}
+	}
+	for _, name := range []string{"", ".", "..", "../other", "nested/entry", "./temp", "/absolute"} {
+		if !errors.Is(RenameNew(fd, name, fd, "out"), os.ErrInvalid) ||
+			!errors.Is(RenameNew(fd, "temp", fd, name), os.ErrInvalid) {
+			t.Fatalf("accepted %q", name)
+		}
+	}
+	if err := RenameNew(fd, "temp", fd, "out"); err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]string{"out": "candidate", "present": "owner"} {
+		if got, err := ReadRegular(dir, name, 20); err != nil || string(got) != want {
+			t.Fatalf("%q: %q, %v", name, got, err)
+		}
+	}
+}

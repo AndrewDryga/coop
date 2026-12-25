@@ -524,9 +524,7 @@ func EditProjectSkill(cfg *config.Config, repo, name, shown, when, body string) 
 			again := readHostFile(dir, skills.Main)
 			return again.exists && again.problem == "" && again.mode == now.mode && bytes.Equal(again.data, was)
 		}
-		renamed := false
-		err = replaceFileAt(sources.dir, stage, staging, path.Join(filepath.ToSlash(folder), skills.Main), data, now.mode, nil, func(step string, at *os.File, file string) error {
-			renamed = renamed || step == "renamed"
+		check := func(step string, at *os.File, file string) error {
 			if err := publishStep(step, at, file); err != nil {
 				return err
 			}
@@ -534,10 +532,23 @@ func EditProjectSkill(cfg *config.Config, repo, name, shown, when, body string) 
 				return ErrSkillsChanged
 			}
 			return nil
-		})
-		// A second name for the new file takes it off again: the person's file goes back.
-		if err != nil && renamed && !readHostFile(dir, skills.Main).exists {
-			err = errors.Join(err, replaceFileAt(dir, stage, nil, skills.Main, was, now.mode, nil, nil))
+		}
+		err = replaceFileAt(sources.dir, stage, staging, path.Join(filepath.ToSlash(folder), skills.Main), data, now.mode, hostFileInstall{step: check})
+		// Only a deletion we made permits restoring the prior version.
+		if errors.Is(err, errHostFileRemoved) {
+			if restore := replaceFileAt(dir, stage, nil, skills.Main, was, now.mode, hostFileInstall{create: true}); restore != nil {
+				// An editor may already have filled the slot. Never overwrite
+				// that save just to recover the earlier text.
+				backup, saveErr := os.CreateTemp(home, "previous-skill-*.md")
+				if saveErr != nil {
+					return errors.Join(err, restore, saveErr)
+				}
+				_, saveErr = backup.Write(was)
+				if saveErr = errors.Join(saveErr, backup.Close()); saveErr != nil {
+					return errors.Join(err, restore, saveErr)
+				}
+				return fmt.Errorf("could not restore the skill, previous text saved in %s: %w", backup.Name(), errors.Join(err, restore))
+			}
 		}
 		if errors.Is(err, ErrHostFilesChanged) {
 			return ErrSkillsChanged

@@ -1,4 +1,4 @@
-// Package safefile provides descriptor-relative reads that never traverse a symbolic link.
+// Package safefile provides descriptor-relative operations that never traverse a symbolic link.
 //
 // os.Root confines paths, but intentionally resolves symlinks itself even when an OpenFile caller
 // supplies O_NOFOLLOW. Host control files selected from a writable repository need the stronger
@@ -255,4 +255,15 @@ func localParts(rel string) ([]string, error) {
 		}
 	}
 	return parts, nil
+}
+
+// RenameNew atomically installs one directory entry only if the destination
+// is absent. Both names must be single components under pinned directories.
+func RenameNew(fromDir int, from string, toDir int, to string) error {
+	for _, name := range []string{from, to} {
+		if name == "." || !filepath.IsLocal(name) || name != filepath.Base(name) {
+			return os.ErrInvalid
+		}
+	}
+	return renameNew(fromDir, from, toDir, to)
 }
