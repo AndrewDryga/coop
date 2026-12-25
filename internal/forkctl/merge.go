@@ -590,11 +590,30 @@ func (c *Control) mergeChecks(gateRepo, fork, treeDir, base, head string, plan g
 	if err := VerifyRebasedTree(treeDir, fork, head); err != nil {
 		return checkRun{}, err
 	}
-	run, err := c.runChecks(gateRepo, treeDir, plan, false, "", subject)
-	if err == nil && run.green {
-		err = VerifyRebasedTree(treeDir, fork, head)
-		run.green = err == nil
+	gate, err := box.NewMergeGateCheckout(context.Background(), c.cfg, gateRepo, treeDir, fork, head)
+	if err != nil {
+		return checkRun{}, errors.Join(err, VerifyRebasedTree(treeDir, fork, head))
 	}
+	subject.gate = gate
+	private := gate.Dir()
+	verifyPrivate := func() error {
+		remaining := 1024
+		return forkWorktreeClean(private, 0, &remaining, fork, head)
+	}
+	if err := errors.Join(verifyPrivate(), VerifyRebasedTree(treeDir, fork, head)); err != nil {
+		return checkRun{}, errors.Join(err, gate.Close())
+	}
+	run, err := c.runChecks(gateRepo, private, plan, false, "", subject)
+	run.rejected = err == nil && !run.green
+	// A failed command may still have left an edit, or a service writing
+	// through its mount. Retire the writers before inspecting either tree.
+	if validateErr := gate.Validate(); validateErr != nil {
+		err = errors.Join(err, errMergeTreeChanged, validateErr, gate.KeepChanges())
+	} else if changed := verifyPrivate(); changed != nil {
+		err = errors.Join(err, fmt.Errorf("merge check changed its private checkout%s: %w", run.failedNote(), changed), gate.KeepChanges())
+	}
+	err = errors.Join(err, gate.Close(), VerifyRebasedTree(treeDir, fork, head))
+	run.green = run.green && err == nil
 	if len(run.results) != 0 {
 		if recordErr := recordChecks(gateRepo, false, base, subject, run); recordErr != nil {
 			ui.Warn("Could not record this check run of fork %s: %v", fork, recordErr)

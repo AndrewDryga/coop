@@ -192,7 +192,7 @@ func (a *rebaseAttempt) publish(ctx context.Context) error {
 		if errors.Is(err, forkctl.ErrRebaseWaiting) {
 			return err
 		}
-		return errors.Join(err, a.gate.KeepRebase())
+		return errors.Join(err, a.gate.KeepChanges())
 	}
 	return nil
 }

@@ -273,6 +273,9 @@ func forkFilesMatchIndex(ctx context.Context, ws string) error {
 // move between the two journaled trees. A retry may find either index
 // with either tip, including an older Coop's ref-first restoration.
 func restoreCandidateWorkspace(repo, ws, name string, intent landIntent) error {
+	if err := forkspace.ValidateGenerationWorkspace(repo, intent.Candidate.Fork); err != nil {
+		return err
+	}
 	if err := recoverInterruptedRebase(repo, ws, name); err != nil {
 		return err
 	}
@@ -510,8 +513,14 @@ func (c *Control) advanceTaskLand(repo, ws, name string, plan gatePlan, intent l
 		if plan.image != "" {
 			run, gateErr := c.mergeChecks(repo, name, ws, intent.ParentBefore, intent.RebasedHead, plan)
 			if errors.Is(gateErr, errMergeTreeChanged) {
-				// Keep the rebased intent. The next attempt checks the tree
-				// again, without first restoring over a concurrent edit.
+				// A failed check still requires restoration. Record that
+				// fact without touching an outside edit or paused Git operation.
+				if run.rejected {
+					intent.Phase = landRestoring
+					if err := writeLandIntent(repo, intent); err != nil {
+						return intent, false, errors.Join(gateErr, err)
+					}
+				}
 				return intent, false, gateErr
 			}
 			if gateErr != nil || !run.green {

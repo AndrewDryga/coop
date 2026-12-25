@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"sync"
+	"time"
 
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/forkspace"
@@ -25,8 +27,10 @@ type GateCheckout struct {
 	identity          forkspace.Identity
 	preview           bool
 	root, git         *os.File
+	mergeSource       *os.File // pinned for the full merge gate, including legacy workspaces
 	stopServices      func() error
 	serviceBinding    [3]string
+	stack             *mergeStack
 	retain            bool
 }
 
@@ -75,6 +79,11 @@ func NewReviewGateCheckout(cfg *config.Config, parent, fork, candidate string, p
 func (g *GateCheckout) accepts(spec RunSpec) bool {
 	if g.parent == "" || spec.Repo != g.dir || spec.GradeSnapshot || spec.Login || spec.FormatCorrection || spec.RepoReadOnly {
 		return false
+	}
+	if g.mergeSource != nil {
+		return !spec.Review && spec.Batch && spec.TaskTools == nil && spec.PolicyRepo == g.parent &&
+			spec.ActivityKind == forkspace.ExecutionGate && spec.ActivityRepo == g.parent && spec.ForkName == "" && spec.ForkGeneration == "" &&
+			spec.IsolatedParent == "" && spec.IsolatedFork == (forkspace.Identity{}) && spec.IsolatedTree == ""
 	}
 	if g.fork != "" {
 		return !spec.Review && spec.Batch && spec.TaskTools == nil && spec.PolicyRepo == g.fork &&
@@ -130,7 +139,16 @@ func (g *GateCheckout) checkRoots() error {
 	if g.retain {
 		return fmt.Errorf("cleanup unconfirmed, retained disposable checkout at %s", g.dir)
 	}
-	if g.fork != "" {
+	if g.mergeSource != nil {
+		if !gateDirectoryMatches(g.fork, g.mergeSource) {
+			return errors.New("fork replaced during merge checks")
+		}
+		id, _, err := forkspace.ReadGeneration(g.parent, filepath.Base(g.fork))
+		if err != nil || id != g.identity {
+			return errors.Join(errors.New("fork generation changed during merge checks"), err)
+		}
+	}
+	if g.fork != "" && g.identity.Generation != "" {
 		if err := forkspace.ValidateGenerationWorkspace(g.parent, g.identity); err != nil {
 			return err
 		}
@@ -174,11 +192,55 @@ func (g *GateCheckout) bindServices(rt runtime.Runtime, workspace, owner string)
 	return nil
 }
 
+// A merge gate runs multiple commands against one set of services. Rejoin
+// only the exact instances it started. Never repeat Compose up while a
+// writable sidecar can change the sources being mounted.
+type mergeStack struct {
+	file, digest, network string
+	started               startedServices
+	instances             map[string]gateServiceInstance
+}
+
+type gateServiceInstance struct {
+	id, start string
+	completed bool
+}
+
+func (g *GateCheckout) observeStack(ctx context.Context, rt runtime.Runtime, file string, names []string) (map[string]gateServiceInstance, error) {
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	labels := map[string]string{composeProjectLabel: g.serviceBinding[2], composeWorkingDirLabel: filepath.Dir(file), composeOneoffLabel: "False"}
+	instances := make(map[string]gateServiceInstance, len(names))
+	for _, name := range names {
+		labels[composeServiceLabel] = name
+		current, found, err := rt.ObserveServiceContainer(ctx, labels)
+		if err != nil || !found || current.ID == "" || (!current.Completed && !serviceContainerUp(current)) {
+			return nil, errors.Join(fmt.Errorf("cannot confirm merge service %q", name), err)
+		}
+		instances[name] = gateServiceInstance{current.ID, current.StartedAt, current.Completed}
+	}
+	return instances, nil
+}
+
+func (g *GateCheckout) reuseStack(ctx context.Context, rt runtime.Runtime, file, network string) (startedServices, error) {
+	previous := g.stack
+	data, err := serviceComposeDefinition(ctx, file, g.dir, false)
+	if err != nil || file != previous.file || network != previous.network || composeDigest(data) != previous.digest {
+		return startedServices{}, errors.Join(errors.New("merge service definition changed between checks"), err)
+	}
+	current, err := g.observeStack(ctx, rt, file, previous.started.names)
+	if err != nil || !maps.Equal(current, previous.instances) {
+		return startedServices{}, errors.Join(errors.New("merge services changed between checks"), err)
+	}
+	return previous.started, nil
+}
+
 // Checks in the same gate share a service stack. Retire its writers once,
 // before inspecting the final result or discarding a failed gate.
 func (g *GateCheckout) retireServices() error {
 	stop := g.stopServices
 	g.stopServices = nil
+	g.stack = nil
 	if stop != nil && !g.retain {
 		if !gateDirectoryMatches(g.dir, g.root) {
 			g.retain = true
@@ -199,18 +261,24 @@ func (g *GateCheckout) validateLocked() error {
 	return forkspace.ValidateIndependentGit(g.dir)
 }
 
-// KeepRebase releases the handles but preserves a completed resolution
+// KeepChanges releases the handles but preserves a completed resolution
 // when the fork moved or publication could not finish. Never adopt it for
 // a future run merely because it exists.
-func (g *GateCheckout) KeepRebase() error {
+func (g *GateCheckout) KeepChanges() error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.fork == "" || g.root == nil || g.stopServices != nil {
-		return errors.New("no retired rebase checkout")
+		return errors.New("no retired check checkout")
 	}
 	err := errors.Join(g.root.Close(), g.git.Close())
+	what := "rebase"
+	if g.mergeSource != nil {
+		what = "merge check"
+		err = errors.Join(err, g.mergeSource.Close())
+		g.mergeSource = nil
+	}
 	g.root, g.git = nil, nil
-	return errors.Join(fmt.Errorf("private rebase kept at %s", g.dir), err)
+	return errors.Join(fmt.Errorf("private %s kept at %s. Treat this checkout and its Git settings as untrusted", what, g.dir), err)
 }
 
 func (g *GateCheckout) Close() error {
@@ -230,6 +298,10 @@ func (g *GateCheckout) Close() error {
 	if g.git != nil {
 		err = errors.Join(err, g.git.Close())
 	}
+	if g.mergeSource != nil {
+		err = errors.Join(err, g.mergeSource.Close())
+		g.mergeSource = nil
+	}
 	err = errors.Join(err, g.root.Close())
 	g.root, g.git = nil, nil
 	return err
@@ -245,6 +317,9 @@ func (g *GateCheckout) Run(cfg *config.Config, rt runtime.Runtime, spec RunSpec)
 	}
 	if err := g.validateLocked(); err != nil {
 		return -1, err
+	}
+	if g.mergeSource != nil {
+		spec.Workdir = Workdir(cfg, g.fork)
 	}
 	spec.gateCheckout = g
 	spec.GitChangesByCaller = true // Scratch refs are discarded, never report them as changes to the user’s repository.

@@ -32,14 +32,19 @@ its own private module store. Isolated publication keeps its separate path and c
 requirements. Ordinary runtime flags and caches still apply. Both box and service
 mounts must exclude the parent checkout and its Git directories.
 
-Ordinary merge checks run in the rebased fork. Its installed dependencies and
-untracked output stay available. Supply the parent commit captured for this
-rebase even if the fork has a session-parent ref. Before the checks and before
-recording success, compare the branch, tip and tracked state, including populated
-modules. A changed tree invalidates the overall result even if all commands
-exited successfully. Keep the edits and the rebased task intent so the user
-can resolve the change and retry. These checks compare the two endpoints.
-They do not isolate individual commands from concurrent writers.
+Ordinary merge checks share a single disposable copy of the rebased fork.
+Keep the existing work directory inside the box. Copy installed dependencies,
+approved shares, working files, submodules and Git objects. Read box policy
+from the parent, even when the fork has a session-parent ref. Pin the source
+folder also for legacy forks with no generation record. Only the same gate,
+project and runtime may reuse the service instances it started. Recheck their
+identity and health before joining, and retire them before accepting results.
+
+A private edit leaves a recovery folder. Never use the Git settings there on
+the host. A failed gate restores the reviewed candidate only after verifying
+the source generation and checkout. A concurrent outside change prevents
+immediate restoration. Remember a red result through a paused operation so
+the next attempt resumes restoration before running any more checks.
 
 The controller's gate gets a separate working tree with the same frozen commit,
 named session parent, default branch and independent Git objects. Use the controller's
@@ -78,6 +83,8 @@ already finished branch move. Replaying the move could undo a manual rollback.
 A native paused rebase belongs to the person using the checkout.
 
 ## Changelog
+
+- 2026-12-24. Updated ordinary merge checks, service reuse and recovery ownership.
 
 - 2026-12-24. Mapped private conflict resolution, approval and installation recovery.
 

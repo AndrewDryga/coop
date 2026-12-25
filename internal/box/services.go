@@ -77,9 +77,13 @@ func startServicesFileOnce(ctx context.Context, rt runtime.Runtime, workspace, f
 		}
 	}
 	rt = bound
-	if g, _ := ctx.Value(gateServiceKey{}).(*GateCheckout); g != nil {
+	gate, _ := ctx.Value(gateServiceKey{}).(*GateCheckout)
+	if g := gate; g != nil {
 		if err := g.bindServices(rt, workspace, owner); err != nil {
 			return startedServices{}, err
+		}
+		if g.stack != nil {
+			return g.reuseStack(ctx, rt, file, network)
 		}
 	}
 	if err := refuseRunningServiceWriters(ctx, rt, workspace); err != nil {
@@ -109,6 +113,20 @@ func startServicesFileOnce(ctx context.Context, rt runtime.Runtime, workspace, f
 	}
 	if err != nil {
 		return startedServices{}, &ComposeRefused{Verb: "run", File: filepath.Base(file), Err: err}
+	}
+	if gate != nil && gate.mergeSource != nil && len(selected) == 0 && !repoReadOnly && review == nil {
+		digest := composeDigest(data)
+		defer func() {
+			if result != nil || len(out.names) == 0 {
+				return
+			}
+			instances, err := gate.observeStack(ctx, rt, file, out.names)
+			if err != nil {
+				result = err
+				return
+			}
+			gate.stack = &mergeStack{file: file, digest: digest, network: network, started: out, instances: instances}
+		}()
 	}
 	if rt.AppleReady() {
 		return startAppleServices(ctx, rt, checkout, workspace, file, owner, network, labels, stderr, review, selected, data, exposedRoots...)

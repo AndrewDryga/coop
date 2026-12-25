@@ -17,6 +17,57 @@ import (
 	"github.com/AndrewDryga/coop/internal/safefile"
 )
 
+// NewMergeGateCheckout gives ordered merge checks the fork's exact files
+// and installed dependencies. Parent policy still controls what may run.
+// Older forks have no generation record, so pin the actual source too.
+func NewMergeGateCheckout(ctx context.Context, cfg *config.Config, parent, ws, fork, head string) (*GateCheckout, error) {
+	if !forkspace.ValidExistingName(fork) || forkspace.Workspace(parent, fork) != ws {
+		return nil, errors.New("invalid merge check workspace")
+	}
+	id, exists, err := forkspace.ReadGeneration(parent, fork)
+	if err != nil {
+		return nil, err
+	}
+	if exists {
+		if err := forkspace.ValidateGenerationWorkspace(parent, id); err != nil {
+			return nil, err
+		}
+		if isolated, err := forkspace.IsolatedGeneration(parent, id); err != nil || isolated {
+			return nil, errors.Join(errors.New("isolated merge requires its own gate"), err)
+		}
+	}
+	var private, withheld []string
+	if cfg != nil && cfg.Cache && exists {
+		p, err := project.Load(parent)
+		if err != nil {
+			return nil, err
+		}
+		review, err := ReviewPrivateFolders(ws, p.Box.Private)
+		if err != nil {
+			return nil, err
+		}
+		private = review.effective()
+	}
+	pin, _, err := forkspace.Pin(ws)
+	if err != nil {
+		return nil, err
+	}
+	shares := &checkShares{source: ws}
+	g, err := NewGateCheckout(cfg, parent, ws, ws, func(dir string) error {
+		return copyRebaseCheckout(ctx, ws, dir, head, nil, private, &withheld, shares)
+	})
+	if err != nil {
+		return nil, errors.Join(err, pin.Close())
+	}
+	g.mergeSource, g.fork, g.identity, g.preview = pin, ws, id, true
+	g.withheld, g.private, g.shares = withheld, private, shares
+	shares.dir = g.dir
+	if err := g.checkRoots(); err != nil {
+		return nil, errors.Join(err, g.Close())
+	}
+	return g, nil
+}
+
 // NewRebaseGateCheckout keeps the fork's execution identity, policy, guest
 // path and queue snapshots. Only the new working tree can reach the check.
 func NewRebaseGateCheckout(cfg *config.Config, spec RunSpec, head string) (*GateCheckout, RunSpec, error) {

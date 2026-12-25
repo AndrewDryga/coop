@@ -260,3 +260,44 @@ func TestGateCheckoutPreviewRole(t *testing.T) {
 		}
 	}
 }
+
+func TestMergeGateOnlyAcceptsItsPinnedFork(t *testing.T) {
+	pinHome(t)
+	spec, head := rebaseFixture(t)
+	cfg := &config.Config{ConfigDir: t.TempDir()}
+	g, err := NewMergeGateCheckout(t.Context(), cfg, spec.ActivityRepo, spec.Repo, spec.ForkName, head)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := g.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	check := RunSpec{Repo: g.Dir(), Batch: true, ActivityRepo: spec.ActivityRepo, PolicyRepo: spec.ActivityRepo, ActivityKind: forkspace.ExecutionGate}
+	if !g.accepts(check) {
+		t.Fatal("merge rejected")
+	}
+	for _, alter := range []func(*RunSpec){
+		func(s *RunSpec) { s.ActivityKind = forkspace.ExecutionForkLoop },
+		func(s *RunSpec) { s.PolicyRepo = spec.Repo },
+		func(s *RunSpec) { s.Review = true },
+		func(s *RunSpec) { s.IsolatedParent = s.PolicyRepo },
+		func(s *RunSpec) { s.ActivityRepo = s.Repo },
+	} {
+		other := check
+		alter(&other)
+		if g.accepts(other) {
+			t.Fatal("accepted unrelated check role")
+		}
+	}
+	if err := os.Rename(spec.Repo, spec.Repo+"-original"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(spec.Repo, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.Validate(); err == nil {
+		t.Fatal("accepted replacement source")
+	}
+}

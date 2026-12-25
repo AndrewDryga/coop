@@ -805,6 +805,12 @@ merge goes ahead only when all of them pass, and a refused merge names the check
 Ctrl-C stops the run, and the checks after it report `not_run`. co:op always reads `gate:` from
 your branch, never from the fork, so a fork cannot change its own checks.
 
+For an ordinary merge, the checks share a private copy of the rebased fork. Each command
+can use dependencies and files left by earlier commands. Changes to local Git settings
+and new build output stay in that copy. If a check edits tracked files or leaves Git
+mid-operation, co:op stops the merge and prints the location of the saved copy. Treat
+its Git settings as untrusted. Your own edits in the original fork stay there.
+
 co:op selects the checks from your checkout once per review or merge, before it prepares the
 image. Editing `gate:` while the image builds changes the next command. With `merge --all`, the
 same checks run on each rebased fork, including when the batch mixes ordinary and isolated forks.

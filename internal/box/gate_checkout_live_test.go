@@ -217,3 +217,98 @@ test -z "$(git status --porcelain)"`,
 		})
 	}
 }
+
+func TestFilesystemMergeGateRuntime(t *testing.T) {
+	image := filesystemClientImage()
+	if image == "" || os.Getenv("COOP_FILESYSTEM_RUNTIME_TEST") != "1" {
+		t.Skip("requires explicit runtime qualification")
+	}
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	liveServiceState(t)
+	for _, backend := range []string{"bpf", "mounts"} {
+		if backend == "mounts" && os.Getenv("COOP_RUNTIME") == "container" {
+			continue
+		}
+		t.Run(backend, func(t *testing.T) {
+			cfg := &config.Config{ConfigDir: t.TempDir(), LocalDir: t.TempDir(), HomeInBox: "/home/node", BaseImage: image, Egress: "open", AutoUp: true, Network: true, NoNewPrivileges: backend == "bpf", Memory: "512m", Pids: "128", CPUs: "1"}
+			source, head := rebaseFixture(t)
+			ws, parent := source.Repo, source.ActivityRepo
+			service := `services:
+  side:
+    image: ` + image + `
+    working_dir: /workspace
+    volumes: ["..:/workspace"]
+    command: ["sh", "-ec", "test -e service-output || echo running > service-output; sleep 90"]
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /workspace/service-output"]
+      interval: 1s
+      timeout: 2s
+      retries: 5
+`
+			if err := os.WriteFile(filepath.Join(ws, ".agent", "compose.yml"), []byte(service), 0644); err != nil {
+				t.Fatal(err)
+			}
+			g, err := NewMergeGateCheckout(t.Context(), cfg, parent, ws, source.ForkName, head)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() {
+				if err := g.Close(); err != nil {
+					t.Error(err)
+				}
+			}()
+			rt := fixtureRuntime(t, cfg)
+			run := func(script string) {
+				t.Helper()
+				var output bytes.Buffer
+				var actual string
+				spec := RunSpec{Ctx: t.Context(), Image: image, Repo: g.Dir(), PolicyRepo: parent, ActivityRepo: parent, ActivityKind: forkspace.ExecutionGate, Batch: true, Quiet: true, Network: true, Stdout: &output, Stderr: &output, Cmd: []string{"sh", "-ec", script, "test", ws}}
+				spec.OnFilesystemReport = func(r FilesystemReport) { actual = r.Backend }
+				code, err := g.Run(cfg, rt, spec)
+				if err != nil || code != 0 || actual != backend {
+					t.Fatalf("protection %q, exit %d: %v\n%s", actual, code, err, output.String())
+				}
+			}
+			run(`test "$PWD" = "$1"
+test "$(git branch --show-current)" = beta
+test ! -s .env.tracked && test ! -s invisible && test ! -s .local
+test "$(cat .shared)" = approved
+test "$(cat service-output)" = running
+test "$(cat tool)" = dependency
+echo cached > tool
+echo generated > output
+git config --local check.test isolated`)
+			run(`test "$(cat tool)" = cached
+test "$(cat output)" = generated
+test "$(git config --local check.test)" = isolated
+echo private > source
+git add source`)
+			if g.stopServices == nil || g.stack == nil {
+				t.Fatal("missing service owner")
+			}
+			if err := os.WriteFile(filepath.Join(g.dir, ".agent", "compose.yml"), []byte(service+"\n# changed\n"), 0644); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := g.reuseStack(t.Context(), rt, g.stack.file, g.stack.network); err == nil {
+				t.Fatal("joined changed service definition")
+			}
+			if err := g.Validate(); err != nil || g.stopServices != nil || g.stack != nil {
+				t.Fatalf("service retirement %v", err)
+			}
+			for rel, want := range map[string]string{"source": "original", "tool": "dependency"} {
+				got, err := os.ReadFile(filepath.Join(ws, rel))
+				if err != nil || string(got) != want {
+					t.Errorf("changed %s: %q %v", rel, got, err)
+				}
+			}
+			for _, name := range []string{"output", "service-output"} {
+				if _, err := os.Lstat(filepath.Join(ws, name)); !os.IsNotExist(err) {
+					t.Errorf("published %s: %v", name, err)
+				}
+			}
+			if forkspace.GitOut(ws, "show", ":source") != "original" || forkspace.GitOut(ws, "config", "--local", "check.test") != "" {
+				t.Fatal("live settings or staging changed")
+			}
+		})
+	}
+}

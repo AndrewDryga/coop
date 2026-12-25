@@ -145,9 +145,10 @@ func (r checkResult) line(passed, failed string) string {
 // checkRun is one run of a project's checks against one tree: the checks it read from gate:, each
 // one's result in the same order, and green when every check passed.
 type checkRun struct {
-	checks  []gateCheck
-	results []checkResult
-	green   bool
+	checks   []gateCheck
+	results  []checkResult
+	green    bool
+	rejected bool // merge commands ran and failed before any concurrent fork change was inspected
 }
 
 // named is true when the run has named checks to report one by one; the one-command form reports

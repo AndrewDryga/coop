@@ -2846,7 +2846,7 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 					sections.servicesRefused(err.Error())
 					return finish(-1, ui.Reported(err))
 				}
-				if spec.Review || controllerStack {
+				if spec.Review || controllerStack || spec.gateCheckout != nil && spec.gateCheckout.stack != nil {
 					detail := strings.TrimSpace(composeStderr.String())
 					if detail != "" {
 						err = fmt.Errorf("%w: %s", err, detail)
