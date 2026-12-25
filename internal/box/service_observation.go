@@ -203,6 +203,7 @@ func (c serviceCheckout) dockerDefinition(plans *shadowPlans, repo, file string,
 	h := sha256.New()
 	fmt.Fprint(h, base)
 	if bound {
+		h.Write([]byte(serviceVolumeOptions))
 		h.Write(plan.rules[:])
 		// Fast joins skip the full guard admission. Bind the outside
 		// registrations without scanning indexes or Git objects.

@@ -38,19 +38,20 @@ func (r serviceRelay) key() string {
 	return fmt.Sprintf("%x", sha256.Sum256(data))
 }
 func (r serviceRelay) volume() string {
-	return r.Project + "-" + r.key()[:32] + "_" + serviceWorkspaceVolume
+	return r.Project + "-" + r.key()[:32] + "_" + legacyWorkspaceVolume
 }
 func privateSourceVolume(project, name string) bool {
 	key, ok := strings.CutPrefix(name, project+"-")
-	key, end := strings.CutSuffix(key, "_"+serviceWorkspaceVolume)
+	key, end := strings.CutSuffix(key, "_"+legacyWorkspaceVolume)
 	return ok && end && len(key) == 32 && lowerHex(key)
 }
 
 type serviceView struct {
 	serviceRelay
-	shares checkShares
-	dir    string
-	launch *os.File
+	shares       checkShares
+	dir          string
+	launch       *os.File
+	legacyVolume bool
 }
 
 func (v *serviceView) close() {
@@ -140,7 +141,8 @@ func prepareServiceView(ctx context.Context, rt runtime.Runtime, repo, file, own
 			return nil, err
 		}
 		defer docker.Close()
-		if err := docker.VerifyServiceSource(ctx, v.volume(), v.workspace()); err != nil {
+		v.legacyVolume, err = docker.VerifyServiceSource(ctx, v.volume(), v.workspace())
+		if err != nil {
 			return nil, err
 		}
 	}

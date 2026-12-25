@@ -771,6 +771,9 @@ func TestFilesystemSessionDevServicesRuntime(t *testing.T) {
 		return current.ID + current.StartedAt
 	}
 	started := identity()
+	if got := composeExec(t, rt, host, file, "", "test ! -e /code/src/draft && cat /code/draft"); got != "unstaged" {
+		t.Fatalf("initial service source: %q", got)
+	}
 	composeExec(t, rt, host, file, "", "printf retained > /tmp/marker")
 	for i := range 2 {
 		spec := RunSpec{Repo: host, ActivityRepo: host, ActivityKind: forkspace.ExecutionInteractive, Image: image, Network: true, Batch: true, Quiet: true, Ctx: ctx, Stdout: &output, Stderr: &output, Cmd: []string{"sh", "-ec", "getent hosts probe"}}
@@ -792,7 +795,8 @@ func TestFilesystemSessionDevServicesRuntime(t *testing.T) {
 			t.Fatalf("lost named storage: %q", marker)
 		}
 		if i == 0 {
-			if got := composeExec(t, rt, host, file, "", `for i in $(seq 1 100); do test -e /code/from-session && break; sleep .1; done; cat /code/from-session; printf reply > /code/from-service`); got != "generated" {
+			assertSource(t, host, "src/from-session", "generated")
+			if got := composeExec(t, rt, host, file, "", `set -e; for i in $(seq 1 100); do test -e /code/from-session && break; sleep .1; done; cat /code/from-session; printf reply > /code/from-service`); got != "generated" {
 				t.Fatalf("service missed session save: %q", got)
 			}
 			waitForServiceSave(t, host, "src/from-service", "reply")

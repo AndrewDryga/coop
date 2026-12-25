@@ -224,10 +224,18 @@ func workspaceRoots(workspace string) (spelled, root string, err error) {
 
 // serviceWorkspaceVolume is the volume every private Compose snapshot adds: a local volume bound to the
 // canonical workspace, which each repository bind becomes a subpath of (composeSourceSnapshot). Compose names
-// it after the project (<project>_coop-workspace), so each Compose project, a session's or a loop's
+// it after the project (<project>_v2_coop-workspace), so each Compose project, a session's or a loop's
 // included, has its own, and it goes with the project's volumes. The name is Coop's: a project's file
 // may not declare or use it (checkReservedVolumes).
-const serviceWorkspaceVolume = "coop-workspace"
+// Change the logical source to replace old containers once. Reusing the
+// old public name with new driver options prompts to destroy the volume.
+const legacyWorkspaceVolume = "coop-workspace"
+const serviceWorkspaceVolume = "v2_" + legacyWorkspaceVolume
+
+// Compose 2.26 converts a local volume with exactly "bind" into a
+// short bind, losing the requested subdirectory. Spell out the local
+// driver's default rw. Each service mount still has its own read_only.
+const serviceVolumeOptions = "bind,rw"
 
 // composeSourceSnapshot is the file Compose runs instead of the project's own. Every bind becomes a subpath
 // of serviceWorkspaceVolume, so Docker itself resolves the path under the workspace each time it starts
@@ -306,13 +314,20 @@ func composeSourceSnapshot(workspace, file string, data []byte, inspect bool, vi
 			return nil, fmt.Errorf("the volume name %q is co:op's own", serviceWorkspaceVolume)
 		}
 		if mounted {
-			declared[serviceWorkspaceVolume] = map[string]any{"driver": "local", "driver_opts": map[string]any{"type": "none", "o": "bind", "device": composeLiteral(root)}}
+			declared[serviceWorkspaceVolume] = map[string]any{"driver": "local", "driver_opts": map[string]any{"type": "none", "o": serviceVolumeOptions, "device": composeLiteral(root)}}
 		}
 		if private {
 			if _, taken := declared[serviceSourceVolume]; taken {
 				return nil, errors.New("reserved service source volume")
 			}
-			declared[serviceSourceVolume] = map[string]any{"name": view.volume(), "driver": "local", "driver_opts": map[string]any{"type": "none", "o": "bind", "device": composeLiteral(view.workspace())}}
+			// Keep an existing relay's exact volume and private edits. An
+			// external reference carries no driver options for Compose to
+			// rewrite. Only use it after checking the bound daemon's volume.
+			if view.legacyVolume {
+				declared[serviceSourceVolume] = map[string]any{"name": view.volume(), "external": true}
+			} else {
+				declared[serviceSourceVolume] = map[string]any{"name": view.volume(), "driver": "local", "driver_opts": map[string]any{"type": "none", "o": serviceVolumeOptions, "device": composeLiteral(view.workspace())}}
+			}
 		}
 		doc["volumes"] = declared
 	}

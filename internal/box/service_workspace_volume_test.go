@@ -87,7 +87,7 @@ volumes:
 	if !reflect.DeepEqual(volumes, want) {
 		t.Fatalf("volumes:\n%#v\nwant\n%#v", volumes, want)
 	}
-	wantVolume := map[string]any{"driver": "local", "driver_opts": map[string]any{"type": "none", "o": "bind", "device": strings.ReplaceAll(root, "$", "$$")}}
+	wantVolume := map[string]any{"driver": "local", "driver_opts": map[string]any{"type": "none", "o": "bind,rw", "device": strings.ReplaceAll(root, "$", "$$")}}
 	if got := declared[serviceWorkspaceVolume]; !reflect.DeepEqual(got, wantVolume) {
 		t.Fatalf("workspace volume = %#v, want %#v", got, wantVolume)
 	}
@@ -143,6 +143,8 @@ func TestComposeSnapshotAddsTheWorkspaceVolumeOnlyWhenUsed(t *testing.T) {
 // mounts it, is refused, since a service naming it would get the workspace with no file shadowed.
 func TestValidateComposeRefusesTheWorkspaceVolumeName(t *testing.T) {
 	for name, body := range map[string]string{
+		"current":        "services:\n  x:\n    image: a\nvolumes:\n  v2_coop-workspace: {}\n",
+		"private":        "services:\n  x:\n    image: a\n    volumes: [\"private_v2_coop-workspace:/repo\"]\n",
 		"declared":       "services:\n  x:\n    image: a\nvolumes:\n  coop-workspace: {}\n",
 		"named":          "services:\n  x:\n    image: a\nvolumes:\n  data:\n    name: coop-demo-12345678_coop-workspace\n",
 		"mounted short":  "services:\n  x:\n    image: a\n    volumes: [\"coop-workspace:/repo\"]\n",
@@ -170,6 +172,49 @@ func TestServicesNeedDockerEngine26(t *testing.T) {
 		err := volumeSubpathSupport(version)
 		if ok != (err == nil) || !ok && !strings.Contains(err.Error(), "Docker Engine 26 or later") {
 			t.Errorf("%q: %v", version, err)
+		}
+	}
+}
+
+func TestServiceWorkspaceUpgrade(t *testing.T) {
+	repo, file := writeCompose(t, "services:\n  db:\n    image: postgres\n    volumes: [../data:/data, ../sql:/sql:ro]\n")
+	body, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	view := &serviceView{serviceRelay: serviceRelay{Project: "demo"}, dir: t.TempDir()}
+	private := view.volume()
+	if private != "demo-"+view.key()[:32]+"_coop-workspace" {
+		t.Fatal("changed the private volume observed by an active relay")
+	}
+	for name, want := range map[string]bool{
+		"demo_coop-workspace": true, "demo_v2_coop-workspace": true, private: true,
+		"demo_state": false, "demo_other_coop-workspace": false, "other_v2_coop-workspace": false,
+	} {
+		if workspaceVolume("demo", name) != want {
+			t.Errorf("workspace volume classification for %q", name)
+		}
+	}
+	for _, legacy := range []bool{false, true} {
+		view.legacyVolume = legacy
+		snapshot, err := composeSourceSnapshot(repo, file, body, false, view)
+		if err != nil {
+			t.Fatal(err)
+		}
+		volumes, declared := snapshotVolumes(t, snapshot)
+		want := workspaceMount("data", false, "/data")
+		want["source"] = "private_v2_coop-workspace"
+		if !reflect.DeepEqual(volumes, []any{want, workspaceMount("sql", true, "/sql")}) {
+			t.Fatalf("unexpected subpaths %v", volumes)
+		}
+		source := map[string]any{"name": private, "external": true}
+		if !legacy {
+			source = map[string]any{"name": private, "driver": "local", "driver_opts": map[string]any{
+				"type": "none", "o": "bind,rw", "device": view.workspace(),
+			}}
+		}
+		if !reflect.DeepEqual(declared[serviceSourceVolume], source) {
+			t.Fatalf("legacy %v: got %v, want %v", legacy, declared[serviceSourceVolume], source)
 		}
 	}
 }

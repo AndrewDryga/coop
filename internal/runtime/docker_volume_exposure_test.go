@@ -187,3 +187,51 @@ func TestDockerVolumeExposureWireFailuresStayUnknown(t *testing.T) {
 		})
 	}
 }
+
+func TestDockerVerifyServiceSource(t *testing.T) {
+	rt, file := fixtureDocker(t, dockerFixture{})
+	ordinary := fixtureDockerAPI(file)
+	var payload atomic.Value
+	endpoint := dockersock.ServeHandler(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/info" {
+			ordinary.ServeHTTP(w, r)
+			return
+		}
+		if r.Method != http.MethodGet || r.URL.Path != "/volumes/relay" {
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+			http.Error(w, "unexpected", 500)
+			return
+		}
+		if data := payload.Load().(string); data != "" {
+			fmt.Fprint(w, data)
+		} else {
+			http.NotFound(w, r)
+		}
+	}))
+	d, err := BindDocker(t.Context(), rt, endpoint, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	for _, tc := range []struct {
+		options, device string
+		legacy, refused bool
+	}{
+		{"", "", false, false},
+		{"bind", "/tree", true, false},
+		{"bind,rw", "/tree", false, false},
+		{"bind", "/other", false, true},
+		{"bind,rw", "/other", false, true},
+		{"bind,rw,shared", "/tree", false, true},
+	} {
+		body := ""
+		if tc.options != "" {
+			body = fmt.Sprintf(`{"Name":"relay","Driver":"local","Scope":"local","Options":{"type":"none","device":%q,"o":%q}}`, tc.device, tc.options)
+		}
+		payload.Store(body)
+		legacy, err := d.VerifyServiceSource(t.Context(), "relay", "/tree")
+		if legacy != tc.legacy || (err != nil) != tc.refused {
+			t.Errorf("%+v: legacy %t, err %v", tc, legacy, err)
+		}
+	}
+}

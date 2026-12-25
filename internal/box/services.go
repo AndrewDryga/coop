@@ -731,6 +731,10 @@ func removeServiceVolumes(rt runtime.Runtime, volumes []ServiceVolume, stdout, s
 	return nil
 }
 
+func workspaceVolume(project, name string) bool {
+	return name == project+"_"+serviceWorkspaceVolume || name == project+"_"+legacyWorkspaceVolume || privateSourceVolume(project, name)
+}
+
 // removeWorkspaceVolume removes a project's workspace volume (serviceWorkspaceVolume) once its containers
 // are gone. It holds no data of its own: it is the workspace, and removing a volume never touches the
 // folder it is bound to. So it goes with the project's containers, even when the data volumes stay.
@@ -747,10 +751,10 @@ func removeWorkspaceVolume(ctx context.Context, rt runtime.Runtime, project stri
 	if err != nil {
 		return fmt.Errorf("list the project's workspace volume: %w", err)
 	}
-	// Both spellings are reserved by Compose validation. A volume
+	// All spellings are reserved by Compose validation. A volume
 	// still mounted by another consumer goes with its last user.
 	for _, name := range strings.Fields(out.String()) {
-		if name != project+"_"+serviceWorkspaceVolume && !privateSourceVolume(project, name) {
+		if !workspaceVolume(project, name) {
 			continue
 		}
 		if err := rt.RemoveVolume(ctx, name); err != nil && !strings.Contains(err.Error(), "volume is in use") {
@@ -821,7 +825,7 @@ func ServiceVolumes(rt runtime.Runtime, workspace string, stderr io.Writer) ([]S
 		if name == "" {
 			continue
 		}
-		if name == project+"_"+serviceWorkspaceVolume || privateSourceVolume(project, name) {
+		if workspaceVolume(project, name) {
 			continue // the workspace itself, which deleting a volume never touches: not data to warn about
 		}
 		volumes = append(volumes, ServiceVolume{Name: name, Holds: scaffoldVolumeHolds[strings.TrimPrefix(name, project+"_")]})

@@ -45,10 +45,13 @@ registry authentication settings; validated `DOCKER_AUTH_CONFIG` remains availab
 Compose client, while host proxy injection rules never reach a sidecar. This freezes
 configuration bytes, not bind-source filesystem identity.
 
-Bind sources are pinned by Docker itself. `composeSourceSnapshot` turns every bind into
-`{type: volume, source: coop-workspace, volume: {subpath, nocopy}}` and declares `coop-workspace` as a
-local volume (`type: none, o: bind, device: <canonical workspace>`). Compose names it
-`<project>_coop-workspace`, one per Compose project. The subpath is the declared source's place in the
+Docker pins bind sources. For direct shares, `composeSourceSnapshot` generates a
+`v2_coop-workspace` local volume with driver options `type: none`, `o: bind,rw` and
+the canonical workspace as its device. Compose names it `<project>_v2_coop-workspace`.
+Writable private sources use `private_v2_coop-workspace` and retain the relay's
+physical volume name. Both use `nocopy` and a subpath below the root. New logical names
+replace old containers without asking to recreate project data volumes. See
+[upgrade behavior](filesystem-enforcement.md#compose-workspace-subdirectories). The subpath is the declared source's place in the
 workspace by spelling alone (relative to the compose file's folder, against the workspace as spelled or
 resolved), never by following a link: a link read at snapshot time was swappable since validation and
 would be read by nobody again. Docker resolves the subpath under the volume root on every container
@@ -247,6 +250,8 @@ By id alone, one fork's start removed a sibling's just-prepared network (measure
 Compose 5.5, 2026-11-05; `TestRuntimeComposeTwoWorkspacesStartTheirServicesTogether`).
 
 ## Changelog
+
+- 2026-12-25 — Keep subdirectories and existing private shares during Compose upgrades.
 
 - 2026-12-25 — Checked bind projection against composeSourceSnapshot.
 

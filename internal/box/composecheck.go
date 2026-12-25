@@ -494,7 +494,7 @@ type networkDecl struct {
 // mounted another run's would sign in with that run's approved keys.
 func checkReservedVolumes(doc composeDoc) error {
 	reserved := func(name string) bool {
-		return name == serviceWorkspaceVolume || strings.HasSuffix(name, "_"+serviceWorkspaceVolume)
+		return name == legacyWorkspaceVolume || strings.HasSuffix(name, "_"+legacyWorkspaceVolume)
 	}
 	for key, volume := range doc.Volumes {
 		if strings.HasPrefix(key, taskChannelVolumePrefix) || strings.HasPrefix(volume.Name, taskChannelVolumePrefix) {
@@ -504,7 +504,7 @@ func checkReservedVolumes(doc composeDoc) error {
 			return fmt.Errorf("volume %q: names starting with %s are co:op's SSH agent sockets — rename the volume", key, sshChannelVolumePrefix)
 		}
 		if reserved(key) || reserved(volume.Name) {
-			return fmt.Errorf("volume %q: the name %s is co:op's own — rename the volume", key, serviceWorkspaceVolume)
+			return fmt.Errorf("volume %q: the name %s is co:op's own — rename the volume", key, legacyWorkspaceVolume)
 		}
 	}
 	for name, service := range doc.Services {
