@@ -407,6 +407,20 @@ func replacementDigest(ctx context.Context, repo string, env []string) (digest [
 // affect. Read HEAD and the requested index entries from the same private
 // snapshot. Never refresh the actual index or run a worktree filter.
 func ObserveReviewBase(ctx context.Context, repo string, paths []string, linkedConfig []byte, fold bool) (string, error) {
+	return observeBase(ctx, repo, paths, linkedConfig, fold, false)
+}
+
+// ObserveSourceBase detects branch moves and changes to any staged entry,
+// without considering an index refresh a change. A matching fingerprint
+// cannot identify operations that only update working files.
+func ObserveSourceBase(ctx context.Context, repo string) (string, error) {
+	if err := CheckGitPublication(repo); err != nil {
+		return "", err
+	}
+	return observeBase(ctx, repo, nil, nil, false, true)
+}
+
+func observeBase(ctx context.Context, repo string, paths []string, linkedConfig []byte, fold, whole bool) (string, error) {
 	view, err := snapshotGitView(ctx, repo, linkedConfig)
 	if err != nil {
 		return "", err
@@ -473,6 +487,12 @@ func ObserveReviewBase(ctx context.Context, repo string, paths []string, linkedC
 	// A commit on this branch need only invalidate the review when it
 	// changes a reviewed path. HEAD itself still binds the branch name.
 	_ = enc.Encode(len(tip) > 0)
+	if whole {
+		_ = enc.Encode(tip)
+		if operation != nil {
+			return "", errors.New("unfinished Git operation")
+		}
+	}
 	// MERGE_HEAD names the incoming commit. The same merge restarted
 	// against a new parent can otherwise reuse the original review.
 	if operation != nil {
@@ -493,7 +513,11 @@ func ObserveReviewBase(ctx context.Context, repo string, paths []string, linkedC
 		prefix = ":(literal,icase)"
 	}
 	// Bound argument size even when reviewing a large tree of new skill files.
-	for batch := range slices.Chunk(paths, 64) {
+	batches := slices.Chunk(paths, 64)
+	if whole {
+		batches = slices.Values([][]string{nil})
+	}
+	for batch := range batches {
 		var names []string
 		for _, path := range batch {
 			if !filepath.IsLocal(path) || path == "." || filepath.Clean(path) != path {

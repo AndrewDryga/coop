@@ -115,6 +115,12 @@ func newForkCheckout(cfg *config.Config, spec RunSpec, head, onto string, worker
 	if isolated && onto != "" {
 		return nil, RunSpec{}, errors.New("an isolated fork cannot receive the parent's commits")
 	}
+	return newWorkerCheckout(cfg, spec, head, onto, worker, id, isolated)
+}
+
+func newWorkerCheckout(cfg *config.Config, spec RunSpec, head, onto string, worker *workerRequest, id forkspace.Identity, isolated bool) (*GateCheckout, RunSpec, error) {
+	var err error
+	parent, ws := spec.ActivityRepo, spec.Repo
 	views, modules := spec.LoopQueues, pinnedModules
 	if worker != nil {
 		if isolated || onto != "" {
@@ -161,7 +167,7 @@ func newForkCheckout(cfg *config.Config, spec RunSpec, head, onto string, worker
 	}
 	var g *GateCheckout
 	if worker != nil {
-		if !forkspace.ValidObjectID(head) || !spec.Batch || spec.Login || spec.GradeSnapshot || spec.RepoReadOnly || spec.FormatCorrection || spec.ActivityKind != forkspace.ExecutionForkLoop ||
+		if !forkspace.ValidObjectID(head) || !spec.Batch || spec.Login || spec.GradeSnapshot || spec.RepoReadOnly || spec.FormatCorrection || (spec.ActivityKind != forkspace.ExecutionForkLoop && worker.localQueues == nil) ||
 			spec.IsolatedParent != "" || spec.IsolatedFork != (forkspace.Identity{}) || spec.IsolatedTree != "" {
 			return nil, RunSpec{}, errors.New("invalid fork worker role")
 		}
@@ -190,6 +196,9 @@ func newForkCheckout(cfg *config.Config, spec RunSpec, head, onto string, worker
 		spec.LoopQueues = queues
 	}
 	if (worker == nil || spec.TaskTools != nil) && !g.accepts(spec) {
+		if g.draft != nil {
+			return nil, RunSpec{}, errors.Join(errors.New("invalid worker role"), g.ParkWorker())
+		}
 		return nil, RunSpec{}, errors.Join(errors.New("invalid fork check role"), g.Close())
 	}
 	return g, spec, nil

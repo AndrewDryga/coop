@@ -15,6 +15,7 @@ import (
 type workerAssignment struct {
 	task          forkspace.ExecutionTaskRef
 	queue, outbox string
+	localQueues   []string
 }
 
 func workerForTask(spec RunSpec, ws string) (workerAssignment, bool) {
@@ -40,10 +41,18 @@ func (w workerAssignment) matches(server TaskToolServer) bool {
 		return false
 	}
 	roots, root, id, outbox := s.WorkerQueues()
+	if w.localQueues != nil {
+		return slices.Equal(roots, w.localQueues) && root == w.queue && id == w.task.ID && outbox == ""
+	}
 	return len(roots) == 1 && roots[0] == w.queue && root == w.queue && id == w.task.ID && outbox == w.outbox
 }
 
-func (w workerAssignment) views() []string { return []string{w.queue, w.outbox} }
+func (w workerAssignment) views() []string {
+	if w.localQueues != nil {
+		return slices.Clone(w.localQueues)
+	}
+	return []string{w.queue, w.outbox}
+}
 
 type workerRequest struct {
 	workerAssignment
@@ -72,8 +81,12 @@ func (g *GateCheckout) acceptsWorker(spec RunSpec) bool {
 	if g.worker == nil {
 		return spec.TaskTools == nil
 	}
+	if g.worker.localQueues != nil {
+		return spec.ActivityTask != nil && *spec.ActivityTask == g.worker.task &&
+			(spec.AssignedTask == "" || spec.AssignedTask == g.worker.task.ID) && slices.Equal(spec.LoopQueues, g.worker.localQueues) && len(spec.RepoReadOnlyPaths) == 0 && g.worker.matches(spec.TaskTools)
+	}
 	w, ok := workerForTask(spec, g.fork)
-	return ok && w == *g.worker && w.matches(spec.TaskTools)
+	return ok && w.task == g.worker.task && w.queue == g.worker.queue && w.outbox == g.worker.outbox && w.matches(spec.TaskTools)
 }
 
 func (w workerAssignment) privateViews(source, dst string) []string {
@@ -83,4 +96,32 @@ func (w workerAssignment) privateViews(source, dst string) []string {
 		views[i] = filepath.Join(dst, rel)
 	}
 	return views
+}
+
+// OpenLocalWorker binds the private checkout to the canonical task instance.
+// A task moved between states keeps its draft. Reusing its title does not.
+func OpenLocalWorker(cfg *config.Config, rt runtime.Runtime, spec RunSpec, head, assigned string) (*GateCheckout, RunSpec, error) {
+	invalid := errors.New("missing local worker assignment")
+	if spec.ActivityTask == nil || spec.ActivityRepo != spec.Repo || spec.ActivityKind != forkspace.ExecutionLocalLoop ||
+		spec.Repo == "" || spec.PolicyRepo != "" || spec.ForkName != "" || spec.ForkGeneration != "" || spec.Review ||
+		len(spec.RepoReadOnlyPaths) != 0 || !slices.Contains(spec.LoopQueues, assigned) {
+		return nil, RunSpec{}, invalid
+	}
+	ref := *spec.ActivityTask
+	if ref.Assignment != "" || !lowerHex(ref.QueueID) || len(ref.QueueID) != 32 || !lowerHex(ref.TaskID) || len(ref.TaskID) != 32 ||
+		!filepath.IsLocal(ref.ID) || ref.ID == "." || filepath.Base(ref.ID) != ref.ID || (spec.AssignedTask != "" && spec.AssignedTask != ref.ID) {
+		return nil, RunSpec{}, invalid
+	}
+	seen := map[string]bool{}
+	for _, q := range spec.LoopQueues {
+		if seen[q] || filepath.Base(q) != "tasks" || filepath.Base(filepath.Dir(q)) != ".agent" || hostFilesProject(q) != q {
+			return nil, RunSpec{}, invalid
+		}
+		seen[q] = true
+	}
+	w := workerAssignment{task: ref, queue: assigned, localQueues: slices.Clone(spec.LoopQueues)}
+	if spec.TaskTools != nil && !w.matches(spec.TaskTools) {
+		return nil, RunSpec{}, invalid
+	}
+	return newWorkerCheckout(cfg, spec, head, "", &workerRequest{w, rt, ""}, forkspace.Identity{}, false)
 }

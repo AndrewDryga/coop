@@ -241,3 +241,82 @@ func TestWorkerDraftOwnerWriteFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+type localTestWorker struct {
+	assignedTestWorker
+	roots []string
+}
+
+func (s *localTestWorker) WorkerQueues() ([]string, string, string, string) {
+	return s.roots, s.root, "mine", ""
+}
+
+func localCheckoutFixture(t *testing.T) (RunSpec, string, *localTestWorker) {
+	host, _, _, _ := sourcePair(t)
+	queue := filepath.Join(host, ".agent/tasks")
+	child := filepath.Join(host, "sub/.agent/tasks")
+	for _, rel := range []string{".agent/tasks", "sub/.agent/tasks"} {
+		putHostFile(t, host, rel+"/README.md", "owner", 0644)
+	}
+	server := &localTestWorker{roots: []string{queue, child}}
+	server.root = child
+	ref := forkspace.ExecutionTaskRef{QueueID: strings.Repeat("a", 32), TaskID: strings.Repeat("b", 32), ID: "mine"}
+	spec := RunSpec{Ctx: t.Context(), Repo: host, ActivityRepo: host, ActivityKind: forkspace.ExecutionLocalLoop, ActivityTask: &ref,
+		AssignedTask: "mine", TaskTools: server, LoopQueues: slices.Clone(server.roots), Batch: true}
+	head, err := forkspace.GitOutErr(host, "rev-parse", "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	putHostFile(t, host, "sub/.agent/tasks/10_in_progress/mine/task.md", "original", 0644)
+	return spec, head, server
+}
+func TestLocalWorkerCheckout(t *testing.T) {
+	spec, head, server := localCheckoutFixture(t)
+	host, child := spec.Repo, server.root
+	cfg := &config.Config{ConfigDir: t.TempDir()}
+	open := func() (*GateCheckout, RunSpec, error) {
+		return OpenLocalWorker(cfg, runtime.Runtime{}, spec, head, child)
+	}
+	g, attempt, err := open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	attempt.gateCheckout = g
+	if !g.accepts(attempt) || attempt.Repo == host || attempt.PolicyRepo != host || attempt.executionWorkspace() != host {
+		t.Fatal("lost project authority")
+	}
+	if !slices.Equal(assignedTaskViews(attempt), []string{filepath.Join(g.dir, ".agent/tasks"), filepath.Join(g.dir, "sub/.agent/tasks")}) {
+		t.Fatal("lost queue roots")
+	}
+	if _, _, err := open(); err == nil {
+		t.Fatal("duplicate writer")
+	}
+	putHostFile(t, g.dir, "source", "private work", 0644)
+	putHostFile(t, g.dir, "sub/.agent/tasks/README.md", "draft", 0644)
+	result, err := g.draft.edits.reconcile(t.Context(), []string{"source", "sub/.agent/tasks/README.md"})
+	if err != nil || !slices.Equal(result.Sent, []string{"source"}) {
+		t.Fatalf("edits: %+v %v", result, err)
+	}
+	assertSource(t, host, "sub/.agent/tasks/README.md", "owner")
+	assertSource(t, host, "source", "private work")
+	putHostFile(t, g.dir, ".vscode/launch.json", "personal draft", 0644)
+	first := g.dir
+	if err := g.ParkWorker(); err != nil {
+		t.Fatal(err)
+	}
+	server.roots = server.roots[1:]
+	if _, _, err := open(); err == nil {
+		t.Fatal("accepted changed queue list")
+	}
+	server.roots = slices.Clone(spec.LoopQueues)
+	g, _, err = open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer g.Close()
+	if g.dir != first {
+		t.Fatal("lost draft")
+	}
+	assertSource(t, g.dir, ".vscode/launch.json", "personal draft")
+	assertSource(t, host, ".vscode/launch.json", "")
+}

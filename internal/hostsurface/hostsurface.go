@@ -69,6 +69,14 @@ type surface struct {
 	automatic    bool
 }
 
+// AutomaticOnSave covers project inputs a live source transfer must keep
+// private. Tracked editor configuration remains editable for Git review.
+// The caller still checks ignored files, shared paths, hooks and helpers.
+func AutomaticOnSave(relPath string) bool {
+	s := classify("M", relPath, false)
+	return s.automatic && s.when != whenEditor && s.reason != agentConfigReason
+}
+
 func classify(status, relPath string, includeCI bool) surface {
 	if status != "" && status[0] == 'D' {
 		return surface{}

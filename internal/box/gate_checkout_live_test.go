@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/forkspace"
@@ -512,6 +513,92 @@ test "$(cat source)" = worker`,
 					}
 				}
 				writeCopyFixture(t, filepath.Join(spec.LoopQueues[0], "10_in_progress/mine/task.md"), "updated")
+			}
+		})
+	}
+}
+
+func TestFilesystemLocalWorkerRuntime(t *testing.T) {
+	image := filesystemClientImage()
+	if image == "" || os.Getenv("COOP_FILESYSTEM_RUNTIME_TEST") != "1" {
+		t.Skip("requires explicit runtime qualification")
+	}
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	liveServiceState(t)
+	for _, backend := range []string{"bpf", "mounts"} {
+		if backend == "mounts" && os.Getenv("COOP_RUNTIME") == "container" {
+			continue
+		}
+		t.Run(backend, func(t *testing.T) {
+			cfg := &config.Config{ConfigDir: t.TempDir(), LocalDir: t.TempDir(), HomeInBox: "/home/node", BaseImage: image, Egress: "none", NoNewPrivileges: backend == "bpf", Memory: "512m", Pids: "128", CPUs: "1"}
+			spec, head, server := localCheckoutFixture(t)
+			rt := fixtureRuntime(t, cfg)
+			g, attempt, err := OpenLocalWorker(cfg, rt, spec, head, server.root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() {
+				if err := g.Close(); err != nil {
+					t.Error(err)
+				}
+			}()
+			var output bytes.Buffer
+			var actual string
+			attempt.Image, attempt.Stdout, attempt.Stderr = image, &output, &output
+			attempt.OnFilesystemReport = func(r FilesystemReport) { actual = r.Backend }
+			attempt.Cmd = []string{"sh", "-ec", `test "$(cat "$1"/10_in_progress/mine/task.md)" = original
+test ! -s .vscode/tasks.json
+if echo changed >"$1"/README.md; then exit 4; fi
+git config --local box.worker private
+if echo private >.vscode/launch.json; then
+    test "$2" = mounts
+    test "$(cat .vscode/launch.json)" = private
+else
+    test "$2" = bpf
+fi
+echo editor > .vscode/settings.json
+echo worker > source
+# A host save comes back while this same shell is waiting.
+for i in $(seq 1 160); do
+    test "$(cat src/draft)" != outside || break
+    sleep 0.05
+done
+test "$(cat src/draft)" = outside
+git init -q nested
+git -C nested config --local box.test local
+test "$(git -C nested config box.test)" = local
+test "$(git config box.worker)" = private`, "worker", server.root, backend}
+			done := make(chan struct{})
+			defer close(done)
+			replied := make(chan error, 1)
+			go func() {
+				ticker := time.NewTicker(30 * time.Millisecond)
+				defer ticker.Stop()
+				for {
+					select {
+					case <-done:
+						return
+					case <-ticker.C:
+						if data, err := os.ReadFile(filepath.Join(spec.Repo, "source")); err == nil && string(data) == "worker\n" {
+							replied <- os.WriteFile(filepath.Join(spec.Repo, "src/draft"), []byte("outside\n"), 0644)
+							return
+						}
+					}
+				}
+			}()
+			if code, err := g.Run(cfg, rt, attempt); err != nil || code != 0 || actual != backend {
+				t.Fatalf("backend %s exit %d: %v\n%s", actual, code, err, output.String())
+			}
+			if err := <-replied; err != nil {
+				t.Fatal(err)
+			}
+			assertSource(t, spec.Repo, "source", "worker\n")
+			assertSource(t, spec.Repo, ".vscode/settings.json", "editor\n")
+			assertSource(t, spec.Repo, ".vscode/tasks.json", "personal")
+			assertSource(t, spec.Repo, ".vscode/launch.json", "")
+			assertSource(t, spec.Repo, "nested/.git/config", "")
+			if forkspace.GitOut(spec.Repo, "config", "box.worker") != "" {
+				t.Fatal("host Git changed")
 			}
 		})
 	}

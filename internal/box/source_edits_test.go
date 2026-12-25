@@ -1,0 +1,239 @@
+package box
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/AndrewDryga/coop/internal/forkspace"
+	"github.com/AndrewDryga/coop/internal/testutil/gitrepo"
+)
+
+func sourcePair(t *testing.T) (string, string, string, func(...string)) {
+	t.Helper()
+	pinHome(t)
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_SYSTEM", os.DevNull)
+	host, git := gitrepo.New(t)
+	host = hostFilesProject(host)
+	for name, body := range map[string]string{
+		"source": "start", "src/draft": "unchanged", "src/gone": "present",
+		".gitignore":            ".vscode/*.json\n!.vscode/open.json\n.private/\n*.local\n",
+		".vscode/settings.json": "tracked", ".vscode/tasks.json": "personal", ".vscode/open.json": "visible",
+		"src/.gitignore":        ".zed/*.json\n!.zed/keep.json\n",
+		".claude/settings.json": `{"hooks":{"PreToolUse":[{"hooks":[{"type":"command","command":"bash src/check.sh"}]}]}}`,
+		"src/check.sh":          "old helper", "hooks/pre-commit": "old hook",
+	} {
+		putHostFile(t, host, name, body, 0644)
+	}
+	git("add", "-A")
+	git("add", "-f", ".vscode/settings.json")
+	git("commit", "-qm", "source fixture")
+	git("config", "core.hooksPath", "hooks")
+	putHostFile(t, host, "src/draft", "staged", 0644)
+	git("add", "src/draft")
+	putHostFile(t, host, "src/draft", "unstaged", 0644)
+	return host, hostFilesProject(t.TempDir()), hostFilesProject(t.TempDir()), git
+}
+
+func seedSourcePair(t *testing.T, host, work, stage string) *sourceEdits {
+	t.Helper()
+	ctx := t.Context()
+	head, err := forkspace.ObserveGit(ctx, host, "rev-parse", "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var omitted []string
+	if err := copyPrivateCheckout(ctx, host, work, strings.TrimSpace(string(head)), nil, nil, &omitted, &checkShares{}, workingModules); err != nil {
+		t.Fatal(err)
+	}
+	e, err := openSourceEdits(ctx, host, work, stage, nil, nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(e.close)
+	return e
+}
+
+func assertSource(t *testing.T, dir, name, want string) {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(dir, name))
+	if want == "" && errors.Is(err, os.ErrNotExist) {
+		return
+	}
+	if err != nil || want == "" || string(data) != want {
+		t.Fatalf("%s: got %q, %v, want %q", name, string(data), err, want)
+	}
+}
+
+func TestSourceEditsMixedDirectory(t *testing.T) {
+	ctx := t.Context()
+	host, work, stage, _ := sourcePair(t)
+	e := seedSourcePair(t, host, work, stage)
+	assertSource(t, work, ".vscode/tasks.json", "")
+	stageBefore, err := forkspace.ObserveStaged(ctx, host, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	putHostFile(t, host, "src/draft", "outside edit", 0644)
+	if err := os.Remove(filepath.Join(work, "src/gone")); err != nil {
+		t.Fatal(err)
+	}
+	private := []string{".vscode/launch.json", ".vscode/tasks.json", "src/.zed/tasks.json", "src/check.sh", "hooks/pre-commit", ".private/new", "other/.claude/settings.json", ".test.local", ".mcp.json"}
+	live := []string{"source", ".vscode/settings.json", ".vscode/open.json", "src/.zed/keep.json", "src/new/item"}
+	names := append(slices.Concat(private, live), "src/draft", "src/gone")
+	for _, name := range slices.Concat(private, live) {
+		putHostFile(t, work, name, "draft", 0644)
+	}
+	// A candidate cannot decide what becomes visible in the host checkout.
+	putHostFile(t, work, ".gitignore", "", 0644)
+	start := time.Now()
+	got, err := e.reconcile(ctx, names)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("one batch %v: %+v", time.Since(start), got)
+	for _, name := range live {
+		assertSource(t, host, name, "draft")
+	}
+	for _, name := range private {
+		if !slices.Contains(got.Private, name) {
+			t.Errorf("not private: %s", name)
+		}
+	}
+	assertSource(t, host, ".vscode/launch.json", "")
+	assertSource(t, host, ".vscode/tasks.json", "personal")
+	assertSource(t, host, "src/gone", "")
+	assertSource(t, host, "hooks/pre-commit", "old hook")
+	assertSource(t, host, "src/check.sh", "old helper")
+	assertSource(t, work, "src/draft", "outside edit")
+	after, err := forkspace.ObserveStaged(ctx, host, true)
+	if err != nil || after != stageBefore {
+		t.Fatal("host staging changed", err)
+	}
+	e.close()
+	again, err := openSourceEdits(ctx, host, work, stage, nil, nil, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer again.close()
+	putHostFile(t, host, "source", "host", 0644)
+	putHostFile(t, work, "source", "work", 0644)
+	putHostFile(t, work, "src/new/item", "second", 0644)
+	got, err = again.reconcile(ctx, []string{"source", "src/new/item"})
+	if err != nil || !slices.Equal(got.Conflicts, []string{"source"}) {
+		t.Fatalf("%v: %v", got, err)
+	}
+	assertSource(t, host, "source", "host")
+	assertSource(t, work, "source", "work")
+	assertSource(t, host, "src/new/item", "second")
+}
+
+func TestSourceEditsInterveningSave(t *testing.T) {
+	host, work, stage, _ := sourcePair(t)
+	e := seedSourcePair(t, host, work, stage)
+	putHostFile(t, work, "source", "private", 0644)
+	hostFilePublishStep = func(step string, _ *os.File, name string) error {
+		if step == "exchanging" && name == "source" {
+			putHostFile(t, host, "source", "editor", 0644)
+		}
+		return nil
+	}
+	defer func() { hostFilePublishStep = nil }()
+	result, err := e.reconcile(t.Context(), []string{"source"})
+	if err != nil || !slices.Equal(result.Conflicts, []string{"source"}) {
+		t.Fatalf("%+v %v", result, err)
+	}
+	assertSource(t, host, "source", "editor")
+	assertSource(t, work, "source", "private")
+}
+
+func TestSourceEditsAliasAndWithdrawal(t *testing.T) {
+	host, work, stage, _ := sourcePair(t)
+	ctx := t.Context()
+	const task = ".vscode/tasks.json"
+	share := func(on bool) {
+		if err := ReviewIgnoredFileShare(ctx, host, task, on, func() bool { return true }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	share(true)
+	e := seedSourcePair(t, host, work, stage)
+	assertSource(t, work, task, "personal")
+	putHostFile(t, work, task, "shared", 0644)
+	if _, err := e.reconcile(ctx, []string{task}); err != nil {
+		t.Fatal(err)
+	}
+	assertSource(t, host, task, "shared")
+	share(false)
+	putHostFile(t, work, task, "private", 0644)
+	if err := os.Link(filepath.Join(host, task), filepath.Join(host, "alias")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(host, ".vscode"), filepath.Join(work, "redirect")); err != nil {
+		t.Fatal(err)
+	}
+	got, err := e.reconcile(ctx, []string{task, "alias", "redirect/tasks.json", "../escape", "nested/.git/config", "src/.codex/config.toml"})
+	if err != nil || len(got.Private) != 6 {
+		t.Fatalf("%+v %v", got, err)
+	}
+	assertSource(t, host, task, "shared")
+	assertSource(t, work, "alias", "")
+}
+
+func TestSourceEditsResumeAndGitTransition(t *testing.T) {
+	ctx := t.Context()
+	host, work, stage, git := sourcePair(t)
+	e := seedSourcePair(t, host, work, stage)
+	e.close()
+	putHostFile(t, host, "source", "while parked", 0644)
+	if err := os.Remove(filepath.Join(work, "src/gone")); err != nil {
+		t.Fatal(err)
+	}
+	resumed, err := openSourceEdits(ctx, host, work, stage, nil, nil, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resumed.close()
+	stop, err := resumed.watch(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+	assertSource(t, work, "source", "while parked")
+	assertSource(t, host, "src/gone", "")
+	git("switch", "-qc", "outside")
+	putHostFile(t, work, "source", "keep private", 0644)
+	stop, err = resumed.watch(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+	assertSource(t, host, "source", "while parked")
+	if !resumed.pending["source"] {
+		t.Fatal("lost held change")
+	}
+	git("switch", "-q", "main")
+	putHostFile(t, host, "source", "editor", 0644)
+	stop, err = resumed.watch(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+	if !resumed.conflicts["source"] {
+		t.Fatal("conflict silently dropped")
+	}
+	assertSource(t, work, "source", "keep private")
+	assertSource(t, host, "source", "editor")
+}

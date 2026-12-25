@@ -2,7 +2,7 @@
 name: fork-review-scratch-two-copies
 description: forkctl and sessionsvc share Git transport but review different inputs
 subsystem: fork
-sources: [internal/box/hostfiles_policy.go, internal/hostsurface/codex.go, internal/hostsurface/claude.go, internal/loop/fork_worker.go, internal/forkctl/worker_install.go, internal/tasks/fork_worker_update.go, internal/box/worker_draft.go, internal/box/worker_checkout.go, internal/forkspace/check_copy.go, internal/loop/fork_review.go, internal/tasks/fork_review_update.go, internal/forkctl/review.go, internal/forkctl/checks.go, internal/forkctl/merge.go, internal/forkctl/land.go, internal/forkctl/worktree_clean.go, internal/sessionsvc/review.go, internal/forkspace/git.go, internal/forkspace/create.go, internal/forkspace/review_copy.go, internal/box/gate_checkout.go, internal/forkctl/isolated_parent.go, internal/forkctl/rebase_install.go, internal/loop/rebase.go, internal/box/rebase_checkout.go, internal/box/rebase_review.go]
+sources: [internal/box/source_edits.go, internal/box/source_watch.go, internal/box/source_edits_test.go, internal/box/gate_checkout_live_test.go, internal/forkspace/gitobserve.go, internal/box/hostfiles_policy.go, internal/hostsurface/codex.go, internal/hostsurface/claude.go, internal/loop/fork_worker.go, internal/forkctl/worker_install.go, internal/tasks/fork_worker_update.go, internal/box/worker_draft.go, internal/box/worker_checkout.go, internal/forkspace/check_copy.go, internal/loop/fork_review.go, internal/tasks/fork_review_update.go, internal/forkctl/review.go, internal/forkctl/checks.go, internal/forkctl/merge.go, internal/forkctl/land.go, internal/forkctl/worktree_clean.go, internal/sessionsvc/review.go, internal/forkspace/git.go, internal/forkspace/create.go, internal/forkspace/review_copy.go, internal/box/gate_checkout.go, internal/forkctl/isolated_parent.go, internal/forkctl/rebase_install.go, internal/loop/rebase.go, internal/box/rebase_checkout.go, internal/box/rebase_review.go]
 updated: 2026-12-24
 ---
 
@@ -126,7 +126,21 @@ checking directory bounds. A sibling script can be inside the workspace.
 Bind the approval to the settings that selected a changed program. Count
 every interpretation against the same budget, including aliases.
 
+**Local workers.** `OpenLocalWorker` uses the same private checkout machinery
+with a different owner. Queue ID and task ID identify a host-only draft, every
+selected queue remains rooted at the original workspace and only the leased
+task receives writable outputs. `common.json` holds the last shared content
+and mode for regular files. Host ignore rules and grants constrain both
+directions. Recheck both versions on transfer and retain conflicts across
+parking. An unchanged Git fingerprint can rule out some transitions, but
+cannot certify that a write was an individual save. In particular a working
+tree restore can change two files without moving HEAD or staging anything.
+Keep the transaction that publishes commits and affected paths separate from
+ordinary saves. Fork drafts never use this relay.
+
 ## Changelog
+
+- 2026-12-24 — Exercised bidirectional local saves and private Git state with both filesystem backends.
 
 - 2026-12-24. Verified nested Claude, Codex and MCP helper-only updates.
 

@@ -88,6 +88,12 @@ func (g *GateCheckout) accepts(spec RunSpec) bool {
 			spec.ActivityKind == forkspace.ExecutionGate && spec.ActivityRepo == g.parent && spec.ForkName == "" && spec.ForkGeneration == "" &&
 			spec.IsolatedParent == "" && spec.IsolatedFork == (forkspace.Identity{}) && spec.IsolatedTree == ""
 	}
+	if g.worker != nil && g.worker.localQueues != nil {
+		return !spec.Review && spec.Batch && g.acceptsWorker(spec) && spec.PolicyRepo == g.parent &&
+			spec.ActivityKind == forkspace.ExecutionLocalLoop && spec.ActivityRepo == g.parent &&
+			spec.ForkName == "" && spec.ForkGeneration == "" &&
+			spec.IsolatedParent == "" && spec.IsolatedFork == (forkspace.Identity{}) && spec.IsolatedTree == ""
+	}
 	if g.fork != "" {
 		return !spec.Review && spec.Batch && g.acceptsWorker(spec) && spec.PolicyRepo == g.fork &&
 			spec.ActivityKind == forkspace.ExecutionForkLoop && spec.ActivityRepo == g.parent &&
@@ -160,6 +166,9 @@ func (g *GateCheckout) checkRoots() error {
 		if err := forkspace.ValidateGenerationWorkspace(g.parent, g.identity); err != nil {
 			return err
 		}
+	}
+	if g.draft != nil && g.draft.edits != nil && !gateDirectoryMatches(g.parent, g.draft.edits.roots[0]) {
+		return errors.New("local worker project changed")
 	}
 	if !gateDirectoryMatches(g.dir, g.root) || !gateDirectoryMatches(filepath.Join(g.dir, ".git"), g.git) {
 		return errors.New("disposable check directory or Git store changed")
@@ -315,6 +324,9 @@ func (g *GateCheckout) Close() error {
 			if err = g.draft.state.Remove(workerDraftFile); err == nil {
 				if err = g.draft.lock.Sync(); err == nil {
 					err = errors.Join(g.draft.state.RemoveAll(g.draft.record.Name), g.draft.state.RemoveAll(g.draft.record.Name+"-policies"))
+					if g.draft.edits != nil {
+						err = errors.Join(err, g.draft.state.RemoveAll(g.draft.record.Name+"-edits"))
+					}
 				}
 			}
 		} else {
@@ -359,7 +371,18 @@ func (g *GateCheckout) Run(cfg *config.Config, rt runtime.Runtime, spec RunSpec)
 	}
 	spec.gateCheckout = g
 	spec.GitChangesByCaller = true // Scratch refs are discarded, never report them as changes to the user’s repository.
+	var stop func() error
+	if g.draft != nil && g.draft.edits != nil {
+		var err error
+		stop, err = g.draft.edits.watch(spec.Ctx)
+		if err != nil {
+			return -1, err
+		}
+	}
 	code, err := Run(cfg, rt, spec)
+	if stop != nil {
+		err = errors.Join(err, stop())
+	}
 	return code, errors.Join(err, g.validateLocked())
 }
 

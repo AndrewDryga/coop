@@ -1,0 +1,230 @@
+package box
+
+import (
+	"context"
+	"errors"
+	"io"
+	"os"
+	"path"
+	"strings"
+	"time"
+
+	"github.com/AndrewDryga/coop/internal/forkspace"
+	"github.com/AndrewDryga/coop/internal/hostsurface"
+	"github.com/AndrewDryga/coop/internal/safefile"
+	"golang.org/x/sys/unix"
+)
+
+// Names and timestamps only schedule work. Every transfer still compares
+// the actual files and requires the approved paths and both Git baselines.
+type sourceStamp struct {
+	id      fileIdentity
+	size    int64
+	changed unix.Timespec
+}
+
+type sourceCensus map[string][2]sourceStamp
+
+func (e *sourceEdits) census(ctx context.Context) (sourceCensus, error) {
+	files := sourceCensus{}
+	for i, r := range e.roots {
+		// CloneDir may share the seek offset. Reopen for a fresh listing.
+		dir, err := safefile.OpenRoot(r.Name())
+		if err != nil {
+			return nil, err
+		}
+		if !sameOpenDir(dir, r) {
+			dir.Close()
+			return nil, ErrHostFilesChanged
+		}
+		err = files.walk(ctx, dir, ".", i, 0)
+		dir.Close()
+		if err != nil {
+			return nil, err
+		}
+	}
+	return files, nil
+}
+
+func (files sourceCensus) walk(ctx context.Context, dir *os.File, base string, side, depth int) error {
+	if depth > 256 || len(files) > 1000000 {
+		return errors.New("working copy exceeds live source limits")
+	}
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		entries, err := dir.Readdirnames(512)
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		for _, leaf := range entries {
+			if strings.HasPrefix(leaf, ".") {
+				switch hostsurface.Key(leaf) {
+				case ".git", ".coop":
+					continue
+				}
+			}
+			name := path.Join(base, leaf)
+			var st unix.Stat_t
+			if err := unix.Fstatat(int(dir.Fd()), leaf, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+				if errors.Is(err, os.ErrNotExist) {
+					continue
+				}
+				return err
+			}
+			switch st.Mode & unix.S_IFMT {
+			case unix.S_IFREG:
+				stamp := files[name]
+				stamp[side] = sourceStamp{fileIdentity{uint64(st.Dev), st.Ino}, st.Size, st.Ctim}
+				files[name] = stamp
+			case unix.S_IFDIR:
+				if leaf == "tasks" || leaf == "tmp" {
+					if path.Base(base) == ".agent" {
+						continue
+					}
+				}
+				child, err := safefile.OpenDir(dir, leaf)
+				if errors.Is(err, os.ErrNotExist) {
+					continue
+				}
+				if err != nil {
+					return err
+				}
+				// A nested store has its own Git baseline.
+				if _, err := safefile.LstatMode(child, ".git"); !errors.Is(err, os.ErrNotExist) {
+					child.Close()
+					continue
+				}
+				err = files.walk(ctx, child, name, side, depth+1)
+				child.Close()
+				if err != nil {
+					return err
+				}
+			}
+		}
+	}
+}
+
+func hasNestedStore(root *os.File, name string) bool {
+	for rel := path.Dir(name); rel != "."; rel = path.Dir(rel) {
+		dir, err := safefile.OpenDir(root, rel)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return true
+		}
+		_, err = safefile.LstatMode(dir, ".git")
+		dir.Close()
+		if !errors.Is(err, os.ErrNotExist) {
+			return true
+		}
+	}
+	return false
+}
+
+func (e *sourceEdits) unchangedGit(ctx context.Context) bool {
+	for i, root := range e.roots {
+		now, err := forkspace.ObserveSourceBase(ctx, root.Name())
+		if err != nil || now != e.Git[i] {
+			return false
+		}
+	}
+	return true
+}
+
+type sourceWatch struct {
+	edits   *sourceEdits
+	last    sourceCensus
+	pending map[string]bool
+}
+
+func (w *sourceWatch) scan(ctx context.Context) error {
+	files, err := w.edits.census(ctx)
+	if err != nil {
+		return err
+	}
+	for name, stamp := range files {
+		if stamp != w.last[name] {
+			w.pending[name] = true
+		}
+	}
+	for name := range w.last {
+		if _, ok := files[name]; !ok {
+			w.pending[name] = true
+		}
+	}
+	w.last = files
+	if len(w.pending) == 0 {
+		return nil
+	}
+	var names []string
+	for name := range w.pending {
+		if !w.edits.authority.allows(name) {
+			delete(w.pending, name)
+			continue
+		}
+		names = append(names, name)
+	}
+	if len(names) == 0 || !w.edits.unchangedGit(ctx) {
+		return ctx.Err()
+	}
+	// A completed transfer on the next census is a no-op. A conflict
+	// waits for another change to either version, independently of others.
+	result, err := w.edits.reconcile(ctx, names)
+	if errors.Is(err, errSourceTransition) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	for _, name := range names {
+		delete(w.pending, name)
+		delete(w.edits.conflicts, name)
+	}
+	for _, name := range result.Conflicts {
+		w.edits.conflicts[name] = true
+	}
+	return nil
+}
+
+func (e *sourceEdits) watch(ctx context.Context) (func() error, error) {
+	// Include files removed while parked. A first scan is mandatory:
+	// adopting current timestamps would lose edits since the handoff.
+	e.conflicts, e.pending = map[string]bool{}, map[string]bool{}
+	for name := range e.Common {
+		e.pending[name] = true
+	}
+	w := sourceWatch{e, nil, e.pending}
+	if err := w.scan(ctx); err != nil {
+		return nil, err
+	}
+	stop := make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		timer := time.NewTimer(150 * time.Millisecond)
+		defer timer.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				done <- ctx.Err()
+				return
+			case <-stop:
+				done <- w.scan(ctx)
+				return
+			case <-timer.C:
+				start := time.Now()
+				if err := w.scan(ctx); err != nil && !errors.Is(err, os.ErrNotExist) && !errors.Is(err, ErrHostFilesChanged) {
+					done <- err
+					return
+				}
+				timer.Reset(max(150*time.Millisecond, time.Since(start)))
+			}
+		}
+	}()
+	return func() error { close(stop); return <-done }, nil
+}

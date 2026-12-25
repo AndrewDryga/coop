@@ -20,6 +20,7 @@ import (
 // The parent holds both the lease and the assignment record. Only its
 // randomly named checkout is mounted. Never locate a draft from its files.
 type workerDraft struct {
+	edits   *sourceEdits
 	covers  []string
 	state   *os.Root
 	lock    *os.File
@@ -41,7 +42,13 @@ const workerDraftLimit = 8 << 20
 const workerDraftFile = "draft.json"
 
 func lockDraft(parent string, id forkspace.Identity, w workerAssignment) (*workerDraft, error) {
-	state, err := forkspace.OpenStateRoot(parent, filepath.Join(forkspace.WorkerDraftKey(id), w.task.Assignment), true)
+	var sub string
+	if w.localQueues != nil {
+		sub = filepath.Join("local-workers", w.task.QueueID, w.task.TaskID)
+	} else {
+		sub = filepath.Join(forkspace.WorkerDraftKey(id), w.task.Assignment)
+	}
+	state, err := forkspace.OpenStateRoot(parent, sub, true)
 	if err != nil {
 		return nil, err
 	}
@@ -61,6 +68,9 @@ func lockDraft(parent string, id forkspace.Identity, w workerAssignment) (*worke
 func (d *workerDraft) close() error {
 	if d == nil {
 		return nil
+	}
+	if d.edits != nil {
+		d.edits.close()
 	}
 	return errors.Join(d.lock.Close(), d.state.Close())
 }
@@ -174,11 +184,26 @@ func (d *workerDraft) open(ctx context.Context, parent string, id forkspace.Iden
 	if err := g.Validate(); err != nil {
 		return nil, err
 	}
+	if worker.localQueues != nil {
+		stage := d.record.Name + "-edits"
+		if !d.resumed {
+			if err := d.state.Mkdir(stage, 0700); err != nil {
+				return nil, err
+			}
+		}
+		d.edits, err = openSourceEdits(ctx, parent, dir, filepath.Join(base, stage), worker.views(), private, d.resumed)
+		if err != nil {
+			return nil, err
+		}
+	}
 	if d.resumed && d.record.Base != head {
 		// Other tasks can land while this task waits. Import their exact
 		// objects without changing even one file or ref in the parked draft.
 		// Only the worker can integrate them, including any conflicts.
-		ws := forkspace.Workspace(parent, id.Name)
+		ws := parent
+		if worker.localQueues == nil {
+			ws = forkspace.Workspace(parent, id.Name)
+		}
 		if tip, err := forkspace.GitOutErr(ws, "rev-parse", "--verify", "HEAD^{commit}"); err != nil || tip != head {
 			return nil, errors.Join(errors.New("fork changed during worker resume"), err)
 		}

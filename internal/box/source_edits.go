@@ -1,0 +1,456 @@
+package box
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"maps"
+	"os"
+	"path"
+	"path/filepath"
+	"slices"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/AndrewDryga/coop/internal/config"
+	"github.com/AndrewDryga/coop/internal/forkspace"
+	"github.com/AndrewDryga/coop/internal/fsfilter"
+	"github.com/AndrewDryga/coop/internal/hostsurface"
+	"github.com/AndrewDryga/coop/internal/networkstate"
+	"github.com/AndrewDryga/coop/internal/project"
+	"github.com/AndrewDryga/coop/internal/safefile"
+	"github.com/AndrewDryga/coop/internal/shadowpath"
+	"golang.org/x/sys/unix"
+)
+
+// Ordinary saves travel between two real checkouts. Neither Git directory
+// is a source of file bytes or permissions for the other side. Only the
+// host's rules can qualify a path. The draft cannot grant access by adding
+// an ignored file to its index or removing a policy file.
+type sourcePolicy struct {
+	profile  fsfilter.Profile
+	hidden   ignoreMachine
+	flags    map[string]uint32
+	excludes func(string) (bool, error)
+	git      []hostGitPath
+}
+
+func sourceRules(s *filesystemSnapshot, private []string) (sourcePolicy, error) {
+	p := sourcePolicy{profile: s.policy.Profile, git: s.gitPaths, flags: map[string]uint32{}, excludes: shadowpath.NewDecider(s.root)}
+	// Tracked hook folders are editable inside the private checkout.
+	// Include them here even when mount policy needs no generated copy.
+	inventory := &filesystemInventory{objects: s.objects, paths: slices.Sorted(maps.Keys(s.objects))}
+	tree := &hostFileTree{root: s.root, inventory: inventory, profile: p.profile, children: map[string]map[string]string{}}
+	var inputs activationInputs
+	rules := activationRules(tree, &inputs)
+	if inputs.err != nil {
+		return p, inputs.err
+	}
+	for _, flags := range []map[string]uint32{rules.flags, rules.reserved} {
+		for name, f := range flags {
+			p.flags[fsfilter.NormalizeName(name, p.profile)] |= f
+		}
+	}
+	named := readGitTargets(tree)
+	var hooks gitTargets
+	for _, dir := range append(named.hooks, hookFolderNames(s.root)...) {
+		if dir != "" {
+			hooks.targets = append(hooks.targets, hostGitPath{Path: dir, Kind: hostsurface.GitHooksFolder})
+			p.flags[fsfilter.NormalizeName(dir, p.profile)] |= fsfilter.Frozen
+		}
+	}
+	p.git = append(slices.Clone(p.git), hooks.resolve(tree)...)
+	p.hidden = ignoreMachine{steps: s.policy.Ignored, edges: map[[2]uint32]uint32{}}
+	for _, step := range p.hidden.steps {
+		p.hidden.edges[[2]uint32{step.From, step.Char}] = step.To
+	}
+	for _, list := range [][]fsfilter.Entry{s.policy.Entries, s.policy.Reserved} {
+		for _, e := range list {
+			p.flags[fsfilter.NormalizeName(e.Path, p.profile)] |= e.Flags
+		}
+	}
+	excluded := slices.Concat(private, []string{forkspace.GenerationMarkerName, serviceApprovalMarker, networkstate.ProjectApprovalMarker})
+	if cfg, _ := project.Load(s.root); cfg != nil {
+		excluded = append(excluded, cfg.Box.Dockerfile, cfg.Box.Compose)
+	}
+	if review, err := project.LoadReview(s.root); err == nil {
+		excluded = append(excluded, review.Compose)
+	}
+	for _, view := range s.taskViews {
+		rel, err := filepath.Rel(s.root, view)
+		if err != nil || !filepath.IsLocal(rel) || rel == "." {
+			return p, errors.New("invalid shared source task view")
+		}
+		excluded = append(excluded, rel)
+	}
+	for _, name := range excluded {
+		if name != "" {
+			p.flags[fsfilter.NormalizeName(filepath.Clean(name), p.profile)] |= fsfilter.Frozen
+		}
+	}
+	return p, nil
+}
+
+func (p sourcePolicy) allows(name string) bool {
+	if !fs.ValidPath(name) || name == "." || !utf8.ValidString(name) || strings.ContainsAny(name, "\\\x00") {
+		return false
+	}
+	key := hostsurface.Key(name)
+	for rel := key; rel != "."; rel = path.Dir(rel) {
+		if rel == "" || rel == "/" || rel == ".." {
+			return false
+		}
+		switch path.Base(rel) {
+		case ".git", ".coop", ".coopignore", ".gitignore", ".gitmodules", ".gitattributes", ".claude", ".codex", ".mcp.json":
+			return false
+		}
+	}
+	if strings.Contains("/"+key+"/", "/.agent/tmp/") || strings.Contains("/"+key+"/", "/.agent/tasks/") {
+		return false
+	}
+	normalized := fsfilter.NormalizeName(name, p.profile)
+	if normalized == "" || !fs.ValidPath(normalized) {
+		return false
+	}
+	for rel := normalized; rel != "."; rel = path.Dir(rel) {
+		flags := p.flags[rel]
+		if flags&(fsfilter.Secret|fsfilter.Frozen|fsfilter.ReadOnly) != 0 || rel == normalized && flags != 0 {
+			return false
+		}
+		if foldedSecretName(path.Base(rel), p.profile) {
+			return false
+		}
+	}
+	if p.hidden.private(name, false, p.profile) {
+		return false
+	}
+	if _, ok := gitPathNamed(p.git, name); ok {
+		return false
+	}
+	if hostsurface.AutomaticOnSave(name) {
+		return false
+	}
+	hidden, err := p.excludes(name)
+	return err == nil && !hidden
+}
+
+type sourceVersion struct {
+	Sum  string
+	Mode fs.FileMode
+}
+
+type saveRecord struct {
+	Roots  [2][2]uint64
+	Policy string
+	Git    [2]string
+	Common map[string]sourceVersion
+}
+
+type sourceEdits struct {
+	saveRecord
+	roots          [2]*os.File
+	stage          *os.File
+	authority      sourcePolicy
+	conflicts      map[string]bool
+	pending        map[string]bool
+	views, private []string
+}
+
+func (e *sourceEdits) close() {
+	for _, r := range e.roots {
+		if r != nil {
+			r.Close()
+		}
+	}
+	if e.stage != nil {
+		e.stage.Close()
+	}
+}
+
+func (e *sourceEdits) save() error {
+	body, err := json.Marshal(e.saveRecord)
+	if err != nil {
+		return err
+	}
+	return config.WriteFileAtomicMode(filepath.Join(e.stage.Name(), "common.json"), body, 0600)
+}
+
+func sourceAuthority(s *filesystemSnapshot, p sourcePolicy) string {
+	body, _ := json.Marshal([]any{s.root, s.policy.Profile, s.policy.Ignored, p.flags, s.shared, p.git, s.taskViews})
+	sum := sha256.Sum256(body)
+	return hex.EncodeToString(sum[:])
+}
+
+// The stage is a new host-only folder next to the draft, outside all box
+// mounts. A crash before recording a successful exchange leaves equal
+// files. Unequal changes on both sides always require reconciliation.
+func openSourceEdits(ctx context.Context, host, work, stage string, views, private []string, resume bool) (out *sourceEdits, err error) {
+	e := &sourceEdits{views: slices.Clone(views), private: slices.Clone(private)}
+	defer func() {
+		if err != nil {
+			e.close()
+		}
+	}()
+	for i, dir := range []string{host, work} {
+		e.roots[i], err = safefile.OpenRoot(dir)
+		if err != nil {
+			return nil, err
+		}
+		e.Roots[i], err = draftIdentity(e.roots[i])
+		if err != nil {
+			return nil, err
+		}
+	}
+	if e.Roots[0] == e.Roots[1] {
+		return nil, errors.New("working copy is the host checkout")
+	}
+	e.stage, err = safefile.OpenRoot(stage)
+	if err != nil {
+		return nil, err
+	}
+	s, err := captureRememberedFilesystemSnapshot(ctx, host, ignoredProfile(host), nil, views...)
+	if err != nil {
+		return nil, err
+	}
+	e.authority, err = sourceRules(s, private)
+	if err != nil {
+		return nil, err
+	}
+	e.Policy = sourceAuthority(s, e.authority)
+	if resume {
+		body, err := forkspace.ReadRecord(filepath.Join(stage, "common.json"), "shared source history", 128<<20)
+		if err != nil {
+			return nil, err
+		}
+		var saved saveRecord
+		if err := json.Unmarshal(body, &saved); err != nil || saved.Roots != e.Roots || saved.Policy != e.Policy || saved.Common == nil {
+			return nil, errors.New("the project or sharing rules changed, keeping both working copies")
+		}
+		e.Git, e.Common = saved.Git, saved.Common
+		return e, nil
+	}
+	draft, err := filesystemObjects(work)
+	if err != nil {
+		return nil, err
+	}
+	for name, item := range draft.objects {
+		if _, found := s.objects[name]; !found && item.mode.IsRegular() && e.authority.allows(name) {
+			return nil, fmt.Errorf("source removed while preparing the working copy: %q", name)
+		}
+	}
+	for i, root := range e.roots {
+		e.Git[i], err = forkspace.ObserveSourceBase(ctx, root.Name())
+		if err != nil {
+			return nil, err
+		}
+	}
+	e.Common = map[string]sourceVersion{}
+	for name, obj := range s.objects {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if !obj.mode.IsRegular() || !e.authority.allows(name) {
+			continue
+		}
+		a, ok := readSource(e.roots[0], name)
+		if !ok {
+			continue
+		}
+		b, ok := readSource(e.roots[1], name)
+		if !ok || !b.matches(a.sha256, a.mode) {
+			return nil, fmt.Errorf("source changed while preparing the working copy: %q", name)
+		}
+		e.Common[name] = sourceVersion{a.sha256, a.mode}
+	}
+	if err := e.save(); err != nil {
+		return nil, err
+	}
+	return e, nil
+}
+
+// Keep links, devices, ambiguous aliases and large files for the complete
+// checkout transaction. Never replace a directory with a regular file.
+func readSource(root *os.File, name string) (hostFileState, bool) {
+	var st unix.Stat_t
+	dir, leaf, err := openParentAt(root, name, false)
+	if errors.Is(err, os.ErrNotExist) {
+		return hostFileState{}, true
+	}
+	if err != nil {
+		return hostFileState{}, false
+	}
+	defer dir.Close()
+	err = unix.Fstatat(int(dir.Fd()), leaf, &st, unix.AT_SYMLINK_NOFOLLOW)
+	if errors.Is(err, os.ErrNotExist) {
+		return hostFileState{}, true
+	}
+	if err != nil || st.Nlink != 1 || st.Mode&unix.S_IFMT != unix.S_IFREG || st.Mode&07000 != 0 {
+		return hostFileState{}, false
+	}
+	file, err := safefile.OpenRegular(dir, leaf)
+	if err != nil {
+		return hostFileState{}, false
+	}
+	defer file.Close()
+	verify := func() bool {
+		var opened unix.Stat_t
+		return unix.Fstat(int(file.Fd()), &opened) == nil && opened.Ino == st.Ino && opened.Dev == st.Dev && opened.Mode == st.Mode && opened.Nlink == 1 && opened.Size == st.Size && opened.Size <= maxHostFileBytes && sameNamedFile(dir, leaf, int(file.Fd()))
+	}
+	if !verify() {
+		return hostFileState{}, false
+	}
+	data, err := io.ReadAll(io.LimitReader(file, maxHostFileBytes+1))
+	if err != nil || int64(len(data)) != st.Size || !verify() {
+		return hostFileState{}, false
+	}
+	sum := sha256.Sum256(data)
+	return hostFileState{exists: true, data: data, mode: fs.FileMode(st.Mode).Perm(), sha256: hex.EncodeToString(sum[:])}, true
+}
+
+type sourceChanges struct{ Sent, Received, Conflicts, Private []string }
+
+// Reconcile a set of independent editor saves. A checkout or staging
+// transition is handled separately, as one operation. Names are hints,
+// never authority to publish a protected input.
+func (e *sourceEdits) reconcile(ctx context.Context, names []string) (sourceChanges, error) {
+	var result sourceChanges
+	if len(names) == 0 {
+		return result, nil
+	}
+	for _, root := range e.roots {
+		if !gateDirectoryMatches(root.Name(), root) {
+			return result, ErrHostFilesChanged
+		}
+	}
+	host := e.roots[0].Name()
+	s, err := captureRememberedFilesystemSnapshot(ctx, host, e.authority.profile, nil, e.views...)
+	if err != nil {
+		return result, err
+	}
+	now, err := sourceRules(s, e.private)
+	if err != nil {
+		return result, err
+	}
+	next := maps.Clone(e.Common)
+	for _, name := range slices.Compact(slices.Sorted(slices.Values(names))) {
+		if err := ctx.Err(); err != nil {
+			return result, err
+		}
+		if !e.authority.allows(name) || !now.allows(name) || hasNestedStore(e.roots[0], name) || hasNestedStore(e.roots[1], name) {
+			result.Private = append(result.Private, name)
+			continue
+		}
+		a, ok := readSource(e.roots[0], name)
+		if !ok {
+			result.Private = append(result.Private, name)
+			continue
+		}
+		b, ok := readSource(e.roots[1], name)
+		if !ok {
+			result.Private = append(result.Private, name)
+			continue
+		}
+		base := e.Common[name]
+		dst := 0
+		from, to := b, a
+		switch {
+		case a.matches(b.sha256, b.mode):
+			// Also completes a transfer interrupted after rename.
+			next[name] = sourceVersion{a.sha256, a.mode}
+			continue
+		case a.matches(base.Sum, base.Mode):
+		case b.matches(base.Sum, base.Mode):
+			dst, from, to = 1, a, b
+		default:
+			result.Conflicts = append(result.Conflicts, name)
+			continue
+		}
+		err := e.transfer(ctx, dst, name, from, to)
+		if errors.Is(err, ErrHostFilesChanged) {
+			result.Conflicts = append(result.Conflicts, name)
+			continue
+		}
+		if err != nil {
+			return result, err
+		}
+		next[name] = sourceVersion{from.sha256, from.mode}
+		if dst == 0 {
+			result.Sent = append(result.Sent, name)
+		} else {
+			result.Received = append(result.Received, name)
+		}
+	}
+	if !maps.Equal(next, e.Common) {
+		old := e.Common
+		e.Common = next
+		if err := e.save(); err != nil {
+			e.Common = old
+			return result, err
+		}
+	}
+	return result, nil
+}
+
+var errSourceTransition = errors.New("the checkout changed during a live edit")
+
+func (e *sourceEdits) transfer(ctx context.Context, dst int, name string, from, to hostFileState) error {
+	root := e.roots[dst]
+	parents := hostFileParents{}
+	dir, err := parents.walk(root, path.Dir(name), recordParent)
+	if err != nil {
+		return err
+	}
+	if dir != nil {
+		defer dir.Close()
+	}
+	check := func() error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if !e.unchangedGit(ctx) {
+			return errSourceTransition
+		}
+		if hasNestedStore(e.roots[0], name) || hasNestedStore(e.roots[1], name) {
+			return ErrHostFilesChanged
+		}
+		// The editor can restore local policy while a save is staged.
+		if hidden, err := shadowpath.NewDecider(e.roots[0].Name())(name); hidden || err != nil {
+			return ErrHostFilesChanged
+		}
+		a, ok := readSource(e.roots[1-dst], name)
+		if !ok || !a.matches(from.sha256, from.mode) {
+			return ErrHostFilesChanged
+		}
+		b, ok := readSource(root, name)
+		if !ok || !b.matches(to.sha256, to.mode) {
+			return ErrHostFilesChanged
+		}
+		return nil
+	}
+	if !from.exists {
+		if dir == nil {
+			return ErrHostFilesChanged
+		}
+		if err := check(); err != nil {
+			return err
+		}
+		if err := parents.verifyDir(root, path.Dir(name), dir); err != nil {
+			return err
+		}
+		return removeReviewed(e.stage, dir, name, to.sha256, to.mode)
+	}
+	stage := &hostFileStaging{root: root, parents: parents}
+	install := hostFileInstall{create: !to.exists, expected: to.sha256, expectedMode: to.mode,
+		step: func(step string, _ *os.File, _ string) error {
+			if step == "staged" {
+				return check()
+			}
+			return nil
+		}}
+	return replaceFileAt(root, e.stage, stage, name, from.data, from.mode, install)
+}
