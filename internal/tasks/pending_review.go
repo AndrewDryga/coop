@@ -1085,6 +1085,13 @@ func previousPendingReview(record PendingReviewRecord) PendingReviewRecord {
 	}
 }
 
+// SameReviewSettings checks every review input selected before a resumed
+// task is found. Only the persisted run owns its cohort and original base.
+func (a PendingReviewPlan) SameReviewSettings(b PendingReviewPlan) bool {
+	a.CohortID, a.CreatedAt, a.BaseHead, a.Continue = b.CohortID, b.CreatedAt, b.BaseHead, b.Continue
+	return pendingReviewPlanEqual(a, b)
+}
+
 func pendingReviewPlanEqual(a, b PendingReviewPlan) bool {
 	return a.Version == b.Version && a.CohortID == b.CohortID && a.Workspace == b.Workspace && a.Branch == b.Branch &&
 		a.BaseHead == b.BaseHead && a.ConfigDigest == b.ConfigDigest && a.Continue == b.Continue &&

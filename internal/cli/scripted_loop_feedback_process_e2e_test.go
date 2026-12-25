@@ -18,7 +18,7 @@ import (
 // the feedback first, repairs with one commit without the trailer, ticks the round's subtask, and
 // the task closes again past its final review with its one binding.
 func TestProviderScriptedLoopFeedbackReopen(t *testing.T) {
-	suite := newDirectProcessSuite(t)
+	suite := newLoopProcessSuite(t)
 	resetLoopProcessRepo(t, suite)
 	t.Cleanup(func() { logLoopProcessFailure(t, suite) })
 	id := "feedback-task"

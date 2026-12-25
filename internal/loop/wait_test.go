@@ -107,9 +107,9 @@ func TestLoopWorksAWaitingTaskOnceTheTaskItWaitsForIsDone(t *testing.T) {
 				"id": id, "on": "zeta-bridge", "reason": "its example must not land before the bridge fix",
 			})
 		} else {
-			writeTaskFile(t, filepath.Join(repo, id+".txt"), "implemented\n")
-			git("add", id+".txt")
-			git("commit", "-m", "Implement "+id+"\n\nCoop-Task: "+id)
+			writeTaskFile(t, filepath.Join(s.Repo, id+".txt"), "implemented\n")
+			runWorkerGit(git, s.Repo, "add", id+".txt")
+			runWorkerGit(git, s.Repo, "commit", "-m", "Implement "+id+"\n\nCoop-Task: "+id)
 			callWaitTestTaskTool(t, s, "tasks_complete", map[string]any{"id": id, "unrun_checks": []string{}})
 		}
 		_, err := io.WriteString(s.Stdout, waitTestResult)
@@ -209,12 +209,15 @@ func TestLoopWaitingTaskClosesWithoutChangeAfterDependency(t *testing.T) {
 						"id": id, "on": "zeta-bridge", "reason": "its example must not land before the bridge fix",
 					})
 				case 2:
-					writeTaskFile(t, filepath.Join(repo, "shared.txt"), "implemented\n")
-					git("add", "shared.txt")
-					git("commit", "-m", "Implement shared behavior\n\nCoop-Task: zeta-bridge")
+					writeTaskFile(t, filepath.Join(s.Repo, "shared.txt"), "implemented\n")
+					runWorkerGit(git, s.Repo, "add", "shared.txt")
+					runWorkerGit(git, s.Repo, "commit", "-m", "Implement shared behavior\n\nCoop-Task: zeta-bridge")
 					callWaitTestTaskTool(t, s, "tasks_complete", map[string]any{"id": id, "unrun_checks": []string{}})
 				case 3:
-					content, err := os.ReadFile(filepath.Join(repo, "shared.txt"))
+					if forkspace.GitOut(s.Repo, "rev-parse", "HEAD") != forkspace.GitOut(repo, "rev-parse", "HEAD") {
+						t.Fatal("resumed worker missed the dependency commit")
+					}
+					content, err := os.ReadFile(filepath.Join(s.Repo, "shared.txt"))
 					if err != nil || string(content) != "implemented\n" {
 						t.Fatalf("shared.txt = %q, %v; want implemented behavior from zeta-bridge", content, err)
 					}
@@ -287,7 +290,7 @@ func TestLoopRejectsCommitsAfterTaskWait(t *testing.T) {
 				writeTaskFile(t, filepath.Join(queue, stateDone, "omega-archived", "task.md"), "# omega-archived\n- [x] shipped\n")
 			}
 			var worked []string
-			var lateCommit string
+			var lateCommit, private string
 			c.boxRun = func(s box.RunSpec) (int, error) {
 				id := "zeta-bridge"
 				if strings.Contains(strings.Join(s.Cmd, "\n"), "Work task alpha-docs") {
@@ -300,14 +303,15 @@ func TestLoopRejectsCommitsAfterTaskWait(t *testing.T) {
 				callWaitTestTaskTool(t, s, "tasks_wait", map[string]any{
 					"id": id, "on": "zeta-bridge", "reason": "its example must not land before the bridge fix",
 				})
-				writeTaskFile(t, filepath.Join(repo, "late-work.txt"), "committed after waiting\n")
-				git("add", "late-work.txt")
+				writeTaskFile(t, filepath.Join(s.Repo, "late-work.txt"), "committed after waiting\n")
+				runWorkerGit(git, s.Repo, "add", "late-work.txt")
 				message := "Commit after tasks_wait"
 				if tc.trailer != "" {
 					message += "\n\nCoop-Task: " + tc.trailer
 				}
-				git("commit", "-m", message)
-				lateCommit = forkspace.GitOut(repo, "rev-parse", "HEAD")
+				runWorkerGit(git, s.Repo, "commit", "-m", message)
+				private = s.Repo
+				lateCommit = forkspace.GitOut(s.Repo, "rev-parse", "HEAD")
 				_, err := io.WriteString(s.Stdout, waitTestResult)
 				return tc.exit, err
 			}
@@ -352,16 +356,19 @@ func TestLoopRejectsCommitsAfterTaskWait(t *testing.T) {
 			if lateCommit == "" {
 				t.Fatal("worker did not preserve its late commit")
 			}
-			if short := forkspace.GitOut(repo, "rev-parse", "--short", lateCommit); short == "" || !strings.Contains(diagnostic, short) {
+			if short := forkspace.GitOut(private, "rev-parse", "--short", lateCommit); short == "" || !strings.Contains(diagnostic, short) {
 				t.Errorf("wait rejection did not name the late commit %s: %s", short, diagnostic)
 			}
 			if tc.want != "" && !strings.Contains(diagnostic, tc.want) {
 				t.Errorf("wait rejection lacks %q: %s", tc.want, diagnostic)
 			}
-			if head := forkspace.GitOut(repo, "rev-parse", "HEAD"); head != lateCommit {
+			if head := forkspace.GitOut(repo, "rev-parse", "HEAD"); head == lateCommit {
+				t.Fatal("late commit reached the host")
+			}
+			if head := forkspace.GitOut(private, "rev-parse", "HEAD"); head != lateCommit {
 				t.Errorf("HEAD after wait rejection = %s, want preserved late commit %s", head, lateCommit)
 			}
-			if content := forkspace.GitOut(repo, "show", "HEAD:late-work.txt"); content != "committed after waiting" {
+			if content := forkspace.GitOut(private, "show", "HEAD:late-work.txt"); content != "committed after waiting" {
 				t.Errorf("late committed file = %q, want preserved file contents", content)
 			}
 		})
@@ -497,9 +504,9 @@ func TestLoopKeepsAWaitPastAnotherSessionsCommit(t *testing.T) {
 						outside()
 					}
 				} else {
-					writeTaskFile(t, filepath.Join(repo, id+".txt"), "implemented\n")
-					git("add", id+".txt")
-					git("commit", "-m", "Implement "+id+"\n\nCoop-Task: "+id)
+					writeTaskFile(t, filepath.Join(s.Repo, id+".txt"), "implemented\n")
+					runWorkerGit(git, s.Repo, "add", id+".txt")
+					runWorkerGit(git, s.Repo, "commit", "-m", "Implement "+id+"\n\nCoop-Task: "+id)
 					callWaitTestTaskTool(t, s, "tasks_complete", map[string]any{"id": id, "unrun_checks": []string{}})
 				}
 				_, err := io.WriteString(s.Stdout, waitTestResult)

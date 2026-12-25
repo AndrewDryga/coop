@@ -167,7 +167,7 @@ func (g *GateCheckout) checkRoots() error {
 			return err
 		}
 	}
-	if g.draft != nil && g.draft.edits != nil && !gateDirectoryMatches(g.parent, g.draft.edits.roots[0]) {
+	if g.draft != nil && g.draft.edits != nil && !gateDirectoryMatches(hostFilesProject(g.parent), g.draft.edits.roots[0]) {
 		return errors.New("local worker project changed")
 	}
 	if !gateDirectoryMatches(g.dir, g.root) || !gateDirectoryMatches(filepath.Join(g.dir, ".git"), g.git) {
@@ -371,6 +371,9 @@ func (g *GateCheckout) Run(cfg *config.Config, rt runtime.Runtime, spec RunSpec)
 	}
 	if g.draft != nil {
 		if e := g.draft.edits; e != nil {
+			if len(g.draft.record.Completion) != 0 {
+				return -1, errors.New("finish the pending task completion before running more commands")
+			}
 			if _, err := e.readPublication(); !errors.Is(err, os.ErrNotExist) {
 				return -1, errors.Join(err, errors.New("finish the pending task update before running more commands"))
 			}

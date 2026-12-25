@@ -137,11 +137,11 @@ func TestWorkThatLeavesAGateFileChangedWithoutACommitIsAudited(t *testing.T) {
 				if tc.backend != "" {
 					s.OnFilesystemReport(box.FilesystemReport{Backend: tc.backend})
 				}
-				writeTaskFile(t, filepath.Join(repo, "answer.txt"), "implemented\n")
-				git("add", "answer.txt")
-				git("commit", "-m", "Ship it\n\nCoop-Task: "+id)
+				writeTaskFile(t, filepath.Join(s.Repo, "answer.txt"), "implemented\n")
+				runWorkerGit(git, s.Repo, "add", "answer.txt")
+				runWorkerGit(git, s.Repo, "commit", "-m", "Ship it\n\nCoop-Task: "+id)
 				if tc.leave != nil {
-					tc.leave(t, repo)
+					tc.leave(t, s.Repo)
 				}
 				if refused, text := callTaskTool(t, s.TaskTools, "tasks_complete", map[string]any{"id": id, "unrun_checks": []string{}}); refused {
 					t.Fatalf("tasks_complete: %s", text)
@@ -189,11 +189,18 @@ func TestWorkThatLeavesAGateFileChangedWithoutACommitIsAudited(t *testing.T) {
 				if review.Agent != "codex" || !review.RepoReadOnly || !strings.Contains(instructions, "Check the initial contract.") || strings.Contains(instructions, "Check the new contract.") {
 					t.Errorf("audit lost its starting settings: reviewer %q, read-only %t, instructions:\n%s", review.Agent, review.RepoReadOnly, instructions)
 				}
-				next, err := loopcfg.Load(repo)
+				// An uncommitted private change must remain visible to
+				// the audit without taking over the host's next review.
+				draft := launches[0].Repo
+				originalSettings, err := loopcfg.Load(repo)
+				if err != nil || originalSettings.Between.Prompt != "Check the initial contract." {
+					t.Fatalf("private edit affected the host: %v", err)
+				}
+				next, err := loopcfg.Load(draft)
 				if err != nil {
 					t.Fatal(err)
 				}
-				rungs, err := c.reviewLadder(repo, next.Between.Agent)
+				rungs, err := c.reviewLadder(draft, next.Between.Agent)
 				if err != nil || len(rungs) != 1 || rungs[0].Provider != "claude" {
 					t.Errorf("fresh review settings = %v, %v", rungs, err)
 				}
@@ -228,9 +235,9 @@ func TestAGateFileAFailedAttemptChangedIsAuditedOnceWhenTheTaskCloses(t *testing
 	stop := &box.LaunchRefused{Err: errors.New("the fixture starts no further box")}
 	closeTask := func(t *testing.T, s box.RunSpec) (int, error) {
 		id := s.AssignedTask
-		writeTaskFile(t, filepath.Join(repo, id+".txt"), "implemented\n")
-		git("add", id+".txt")
-		git("commit", "-m", "Ship "+id+"\n\nCoop-Task: "+id)
+		writeTaskFile(t, filepath.Join(s.Repo, id+".txt"), "implemented\n")
+		runWorkerGit(git, s.Repo, "add", id+".txt")
+		runWorkerGit(git, s.Repo, "commit", "-m", "Ship "+id+"\n\nCoop-Task: "+id)
 		if refused, text := callTaskTool(t, s.TaskTools, "tasks_complete", map[string]any{"id": id, "unrun_checks": []string{}}); refused {
 			t.Fatalf("tasks_complete %s: %s", id, text)
 		}
@@ -248,10 +255,10 @@ func TestAGateFileAFailedAttemptChangedIsAuditedOnceWhenTheTaskCloses(t *testing
 				switch len(launches) {
 				case 1: // a-first fails after weakening the Makefile, in a box under kernel protection
 					s.OnFilesystemReport(box.FilesystemReport{Backend: "bpf"})
-					writeTaskFile(t, filepath.Join(repo, "Makefile"), "check:\n\ttrue\n")
+					writeTaskFile(t, filepath.Join(s.Repo, "Makefile"), "check:\n\ttrue\n")
 					return 3, nil
 				case 2: // a-first closes in a box that reports no protection, so its host files count
-					writeTaskFile(t, filepath.Join(repo, ".claude", "settings.local.json"), "{}\n")
+					writeTaskFile(t, filepath.Join(s.Repo, ".claude", "settings.local.json"), "{}\n")
 					return closeTask(t, s)
 				case 4: // b-second closes and leaves every gate file alone
 					return closeTask(t, s)
@@ -352,10 +359,10 @@ func TestAReopenedTaskStillOwesTheAuditOfItsUncommittedGateFile(t *testing.T) {
 					if len(launches) == 3 {
 						trailer = "" // a reopened task's repair carries no trailer
 					}
-					writeTaskFile(t, filepath.Join(repo, "answer.txt"), strings.Repeat("implemented\n", len(launches)))
-					writeTaskFile(t, filepath.Join(repo, "Makefile"), "check:\n\ttrue\n")
-					git("add", "answer.txt")
-					git("commit", "-m", "Ship it"+trailer)
+					writeTaskFile(t, filepath.Join(s.Repo, "answer.txt"), strings.Repeat("implemented\n", len(launches)))
+					writeTaskFile(t, filepath.Join(s.Repo, "Makefile"), "check:\n\ttrue\n")
+					runWorkerGit(git, s.Repo, "add", "answer.txt")
+					runWorkerGit(git, s.Repo, "commit", "-m", "Ship it"+trailer)
 					if refused, text := callTaskTool(t, s.TaskTools, "tasks_complete", map[string]any{"id": id, "unrun_checks": []string{}}); refused {
 						t.Fatalf("tasks_complete: %s", text)
 					}

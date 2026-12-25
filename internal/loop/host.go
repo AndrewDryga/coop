@@ -144,6 +144,8 @@ type Control struct {
 	// boxRun indirects box.Run so the engine's own suite can prove what every
 	// stage's launch carries without a container runtime. nil in production.
 	boxRun func(box.RunSpec) (int, error)
+	// Tests can interrupt the handoff after finalization, before the receipt.
+	beforeLocalReceipt func() error
 }
 
 // usageSoFar is a copy of the run's usage total, nil before a stage finished.

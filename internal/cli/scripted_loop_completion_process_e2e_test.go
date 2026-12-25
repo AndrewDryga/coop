@@ -16,7 +16,7 @@ import (
 )
 
 func TestProviderScriptedLoopUnfinishedChecklist(t *testing.T) {
-	suite := newDirectProcessSuite(t)
+	suite := newLoopProcessSuite(t)
 	for _, checklist := range []string{"", "\n## Subtasks\n- [x] Implement the fixture\n- [ ] Run required verification\n"} {
 		name := "empty"
 		if checklist != "" {
@@ -51,7 +51,19 @@ func TestProviderScriptedLoopUnfinishedChecklist(t *testing.T) {
 				readProcessFile(t, filepath.Join(current, "tmp", "evidence.txt")) != "retain verification evidence\n" {
 				t.Fatal("unfinished task was accepted, rewritten, or lost its resumable evidence")
 			}
-			if commits := tasks.CommitsForTask(suite.layout.Repo, "", id); len(commits) != 1 {
+			if commits := tasks.CommitsForTask(suite.layout.Repo, "", id); len(commits) != 0 {
+				t.Fatal("unfinished task changed the host branch")
+			}
+			var draft string
+			for _, event := range readProcessTrace(t, suite.layout.Trace) {
+				if event.Run != nil {
+					draft = localProcessCheckout(t, suite.layout, event.Run)
+				}
+			}
+			if draft == "" {
+				t.Fatal("no worker checkout")
+			}
+			if commits := tasks.CommitsForTask(draft, "", id); len(commits) != 1 {
 				t.Fatalf("refusal changed the completed implementation binding: %v", commits)
 			}
 			assertProcessTraceGone(t, readProcessTrace(t, suite.layout.Trace))
@@ -60,7 +72,7 @@ func TestProviderScriptedLoopUnfinishedChecklist(t *testing.T) {
 }
 
 func TestProviderScriptedLoopResumesTerminalCorrectionInPlace(t *testing.T) {
-	suite := newDirectProcessSuite(t)
+	suite := newLoopProcessSuite(t)
 	resetLoopProcessRepo(t, suite)
 	t.Cleanup(func() { logLoopProcessFailure(t, suite) })
 	id := "terminal-correction"
@@ -98,7 +110,7 @@ func TestProviderScriptedLoopResumesTerminalCorrectionInPlace(t *testing.T) {
 }
 
 func TestProviderScriptedLoopCompletionRepair(t *testing.T) {
-	suite := newDirectProcessSuite(t)
+	suite := newLoopProcessSuite(t)
 	for _, scenario := range []string{"repairs decision", "parks and continues", "preserves inherited untracked source", "preserves inherited staged source", "rejects worker source changes", "static terminal", "static quota wait", "human terminal"} {
 		t.Run(scenario, func(t *testing.T) {
 			resetLoopProcessRepo(t, suite)

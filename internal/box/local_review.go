@@ -59,6 +59,7 @@ func readLocalDecision(home, request string) (localDecision, error) {
 }
 
 func (p localPublication) review(ctx context.Context, host string) (HostFilesReview, error) {
+	host = hostFilesProject(host)
 	var empty HostFilesReview
 	root, err := safefile.OpenRoot(host)
 	if err != nil {
@@ -227,6 +228,9 @@ func (p *localPublication) authorize(ctx context.Context, e *sourceEdits, home s
 	}
 	switch d.Answer {
 	case "":
+		if _, err := p.review(ctx, e.roots[0].Name()); err != nil {
+			return err
+		}
 		return ErrLocalApproval
 	case "no":
 		return ErrLocalDeclined
@@ -303,7 +307,7 @@ func (e *sourceEdits) readPublication() (localPublication, error) {
 // Retire only a proposal that did not start. An amended commit gets a
 // new request even when it changes exactly the same files.
 func (e *sourceEdits) retireInvitation(ctx context.Context, p localPublication) error {
-	home, err := hostFilesHome(e.roots[0].Name())
+	home, err := hostFilesHome(hostFilesProject(e.roots[0].Name()))
 	if err != nil {
 		return err
 	}

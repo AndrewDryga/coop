@@ -15,7 +15,7 @@ import (
 )
 
 func TestProviderScriptedLoopKeepsCompletionAfterForeignMove(t *testing.T) {
-	suite := newDirectProcessSuite(t)
+	suite := newLoopProcessSuite(t)
 	t.Cleanup(func() { logLoopProcessFailure(t, suite) })
 
 	for _, tt := range []struct {
@@ -63,11 +63,15 @@ func TestProviderScriptedLoopKeepsCompletionAfterForeignMove(t *testing.T) {
 			if !pathExists(doneTask) || pathExists(inProgressTask) {
 				t.Fatal("the assigned task was not done while its gated work attempt waited")
 			}
-			assignedCommits := taskpkg.CommitsForTask(suite.layout.Repo, "", taskID)
+			if got := taskpkg.CommitsForTask(suite.layout.Repo, "", taskID); len(got) != 0 {
+				t.Fatal("unaccepted work on host", got)
+			}
+			draft := lastLoopWorker(t, suite)
+			assignedCommits := taskpkg.CommitsForTask(draft, "", taskID)
 			if len(assignedCommits) != 1 {
 				t.Fatalf("assigned task bindings before the foreign change = %v, want exactly one", assignedCommits)
 			}
-			assignedCommit := assignedCommits[0]
+			original := loopProcessGit(t, suite, "-C", draft, "diff-tree", "--no-commit-id", "-r", "--raw", "HEAD^", "HEAD")
 			assignedHead := loopProcessGit(t, suite, "rev-parse", "HEAD")
 
 			foreignDir := filepath.Join(root, tt.foreignState, foreignID)
@@ -107,7 +111,6 @@ func TestProviderScriptedLoopKeepsCompletionAfterForeignMove(t *testing.T) {
 			if got := taskpkg.CommitsForTask(suite.layout.Repo, "", foreignID); len(got) != 0 {
 				t.Fatalf("foreign task unexpectedly has a commit: %v", got)
 			}
-			preReviewHead := hostHead
 
 			if err := os.WriteFile(releasePath, nil, 0o600); err != nil {
 				t.Fatal(err)
@@ -134,9 +137,13 @@ func TestProviderScriptedLoopKeepsCompletionAfterForeignMove(t *testing.T) {
 					t.Fatalf("restored archive log = %q, err %v; want the harmless edit retained", foreignLog, err)
 				}
 			}
-			if got := taskpkg.CommitsForTask(suite.layout.Repo, "", taskID); len(got) != 1 || got[0] != assignedCommit {
-				t.Fatalf("assigned task bindings after the foreign change = %v, want unchanged %s", got, assignedCommit)
+			bindings := taskpkg.CommitsForTask(suite.layout.Repo, "", taskID)
+			if len(bindings) != 1 || loopProcessGit(t, suite, "rev-parse", "HEAD^") != hostHead ||
+				loopProcessGit(t, suite, "diff-tree", "--no-commit-id", "-r", "--raw", "HEAD^", "HEAD") != original {
+				t.Fatalf("expected the assigned delta on top of the host close, bindings %v", bindings)
 			}
+			assignedCommit := bindings[0]
+			preReviewHead := loopProcessGit(t, suite, "rev-parse", assignedCommit)
 			assignedLog, err := os.ReadFile(filepath.Join(doneTask, "log.md"))
 			if err != nil || !strings.Contains(string(assignedLog), warning) {
 				t.Fatalf("assigned task log = %q, err %v; want its foreign rejection note", assignedLog, err)

@@ -1,0 +1,182 @@
+package box
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"maps"
+	"os"
+	"path/filepath"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/AndrewDryga/coop/internal/forkspace"
+	"github.com/AndrewDryga/coop/internal/hostsurface"
+)
+
+// A parked assignment can follow a dependency without resetting its worktree.
+// Record the exact incoming files before touching the private checkout. On
+// restart each path must still be at one of the two recorded versions.
+func (e *sourceEdits) advanceLocal(ctx context.Context, before, tip string) error {
+	host, work := e.roots[0].Name(), e.roots[1].Name()
+	if _, err := e.readPublication(); !errors.Is(err, os.ErrNotExist) {
+		return errors.Join(err, errors.New("finish the earlier task publication before advancing its draft"))
+	}
+	if e.Host.Head == tip {
+		return nil // common.json was saved just before the draft record
+	}
+	if e.Host.Head != before {
+		return ErrHostFilesChanged
+	}
+	if _, err := forkspace.ObserveGit(ctx, host, "merge-base", "--is-ancestor", before, tip); err != nil {
+		return errors.New("host history diverged from the parked task, kept its private checkout")
+	}
+	want := e.Host
+	want.Head = tip
+	valid := func(ctx context.Context) bool {
+		base, err := observeLocalBase(ctx, host)
+		return err == nil && base == want && forkspace.CheckGitPublication(host) == nil && forkspace.CheckGitPublication(work) == nil
+	}
+	if !valid(ctx) {
+		return ErrHostFilesChanged
+	}
+	staged, err := localStaged(ctx, host, tip)
+	if err != nil {
+		return err
+	}
+	if e.Incoming == nil {
+		p, err := e.incomingPaths(ctx, tip, staged)
+		if err != nil {
+			return err
+		}
+		// Never re-enable live writes for private staging that paused
+		// the watcher before the dependency landed.
+		privateBase, err := forkspace.ObserveSourceBase(ctx, work)
+		if err != nil {
+			return err
+		}
+		if e.Git[1] != privateBase {
+			e.Git[1] = ""
+		}
+		e.Incoming = &p
+		if err := e.save(); err != nil {
+			return err
+		}
+	}
+	p := e.Incoming
+	if p.Tip != tip || p.Base.Head != before || p.Base.Branch != want.Branch {
+		return ErrHostFilesChanged
+	}
+	installed := p.installed(ctx, work)
+	if !installed {
+		base, err := observeLocalBase(ctx, work)
+		if err != nil || base != p.Base {
+			return errors.Join(ErrHostFilesChanged, err)
+		}
+	}
+	for _, item := range p.Paths {
+		src, found := readSource(e.roots[0], item.Name)
+		dst, ok := readSource(e.roots[1], item.Name)
+		if !ok || !found || !src.matches(item.After.Sum, item.After.Mode) || staged[hostsurface.Key(item.Name)] {
+			return ErrHostFilesChanged
+		}
+		if !dst.matches(item.After.Sum, item.After.Mode) {
+			if installed || !dst.matches(item.Before.Sum, item.Before.Mode) {
+				return fmt.Errorf("preserved pending work at %q", item.Name)
+			}
+			if err := e.transfer(ctx, 1, item.Name, src, dst, nil, valid); err != nil {
+				return err
+			}
+		}
+	}
+	if !valid(ctx) {
+		return ErrHostFilesChanged
+	}
+	if !installed {
+		move := forkspace.GitRefCommand(ctx, work, "update-ref", "--no-deref", p.Base.Branch, tip, before)
+		if err := move.Run(); err != nil {
+			return err
+		}
+	}
+	check := func() bool { return valid(ctx) && p.installed(ctx, work) }
+	if len(p.Paths) != 0 {
+		applied, err := p.update().Applied(ctx, work, p.names())
+		if err != nil {
+			return err
+		}
+		if !applied {
+			if err := p.update().Apply(ctx, work, p.Index, func() bool { return p.installed(ctx, work) }); err != nil {
+				return err
+			}
+		}
+	}
+	for i, root := range e.roots {
+		if i == 1 && e.Git[i] == "" {
+			continue
+		}
+		e.Git[i], err = forkspace.ObserveSourceBase(ctx, root.Name())
+		if err != nil {
+			return err
+		}
+	}
+	now, err := localStaged(ctx, host, tip)
+	if err != nil || !maps.Equal(now, staged) || !check() {
+		return errors.Join(err, ErrHostFilesChanged)
+	}
+	for _, item := range p.Paths {
+		e.Original[item.Name], e.Common[item.Name] = item.After, item.After
+	}
+	maps.Copy(e.Outside, staged)
+	e.Host, e.Incoming = want, nil
+	return e.save()
+}
+
+func (e *sourceEdits) incomingPaths(ctx context.Context, tip string, staged map[string]bool) (localPublication, error) {
+	host, work := e.roots[0].Name(), e.roots[1].Name()
+	base, err := observeLocalBase(ctx, work)
+	p := localPublication{Base: base, Tip: tip}
+	if err != nil || base.Head != e.Host.Head || base.Branch != e.Host.Branch {
+		return p, errors.Join(err, errors.New("the parked task has its own history, preserving its private checkout"))
+	}
+	p.Index, err = forkspace.IndexGeneration(ctx, work)
+	if err != nil {
+		return p, err
+	}
+	private, err := localStaged(ctx, work, base.Head)
+	if err != nil {
+		return p, err
+	}
+	seen := map[string]bool{}
+	budget := 128 << 20
+	err = forkspace.VisitTreeDelta(ctx, host, base.Head, tip, func(header, name string) error {
+		fields, key := strings.Fields(header), hostsurface.Key(name)
+		if len(fields) != 5 || !utf8.ValidString(name) || !filepath.IsLocal(name) || filepath.Clean(name) != name || seen[key] || len(seen) >= 100000 {
+			return errors.New("invalid incoming paths")
+		}
+		seen[key] = true
+		if staged[key] || private[key] || e.Outside[key] || e.Outside[name] || !e.authority.allows(name) || hasNestedStore(e.roots[0], name) || hasNestedStore(e.roots[1], name) {
+			return fmt.Errorf("cannot advance the parked task over %q", name)
+		}
+		old, err := checkoutVersion(ctx, work, fields[2], name, strings.TrimPrefix(fields[0], ":"), &budget)
+		if err != nil {
+			return err
+		}
+		next, err := checkoutVersion(ctx, host, fields[3], name, fields[1], &budget)
+		if err != nil {
+			return err
+		}
+		src, found := readSource(e.roots[0], name)
+		dst, ok := readSource(e.roots[1], name)
+		common := e.Common[name]
+		if !ok || !found || !dst.matches(common.Sum, common.Mode) || !common.matchesGit(old) || !e.Original[name].matchesGit(old) || !(sourceVersion{src.sha256, src.mode}).matchesGit(next) {
+			return fmt.Errorf("preserving changes at %q while resuming the parked task", name)
+		}
+		next.Mode = src.mode
+		p.Paths = append(p.Paths, localPath{Name: name, Before: common, After: next})
+		return nil
+	})
+	if err != nil {
+		return p, err
+	}
+	return p, p.update().Check(ctx, work)
+}

@@ -16,7 +16,7 @@ import (
 )
 
 func TestProviderScriptedLoopReservedReviewProcess(t *testing.T) {
-	suite := newDirectProcessSuite(t)
+	suite := newLoopProcessSuite(t)
 
 	for _, tc := range []struct {
 		name          string

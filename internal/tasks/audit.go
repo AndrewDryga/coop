@@ -1629,8 +1629,14 @@ func rejectUnownedCompletions(tasks []QueuedTask, assigned QueuedTask, changedAr
 	return rejected, errors.Join(errs...)
 }
 
+// FinalizeInstalledCompletion preserves a sealed local publication's
+// evidence on error. Its controller will park the task for a receipt retry.
+func FinalizeInstalledCompletion(task QueuedTask) error {
+	return finalizeCompletedTask(task.Item.ID, task.Item.Dir)
+}
+
 func FinalizeQueuedCompletion(task QueuedTask) error {
-	if err := finalizeCompletedTask(task.Item.ID, task.Item.Dir); err != nil {
+	if err := FinalizeInstalledCompletion(task); err != nil {
 		if restoreErr := MoveTaskDir(task.Root, task.Item, StateInProgress); restoreErr != nil {
 			return errors.Join(err, fmt.Errorf("restore task %s after finalization failure: %w", task.Item.ID, restoreErr))
 		}
@@ -1660,6 +1666,13 @@ func FinalizeQueuedCompletion(task QueuedTask) error {
 // receipt, the lease does not retain the iteration base, so the task is restored for a new
 // range-bound attempt; an older matching commit must never validate new unbound work.
 func ReconcileInterruptedCompletions(hosts []string) error {
+	return RecoverInterruptedCompletions(hosts, nil)
+}
+
+// RecoverInterruptedCompletions allows a controller with a durable
+// publication checkpoint to retry the exact range instead of rewriting
+// its evidence as a rejected binding. The crash lock excludes a live lease.
+func RecoverInterruptedCompletions(hosts []string, recoverLocal func(QueuedTask, bool) (bool, error)) error {
 	var restoreErrs []error
 	for _, host := range hosts {
 		items, err := ReadTaskTree(host)
@@ -1683,7 +1696,23 @@ func ReconcileInterruptedCompletions(hosts []string) error {
 			if !acquired {
 				continue
 			}
-			if receipt, ok := lock.completionReceipt(current.Dir); ok {
+			receipt, accepted := lock.completionReceipt(current.Dir)
+			if !accepted && recoverLocal != nil {
+				owned, err := recoverLocal(QueuedTask{Root: host, Item: current}, false)
+				if err != nil {
+					restoreErrs = append(restoreErrs, errors.Join(err, lock.release()))
+					continue
+				}
+				if owned {
+					err := renameTaskDir(host, current, StateInProgress)
+					if err == nil {
+						err = lock.clearCompleted()
+					}
+					restoreErrs = append(restoreErrs, errors.Join(err, lock.release()))
+					continue
+				}
+			}
+			if accepted {
 				record, hasAuditAuthority, authorityErr := ReadAuditReopenRecord(host, current.ID)
 				if authorityErr != nil {
 					restoreErrs = append(restoreErrs, errors.Join(
@@ -1705,6 +1734,12 @@ func ReconcileInterruptedCompletions(hosts []string) error {
 						restoreErrs = append(restoreErrs, err)
 					}
 					continue
+				}
+				if recoverLocal != nil {
+					if _, err := recoverLocal(QueuedTask{Root: host, Item: current}, true); err != nil {
+						restoreErrs = append(restoreErrs, errors.Join(err, lock.release()))
+						continue
+					}
 				}
 				cleanupErr := errors.Join(
 					removeAuditReopenRecordIfMatches(host, current.ID, receipt.AuditReopenGeneration),
@@ -3884,6 +3919,14 @@ func finishInterruptedForkUnblock(root string, task Item) (bool, error) {
 // validation as completion prevents the provider from changing descendants, and the still-held
 // authority lock makes replacement of the host record fail closed.
 func (l *TaskLease) PreserveBlockedAuditReopen(repo, base, head string) error {
+	return l.checkBlockedAuditReopen(repo, base, head, l.RebaseTimedOutAuditReopen)
+}
+
+func (l *TaskLease) CheckBlockedPrivateAuditReopen(repo, base, head string) error {
+	return l.checkBlockedAuditReopen(repo, base, head, l.CheckPrivateAuditReopen)
+}
+
+func (l *TaskLease) checkBlockedAuditReopen(repo, base, head string, check func(string, string, string) error) error {
 	if l.Reopen == nil || base == head {
 		return nil
 	}
@@ -3894,15 +3937,17 @@ func (l *TaskLease) PreserveBlockedAuditReopen(repo, base, head string) error {
 	if !ok || current.State != StateBlocked {
 		return nil
 	}
-	replacement, err := rebasedAuditReopenRecord(repo, base, head, l.id, *l.Reopen)
-	if err != nil {
-		return err
+	return check(repo, base, head)
+}
+
+// CheckPrivateAuditReopen validates a parked repair without advancing the
+// host authority to a commit that is only reachable in a private checkout.
+func (l *TaskLease) CheckPrivateAuditReopen(repo, base, head string) error {
+	if l.Reopen == nil || base == head {
+		return nil
 	}
-	if err := replaceAuditReopenRecordIfMatches(l.root, *l.Reopen, replacement); err != nil {
-		return err
-	}
-	l.Reopen = &replacement
-	return nil
+	_, err := rebasedAuditReopenRecord(repo, base, head, l.id, *l.Reopen)
+	return err
 }
 
 // RebaseTimedOutAuditReopen keeps held audit authority truthful after a timed-out attempt.
@@ -5460,4 +5505,28 @@ func openTaskLogForAppend(folder forkspace.RecordFolder, before os.FileInfo) (*o
 // appendTaskLog appends a one-line note to a task folder's log.md, best-effort.
 func appendTaskLog(taskDir, note string) {
 	_ = AppendTaskLogStrict(taskDir, note)
+}
+
+// ReceivedAdvance checks that every new parent comes from exactly one
+// host close whose receipt was verified against this head by the window.
+func ReceivedAdvance(repo, before, head string, received []string) bool {
+	if len(received) == 0 || !validAuditReopenHead(head) {
+		return false
+	}
+	history, err := rawAuditHistoryUntil(repo, head, min(len(received), auditReopenHistoryLimit), func(c rawAuditCommit) bool { return c.parent == before })
+	if err != nil || len(history) == 0 || history[0].parent != before {
+		return false
+	}
+	seen := map[string]bool{}
+	for _, commit := range history {
+		if commit.taskBindingInvalid || len(commit.taskValues) != 1 {
+			return false
+		}
+		id := commit.taskValues[0]
+		if _, found := slices.BinarySearch(received, id); !found || seen[id] {
+			return false
+		}
+		seen[id] = true
+	}
+	return true
 }

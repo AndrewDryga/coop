@@ -47,9 +47,9 @@ func TestHostHandoffContinuesOtherWork(t *testing.T) {
 					handedOff = s.TaskTools
 					callWaitTestTaskTool(t, s, "tasks_update_state", map[string]any{"id": id, "needs_host": "check the live editor", "next_action": "Run editor check on host"})
 				} else {
-					writeTaskFile(t, filepath.Join(repo, id+".txt"), "implemented\n")
-					git("add", id+".txt")
-					git("commit", "-m", "Implement "+id+"\n\nCoop-Task: "+id)
+					writeTaskFile(t, filepath.Join(s.Repo, id+".txt"), "implemented\n")
+					runWorkerGit(git, s.Repo, "add", id+".txt")
+					runWorkerGit(git, s.Repo, "commit", "-m", "Implement "+id+"\n\nCoop-Task: "+id)
 					callWaitTestTaskTool(t, s, "tasks_complete", map[string]any{"id": id, "unrun_checks": []string{}})
 				}
 				_, err := io.WriteString(s.Stdout, waitTestResult)
@@ -146,9 +146,9 @@ func TestHostHandoffDoesNotHideInvalidCommitBinding(t *testing.T) {
 		if calls != 1 {
 			t.Fatal("invalid history reached another worker")
 		}
-		writeTaskFile(t, filepath.Join(repo, "candidate.txt"), "candidate\n")
-		git("add", "candidate.txt")
-		git("commit", "-m", "Invalid binding\n\nCoop-Task: alpha-docs\nCoop-Task: zeta-bridge")
+		writeTaskFile(t, filepath.Join(s.Repo, "candidate.txt"), "candidate\n")
+		runWorkerGit(git, s.Repo, "add", "candidate.txt")
+		runWorkerGit(git, s.Repo, "commit", "-m", "Invalid binding\n\nCoop-Task: alpha-docs\nCoop-Task: zeta-bridge")
 		callWaitTestTaskTool(t, s, "tasks_update_state", map[string]any{"id": "alpha-docs", "needs_host": "host check"})
 		_, err := io.WriteString(s.Stdout, waitTestResult)
 		return 0, err
@@ -186,9 +186,9 @@ func TestChosenTaskHandedToTheHostIsReportedAsAHostWait(t *testing.T) {
 				if id == "alpha-docs" {
 					callWaitTestTaskTool(t, s, "tasks_update_state", map[string]any{"id": id, "needs_host": "live editor check"})
 				} else {
-					writeTaskFile(t, filepath.Join(repo, id+".txt"), "implemented\n")
-					git("add", id+".txt")
-					git("commit", "-m", "Implement "+id+"\n\nCoop-Task: "+id)
+					writeTaskFile(t, filepath.Join(s.Repo, id+".txt"), "implemented\n")
+					runWorkerGit(git, s.Repo, "add", id+".txt")
+					runWorkerGit(git, s.Repo, "commit", "-m", "Implement "+id+"\n\nCoop-Task: "+id)
 					callWaitTestTaskTool(t, s, "tasks_complete", map[string]any{"id": id, "unrun_checks": []string{}})
 				}
 				_, err := io.WriteString(s.Stdout, waitTestResult)

@@ -255,7 +255,7 @@ const (
 	baseTraceEvents        = 8
 	directTraceEvents      = baseTraceEvents + 2 // the two listings of a launch's sweep
 	sweptTraceEvents       = baseTraceEvents + 4
-	loopWorkTraceEvents    = sweptTraceEvents + 3
+	loopWorkTraceEvents    = sweptTraceEvents + 2 // private worker pins the daemon before starting
 	sessionTaskTraceEvents = directTraceEvents + 3
 )
 
@@ -331,7 +331,9 @@ func assertDirectRuntimeInvocations(t *testing.T, trace []*processTrace, shape t
 	}
 	// Named again just before the box starts: the CLI starts it on whichever daemon the current
 	// Docker context selects by then.
-	wantPrefix = append(wantPrefix, []string{"info", "--format", "{{.ID}} {{.NCPU}} {{.MemTotal}}"})
+	if shape != loopWorkBox {
+		wantPrefix = append(wantPrefix, []string{"info", "--format", "{{.ID}} {{.NCPU}} {{.MemTotal}}"})
+	}
 	run := len(wantPrefix)
 	if len(got) != run+1+len(wantSuffix) || !reflect.DeepEqual(got[:run], wantPrefix) || len(got[run]) == 0 || got[run][0] != "run" ||
 		!reflect.DeepEqual(got[run+1:], wantSuffix) {
@@ -414,14 +416,32 @@ func processProfileTarget(provider string) string {
 	return filepath.Join("<container>/home/node", agents.HomeDir(provider), processPersistentDir(provider))
 }
 
+func localProcessCheckout(t *testing.T, layout procharness.Layout, run *processRun) string {
+	t.Helper()
+	prefix := fmt.Sprintf("<root>/home/.local/state/coop/forks/%x/local-workers/", sha256.Sum256([]byte(layout.Repo)))
+	rel, ok := strings.CutPrefix(run.HostWorkdir, prefix)
+	parts := strings.Split(rel, "/")
+	if run.Workdir != processTracePath(layout.Root, layout.Repo) || !ok || len(parts) != 3 || len(parts[0]) != 32 || len(parts[1]) != 32 || len(parts[2]) != 17 || !strings.HasPrefix(parts[2], "checkout-") || strings.Trim(parts[0]+parts[1]+strings.TrimPrefix(parts[2], "checkout-"), "0123456789abcdef") != "" {
+		t.Fatalf("invalid local worker mount %s at %s", run.HostWorkdir, run.Workdir)
+	}
+	return filepath.Join(layout.Root, strings.TrimPrefix(run.HostWorkdir, "<root>/"))
+}
+func assertWorkerProcessMounts(t *testing.T, layout procharness.Layout, provider, account string, run *processRun) {
+	t.Helper()
+	localProcessCheckout(t, layout, run)
+	assertProcessMountSources(t, layout, layout.Repo, run.HostWorkdir, run.Workdir, provider, account, run.Mounts)
+}
 func assertProcessMounts(t *testing.T, layout procharness.Layout, provider, account string, mounts []processMount) {
 	assertProcessMountsAtTarget(t, layout, layout.Repo, processTracePath(layout.Root, layout.Repo), provider, account, mounts)
 }
 
 func assertProcessMountsAtTarget(t *testing.T, layout procharness.Layout, repo, repoTarget, provider, account string, mounts []processMount) {
 	t.Helper()
+	assertProcessMountSources(t, layout, repo, processTracePath(layout.Root, repo), repoTarget, provider, account, mounts)
+}
+func assertProcessMountSources(t *testing.T, layout procharness.Layout, repo, repoSource, repoTarget, provider, account string, mounts []processMount) {
+	t.Helper()
 	profileSource := processNativeHome(t, layout, provider, account, repo)
-	repoSource := processTracePath(layout.Root, repo)
 	profileTarget := processProfileTarget(provider)
 	foundProfile, foundRepo := false, false
 	for _, mount := range mounts {
@@ -459,6 +479,10 @@ func assertProcessMountsAtTarget(t *testing.T, layout procharness.Layout, repo, 
 		}
 		if recordedHistorySidecar(mount, provider, profileSource, profileTarget) ||
 			recordedWorkerMount(mount, repoTarget) || recordedClientInputs(mount, provider) {
+			continue
+		}
+		if strings.ToLower(strings.TrimPrefix(mount.Target, repoTarget+"/")) == ".git/hooks" &&
+			!mount.ReadOnly && recordedGeneratedMountPath(mount.Source) && strings.HasPrefix(filepath.Base(mount.Source), "coop-git-hooks-") {
 			continue
 		}
 		// The checkout's private Git settings folder (box/gitsettings.go), in co:op's own state.

@@ -327,6 +327,26 @@ too. `coop fork merge` keeps it if the checklist in the project's file is the on
 If the checklist differs, the merge lands nothing and names both files: make the checklist lines in
 the project's file the same as in the fork's copy, then merge again.
 
+### How a local task shares work
+
+A built-in loop worker gets a private checkout at the usual path inside the box.
+Ordinary source edits travel between the box and your editor. If Git moves or
+both sides change the same file, Coop keeps the separate versions for review.
+A wait or an interrupted run keeps the task’s private Git history, staging and
+unfinished operations for the next attempt.
+
+When the worker completes a task, Coop checks its commit and installs the
+changed paths on the original branch. You can keep unrelated staged and
+unstaged edits. If someone closes another task during the run, Coop can
+apply the worker’s changes on top when the two changes are independent and
+Coop can verify the other completion.
+
+If an update needs your approval, the task stays in progress. Open
+`coop approve` in the project, review the files together, then repeat the
+loop command. Coop checks your answer against the same files and commit.
+An unchanged, approved update can finish without another worker turn.
+Declining leaves the proposed commit in the private checkout.
+
 ### Files that run on your computer
 
 When a task's commit adds or changes a file that runs a command on your computer, such as a Git
@@ -350,6 +370,10 @@ summary says so. Neither list changes what passes review.
 [Files that run on your computer](forks.md#files-that-run-on-your-computer) has the whole table.
 
 ### Git state a task changed
+
+The recovery commands below apply only in the checkout that ran the task.
+For a built-in worker that means the task’s private checkout. Running them
+in your own checkout would change your own refs.
 
 After each task attempt the loop lists refs that are gone or rewritten, dropped stash entries,
 changed submodule `.git` files and an unfinished rebase or merge that the attempt left. A command

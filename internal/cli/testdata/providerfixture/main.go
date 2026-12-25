@@ -217,7 +217,59 @@ func fixtureConfig() (root, image, trace, scenarioPath string, err error) {
 	return root, image, trace, scenarioPath, nil
 }
 
+// The pinned Docker client selects immutable 64-hex IDs. Map back to
+// fixture records before using the usual PID and start-token checks.
+func fixtureDaemonID(id string) string {
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(id)))
+}
+
 func serveRuntime(root, image, trace, scenarioPath string, args []string) error {
+	var exactID string
+	boundList := false
+	// Private workers pin the daemon for the life of the draft.
+	// Accept only the disposable client and test socket.
+	if len(args) >= 5 && args[0] == "--config" && args[2] == "--host" {
+		client, err := procharness.CanonicalUnderRoot(root, args[1])
+		endpoint, ok := strings.CutPrefix(args[3], "unix://")
+		if err != nil || filepath.Dir(client) != filepath.Join(root, "xdg", "state", "coop", "runfiles") ||
+			!strings.HasPrefix(filepath.Base(client), "coop-docker-client-") || !ok || filepath.Base(endpoint) != "docker.sock" ||
+			!strings.HasPrefix(filepath.Base(filepath.Dir(endpoint)), "coop-sock-") ||
+			(filepath.Dir(filepath.Dir(endpoint)) != "/tmp" && filepath.Dir(filepath.Dir(endpoint)) != "/private/tmp") {
+			return errors.New("runtime binding rejected")
+		}
+		args = args[4:]
+		switch {
+		case slices.Equal(args, []string{"ps", "-q", "--no-trunc", "-a"}):
+			args = []string{"ps", "-q", "-a"}
+			boundList = true
+		case len(args) >= 8 && slices.Equal(args[:6], []string{"container", "ls", "--all", "--no-trunc", "--format", "{{.ID}}"}):
+			if len(args) == 8 && args[6] == "--filter" && strings.HasPrefix(args[7], "id=") {
+				exactID = strings.TrimPrefix(args[7], "id=")
+				if len(exactID) != 64 || strings.Trim(exactID, "0123456789abcdef") != "" {
+					return errors.New("invalid immutable container id")
+				}
+				args = []string{"ps", "-q", "-a"}
+			} else {
+				args = append([]string{"ps", "-q", "-a"}, args[6:]...)
+			}
+			boundList = true
+		case len(args) == 4 && slices.Equal(args[:3], []string{"container", "rm", "--force"}):
+			ids, err := matchingRuntimeContainers(root, nil)
+			if err != nil {
+				return err
+			}
+			var match string
+			for _, id := range ids {
+				if fixtureDaemonID(id) == args[3] {
+					match = id
+				}
+			}
+			if match == "" {
+				return errors.New("no such fixture container")
+			}
+			args = []string{"rm", "-f", match}
+		}
+	}
 	var activeScenario scenario
 	var err error
 	if len(args) > 0 && args[0] == "run" {
@@ -286,6 +338,12 @@ func serveRuntime(root, image, trace, scenarioPath string, args []string) error 
 			return err
 		}
 		for _, id := range ids {
+			if boundList {
+				if full := fixtureDaemonID(id); exactID == "" || full == exactID {
+					fmt.Println(full)
+				}
+				continue
+			}
 			if parsed.Columns == nil {
 				fmt.Println(id)
 				continue
@@ -1033,6 +1091,14 @@ func validateMountPolicy(root string, run runCommand, providerHomes []string) er
 			}
 			continue
 		}
+		if strings.ToLower(strings.TrimPrefix(m.Target, run.Workdir+"/")) == ".git/hooks" && run.HostWorkdir == run.Workdir {
+			name, err := generatedFixtureArtifactName(root, m.Source)
+			info, statErr := os.Lstat(m.Source)
+			if err != nil || !strings.HasPrefix(name, "coop-git-hooks-") || statErr != nil || !info.IsDir() || m.ReadOnly {
+				return errors.New("invalid git hooks copy")
+			}
+			continue
+		}
 		if m.Target == box.GitSettingsPath {
 			if err := validateGitSettingsMount(root, m); err != nil {
 				return err
@@ -1139,7 +1205,7 @@ func validateGitSettingsCardinality(run runCommand) error {
 	for _, m := range run.Mounts {
 		if m.Target == run.Workdir && !m.Named && !m.ReadOnly {
 			info, err := os.Lstat(filepath.Join(m.Source, ".git"))
-			want = err == nil && info.IsDir()
+			want = err == nil && info.IsDir() && !fixtureLocalWorker(run.Workdir, run.HostWorkdir)
 		}
 	}
 	for _, target := range []string{box.GitSettingsPath, box.GitLauncherPath} {
@@ -1175,6 +1241,13 @@ func validateGeneratedReadOnlyMount(root string, run runCommand, m mount, provid
 		// `/home/node/.mcp.json` is claude's shared-MCP mount. A loop WORK box always carries one
 		// now, even with no operator MCP file: coop binds its own task tools into the snapshot
 		// (mcp.BindTaskTools), which is how the box reaches its queue at all.
+		if strings.ToLower(strings.TrimPrefix(m.Target, run.Workdir+"/")) == ".git/config" && run.HostWorkdir == run.Workdir {
+			info, err := os.Lstat(m.Source)
+			if err != nil || !info.Mode().IsRegular() || !m.ReadOnly {
+				return errors.New("invalid git config snapshot")
+			}
+			return nil
+		}
 		if !scenarioProviderHomeTarget(m.Target, providerHomes) && !scenarioProviderHomeTarget(m.Target, agents.Names()) && !peerContractTarget(m.Target) && m.Target != "/home/node/.gitconfig" && m.Target != "/home/node/.coop-gitignore" && m.Target != "/home/node/.mcp.json" {
 			return fmt.Errorf("generated config mount target %q is outside the provider and git homes", m.Target)
 		}
@@ -1282,6 +1355,9 @@ func credentialSourceMatches(root, provider, source string, run runCommand) bool
 		return false
 	}
 	repo := run.HostWorkdir
+	if fixtureLocalWorker(run.Workdir, repo) {
+		repo = run.Workdir
+	}
 	// Format-only reviewer continuation hides the workspace behind an empty, read-only
 	// run-local decoy. It retains the original repository's reviewer session home.
 	for _, m := range run.Mounts {
@@ -1805,6 +1881,7 @@ func traceRuntimeArgv(root, image string, args []string) []string {
 			return []string{"<rejected>"}
 		}
 	}
+	covers := gitCoverTrace{}
 	out := []string{"run"}
 	for i := 1; i < len(args); {
 		arg := args[i]
@@ -1832,10 +1909,19 @@ func traceRuntimeArgv(root, image string, args []string) []string {
 				if err != nil {
 					out = append(out, "<rejected>")
 				} else {
-					out = append(out, traceRootPath(root, m.Source)+":"+traceContainerPath(root, m.Target))
+					if covers.repeat(m.Source, m.Target, m.ReadOnly) {
+						out = out[:len(out)-1]
+					} else {
+						out = append(out, traceRootPath(root, m.Source)+":"+traceContainerPath(root, m.Target))
+					}
 				}
 			} else {
-				out = append(out, traceMountArg(root, args[i+1]))
+				parts := strings.Split(args[i+1], ":")
+				if len(parts) >= 2 && covers.repeat(parts[0], parts[1], len(parts) == 3) {
+					out = out[:len(out)-1]
+				} else {
+					out = append(out, traceMountArg(root, args[i+1]))
+				}
 			}
 			i += 2
 		case "--env-file":
@@ -1879,6 +1965,26 @@ func traceRuntimeArgv(root, image string, args []string) []string {
 	return out
 }
 
+type gitCoverTrace map[struct {
+	source, target string
+	readOnly       bool
+}]bool
+
+func (seen gitCoverTrace) repeat(source, target string, readOnly bool) bool {
+	parent := filepath.Dir(target)
+	name := strings.ToLower(filepath.Base(target))
+	if !strings.EqualFold(filepath.Base(parent), ".git") || (name != "config" && name != "hooks") {
+		return false
+	}
+	key := struct {
+		source, target string
+		readOnly       bool
+	}{source, filepath.Join(filepath.Dir(parent), ".git", name), readOnly}
+	found := seen[key]
+	seen[key] = true
+	return found
+}
+
 func traceRunCommand(root string, run runCommand) runCommand {
 	out := run
 	out.Workdir = traceContainerPath(root, run.Workdir)
@@ -1889,13 +1995,20 @@ func traceRunCommand(root string, run runCommand) runCommand {
 	for i, path := range run.EnvFiles {
 		out.EnvFiles[i] = traceRootPath(root, path)
 	}
-	out.Mounts = make([]mount, len(run.Mounts))
-	for i, m := range run.Mounts {
-		out.Mounts[i] = m
-		if !m.Named {
-			out.Mounts[i].Source = traceRootPath(root, m.Source)
+	// On folding volumes hundreds of spellings cover the same two
+	// Git entries. Validate every mount, then trace equivalent aliases
+	// once so the record stays within its 64 KiB limit.
+	out.Mounts = make([]mount, 0, len(run.Mounts))
+	covers := gitCoverTrace{}
+	for _, m := range run.Mounts {
+		if covers.repeat(m.Source, m.Target, m.ReadOnly) {
+			continue
 		}
-		out.Mounts[i].Target = traceContainerPath(root, m.Target)
+		if !m.Named {
+			m.Source = traceRootPath(root, m.Source)
+		}
+		m.Target = traceContainerPath(root, m.Target)
+		out.Mounts = append(out.Mounts, m)
 	}
 	out.Labels = make([]string, len(run.Labels))
 	for i, label := range run.Labels {

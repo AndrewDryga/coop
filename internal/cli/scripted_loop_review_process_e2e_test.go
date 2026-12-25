@@ -25,7 +25,7 @@ import (
 )
 
 func TestProviderScriptedLoopReviewProcess(t *testing.T) {
-	suite := newDirectProcessSuite(t)
+	suite := newLoopProcessSuite(t)
 	commitUnbound := func(t *testing.T, taskID, position string) string {
 		t.Helper()
 		name := taskID + "-" + position + "-unbound.txt"
@@ -742,11 +742,8 @@ func TestProviderScriptedLoopReviewProcess(t *testing.T) {
 		assertLoopReviewContracts(t, suite, readProcessTrace(t, suite.layout.Trace), taskID, attempts)
 	})
 
-	// A worker that hides a tree object can make every diff of its range fail while its commit still
-	// logs, so Coop cannot tell whether the task changed the project checks. The loop stops before it
-	// claims another task. The next run settles that task's final review first: while the range stays
-	// unreadable it stops again without starting anything, and once the object is back the review
-	// passes before the queue continues.
+	// After publication only the owner can lose an object. A restart
+	// must still settle the unreadable review before it starts new work.
 	t.Run("unreadable change range stops before the next task", func(t *testing.T) {
 		resetLoopProcessRepo(t, suite)
 		t.Cleanup(func() { logLoopProcessFailure(t, suite) })
@@ -769,16 +766,14 @@ func TestProviderScriptedLoopReviewProcess(t *testing.T) {
 		writeLoopReviewConfig(t, suite, nil, []string{signoff}, nil, 3)
 		next := filepath.Join(suite.layout.Repo, tasksRoot, stateTodo, nextID)
 
-		attempts := []loopProcessAttempt{{Target: work, Stage: "work", Result: "complete-unlisted-range"}}
+		attempts := []loopProcessAttempt{{Target: work, Stage: "work", Result: "complete"}}
 		suite.reset(t, loopRecoveryScenario(taskID, attempts))
-		first := runLoopReview(t, suite, work, loopReviewBudget(len(attempts)))
-		visible := visibleProcessText(first.Stderr)
-		if first.Err != nil || first.ExitCode != 1 || !strings.Contains(visible, "Could not list the files this task changed") ||
-			!strings.Contains(visible, tree) || !strings.Contains(visible, "Continue:") {
-			t.Fatalf("unreadable change range = exit %d err %v\nstdout:\n%s\nstderr:\n%s", first.ExitCode, first.Err, first.Stdout, first.Stderr)
+		first := runLoopRecovery(t, suite, work)
+		if first.Err != nil || first.ExitCode != 0 || !strings.Contains(visibleProcessText(first.Stderr), "Final review remains pending") {
+			t.Fatalf("work before tree loss = exit %d err %v\n%s", first.ExitCode, first.Err, first.Stderr)
 		}
-		if _, err := os.Stat(object + ".hidden"); err != nil {
-			t.Fatalf("the worker did not hide the base tree: %v", err)
+		if err := os.Rename(object, object+".hidden"); err != nil {
+			t.Fatal(err)
 		}
 		if !pathExists(filepath.Join(suite.layout.Repo, tasksRoot, stateDone, taskID)) || !pathExists(next) {
 			t.Fatal("the stop did not keep the task done and the next task waiting")
@@ -937,6 +932,7 @@ func TestProviderScriptedLoopReviewProcess(t *testing.T) {
 			t.Fatal("rewritten audit task did not remain blocked")
 		}
 		assertLoopReviewContracts(t, suite, readProcessTrace(t, suite.layout.Trace), taskID, blockAttempts)
+		privateTip := loopProcessGit(t, suite, "-C", lastLoopWorker(t, suite), "rev-parse", "HEAD")
 		unblockArgs := []string{"tasks", "unblock", taskID, "external acceptance passed"}
 		ctx, cancel = context.WithTimeout(context.Background(), scriptedLoopBudget(t, suite))
 		unblocked := procharness.Run(ctx, procharness.Command{
@@ -960,8 +956,8 @@ func TestProviderScriptedLoopReviewProcess(t *testing.T) {
 			t.Fatalf("verification-only re-close after unblock = exit %d err %v\nstdout:\n%s\nstderr:\n%s",
 				reclosed.ExitCode, reclosed.Err, reclosed.Stdout, reclosed.Stderr)
 		}
-		if got := loopProcessGit(t, suite, "rev-parse", "HEAD"); got != recloseHead {
-			t.Fatalf("verification-only re-close changed HEAD from %s to %s", recloseHead, got)
+		if got := loopProcessGit(t, suite, "rev-parse", "HEAD"); got != privateTip || got == recloseHead {
+			t.Fatalf("verification-only re-close installed %s, want the existing repair %s", got, privateTip)
 		}
 		for _, id := range []string{taskID, descendantID} {
 			if got := tasks.CommitsForTask(suite.layout.Repo, "HEAD", id); len(got) != 1 {
@@ -1267,11 +1263,16 @@ func TestProviderScriptedLoopReviewProcess(t *testing.T) {
 			pathExists(filepath.Join(suite.layout.Repo, tasksRoot, stateDone, taskID)) {
 			t.Fatal("second binding rejection did not restore the task")
 		}
-		if commits := tasks.CommitsForTask(suite.layout.Repo, "", taskID); len(commits) != 2 {
+		if commits := tasks.CommitsForTask(suite.layout.Repo, "", taskID); len(commits) != 1 {
+			t.Fatalf("duplicate reached the project: %v", commits)
+		}
+		if commits := tasks.CommitsForTask(lastLoopWorker(t, suite), "", taskID); len(commits) != 2 {
 			t.Fatalf("fixture produced %d reachable bindings, want 2: %v", len(commits), commits)
 		}
 		assertLoopReviewContracts(t, suite, readProcessTrace(t, suite.layout.Trace), taskID, attempts)
 
+		// Repeat the check at startup against a duplicate made by a host writer.
+		loopProcessGit(t, suite, "commit", "--allow-empty", "-qm", "duplicate binding", "-m", "Coop-Task: "+taskID)
 		traceBeforeRetry := readProcessTrace(t, suite.layout.Trace)
 		retry := runLoopReview(t, suite, work, scriptedLoopBudget(t, suite))
 		if retry.Err != nil || retry.ExitCode != 1 ||
@@ -1319,7 +1320,10 @@ func TestProviderScriptedLoopReviewProcess(t *testing.T) {
 		if !pathExists(filepath.Join(suite.layout.Repo, tasksRoot, stateDone, archiveID)) {
 			t.Fatal("forged binding rejection disturbed the archived task")
 		}
-		if commits := tasks.CommitsForTask(suite.layout.Repo, "", archiveID); len(commits) != 1 {
+		if commits := tasks.CommitsForTask(suite.layout.Repo, "", archiveID); len(commits) != 0 {
+			t.Fatalf("rejected archive binding reached the project: %v", commits)
+		}
+		if commits := tasks.CommitsForTask(lastLoopWorker(t, suite), "", archiveID); len(commits) != 1 {
 			t.Fatalf("fixture produced %d forged archived bindings, want 1: %v", len(commits), commits)
 		}
 		assertLoopReviewContracts(t, suite, readProcessTrace(t, suite.layout.Trace), taskID, attempts)
@@ -1859,7 +1863,7 @@ func assertLoopReviewContracts(t *testing.T, suite *directProcessSuite, trace []
 			t.Fatalf("review attempt %d runtime/start argv = %#v / %q, want %q", i, run, starts[i].Argv, wantArgv)
 		}
 		if attempt.Stage == "work" {
-			assertProcessMounts(t, suite.layout, target.Provider, target.Account(), run.Mounts)
+			assertWorkerProcessMounts(t, suite.layout, target.Provider, target.Account(), run)
 		} else if correction {
 			assertLoopCorrectionMounts(t, suite.layout, target.Provider, target.Account(), run.Mounts)
 		} else {
@@ -1878,7 +1882,7 @@ func assertLoopReviewContracts(t *testing.T, suite *directProcessSuite, trace []
 		}
 		wantExit := 0
 		if attempt.Result != "complete" && attempt.Result != "complete-gated" &&
-			attempt.Result != "complete-unlisted-range" && attempt.Result != "decision-complete" &&
+			attempt.Result != "decision-complete" &&
 			attempt.Result != "complete-forged-archive-binding" && attempt.Result != "repair-binding" &&
 			attempt.Result != "repair-review-binding" && attempt.Result != "repair-older-binding" &&
 			attempt.Result != "repair-older-binding-blocked" &&

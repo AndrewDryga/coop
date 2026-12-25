@@ -82,7 +82,7 @@ func TestStoppedWorkAttemptStillListsGitState(t *testing.T) {
 	var flagged []bool
 	c.boxRun = func(spec box.RunSpec) (int, error) {
 		flagged = append(flagged, spec.GitChangesByCaller)
-		git("branch", "-D", "topic")
+		runWorkerGit(git, spec.Repo, "branch", "-D", "topic")
 		return -1, refusal
 	}
 	var err error
@@ -98,7 +98,7 @@ func TestStoppedWorkAttemptStillListsGitState(t *testing.T) {
 	want := "  " + forkspace.GitChangesHeading + "\n" +
 		"    refs/heads/topic · gone, was " + topic[:7] + ", old commit exists\n" +
 		"      git update-ref refs/heads/topic " + topic + "\n"
-	if strings.Count(output, want) != 1 {
+	if strings.Count(output, want) != 1 || !strings.Contains(output, "only to the task’s private checkout") {
 		t.Errorf("the stopped attempt printed\n%s\nwant once\n%s", output, want)
 	}
 }

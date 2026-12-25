@@ -15,7 +15,7 @@ import (
 )
 
 func TestProviderScriptedClaudeToolFailure(t *testing.T) {
-	suite := newDirectProcessSuite(t)
+	suite := newLoopProcessSuite(t)
 	for _, tc := range []struct {
 		name, term string
 		width      int

@@ -164,9 +164,9 @@ func TestLoopCompletionMCPRepair(t *testing.T) {
 					}
 				} else if scenario != "resume after exit" || attempts == 2 {
 					if attempts == 1 || scenario == "resume after exit" {
-						writeTaskFile(t, filepath.Join(repo, "answer.txt"), "implemented\n")
-						git("add", "answer.txt")
-						git("commit", "-m", "Implement the contract\n\nCoop-Task: "+id)
+						writeTaskFile(t, filepath.Join(s.Repo, "answer.txt"), "implemented\n")
+						runWorkerGit(git, s.Repo, "add", "answer.txt")
+						runWorkerGit(git, s.Repo, "commit", "-m", "Implement the contract\n\nCoop-Task: "+id)
 					}
 					if scenario == "failed move" {
 						obstruction := filepath.Join(repo, tasksRoot, tasks.StateDone, id)
@@ -351,13 +351,13 @@ func TestLoopWarnsAboutBulkInACompletedTask(t *testing.T) {
 				if attempts++; attempts > 1 || s.TaskTools == nil {
 					t.Fatalf("unexpected attempt %d without usable task tools", attempts)
 				}
-				writeTaskFile(t, filepath.Join(repo, "answer.txt"), "implemented\n")
-				git("add", "answer.txt")
+				writeTaskFile(t, filepath.Join(s.Repo, "answer.txt"), "implemented\n")
+				runWorkerGit(git, s.Repo, "add", "answer.txt")
 				if tc.runs != "" {
-					writeTaskFile(t, filepath.Join(repo, tc.runs), "fn main() {}\n")
-					git("add", tc.runs)
+					writeTaskFile(t, filepath.Join(s.Repo, tc.runs), "fn main() {}\n")
+					runWorkerGit(git, s.Repo, "add", tc.runs)
 				}
-				git("commit", "-m", "Ship it\n\nCoop-Task: "+id)
+				runWorkerGit(git, s.Repo, "commit", "-m", "Ship it\n\nCoop-Task: "+id)
 				client, server := net.Pipe()
 				ctx, cancel := context.WithCancel(context.Background())
 				done := make(chan error, 1)
@@ -741,12 +741,12 @@ func TestLoopRejectionNamesTheForeignCommit(t *testing.T) {
 				if foreign != "" {
 					t.Fatal("the loop started a second attempt after the rejection")
 				}
-				writeTaskFile(t, filepath.Join(repo, "answer.txt"), "implemented\n")
-				git("add", "answer.txt")
-				git("commit", "-m", "Implement the contract\n\nCoop-Task: decision")
+				writeTaskFile(t, filepath.Join(s.Repo, "answer.txt"), "implemented\n")
+				runWorkerGit(git, s.Repo, "add", "answer.txt")
+				runWorkerGit(git, s.Repo, "commit", "-m", "Implement the contract\n\nCoop-Task: decision")
 				// A foreign commit and close during the attempt; a box close must not gain host proof.
-				git("commit", "--allow-empty", "-m", tc.message)
-				foreign = forkspace.GitOut(repo, "rev-parse", "HEAD")[:12]
+				runWorkerGit(git, s.Repo, "commit", "--allow-empty", "-m", tc.message)
+				foreign = forkspace.GitOut(s.Repo, "rev-parse", "HEAD")[:12]
 				for _, id := range []string{"task-a", "task-b"} {
 					task, ok, err := tasks.CurrentTask(root, id)
 					if err != nil || !ok {
@@ -841,8 +841,8 @@ func TestAuditReworkRejectionNamesAForgedBinding(t *testing.T) {
 		if forged != "" {
 			t.Fatal("the loop started a second attempt after the rejection")
 		}
-		git("commit", "--allow-empty", "-m", "Close it\n\nCoop-Task: archived")
-		forged = forkspace.GitOut(repo, "rev-parse", "HEAD")[:12]
+		runWorkerGit(git, s.Repo, "commit", "--allow-empty", "-m", "Close it\n\nCoop-Task: archived")
+		forged = forkspace.GitOut(s.Repo, "rev-parse", "HEAD")[:12]
 		_, err := io.WriteString(s.Stdout, "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"num_turns\":1,\"result\":\"done\"}\n")
 		return 0, err
 	}

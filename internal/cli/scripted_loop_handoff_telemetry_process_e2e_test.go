@@ -12,7 +12,7 @@ import (
 )
 
 func TestProviderScriptedReviewHandoffTelemetry(t *testing.T) {
-	suite := newDirectProcessSuite(t)
+	suite := newLoopProcessSuite(t)
 	for _, stage := range []string{"between", "signoff", "verify"} {
 		for _, terminal := range []string{"background-drained-review", "background-timeout-review", "pass"} {
 			t.Run(stage+"/"+terminal, func(t *testing.T) {

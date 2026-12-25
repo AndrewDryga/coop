@@ -14,7 +14,7 @@ import (
 )
 
 func TestProviderScriptedLoopAcceptsConcurrentHostCompletion(t *testing.T) {
-	suite := newDirectProcessSuite(t)
+	suite := newLoopProcessSuite(t)
 	t.Cleanup(func() { logLoopProcessFailure(t, suite) })
 
 	work := loopRecoveryTarget("claude", "work-model", "work")

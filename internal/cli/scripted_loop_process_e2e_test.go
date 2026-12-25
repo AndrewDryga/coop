@@ -41,7 +41,7 @@ type loopProcessScenario struct {
 }
 
 func TestProviderScriptedLoopProcess(t *testing.T) {
-	suite := newDirectProcessSuite(t)
+	suite := newLoopProcessSuite(t)
 	t.Run("lifecycle matrix", func(t *testing.T) {
 		for _, provider := range suite.providers {
 			t.Run(provider, func(t *testing.T) {
@@ -307,8 +307,12 @@ func TestProviderScriptedLoopProcess(t *testing.T) {
 					awaitProcessGone(t, event.PID)
 				}
 				if outcome == "unbound-state-symlink" {
-					unboundHead := loopProcessGit(t, suite, "rev-parse", "HEAD")
-					unboundParent := loopProcessGit(t, suite, "rev-parse", unboundHead+"^")
+					draft := lastLoopWorker(t, suite)
+					unboundHead := loopProcessGit(t, suite, "-C", draft, "rev-parse", "HEAD")
+					unboundParent := loopProcessGit(t, suite, "rev-parse", "HEAD")
+					if unboundHead == unboundParent || loopProcessGit(t, suite, "-C", draft, "rev-parse", "HEAD^") != unboundParent {
+						t.Fatal("unbound worker changed the project branch")
+					}
 					statePath := filepath.Join(inProgress, "state.md")
 					if err := os.Remove(statePath); err != nil {
 						t.Fatal(err)
@@ -330,7 +334,7 @@ func TestProviderScriptedLoopProcess(t *testing.T) {
 					if retry.Err != nil || retry.ExitCode != 0 {
 						t.Fatalf("repaired loop = exit %d err %v\nstdout:\n%s\nstderr:\n%s", retry.ExitCode, retry.Err, retry.Stdout, retry.Stderr)
 					}
-					assertLoopProcessResult(t, suite, provider, taskID, "loop-model", "high", "work", unboundParent, 1, false, unboundHead)
+					assertLoopProcessResult(t, suite, provider, taskID, "loop-model", "high", "work", unboundParent, 1, false)
 					if data, err := os.ReadFile(sentinel); err != nil || string(data) != wantSentinel {
 						t.Fatalf("repaired loop touched outside sentinel = %q, %v", data, err)
 					}
@@ -762,6 +766,17 @@ func loopStageTelemetryPaths(repo string) ([]string, error) {
 		return nil, err
 	}
 	return slices.DeleteFunc(paths, func(path string) bool { return strings.HasSuffix(path, ".peers.jsonl") }), nil
+}
+
+func lastLoopWorker(t *testing.T, suite *directProcessSuite) string {
+	t.Helper()
+	for _, event := range slices.Backward(readProcessTrace(t, suite.layout.Trace)) {
+		if event.Run != nil {
+			return localProcessCheckout(t, suite.layout, event.Run)
+		}
+	}
+	t.Fatal("missing worker launch")
+	return ""
 }
 
 func loopProcessGit(t *testing.T, suite *directProcessSuite, args ...string) string {

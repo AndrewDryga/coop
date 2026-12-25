@@ -140,7 +140,7 @@ func (p sourcePolicy) eligible(name string, review bool) bool {
 			input = true
 		}
 	}
-	if strings.Contains("/"+key+"/", "/.agent/tmp/") || strings.Contains("/"+key+"/", "/.agent/tasks/") {
+	if strings.Contains("/"+key+"/", "/.agent/runs/") || strings.Contains("/"+key+"/", "/.agent/tmp/") || strings.Contains("/"+key+"/", "/.agent/tasks/") {
 		return false
 	}
 	normalized := fsfilter.NormalizeName(name, p.profile)
@@ -185,6 +185,7 @@ type saveRecord struct {
 	Original map[string]sourceVersion
 	Outside  map[string]bool
 	Host     localGitBase
+	Incoming *localPublication
 }
 
 type sourceEdits struct {
@@ -213,11 +214,22 @@ func (e *sourceEdits) save() error {
 	if err != nil {
 		return err
 	}
-	return config.WriteFileAtomicMode(filepath.Join(e.stage.Name(), "common.json"), body, 0600)
+	if err := config.WriteFileAtomicMode(filepath.Join(e.stage.Name(), "common.json"), body, 0600); err != nil {
+		return err
+	}
+	return e.stage.Sync()
 }
 
 func sourceAuthority(s *filesystemSnapshot, p sourcePolicy) string {
-	body, _ := json.Marshal([]any{s.root, s.policy.Profile, s.policy.Ignored, p.flags, s.shared, p.git, s.taskViews})
+	// Starting a loop creates private telemetry between attempts.
+	// This subtree is always excluded, including before it exists.
+	flags := maps.Clone(p.flags)
+	for name := range flags {
+		if strings.Contains("/"+hostsurface.Key(name)+"/", "/.agent/runs/") {
+			delete(flags, name)
+		}
+	}
+	body, _ := json.Marshal([]any{s.root, s.policy.Profile, s.policy.Ignored, flags, s.shared, p.git, s.taskViews})
 	sum := sha256.Sum256(body)
 	return hex.EncodeToString(sum[:])
 }
@@ -274,7 +286,7 @@ func openSourceEdits(ctx context.Context, host, work, stage string, views, priva
 			// Only a verified pending installation may change its own rules.
 			// It must finish before the checkout can run another command.
 			p, err := e.readPublication()
-			if err != nil || !p.Authorized || p.Attempted == 0 || p.Policy != saved.Policy || p.Base != saved.Host || p.verifyFiles(e, false) != nil || !p.sameInputs(e.authority) {
+			if err != nil || !p.Authorized || p.Attempted == 0 || p.Policy != saved.Policy || p.OriginalBase != saved.Host.Head || p.Base.Checkout != saved.Host.Checkout || p.Base.Branch != saved.Host.Branch || p.verifyFiles(e, false) != nil || !p.sameInputs(e.authority) {
 				return nil, errors.New("the project or sharing rules changed, keeping both working copies")
 			}
 		}

@@ -84,6 +84,7 @@ type localPublication struct {
 	Base                      localGitBase
 	Task                      forkspace.ExecutionTaskRef
 	Draft, Tip, Index         string
+	OriginalBase              string
 	Paths                     []localPath
 	Phase                     string
 	Attempted                 int
@@ -173,21 +174,28 @@ func (p localPublication) update() forkspace.ReviewedIndexUpdate {
 
 // Only an already verified task range is eligible. The canonical checkout
 // may have unrelated work. No read-tree, checkout or reset touches its files.
-func (g *GateCheckout) prepareLocal(ctx context.Context, tip string) (localPublication, error) {
+func (g *GateCheckout) prepareLocal(ctx context.Context, tip string, repair bool, replay LocalReplay) (localPublication, error) {
 	e := g.draft.edits
-	p := localPublication{Base: e.Host, Task: g.worker.task, Draft: g.draft.record.Name, Tip: tip, Phase: "prepared"}
+	p := localPublication{Base: e.Host, OriginalBase: e.Host.Head, Task: g.worker.task, Draft: g.draft.record.Name, Tip: tip, Phase: "prepared"}
+	if replay.tip != "" {
+		p.Base.Head, p.Tip = replay.parent, replay.tip
+	}
 	if err := p.checked(ctx, e); err != nil {
 		return p, err
 	}
-	if !forkspace.ValidObjectID(tip) || p.Base.Head != g.draft.record.Base {
+	if !forkspace.ValidObjectID(tip) || e.Host.Head != g.draft.record.Base {
 		return p, ErrHostFilesChanged
 	}
 	if err := forkspace.CheckGitPublication(g.dir); err != nil {
 		return p, err
 	}
 	list, err := forkspace.ObserveGit(ctx, g.dir, "rev-list", "--parents", "-1", tip)
-	if err != nil || !slices.Equal(strings.Fields(string(list)), []string{tip, p.Base.Head}) {
-		return p, errors.New("the worker commit must directly follow the assigned base")
+	if err != nil || (!repair && !slices.Equal(strings.Fields(string(list)), []string{tip, e.Host.Head})) {
+		// A crash recovery can amend the last task binding without
+		// changing either its tree or its parents.
+		if err != nil || !g.recoveryAmend(ctx, p.Base.Head, tip) {
+			return p, errors.New("the worker commit must directly follow the assigned base")
+		}
 	}
 	if current, err := forkspace.ObserveGit(ctx, g.dir, "rev-parse", "--verify", "HEAD^{commit}"); err != nil || strings.TrimSpace(string(current)) != tip {
 		return p, ErrHostFilesChanged
@@ -207,7 +215,7 @@ func (g *GateCheckout) prepareLocal(ctx context.Context, tip string) (localPubli
 	}
 	budget := 128 << 20
 	seen := map[string]bool{}
-	err = forkspace.VisitTreeDelta(ctx, g.dir, p.Base.Head, tip, func(header, name string) error {
+	err = forkspace.VisitTreeDelta(ctx, g.dir, e.Host.Head, tip, func(header, name string) error {
 		fields := strings.Fields(header)
 		key := hostsurface.Key(name)
 		if len(fields) != 5 || !utf8.ValidString(name) || !filepath.IsLocal(name) || filepath.Clean(name) != name || seen[key] || len(seen) >= 100000 {
@@ -250,9 +258,6 @@ func (g *GateCheckout) prepareLocal(ctx context.Context, tip string) (localPubli
 	if err != nil {
 		return p, err
 	}
-	if len(p.Paths) == 0 {
-		return p, errors.New("no changes in the worker commit")
-	}
 	if err := forkspace.ImportIsolatedObjects(ctx, g.dir, host, tip); err != nil {
 		return p, err
 	}
@@ -274,6 +279,16 @@ func (g *GateCheckout) prepareLocal(ctx context.Context, tip string) (localPubli
 // host ref authority. A retry can finish an installed ref but never play
 // an uncertain ref move a second time.
 func (g *GateCheckout) PublishLocalWorker(ctx context.Context, tip string) error {
+	return g.publishLocal(ctx, tip, false, LocalReplay{})
+}
+
+// PublishLocalRepair is only for a verified audit reopen. The host has
+// checked the repair and the replay of every following task in the range.
+func (g *GateCheckout) PublishLocalRepair(ctx context.Context, tip string) error {
+	return g.publishLocal(ctx, tip, true, LocalReplay{})
+}
+
+func (g *GateCheckout) publishLocal(ctx context.Context, tip string, repair bool, replay LocalReplay) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.draft == nil || g.draft.edits == nil || g.worker == nil || g.worker.localQueues == nil || !forkspace.ValidObjectID(tip) {
@@ -287,25 +302,29 @@ func (g *GateCheckout) PublishLocalWorker(ctx context.Context, tip string) error
 	}
 	e := g.draft.edits
 	p, err := e.readPublication()
-	if err == nil && p.Tip != tip && p.Task == g.worker.task && p.Draft == g.draft.record.Name && !p.Authorized && p.Attempted == 0 && p.Phase == "prepared" {
+	base, target := e.Host, tip
+	if replay.tip != "" {
+		base.Head, target = replay.parent, replay.tip
+	}
+	if err == nil && p.Tip != target && p.Task == g.worker.task && p.Draft == g.draft.record.Name && !p.Authorized && p.Attempted == 0 && p.Phase == "prepared" {
 		if err = e.retireInvitation(ctx, p); err != nil {
 			return err
 		}
 		err = os.ErrNotExist
 	}
 	if errors.Is(err, os.ErrNotExist) {
-		p, err = g.prepareLocal(ctx, tip)
+		p, err = g.prepareLocal(ctx, tip, repair, replay)
 	}
 	if err != nil {
 		return err
 	}
-	if p.Tip != tip || p.Base != e.Host || p.Task != g.worker.task || p.Draft != g.draft.record.Name || len(p.Paths) == 0 {
+	if p.Tip != target || p.Base != base || p.OriginalBase != e.Host.Head || p.Task != g.worker.task || p.Draft != g.draft.record.Name {
 		return ErrHostFilesChanged
 	}
 	if p.Request == "" {
 		return p.finish(ctx, e)
 	}
-	home, err := hostFilesHome(g.parent)
+	home, err := hostFilesHome(hostFilesProject(g.parent))
 	if err != nil {
 		return err
 	}
@@ -475,6 +494,11 @@ func (p localPublication) finish(ctx context.Context, e *sourceEdits) error {
 	if err := p.verifyFiles(e, true); err != nil {
 		return err
 	}
+	// A verified decision commit may have the same tree as its parent.
+	if len(p.Paths) == 0 {
+		p.Phase = "installed"
+		return p.save(e)
+	}
 	applied, err := update.Applied(ctx, host, p.names())
 	if err != nil {
 		return err
@@ -498,4 +522,21 @@ func (p localPublication) finish(ctx context.Context, e *sourceEdits) error {
 	}
 	p.Phase = "installed"
 	return p.save(e)
+}
+
+func (g *GateCheckout) recoveryAmend(ctx context.Context, base, tip string) bool {
+	var previous string
+	for _, head := range []string{base, tip} {
+		raw, err := forkspace.ObserveGit(ctx, g.dir, "log", "-1", "--no-show-signature", "--format=%T%x00%P%x00%(trailers:key=Coop-Task,valueonly,separator=%x00)", head)
+		if err != nil {
+			return false
+		}
+		key := strings.TrimSuffix(string(raw), "\n")
+		fields := strings.Split(key, "\x00")
+		if len(fields) != 3 || fields[2] != g.worker.task.ID || previous != "" && previous != key {
+			return false
+		}
+		previous = key
+	}
+	return true
 }

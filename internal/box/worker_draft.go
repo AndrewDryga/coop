@@ -29,6 +29,8 @@ type workerDraft struct {
 }
 
 type workerDraftRecord struct {
+	Completion                json.RawMessage `json:",omitempty"`
+	ReplayParent              string          `json:",omitempty"`
 	Version                   int
 	Owner                     [2]string
 	Fork                      forkspace.Identity
@@ -196,10 +198,14 @@ func (d *workerDraft) open(ctx context.Context, parent string, id forkspace.Iden
 			return nil, err
 		}
 	}
-	if d.resumed && d.record.Base != head {
-		// Other tasks can land while this task waits. Import their exact
-		// objects without changing even one file or ref in the parked draft.
-		// Only the worker can integrate them, including any conflicts.
+	// A declined replay still owns its original private history. The
+	// same receipted host parent may carry the worker's correction.
+	if d.record.ReplayParent != "" && len(d.record.Completion) == 0 && worker.expected == "" && d.record.ReplayParent != head {
+		return nil, errors.New("the host moved again while a private correction was pending")
+	}
+	if d.resumed && d.record.Base != head && d.record.ReplayParent != head && len(d.record.Completion) == 0 {
+		// Import the exact new objects. Fork workers integrate them in
+		// their own branch. Local workers follow disjoint owner commits.
 		ws := parent
 		if worker.localQueues == nil {
 			ws = forkspace.Workspace(parent, id.Name)
@@ -213,10 +219,18 @@ func (d *workerDraft) open(ctx context.Context, parent string, id forkspace.Iden
 		if err := forkspace.CopyRebaseTargetLFS(ctx, dir, head, ws); err != nil {
 			return nil, err
 		}
+		if d.edits != nil {
+			if err := d.edits.advanceLocal(ctx, d.record.Base, head); err != nil {
+				return nil, err
+			}
+		}
 		d.record.Base = head
 		if err := d.write(); err != nil {
 			return nil, err
 		}
+	}
+	if e := d.edits; e != nil && (e.Incoming != nil || e.Host.Head != d.record.Base) {
+		return nil, errors.New("host changed during a parked task update, preserving both checkouts")
 	}
 	if !d.resumed {
 		d.record.Root, d.record.Git = rootID, gitID
@@ -403,4 +417,131 @@ func ArchiveWorker(parent string, id forkspace.Identity, assignment, name string
 		return err
 	}
 	return errors.Join(dir.Sync(), dir.Close())
+}
+
+// LocalCompletion returns the host-only checkpoint for a paused handoff.
+// No pending assignment may run a box until this checkpoint is settled.
+func (g *GateCheckout) LocalCompletion() (data []byte, base, parent string, err error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.draft == nil || g.draft.edits == nil {
+		return nil, "", "", errors.New("no local assignment")
+	}
+	return slices.Clone(g.draft.record.Completion), g.draft.record.Base, g.draft.record.ReplayParent, nil
+}
+
+func (g *GateCheckout) SaveLocalCompletion(data []byte, parent string) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.draft == nil || g.draft.edits == nil || len(data) > 0 && !json.Valid(data) {
+		return errors.New("invalid local completion")
+	}
+	if err := g.validateLocked(); err != nil {
+		return err
+	}
+	if !forkspace.ValidObjectID(parent) {
+		return errors.New("invalid task publication parent")
+	}
+	if parent != g.draft.record.Base {
+		g.draft.record.ReplayParent = parent
+	}
+	g.draft.record.Completion = slices.Clone(data)
+	return g.draft.write()
+}
+
+// ArchiveLocalWorker retires the assignment only after the receipt. Keep
+// the private Git store for recovery of stashes and other unsubmitted work.
+func (g *GateCheckout) ArchiveLocalWorker() error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.draft == nil || g.draft.edits == nil || g.draft.record.Owner != [2]string{} {
+		return errors.New("local worker has not stopped")
+	}
+	if err := g.validateLocked(); err != nil {
+		return err
+	}
+	d := g.draft
+	if err := d.state.Rename(workerDraftFile, d.record.Name+".json"); err != nil {
+		return err
+	}
+	return d.lock.Sync()
+}
+
+// ForgetLocalCompletion drops only an unstarted request. An unreadable
+// journal may describe a partial install and must survive error handling.
+func (g *GateCheckout) ForgetLocalCompletion(ctx context.Context, cancelInvitation bool) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	d := g.draft
+	if d == nil || d.edits == nil || d.record.Owner != [2]string{} {
+		return errors.New("missing stopped local assignment")
+	}
+	if err := g.validateLocked(); err != nil {
+		return err
+	}
+	p, err := d.edits.readPublication()
+	if err == nil {
+		if !cancelInvitation || p.Authorized || p.Phase != "prepared" || p.Attempted != 0 {
+			return nil
+		}
+		if p.Task != g.worker.task || p.Draft != d.record.Name {
+			return ErrHostFilesChanged
+		}
+		if err := d.edits.retireInvitation(ctx, p); err != nil {
+			return err
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	d.record.Completion = nil
+	return d.write()
+}
+
+// RecoverLocalCompletion runs under the task's crash lock. Only a receipt
+// for that exact assignment permits retiring its active draft pointer.
+func RecoverLocalCompletion(repo string, ref forkspace.ExecutionTaskRef, received bool, matches func([]byte) bool) (bool, error) {
+	if len(ref.QueueID) != 32 || !lowerHex(ref.QueueID) || len(ref.TaskID) != 32 || !lowerHex(ref.TaskID) {
+		return false, errors.New("invalid local task identity")
+	}
+	state, err := forkspace.OpenStateRoot(repo, filepath.Join("local-workers", ref.QueueID, ref.TaskID), false)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	defer state.Close()
+	dir, err := state.Open(".")
+	if err != nil {
+		return false, err
+	}
+	defer dir.Close()
+	if err := unix.Flock(int(dir.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
+		return false, err
+	}
+	data, err := forkspace.ReadRecordIn(state, workerDraftFile, "worker draft", workerDraftLimit)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	var r workerDraftRecord
+	if err := json.Unmarshal(data, &r); err != nil || r.Version != 1 || r.Task != ref ||
+		len(r.Name) != len("checkout-")+8 || r.Name[:len("checkout-")] != "checkout-" || !lowerHex(r.Name[len("checkout-"):]) {
+		return false, errors.Join(errors.New("local worker identity changed"), err)
+	}
+	if len(r.Completion) == 0 {
+		return false, nil
+	}
+	if r.Owner != [2]string{} || !matches(r.Completion) {
+		return false, errors.New("local worker completion changed")
+	}
+	if received {
+		if err := state.Rename(workerDraftFile, r.Name+".json"); err != nil {
+			return false, err
+		}
+		return true, dir.Sync()
+	}
+	return true, nil
 }

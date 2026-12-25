@@ -19,6 +19,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/box"
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/forkspace"
+	"github.com/AndrewDryga/coop/internal/testutil/dockersock"
 	"github.com/AndrewDryga/coop/internal/testutil/procharness"
 	"github.com/AndrewDryga/coop/internal/testutil/wait"
 )
@@ -170,6 +171,18 @@ func TestProviderScriptedDirectMatrix(t *testing.T) {
 			t.Fatalf("silent output = exit %d err %v stdout %q", result.ExitCode, result.Err, result.Stdout)
 		}
 	})
+}
+
+func newLoopProcessSuite(t *testing.T) *directProcessSuite {
+	t.Helper()
+	suite := newDirectProcessSuite(t)
+	// Worker recovery pins a daemon identity. Only this fixture owns
+	// the endpoint. Keep its kernel below the filter admission floor.
+	endpoint := dockersock.Serve(t, func() (dockersock.Info, error) {
+		return dockersock.Info{ID: "fixture-daemon", OSType: "linux", Architecture: "arm64", ServerVersion: "27.5.1", KernelVersion: "5.10.0"}, nil
+	})
+	suite.env = replaceProcessEnv(suite.env, "DOCKER_HOST", endpoint)
+	return suite
 }
 
 func newDirectProcessSuite(t *testing.T) *directProcessSuite {
@@ -523,7 +536,7 @@ func assertDirectRunContract(t *testing.T, suite *directProcessSuite, trace []*p
 		t.Fatalf("runtime provider contract = %#v, want %s %q", run.Run, provider, wantArgv)
 	}
 	repo := processTracePath(suite.layout.Root, suite.layout.Repo)
-	if run.Run.Image != "fixture-image" || run.Run.Workdir != repo || run.Run.HostWorkdir != repo {
+	if run.Run.Image != "fixture-image" || run.Run.Workdir != repo || (shape != loopWorkBox && run.Run.HostWorkdir != repo) {
 		t.Fatalf("run identity = image %q workdir %q/%q", run.Run.Image, run.Run.Workdir, run.Run.HostWorkdir)
 	}
 	if run.Run.Network != "none" || len(run.Run.EnvFiles) != 1 || !recordedFixturePath(run.Run.EnvFiles[0]) {
@@ -533,10 +546,14 @@ func assertDirectRunContract(t *testing.T, suite *directProcessSuite, trace []*p
 	if !shape.sweeps() && (!run.Run.Interactive || !run.Run.TTY || !reflect.DeepEqual(boxLabelsWithoutDynamicAuthorities(t, run.Run.Labels, provider), []string{"coop=box"})) {
 		t.Fatalf("direct session runtime labels/interactive/tty = %q/%v/%v", run.Run.Labels, run.Run.Interactive, run.Run.TTY)
 	}
-	assertProcessMounts(t, suite.layout, provider, account, run.Run.Mounts)
+	if shape == loopWorkBox {
+		assertWorkerProcessMounts(t, suite.layout, provider, account, run.Run)
+	} else {
+		assertProcessMounts(t, suite.layout, provider, account, run.Run.Mounts)
+	}
 	assertDirectEnvironment(t, run.Run.Environment, suite.allCredKeys, provider, directProviderContracts[provider], model, effort)
 	start := oneProcessEvent(t, trace, "provider", "start")
-	if start.Cwd != repo || !reflect.DeepEqual(start.Argv, wantArgv) {
+	if start.Cwd != run.Run.HostWorkdir || !reflect.DeepEqual(start.Argv, wantArgv) {
 		t.Fatalf("provider argv = %q, want %q", start.Argv, wantArgv)
 	}
 	assertDirectEnvironment(t, start.Environment, suite.allCredKeys, provider, directProviderContracts[provider], model, effort)

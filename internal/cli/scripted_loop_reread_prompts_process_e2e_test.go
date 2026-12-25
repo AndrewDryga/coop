@@ -19,7 +19,7 @@ import (
 // --reread-prompts. Without a terminal the option is refused; in a terminal the review runs
 // on the prompt in .agent/loop.yaml, in parts here, and settles.
 func TestProviderScriptedLoopRereadPromptsRunsAPendingReviewWhosePromptsDoNotFit(t *testing.T) {
-	suite := newDirectProcessSuite(t)
+	suite := newLoopProcessSuite(t)
 	resetLoopProcessRepo(t, suite)
 	t.Cleanup(func() { logLoopProcessFailure(t, suite) })
 
@@ -92,7 +92,7 @@ func TestProviderScriptedLoopRereadPromptsRunsAPendingReviewWhosePromptsDoNotFit
 // replace the stored one, and one with verify.prompt runs the verification on it. A part that fails
 // there leaves the stored prompt with the pending review, and the next run with the option settles.
 func TestProviderScriptedLoopRereadPromptsRunsAPendingVerificationWhosePromptDoesNotFit(t *testing.T) {
-	suite := newDirectProcessSuite(t)
+	suite := newLoopProcessSuite(t)
 	resetLoopProcessRepo(t, suite)
 	t.Cleanup(func() { logLoopProcessFailure(t, suite) })
 

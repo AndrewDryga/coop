@@ -14,6 +14,7 @@ import (
 	"time"
 
 	agents "github.com/AndrewDryga/coop/internal/agent"
+	taskpkg "github.com/AndrewDryga/coop/internal/tasks"
 	"github.com/AndrewDryga/coop/internal/testutil/procharness"
 	"github.com/AndrewDryga/coop/internal/testutil/wait"
 )
@@ -24,7 +25,7 @@ import (
 // rejected the move. Each fix has its own test; this one replays them interleaved against the real
 // binary and checks after every step that the queue can still move on without a person's --force.
 func TestProviderScriptedLoopInterleavedQueueStaysMovable(t *testing.T) {
-	suite := newDirectProcessSuite(t)
+	suite := newLoopProcessSuite(t)
 	resetLoopProcessRepo(t, suite)
 	t.Cleanup(func() { logLoopProcessFailure(t, suite) })
 
@@ -128,7 +129,8 @@ func TestProviderScriptedLoopInterleavedQueueStaysMovable(t *testing.T) {
 	crashing := startLoopRecovery(t, suite, crash)
 	defer crashing.Cleanup()
 	awaitProcessEvent(t, suite.layout.Trace, "provider", "ready")
-	if _, metadata := processLeaseRecordPaths(t, suite.layout, crashed); commitsFor(crashed) != 1 || !fileExists(metadata) {
+	bindings := taskpkg.CommitsForTask(lastLoopWorker(t, suite), "", crashed)
+	if _, metadata := processLeaseRecordPaths(t, suite.layout, crashed); commitsFor(crashed) != 0 || len(bindings) != 1 || !fileExists(metadata) {
 		t.Fatalf("before the kill: %d commits for %s, host lease metadata %v; want one commit the host has not accepted", commitsFor(crashed), crashed, fileExists(metadata))
 	}
 	// Kill only the controller; the box survives it as a real container would, so reap it as the

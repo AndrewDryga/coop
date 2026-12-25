@@ -26,7 +26,7 @@ import (
 )
 
 func TestProviderScriptedLoopRecoveryProcess(t *testing.T) {
-	suite := newDirectProcessSuite(t)
+	suite := newLoopProcessSuite(t)
 
 	t.Run("all directed provider rotations", func(t *testing.T) {
 		pairs := 0
@@ -607,8 +607,11 @@ func TestProviderScriptedLoopRecoveryProcess(t *testing.T) {
 				if listing := runQueueCommand(t, suite, "tasks"); listing.ExitCode != 0 || !strings.Contains(listing.Stdout, row) {
 					t.Fatalf("coop tasks after the kill = exit %d, want the row to end with %q:\n%s", listing.ExitCode, row, listing.Stdout)
 				}
-				crashHead := loopProcessGit(t, suite, "rev-parse", "HEAD")
-				crashParent := loopProcessGit(t, suite, "rev-parse", crashHead+"^")
+				draft := lastLoopWorker(t, suite)
+				crashParent := loopProcessGit(t, suite, "rev-parse", "HEAD")
+				if loopProcessGit(t, suite, "-C", draft, "rev-parse", "HEAD^") != crashParent {
+					t.Fatal("crashed worker changed the project branch")
+				}
 
 				suite.reset(t, loopRecoveryScenario(taskID, []loopProcessAttempt{{Target: target, Stage: "work", Result: "repair-binding"}}))
 				restart := runLoopRecovery(t, suite, target)
@@ -629,7 +632,7 @@ func TestProviderScriptedLoopRecoveryProcess(t *testing.T) {
 					t.Fatalf("execution records %v remain after the restart", ids)
 				}
 				parsed, _ := agents.ParseTarget(target)
-				assertLoopProcessResult(t, suite, "codex", taskID, parsed.Model, parsed.Effort, parsed.Account(), crashParent, 1, tc.name == "bound", crashHead)
+				assertLoopProcessResult(t, suite, "codex", taskID, parsed.Model, parsed.Effort, parsed.Account(), crashParent, 1, tc.name == "bound")
 				assertProcessTraceGone(t, trace)
 			})
 		}
@@ -860,7 +863,7 @@ func assertLoopAttemptContracts(t *testing.T, suite *directProcessSuite, trace [
 		if run == nil || run.Provider != provider || !reflect.DeepEqual(run.ProviderArgv, wantArgv) {
 			t.Fatalf("attempt %d runtime = %#v, want %s %q", i, run, provider, wantArgv)
 		}
-		assertProcessMounts(t, suite.layout, provider, target.Account(), run.Mounts)
+		assertWorkerProcessMounts(t, suite.layout, provider, target.Account(), run)
 		assertDirectEnvironment(t, run.Environment, suite.allCredKeys, provider, directProviderContracts[provider], target.Model, target.Effort)
 		if !reflect.DeepEqual(starts[i].Argv, wantArgv) {
 			t.Fatalf("attempt %d provider argv = %q, want %q", i, starts[i].Argv, wantArgv)
@@ -971,7 +974,7 @@ func loopTraceHasAttempt(trace []*processTrace) bool {
 // ladder.DetectIterationLimit actually reads: there is no per-provider branch in it, so this is the
 // real mechanism rather than a claude-shaped stand-in.
 func TestProviderScriptedLoopRotatesAccountsBeforeProviders(t *testing.T) {
-	suite := newDirectProcessSuite(t)
+	suite := newLoopProcessSuite(t)
 
 	for _, provider := range suite.providers {
 		rescue := ""

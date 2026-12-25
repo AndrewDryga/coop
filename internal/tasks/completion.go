@@ -190,6 +190,12 @@ func CompletionFingerprintFor(root string, task Item) (CompletionFingerprint, er
 	return completionFingerprintWithReceipt(task, accepted.Nonce, busy)
 }
 
+// PendingTaskFingerprint binds the task itself while the local loop is
+// waiting for approval. No completion receipt exists yet.
+func PendingTaskFingerprint(item Item) (CompletionFingerprint, error) {
+	return completionFingerprintWithReceipt(item, "", false)
+}
+
 func completionFingerprintWithReceipt(task Item, receipt string, receiptBusy bool) (CompletionFingerprint, error) {
 	info, err := lstatTaskPath(task.Dir)
 	if err != nil {
@@ -1553,4 +1559,56 @@ func ReconcileCompletionWindowsWithActivity(hosts []string) ([]string, error) {
 		errs = append(errs, unlockLeaseFile(indexFile))
 	}
 	return slices.Compact(slices.Sorted(slices.Values(concurrent))), errors.Join(errs...)
+}
+
+// StageLocalCompletion keeps an accepted worker's folder in progress
+// during publication. These two renames are internal to the transaction.
+// Adding lifecycle log entries here would change the reviewed evidence.
+func (l *TaskLease) StageLocalCompletion(task QueuedTask, done bool) (QueuedTask, error) {
+	from, to := StateDone, StateInProgress
+	if done {
+		from, to = to, from
+	}
+	if task.Item.State != from {
+		return task, errors.New("unexpected local completion state")
+	}
+	if err := l.CheckAssignment(task.Root, task.Item.ID, from); err != nil {
+		return task, err
+	}
+	if err := requireCurrentCompletedChecklist(task.Item.Dir); err != nil {
+		return task, err
+	}
+	if err := renameTaskDir(task.Root, task.Item, to); err != nil {
+		return task, err
+	}
+	task.Item.State = to
+	task.Item.Dir = filepath.Join(task.Root, to, task.Item.ID)
+	return task, l.CheckAssignment(task.Root, task.Item.ID, to)
+}
+
+// FinalEvidence identifies the result of finalization before making its
+// two writes. Recovery may observe either state.md version and part of
+// tmp/ may already have been removed. All other paths remain bound.
+func (f CompletionFingerprint) FinalEvidence(item Item) (string, error) {
+	root, err := OpenTaskMetadataRoot(item.Dir)
+	if err != nil {
+		return "", err
+	}
+	defer root.Close()
+	body, err := ReadTaskMetadataFile(root, "state.md")
+	if err != nil {
+		return "", err
+	}
+	lines := strings.Split(string(body), "\n")
+	status, next := labeledLineIndexes(lines, taskStateStatus), labeledLineIndexes(lines, taskStateNext)
+	if len(status) != 1 || len(next) != 1 || status[0] >= next[0] || f.walk == nil {
+		return "", errors.New("expected normalized task evidence")
+	}
+	lines = replaceStateValue(lines, next[0], taskStateNext+" none")
+	lines = replaceStateValue(lines, status[0], taskStateStatus+" complete")
+	walk := slices.DeleteFunc(slices.Clone(f.walk), func(entry completionTreeEntry) bool {
+		return entry.rel == "state.md" || entry.rel == "tmp" || strings.HasPrefix(entry.rel, "tmp/")
+	})
+	sum := sha256.Sum256([]byte(completionTreeDigest(walk) + "\n" + strings.Join(lines, "\n")))
+	return hex.EncodeToString(sum[:]), nil
 }

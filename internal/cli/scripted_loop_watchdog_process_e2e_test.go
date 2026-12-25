@@ -70,7 +70,7 @@ func holdLoopRuntime(t *testing.T, suite *directProcessSuite, name string) func(
 }
 
 func TestProviderScriptedLoopWatchdogProcess(t *testing.T) {
-	suite := newDirectProcessSuite(t)
+	suite := newLoopProcessSuite(t)
 
 	// Default-on, end to end: nobody armed this run. The override names ONE phase — the only
 	// sanctioned way to watch a 10-minute deadline in a test, since it may shorten and nothing may

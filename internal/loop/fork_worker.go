@@ -15,6 +15,7 @@ import (
 type WorkerPublisher func(context.Context, tasks.ForkWork) error
 
 type forkWorkerAttempt struct {
+	local                       *localAttempt
 	base, repo, workdir, source string
 	gate                        *box.GateCheckout
 }
@@ -41,6 +42,11 @@ func (a *forkWorkerAttempt) run(c *Control, spec box.RunSpec) (int, error) {
 		return -1, &box.LaunchRefused{Err: errors.New("invalid fork worker attempt")}
 	}
 	spec.Repo, spec.PolicyRepo, spec.Workdir = a.source, a.repo, a.workdir
+	if a.local != nil {
+		spec.ActivityTask = a.local.spec.ActivityTask
+		spec.ActivityRepo = a.repo
+		spec.ActivityKind = forkspace.ExecutionLocalLoop
+	}
 	if c.boxRun != nil {
 		return c.boxRun(spec)
 	}
@@ -61,6 +67,9 @@ func (a *forkWorkerAttempt) integrated(head string) error {
 		return nil
 	}
 	if _, err := forkspace.GitOutErr(a.source, "merge-base", "--is-ancestor", a.base, head); err != nil {
+		if a.localWorker() {
+			return errors.New("the host branch advanced while this task was waiting. Keep your private work and integrate " + a.base + " before completing the task")
+		}
 		return errors.New("the fork advanced while this task was waiting. Keep your draft, finish any paused Git operation, and integrate fork commit " + a.base + " in this private checkout before completing the task. Fast-forward if possible. Preserve other tasks' commits and rerun the affected checks")
 	}
 	return nil

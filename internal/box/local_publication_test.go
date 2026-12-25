@@ -290,3 +290,187 @@ func TestLocalWorkerPublication(t *testing.T) {
 		})
 	}
 }
+
+func TestParkedLocalWorker(t *testing.T) {
+	for _, kind := range []string{"resume", "overlap", "staged", "interrupted", "rollback", "paused"} {
+		t.Run(kind, func(t *testing.T) {
+			spec, head, server := localCheckoutFixture(t)
+			host := spec.Repo
+			cfg := &config.Config{ConfigDir: t.TempDir()}
+			open := func(base string) (*GateCheckout, error) {
+				g, _, err := OpenLocalWorker(cfg, runtime.Runtime{}, spec, base, server.root)
+				return g, err
+			}
+			g, err := open(head)
+			if err != nil {
+				t.Fatal(err)
+			}
+			work := g.Dir()
+			putHostFile(t, work, "unsaved", "private", 0644)
+			if kind == "paused" {
+				localFixtureGit(t, work, "add", "unsaved")
+			}
+			if kind == "overlap" || kind == "staged" {
+				putHostFile(t, work, "dependency", "unfinished", 0644)
+			}
+			if kind == "staged" {
+				localFixtureGit(t, work, "add", "dependency")
+				if err := os.Remove(filepath.Join(work, "dependency")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			putHostFile(t, host, "dependency", "ready", 0644)
+			localFixtureGit(t, host, "add", "dependency")
+			localFixtureGit(t, host, "commit", "-qm", "dependency", "--only", "dependency")
+			tip := localFixtureGit(t, host, "rev-parse", "HEAD")
+			if kind == "interrupted" || kind == "rollback" {
+				localFixtureGit(t, work, "fetch", "--no-write-fetch-head", host, tip)
+				e := g.draft.edits
+				p, err := e.incomingPaths(t.Context(), tip, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				e.Incoming = &p
+				if err := e.save(); err != nil {
+					t.Fatal(err)
+				}
+				putHostFile(t, work, "dependency", "ready", 0644)
+				if kind == "rollback" {
+					localFixtureGit(t, host, "update-ref", "HEAD", head, tip)
+					tip = head
+				} else {
+					localFixtureGit(t, work, "update-ref", "HEAD", tip, head)
+				}
+			}
+			if err := g.ParkWorker(); err != nil {
+				t.Fatal(err)
+			}
+			g, err = open(tip)
+			if kind == "rollback" || kind == "overlap" || kind == "staged" {
+				if err == nil || localFixtureGit(t, work, "rev-parse", "HEAD") != head {
+					t.Fatal("advanced over private work")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer g.Close()
+			if kind == "paused" {
+				watch := sourceWatch{edits: g.draft.edits, pending: map[string]bool{}}
+				if err := watch.scan(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := os.Stat(filepath.Join(host, "unsaved")); !errors.Is(err, os.ErrNotExist) {
+					t.Fatal("dependency resumed private staged writes", err)
+				}
+			}
+			if work != g.Dir() || localFixtureGit(t, work, "show", ":dependency") != "ready" || localFixtureGit(t, work, "rev-parse", "HEAD") != tip {
+				t.Fatal("missed the dependency")
+			}
+			for _, dir := range []string{host, work} {
+				body, err := os.ReadFile(filepath.Join(dir, "src/draft"))
+				if err != nil || string(body) != "unstaged" || localFixtureGit(t, dir, "show", ":src/draft") != "staged" {
+					t.Fatal("unrelated edits lost", err)
+				}
+			}
+			if got, err := os.ReadFile(filepath.Join(work, "unsaved")); err != nil || string(got) != "private" {
+				t.Fatal("private work lost", err)
+			}
+			putHostFile(t, work, "dependency", "extended", 0644)
+			localFixtureGit(t, work, "commit", "-qm", "followup", "--only", "dependency")
+			if err := g.PublishLocalWorker(t.Context(), localFixtureGit(t, work, "rev-parse", "HEAD")); err != nil {
+				t.Fatal(err)
+			}
+			if localFixtureGit(t, host, "show", "HEAD:dependency") != "extended" {
+				t.Fatal("followup missing")
+			}
+		})
+	}
+}
+
+func TestLocalReplay(t *testing.T) {
+	for _, kind := range []string{"overlap", "decline", "publish"} {
+		t.Run(kind, func(t *testing.T) {
+			spec, base, server := localCheckoutFixture(t)
+			host, ctx := spec.Repo, t.Context()
+			cfg := &config.Config{ConfigDir: t.TempDir()}
+			g, _, err := OpenLocalWorker(cfg, runtime.Runtime{}, spec, base, server.root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() {
+				if g != nil {
+					g.Close()
+				}
+			}()
+			work := g.Dir()
+			name := "source"
+			if kind == "decline" {
+				name = "src/check.sh"
+			}
+			putHostFile(t, work, name, "worker", 0644)
+			localFixtureGit(t, work, "commit", "-qm", "worker", "--only", name)
+			original := localFixtureGit(t, work, "rev-parse", "HEAD")
+			outside := "external"
+			if kind == "overlap" {
+				outside = name
+			}
+			putHostFile(t, host, outside, "host", 0644)
+			localFixtureGit(t, host, "add", outside)
+			localFixtureGit(t, host, "commit", "-qm", "outside", "--only", outside)
+			parent := localFixtureGit(t, host, "rev-parse", "HEAD")
+			candidate, err := g.ReplayLocalWorker(ctx, parent, original)
+			if kind == "overlap" {
+				if err == nil || localFixtureGit(t, host, "rev-parse", "HEAD") != parent {
+					t.Fatal("replayed over owner changes")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := g.SaveLocalCompletion([]byte("{}"), parent); err != nil {
+				t.Fatal(err)
+			}
+			err = g.PublishLocalReplay(ctx, candidate)
+			if kind == "decline" {
+				if !errors.Is(err, ErrLocalApproval) {
+					t.Fatal(err)
+				}
+				groups, err := ReviewApprovalGroups(cfg, host)
+				if err != nil || len(groups) != 1 {
+					t.Fatalf("review: %d %v", len(groups), err)
+				}
+				if _, err := groups[0].Dismiss(ctx); err != nil {
+					t.Fatal(err)
+				}
+				if err := g.PublishLocalReplay(ctx, candidate); !errors.Is(err, ErrLocalDeclined) {
+					t.Fatal(err)
+				}
+				if err := g.ForgetLocalCompletion(ctx, false); err != nil {
+					t.Fatal(err)
+				}
+				if err := g.ParkWorker(); err != nil {
+					t.Fatal(err)
+				}
+				g, _, err = OpenLocalWorker(cfg, runtime.Runtime{}, spec, parent, server.root)
+				if err != nil {
+					t.Fatal(err)
+				}
+				data, old, received, err := g.LocalCompletion()
+				if err != nil || g.Dir() != work || len(data) != 0 || old != base || received != parent || localFixtureGit(t, host, "rev-parse", "HEAD") != parent {
+					t.Fatal("lost the declined correction", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if localFixtureGit(t, host, "rev-parse", "HEAD^") != parent || localFixtureGit(t, host, "show", "HEAD:source") != "worker" ||
+				localFixtureGit(t, host, "show", ":src/draft") != "staged" || localFixtureGit(t, work, "rev-parse", "HEAD") != original {
+				t.Fatal("replay changed unrelated history or the draft")
+			}
+		})
+	}
+}

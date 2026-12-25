@@ -52,8 +52,10 @@ func TestNoChangeCompletionKeepsFirstAttemptEvidence(t *testing.T) {
 			c := New(cfg, runtime.Runtime{Name: "true"}, "test", Host{})
 			attempts := 0
 			reviewBase := forkspace.GitOut(repo, "rev-parse", "HEAD")
+			var private string
 			c.boxRun = func(spec box.RunSpec) (int, error) {
 				attempts++
+				private = spec.Repo
 				if attempts > 5 || spec.TaskTools == nil {
 					t.Fatalf("unexpected attempt %d", attempts)
 				}
@@ -65,11 +67,11 @@ func TestNoChangeCompletionKeepsFirstAttemptEvidence(t *testing.T) {
 				}
 				if attempts == 1 && scenario != "post-completion hidden edit" && scenario != "next task baseline" {
 					if scenario != "unchanged retry" && scenario != "inherited dirty retry" {
-						writeTaskFile(t, filepath.Join(repo, "source"), "attempt work\n")
+						writeTaskFile(t, filepath.Join(spec.Repo, "source"), "attempt work\n")
 					}
 					if scenario == "committed retry" {
-						git("add", "source")
-						git("commit", "-m", "unfinished work without a task binding")
+						runWorkerGit(git, spec.Repo, "add", "source")
+						runWorkerGit(git, spec.Repo, "commit", "-m", "unfinished work without a task binding")
 					}
 					if scenario == "dirty retry" {
 						_, err := io.WriteString(spec.Stdout, "{\"type\":\"result\",\"subtype\":\"error_during_execution\",\"is_error\":true,\"result\":\"ordinary work failure\"}\n")
@@ -89,13 +91,13 @@ func TestNoChangeCompletionKeepsFirstAttemptEvidence(t *testing.T) {
 					return box.DescendantsDrainedExit, nil
 				}
 				if scenario == "restored retry" {
-					writeTaskFile(t, filepath.Join(repo, "source"), "original\n")
+					writeTaskFile(t, filepath.Join(spec.Repo, "source"), "original\n")
 				}
 				implemented := scenario == "implemented retry" || scenario == "next task baseline" && attempts == 1
 				if implemented {
-					writeTaskFile(t, filepath.Join(repo, "source"), "verified implementation\n")
-					git("add", "source")
-					git("commit", "-m", "Implement verified work\n\nCoop-Task: "+id)
+					writeTaskFile(t, filepath.Join(spec.Repo, "source"), "verified implementation\n")
+					runWorkerGit(git, spec.Repo, "add", "source")
+					runWorkerGit(git, spec.Repo, "commit", "-m", "Implement verified work\n\nCoop-Task: "+id)
 				}
 				completionID := id
 				if scenario == "next task baseline" && attempts == 2 {
@@ -156,9 +158,9 @@ func TestNoChangeCompletionKeepsFirstAttemptEvidence(t *testing.T) {
 					if reply["isError"] == true {
 						t.Fatalf("initial completion denied: %v", reply)
 					}
-					git("update-index", "--assume-unchanged", "source")
-					writeTaskFile(t, filepath.Join(repo, "source"), "attempt work\n")
-					if status := forkspace.GitOut(repo, "status", "--porcelain", "--untracked-files=all"); status != "" {
+					runWorkerGit(git, spec.Repo, "update-index", "--assume-unchanged", "source")
+					writeTaskFile(t, filepath.Join(spec.Repo, "source"), "attempt work\n")
+					if status := forkspace.GitOut(spec.Repo, "status", "--porcelain", "--untracked-files=all"); status != "" {
 						t.Fatalf("hidden edit is visible: %s", status)
 					}
 				}
@@ -216,7 +218,7 @@ func TestNoChangeCompletionKeepsFirstAttemptEvidence(t *testing.T) {
 				if code == 0 || runErr == nil || current.State != tasks.StateInProgress || strings.Contains(output, "All tasks passed") {
 					t.Fatalf("prior-attempt work certified as no-change: %d %v state=%s attempts=%d\n%s", code, runErr, current.State, attempts, output)
 				}
-				body, err := os.ReadFile(filepath.Join(repo, "source"))
+				body, err := os.ReadFile(filepath.Join(private, "source"))
 				if err != nil || string(body) != "attempt work\n" {
 					t.Fatalf("denial lost work: %q %v", body, err)
 				}

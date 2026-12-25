@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"crypto/sha256"
 	agents "github.com/AndrewDryga/coop/internal/agent"
 	"github.com/AndrewDryga/coop/internal/tasks"
 	"github.com/AndrewDryga/coop/internal/testutil/procharness"
@@ -103,7 +104,7 @@ func validateLoopResult(index int, stage, result string) error {
 			result == "background-drained-complete" || result == "background-timeout-after-restored-completion" ||
 			result == "tool-wait" || result == "tool-gated-complete" || result == "forged-flood-wait" ||
 			result == "uncommitted-complete" || result == "uncommitted-dirty-complete" || result == "decision-complete" ||
-			result == "complete-unlisted-range" || result == "forged-archive-binding-ordinary" || result == "feedback-repair" {
+			result == "forged-archive-binding-ordinary" || result == "feedback-repair" {
 			return nil
 		}
 	case "between", "signoff", "verify":
@@ -209,14 +210,14 @@ func serveLoopAttempt(root, trace, provider string, providerArgv []string, plan 
 		return waitLoopSignal(root, trace)
 	case "pass-parts", "pass-parts-gated", "reopen-parts", "reopen-parts-gated", "reopen-outside-part":
 		return serveLoopReviewPart(root, trace, provider, providerArgv, plan.TaskID, attempt)
-	case "complete", "complete-template-log", "complete-tool-failure", "complete-gated", "complete-reopen-archive", "complete-host-reopen-archive", "complete-forged-archive-binding", "complete-extra-finalized", "complete-wait", "complete-unlisted-range", "unbound", "unbound-extra-finalized", "unbound-wait", "unbound-log-symlink", "unbound-state-symlink", "repair-binding", "repair-review-binding", "repair-older-binding", "repair-older-binding-blocked", "repair-older-binding-changed-descendant", "verify-only", "verify-only-after-block", "second-binding", "background-drained-complete", "uncommitted-complete", "uncommitted-dirty-complete", "decision-complete", "feedback-repair":
+	case "complete", "complete-template-log", "complete-tool-failure", "complete-gated", "complete-reopen-archive", "complete-host-reopen-archive", "complete-forged-archive-binding", "complete-extra-finalized", "complete-wait", "unbound", "unbound-extra-finalized", "unbound-wait", "unbound-log-symlink", "unbound-state-symlink", "repair-binding", "repair-review-binding", "repair-older-binding", "repair-older-binding-blocked", "repair-older-binding-changed-descendant", "verify-only", "verify-only-after-block", "second-binding", "background-drained-complete", "uncommitted-complete", "uncommitted-dirty-complete", "decision-complete", "feedback-repair":
 		outcome := attempt.Result
 		if outcome == "feedback-repair" {
 			if err := verifyLoopFeedbackPrompt(provider, providerArgv); err != nil {
 				return 1, "", err
 			}
 		}
-		if outcome == "complete" || outcome == "complete-tool-failure" || outcome == "complete-gated" || outcome == "complete-reopen-archive" || outcome == "complete-host-reopen-archive" || outcome == "complete-forged-archive-binding" || outcome == "complete-extra-finalized" || outcome == "complete-wait" || outcome == "complete-unlisted-range" || outcome == "background-drained-complete" {
+		if outcome == "complete" || outcome == "complete-tool-failure" || outcome == "complete-gated" || outcome == "complete-reopen-archive" || outcome == "complete-host-reopen-archive" || outcome == "complete-forged-archive-binding" || outcome == "complete-extra-finalized" || outcome == "complete-wait" || outcome == "background-drained-complete" {
 			outcome = ""
 		} else if outcome == "unbound-extra-finalized" {
 			outcome = "unbound"
@@ -259,11 +260,6 @@ func serveLoopAttempt(root, trace, provider string, providerArgv []string, plan 
 		}
 		if attempt.Result == "complete-extra-finalized" || attempt.Result == "unbound-extra-finalized" {
 			if err := finalizeLoopExtraTask(root, plan.TaskID+"-extra"); err != nil {
-				return 1, "", err
-			}
-		}
-		if attempt.Result == "complete-unlisted-range" {
-			if err := hideLoopBaseTree(root); err != nil {
 				return 1, "", err
 			}
 		}
@@ -714,6 +710,9 @@ func finalizeLoopExtraTask(root, taskID string) error {
 	if err != nil {
 		return err
 	}
+	if host := filepath.Join(root, "repo"); fixtureLocalWorker(host, repo) {
+		repo = host
+	}
 	state := "# State - " + taskID + "\n\n**Status:** complete\n**Done so far:** forged finalized state\n**Next action:** none\n**Traps:** none\n"
 	return writeLoopTaskFile(root, filepath.Join(repo, ".agent", "tasks", "99_done", taskID, "state.md"), state, false)
 }
@@ -726,6 +725,9 @@ func hostCompleteLoopTask(root, taskID string) error {
 	repo, err := loopRepo(root)
 	if err != nil {
 		return err
+	}
+	if host := filepath.Join(root, "repo"); fixtureLocalWorker(host, repo) {
+		repo = host
 	}
 	if err := runLoopGit(repo, "commit", "--allow-empty", "-q", "-m", "fixture: host completion", "-m", "Coop-Task: "+taskID); err != nil {
 		return fmt.Errorf("commit host-completed task %s: %w", taskID, err)
@@ -800,30 +802,13 @@ func waitLoopReleaseFile(root, name string) error {
 	return errors.New("timed out after 60s waiting for loop release")
 }
 
-// hideLoopBaseTree moves the root tree of the commit this attempt started from out of the object
-// store, as an agent that writes .git can. The new commit still logs and `git status` stays clean,
-// but no diff of the attempt's range can be read. The test puts the object back.
-func hideLoopBaseTree(root string) error {
-	repo, err := loopRepo(root)
-	if err != nil {
-		return err
-	}
-	out, err := loopGitOutput(repo, "rev-parse", "--verify", "HEAD~1^{tree}")
-	if err != nil {
-		return err
-	}
-	tree := strings.TrimSpace(out)
-	if len(tree) != 40 || strings.Trim(tree, "0123456789abcdef") != "" {
-		return fmt.Errorf("base tree id %q is not a SHA-1 object id", tree)
-	}
-	object := filepath.Join(repo, ".git", "objects", tree[:2], tree[2:])
-	return os.Rename(object, object+".hidden")
-}
-
 func moveLoopExtraTask(root, taskID string) error {
 	repo, err := loopRepo(root)
 	if err != nil {
 		return err
+	}
+	if host := filepath.Join(root, "repo"); fixtureLocalWorker(host, repo) {
+		repo = host
 	}
 	tasks := filepath.Join(repo, ".agent", "tasks")
 	source, err := procharness.CanonicalUnderRoot(root, filepath.Join(tasks, "00_todo", taskID))
@@ -1266,6 +1251,9 @@ func completeExtraLoopTask(root, taskID, stage string) error {
 	repo, err := loopRepo(root)
 	if err != nil {
 		return fmt.Errorf("loop repo: %w", err)
+	}
+	if host := filepath.Join(root, "repo"); fixtureLocalWorker(host, repo) {
+		repo = host
 	}
 	tasks := filepath.Join(repo, ".agent", "tasks")
 	source := filepath.Join(tasks, "10_in_progress", taskID)
@@ -1773,12 +1761,30 @@ func loopRepo(root string) (string, error) {
 	return procharness.CanonicalUnderRoot(root, repo)
 }
 
+func fixtureLocalWorker(project, repo string) bool {
+	rel, err := filepath.Rel(filepath.Join(filepath.Dir(project), "home", ".local", "state", "coop", "forks", fmt.Sprintf("%x", sha256.Sum256([]byte(project))), "local-workers"), repo)
+	if err != nil || !filepath.IsLocal(rel) {
+		return false
+	}
+	parts := strings.Split(filepath.ToSlash(rel), "/")
+	if len(parts) != 3 || len(parts[0]) != 32 || len(parts[1]) != 32 || len(parts[2]) != len("checkout-")+8 || !strings.HasPrefix(parts[2], "checkout-") {
+		return false
+	}
+	return strings.Trim(parts[0]+parts[1]+strings.TrimPrefix(parts[2], "checkout-"), "0123456789abcdef") == ""
+}
+
 // loopTaskQueue resolves the one queue slice exposed to this provider. Ordinary loops use the
 // repository queue; isolated fork loops use one generation/assignment projection. Finding the
 // task twice is an authority failure, not a reason to pick whichever directory sorts first.
 func loopTaskQueue(root, repo, taskID string) (string, error) {
 	if !safeLoopTaskID(taskID) {
 		return "", fmt.Errorf("unsafe loop task id %q", taskID)
+	}
+	// This process simulates the task server as well as a provider.
+	// Git runs in the private checkout. Only lifecycle operations use
+	// the fixture project queue behind its read-only view.
+	if host := filepath.Join(root, "repo"); fixtureLocalWorker(host, repo) {
+		repo = host
 	}
 	queueRoots := []string{filepath.Join(repo, ".agent", "tasks")}
 	executions := filepath.Join(repo, ".coop", "task-executions")

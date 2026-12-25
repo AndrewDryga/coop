@@ -38,7 +38,7 @@ const (
 // later part, and Coop refuses that receipt; the correction reopens the part's own task. The other
 // parts accept theirs, the reopened task is worked after the last part, and round 2 reviews it alone.
 func TestProviderScriptedLoopFinalReviewRunsInParts(t *testing.T) {
-	suite := newDirectProcessSuite(t)
+	suite := newLoopProcessSuite(t)
 	resetLoopProcessRepo(t, suite)
 	t.Cleanup(func() { logLoopProcessFailure(t, suite) })
 
@@ -101,7 +101,7 @@ func TestProviderScriptedLoopFinalReviewRunsInParts(t *testing.T) {
 func TestProviderScriptedLoopFinalReviewStoppedBetweenPartsFinishesTheRound(t *testing.T) {
 	for _, stop := range []string{"ctrl-c", "kill"} {
 		t.Run(stop, func(t *testing.T) {
-			suite := newDirectProcessSuite(t)
+			suite := newLoopProcessSuite(t)
 			resetLoopProcessRepo(t, suite)
 			t.Cleanup(func() { logLoopProcessFailure(t, suite) })
 
@@ -192,7 +192,7 @@ func TestProviderScriptedLoopFinalReviewStoppedBetweenPartsFinishesTheRound(t *t
 
 // The round cap counts a round once, after its last part, and parks what every part reopened.
 func TestProviderScriptedLoopFinalReviewInPartsCountsOneRound(t *testing.T) {
-	suite := newDirectProcessSuite(t)
+	suite := newLoopProcessSuite(t)
 	resetLoopProcessRepo(t, suite)
 	t.Cleanup(func() { logLoopProcessFailure(t, suite) })
 
@@ -233,7 +233,7 @@ func TestProviderScriptedLoopFinalReviewInPartsCountsOneRound(t *testing.T) {
 // A part that fails stops the round. What the earlier parts accepted stays accepted; the next run
 // reviews only the rest, in the same round.
 func TestProviderScriptedLoopFinalReviewPartFailureKeepsEarlierParts(t *testing.T) {
-	suite := newDirectProcessSuite(t)
+	suite := newLoopProcessSuite(t)
 	resetLoopProcessRepo(t, suite)
 	t.Cleanup(func() { logLoopProcessFailure(t, suite) })
 
@@ -283,7 +283,7 @@ func TestProviderScriptedLoopFinalReviewPartFailureKeepsEarlierParts(t *testing.
 // Final verification splits the same way: each part checks its own tasks. The task the first part
 // reopens is worked only after the later parts ran, and reviewed again in one more round.
 func TestProviderScriptedLoopFinalVerificationRunsInParts(t *testing.T) {
-	suite := newDirectProcessSuite(t)
+	suite := newLoopProcessSuite(t)
 	resetLoopProcessRepo(t, suite)
 	t.Cleanup(func() { logLoopProcessFailure(t, suite) })
 
@@ -340,7 +340,7 @@ func TestProviderScriptedLoopFinalVerificationRunsInParts(t *testing.T) {
 // round 2 instead of starting the count again at round 1. The failed part's tasks stay pending and
 // are verified with the rest, so the run ends verified.
 func TestProviderScriptedLoopFinalVerificationPartFailureKeepsTheRoundCount(t *testing.T) {
-	suite := newDirectProcessSuite(t)
+	suite := newLoopProcessSuite(t)
 	resetLoopProcessRepo(t, suite)
 	t.Cleanup(func() { logLoopProcessFailure(t, suite) })
 
@@ -400,7 +400,7 @@ func TestProviderScriptedLoopFinalVerificationPartFailureKeepsTheRoundCount(t *t
 // unverified: only a stage whose every part was accepted clears a failure. The accepted part's tasks
 // are settled, and the failed part's tasks still wait for their verification.
 func TestProviderScriptedLoopFinalVerificationPartFailureLeavesTheWorkUnverified(t *testing.T) {
-	suite := newDirectProcessSuite(t)
+	suite := newLoopProcessSuite(t)
 	resetLoopProcessRepo(t, suite)
 	t.Cleanup(func() { logLoopProcessFailure(t, suite) })
 
@@ -445,7 +445,7 @@ func TestProviderScriptedLoopFinalVerificationPartFailureLeavesTheWorkUnverified
 // goes back, part 1's too. The change lands with another session's completion, as a read-only
 // review accepts no other change.
 func TestProviderScriptedLoopFinalVerificationReturnsAChangedTaskBeforeLaterParts(t *testing.T) {
-	suite := newDirectProcessSuite(t)
+	suite := newLoopProcessSuite(t)
 	resetLoopProcessRepo(t, suite)
 	t.Cleanup(func() { logLoopProcessFailure(t, suite) })
 

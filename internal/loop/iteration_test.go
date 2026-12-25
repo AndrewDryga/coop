@@ -273,9 +273,9 @@ func TestReviewReworkCommitsStayUnboundThroughTheHook(t *testing.T) {
 				if s.AssignedTask != "" || stamp {
 					message += "\n\nCoop-Task: " + id
 				}
-				writeTaskFile(t, filepath.Join(repo, "repair.txt"), "repaired\n")
-				git("add", "repair.txt")
-				git("commit", "-m", message)
+				writeTaskFile(t, filepath.Join(s.Repo, "repair.txt"), "repaired\n")
+				runWorkerGit(git, s.Repo, "add", "repair.txt")
+				runWorkerGit(git, s.Repo, "commit", "-m", message)
 				refused, refusal = completeThroughTools(t, s.TaskTools, id)
 				_, err := io.WriteString(s.Stdout, "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"num_turns\":1,\"result\":\"done\"}\n")
 				return 0, err
@@ -339,8 +339,8 @@ func TestReviewReworkAttemptsGetTheBindingScan(t *testing.T) {
 		if attempts++; attempts > 1 {
 			t.Fatalf("the loop started attempt %d after the forged binding", attempts)
 		}
-		git("commit", "--allow-empty", "-m", "Repair the finding\n\nCoop-Task: shipped")
-		forged = forkspace.GitOut(repo, "rev-parse", "HEAD")[:12]
+		runWorkerGit(git, s.Repo, "commit", "--allow-empty", "-m", "Repair the finding\n\nCoop-Task: shipped")
+		forged = forkspace.GitOut(s.Repo, "rev-parse", "HEAD")[:12]
 		_, err := io.WriteString(s.Stdout, "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"num_turns\":1,\"result\":\"done\"}\n")
 		return 0, err
 	}
@@ -439,7 +439,7 @@ func TestCommittedTaskWorkerGetsTheCommitItStartedFrom(t *testing.T) {
 				}
 				if !reopened {
 					// The resume recipe for an interrupted commit: verify it, mark it recovered, finish.
-					git("commit", "--amend", "-m", "Implement the task\n\nCoop-Task: "+id+"\nCoop-Recovery: 2026-11-06T00:00:00Z")
+					runWorkerGit(git, s.Repo, "commit", "--amend", "-m", "Implement the task\n\nCoop-Task: "+id+"\nCoop-Recovery: 2026-11-06T00:00:00Z")
 				}
 				refused, refusal = completeThroughTools(t, s.TaskTools, id)
 				_, err := io.WriteString(s.Stdout, "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"num_turns\":1,\"result\":\"done\"}\n")

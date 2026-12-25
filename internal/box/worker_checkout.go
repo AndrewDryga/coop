@@ -101,6 +101,19 @@ func (w workerAssignment) privateViews(source, dst string) []string {
 // OpenLocalWorker binds the private checkout to the canonical task instance.
 // A task moved between states keeps its draft. Reusing its title does not.
 func OpenLocalWorker(cfg *config.Config, rt runtime.Runtime, spec RunSpec, head, assigned string) (*GateCheckout, RunSpec, error) {
+	return openLocalWorker(cfg, rt, spec, head, assigned, "")
+}
+
+// ReopenLocalWorker seals publication to an existing checkout. Never
+// create a replacement when the reviewed assignment has disappeared.
+func ReopenLocalWorker(cfg *config.Config, rt runtime.Runtime, spec RunSpec, head, assigned, source string) (*GateCheckout, RunSpec, error) {
+	if source == "" {
+		return nil, RunSpec{}, errors.New("missing reviewed working copy")
+	}
+	return openLocalWorker(cfg, rt, spec, head, assigned, filepath.Base(source))
+}
+
+func openLocalWorker(cfg *config.Config, rt runtime.Runtime, spec RunSpec, head, assigned, expected string) (*GateCheckout, RunSpec, error) {
 	invalid := errors.New("missing local worker assignment")
 	if spec.ActivityTask == nil || spec.ActivityRepo != spec.Repo || spec.ActivityKind != forkspace.ExecutionLocalLoop ||
 		spec.Repo == "" || spec.PolicyRepo != "" || spec.ForkName != "" || spec.ForkGeneration != "" || spec.Review ||
@@ -114,7 +127,8 @@ func OpenLocalWorker(cfg *config.Config, rt runtime.Runtime, spec RunSpec, head,
 	}
 	seen := map[string]bool{}
 	for _, q := range spec.LoopQueues {
-		if seen[q] || filepath.Base(q) != "tasks" || filepath.Base(filepath.Dir(q)) != ".agent" || hostFilesProject(q) != q {
+		rel, err := filepath.Rel(spec.Repo, q)
+		if err != nil || !filepath.IsLocal(rel) || rel == "." || seen[q] || hostFilesProject(q) != filepath.Join(hostFilesProject(spec.Repo), rel) {
 			return nil, RunSpec{}, invalid
 		}
 		seen[q] = true
@@ -123,5 +137,5 @@ func OpenLocalWorker(cfg *config.Config, rt runtime.Runtime, spec RunSpec, head,
 	if spec.TaskTools != nil && !w.matches(spec.TaskTools) {
 		return nil, RunSpec{}, invalid
 	}
-	return newWorkerCheckout(cfg, spec, head, "", &workerRequest{w, rt, ""}, forkspace.Identity{}, false)
+	return newWorkerCheckout(cfg, spec, head, "", &workerRequest{w, rt, expected}, forkspace.Identity{}, false)
 }

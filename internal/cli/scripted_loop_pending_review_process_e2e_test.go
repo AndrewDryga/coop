@@ -20,7 +20,7 @@ import (
 )
 
 func TestProviderScriptedLoopPendingReviewResumeProcess(t *testing.T) {
-	suite := newDirectProcessSuite(t)
+	suite := newLoopProcessSuite(t)
 	resetLoopProcessRepo(t, suite)
 	t.Cleanup(func() { logLoopProcessFailure(t, suite) })
 
@@ -97,7 +97,7 @@ func TestProviderScriptedLoopPendingReviewResumeProcess(t *testing.T) {
 // still in todo, pre-flight does not run though asked for, and a second run finds nothing pending
 // and says so before it starts anything.
 func TestProviderScriptedLoopPendingReviewOnlySettlesAndStops(t *testing.T) {
-	suite := newDirectProcessSuite(t)
+	suite := newLoopProcessSuite(t)
 	resetLoopProcessRepo(t, suite)
 	t.Cleanup(func() { logLoopProcessFailure(t, suite) })
 
@@ -184,7 +184,7 @@ func TestProviderScriptedLoopPendingReviewOnlySettlesAndStops(t *testing.T) {
 // `coop sign` that replaced the task's commit in between, and under the review settings it started
 // with rather than today's loop.yaml.
 func TestProviderScriptedLoopPendingReviewSurvivesCtrlCAndSigning(t *testing.T) {
-	suite := newDirectProcessSuite(t)
+	suite := newLoopProcessSuite(t)
 	resetLoopProcessRepo(t, suite)
 	t.Cleanup(func() { logLoopProcessFailure(t, suite) })
 
@@ -268,7 +268,7 @@ func TestProviderScriptedLoopPendingReviewSurvivesCtrlCAndSigning(t *testing.T) 
 // completion check rejects that commit, because the task was archived before the worker started,
 // and the next loop counts two commits for the task in its review range and starts no reviewer.
 func TestProviderScriptedLoopPendingReviewRejectsAForgedSubjectCommit(t *testing.T) {
-	suite := newDirectProcessSuite(t)
+	suite := newLoopProcessSuite(t)
 	resetLoopProcessRepo(t, suite)
 	t.Cleanup(func() { logLoopProcessFailure(t, suite) })
 
@@ -298,9 +298,15 @@ func TestProviderScriptedLoopPendingReviewRejectsAForgedSubjectCommit(t *testing
 		!pathExists(filepath.Join(suite.layout.Repo, tasksRoot, stateInProgress, taskID)) {
 		t.Fatal("the rejection did not keep the subject archived and the forger in progress")
 	}
-	if commits := taskpkg.CommitsForTask(suite.layout.Repo, "", subjectID); len(commits) != 2 {
+	if commits := taskpkg.CommitsForTask(suite.layout.Repo, "", subjectID); len(commits) != 1 {
+		t.Fatalf("rejected binding reached the project: %v", commits)
+	}
+	if commits := taskpkg.CommitsForTask(lastLoopWorker(t, suite), "", subjectID); len(commits) != 2 {
 		t.Fatalf("subject commits = %v, want its own and the forged one", commits)
 	}
+	// Independently exercise the review guard if another host writer
+	// creates a duplicate binding while the worker is parked.
+	loopProcessGit(t, suite, "commit", "--allow-empty", "-qm", "duplicate binding", "-m", "Coop-Task: "+subjectID)
 
 	suite.reset(t, loopProcessScenario{Version: 6, Provider: "claude", ProviderHomes: agents.Names(), Loop: loopProcessPlan{TaskID: taskID}})
 	retry := runLoopReview(t, suite, work, scriptedLoopBudget(t, suite))
@@ -317,7 +323,7 @@ func TestProviderScriptedLoopPendingReviewRejectsAForgedSubjectCommit(t *testing
 // The same forger fails the attempt that forges, and its retry would complete cleanly above the
 // forged commit. The failed attempt's own commits are checked, so the loop stops before a retry.
 func TestProviderScriptedLoopPendingReviewRejectsAForgerThatFailsFirst(t *testing.T) {
-	suite := newDirectProcessSuite(t)
+	suite := newLoopProcessSuite(t)
 	resetLoopProcessRepo(t, suite)
 	t.Cleanup(func() { logLoopProcessFailure(t, suite) })
 
@@ -356,7 +362,7 @@ func TestProviderScriptedLoopPendingReviewRejectsAForgerThatFailsFirst(t *testin
 // the task's one commit in the branch. A controller that dies during that review leaves a review
 // window the next start replays; that start resumes the review instead of failing every time.
 func TestProviderScriptedLoopPendingReviewTakesAHostCompletionFromBeforeTheRun(t *testing.T) {
-	suite := newDirectProcessSuite(t)
+	suite := newLoopProcessSuite(t)
 	t.Cleanup(func() { logLoopProcessFailure(t, suite) })
 	work := loopRecoveryTarget("claude", "work-model", "work")
 	between := loopRecoveryTarget("codex", "between-model", "work")
@@ -467,7 +473,7 @@ func TestProviderScriptedLoopPendingReviewTakesAHostCompletionFromBeforeTheRun(t
 // reviewer saw: the task goes back to signoff, is reviewed again beside the host completion, and only
 // then is verified.
 func TestProviderScriptedLoopPendingReviewReviewsAChangedAcceptedCommitAgain(t *testing.T) {
-	suite := newDirectProcessSuite(t)
+	suite := newLoopProcessSuite(t)
 	resetLoopProcessRepo(t, suite)
 	t.Cleanup(func() { logLoopProcessFailure(t, suite) })
 
@@ -528,7 +534,7 @@ func TestProviderScriptedLoopPendingReviewReviewsAChangedAcceptedCommitAgain(t *
 }
 
 func TestProviderScriptedLoopPendingVerificationSurvivesProcessDeath(t *testing.T) {
-	suite := newDirectProcessSuite(t)
+	suite := newLoopProcessSuite(t)
 	resetLoopProcessRepo(t, suite)
 	t.Cleanup(func() { logLoopProcessFailure(t, suite) })
 
@@ -583,7 +589,7 @@ func TestProviderScriptedLoopPendingVerificationSurvivesProcessDeath(t *testing.
 }
 
 func TestProviderScriptedLoopPendingSignoffResumesTheStartedRound(t *testing.T) {
-	suite := newDirectProcessSuite(t)
+	suite := newLoopProcessSuite(t)
 	resetLoopProcessRepo(t, suite)
 	t.Cleanup(func() { logLoopProcessFailure(t, suite) })
 
@@ -634,7 +640,7 @@ func TestProviderScriptedLoopPendingSignoffResumesTheStartedRound(t *testing.T) 
 }
 
 func TestProviderScriptedLoopExplicitPendingReviewImport(t *testing.T) {
-	suite := newDirectProcessSuite(t)
+	suite := newLoopProcessSuite(t)
 	resetLoopProcessRepo(t, suite)
 	t.Cleanup(func() { logLoopProcessFailure(t, suite) })
 
@@ -705,7 +711,7 @@ func TestProviderScriptedLoopExplicitPendingReviewImport(t *testing.T) {
 // unrelated todo tasks, until a human answered the decision. The parked task keeps its debt and
 // decision; the queue goes on, in the capping run and in every later one.
 func TestProviderScriptedLoopPendingReviewParkedAtTheCapLeavesTheQueueRunning(t *testing.T) {
-	suite := newDirectProcessSuite(t)
+	suite := newLoopProcessSuite(t)
 	resetLoopProcessRepo(t, suite)
 	t.Cleanup(func() { logLoopProcessFailure(t, suite) })
 
@@ -814,7 +820,7 @@ func TestProviderScriptedLoopPendingReviewParkedAtTheCapLeavesTheQueueRunning(t 
 // loop reopens that task, the worker re-closes it without a commit, the review passes, and the later
 // task's two commits are still the same commits.
 func TestProviderScriptedLoopPendingReviewSettlesAfterALaterTaskClosedWithSeveralCommits(t *testing.T) {
-	suite := newDirectProcessSuite(t)
+	suite := newLoopProcessSuite(t)
 	resetLoopProcessRepo(t, suite)
 	t.Cleanup(func() { logLoopProcessFailure(t, suite) })
 
@@ -920,7 +926,7 @@ func TestProviderScriptedLoopPendingReviewSettlesAfterALaterTaskClosedWithSevera
 // its record was deleted by hand. The next loop now names the task, returns it to the queue, works
 // and reviews it again, and still resumes the review of the subject that stayed archived.
 func TestProviderScriptedLoopPendingReviewDropsASubjectThatLeftTheArchive(t *testing.T) {
-	suite := newDirectProcessSuite(t)
+	suite := newLoopProcessSuite(t)
 	resetLoopProcessRepo(t, suite)
 	t.Cleanup(func() { logLoopProcessFailure(t, suite) })
 
@@ -997,7 +1003,7 @@ func TestProviderScriptedLoopPendingReviewDropsASubjectThatLeftTheArchive(t *tes
 // log note that says what happened, and `coop tasks done` closes it after that. Before 2026-11-28 the
 // run failed (exit 1), the review stayed pending, and the note blamed "this provider iteration".
 func TestProviderScriptedLoopPendingReviewKeepsItsResultWhenATaskIsMovedOutside(t *testing.T) {
-	suite := newDirectProcessSuite(t)
+	suite := newLoopProcessSuite(t)
 	resetLoopProcessRepo(t, suite)
 	t.Cleanup(func() { logLoopProcessFailure(t, suite) })
 

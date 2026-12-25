@@ -42,9 +42,9 @@ func notBeforeLoop(t *testing.T, front string, maxTasks int, extra map[string]st
 			id = "alpha-docs"
 		}
 		worked = append(worked, id)
-		writeTaskFile(t, filepath.Join(repo, id+".txt"), "implemented\n")
-		git("add", id+".txt")
-		git("commit", "-m", "Implement "+id+"\n\nCoop-Task: "+id)
+		writeTaskFile(t, filepath.Join(s.Repo, id+".txt"), "implemented\n")
+		runWorkerGit(git, s.Repo, "add", id+".txt")
+		runWorkerGit(git, s.Repo, "commit", "-m", "Implement "+id+"\n\nCoop-Task: "+id)
 		callWaitTestTaskTool(t, s, "tasks_complete", map[string]any{"id": id, "unrun_checks": []string{}})
 		_, err := io.WriteString(s.Stdout, waitTestResult)
 		return 0, err

@@ -1079,7 +1079,7 @@ func selectNativeSettings(cfg *config.Config, spec RunSpec, name string, provide
 }
 
 func selectedPersonalFolder(cfg *config.Config, spec RunSpec, name string) (personalFolder, error) {
-	d, err := resolveHistory(spec.Repo)
+	d, err := resolveHistory(spec.executionWorkspace())
 	if err != nil {
 		return personalFolder{}, err
 	}
