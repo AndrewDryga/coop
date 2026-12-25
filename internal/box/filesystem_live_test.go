@@ -3965,3 +3965,81 @@ func TestFilesystemServiceGitRestartRuntime(t *testing.T) {
 		t.Fatalf("service copies left after down: %v %v", dirs, err)
 	}
 }
+
+func TestFilesystemServiceSourcesRuntime(t *testing.T) {
+	image := filesystemClientImage()
+	if image == "" || os.Getenv("COOP_FILESYSTEM_RUNTIME_TEST") != "1" {
+		t.Skip("requires explicit local runtime qualification")
+	}
+	liveServiceState(t)
+	root, git := gitrepo.New(t)
+	repo := realPath(t, root)
+	putHostFile(t, repo, ".gitignore", ".vscode/*.json\n", 0644)
+	putHostFile(t, repo, ".vscode/settings.json", "tracked", 0644)
+	putHostFile(t, repo, ".vscode/host.json", "private", 0644)
+	putHostFile(t, repo, "ordinary", "initial", 0644)
+	git("add", "-f", ".gitignore", ".vscode/settings.json", "ordinary")
+	git("commit", "-qm", "tracked settings")
+	git("config", "test.name", "original")
+	original := readFile(t, filepath.Join(repo, ".git/config"))
+	file := filepath.Join(repo, "compose.yml")
+	writeRepoFile(t, file, fmt.Sprintf("services:\n  probe:\n    image: %q\n    command: [sleep, '300']\n    stop_grace_period: 1s\n    working_dir: /workspace\n    volumes: ['.:/workspace']\n", image))
+	rt := fixtureRuntime(t, &config.Config{})
+	down := func() {
+		t.Helper()
+		if err := DownServicesFile(rt, repo, file, false, io.Discard, io.Discard); err != nil {
+			t.Error(err)
+		}
+	}
+	defer down()
+	up := func() {
+		t.Helper()
+		var out bytes.Buffer
+		if _, err := UpServicesReviewed(rt, repo, file, nil, &out, &out); err != nil {
+			t.Fatalf("service start: %v\n%s", err, out.String())
+		}
+	}
+	exec := func(cmd string) string {
+		t.Helper()
+		return composeExec(t, rt, repo, file, "", "set -e; cd /workspace; "+cmd)
+	}
+	up()
+	exec(`test "$(cat ordinary)" = initial
+test "$(cat .vscode/settings.json)" = tracked
+if cat .vscode/host.json 2>/dev/null | grep -q private; then exit 1; fi
+printf edit > .vscode/settings.json
+printf service > ordinary
+printf marker > /tmp/instance`)
+	waitForServiceSave(t, repo, "ordinary", "service")
+	waitForServiceSave(t, repo, ".vscode/settings.json", "edit")
+	putHostFile(t, repo, "incoming", "host", 0644)
+	exec(`for i in $(seq 1 100); do test -e incoming && break; sleep .1; done; test "$(cat incoming)" = host`)
+	up()
+	exec(`test "$(cat /tmp/instance)" = marker
+printf private > .vscode/future.json || :
+git -c safe.directory=/workspace config --local test.name service || :
+printf replay > ordinary`)
+	waitForServiceSave(t, repo, "ordinary", "replay")
+	down()
+	assertSource(t, repo, ".vscode/host.json", "private")
+	if _, err := os.Lstat(filepath.Join(repo, ".vscode/future.json")); !os.IsNotExist(err) {
+		t.Fatalf("future ignored name reached host: %v", err)
+	}
+	if readFile(t, filepath.Join(repo, ".git/config")) != original {
+		t.Fatal("service modified host Git configuration")
+	}
+	git("commit", "-qam", "host update")
+	putHostFile(t, repo, "incoming", "restart", 0644)
+	up()
+	exec(`test "$(cat incoming)" = restart; printf resumed > ordinary`)
+	waitForServiceSave(t, repo, "ordinary", "resumed")
+	for _, share := range []bool{true, false} {
+		if err := ReviewIgnoredFileShare(t.Context(), repo, ".vscode/host.json", share, func() bool { return true }); err != nil {
+			t.Fatal(err)
+		}
+		up()
+		if got := exec("cat .vscode/host.json 2>/dev/null || :"); (got == "private") != share {
+			t.Fatalf("exact ignored-file share %v, got %q", share, got)
+		}
+	}
+}

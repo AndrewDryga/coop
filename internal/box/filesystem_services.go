@@ -34,6 +34,21 @@ type serviceFilesystemStart struct {
 	retained   bool
 }
 
+func serviceProtectionDigest(snapshots []*filesystemSnapshot) (string, error) {
+	if len(snapshots) == 1 {
+		return snapshots[0].digest()
+	}
+	h := sha256.New()
+	for _, s := range snapshots {
+		digest, err := s.digest()
+		if err != nil {
+			return "", err
+		}
+		fmt.Fprintf(h, "%q %s\n", s.root, digest)
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
 func serviceFilesystemDigest(doc, service map[string]any, image string, manifest fsfilter.ExecutionManifest, health map[string]any) (string, error) {
 	data, err := json.Marshal(struct {
 		Service           map[string]any
@@ -156,14 +171,23 @@ func reuseLockedServiceFilesystem(ctx context.Context, rt runtime.Runtime, dir s
 	if err != nil {
 		return nil, err
 	}
-	protection, err := snapshot.digest()
+	snapshots := []*filesystemSnapshot{snapshot}
+	if plans := shadowPlansFrom(ctx); plans != nil && plans.view != nil {
+		root := plans.view.workspace()
+		extra, err := captureRootSnapshot(root, ignoredProfile(root), nil, nil, nil, &plans.view.shares)
+		if err != nil {
+			return nil, err
+		}
+		snapshots = append(snapshots, extra)
+	}
+	protection, err := serviceProtectionDigest(snapshots)
 	if err != nil {
 		return nil, err
 	}
 	if protection != r.ProtectionDigest {
 		return nil, nil
 	}
-	a := &filesystemAdmission{docker: docker, dir: dir, record: r, snapshots: []*filesystemSnapshot{snapshot}, workloadImage: image, lease: lease, reused: true}
+	a := &filesystemAdmission{docker: docker, dir: dir, record: r, snapshots: snapshots, workloadImage: image, lease: lease, reused: true}
 	if r.Controller != nil {
 		a.controller, err = leaseRecordedFilesystemController(ctx, docker, *r.Controller, true, r.Workspace)
 		if errors.Is(err, errFilesystemControllerStopped) {
@@ -414,7 +438,12 @@ func prepareServiceFilesystemStart(ctx context.Context, rt runtime.Runtime, repo
 			}
 		}
 		if a == nil {
-			a, err = prepareFilesystemAdmission(ctx, rt, []string{repo}, [][]string{grants[name]}, docker)
+			roots, allowed := []string{repo}, [][]string{grants[name]}
+			if plans := shadowPlansFrom(ctx); plans != nil && plans.view != nil {
+				roots = append(roots, plans.view.workspace())
+				allowed = append(allowed, nil)
+			}
+			a, err = prepareFilesystemAdmission(ctx, rt, roots, allowed, docker)
 		}
 		if errors.Is(err, errFilesystemUnsupported) && !errors.Is(err, errFilesystemCustodyPending) {
 			if cleanup := s.abort(); cleanup != nil {
@@ -434,7 +463,7 @@ func prepareServiceFilesystemStart(ctx context.Context, rt runtime.Runtime, repo
 		control := filepath.Join(a.dir, "control")
 		if !a.reused {
 			a.record.ServiceConfigDigest, a.record.WorkloadImage = identity, image
-			a.record.ProtectionDigest, err = a.snapshots[0].digest()
+			a.record.ProtectionDigest, err = serviceProtectionDigest(a.snapshots)
 			if err != nil {
 				return nil, err
 			}

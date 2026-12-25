@@ -51,6 +51,7 @@ func serviceShadowPlan(repo, composeFile string, data []byte) (decoys map[string
 // again. It lives exactly as long as that start or review: the plan must follow the bytes and the
 // files on disk at that moment, so it is never kept across operations. A nil one computes afresh.
 type shadowPlans struct {
+	view      *serviceView
 	gitBase   string
 	gitNames  []string
 	shares    *checkShares

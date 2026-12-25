@@ -160,10 +160,16 @@ func (e *sourceEdits) independentSaves(ctx context.Context, names []string) ([]s
 			return nil, observed
 		}
 		full, after, err := forkspace.ObserveSourceIndex(ctx, root.Name())
-		if err != nil || after.Checkout != before.Checkout {
+		// A long-lived service may outlive any number of host commits.
+		// Both endpoints still have to match this scan at transfer time.
+		// A private commit is never a host save.
+		if err != nil || after.Checkout == "" || after.Checkout != before.Checkout && (e.service == nil || i != 0) {
 			return nil, observed
 		}
 		observed[i] = full
+		if e.service != nil && i == 0 && after.Checkout != before.Checkout {
+			before.Staged = nil
+		}
 		for _, changes := range [][]string{before.Staged, after.Staged} {
 			for _, name := range changes {
 				key := hostsurface.Key(name)
@@ -220,7 +226,7 @@ func (w *sourceWatch) scan(ctx context.Context) error {
 	}
 	var names []string
 	for name := range w.pending {
-		if !w.edits.authority.allows(name) {
+		if w.edits.service != nil && !w.edits.service.covers(name) || !w.edits.authority.allows(name) {
 			delete(w.pending, name)
 			continue
 		}
@@ -243,6 +249,11 @@ func (w *sourceWatch) scan(ctx context.Context) error {
 		delete(w.pending, name)
 		delete(w.edits.conflicts, name)
 	}
+	if w.edits.service != nil {
+		for _, name := range result.Private {
+			w.edits.conflicts[name] = true
+		}
+	}
 	for _, name := range result.Conflicts {
 		w.edits.conflicts[name] = true
 	}
@@ -250,6 +261,9 @@ func (w *sourceWatch) scan(ctx context.Context) error {
 }
 
 func (e *sourceEdits) watch(ctx context.Context) (func() error, error) {
+	return e.watchUntil(ctx, nil)
+}
+func (e *sourceEdits) watchUntil(ctx context.Context, ended chan struct{}) (func() error, error) {
 	// Include files removed while parked. A first scan is mandatory:
 	// adopting current timestamps would lose edits since the handoff.
 	e.conflicts, e.pending = map[string]bool{}, map[string]bool{}
@@ -263,6 +277,9 @@ func (e *sourceEdits) watch(ctx context.Context) (func() error, error) {
 	stop := make(chan struct{})
 	done := make(chan error, 1)
 	go func() {
+		if ended != nil {
+			defer close(ended)
+		}
 		timer := time.NewTimer(150 * time.Millisecond)
 		defer timer.Stop()
 		for {

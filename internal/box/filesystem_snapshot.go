@@ -30,6 +30,8 @@ func captureRememberedFilesystemSnapshot(ctx context.Context, root string, profi
 		shares := scope.shares
 		if gate != nil {
 			shares = gate.shares
+		} else if plans := shadowPlansFrom(ctx); plans != nil && plans.view != nil && plans.view.workspace() == root {
+			shares = &plans.view.shares
 		}
 		snapshot, captureErr = captureRootSnapshot(root, profile, grants, nil, gate, shares, taskViews...)
 		if captureErr != nil {

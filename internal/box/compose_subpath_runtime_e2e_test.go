@@ -241,9 +241,7 @@ func TestRuntimeComposeSubpathMountsBehaveLikeBinds(t *testing.T) {
 	if got := composeExec(t, rt, repo, file, "", "echo written > /out/x && cat /out/x"); got != "written" {
 		t.Fatalf("a writable folder = %q", got)
 	}
-	if data, err := os.ReadFile(filepath.Join(repo, "out", "x")); err != nil || string(data) != "written\n" {
-		t.Fatalf("the write did not reach the repository: %q, %v", data, err)
-	}
+	waitForServiceSave(t, repo, "out/x", "written\n")
 	if entries, err := os.ReadDir(filepath.Join(repo, "empty")); err != nil || len(entries) != 0 {
 		t.Fatalf("the image's files were copied into the repository: %v, %v", entries, err)
 	}
@@ -258,6 +256,20 @@ func TestRuntimeComposeSubpathMountsBehaveLikeBinds(t *testing.T) {
 	writers, err := bound.RunningWritableBindSourcesByLabels(t.Context(), map[string]string{composeProjectLabel: ComposeProject(repo)})
 	if err != nil {
 		t.Fatal(err)
+	}
+	privateVolume := ""
+	if !rt.AppleReady() {
+		list, err := dockerOutput(t, rt, "volume", "ls", "-q", "--filter", "label="+composeProjectLabel+"="+ComposeProject(repo), "--filter", "label="+composeVolumeLabel+"="+serviceSourceVolume)
+		privateVolume = strings.TrimSpace(list)
+		if err != nil || !privateSourceVolume(ComposeProject(repo), privateVolume) {
+			t.Fatalf("private workspace volume = %q, %v", list, err)
+		}
+		device, err := dockerOutput(t, rt, "volume", "inspect", "--format", "{{.Options.device}}", privateVolume)
+		dir := strings.TrimSpace(device)
+		if err != nil || dir == root || !strings.Contains(dir, "/service-views/") || filepath.Base(dir) != "tree" {
+			t.Fatalf("private workspace = %q, %v", device, err)
+		}
+		root = dir
 	}
 	if strings.Join(writers, ",") != filepath.Join(root, "empty")+","+filepath.Join(root, "out") {
 		t.Fatalf("running writers = %v, want the two writable repository folders", writers)
@@ -281,6 +293,11 @@ func TestRuntimeComposeSubpathMountsBehaveLikeBinds(t *testing.T) {
 		}
 	} else if out, err := dockerOutput(t, rt, "volume", "inspect", volume); err == nil {
 		t.Fatalf("the workspace volume outlived its project: %s", out)
+	}
+	if privateVolume != "" {
+		if out, err := dockerOutput(t, rt, "volume", "inspect", privateVolume); err == nil {
+			t.Fatalf("private volume outlived its project: %s", out)
+		}
 	}
 	for path, want := range map[string]string{"init.sql": "select 1;\n", "data/f": "repo-data\n", "out/x": "written\n"} {
 		if data, err := os.ReadFile(filepath.Join(repo, path)); err != nil || string(data) != want {

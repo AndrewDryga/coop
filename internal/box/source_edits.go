@@ -191,7 +191,8 @@ type saveRecord struct {
 }
 
 type sourceEdits struct {
-	nested atomic.Bool
+	service *serviceSources
+	nested  atomic.Bool
 	saveRecord
 	roots          [2]*os.File
 	stage          *os.File
@@ -449,7 +450,7 @@ func (e *sourceEdits) reconcileAt(ctx context.Context, names []string, observed 
 		if err := ctx.Err(); err != nil {
 			return result, err
 		}
-		if !e.authority.allows(name) || !now.allows(name) || hasNestedStore(e.roots[0], name) || hasNestedStore(e.roots[1], name) {
+		if e.service != nil && !e.service.covers(name) || !e.authority.allows(name) || !now.allows(name) || hasNestedStore(e.roots[0], name) || hasNestedStore(e.roots[1], name) {
 			result.Private = append(result.Private, name)
 			continue
 		}

@@ -774,7 +774,7 @@ func TestDownServicesFileVolumesDeletesOnlyReviewedTargets(t *testing.T) {
 
 // workspaceVolumeListing is how a teardown looks for the project's workspace volume (removeWorkspaceVolume).
 func workspaceVolumeListing(project string) string {
-	return "volume ls -q --filter label=com.docker.compose.project=" + project + " --filter label=com.docker.compose.volume=coop-workspace"
+	return "volume ls -q --filter label=com.docker.compose.project=" + project + " --filter label=com.docker.compose.volume"
 }
 
 func assertComposeSnapshotCall(t *testing.T, call, repo, action string) string {

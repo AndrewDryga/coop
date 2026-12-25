@@ -352,7 +352,7 @@ func snapshotComposeArgsForInspect(workspace, file, owner string, repoReadOnly b
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	return snapshotComposeArgsForStartDataMode(nil, workspace, file, owner, data, true, true, true, exposedRoots...)
+	return snapshotComposeArgsForStartDataMode(nil, nil, workspace, file, owner, data, true, true, true, exposedRoots...)
 }
 
 func snapshotComposeArgsForStartPinned(ctx context.Context, rt runtime.Runtime, workspace, file, owner string, data []byte, selected []string, allowOutsideData bool, exposedRoots ...string) (args []string, cleanup func(), hidden []string, err error) {
@@ -366,7 +366,23 @@ func snapshotComposeArgsForStartPinned(ctx context.Context, rt runtime.Runtime, 
 		return nil, nil, nil, err
 	}
 	deferred, _ := ctx.Value(deferServiceShadowsKey{}).(bool)
-	args, cleanup, hidden, err = snapshotComposeArgsForStartDataMode(shadowPlansFrom(ctx), workspace, file, owner, data, allowOutsideData, !deferred, false, exposedRoots...)
+	view, err := prepareServiceView(ctx, rt, workspace, file, owner, data, selected)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	defer func() {
+		if err != nil {
+			view.close()
+		}
+	}()
+	if plans := shadowPlansFrom(ctx); plans != nil {
+		if view != nil && view.dir != "" {
+			plans.view = view
+		}
+	} else if view != nil {
+		return nil, nil, nil, errors.New("missing service source plan")
+	}
+	args, cleanup, hidden, err = snapshotComposeArgsForStartDataMode(shadowPlansFrom(ctx), view, workspace, file, owner, data, allowOutsideData, !deferred, false, exposedRoots...)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -376,14 +392,14 @@ func snapshotComposeArgsForStartPinned(ctx context.Context, rt runtime.Runtime, 
 		return nil, nil, nil, err
 	}
 	baseCleanup := cleanup
-	return args, func() { cleanupPins(); baseCleanup() }, hidden, nil
+	return args, func() { cleanupPins(); baseCleanup(); view.close() }, hidden, nil
 }
 
 func snapshotComposeArgsForStartData(workspace, file, owner string, data []byte, allowOutsideData bool, exposedRoots ...string) (args []string, cleanup func(), hidden []string, err error) {
-	return snapshotComposeArgsForStartDataMode(nil, workspace, file, owner, data, allowOutsideData, true, false, exposedRoots...)
+	return snapshotComposeArgsForStartDataMode(nil, nil, workspace, file, owner, data, allowOutsideData, true, false, exposedRoots...)
 }
 
-func snapshotComposeArgsForStartDataMode(plans *shadowPlans, workspace, file, owner string, data []byte, allowOutsideData, shadows, inspect bool, exposedRoots ...string) (args []string, cleanup func(), hidden []string, err error) {
+func snapshotComposeArgsForStartDataMode(plans *shadowPlans, view *serviceView, workspace, file, owner string, data []byte, allowOutsideData, shadows, inspect bool, exposedRoots ...string) (args []string, cleanup func(), hidden []string, err error) {
 	if !allowOutsideData {
 		volumes, err := outsideServiceVolumes(data)
 		if err != nil {
@@ -404,7 +420,7 @@ func snapshotComposeArgsForStartDataMode(plans *shadowPlans, workspace, file, ow
 	cleanup = func() { _ = os.RemoveAll(dir) }
 	path := filepath.Join(dir, "compose.yml")
 	beforeComposeSnapshot()
-	snapshot, err := composeSnapshot(workspace, abs, data, inspect)
+	snapshot, err := composeSourceSnapshot(workspace, abs, data, inspect, view)
 	if err != nil {
 		cleanup()
 		return nil, nil, nil, err
@@ -728,21 +744,22 @@ func removeWorkspaceVolume(ctx context.Context, rt runtime.Runtime, project stri
 	}
 	var out bytes.Buffer
 	code, err := rt.RunContext(ctx, nil, &out, io.Discard, "volume", "ls", "-q",
-		"--filter", "label="+composeProjectLabel+"="+project, "--filter", "label="+composeVolumeLabel+"="+serviceWorkspaceVolume)
+		"--filter", "label="+composeProjectLabel+"="+project, "--filter", "label="+composeVolumeLabel)
 	if err == nil && code != 0 {
 		err = fmt.Errorf("volume ls exited with status %d", code)
 	}
 	if err != nil {
 		return fmt.Errorf("list the project's workspace volume: %w", err)
 	}
-	// Only the one name Compose gives it: a volume of any other name holds data.
-	name := project + "_" + serviceWorkspaceVolume
-	if !slices.Contains(strings.Fields(out.String()), name) {
-		return nil
-	}
-	// A container this teardown did not remove still mounts it: it goes with that one.
-	if err := rt.RemoveVolume(ctx, name); err != nil && !strings.Contains(err.Error(), "volume is in use") {
-		return err
+	// Both spellings are reserved by Compose validation. A volume
+	// still mounted by another consumer goes with its last user.
+	for _, name := range strings.Fields(out.String()) {
+		if name != project+"_"+serviceWorkspaceVolume && !privateSourceVolume(project, name) {
+			continue
+		}
+		if err := rt.RemoveVolume(ctx, name); err != nil && !strings.Contains(err.Error(), "volume is in use") {
+			return err
+		}
 	}
 	return nil
 }
@@ -808,7 +825,7 @@ func ServiceVolumes(rt runtime.Runtime, workspace string, stderr io.Writer) ([]S
 		if name == "" {
 			continue
 		}
-		if name == project+"_"+serviceWorkspaceVolume {
+		if name == project+"_"+serviceWorkspaceVolume || privateSourceVolume(project, name) {
 			continue // the workspace itself, which deleting a volume never touches: not data to warn about
 		}
 		volumes = append(volumes, ServiceVolume{Name: name, Holds: scaffoldVolumeHolds[strings.TrimPrefix(name, project+"_")]})

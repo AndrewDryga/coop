@@ -300,9 +300,19 @@ func stackRunning(ctx context.Context, rt runtime.Runtime, repo, file, owner str
 	if err != nil || refuseRunningServiceWriters(ctx, bound, repo) != nil {
 		return startedServices{}, false
 	}
+	// A running container alone does not prove its source watcher is
+	// alive or its mounts match the current sharing permissions. Reuse
+	// it through the ordinary start path under the exclusive lock.
+	scope, _ := ctx.Value(isolatedServiceParentKey{}).(gateMountScope)
+	if !scope.disposable && ctx.Value(gateServiceKey{}) == nil {
+		sources, err := writableServiceSources(repo, file, data, nil)
+		if err != nil || !sources.empty() || len(sources.Sockets) != 0 {
+			return startedServices{}, false
+		}
+	}
 	ctx = withShadowPlans(ctx)
 	plans := shadowPlansFrom(ctx)
-	args, cleanup, _, err := snapshotComposeArgsForStartDataMode(plans, repo, file, owner, data, true, true, false, exposedRoots...)
+	args, cleanup, _, err := snapshotComposeArgsForStartDataMode(plans, nil, repo, file, owner, data, true, true, false, exposedRoots...)
 	if err != nil {
 		return startedServices{}, false
 	}

@@ -60,3 +60,27 @@ func (d *Docker) readVolume(ctx context.Context, name string, value any) (bool, 
 	}
 	return true, nil
 }
+
+// VerifyServiceSource refuses a volume left over from a different
+// checkout. Compose reuses a named volume even when its options changed.
+func (d *Docker) VerifyServiceSource(ctx context.Context, name, path string) error {
+	if err := d.Verify(ctx); err != nil {
+		return err
+	}
+	v, ok, err := d.inspectVolumeDefinition(ctx, name)
+	if err != nil {
+		return err
+	}
+	if ok && (v.Driver != "local" || v.Scope != "local" || len(v.Options) != 3 || v.Options["type"] != "none" || v.Options["o"] != "bind" || v.Options["device"] != path) {
+		return errors.New("the service workspace volume points to another location")
+	}
+	return d.Verify(ctx)
+}
+
+func (d *Docker) ServiceSourceInUse(ctx context.Context, project, volume string) (bool, error) {
+	if !dockerToken(project, 256) || !dockerToken(volume, 256) {
+		return false, errors.New("invalid service workspace name")
+	}
+	ids, err := d.boundContainerIDs(ctx, "label=com.docker.compose.project="+project, "volume="+volume)
+	return len(ids) != 0, err
+}

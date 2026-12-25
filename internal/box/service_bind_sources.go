@@ -244,6 +244,10 @@ const serviceWorkspaceVolume = "coop-workspace"
 // inspect is for a snapshot nothing starts from (port discovery, teardown). Such a source is then left
 // out of it, never kept as a bind, so stopping services does not depend on how a source is spelled.
 func composeSnapshot(workspace, file string, data []byte, inspect bool) ([]byte, error) {
+	return composeSourceSnapshot(workspace, file, data, inspect, nil)
+}
+
+func composeSourceSnapshot(workspace, file string, data []byte, inspect bool, view *serviceView) ([]byte, error) {
 	var doc map[string]any
 	if err := yaml.Unmarshal(data, &doc); err != nil {
 		return nil, err
@@ -253,7 +257,7 @@ func composeSnapshot(workspace, file string, data []byte, inspect bool) ([]byte,
 		return nil, err
 	}
 	services, _ := doc["services"].(map[string]any)
-	mounted, omitted := false, false
+	mounted, omitted, private := false, false, false
 	for name, value := range services {
 		service, _ := value.(map[string]any)
 		volumes, _ := service["volumes"].([]any)
@@ -277,17 +281,27 @@ func composeSnapshot(workspace, file string, data []byte, inspect bool) ([]byte,
 			if rel != "." {
 				options["subpath"] = composeLiteral(filepath.ToSlash(rel))
 			}
-			kept = append(kept, map[string]any{"type": "volume", "source": serviceWorkspaceVolume, "target": target, "read_only": !writable, "volume": options})
-			mounted = true
+			volume := serviceWorkspaceVolume
+			if view != nil && writable && slices.Contains(view.Sources.Sockets, rel) {
+				// Connecting to a Unix socket needs no mount write access.
+				writable = false
+			}
+			if view != nil && writable {
+				volume = serviceSourceVolume
+				private = true
+			} else {
+				mounted = true
+			}
+			kept = append(kept, map[string]any{"type": "volume", "source": volume, "target": target, "read_only": !writable, "volume": options})
 		}
 		if len(kept) < len(volumes) {
 			service["volumes"] = kept
 		}
 	}
-	if !mounted && !omitted {
+	if !mounted && !omitted && !private {
 		return data, nil
 	}
-	if mounted {
+	if mounted || private {
 		declared, _ := doc["volumes"].(map[string]any)
 		if declared == nil {
 			declared = map[string]any{}
@@ -295,7 +309,15 @@ func composeSnapshot(workspace, file string, data []byte, inspect bool) ([]byte,
 		if _, taken := declared[serviceWorkspaceVolume]; taken {
 			return nil, fmt.Errorf("the volume name %q is co:op's own", serviceWorkspaceVolume)
 		}
-		declared[serviceWorkspaceVolume] = map[string]any{"driver": "local", "driver_opts": map[string]any{"type": "none", "o": "bind", "device": composeLiteral(root)}}
+		if mounted {
+			declared[serviceWorkspaceVolume] = map[string]any{"driver": "local", "driver_opts": map[string]any{"type": "none", "o": "bind", "device": composeLiteral(root)}}
+		}
+		if private {
+			if _, taken := declared[serviceSourceVolume]; taken {
+				return nil, errors.New("reserved service source volume")
+			}
+			declared[serviceSourceVolume] = map[string]any{"name": view.volume(), "driver": "local", "driver_opts": map[string]any{"type": "none", "o": "bind", "device": composeLiteral(view.workspace())}}
+		}
 		doc["volumes"] = declared
 	}
 	return yaml.Marshal(doc)

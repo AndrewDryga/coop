@@ -10,6 +10,12 @@ import (
 )
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == box.ServiceRelayCommand {
+		if box.RunServiceRelay() != nil {
+			os.Exit(1)
+		}
+		return
+	}
 	box.EnableLifeline() // here, not in cli.Main: a test binary must never start itself as one
 	os.Exit(cli.Main(os.Args[1:]))
 }
