@@ -328,3 +328,68 @@ func (e *sourceEdits) removeInvitation(home string, p localPublication) error {
 	}
 	return e.stage.Sync()
 }
+
+// RefreshLocalReview replaces only an unstarted invitation. The reviewed
+// base changed, so even an affirmative answer cannot travel with the task.
+// This operation never installs files, updates refs or consumes a yes.
+func (g *GateCheckout) RefreshLocalReview(ctx context.Context, previous string, replay LocalReplay) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if err := g.validateLocked(); err != nil {
+		return err
+	}
+	if g.draft == nil || g.draft.edits == nil || g.worker == nil || g.draft.record.Owner != [2]string{} || replay.tip == "" {
+		return ErrHostFilesChanged
+	}
+	e := g.draft.edits
+	home, err := hostFilesHome(hostFilesProject(g.parent))
+	if err != nil {
+		return err
+	}
+	return withHostFilesLock(ctx, home, func() error {
+		p, err := e.readPublication()
+		if err != nil {
+			return err
+		}
+		if p.Task != g.worker.task || p.Draft != g.draft.record.Name || p.Request == "" ||
+			p.Authorized || p.Attempted != 0 || p.Phase != "prepared" ||
+			(p.Tip != previous && p.Tip != replay.tip) {
+			return ErrHostFilesChanged
+		}
+		d, err := readLocalDecision(home, p.Request)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		if err == nil {
+			if d.Plan.Approval != p.Approval {
+				return ErrHostFilesChanged
+			}
+			if d.Answer == "no" {
+				return ErrLocalDeclined
+			}
+		}
+		// A restart may find the new journal before the completion record.
+		if p.Tip == replay.tip {
+			if _, checkErr := p.review(ctx, g.parent); checkErr != nil {
+				return checkErr
+			}
+			if err == nil {
+				return nil
+			}
+		} else {
+			if err == nil {
+				if err = os.Remove(localAnswerName(home, p.Request)); err != nil {
+					return err
+				}
+			}
+			p, err = g.prepareLocal(ctx, replay.original, false, replay)
+			if err != nil {
+				return err
+			}
+			if p.Request == "" {
+				return ErrHostFilesChanged
+			}
+		}
+		return (localDecision{Plan: p}).save(home)
+	})
+}

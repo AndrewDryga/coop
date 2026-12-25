@@ -76,22 +76,8 @@ func noChangeCompletion(repo, base, head, id string, baseline *CheckoutSnapshot,
 			return err
 		}
 	}
-	if base != head {
-		rangeCommits, err := rawAuditCommitsBetween(repo, base, head)
-		if err != nil {
-			return fmt.Errorf("inspect no-change completion range: %w", err)
-		}
-		bindings := taskBindingsOf(commits)
-		accepted, err := authority.acceptedCommits()
-		if err != nil {
-			return err
-		}
-		for _, commit := range rangeCommits {
-			if commit.taskBindingInvalid || len(commit.taskValues) != 1 ||
-				len(bindings[commit.taskValues[0]]) != 1 || accepted[commit.taskValues[0]] != commit.sha {
-				return fmt.Errorf("no-change completion changed Git history without other-task acceptance at %s", commit.sha)
-			}
-		}
+	if err := authority.checkAdvance(repo, base, head, commits, false); err != nil {
+		return err
 	}
 	current, err := captureCheckoutSnapshot(repo, baseline)
 	if err != nil {
@@ -132,7 +118,7 @@ func boundNoChangeAllowed(repo, base, head, id string, bindings []string, author
 	return nil
 }
 
-func (a NoChangeCompletionAuthority) acceptedCommits() (map[string]string, error) {
+func (a NoChangeCompletionAuthority) acceptedCommits(repo string, candidates map[string]string) (map[string]string, error) {
 	accepted := map[string]string{}
 	seen := map[string]bool{}
 	for _, root := range a.QueueRoots {
@@ -157,6 +143,8 @@ func (a NoChangeCompletionAuthority) acceptedCommits() (map[string]string, error
 				accepted[task.ID] = commit
 			} else if receipt.HostCommit != "" {
 				accepted[task.ID] = receipt.HostCommit
+			} else if sha := candidates[task.ID]; sha != "" && receipt.LoopDigest != "" && receipt.LoopDigest == acceptedAtHead(repo, sha, task.ID).digest() {
+				accepted[task.ID] = sha
 			}
 		}
 	}
@@ -263,6 +251,46 @@ func ParkUncommittedCompletion(task QueuedTask) error {
 	}
 	if err := NormalizeTaskState(id, dir, "blocked — completion needs clarification", "resolve decision.md, then explicitly unblock this task", "completion was refused twice without new uncommitted work or unaccepted commits", "this task is not complete; preserve its acceptance and required gates"); err != nil {
 		return rollback(err)
+	}
+	return nil
+}
+
+// CheckAcceptedAdvance requires a unique binding and a verified completion
+// receipt for every intervening commit, including any host signing rewrite.
+func (authority NoChangeCompletionAuthority) CheckAcceptedAdvance(repo, base, head string) error {
+	commits, err := rawReachableAuditCommits(repo, head)
+	if err != nil {
+		return err
+	}
+	return authority.checkAdvance(repo, base, head, commits, true)
+}
+
+func (authority NoChangeCompletionAuthority) checkAdvance(repo, base, head string, commits []rawReachableAuditCommit, preview bool) error {
+	if base != head {
+		rangeCommits, err := rawAuditCommitsBetween(repo, base, head)
+		if err != nil {
+			return fmt.Errorf("inspect no-change completion range: %w", err)
+		}
+		bindings := taskBindingsOf(commits)
+		var candidates map[string]string
+		if preview {
+			candidates = map[string]string{}
+			for _, commit := range rangeCommits {
+				if len(commit.taskValues) == 1 {
+					candidates[commit.taskValues[0]] = commit.sha
+				}
+			}
+		}
+		accepted, err := authority.acceptedCommits(repo, candidates)
+		if err != nil {
+			return err
+		}
+		for _, commit := range rangeCommits {
+			if commit.taskBindingInvalid || len(commit.taskValues) != 1 ||
+				len(bindings[commit.taskValues[0]]) != 1 || accepted[commit.taskValues[0]] != commit.sha {
+				return fmt.Errorf("no-change completion changed Git history without other-task acceptance at %s", commit.sha)
+			}
+		}
 	}
 	return nil
 }

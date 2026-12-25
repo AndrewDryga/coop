@@ -163,7 +163,16 @@ index and files. During an active task, only host closes with matching
 receipts can advance the parent of a publication. Check the raw path delta
 again on the new parent and leave both live indexes alone during replay.
 
+While approval is pending, keep the assignment in progress. Skip it for
+this run, including when choosing an explicit list, and honor dependencies.
+After independent tasks finish, rebuild the preview on their accepted commits.
+A loop receipt binds the change and tree across host signing for this check.
+It cannot authorize a concurrent host close. A changed base needs a fresh
+answer. Never replay a decline or an interrupted install as a new proposal.
+
 ## Changelog
+
+- 2026-12-24. Verified disjoint pending reviews, cold receipt checks and host declines.
 
 - 2026-12-24. Checked parked updates, concurrent closes, receipt recovery and private audit rewrites.
 

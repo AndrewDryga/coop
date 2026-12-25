@@ -42,6 +42,9 @@ type leaseCompletionReceipt struct {
 	// HostCommit is the sole binding accepted by a host close, never by a box's task tools.
 	// Old receipts leave it empty and grant no concurrent-work exception.
 	HostCommit string `json:"host_commit,omitempty"`
+	// LoopDigest binds an accepted loop change across host signing. Only
+	// a fresh preview can use it, never a concurrent host close.
+	LoopDigest string `json:"loop_digest,omitempty"`
 }
 
 type AuditReopenCommit struct {

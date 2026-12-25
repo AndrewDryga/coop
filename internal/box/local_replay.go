@@ -50,10 +50,18 @@ func (g *GateCheckout) ReplayLocalWorker(ctx context.Context, parent, original s
 		return r, errors.New("preserved the original commit because its headers cannot be replayed")
 	}
 
+	// Only a sealed proposal, or a correction on its exact verified
+	// parent, may cross a disjoint protected change. The new proposal
+	// needs its own answer.
+	p, readErr := e.readPublication()
+	held := len(g.draft.record.Completion) > 0 && readErr == nil && p.Request != "" &&
+		!p.Authorized && p.Attempted == 0 && p.Phase == "prepared" &&
+		p.Task == g.worker.task && p.Draft == g.draft.record.Name
+	reviewedParent := g.draft.record.ReplayParent == parent
 	incoming := map[string]bool{}
 	parents := map[string]bool{}
 	if err := forkspace.VisitTreeDelta(ctx, host, before, parent, func(_, name string) error {
-		if !e.authority.allows(name) || hasNestedStore(e.roots[0], name) || len(incoming) >= 100000 {
+		if (!e.authority.allows(name) && !((held || reviewedParent) && e.authority.eligible(name, true))) || hasNestedStore(e.roots[0], name) || len(incoming) >= 100000 {
 			return fmt.Errorf("preserving concurrent changes to %q", name)
 		}
 		key := hostsurface.Key(name)

@@ -128,6 +128,15 @@ type PendingReviewAccepted struct {
 	Tree    string            `json:"tree"`
 }
 
+func (p *PendingReviewAccepted) digest() string {
+	if p == nil {
+		return ""
+	}
+	data, _ := json.Marshal(p)
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
+}
+
 // acceptedAtHead is the PendingReviewAccepted of head for task id, or nil when head does not bind id.
 func acceptedAtHead(repo, head, id string) *PendingReviewAccepted {
 	subject, ok := bindingContent(repo, head)
@@ -1013,6 +1022,9 @@ func (l *TaskLease) markCompletedForReview(repo string, task Item, plan PendingR
 		ForkWork: work, Version: pendingReviewVersion, Plan: subject.Plan, Task: instance, Fingerprint: fingerprint, Base: base, EndHead: head,
 		Phase: PendingReviewSignoff, Prepared: true, UpdatedAt: time.Now().UTC(),
 		TaggedRepair: subject.TaggedRepair, Accepted: acceptedAtHead(repo, head, task.ID),
+	}
+	if work == nil && l.Reopen == nil && !unchanged {
+		receipt.LoopDigest = record.Accepted.digest()
 	}
 	if l.Reopen != nil {
 		record.Finding = l.Reopen.Finding

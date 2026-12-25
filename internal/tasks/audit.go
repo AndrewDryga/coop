@@ -5123,9 +5123,26 @@ func releaseClaimedLease(candidate QueuedTask, lease *TaskLease, noted map[strin
 // whole queue for truthful banners, but another actionable task can never be claimed while the
 // selected task is retrying or has been reopened by its between-task audit.
 func AssignLoopTaskOnly(hosts []string, owner TaskLeaseOwner, onlyID string) (TaskAssignment, error) {
+	return AssignLoopTaskExcept(hosts, owner, onlyID, nil)
+}
+
+// AssignLoopTaskExcept leaves this run's pending host approvals visible to
+// dependency checks and progress counts, without retrying them in a loop.
+func AssignLoopTaskExcept(hosts []string, owner TaskLeaseOwner, onlyID string, waiting map[string]bool) (TaskAssignment, error) {
+	return selectLoopAssignment(hosts, owner, onlyID, waiting, false)
+}
+
+// ReacquireLoopTask pins a still active assignment. Never claim a todo
+// with the same name if the user moved it during a pending review.
+func ReacquireLoopTask(root, id string, owner TaskLeaseOwner) (TaskAssignment, error) {
+	return selectLoopAssignment([]string{root}, owner, id, nil, true)
+}
+
+func selectLoopAssignment(hosts []string, owner TaskLeaseOwner, onlyID string, waiting map[string]bool, resumeOnly bool) (TaskAssignment, error) {
 	noted := map[string]bool{} // spans every rescan attempt below, so an owned skip is reported once
 	for attempt := 0; attempt < maxLeaseRescans; attempt++ {
 		var counts TaskCounts
+		var busy TaskLeaseSummary
 		var inProgress, todo []QueuedTask
 		index := queueIndex{}
 		for _, root := range hosts {
@@ -5138,12 +5155,16 @@ func AssignLoopTaskOnly(hosts []string, owner TaskLeaseOwner, onlyID string) (Ta
 				switch item.State {
 				case StateTodo:
 					counts.Todo++
-					if onlyID == "" || item.ID == onlyID {
+					if !resumeOnly && (onlyID == "" || item.ID == onlyID) {
 						todo = append(todo, QueuedTask{Root: root, Item: item})
 					}
 				case StateInProgress:
 					counts.Doing++
 					if onlyID == "" || item.ID == onlyID {
+						if waiting[filepath.Join(root, item.ID)] {
+							busy.Host++
+							continue
+						}
 						inProgress = append(inProgress, QueuedTask{Root: root, Item: item})
 					}
 				case StateBlocked:
@@ -5155,7 +5176,6 @@ func AssignLoopTaskOnly(hosts []string, owner TaskLeaseOwner, onlyID string) (Ta
 		}
 
 		claimOrder(todo, index)
-		var busy TaskLeaseSummary
 		changed := false
 		for _, candidate := range inProgress {
 			if owned, err := skipOwnedCandidate(candidate.Root, candidate.Item.ID, noted); err != nil {

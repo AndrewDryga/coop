@@ -23,6 +23,7 @@ type localCompletion struct {
 	Left                []string
 	FinalEvidence       string
 	Parent, Published   string
+	Declined            bool `json:",omitempty"`
 }
 
 type localAttempt struct {
@@ -34,7 +35,7 @@ type localAttempt struct {
 
 func (a *forkWorkerAttempt) localWorker() bool { return a != nil && a.local != nil }
 
-func (c *Control) beginLocalWorker(ctx context.Context, repo string, assigned tasks.QueuedTask, hosts []string, lease *tasks.TaskLease, plan tasks.PendingReviewPlan) (*forkWorkerAttempt, error) {
+func (c *Control) beginLocalWorker(ctx context.Context, repo string, assigned tasks.QueuedTask, hosts []string, lease *tasks.TaskLease, plan tasks.PendingReviewPlan, authority tasks.NoChangeCompletionAuthority) (*forkWorkerAttempt, error) {
 	if err := lease.CheckAssignment(assigned.Root, assigned.Item.ID, assigned.Item.State); err != nil {
 		return nil, err
 	}
@@ -66,11 +67,19 @@ func (c *Control) beginLocalWorker(ctx context.Context, repo string, assigned ta
 		if err := json.Unmarshal(data, &saved); err != nil {
 			return nil, errors.Join(err, a.park())
 		}
-		if saved.Before != base || saved.Task.Ref != ref || !saved.Task.Generation.SameInstanceAs(instance.Generation) || !saved.Plan.SameReviewSettings(plan) || saved.Reopen != reopenID(lease) || (head != saved.Parent && head != saved.Published) {
+		if saved.Before != base || saved.Task.Ref != ref || !saved.Task.Generation.SameInstanceAs(instance.Generation) || !saved.Plan.SameReviewSettings(plan) || saved.Reopen != reopenID(lease) {
 			return nil, errors.Join(errors.New("task, branch or review settings changed since the local update was prepared"), g.ForgetLocalCompletion(ctx, true), a.park())
+		}
+		if saved.Declined {
+			return nil, errors.Join(box.ErrLocalDeclined, g.ForgetLocalCompletion(ctx, true), a.park())
 		}
 		if err := saved.check(assigned, lease, a.source); err != nil {
 			return nil, errors.Join(err, g.ForgetLocalCompletion(ctx, true), a.park())
+		}
+		if head != saved.Parent && head != saved.Published {
+			if err := saved.refresh(ctx, c, repo, g, head, authority); err != nil {
+				return nil, errors.Join(err, a.park())
+			}
 		}
 		a.local.resume = &saved
 		a.local.parent = saved.Parent
@@ -214,6 +223,10 @@ func (a *forkWorkerAttempt) publishLocal(ctx context.Context, c *Control, done t
 		}
 		return release, err
 	}
+	if err == box.ErrLocalApproval {
+		a.local.resume = &r
+		return release, err
+	}
 	return release, errors.Join(err, g.ForgetLocalCompletion(ctx, false))
 }
 
@@ -258,4 +271,74 @@ func recoverLocalCompletion(repo string) func(tasks.QueuedTask, bool) (bool, err
 			return json.Unmarshal(data, &saved) == nil && saved.Task.Ref == ref && saved.Task.Generation.SameInstanceAs(instance.Generation) && saved.Plan.Workspace == workspace
 		})
 	}
+}
+
+// No worker or ref lock is held while independent tasks run. Read the
+// stopped assignment again under its lease before updating the preview.
+func (a *forkWorkerAttempt) refreshApproval(ctx context.Context, c *Control, owner tasks.TaskLeaseOwner, authority tasks.NoChangeCompletionAuthority) (result error) {
+	r := a.local.resume
+	head, err := forkspace.GitOutErr(a.repo, "rev-parse", "--verify", "HEAD^{commit}")
+	if err != nil || head == r.Parent {
+		return err
+	}
+	root := a.local.queue
+	assignment, err := tasks.ReacquireLoopTask(root, r.Task.Ref.ID, owner)
+	if err != nil || assignment.Lease == nil {
+		return errors.Join(err, box.ErrHostFilesChanged)
+	}
+	lease := assignment.Lease
+	defer func() { result = errors.Join(result, lease.Release()) }()
+	instance, err := tasks.ReadTaskInstance(root, assignment.Task.Item)
+	if err != nil || instance.Ref != r.Task.Ref || !instance.Generation.SameInstanceAs(r.Task.Generation) || lease.Reopen != nil {
+		return errors.Join(err, box.ErrHostFilesChanged)
+	}
+	if err := r.check(assignment.Task, lease, a.source); err != nil {
+		return err
+	}
+	g, _, err := box.ReopenLocalWorker(c.cfg, c.rt, a.local.spec, a.base, root, a.source)
+	if err != nil {
+		return err
+	}
+	defer func() { result = errors.Join(result, g.ParkWorker()) }()
+	data, _, _, err := g.LocalCompletion()
+	if err != nil {
+		return err
+	}
+	expected, err := json.Marshal(r)
+	if err != nil || string(data) != string(expected) {
+		return errors.Join(err, box.ErrHostFilesChanged)
+	}
+	return r.refresh(ctx, c, a.repo, g, head, authority)
+}
+
+func (r *localCompletion) refresh(ctx context.Context, c *Control, repo string, g *box.GateCheckout, head string, authority tasks.NoChangeCompletionAuthority) error {
+	if r.Reopen != "" || r.FinalEvidence != "" {
+		return box.ErrHostFilesChanged
+	}
+	release, _, err := tasks.EnterRefAuthorityWindow(c.cfg, repo, head, nil)
+	if err != nil {
+		return err
+	}
+	defer release()
+	if err := authority.CheckAcceptedAdvance(repo, r.Parent, head); err != nil {
+		return err
+	}
+	replay, err := g.ReplayLocalWorker(ctx, head, r.Tip)
+	if err != nil {
+		return err
+	}
+	if err := g.RefreshLocalReview(ctx, r.Published, replay); err != nil {
+		if errors.Is(err, box.ErrLocalDeclined) {
+			// Keep cleanup resumable until the invitation is retired. The
+			// verified parent survives for a correction to the private commit.
+			r.Parent, r.Declined = head, true
+			if saveErr := r.persist(g); saveErr != nil {
+				return errors.Join(err, saveErr)
+			}
+			return errors.Join(err, g.ForgetLocalCompletion(ctx, true))
+		}
+		return err
+	}
+	r.Parent, r.Published = head, replay.Tip()
+	return r.persist(g)
 }

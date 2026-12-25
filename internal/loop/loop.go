@@ -876,6 +876,15 @@ func (c *Control) Run(spec RunSpec) (exit int, result error) {
 		hostHead               string
 	}{}
 	noChangeAuthority := tasks.NoChangeCompletionAuthority{QueueRoots: hosts, LoopCommits: map[string]string{}}
+	waitingApprovals := map[string]bool{}
+	defer func() {
+		if len(waitingApprovals) > 0 {
+			if exit == 0 {
+				exit = 1
+			}
+			result = errors.Join(result, box.ErrLocalApproval)
+		}
+	}()
 	completedThisRun := map[string]bool{}
 	settledBaseline := c0.Done + c0.Blocked // "settled" = tasks out of the actionable set (done OR blocked)
 	// A commit between iterations is progress too (see below), and every completion is validated
@@ -1130,7 +1139,7 @@ reviewAgain:
 				return 1, fmt.Errorf("settle the tasks that wait for other tasks: %w", waitErr)
 			}
 			printSettledWaits(settledWaits)
-			assignment, assignErr := tasks.AssignLoopTaskOnly(hosts, owner, onlyID)
+			assignment, assignErr := tasks.AssignLoopTaskExcept(hosts, owner, onlyID, waitingApprovals)
 			if assignErr != nil {
 				return 1, assignErr
 			}
@@ -1199,7 +1208,7 @@ reviewAgain:
 			if len(custom) == 0 && (spec.PublishWorker != nil || forkName == "") {
 				var err error
 				if forkName == "" {
-					worker, err = c.beginLocalWorker(iterCtx, repo, assigned, hosts, lease, reviewPlan)
+					worker, err = c.beginLocalWorker(iterCtx, repo, assigned, hosts, lease, reviewPlan, noChangeAuthority)
 				} else {
 					worker, err = c.beginForkWorker(iterCtx, repo, forkName, assigned.Item.ID, hosts)
 				}
@@ -1222,11 +1231,13 @@ reviewAgain:
 					if err := lease.CheckPrivateAuditReopen(workRepo, worker.base, iterHead); err != nil {
 						return 1, errors.Join(fmt.Errorf("parked audit repair of %s: %w", assigned.Item.ID, err), lease.Release())
 					}
-					iterHead = worker.base
 				}
+				// The host hasn't accepted any private commits yet. Audit
+				// the entire unpublished range, including a correction
+				// that amends a declined proposal from the previous run.
+				iterHead = worker.base
 				resumed = worker.local.resume
 				if resumed != nil {
-					iterHead = resumed.Before
 					if len(pendingReview.Subjects) == 0 {
 						reviewPlan = resumed.Plan
 						loopStartHead = reviewPlan.BaseHead
@@ -1574,7 +1585,13 @@ reviewAgain:
 			// rewrote a binding in an attempt that then failed would otherwise leave it below every
 			// later attempt's base. Audit rework is checked too; the commits a rewrite of its task's
 			// commit replays are the semantic replay check's to judge.
-			tolerated, refused := tasks.AttemptBindingsRefused(workRepo, loopStartHead, iterHead, headAfter, assigned.Item.ID, lease.Reopen, touched)
+			auditBase := loopStartHead
+			if worker.localWorker() && worker.local.parent != "" {
+				// The accepted replay parent lives only on the host. The
+				// private audit still covers every commit since assignment.
+				auditBase = worker.base
+			}
+			tolerated, refused := tasks.AttemptBindingsRefused(workRepo, auditBase, iterHead, headAfter, assigned.Item.ID, lease.Reopen, touched)
 			// Check waits before any retry can advance the iteration base over committed work,
 			// including failed providers, background handoffs and audit rework. A wait is checked from
 			// the commit tasks_wait recorded; one made without the tool, from the attempt's start.
@@ -2081,6 +2098,19 @@ reviewAgain:
 					if publishErr != nil {
 						releaseErr := errors.Join(worker.park(), lease.Release(), windows.Close())
 						refRelease()
+						if publishErr == box.ErrLocalApproval && releaseErr == nil && lease.Reopen == nil && !resumingPendingReview && !reviewingReservedQueue {
+							if resumed == nil {
+								c.recordStage(repo, runid, "work", "pending", rot.Active(), iterStart, code, retries, 0, iterHead, hosts, nil, nil, res)
+							}
+							waitingApprovals[baselineKey] = true
+							current.needsHost = box.ErrLocalApproval.Error()
+							limit.handOff(current)
+							ui.Note("Waiting for coop approve on %s.", cleanDiagnosticLine(current.title))
+							defer func() {
+								result = errors.Join(result, worker.refreshApproval(iterCtx, c, owner, noChangeAuthority))
+							}()
+							continue
+						}
 						return 1, errors.Join(publishErr, releaseErr)
 					}
 					workRepo = repo
@@ -2256,7 +2286,9 @@ reviewAgain:
 					}
 				}
 			}
-			c.recordStage(repo, runid, "work", classification.outcome, rot.Active(), iterStart, code, retries, 0, iterHead, hosts, finished, gateHits, res)
+			if resumed == nil {
+				c.recordStage(repo, runid, "work", classification.outcome, rot.Active(), iterStart, code, retries, 0, iterHead, hosts, finished, gateHits, res)
+			}
 			// Review a just-completed task now when a successful iteration has ordinary between
 			// review configured OR its complete run-bound diff touched the gate. Protected completion
 			// is checked even when the worker exited nonzero, so a retry cannot hand a changed checker

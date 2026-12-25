@@ -341,7 +341,10 @@ unstaged edits. If someone closes another task during the run, Coop can
 apply the worker’s changes on top when the two changes are independent and
 Coop can verify the other completion.
 
-If an update needs your approval, the task stays in progress. Open
+If an update needs your approval, the task stays in progress. The loop
+continues with independent tasks. Tasks that depend on this one wait.
+If another task changes the base commit, Coop prepares a fresh review
+when the changes are independent. An earlier answer cannot apply it. Open
 `coop approve` in the project, review the files together, then repeat the
 loop command. Coop checks your answer against the same files and commit.
 An unchanged, approved update can finish without another worker turn.
