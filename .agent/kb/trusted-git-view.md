@@ -582,11 +582,15 @@ replacement. It requires a pinned parent, no remaining link to the installed
 inode and a new single-link ordinary file. Record the bytes just transferred
 before the next path can interrupt the batch. Queue the newer version for
 another comparison. Approvals, publication and recovery remain strict.
-A successful save schedules an earlier follow-up only on quick scans. Idle
-scans retain their delay and a scan never schedules another sooner than its
-own duration.
+A successful transfer allows one early scan for a formatter reply. Wait
+at least as long as the directory walk and at least 25 ms. A second
+consecutive transfer waits for its full elapsed time with the same 25 ms
+minimum. Idle and failed scans keep the longer 150 ms minimum.
 
 ## Changelog
+
+- 2026-12-25 — Separate the walk from the full transfer time for one
+  follow-up, then restore the usual backoff even under continuous edits.
 
 - 2026-12-25 — Verified command-local config parsing with changed, malformed,
   cancelled and oversized inputs. Each projection retains its own records.

@@ -381,6 +381,29 @@ func (e *sourceEdits) reconcile(ctx context.Context, names []string) (sourceChan
 	return e.reconcileAt(ctx, names, e.Git)
 }
 
+func TestSourceWatchFollowUp(t *testing.T) {
+	w := sourceWatch{transferred: true, walk: time.Millisecond}
+	if got := w.nextScan(300 * time.Millisecond); got != 25*time.Millisecond {
+		t.Fatalf("delayed formatter reply: %v", got)
+	}
+	if got := w.nextScan(300 * time.Millisecond); got != 300*time.Millisecond {
+		t.Fatalf("sustained writes lost backoff: %v", got)
+	}
+	for range 2 {
+		if got := w.nextScan(10 * time.Millisecond); got != 25*time.Millisecond {
+			t.Fatalf("delayed quick save: %v", got)
+		}
+	}
+	w.walk = time.Second
+	if got := w.nextScan(2 * time.Second); got != time.Second {
+		t.Fatalf("slow walk lost backoff: %v", got)
+	}
+	w.transferred = false
+	if got := w.nextScan(2 * time.Second); got != 2*time.Second {
+		t.Fatalf("idle scan lost backoff: %v", got)
+	}
+}
+
 func TestSourceWatchSkipsOwnWritesOnly(t *testing.T) {
 	host, work, stage, _ := sourcePair(t)
 	e := seedSourcePair(t, host, work, stage)
@@ -399,7 +422,7 @@ func TestSourceWatchSkipsOwnWritesOnly(t *testing.T) {
 			t.Fatal(err)
 		}
 		assertSource(t, pair[1], "source", value)
-		if w.nextScan(time.Millisecond) != 25*time.Millisecond || w.nextScan(time.Second) != time.Second {
+		if got := w.nextScan(time.Second); got != max(25*time.Millisecond, w.walk) {
 			t.Fatal("fast follow-up must preserve slow scan backoff")
 		}
 		now, err := e.census(t.Context())

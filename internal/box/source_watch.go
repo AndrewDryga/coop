@@ -244,6 +244,8 @@ type sourceWatch struct {
 	last        sourceCensus
 	pending     map[string]bool
 	transferred bool
+	walk        time.Duration
+	followUp    bool
 }
 
 func (w *sourceWatch) scan(ctx context.Context) error {
@@ -273,7 +275,9 @@ func (w *sourceWatch) scan(ctx context.Context) error {
 }
 
 func (w *sourceWatch) exchange(ctx context.Context) error {
+	start := time.Now()
 	files, err := w.edits.census(ctx)
+	w.walk = time.Since(start)
 	if err != nil {
 		return err
 	}
@@ -349,7 +353,14 @@ func (w *sourceWatch) exchange(ctx context.Context) error {
 // service. Give it one earlier scan. Idle, blocked or failed scans
 // keep the ordinary backoff, including on very large workspaces.
 func (w *sourceWatch) nextScan(elapsed time.Duration) time.Duration {
+	// A slow Git check or copy need not delay a reply on a small tree.
+	// Pace the next scan by the walk. Under sustained writes alternate
+	// with the full backoff so the watcher cannot spin.
+	w.followUp = w.transferred && !w.followUp
 	if w.transferred {
+		if w.followUp {
+			elapsed = w.walk
+		}
 		return max(25*time.Millisecond, elapsed)
 	}
 	return max(150*time.Millisecond, elapsed)
@@ -393,9 +404,12 @@ func (e *sourceEdits) watchUntil(ctx context.Context, ended chan struct{}) (func
 				return
 			case <-timer.C:
 				start := time.Now()
-				if err := w.scan(ctx); err != nil && !errors.Is(err, os.ErrNotExist) && !errors.Is(err, ErrHostFilesChanged) {
-					done <- err
-					return
+				if err := w.scan(ctx); err != nil {
+					if !errors.Is(err, os.ErrNotExist) && !errors.Is(err, ErrHostFilesChanged) {
+						done <- err
+						return
+					}
+					w.transferred = false
 				}
 				timer.Reset(w.nextScan(time.Since(start)))
 			}
