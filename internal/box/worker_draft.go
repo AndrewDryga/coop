@@ -29,10 +29,12 @@ type workerDraft struct {
 }
 
 type workerDraftRecord struct {
-	Session                   *sessionBinding `json:",omitempty"`
-	InitialIndex              string          `json:",omitempty"`
-	Completion                json.RawMessage `json:",omitempty"`
-	ReplayParent              string          `json:",omitempty"`
+	Session                   *sessionBinding   `json:",omitempty"`
+	EditsID                   string            `json:",omitempty"`
+	Settings                  *gitSettingsStart `json:",omitempty"`
+	InitialIndex              string            `json:",omitempty"`
+	Completion                json.RawMessage   `json:",omitempty"`
+	ReplayParent              string            `json:",omitempty"`
 	Version                   int
 	Owner                     [2]string
 	Fork                      forkspace.Identity
@@ -44,6 +46,16 @@ type workerDraftRecord struct {
 
 const workerDraftLimit = 8 << 20
 const workerDraftFile = "draft.json"
+
+func (r workerDraftRecord) editsName() string {
+	if r.EditsID == "" {
+		return r.Name + "-edits"
+	}
+	if len(r.EditsID) != 16 || !lowerHex(r.EditsID) {
+		return ""
+	}
+	return r.Name + "-edits-" + r.EditsID
+}
 
 func lockDraft(parent string, id forkspace.Identity, w workerAssignment) (*workerDraft, error) {
 	var sub string
@@ -194,7 +206,10 @@ func (d *workerDraft) open(ctx context.Context, parent string, id forkspace.Iden
 		return nil, err
 	}
 	if worker.localQueues != nil {
-		stage := d.record.Name + "-edits"
+		stage := d.record.editsName()
+		if stage == "" {
+			return nil, ErrHostFilesChanged
+		}
 		if !d.resumed {
 			if err := d.state.Mkdir(stage, 0700); err != nil {
 				return nil, err
@@ -241,6 +256,9 @@ func (d *workerDraft) open(ctx context.Context, parent string, id forkspace.Iden
 	}
 	if !d.resumed {
 		if worker.session != nil {
+			if err := d.seedSessionSettings(parent, dir); err != nil {
+				return nil, err
+			}
 			d.record.InitialIndex, err = forkspace.PrivateIndexTree(ctx, dir)
 			if err != nil {
 				return nil, err

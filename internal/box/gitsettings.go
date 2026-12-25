@@ -731,7 +731,7 @@ func (s *gitSettings) applySavedGitSettings(config string, hostConfig []byte) er
 			continue
 		}
 		bases[key] = host[key]
-		if len(host[key]) > 0 {
+		if len(want[key]) > 0 {
 			if _, err := forkspace.ConfigFile(config, "--unset-all", key); err != nil {
 				return fmt.Errorf("git config --unset-all %s: %w", key, err)
 			}

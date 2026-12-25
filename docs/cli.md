@@ -104,6 +104,7 @@ OPTIONS
   --egress-rules <path>  add the network rules in this file
   --ssh <host>[:<port>]  let ssh sign in to this host with a key from your
                          SSH agent, after you confirm; repeatable
+  --resume-checkout <key>  Continue a stopped private Git operation here.
 
   Put co:op options before --. Everything after it belongs to your command.
   Without --, co:op options end where your command starts.
@@ -150,6 +151,7 @@ OPTIONS
   --egress-rules <path>  add the network rules in this file
   --ssh <host>[:<port>]  let ssh sign in to this host with a key from your
                          SSH agent, after you confirm; repeatable
+  --resume-checkout <key>  Continue a stopped private Git operation here.
 
 EXAMPLES
   coop shell

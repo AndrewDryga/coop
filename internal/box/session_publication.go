@@ -89,22 +89,29 @@ func (e *sourceEdits) sessionChanges(ctx context.Context, tip string, update for
 func (e *sourceEdits) visitSessionTrees(ctx context.Context, tip string, update forkspace.ReviewedIndexUpdate, delta func(string, string) error) error {
 	draft := e.roots[1].Name()
 	if e.Host.Head != tip {
-		history, err := forkspace.ObserveGit(ctx, draft, "rev-list", "--reverse", "--first-parent", "--parents", "--max-count=4097", tip, "^"+e.Host.Head)
+		history, err := forkspace.ObserveGit(ctx, draft, "rev-list", "--reverse", "--topo-order", "--parents", "--max-count=4097", tip, "^"+e.Host.Head)
 		if err != nil {
 			return err
 		}
-		next := e.Host.Head
+		// A resumed merge may have multiple parents. Walk every side
+		// before its merge, accepting only history rooted at our base.
+		seen := map[string]bool{e.Host.Head: true}
 		for row := range strings.SplitSeq(strings.TrimSpace(string(history)), "\n") {
-			pair := strings.Fields(row)
-			if len(pair) != 2 || pair[1] != next {
-				return errors.New("preserving non-linear session history for review")
+			commit := strings.Fields(row)
+			if len(commit) < 2 || len(seen) > 4096 || seen[commit[0]] {
+				return errors.New("preserving unrelated or oversized session history")
 			}
-			if err := delta(pair[1], pair[0]); err != nil {
+			for _, parent := range commit[1:] {
+				if !seen[parent] {
+					return errors.New("session history does not descend from the captured checkout")
+				}
+			}
+			if err := delta(commit[1], commit[0]); err != nil {
 				return err
 			}
-			next = pair[0]
+			seen[commit[0]] = true
 		}
-		if next != tip {
+		if !seen[tip] {
 			return errors.New("session history no longer follows its original branch")
 		}
 	}

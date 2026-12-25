@@ -1,0 +1,162 @@
+package cli
+
+import (
+	"context"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/AndrewDryga/coop/internal/box"
+	"github.com/AndrewDryga/coop/internal/forkspace"
+	"github.com/AndrewDryga/coop/internal/tasks"
+	"github.com/AndrewDryga/coop/internal/ui"
+)
+
+// Parse only co:op's options. In particular, a command's arguments
+// and a provider's own resume switches never select a private checkout.
+func takeSessionResume(args []string) (string, []string, error) {
+	var key string
+	var rest []string
+	for i := 0; i < len(args); {
+		if args[i] == "--" {
+			rest = append(rest, args[i:]...)
+			break
+		}
+		value, n, match, err := flagValue(args, i, "--resume-checkout")
+		if !match {
+			rest = append(rest, args[i])
+			i++
+			continue
+		}
+		if err != nil {
+			return "", nil, err
+		}
+		if key != "" {
+			return "", nil, errors.New("give --resume-checkout only once")
+		}
+		if _, err := hex.DecodeString(value); err != nil || len(value) != 32 || strings.ToLower(value) != value {
+			return "", nil, errors.New("--resume-checkout needs the 32-character checkout key")
+		}
+		key = value
+		i += n
+	}
+	return key, rest, nil
+}
+
+func sessionLaunch(spec box.RunSpec, base, resume string) (bool, error) {
+	if spec.Repo == "" || spec.Repo != spec.ActivityRepo || spec.ActivityKind != forkspace.ExecutionInteractive || spec.AgentCommand || spec.Login || spec.RepoReadOnly || spec.ControllerJob || spec.HandshakeOnly || spec.ForkName != "" {
+		return false, nil
+	}
+	if resume != "" {
+		return true, nil
+	}
+	if _, err := os.Lstat(filepath.Join(spec.Repo, ".git")); errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	} else if err != nil {
+		return false, err
+	}
+	if !forkspace.ValidObjectID(base) {
+		head, err := forkspace.ObserveGit(context.Background(), spec.Repo, "rev-parse", "--revs-only", "HEAD")
+		if err != nil || len(head) != 0 {
+			return false, errors.Join(errors.New("could not confirm the project Git revision"), err)
+		}
+		return false, nil // unborn branch
+	}
+	branch, err := forkspace.GitOutErr(spec.Repo, "rev-parse", "--symbolic-full-name", "HEAD")
+	if err != nil {
+		return false, err
+	}
+	if branch == "HEAD" {
+		return false, nil
+	} // detached
+	if !strings.HasPrefix(branch, "refs/heads/") {
+		return false, errors.New("could not confirm the checked out branch")
+	}
+	return true, nil
+}
+
+func (a *app) runSessionCheckout(spec box.RunSpec, resume string) (code int, err error) {
+	var checkpoint box.SessionCheckpoint
+	if spec.Ctx == nil {
+		spec.Ctx = context.Background()
+	}
+	if resume != "" {
+		checkpoint, err = box.SavedSessionCheckpoint(spec.Repo, resume)
+		if err != nil {
+			return 1, err
+		}
+	}
+	g, run, checkpoint, err := box.OpenSessionCheckout(a.cfg, a.rt, spec, checkpoint)
+	if err != nil {
+		return 1, err
+	}
+	defer func() {
+		if closeErr := g.Close(); closeErr != nil {
+			err = errors.Join(err, closeErr)
+			if code == 0 {
+				code = 1
+			}
+		}
+	}()
+	if resume != "" {
+		if err := g.ContinueSession(spec.Ctx); err != nil {
+			if !errors.Is(err, box.ErrPendingSession) {
+				return 1, err
+			}
+			commits, recoveryErr := a.publishStoppedSession(spec.Ctx, spec.Repo, g)
+			if recoveryErr != nil {
+				return 1, errors.Join(errors.New("command not started"), recoveryErr)
+			}
+			a.signSession(spec.Repo, commits)
+			return 1, errors.New("finished the interrupted session update. Run the command again")
+		}
+	}
+	before, _ := forkspace.CaptureGitFacts(run.Repo)
+	code, runErr := g.Run(a.cfg, a.rt, run)
+	if before != nil && !spec.Quiet {
+		for _, change := range before.Changes() {
+			ui.Note("Private checkout · %s", change.Row(ui.SafeInline))
+		}
+	}
+	if code < 0 && runErr != nil {
+		return code, runErr
+	}
+	// A command that returned a nonzero status may still have produced
+	// useful work. Keep its status and check publication independently.
+	commits, err := a.publishStoppedSession(spec.Ctx, spec.Repo, g)
+	if err == nil {
+		if before.HasPrivateRefs() {
+			ui.Note("Other Git refs stay in this private checkout. Reopen with coop shell --resume-checkout %s", checkpoint.Key)
+		}
+		a.signSession(spec.Repo, commits)
+		return code, runErr
+	}
+	var paused *forkspace.GitOperationError
+	switch {
+	case errors.Is(err, box.ErrSessionApproval):
+		ui.Note("%s", box.ErrSessionApproval)
+	case errors.Is(err, box.ErrPrivateOperation) && errors.As(err, &paused):
+		ui.Note("The private %s is still in progress. Continue with coop shell --resume-checkout %s", ui.SafeInline(paused.Name), checkpoint.Key)
+	default:
+		if code == 0 {
+			code = 1
+		}
+		return code, errors.Join(runErr, fmt.Errorf("kept the private checkout %s: %w", checkpoint.Key, err))
+	}
+	return code, runErr
+}
+
+func (a *app) publishStoppedSession(ctx context.Context, repo string, g *box.GateCheckout) (box.SessionCommits, error) {
+	release, err := tasks.LockRefAuthority(a.cfg, repo)
+	if err != nil {
+		return box.SessionCommits{}, err
+	}
+	defer release()
+	if err := g.PublishSession(ctx); err != nil {
+		return box.SessionCommits{}, err
+	}
+	return g.PublishedSession()
+}

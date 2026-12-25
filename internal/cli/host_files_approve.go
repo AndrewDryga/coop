@@ -265,7 +265,7 @@ func (a *app) approveHostFiles(ctx context.Context, w io.Writer, repo string, co
 	code := 0
 	var failed error
 	for _, group := range groups {
-		answered, err := approveHostFilesGroup(ctx, w, group, confirm)
+		answered, err := a.approveHostFilesGroup(ctx, w, group, confirm)
 		code, failed = max(code, answered), errors.Join(failed, err)
 		if ctx.Err() != nil {
 			break
@@ -274,7 +274,7 @@ func (a *app) approveHostFiles(ctx context.Context, w io.Writer, repo string, co
 	return code, failed
 }
 
-func approveHostFilesGroup(ctx context.Context, w io.Writer, review box.HostFilesReview, confirm func(string) bool) (int, error) {
+func (a *app) approveHostFilesGroup(ctx context.Context, w io.Writer, review box.HostFilesReview, confirm func(string) bool) (int, error) {
 	writeHostFilesReview(w, ui.For(os.Stderr), review, ui.TermWidth(os.Stderr))
 	if len(review.Applicable()) == 0 {
 		ui.Note("No file can be applied.")
@@ -309,7 +309,7 @@ func approveHostFilesGroup(ctx context.Context, w io.Writer, review box.HostFile
 		result, err := review.Dismiss(ctx)
 		return hostFilesAnswered(1, result, err)
 	}
-	return publishHostFiles(ctx, review)
+	return a.publishHostFiles(ctx, review)
 }
 
 // answerHostFiles is coop approve --host-files-digest <digest> with --yes or --no: it applies or
@@ -332,11 +332,14 @@ func (a *app) answerHostFiles(ctx context.Context, repo, digest string, yes bool
 		result, err := review.Dismiss(ctx)
 		return hostFilesAnswered(0, result, err)
 	}
-	return publishHostFiles(ctx, review)
+	return a.publishHostFiles(ctx, review)
 }
 
-func publishHostFiles(ctx context.Context, review box.HostFilesReview) (int, error) {
+func (a *app) publishHostFiles(ctx context.Context, review box.HostFilesReview) (int, error) {
 	result, err := review.Publish(ctx)
+	if err == nil && review.SessionUpdate() {
+		a.signSession(review.Repo, result.Session)
+	}
 	if review.Setup() && err == nil {
 		ui.OK("Setup hooks enabled")
 		result.Published = nil

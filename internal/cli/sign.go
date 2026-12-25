@@ -188,20 +188,23 @@ func (a *app) signUnpushed(repo, base string) (int, error) {
 // signRange rebuilds commits directly from Git objects. Neither the index nor
 // working files participate, and the branch moves once by compare-and-swap.
 func (a *app) signRange(repo, base string, allowMerges bool) (int, error) {
-	return a.signRangeWithReview(repo, base, allowMerges, nil)
+	return a.signRangeWithReview(repo, base, allowMerges, nil, box.SessionCommits{})
 }
 
 func (a *app) signWorker(repo, base string, plan tasks.PendingReviewPlan) (int, error) {
-	return a.signRangeWithReview(repo, base, false, &plan)
+	return a.signRangeWithReview(repo, base, false, &plan, box.SessionCommits{})
 }
 
-func (a *app) signRangeWithReview(repo, base string, allowMerges bool, review *tasks.PendingReviewPlan) (int, error) {
+func (a *app) signRangeWithReview(repo, base string, allowMerges bool, review *tasks.PendingReviewPlan, session box.SessionCommits) (int, error) {
 	branchRef := forkspace.GitOut(repo, "symbolic-ref", "--quiet", "HEAD")
 	if !strings.HasPrefix(branchRef, "refs/heads/") {
 		return 0, ui.CommandFailed("Could not sign these commits", "No branch is checked out.",
 			[2]string{"", "Check out the branch you want to sign."})
 	}
 	oldHead := forkspace.GitOut(repo, "rev-parse", "--verify", "HEAD^{commit}")
+	if session.Tip != "" && (branchRef != session.Branch || oldHead != session.Tip || base != session.Base) {
+		return 0, errors.New("the session branch moved before signing")
+	}
 	resolvedBase := forkspace.GitOut(repo, "rev-parse", "--verify", base+"^{commit}")
 	if oldHead == "" || resolvedBase == "" {
 		return 0, fmt.Errorf("cannot resolve signing range %s..HEAD", base)
@@ -422,7 +425,18 @@ func (a *app) signOnBoxExit(repo, preHead string, isFork bool) {
 	if !shouldSignOnExit(isFork, forkspace.WantsSigning()) {
 		return
 	}
-	if n, err := a.signUnpushed(repo, preHead); err != nil {
+	a.noteSigned(a.signUnpushed(repo, preHead))
+}
+
+func (a *app) signSession(repo string, commits box.SessionCommits) {
+	if commits.Base == "" || commits.Base == commits.Tip || !forkspace.WantsSigning() {
+		return
+	}
+	a.noteSigned(a.signRangeWithReview(repo, commits.Base, false, nil, commits))
+}
+
+func (a *app) noteSigned(n int, err error) {
+	if err != nil {
 		// A warning, not a failure: the session's work is committed either way. The cause is the
 		// host signing operation's own — a branch that moved, pushed history, a key problem — and
 		// it is carried verbatim. Only the signing rebase failing is about the Git signing setup;

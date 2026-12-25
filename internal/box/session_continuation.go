@@ -1,0 +1,133 @@
+package box
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+
+	"github.com/AndrewDryga/coop/internal/forkspace"
+	"github.com/AndrewDryga/coop/internal/randid"
+)
+
+// The standalone Git store is a real repository. Share only the same
+// per-key settings that survive ordinary box exits. Never replace its
+// config with the host's raw file or run a host-provided Git program.
+func (d *workerDraft) seedSessionSettings(repo, dir string) error {
+	view := gitConfigView{}
+	host, source, err := view.read(repo, nil, nil)
+	if err != nil {
+		return nil
+	} // linked worktree or covered host config
+	root, err := gitSettingsRoot(repo)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(root, 0700); err != nil {
+		return err
+	}
+	s := gitSettings{repo: repo, root: root, start: gitSettingsStart{Source: source}}
+	if err := s.applySavedGitSettings(filepath.Join(dir, ".git", "config"), host); err != nil {
+		return err
+	}
+	data, ok := readBoxGitConfig(dir)
+	if !ok {
+		return errors.New("the session Git config could not be read back")
+	}
+	s.start.Initial = data
+	d.record.Settings = &s.start
+	return nil
+}
+
+func (d *workerDraft) saveSessionSettings(repo, dir string) {
+	if d.record.Settings == nil {
+		return
+	}
+	root, err := gitSettingsRoot(repo)
+	if err != nil {
+		return
+	}
+	harvestGitSettings(root, repo, dir, *d.record.Settings, gitConfigView{})
+}
+
+var ErrPendingSession = errors.New("finish the saved session update before running more commands")
+
+// ContinueSession prepares an explicitly selected, stopped checkout for
+// another command. A fresh command never executes against an unfinished
+// publication. Changing the host-only stage pointer is the single commit
+// point for the next baseline. Before it, replay still sees the old one.
+func (g *GateCheckout) ContinueSession(ctx context.Context) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	d := g.draft
+	if d == nil || d.record.Session == nil || d.edits == nil || d.record.Owner != [2]string{} {
+		return ErrHostFilesChanged
+	}
+	if err := g.validateLocked(); err != nil {
+		return err
+	}
+	e := d.edits
+	p, err := e.readPublication()
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if p.Staging == nil || p.Staging.Before != d.record.InitialIndex || p.Base != e.Host {
+		return ErrHostFilesChanged
+	}
+	switch p.Phase {
+	case "declined":
+		if p.Authorized || p.Attempted != 0 {
+			return ErrHostFilesChanged
+		}
+		if err := os.Remove(filepath.Join(e.stage.Name(), localJournal)); err != nil {
+			return err
+		}
+		return e.stage.Sync()
+	case "installed":
+		if !p.installed(ctx, g.parent) {
+			return ErrHostFilesChanged
+		}
+	default:
+		return ErrPendingSession
+	}
+	owner, err := observeLocalBase(ctx, g.dir)
+	if err != nil || owner.Branch != p.Base.Branch || owner.Head != p.Tip {
+		return errors.Join(err, ErrHostFilesChanged)
+	}
+	index, err := forkspace.PrivateIndexTree(ctx, g.dir)
+	if err != nil || index != p.Staging.After {
+		return errors.Join(err, ErrHostFilesChanged)
+	}
+	next := d.record
+	next.Base, next.InitialIndex, next.EditsID = p.Tip, index, randid.Hex(8)
+	if err := d.state.Mkdir(next.editsName(), 0700); err != nil {
+		return err
+	}
+	stage := filepath.Join(filepath.Dir(e.stage.Name()), next.editsName())
+	fresh, err := openSourceEdits(ctx, g.parent, g.dir, stage, e.views, e.private, false)
+	if err != nil {
+		return err
+	}
+	if fresh.Host.Head != p.Tip || fresh.Host.Branch != owner.Branch || fresh.Host.Checkout != p.Base.Checkout {
+		fresh.close()
+		return ErrHostFilesChanged
+	}
+	if data, ok := readBoxGitConfig(g.dir); ok && next.Settings != nil {
+		start := *next.Settings
+		start.Initial = data
+		next.Settings = &start
+	}
+	previous := d.record
+	d.record = next
+	if err := d.write(); err != nil {
+		d.record = previous
+		fresh.close()
+		return err
+	}
+	d.edits = fresh
+	e.close()
+	return nil
+}

@@ -193,6 +193,19 @@ task queue, app context and attachments retain their dedicated access rules.
 
 ## Your checkout and Git
 
+In a local project on a branch, `coop shell` and `coop run` use a private
+Git checkout. Ordinary source saves travel between the two working folders.
+When the command ends, co:op checks the branch, staged files and working files
+before bringing your changes back. If the update includes startup settings,
+review it in `coop approve`. The host keeps its own Git configuration.
+
+A paused merge or rebase stays in the private checkout. Use the key co:op
+prints in the same project to finish it. For example, to continue a rebase
+after resolving conflicts, run `coop run --resume-checkout <key> -- git rebase --continue`.
+To inspect the files or recover a stash, use `coop shell --resume-checkout <key>`.
+Run Git recovery commands in that shell. A fresh command opens a separate checkout.
+If the host branch or the same files changed, co:op keeps the private copy.
+
 Before a build, install or editor restart, check for changes to files such as `Makefile`,
 `package.json` scripts and editor settings. [`git diff`](https://git-scm.com/docs/git-diff)
 shows unstaged edits to tracked files. Use `git diff --cached` for staged edits and

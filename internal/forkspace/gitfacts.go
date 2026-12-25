@@ -717,3 +717,24 @@ func shellWord(value string) string {
 	}
 	return "'" + strings.ReplaceAll(value, "'", `'\''`) + "'"
 }
+
+// HasPrivateRefs includes new refs, unlike the ordinary Git-change
+// report. The session publishes only its active branch. When observation
+// fails, keep the recovery handle visible.
+func (f *GitFacts) HasPrivateRefs() bool {
+	if f == nil {
+		return true
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), gitFactsLimit)
+	defer cancel()
+	refs, branch, err := gitFactRefs(ctx, f.repo)
+	if err != nil || branch != f.branch || len(refs) != len(f.refs) {
+		return true
+	}
+	for name, ref := range refs {
+		if name != branch && f.refs[name] != ref {
+			return true
+		}
+	}
+	return false
+}

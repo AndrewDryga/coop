@@ -1260,6 +1260,7 @@ func (r HostFilesReview) CandidateFolder(id string) string {
 
 // HostFilesResult is what answering a review did.
 type HostFilesResult struct {
+	Session SessionCommits
 	// Published are the project files written, and Kept the folders that now hold the proposals of
 	// boxes that have ended and that nobody applied.
 	Published, Kept []string

@@ -2,8 +2,10 @@ package box
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
+	"path/filepath"
 	"slices"
 
 	"github.com/AndrewDryga/coop/internal/config"
@@ -15,6 +17,27 @@ import (
 // SessionCheckpoint belongs to the host controller. Provider session IDs,
 // repository paths and task IDs are never keys for a writable checkout.
 type SessionCheckpoint struct{ Key, Name, Base string }
+
+// SavedSessionCheckpoint resolves a host-issued handle in the current
+// project. Opening it still takes the exclusive lease and checks the
+// entire assignment, including the two pinned directory identities.
+func SavedSessionCheckpoint(repo, key string) (SessionCheckpoint, error) {
+	var empty SessionCheckpoint
+	if len(key) != 32 || !lowerHex(key) {
+		return empty, errors.New("invalid session checkout key")
+	}
+	state, err := forkspace.OpenStateRoot(repo, filepath.Join("local-sessions", key), false)
+	if err != nil {
+		return empty, err
+	}
+	defer state.Close()
+	data, err := forkspace.ReadRecordIn(state, workerDraftFile, "session checkpoint", workerDraftLimit)
+	var r workerDraftRecord
+	if err != nil || json.Unmarshal(data, &r) != nil || r.Session == nil || r.Session.Key != key || r.Version != 1 || !forkspace.ValidObjectID(r.Base) || r.Name == "" {
+		return empty, errors.Join(errors.New("no matching session checkout in this project"), err)
+	}
+	return SessionCheckpoint{Key: key, Name: r.Name, Base: r.Base}, nil
+}
 
 type sessionBinding struct {
 	Key     string
@@ -91,8 +114,35 @@ func OpenSessionCheckout(cfg *config.Config, rt runtime.Runtime, spec RunSpec, c
 	if err != nil {
 		return nil, RunSpec{}, checkpoint, err
 	}
+	if spec.Workdir != "" {
+		run.Workdir = spec.Workdir
+	}
 	checkpoint.Name = g.draft.record.Name
 	return g, run, checkpoint, nil
+}
+
+var ErrPrivateOperation = errors.New("unfinished Git operation in the private session")
+
+// SessionCommits identifies the precise range eligible for automatic
+// signing. Never infer it from the working directory after releasing
+// the publication lock.
+type SessionCommits struct{ Branch, Base, Tip string }
+
+func (p localPublication) sessionCommits() SessionCommits {
+	return SessionCommits{p.Base.Branch, p.Base.Head, p.Tip}
+}
+
+func (g *GateCheckout) PublishedSession() (SessionCommits, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.draft == nil || g.draft.record.Session == nil || g.draft.edits == nil {
+		return SessionCommits{}, ErrHostFilesChanged
+	}
+	p, err := g.draft.edits.readPublication()
+	if err != nil || p.Phase != "installed" || p.Staging == nil {
+		return SessionCommits{}, errors.Join(err, ErrHostFilesChanged)
+	}
+	return p.sessionCommits(), nil
 }
 
 // PublishSession must run under the host ref authority window. A stopped
@@ -116,6 +166,14 @@ func (g *GateCheckout) PublishSession(ctx context.Context) error {
 	e := d.edits
 	p, err := e.readPublication()
 	if errors.Is(err, os.ErrNotExist) {
+		d.saveSessionSettings(g.parent, g.dir)
+	}
+	if errors.Is(err, os.ErrNotExist) {
+		// A rebase can detach HEAD. Recognize the operation before trying
+		// to identify a branch or flattening a conflicted index.
+		if err := forkspace.CheckGitPublication(g.dir); err != nil {
+			return errors.Join(ErrPrivateOperation, err)
+		}
 		// Restore the pending set after a crash, including files that
 		// disappeared while the last writer was still running.
 		files, err := e.census(ctx)

@@ -189,6 +189,10 @@ func lockSessionProducer(cfg *config.Config, provider, cwd string) (func(), erro
 }
 
 func (a *app) runInBoxMode(cmd []string, agent string, peers []agents.Target, session bool, label string) (int, error) {
+	return a.runInCheckout(cmd, agent, peers, session, label, "")
+}
+
+func (a *app) runInCheckout(cmd []string, agent string, peers []agents.Target, session bool, label, resume string) (int, error) {
 	companionRepositories, err := sessionCompanionRepositoriesFromEnvironment()
 	if err != nil {
 		return -1, err
@@ -280,12 +284,16 @@ func (a *app) runInBoxMode(cmd []string, agent string, peers []agents.Target, se
 	if session && !spec.Login {
 		resumeNote = a.resumeNoteAfter(agent, repo, cmd)
 	}
-	code, err := a.runBox(spec)
+	private, err := sessionLaunch(spec, pre, resume)
+	if err != nil {
+		return 1, err
+	}
+	code, err := a.launchBox(spec, private, resume)
 	// An interactive/run box makes unsigned commits; sign what THIS session produced on exit so a
 	// protected remote accepts them. Best-effort and session-scoped; it signs in a scratch worktree,
 	// so a dirty tree is safe. A session started inside a fork's folder leaves its commits for the
 	// merge to sign.
-	if !spec.Login {
+	if !spec.Login && !private {
 		a.signOnBoxExit(repo, pre, forkIdentity != nil)
 	}
 	// A runtime refusal can return 125–127 without an error. In those cases a
@@ -325,7 +333,7 @@ func sessionCompanionRepositoriesFromEnvironment() ([]box.CompanionRepository, e
 
 // runOptions are the options `coop run` and `coop shell` take. They are what a mistyped option is
 // measured against, and where coop run's own options end (see runCommandStart).
-var runOptions = []string{"--egress", "--allow-domain", "--egress-rules", "--ssh"}
+var runOptions = []string{"--egress", "--allow-domain", "--egress-rules", "--ssh", "--resume-checkout"}
 
 // runCommandStart is where the command begins in coop run's arguments: at `--`, or at the first word
 // that is neither an option nor an option's value. Coop reads options only before it, as docker run
@@ -372,6 +380,10 @@ func (a *app) cmdRun(args []string) (int, error) {
 	if options, err = a.takeSSHFlags(options); err != nil {
 		return 2, err
 	}
+	resume, options, err := takeSessionResume(options)
+	if err != nil {
+		return 2, err
+	}
 	if len(options) > 0 {
 		if options[0] == "-h" || options[0] == "--help" {
 			// Main answers a leading -h before dispatch (helpAsked), so only a direct caller gets here;
@@ -391,11 +403,10 @@ func (a *app) cmdRun(args []string) (int, error) {
 		// `coop run` runs a raw command; it does not default to an agent (use `coop claude`).
 		return 2, ui.MissingArgument("command", "coop run", "coop run [<options>] -- <command> [<args>...]")
 	}
-	return a.runInBox(command, "", nil) // raw command runner — not an agent session
+	return a.runInCheckout(command, "", nil, false, "", resume)
 }
 
-// cmdShell opens the configured shell in the box. It takes only the network options: the shell is
-// the command, so any other word is refused rather than dropped.
+// cmdShell opens the configured shell. Any extra word is refused.
 func (a *app) cmdShell(args []string) (int, error) {
 	args, err := a.takeNetworkFlags(args)
 	if err != nil {
@@ -404,10 +415,14 @@ func (a *app) cmdShell(args []string) (int, error) {
 	if args, err = a.takeSSHFlags(args); err != nil {
 		return 2, err
 	}
+	resume, args, err := takeSessionResume(args)
+	if err != nil {
+		return 2, err
+	}
 	if len(args) > 0 {
 		return 2, extraArgErr(args[0], "coop shell", "coop shell [<options>]", runOptions)
 	}
-	return a.runInBox([]string{a.cfg.Shell}, "", nil)
+	return a.runInCheckout([]string{a.cfg.Shell}, "", nil, false, "", resume)
 }
 
 // launchAgent runs a named agent target: its autonomous default command, with any extra CLI

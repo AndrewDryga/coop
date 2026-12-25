@@ -389,7 +389,7 @@ func (r HostFilesReview) answerSession(ctx context.Context, yes bool) (result Ho
 		// A changed policy may prevent opening the checkout. Decline
 		// needs only the stopped owner's untouched host journal.
 		defer func() { err = errors.Join(err, d.close()) }()
-		stage, openErr := d.state.Open(d.record.Name + "-edits")
+		stage, openErr := d.state.Open(d.record.editsName())
 		if openErr != nil {
 			return result, openErr
 		}
@@ -439,6 +439,7 @@ func (r HostFilesReview) answerSession(ctx context.Context, yes bool) (result Ho
 				return err
 			}
 			result.Published = p.names()
+			result.Session = p.sessionCommits()
 		}
 		return os.Remove(sessionReviewPath(home, p.Request))
 	})
