@@ -236,7 +236,7 @@ func (d *workerDraft) open(ctx context.Context, parent string, id forkspace.Iden
 			return nil, err
 		}
 	}
-	if worker.session == nil && d.edits != nil && d.edits.Host.Branch == "HEAD" {
+	if worker.session == nil && d.edits != nil && (d.edits.Host.Branch == "HEAD" || d.edits.Host.Unborn) {
 		return nil, errors.New("local task workers need a checked out branch")
 	}
 	if d.borrowed {

@@ -12,6 +12,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/runtime"
+	"github.com/AndrewDryga/coop/internal/testutil/gitrepo"
 )
 
 func TestSessionPublication(t *testing.T) {
@@ -522,6 +523,89 @@ func TestSessionDetached(t *testing.T) {
 				t.Fatal("lost detached commit or index")
 			}
 			assertSource(t, host, "source", "working")
+			if err := g.ContinueSession(ctx); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestSessionNewBranch(t *testing.T) {
+	for _, scenario := range []string{"empty", "stage", "first commit", "host commit", "host rename", "resume"} {
+		t.Run(scenario, func(t *testing.T) {
+			pinHome(t)
+			t.Setenv("XDG_STATE_HOME", t.TempDir())
+			dir, git := gitrepo.New(t)
+			host := hostFilesProject(dir)
+			ctx := t.Context()
+			cfg := &config.Config{ConfigDir: t.TempDir(), LocalDir: t.TempDir()}
+			spec := RunSpec{Ctx: ctx, Repo: host, ActivityRepo: host, ActivityKind: forkspace.ExecutionInteractive}
+			g, run, _, err := OpenSessionCheckout(cfg, runtime.Runtime{}, spec, SessionCheckpoint{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer g.Close()
+			work := run.Repo
+			if _, _, err := forkspace.UnbornBranch(ctx, work); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Lstat(work + "/.git/logs/HEAD"); !errors.Is(err, os.ErrNotExist) {
+				t.Fatal("synthetic history")
+			}
+			if scenario != "empty" {
+				putHostFile(t, work, "source", "first", 0644)
+				localFixtureGit(t, work, "add", "source")
+			}
+			if scenario != "empty" && scenario != "stage" {
+				localFixtureGit(t, work, "commit", "-qm", "first")
+			}
+			switch scenario {
+			case "host commit":
+				git("commit", "--allow-empty", "-qm", "owner")
+			case "host rename":
+				git("symbolic-ref", "HEAD", "refs/heads/other")
+			case "resume":
+				defer func(prev func(string, *os.File, string) error) { hostFilePublishStep = prev }(hostFilePublishStep)
+				hostFilePublishStep = func(step string, _ *os.File, _ string) error {
+					if step == "local-index" {
+						return io.ErrClosedPipe
+					}
+					return nil
+				}
+				if err := g.PublishSession(ctx); !errors.Is(err, io.ErrClosedPipe) {
+					t.Fatalf("interruption: %v", err)
+				}
+				hostFilePublishStep = nil
+			}
+			err = g.PublishSession(ctx)
+			switch scenario {
+			case "host commit", "host rename":
+				if err == nil {
+					t.Fatal("overwrote owner branch")
+				}
+				if scenario == "host commit" && localFixtureGit(t, host, "log", "-1", "--format=%s") != "owner" {
+					t.Fatal("changed host commit")
+				}
+				if scenario == "host rename" && localFixtureGit(t, host, "symbolic-ref", "HEAD") != "refs/heads/other" {
+					t.Fatal("changed host branch")
+				}
+				return
+			case "empty", "stage":
+				if _, _, check := forkspace.UnbornBranch(ctx, host); check != nil {
+					t.Fatal("created history")
+				}
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if scenario != "empty" && localFixtureGit(t, host, "show", ":source") != "first" {
+				t.Fatal("lost staging")
+			}
+			if scenario == "first commit" || scenario == "resume" {
+				if localFixtureGit(t, host, "rev-list", "--count", "HEAD") != "1" {
+					t.Fatal("unexpected ancestry")
+				}
+			}
 			if err := g.ContinueSession(ctx); err != nil {
 				t.Fatal(err)
 			}

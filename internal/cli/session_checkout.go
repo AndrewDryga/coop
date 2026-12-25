@@ -70,7 +70,8 @@ func projectCheckout(repo, base, resume string) (bool, error) {
 		if err != nil || len(head) != 0 {
 			return false, errors.Join(errors.New("could not confirm the project Git revision"), err)
 		}
-		return false, nil // unborn branch
+		_, _, err = forkspace.UnbornBranch(context.Background(), repo)
+		return err == nil, err
 	}
 	branch, err := forkspace.GitOutErr(repo, "rev-parse", "--symbolic-full-name", "HEAD")
 	if err != nil {

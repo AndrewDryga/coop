@@ -320,7 +320,7 @@ func nonRecursiveGitArgs(args []string) ([]string, error) {
 	case "rebase", "reset", "checkout", "read-tree", "update-index", "merge", "clean",
 		"fetch", "clone", "init", "config", "ls-remote", "rev-parse", "rev-list", "merge-base", "ls-files",
 		"ls-tree", "cat-file", "hash-object", "write-tree", "commit-tree", "update-ref",
-		"symbolic-ref", "for-each-ref", "show-ref", "branch", "remote", "worktree",
+		"symbolic-ref", "check-ref-format", "for-each-ref", "show-ref", "branch", "remote", "worktree",
 		"pack-objects", "index-pack", "fsck", "check-attr", "check-ignore", "count-objects":
 		// These commands do not recurse with submodule.recurse/fetch recursion off.
 		// Rebase's internal clean-tree checks explicitly override submodule ignore config.

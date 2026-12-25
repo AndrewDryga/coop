@@ -106,6 +106,11 @@ func copyCheckGit(ctx context.Context, super, source, dst, head string, withheld
 		return err
 	}
 	if actual, err := ObserveGit(ctx, dst, "rev-parse", "--verify", "HEAD^{commit}"); err != nil || string(actual) != head+"\n" {
+		if super == "" && err != nil {
+			if _, empty, confirm := UnbornBranch(ctx, dst); confirm == nil && empty == head {
+				return nil
+			}
+		}
 		return errors.Join(errors.New("check checkout no longer at the expected commit"), err)
 	}
 	return nil
@@ -181,23 +186,28 @@ func SeedWorkingGit(ctx context.Context, source, dst string, localIgnores bool) 
 		return err
 	}
 	id, err := ObserveGit(ctx, dst, "rev-parse", "--verify", "HEAD^{commit}")
-	if err != nil {
-		return err
-	}
-	// A delegate checks that HEAD matches the last local reflog entry,
-	// including before its first command. Start an independent log. Copying
-	// host entries would disclose other work and name unreachable objects.
 	head := strings.TrimSuffix(string(id), "\n")
-	if !ValidObjectID(head) {
-		return errors.New("invalid starting revision for the private reflog")
-	}
-	logs := filepath.Join(dst, ".git", "logs")
-	if err := os.Mkdir(logs, 0700); err != nil {
-		return err
-	}
-	entry := fmt.Sprintf("%s %s co:op <checkout@localhost> %d +0000\tprivate checkout\n", strings.Repeat("0", len(head)), head, time.Now().Unix())
-	if err := os.WriteFile(filepath.Join(logs, "HEAD"), []byte(entry), 0600); err != nil {
-		return err
+	if err != nil {
+		_, empty, confirm := UnbornBranch(ctx, dst)
+		if confirm != nil {
+			return errors.Join(err, confirm)
+		}
+		head = empty
+	} else {
+		// A delegate checks that HEAD matches the last local reflog entry,
+		// including before its first command. Start an independent log. Copying
+		// host entries would disclose other work and name unreachable objects.
+		if !ValidObjectID(head) {
+			return errors.New("invalid starting revision for the private reflog")
+		}
+		logs := filepath.Join(dst, ".git", "logs")
+		if err := os.Mkdir(logs, 0700); err != nil {
+			return err
+		}
+		entry := fmt.Sprintf("%s %s co:op <checkout@localhost> %d +0000\tprivate checkout\n", strings.Repeat("0", len(head)), head, time.Now().Unix())
+		if err := os.WriteFile(filepath.Join(logs, "HEAD"), []byte(entry), 0600); err != nil {
+			return err
+		}
 	}
 	if localIgnores {
 		data, err := readCheckoutExclude(source, common)

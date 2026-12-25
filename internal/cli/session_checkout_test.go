@@ -41,8 +41,11 @@ func TestTakeSessionResume(t *testing.T) {
 
 func TestSessionCheckoutLaunch(t *testing.T) {
 	repo, git := gitRepo(t)
-	git("commit", "-qm", "start", "--allow-empty")
 	spec := box.RunSpec{Repo: repo, ActivityRepo: repo, ActivityKind: forkspace.ExecutionInteractive}
+	if ok, err := sessionLaunch(spec, "", ""); !ok || err != nil {
+		t.Fatalf("new branch bypass: %v", err)
+	}
+	git("commit", "-qm", "start", "--allow-empty")
 	head := forkspace.GitOut(repo, "rev-parse", "HEAD")
 	if ok, err := sessionLaunch(spec, head, ""); !ok || err != nil {
 		t.Fatalf("regular session bypassed checkout: %v", err)

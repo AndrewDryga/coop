@@ -438,12 +438,12 @@ func ObserveSourceIndex(ctx context.Context, repo string) (string, SourceIndex, 
 	return full, index, err
 }
 
-func (index *SourceIndex) capture(ctx context.Context, repo string, env []string) error {
+func (index *SourceIndex) capture(ctx context.Context, repo string, env []string, base string) error {
 	budget := 8 << 20
 	// Include intent-to-add (even an empty blob), unmerged rows, skip-
 	// worktree and assume-unchanged flags. Use literal NUL-delimited names.
 	for _, args := range [][]string{
-		{"diff-index", "--cached", "--no-ext-diff", "--no-textconv", "--no-renames", "--name-only", "-z", "HEAD", "--"},
+		{"diff-index", "--cached", "--no-ext-diff", "--no-textconv", "--no-renames", "--name-only", "-z", base, "--"},
 		{"ls-files", "-v", "-z", "--"},
 	} {
 		cmd := TrustedGitCommand(ctx, repo, env, args...)
@@ -566,7 +566,17 @@ func observeBase(ctx context.Context, repo string, paths []string, linkedConfig 
 	}
 	if index != nil {
 		index.Checkout = hex.EncodeToString(sum.Sum(nil))
-		if err := index.capture(ctx, repo, env); err != nil {
+		// diff-index includes intent-to-add paths, which git diff --cached
+		// can silently omit. Keep that behavior on an unborn branch too.
+		base := "HEAD"
+		if len(tip) == 0 {
+			tree, err := TrustedGitCommand(ctx, repo, env, "hash-object", "-t", "tree", "--stdin").Output()
+			base = strings.TrimSuffix(string(tree), "\n")
+			if err != nil || !ValidObjectID(base) {
+				return "", errors.Join(err, errors.New("cannot identify unstaged paths on a new branch"))
+			}
+		}
+		if err := index.capture(ctx, repo, env, base); err != nil {
 			return "", err
 		}
 	}
@@ -755,4 +765,29 @@ func readCheckoutExclude(repo, commonDir string) ([]byte, error) {
 		return nil, nil
 	}
 	return exclude, err
+}
+
+// UnbornBranch proves that HEAD names an absent local branch. The empty
+// tree is only a comparison base in the repository's own object format.
+// Do not create a ref, a synthetic commit or a reflog entry.
+func UnbornBranch(ctx context.Context, repo string) (string, string, error) {
+	data, err := ObserveGit(ctx, repo, "symbolic-ref", "--no-recurse", "HEAD")
+	branch := strings.TrimSuffix(string(data), "\n")
+	if err != nil || !strings.HasPrefix(branch, "refs/heads/") {
+		return "", "", errors.Join(err, errors.New("expected a new local branch"))
+	}
+	if _, err := ObserveGit(ctx, repo, "check-ref-format", branch); err != nil {
+		return "", "", err
+	}
+	_, err = ObserveGit(ctx, repo, "show-ref", "--verify", "--quiet", branch)
+	var exit *exec.ExitError
+	if ctx.Err() != nil || !errors.As(err, &exit) || exit.ExitCode() != 1 {
+		return "", "", errors.Join(err, errors.New("could not confirm an empty branch"))
+	}
+	tree, err := ObserveGit(ctx, repo, "hash-object", "-t", "tree", "--stdin")
+	empty := strings.TrimSuffix(string(tree), "\n")
+	if err != nil || !ValidObjectID(empty) {
+		return "", "", errors.Join(err, errors.New("could not identify the empty tree"))
+	}
+	return branch, empty, nil
 }

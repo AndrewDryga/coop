@@ -18,7 +18,10 @@ import (
 	"github.com/AndrewDryga/coop/internal/hostsurface"
 )
 
-type localGitBase struct{ Checkout, Branch, Head string }
+type localGitBase struct {
+	Checkout, Branch, Head string
+	Unborn                 bool `json:",omitempty"`
+}
 
 func observeLocalBase(ctx context.Context, host string) (localGitBase, error) {
 	var base localGitBase
@@ -28,7 +31,11 @@ func observeLocalBase(ctx context.Context, host string) (localGitBase, error) {
 	}
 	head, err := forkspace.ObserveGit(ctx, host, "rev-parse", "--verify", "HEAD^{commit}")
 	if err != nil {
-		return base, err
+		branch, empty, confirm := forkspace.UnbornBranch(ctx, host)
+		if confirm != nil {
+			return base, errors.Join(err, confirm)
+		}
+		return localGitBase{Checkout: id, Branch: branch, Head: empty, Unborn: true}, nil
 	}
 	// A detached checkout names HEAD itself. Preserve that distinction
 	// even when a branch points to the very same commit.
@@ -36,7 +43,7 @@ func observeLocalBase(ctx context.Context, host string) (localGitBase, error) {
 	if err != nil {
 		return base, errors.New("cannot publish local work without a checked out branch")
 	}
-	base = localGitBase{id, strings.TrimSuffix(string(branch), "\n"), strings.TrimSuffix(string(head), "\n")}
+	base = localGitBase{Checkout: id, Branch: strings.TrimSuffix(string(branch), "\n"), Head: strings.TrimSuffix(string(head), "\n")}
 	if base.Branch != "HEAD" && !strings.HasPrefix(base.Branch, "refs/heads/") || !forkspace.ValidObjectID(base.Head) {
 		return base, errors.New("cannot identify the checked out branch")
 	}
@@ -144,6 +151,7 @@ func (p localPublication) installed(ctx context.Context, host string) bool {
 	base, err := observeLocalBase(ctx, host)
 	expected := p.Base
 	expected.Head = p.Tip
+	expected.Unborn = p.Base.Unborn && p.Tip == p.Base.Head
 	return err == nil && base == expected
 }
 
@@ -488,7 +496,11 @@ func (p localPublication) finish(ctx context.Context, e *sourceEdits) error {
 			}
 		}
 		if p.Tip != p.Base.Head {
-			move := forkspace.GitRefCommand(ctx, host, "update-ref", "--no-deref", p.Base.Branch, p.Tip, p.Base.Head)
+			old := p.Base.Head
+			if p.Base.Unborn {
+				old = strings.Repeat("0", len(old))
+			}
+			move := forkspace.GitRefCommand(ctx, host, "update-ref", "--no-deref", p.Base.Branch, p.Tip, old)
 			if err := move.Run(); err != nil && !p.installed(ctx, host) {
 				return errors.Join(errors.New("could not confirm worker commit, kept both checkouts"), err)
 			}

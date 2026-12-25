@@ -89,7 +89,11 @@ func (e *sourceEdits) sessionChanges(ctx context.Context, tip string, update for
 func (e *sourceEdits) visitSessionTrees(ctx context.Context, tip string, update forkspace.ReviewedIndexUpdate, delta func(string, string) error) error {
 	draft := e.roots[1].Name()
 	if e.Host.Head != tip {
-		history, err := forkspace.ObserveGit(ctx, draft, "rev-list", "--reverse", "--topo-order", "--parents", "--max-count=4097", tip, "^"+e.Host.Head)
+		args := []string{"rev-list", "--reverse", "--topo-order", "--parents", "--max-count=4097", tip}
+		if !e.Host.Unborn {
+			args = append(args, "^"+e.Host.Head)
+		}
+		history, err := forkspace.ObserveGit(ctx, draft, args...)
 		if err != nil {
 			return err
 		}
@@ -98,6 +102,11 @@ func (e *sourceEdits) visitSessionTrees(ctx context.Context, tip string, update 
 		seen := map[string]bool{e.Host.Head: true}
 		for row := range strings.SplitSeq(strings.TrimSpace(string(history)), "\n") {
 			commit := strings.Fields(row)
+			if len(commit) == 1 && e.Host.Unborn && len(seen) == 1 {
+				// The first real commit has no parent. Compare it with the
+				// format-specific empty tree without inventing ancestry.
+				commit = append(commit, e.Host.Head)
+			}
 			if len(commit) < 2 || len(seen) > 4096 || seen[commit[0]] {
 				return errors.New("preserving unrelated or oversized session history")
 			}
@@ -144,7 +153,7 @@ func (e *sourceEdits) prepareSession(ctx context.Context, initial string) (local
 		return p, err
 	}
 	private, err := observeLocalBase(ctx, draft)
-	if err != nil || private.Branch != e.Host.Branch {
+	if err != nil || private.Branch != e.Host.Branch || private.Unborn && !e.Host.Unborn {
 		return p, errors.Join(err, errors.New("the session changed branches"))
 	}
 	p.TaskRequests, err = e.sessionTasks()

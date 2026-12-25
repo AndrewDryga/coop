@@ -162,7 +162,11 @@ type SessionCommits struct {
 }
 
 func (p localPublication) sessionCommits(e *sourceEdits) SessionCommits {
-	return SessionCommits{Branch: p.Base.Branch, Base: p.Base.Head, Tip: p.Tip, stage: e.stage.Name()}
+	base := p.Base.Head
+	if p.Base.Unborn {
+		base = ""
+	}
+	return SessionCommits{Branch: p.Base.Branch, Base: base, Tip: p.Tip, stage: e.stage.Name()}
 }
 
 func (g *GateCheckout) PublishedSession() (SessionCommits, error) {
