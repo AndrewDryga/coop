@@ -68,6 +68,16 @@ func (d *Docker) inspectContainerJSON(ctx context.Context, target string) (Docke
 	if json.Unmarshal(data, &value) != nil || value.Config == nil || value.HostConfig == nil || value.State == nil {
 		return DockerContainer{}, false, errors.New("invalid Docker container observation")
 	}
+	// Desktop's API sometimes returns the VM path for a Mac bind, even
+	// when a second bind in this same response has the host spelling.
+	// Preserve exact source comparison in the admission checks.
+	if d.info.OperatingSystem == "Docker Desktop" {
+		for i, m := range value.Mounts {
+			if m.Type == "bind" {
+				value.Mounts[i].Source = DockerHostPath(m.Source)
+			}
+		}
+	}
 	c, h := value.Config, value.HostConfig
 	// Retain only a recognized quota, never opaque storage-driver values.
 	var layer int64

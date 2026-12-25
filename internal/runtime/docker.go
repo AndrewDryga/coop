@@ -41,7 +41,7 @@ type DockerInfo struct {
 	NCPU                                                   int
 	MemTotal                                               int64
 	ID, OSType, Architecture, ServerVersion, KernelVersion string
-	CgroupDriver, CgroupVersion                            string
+	OperatingSystem, CgroupDriver, CgroupVersion           string
 	SecurityOptions                                        []string
 }
 
@@ -700,7 +700,7 @@ func (d *Docker) verifyLaunchIdentity(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if info.ID != d.info.ID || info.OSType != d.info.OSType || info.Architecture != d.info.Architecture || info.ServerVersion != d.info.ServerVersion || info.KernelVersion != d.info.KernelVersion || !slices.Equal(info.SecurityOptions, d.info.SecurityOptions) {
+	if info.ID != d.info.ID || info.OSType != d.info.OSType || info.Architecture != d.info.Architecture || info.ServerVersion != d.info.ServerVersion || info.KernelVersion != d.info.KernelVersion || info.OperatingSystem != d.info.OperatingSystem || !slices.Equal(info.SecurityOptions, d.info.SecurityOptions) {
 		return errors.New("Docker daemon identity or qualification changed; custody remains pending")
 	}
 	return nil

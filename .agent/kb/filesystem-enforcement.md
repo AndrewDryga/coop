@@ -1044,6 +1044,9 @@ identified and retired with their original program and link sets.
 
 Docker Desktop reports Mac bind sources with the VM prefix `/host_mnt/`. Use
 `DockerHostPath` before comparing host paths or grouping stopped and live holders.
+The container API can also mix both spellings in a single response, including
+the known-hosts bind. Only a bound Docker Desktop daemon on a Mac gets that
+translation at inspection. The planned source still has to match exactly.
 Cleanup counts both spellings as occupied. After services stop, Docker Desktop can
 still deny deletion of a mounted directory such as `.agent/tasks` inside a private
 rebase checkout. Retry only removal. Recheck the pinned checkout directory every

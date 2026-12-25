@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"reflect"
+	goruntime "runtime"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -234,6 +235,49 @@ func TestDockerInspectWireFailuresStayUnknown(t *testing.T) {
 			}
 			if kind == "canceled body" && !errors.Is(err, context.Canceled) {
 				t.Fatalf("lost cancellation: %v", err)
+			}
+		})
+	}
+}
+
+func TestDockerInspectDesktopBindSources(t *testing.T) {
+	for _, system := range []string{"Docker Desktop", "Linux"} {
+		t.Run(system, func(t *testing.T) {
+			const source = "/host_mnt/private/known_hosts"
+			c := dockerFixtureContainer()
+			c.Mounts = []DockerMount{
+				{Type: "bind", Source: source, Destination: "/etc/ssh/ssh_known_hosts"},
+				{Type: "bind", Source: "/private/project", Destination: "/workspace", RW: true},
+				{Type: "volume", Name: "cache", Source: "/host_mnt/data", Destination: "/cache"},
+			}
+			rt, file := fixtureDocker(t, dockerFixture{Container: c})
+			info, err := fixtureDaemonInfo(file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ordinary := fixtureDockerAPI(file)
+			endpoint := dockersock.ServeHandler(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/info" {
+					_ = json.NewEncoder(w).Encode(struct {
+						dockersock.Info
+						OperatingSystem string
+					}{info, system})
+					return
+				}
+				ordinary.ServeHTTP(w, r)
+			}))
+			t.Setenv("COOP_DOCKER_FIXTURE_ENDPOINT", endpoint)
+			d, err := BindDocker(t.Context(), rt, endpoint, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer d.Close()
+			got, present, err := d.InspectContainer(t.Context(), dockerFixtureRef())
+			if goruntime.GOOS == "darwin" && system == "Docker Desktop" {
+				c.Mounts[0].Source = "/private/known_hosts"
+			}
+			if err != nil || !present || !reflect.DeepEqual(got.Mounts, c.Mounts) {
+				t.Fatalf("inspected mounts: %+v, %v", got.Mounts, err)
 			}
 		})
 	}

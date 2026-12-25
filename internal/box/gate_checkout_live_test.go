@@ -246,12 +246,14 @@ func TestFilesystemMergeGateRuntime(t *testing.T) {
 			cfg := &config.Config{ConfigDir: t.TempDir(), LocalDir: t.TempDir(), HomeInBox: "/home/node", BaseImage: image, Egress: "open", AutoUp: true, Network: true, NoNewPrivileges: backend == "bpf", Memory: "512m", Pids: "128", CPUs: "1"}
 			source, head := rebaseFixture(t)
 			ws, parent := source.Repo, source.ActivityRepo
+			// The service must span both checks. Preparing nested fallback
+			// mounts on Docker Desktop can itself take over 90 seconds.
 			service := `services:
   side:
     image: ` + image + `
     working_dir: /workspace
     volumes: ["..:/workspace"]
-    command: ["sh", "-ec", "test -e service-output || echo running > service-output; sleep 90"]
+    command: ["sh", "-ec", "test -e service-output || echo running > service-output; sleep 600"]
     healthcheck:
       test: ["CMD-SHELL", "test -s /workspace/service-output"]
       interval: 1s
