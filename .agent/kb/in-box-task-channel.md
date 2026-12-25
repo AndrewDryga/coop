@@ -187,7 +187,7 @@ there is no `host.docker.internal`. So the listener runs where the box's kernel 
 
 - `internal/box/taskchannel.go` creates a run-private NAMED VOLUME and starts a HELPER container from
   the box's own image (`--network none`, `--user root` inside its own namespace, `--cap-drop ALL`),
-  running `node /coop/mux.js` (`internal/taskchannel/mux.js`). It listens on `/coop/tasks/mcp.sock`
+  running Node with the embedded script as one argument (`internal/taskchannel/mux.js`). It listens on `/coop/tasks/mcp.sock`
   on the volume. The Docker relay has a read-only root, 16 MiB for /tmp, a 512 MiB memory
   ceiling and a 64 PID limit. Docker logging and the image health check are off. The attached
   stream carries private messages and the host still collects the bounded diagnostic tail.
@@ -380,6 +380,8 @@ The worker must retain its changed files in a recovery draft, including writes
 through files opened before the move. The archived folder keeps its prior bytes.
 
 ## Changelog
+
+- 2026-12-25 — Pass the static script directly to Node. Only the socket volume needs mounting. The stream carries every request and reply.
 
 - 2026-12-25 — Kept mounted output paths stable when retiring an assigned task. Checked the three directory identities and the archived notes.
 

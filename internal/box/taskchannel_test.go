@@ -110,20 +110,22 @@ func TestAssembleArgsMountsTheTaskChannelReadOnly(t *testing.T) {
 	}
 }
 
-func TestWriteTaskChannelScriptIsWorldReadable(t *testing.T) {
-	artifacts := defaultCompositionArtifactOps()
-	artifacts.parent = t.TempDir()
-	path, err := writeTaskChannelScript(artifacts)
-	if err != nil {
-		t.Fatal(err)
-	}
-	info, err := os.Stat(path)
-	if err != nil || info.Mode().Perm() != 0o644 {
-		t.Fatalf("script mode = %v (%v), want 0644", info.Mode(), err)
-	}
-	data, _ := os.ReadFile(path)
-	if string(data) != taskchannel.MuxScript {
-		t.Fatal("script content differs from the embedded multiplexer")
+func TestTaskChannelArgsUseOnlyTheSocketVolume(t *testing.T) {
+	for _, test := range []struct {
+		socket string
+		gate   bool
+		want   []string
+	}{
+		{taskchannel.BoxSocketPath, false, []string{"/coop/tasks/mcp.sock"}},
+		{"-", true, []string{"-", taskchannel.GateSocketPath}},
+		{taskchannel.BoxSocketPath, true, []string{"/coop/tasks/mcp.sock", taskchannel.GateSocketPath}},
+	} {
+		args := taskChannelArgs(runtime.Runtime{Name: "docker"}, "image", "volume", "", "", test.socket, test.gate)
+		want := []string{"-v", "volume:/coop/tasks", "--entrypoint", "node", "image", "--input-type=commonjs", "-e", taskchannel.MuxScript, "--", "mux.js"}
+		idx := slices.Index(args, "-v")
+		if idx < 0 || slices.Contains(args, "--mount") || !slices.Equal(args[idx:], append(want, test.want...)) {
+			t.Fatalf("unexpected helper command for sockets %q", test.want)
+		}
 	}
 }
 
@@ -145,8 +147,9 @@ func fakeChannelRuntime(t *testing.T, sock string) (runtime.Runtime, string) {
 		"case \"$1 $2\" in\n" +
 		"  'volume create'|'volume rm') exit 0 ;;\n" +
 		"  'run '*)\n" +
-		"    mux=''; for a in \"$@\"; do case \"$a\" in *:/coop/mux.js:ro) mux=${a%%:*} ;; esac; done\n" +
-		"    exec " + node + " \"$mux\" " + sock + "\n" +
+		"    while [ \"$#\" -gt 0 ] && [ \"$1\" != '--input-type=commonjs' ]; do shift; done\n" +
+		"    [ \"$#\" = 6 ] || exit 3\n" +
+		"    exec " + node + " \"$1\" \"$2\" \"$3\" \"$4\" \"$5\" " + sock + "\n" +
 		"    ;;\n" +
 		"esac\n" +
 		"echo \"fake runtime: unexpected $*\" >&2; exit 1\n"
@@ -164,14 +167,8 @@ func TestTaskChannelServesTheBoxAndTearsDownAfterTheRun(t *testing.T) {
 	t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
 	sock := filepath.Join(sockDir, "mcp.sock")
 	rt, log := fakeChannelRuntime(t, sock)
-	artifacts := defaultCompositionArtifactOps()
-	artifacts.parent = t.TempDir()
-	script, err := writeTaskChannelScript(artifacts)
-	if err != nil {
-		t.Fatal(err)
-	}
 	volume := NewTaskChannelVolume()
-	channel, err := startTaskChannel(context.Background(), rt, "coop-box", volume, "run-1", "exec-1", "", echoServer{}, script, nil)
+	channel, err := startTaskChannel(context.Background(), rt, "coop-box", volume, "run-1", "exec-1", "", echoServer{}, nil)
 	if err != nil {
 		t.Fatalf("startTaskChannel: %v", err)
 	}
@@ -188,7 +185,7 @@ func TestTaskChannelServesTheBoxAndTearsDownAfterTheRun(t *testing.T) {
 	}
 	for _, want := range []string{"--rm -i --network none --user root --name " + volume, "--label coop=task-channel", "--label coop.run=run-1", "--label coop.serves=exec-1",
 		"--memory 512m", "--pids-limit 64", "--read-only", "--tmpfs /tmp:rw,noexec,nosuid,nodev,size=16m",
-		"--no-healthcheck", "--log-driver none", "-v " + volume + ":/coop/tasks", ":/coop/mux.js:ro --entrypoint node coop-box /coop/mux.js /coop/tasks/mcp.sock"} {
+		"--no-healthcheck", "--log-driver none", "-v " + volume + ":/coop/tasks", "--entrypoint node coop-box --input-type=commonjs -e"} {
 		if !strings.Contains(runLine, want) {
 			t.Fatalf("helper run line lacks %q: %s", want, runLine)
 		}
@@ -252,7 +249,7 @@ func TestTaskChannelFailsClosedWhenTheHelperDies(t *testing.T) {
 	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	_, err := startTaskChannel(context.Background(), runtime.Runtime{Name: script}, "img", "coop-tasks-dead", "", "", "", echoServer{}, filepath.Join(dir, "mux.js"), nil)
+	_, err := startTaskChannel(context.Background(), runtime.Runtime{Name: script}, "img", "coop-tasks-dead", "", "", "", echoServer{}, nil)
 	if err == nil || !strings.Contains(err.Error(), "helper exited before its socket was ready") || !strings.Contains(err.Error(), "no such image") {
 		t.Fatalf("err = %v", err)
 	}

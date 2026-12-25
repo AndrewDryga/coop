@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -73,7 +72,7 @@ const taskChannelReadyTimeout = 60 * time.Second
 // VM boundary as an inode, not an endpoint (connect() is refused on OrbStack; see the KB card
 // in-box-task-channel). So the listener runs where the box's kernel is — a helper container from
 // the box's own image, --network none, root only inside its own namespace, holding nothing but a
-// run-private named volume and the read-only multiplexer script. The box mounts that volume
+// run-private named volume. The box mounts that volume
 // read-only and its MCP clients connect with `socat STDIO UNIX-CONNECT:`. The helper's stdio is
 // coop's end: taskmcp multiplexes every client connection over it, and coop serves each one.
 // The helper lives in its own pid namespace, so coop-entry's descendant drain never sees it.
@@ -172,7 +171,7 @@ func ReapOrphanChannels(ctx context.Context, rt runtime.Runtime, workspace strin
 // serves, as its LabelServes value; "" for a box with no execution record. owner is the volume's LabelHost value, the host
 // process whose death makes it an orphan (ReapOrphanChannels); "" leaves it unlabeled, and so
 // never swept, as a box with no provable supervisor is.
-func startTaskChannel(ctx context.Context, rt runtime.Runtime, image, volume, runID, serves, owner string, server TaskToolServer, script string, gate *projectGate) (*helperChannel, error) {
+func startTaskChannel(ctx context.Context, rt runtime.Runtime, image, volume, runID, serves, owner string, server TaskToolServer, gate *projectGate) (*helperChannel, error) {
 	var tasks, leases taskchannel.SessionHandler
 	socket := "-"
 	if server != nil {
@@ -185,6 +184,14 @@ func startTaskChannel(ctx context.Context, rt runtime.Runtime, image, volume, ru
 	if tasks == nil && leases == nil {
 		return nil, errors.New("channel needs a task or gate handler")
 	}
+	args := taskChannelArgs(rt, image, volume, runID, serves, socket, gate != nil)
+	return startHelperChannel(ctx, rt, "task channel", volume, channelVolumeLabels(LabelTaskChannel, "", owner), args,
+		func(ctx context.Context, helper *runtime.Helper, ready func()) error {
+			return taskchannel.ServeWithGate(ctx, helper.Stdout, helper.Stdin, ready, tasks, leases)
+		})
+}
+
+func taskChannelArgs(rt runtime.Runtime, image, volume, runID, serves, socket string, gate bool) []string {
 	args := []string{"run", "--rm", "-i", "--network", "none", "--user", "root",
 		"--name", volume, "--label", LabelKey + "=" + LabelTaskChannel}
 	if runID != "" {
@@ -204,15 +211,15 @@ func startTaskChannel(ctx context.Context, rt runtime.Runtime, image, volume, ru
 	if rt.SupportsRestrictedFilesystem() {
 		args = append(args, "--read-only", "--tmpfs", "/tmp:rw,noexec,nosuid,nodev,size=16m")
 	}
-	args = append(args, "-v", volume+":"+taskchannel.BoxSocketDir, "-v", script+":/coop/mux.js:ro",
-		"--entrypoint", "node", image, "/coop/mux.js", socket)
-	if gate != nil {
+	// Only the socket needs a mount. Pass the built-in code as one literal
+	// argument, leaving stdin for frames. The script name keeps socket and
+	// gate at argv[2] and argv[3], just as for a script file.
+	args = append(args, "-v", volume+":"+taskchannel.BoxSocketDir,
+		"--entrypoint", "node", image, "--input-type=commonjs", "-e", taskchannel.MuxScript, "--", "mux.js", socket)
+	if gate {
 		args = append(args, taskchannel.GateSocketPath)
 	}
-	return startHelperChannel(ctx, rt, "task channel", volume, channelVolumeLabels(LabelTaskChannel, "", owner), args,
-		func(ctx context.Context, helper *runtime.Helper, ready func()) error {
-			return taskchannel.ServeWithGate(ctx, helper.Stdout, helper.Stdin, ready, tasks, leases)
-		})
+	return args
 }
 
 // channelVolumeLabels are a channel volume's create flags: its kind, then its run and its owner
@@ -344,18 +351,4 @@ func (t *tailBuffer) detail() string {
 		return ": " + text
 	}
 	return ""
-}
-
-// writeTaskChannelScript writes the multiplexer for the helper to run, world-readable: the helper
-// reads it as a uid that does not own the host file.
-func writeTaskChannelScript(artifacts compositionArtifactOps) (string, error) {
-	path, err := artifacts.writeFile(artifacts.parent, taskchannel.MuxScript)
-	if err != nil {
-		return "", fmt.Errorf("task channel: write helper script: %w", err)
-	}
-	if err := artifacts.chmod(path, 0o644); err != nil {
-		_ = os.Remove(path)
-		return "", fmt.Errorf("task channel: make helper script readable: %w", err)
-	}
-	return path, nil
 }

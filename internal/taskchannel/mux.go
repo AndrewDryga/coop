@@ -30,8 +30,8 @@ const (
 )
 
 // MuxScript is the helper-side multiplexer (mux.js): it listens on the channel socket inside the
-// VM and carries every client connection over the helper container's stdio. box.Run writes it
-// into the run's artifacts dir and mounts it read-only into the HELPER — never into the box.
+// VM and carries every client connection over the helper container's stdio. The helper receives
+// this static code as a single Node argument. Keep all private data on the stream.
 //
 //go:embed mux.js
 var MuxScript string

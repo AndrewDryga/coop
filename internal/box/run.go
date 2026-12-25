@@ -1490,17 +1490,13 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		}
 	}
 	startTasks := func(ctx context.Context, runner runtime.Runtime, server TaskToolServer) error {
-		script, err := writeTaskChannelScript(artifacts)
-		if err != nil {
-			return err
-		}
-		tmpFiles = append(tmpFiles, script)
 		owner := supervisorLabelValue(supervisorScope(spec), os.Getpid())
 		client := ""
 		if filtered != nil {
 			client = filtered.record.ClientImage
 		}
-		channel, err = startTaskChannel(ctx, runner, spec.helperImage(client), spec.taskVolume, spec.RunID, spec.activityID, owner, server, script, dockerGate)
+		var err error
+		channel, err = startTaskChannel(ctx, runner, spec.helperImage(client), spec.taskVolume, spec.RunID, spec.activityID, owner, server, dockerGate)
 		return err
 	}
 	var earlyTasks *preparingTasks
