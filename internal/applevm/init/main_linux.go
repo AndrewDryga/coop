@@ -112,19 +112,19 @@ func admit(config string) error {
 		return errors.New("wrong admission policy")
 	}
 	var request struct {
-		Restart     string
-		Targets     []string
-		Ports       []int
-		Covers      []string
-		Filter      []byte
-		Pids        string
-		Memory, CPU string
-		Rules       string
-		Subpaths    []subpath
-		Observe     bool
-		Direct      bool
-		ProxyPort   int
-		SSH         bool
+		Restart                string
+		Targets                []string
+		Ports                  []int
+		Covers, PrivateFolders []string
+		Filter                 []byte
+		Pids                   string
+		Memory, CPU            string
+		Rules                  string
+		Subpaths               []subpath
+		Observe                bool
+		Direct                 bool
+		ProxyPort              int
+		SSH                    bool
 	}
 	if err = json.Unmarshal(policy, &request); err != nil {
 		return err
@@ -185,7 +185,7 @@ func admit(config string) error {
 		}
 	}
 	if len(request.Subpaths) > 0 {
-		if len(request.Covers) != 0 {
+		if len(request.Covers)+len(request.PrivateFolders) != 0 {
 			return errors.New("unexpected agent covers in service")
 		}
 		if err = serviceMounts(config, raw, shares, request.Subpaths); err != nil {
@@ -198,8 +198,8 @@ func admit(config string) error {
 			return err
 		}
 	}
-	if len(request.Covers) > 0 {
-		if err = installCovers(config, raw, shares, request.Targets, request.Covers); err != nil {
+	if len(request.Covers)+len(request.PrivateFolders) > 0 {
+		if err = installCovers(config, raw, shares, request.Targets, request.Covers, request.PrivateFolders); err != nil {
 			return err
 		}
 	}
@@ -425,33 +425,42 @@ func populate(rootPath, dest, device string) (result error) {
 // the same read-only cover on the VM's source first, after pinning the real
 // inode. A recursive bind carries that cover into vmexec's namespace, where
 // its original OCI mount must still succeed. Never write the host tree.
-func cover(root, relative, source string) error {
-	if !filepath.IsLocal(relative) || filepath.Dir(filepath.Dir(source)) != "/run/virtiofs" {
+func cover(root, relative, source string, private bool) error {
+	if !filepath.IsLocal(relative) || relative == "." {
 		return errors.New("invalid protected source")
 	}
-	tree, err := os.OpenRoot(root)
-	if err != nil {
-		return err
-	}
-	defer tree.Close()
-	file, err := tree.OpenFile(relative, 0x200000|syscall.O_NOFOLLOW, 0)
+	file, err := openServicePath(root, relative)
 	if err != nil {
 		return err
 	}
 	defer file.Close()
 	old, err := file.Stat()
-	if err != nil || !old.Mode().IsRegular() {
+	if err != nil {
+		return err
+	}
+	if private {
+		// The real private share stays in the OCI plan with its original
+		// permissions. Hide the ignored host directory behind an empty,
+		// read-only VM directory until the runtime mounts that share.
+		if !old.IsDir() {
+			return errors.New("expected a private directory to cover")
+		}
+		source, err = os.MkdirTemp("/state", "private-")
+		if err != nil {
+			return err
+		}
+	} else if !old.Mode().IsRegular() || filepath.Dir(filepath.Dir(source)) != "/run/virtiofs" {
 		return errors.New("expected a regular file to cover")
 	}
 	empty, err := os.Lstat(source)
-	if err != nil || !empty.Mode().IsRegular() || empty.Size() != 0 {
+	if err != nil || private && !empty.IsDir() || !private && (!empty.Mode().IsRegular() || empty.Size() != 0) {
 		return errors.New("invalid VM cover")
 	}
 	fdPath := func(f *os.File) string { return fmt.Sprintf("/proc/self/fd/%d", f.Fd()) }
 	if err = syscall.Mount(source, fdPath(file), "", syscall.MS_BIND, ""); err != nil {
 		return err
 	}
-	bound, err := tree.OpenFile(relative, 0x200000|syscall.O_NOFOLLOW, 0)
+	bound, err := openServicePath(root, relative)
 	if err != nil {
 		return err
 	}
@@ -471,7 +480,7 @@ func cover(root, relative, source string) error {
 	return nil
 }
 
-func installCovers(config string, raw []byte, shares map[string]string, targets, covers []string) error {
+func installCovers(config string, raw []byte, shares map[string]string, targets, covers, privateFolders []string) error {
 	var doc map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &doc); err != nil {
 		return err
@@ -487,7 +496,8 @@ func installCovers(config string, raw []byte, shares map[string]string, targets,
 		if err := json.Unmarshal(m["destination"], &dest); err != nil {
 			return err
 		}
-		if !slices.Contains(covers, dest) && !slices.Contains(targets, dest) {
+		private := slices.Contains(privateFolders, dest)
+		if !private && !slices.Contains(covers, dest) && !slices.Contains(targets, dest) {
 			continue
 		}
 		if err := json.Unmarshal(m["source"], &src); err != nil {
@@ -509,7 +519,11 @@ func installCovers(config string, raw []byte, shares map[string]string, targets,
 			m["options"] = value
 			continue
 		}
-		if !slices.Contains(opts, "ro") {
+		if private {
+			if src == "" || src != shares[dest] || !slices.Contains(opts, "bind") || slices.Contains(covers, dest) {
+				return errors.New("invalid VM private folder binding")
+			}
+		} else if !slices.Contains(opts, "ro") {
 			return errors.New("VM cover must be read-only")
 		}
 		for _, target := range targets {
@@ -517,13 +531,13 @@ func installCovers(config string, raw []byte, shares map[string]string, targets,
 			if err != nil || !filepath.IsLocal(rel) {
 				continue
 			}
-			if err = cover(shares[target], rel, src); err != nil {
-				return fmt.Errorf("protect VM file: %w", err)
+			if err = cover(shares[target], rel, src, private); err != nil {
+				return fmt.Errorf("protect VM mount point: %w", err)
 			}
 			count++
 		}
 	}
-	if count != len(covers) {
+	if count != len(covers)+len(privateFolders) {
 		return errors.New("missing VM covers")
 	}
 	body, err := json.Marshal(mounts)

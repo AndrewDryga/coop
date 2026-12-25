@@ -1877,10 +1877,18 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 	if appleGuard != nil {
 		// A private directory already shadows everything below it. Require
 		// the guest to verify exactly the covers in the final mount plan.
-		var covers []string
+		var covers, private []string
 		for _, m := range mounts {
-			if m.Kind == Decoy {
+			switch m.Kind {
+			case Decoy:
 				covers = append(covers, m.Target)
+			case Private:
+				private = append(private, m.Target)
+			}
+		}
+		if len(private) > 0 {
+			if err := appleGuard.update("PrivateFolders", private); err != nil {
+				return -1, err
 			}
 		}
 		if err := appleGuard.update("Covers", covers); err != nil {

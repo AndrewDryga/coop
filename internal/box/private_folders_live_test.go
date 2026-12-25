@@ -197,6 +197,16 @@ echo SECOND-OK`)
 	if want := "linux\nbuilt\nout\nSECOND-OK"; !strings.Contains(second, want) {
 		t.Fatalf("second box did not find the first box's files:\n%s", second)
 	}
+	// Installing a nested private folder must preserve the checkout's read-only mode.
+	readonly := spec
+	readonly.RepoReadOnly = true
+	run(readonly, `set -eu
+test "$(cat .next/cache/out.txt)" = built
+test "$(cat .cache/webpack/box)" = cached
+if (echo changed > .next/cache/out.txt) 2>/dev/null; then exit 1; fi
+if (echo changed > .cache/webpack/box) 2>/dev/null; then exit 1; fi
+test "$(cat .next/cache/out.txt)" = built
+test "$(cat .cache/webpack/box)" = cached`)
 	// Narrowing the list must leave the volume in place across launches until
 	// the host reviews sharing this folder. Re-adding it recovers the same data.
 	writeSettings := func(body string) {

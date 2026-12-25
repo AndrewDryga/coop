@@ -2,8 +2,8 @@
 name: box-private-folders
 description: box.private volumes are per checkout, chowned by a root helper, mounted after secret protection plans its mounts, and refused on hidden folders under both backends
 subsystem: box
-sources: [internal/box/private_folders.go, internal/box/private_folder_review.go, internal/cli/private_folders_approve.go, internal/box/fork_approvals.go, internal/box/gone_checkouts.go, internal/cli/doctor.go, internal/box/run.go, internal/box/mounts.go, internal/box/authority_mounts.go, internal/project/project.go, internal/forkctl/rm.go, internal/box/private_folders_live_test.go]
-updated: 2026-12-24
+sources: [internal/applevm/init/main_linux.go, internal/box/apple.go, internal/box/private_folders.go, internal/box/private_folder_review.go, internal/cli/private_folders_approve.go, internal/box/fork_approvals.go, internal/box/gone_checkouts.go, internal/cli/doctor.go, internal/box/run.go, internal/box/mounts.go, internal/box/authority_mounts.go, internal/project/project.go, internal/forkctl/rm.go, internal/box/private_folders_live_test.go]
+updated: 2026-12-25
 ---
 
 `box.private` (normalized by `NormalizePrivate` in project.go) names checkout folders that each box
@@ -66,7 +66,19 @@ an ordinary fork still reuses its parent, but an isolated fork keeps its generat
 when the policy directory differs. A checked candidate keeps its explicit tree scope.
 Cleanup by checkout label still finds prior generations after an interrupted removal.
 
+On Apple Container, each checkout has a private directory per folder under
+the local Apple cache. The final approved destinations travel in the launch
+policy. After the guest pins the real host inodes with BPF, it places empty
+read-only directories from its own temporary filesystem over those locations.
+The recursive workspace bind carries these into the workload. Apple's runtime
+can then resolve the nested mount without opening an ignored host directory.
+It must still mount the original private share with the requested permissions.
+Keep the other children of an ignored parent hidden, including when one
+private folder is shared again.
+
 ## Changelog
+
+- 2026-12-25 — recorded Apple private folder setup and the ignored directory mount order.
 - 2026-12-24 — Pin helper setup to the admitted Docker engine and image. Fence first use
   and rollback so a second launch cannot inherit an in-flight volume or remove a reused one.
 - 2026-12-23 — Bound private folders to the fork generation and aligned alias handling with provider history.
