@@ -38,6 +38,7 @@ type sourcePolicy struct {
 	hidden          ignoreMachine
 	flags           map[string]uint32
 	review, private map[string]bool
+	defaults        map[string]uint32
 	inputs          map[string][32]byte
 	excludes        func(string) (bool, error)
 	git             []hostGitPath
@@ -68,6 +69,34 @@ func sourceRules(s *filesystemSnapshot, private []string) (sourcePolicy, error) 
 			}
 		}
 	}
+	// The first skill in a directory adds implicit reservations for
+	// other settings there. Only omit a default if nothing actually
+	// occupies that name and no startup command already names it.
+	p.defaults = map[string]uint32{}
+	for name, flag := range rules.reserved {
+		key := hostsurface.Key(name)
+		if len(inputs.using[key]) != 0 {
+			continue
+		}
+		dir, base := path.Split(key)
+		switch path.Base(path.Clean(dir)) {
+		case hostsurface.ClaudeDir:
+			if slices.Contains(hostsurface.ClaudeSettingsFiles, base) || base == hostsurface.ClaudeHooksDir || base == hostFilesStaging {
+				p.defaults[fsfilter.NormalizeName(name, p.profile)] = flag
+			}
+		case hostsurface.CodexDir:
+			switch base {
+			case hostsurface.CodexConfigFile, hostsurface.CodexHooksFile, hostsurface.CodexHooksDir, hostsurface.CodexRulesDir:
+				p.defaults[fsfilter.NormalizeName(name, p.profile)] = flag
+			}
+		}
+		if base == hostsurface.ClaudeMCPFile {
+			p.defaults[fsfilter.NormalizeName(name, p.profile)] = flag
+		}
+	}
+	for name := range rules.flags {
+		delete(p.defaults, fsfilter.NormalizeName(name, p.profile))
+	}
 	named := readGitTargets(tree)
 	var hooks gitTargets
 	for _, dir := range append(named.hooks, hookFolderNames(s.root)...) {
@@ -81,6 +110,9 @@ func sourceRules(s *filesystemSnapshot, private []string) (sourcePolicy, error) 
 	p.hidden = ignoreMachine{steps: s.policy.Ignored, edges: map[[2]uint32]uint32{}}
 	for _, step := range p.hidden.steps {
 		p.hidden.edges[[2]uint32{step.From, step.Char}] = step.To
+	}
+	for _, e := range s.policy.Entries {
+		delete(p.defaults, fsfilter.NormalizeName(e.Path, p.profile))
 	}
 	for _, list := range [][]fsfilter.Entry{s.policy.Entries, s.policy.Reserved} {
 		for _, e := range list {
@@ -137,7 +169,7 @@ func (p sourcePolicy) eligible(name string, review bool) bool {
 		switch path.Base(rel) {
 		case ".git", ".coop":
 			return false
-		case ".coopignore", ".gitignore", ".gitmodules", ".gitattributes", ".claude", ".codex", ".mcp.json":
+		case ".coopignore", ".gitignore", ".gitmodules", ".gitattributes", ".mcp.json":
 			input = true
 		}
 	}
@@ -228,8 +260,14 @@ func sourceAuthority(s *filesystemSnapshot, p sourcePolicy) string {
 	// Starting a loop creates private telemetry between attempts.
 	// This subtree is always excluded, including before it exists.
 	flags := maps.Clone(p.flags)
-	for name := range flags {
-		if strings.Contains("/"+hostsurface.Key(name)+"/", "/.agent/runs/") {
+	for name, flag := range flags {
+		key := hostsurface.Key(name)
+		folder := flag == fsfilter.Folder && (key == ".agent" || path.Base(key) == ".claude" || path.Base(key) == ".codex")
+		if !p.private[name] && (folder || p.defaults[name] == flag) {
+			delete(flags, name)
+			continue
+		}
+		if strings.Contains("/"+key+"/", "/.agent/runs/") {
 			delete(flags, name)
 		}
 	}

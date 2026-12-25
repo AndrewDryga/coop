@@ -624,3 +624,86 @@ func TestSessionNewBranch(t *testing.T) {
 		})
 	}
 }
+
+func TestSessionNested(t *testing.T) {
+	for _, scenario := range []string{"only helper", "owner edit", "after preview", "new settings", "decline"} {
+		t.Run(scenario, func(t *testing.T) {
+			host, git := gitrepo.New(t)
+			host = hostFilesProject(host)
+			const setting = "app/.codex/config.toml"
+			const helper = "app/.codex/skills/start/program"
+			const data = "[mcp_servers.local]\ncommand = \"./.codex/skills/start/program\"\n"
+			if scenario != "new settings" {
+				putHostFile(t, host, setting, data, 0644)
+			}
+			putHostFile(t, host, helper, "trusted", 0755)
+			git("add", ".")
+			git("commit", "-qm", "app")
+			ctx := t.Context()
+			cfg := &config.Config{ConfigDir: t.TempDir(), LocalDir: t.TempDir()}
+			spec := RunSpec{Ctx: ctx, Repo: host, ActivityRepo: host, ActivityKind: forkspace.ExecutionInteractive}
+			g, run, _, err := OpenSessionCheckout(cfg, runtime.Runtime{}, spec, SessionCheckpoint{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer g.Close()
+			putHostFile(t, run.Repo, helper, "changed", 0755)
+			if scenario == "new settings" {
+				putHostFile(t, run.Repo, setting, data, 0644)
+			}
+			if _, err := g.draft.edits.reconcile(ctx, []string{setting, helper}); err != nil {
+				t.Fatal(err)
+			}
+			if scenario != "new settings" {
+				assertSource(t, host, helper, "trusted")
+			} else {
+				assertSource(t, host, setting, "")
+			}
+			if err := g.PublishSession(ctx); !errors.Is(err, ErrSessionApproval) {
+				t.Fatalf("expected startup review: %v", err)
+			}
+			if err := g.Close(); err != nil {
+				t.Fatal(err)
+			}
+			groups, err := ReviewApprovalGroups(cfg, host)
+			if err != nil || len(groups) != 1 || len(groups[0].Changes) == 0 {
+				t.Fatalf("review: %d, %v", len(groups), err)
+			}
+			r := groups[0]
+			shown := false
+			for _, change := range r.Changes {
+				for _, row := range change.Diff {
+					shown = shown || strings.Contains(row.Text, "changed")
+				}
+			}
+			if !shown {
+				t.Fatal("missing program contents")
+			}
+			switch scenario {
+			case "owner edit":
+				putHostFile(t, host, setting, "# owner\n", 0644)
+				if _, err := r.Publish(ctx); err == nil {
+					t.Fatal("stale settings acquired a changed helper")
+				}
+				assertSource(t, host, helper, "trusted")
+			case "after preview":
+				putHostFile(t, run.Repo, helper, "different", 0755)
+				if _, err := r.Publish(ctx); err == nil {
+					t.Fatal("approved a different helper")
+				}
+				assertSource(t, host, helper, "trusted")
+			case "decline":
+				if _, err := r.Dismiss(ctx); err != nil {
+					t.Fatal(err)
+				}
+				assertSource(t, host, helper, "trusted")
+			default:
+				if _, err := r.Publish(ctx); err != nil {
+					t.Fatal(err)
+				}
+				assertSource(t, host, helper, "changed")
+				assertSource(t, host, setting, data)
+			}
+		})
+	}
+}

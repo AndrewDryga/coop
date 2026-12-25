@@ -554,9 +554,21 @@ Not covered:
 
 ## Files Claude Code runs on the host
 
-Claude Code runs the hooks a project's own settings name, with no question, when you open a session
-in the checkout on the host. Under [eBPF protection](secrets.md#how-hiding-works), in a checkout
-that is not a fork, the box reads these files and cannot change them:
+Claude Code can run hooks when you open the project on your computer or
+change folders with `/cd`. Codex also reads settings in folders between the
+project root and its working folder.
+
+In a private session, edit and test these settings normally, including in
+subfolders. You can switch branches, remove a generated folder or add a
+configuration. The original settings and the scripts they already run stay
+in place on your computer until you review the update in `coop approve`.
+That includes a change to the script alone. If someone changes it during
+review, check the new contents before approving again. Ordinary skill and
+role files sync like source files unless a startup command uses them or
+another rule makes them private.
+
+For a shared host checkout under [eBPF protection](secrets.md#how-hiding-works),
+the following table describes the restrictions at the project root.
 
 | Path | In the box |
 |---|---|
@@ -626,7 +638,9 @@ to perform an action.
 
 Codex reads a project's own settings once you trusted the project, which it asks one time. From then
 on it runs the hooks they name and starts their MCP servers when you open a session in the checkout
-on the host. Under the same protection, the box reads these files and cannot change them:
+on the host. In a private session, review changes with `coop approve` as
+described above. The following table applies to shared host checkouts under
+kernel protection.
 
 | Path | In the box |
 |---|---|
@@ -790,12 +804,8 @@ checkout, is printed as its code, such as `\u202E`.
 - A command co:op cannot read to the end, a program on `PATH` and a path outside the project. A
   settings file larger than 1 MiB is not read for commands. The hooks folder and the settings
   files are protected all the same.
-- A `.claude` or `.codex` folder below the project's top folder. Both tools read them: Claude
-  Code reads `.claude/settings.json` from the folder you start it in or move to with `/cd`, and
-  Codex reads `config.toml`, `hooks.json` and `rules/` from the `.codex` folder of each folder
-  between the project's top folder and the one you start it in. These are not protected yet, so
-  a box can change or create them. Before you start Claude Code or Codex in a subfolder, read
-  the settings folder there.
+- In an additional shared mount, the root-only file protections do not cover
+  settings in subfolders. Review the folder before starting a host agent there.
 - The settings of Claude Code and Codex in your home folder, which a box never sees.
 - The `env` of a server and `shell_environment_policy` in `.codex/config.toml`: a `PATH` or
   `NODE_OPTIONS` value there can lead to a file in the project, which stays writable. The file

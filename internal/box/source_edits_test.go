@@ -84,8 +84,8 @@ func TestSourceEditsMixedDirectory(t *testing.T) {
 	if err := os.Remove(filepath.Join(work, "src/gone")); err != nil {
 		t.Fatal(err)
 	}
-	private := []string{".vscode/launch.json", ".vscode/tasks.json", "src/.zed/tasks.json", "src/check.sh", "hooks/pre-commit", ".private/new", "other/.claude/settings.json", ".test.local", ".mcp.json"}
-	live := []string{"source", ".vscode/mcp.json", ".cursor/mcp.json", ".github/copilot/settings.json", ".agents/hooks.json", ".vscode/settings.json", ".vscode/open.json", "src/.zed/keep.json", "src/new/item"}
+	private := []string{".vscode/launch.json", ".vscode/tasks.json", "src/.zed/tasks.json", "src/check.sh", "hooks/pre-commit", ".private/new", "other/.claude/settings.json", "other/.codex/config.toml", ".codex/skills/x/.claude/settings.json", "other/.codex/rules/allow.rules", ".agent/skills/x/.codex/hooks.json", ".test.local", ".mcp.json"}
+	live := []string{"source", ".vscode/mcp.json", ".cursor/mcp.json", ".github/copilot/settings.json", ".agents/hooks.json", ".vscode/settings.json", ".vscode/open.json", "src/.zed/keep.json", "src/new/item", ".agent/skills/a/SKILL.md", ".claude/skills/a/SKILL.md", "other/.codex/skills/a/SKILL.md", "other/.codex/agents/test.toml"}
 	names := append(slices.Concat(private, live), "src/draft", "src/gone")
 	for _, name := range slices.Concat(private, live) {
 		putHostFile(t, work, name, "draft", 0644)
@@ -296,5 +296,36 @@ func TestSourceEditsIndependentStaging(t *testing.T) {
 	git("commit", "-qm", "different tip")
 	if ready, _ := e.independentSaves(ctx, []string{"unrelated"}); len(ready) > 0 {
 		t.Fatal("crossed a new host commit")
+	}
+}
+
+func TestSourceSettingsAuthority(t *testing.T) {
+	host, _, _, _ := sourcePair(t)
+	profile := ignoredProfile(host)
+	profile.Fold = true
+	digest := func() string {
+		snap, err := captureRememberedFilesystemSnapshot(t.Context(), host, profile, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, err := sourceRules(snap, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sourceAuthority(snap, p)
+	}
+	before := digest()
+	putHostFile(t, host, "new/.Codex/skills/demo/SKILL.md", "skill", 0644)
+	if digest() != before {
+		t.Fatal("creating a skill invalidated this session")
+	}
+	putHostFile(t, host, "new/.Codex/Config.TOML", "# example", 0644)
+	configured := digest()
+	if configured == before {
+		t.Fatal("a real setting was confused with a missing reservation")
+	}
+	putHostFile(t, host, "new/.Codex/Config.TOML", "[mcp_servers.local]\ncommand = \"./bin/program\"\n", 0644)
+	if digest() == configured {
+		t.Fatal("newly named helper did not change admission")
 	}
 }

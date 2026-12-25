@@ -73,7 +73,32 @@ type surface struct {
 // private. Tracked editor configuration remains editable for Git review.
 // The caller still checks ignored files, shared paths, hooks and helpers.
 func AutomaticOnSave(relPath string) bool {
+	// A tool can start below the checkout root. Check every settings
+	// layer, including one inside a skill or a generated build folder.
+	// Commands named by the current settings are checked separately.
+	ordinary := false
+	for suffix := Key(relPath); suffix != ""; {
+		if suffix[0] == '.' {
+			if _, ok := HostFile(suffix); ok {
+				return true
+			}
+		}
+		dir, rest, _ := strings.Cut(suffix, "/")
+		switch dir {
+		case ClaudeDir, CodexDir:
+			if !strings.HasPrefix(rest, "skills/") && !strings.HasPrefix(rest, "agents/") {
+				return true
+			}
+			ordinary = true
+		case ".agent":
+			ordinary = ordinary || strings.HasPrefix(rest, "skills/")
+		}
+		suffix = rest
+	}
 	s := classify("M", relPath, false)
+	if ordinary && (s.when == whenAgent || s.when == "agent skill") {
+		return false
+	}
 	switch s.when {
 	case "Copilot hooks", "Antigravity":
 		return false

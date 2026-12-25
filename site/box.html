@@ -752,9 +752,19 @@ Otherwise the files Git writes there land in the temporary copy.</li>
 with.</li>
 </ul>
 </section><section class="doc-section reference-section" id="files-claude-code-runs-on-the-host"><h2>Files Claude Code runs on the host</h2>
-<p>Claude Code runs the hooks a project&#39;s own settings name, with no question, when you open a session
-in the checkout on the host. Under <a href="secrets.html#how-hiding-works">eBPF protection</a>, in a checkout
-that is not a fork, the box reads these files and cannot change them:</p>
+<p>Claude Code can run hooks when you open the project on your computer or
+change folders with <code>/cd</code>. Codex also reads settings in folders between the
+project root and its working folder.</p>
+<p>In a private session, edit and test these settings normally, including in
+subfolders. You can switch branches, remove a generated folder or add a
+configuration. The original settings and the scripts they already run stay
+in place on your computer until you review the update in <code>coop approve</code>.
+That includes a change to the script alone. If someone changes it during
+review, check the new contents before approving again. Ordinary skill and
+role files sync like source files unless a startup command uses them or
+another rule makes them private.</p>
+<p>For a shared host checkout under <a href="secrets.html#how-hiding-works">eBPF protection</a>,
+the following table describes the restrictions at the project root.</p>
 <div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="Files Claude Code runs on the host table"><table class="ref">
 <thead>
 <tr>
@@ -884,7 +894,9 @@ to perform an action.</p>
 <h3 id="files-codex-runs-on-the-host">Files Codex runs on the host</h3>
 <p>Codex reads a project&#39;s own settings once you trusted the project, which it asks one time. From then
 on it runs the hooks they name and starts their MCP servers when you open a session in the checkout
-on the host. Under the same protection, the box reads these files and cannot change them:</p>
+on the host. In a private session, review changes with <code>coop approve</code> as
+described above. The following table applies to shared host checkouts under
+kernel protection.</p>
 <div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="Files Codex runs on the host table"><table class="ref">
 <thead>
 <tr>
@@ -1070,12 +1082,8 @@ launch prints the command only when it may run a file of the project.</li>
 <li>A command co:op cannot read to the end, a program on <code>PATH</code> and a path outside the project. A
 settings file larger than 1 MiB is not read for commands. The hooks folder and the settings
 files are protected all the same.</li>
-<li>A <code>.claude</code> or <code>.codex</code> folder below the project&#39;s top folder. Both tools read them: Claude
-Code reads <code>.claude/settings.json</code> from the folder you start it in or move to with <code>/cd</code>, and
-Codex reads <code>config.toml</code>, <code>hooks.json</code> and <code>rules/</code> from the <code>.codex</code> folder of each folder
-between the project&#39;s top folder and the one you start it in. These are not protected yet, so
-a box can change or create them. Before you start Claude Code or Codex in a subfolder, read
-the settings folder there.</li>
+<li>In an additional shared mount, the root-only file protections do not cover
+settings in subfolders. Review the folder before starting a host agent there.</li>
 <li>The settings of Claude Code and Codex in your home folder, which a box never sees.</li>
 <li>The <code>env</code> of a server and <code>shell_environment_policy</code> in <code>.codex/config.toml</code>: a <code>PATH</code> or
 <code>NODE_OPTIONS</code> value there can lead to a file in the project, which stays writable. The file

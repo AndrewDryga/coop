@@ -5,6 +5,7 @@ package box
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -328,6 +329,107 @@ printf sparse > src/app`)
 			assertSource(t, host, "docs/readme", "readme")
 			assertSource(t, host, "src/app", "sparse")
 			assertSource(t, host, task, "shared")
+		})
+	}
+}
+
+func TestFilesystemSessionNestedRuntime(t *testing.T) {
+	image := filesystemClientImage()
+	if image == "" || os.Getenv("COOP_FILESYSTEM_RUNTIME_TEST") != "1" {
+		t.Skip("requires explicit runtime qualification")
+	}
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	liveServiceState(t)
+	for _, backend := range []string{"bpf", "mounts"} {
+		if backend == "mounts" && os.Getenv("COOP_RUNTIME") == "container" {
+			continue
+		}
+		t.Run(backend, func(t *testing.T) {
+			host, git := gitrepo.New(t)
+			host = realPath(t, host)
+			const setting = "pkg/.claude/settings.json"
+			const helper = "pkg/tools/check.sh"
+			const old = `{"hooks":{"PreToolUse":[{"hooks":[{"type":"command","command":"bash tools/check.sh"}]}]}}`
+			putHostFile(t, host, setting, old, 0644)
+			putHostFile(t, host, helper, "owner", 0644)
+			putHostFile(t, host, "pkg/.codex/hooks.json", "{}", 0644)
+			putHostFile(t, host, "gates/pre-commit", "gate", 0644)
+			git("config", "core.hooksPath", "gates")
+			git("add", ".")
+			git("commit", "-qm", "owner")
+			git("switch", "-qc", "other")
+			git("rm", "-q", setting)
+			git("commit", "-qm", "removed")
+			git("switch", "-q", "main")
+			cfg := &config.Config{ConfigDir: t.TempDir(), LocalDir: t.TempDir(), HomeInBox: "/home/node", BaseImage: image, Egress: "none", NoNewPrivileges: backend == "bpf", Memory: "512m", Pids: "128", CPUs: "1"}
+			rt := fixtureRuntime(t, cfg)
+			var out bytes.Buffer
+			ctx := t.Context()
+			spec := RunSpec{Repo: host, ActivityRepo: host, ActivityKind: forkspace.ExecutionInteractive, Image: image, Batch: true, Quiet: true, Ctx: ctx, Stdout: &out, Stderr: &out}
+			g, run, _, err := OpenSessionCheckout(cfg, rt, spec, SessionCheckpoint{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer g.Close()
+			var actual string
+			run.OnFilesystemReport = func(r FilesystemReport) { actual = r.Backend }
+			run.Cmd = []string{"sh", "-ec", `git switch -q other
+test ! -e pkg/.claude/settings.json
+test -z "$(git status --porcelain)"
+git switch -q main
+grep -q 'tools/check.sh' pkg/.claude/settings.json
+test -z "$(git status --porcelain)"
+mkdir -p build/.claude nested/.codex/rules pkg/.codex/agents pkg/.claude/skills/example
+printf '{}' > build/.claude/settings.json
+rm -rf build
+printf '{}' > replacement
+mv replacement pkg/.claude/settings.json
+rm pkg/.codex/hooks.json
+printf changed > pkg/tools/check.sh
+printf check > gates/pre-commit
+printf 'model = "demo"\n' >nested/.codex/config.toml
+printf rule >nested/.codex/rules/local.rules
+mkdir -p .claude/skills/first .codex/agents
+printf first >.claude/skills/first/SKILL.md
+printf agent >.codex/agents/new.toml
+printf role >pkg/.codex/agents/example.toml
+printf skill >pkg/.claude/skills/example/SKILL.md
+test "$(cat pkg/tools/check.sh)" = changed
+test "$(cat pkg/.claude/settings.json)" = '{}'
+test ! -e pkg/.codex/hooks.json`}
+			if code, err := g.Run(cfg, rt, run); code != 0 || err != nil || actual != backend {
+				t.Fatalf("%s %d: %v\n%s", actual, code, err, out.String())
+			}
+			assertSource(t, host, ".claude/skills/first/SKILL.md", "first")
+			assertSource(t, host, ".codex/agents/new.toml", "agent")
+			assertSource(t, host, "pkg/.claude/skills/example/SKILL.md", "skill")
+			assertSource(t, host, "pkg/.codex/agents/example.toml", "role")
+			if err := g.PublishSession(ctx); !errors.Is(err, ErrSessionApproval) {
+				t.Fatalf("approval: %v", err)
+			}
+			if err := g.Close(); err != nil {
+				t.Fatal(err)
+			}
+			assertSource(t, host, setting, old)
+			assertSource(t, host, helper, "owner")
+			assertSource(t, host, "gates/pre-commit", "gate")
+			assertSource(t, host, "pkg/.codex/hooks.json", "{}")
+			assertSource(t, host, "nested/.codex/config.toml", "")
+			groups, err := ReviewApprovalGroups(cfg, host)
+			if err != nil || len(groups) != 1 || len(groups[0].Changes) != 6 {
+				t.Fatalf("missing approval group: %d %v", len(groups), err)
+			}
+			putHostFile(t, host, "unrelated", "mine", 0644)
+			if _, err := groups[0].Publish(ctx); err != nil {
+				t.Fatal(err)
+			}
+			assertSource(t, host, setting, "{}")
+			assertSource(t, host, helper, "changed")
+			assertSource(t, host, "pkg/.codex/hooks.json", "")
+			assertSource(t, host, "gates/pre-commit", "check")
+			assertSource(t, host, "nested/.codex/config.toml", "model = \"demo\"\n")
+			assertSource(t, host, "nested/.codex/rules/local.rules", "rule")
+			assertSource(t, host, "unrelated", "mine")
 		})
 	}
 }

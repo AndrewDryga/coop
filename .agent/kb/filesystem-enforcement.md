@@ -919,8 +919,8 @@ Traps:
 - Codex keeps a trust hash per hook (`hook_hash` over the event, matcher and command), so a
   changed hook command reads as untrusted to a Codex that does not bypass hook trust. The script
   a trusted command names, an MCP server's command and the rules have no such check.
-- Not covered: a `.codex` or `.claude` in a subfolder, and a server's `env` (see the next
-  section).
+- Shared mounts cover root settings. Private sessions check settings at every depth.
+  See the next section for the limits on tracing a server's environment.
 - The new reserved names change every project's service digest once.
 
 Live: `TestFilesystemCodexHostFilesRuntime` (testdata/filesystem_codex_host_files.py), with the
@@ -929,7 +929,8 @@ folder present and absent. No Codex runs in it.
 ## Codex program keys, launch notes, and what was verified about subfolders (2026-12-23)
 
 Verified in the openai/codex source at tag `rust-v0.177.3` (the installed codex-cli) and the
-Claude Code docs. The first two are NOT protected; the rest decide what `ReadCodexCommands` reads.
+Claude Code docs. The first two determine which folders need review. The rest decide what
+`ReadCodexCommands` reads.
 
 - Codex loads `.codex/config.toml`, `hooks.json` and `rules/` from every folder between the
   project root and its working folder (`codex-rs/config/src/loader/mod.rs`
@@ -951,9 +952,17 @@ Claude Code docs. The first two are NOT protected; the rest decide what `ReadCod
   server reached by URL, `config/src/mcp_types.rs`) and `js_repl_node_path` (relative to the
   `.codex` folder: `resolve_relative_paths_in_config_toml`).
 
-Decided against, for the owner to revisit:
+Private sessions protect the host copy through `sourceRules` and `activationRules`.
+Keep settings changes in the private tree until `sessionPreview` and `coop approve`.
+Check each suffix of a new path, even inside skills. A new role or skill can
+introduce an empty settings scope. Its absent defaults do not change permission
+to resume. Existing named helpers remain subject to review, including a helper
+under an otherwise writable skills folder. See `TestSessionNested` and
+`TestFilesystemSessionNestedRuntime`.
 
-- Protecting an existing `.claude` or `.codex` in a subfolder. A path rule gives every folder
+Two rejected approaches explain these boundaries.
+
+- Freezing every existing `.claude` or `.codex` on a shared mount. A path rule gives every folder
   above it `Custody`, so in a box `git mv`, `rm -rf dist`, `cargo clean` and a checkout across a
   commit that deletes the folder fail for any tree that holds one, while a settings folder the
   box makes after the launch stays writable anyway. Closing that needs a rule by name in
@@ -1376,6 +1385,8 @@ The host answer belongs to one generation, nonce and resolution. It never
 publishes individual files into the parent checkout.
 
 ## Changelog
+
+- 2026-12-25 — Cover nested startup files and helper-only changes through private session review.
 
 - 2026-12-25 — Separate private session admission, linked Git inputs and sparse saves from shared mount rules.
 
