@@ -213,6 +213,18 @@ func (m ignoreMachine) private(rel string, dir bool, profile fsfilter.Profile) b
 	return state&fsfilter.IgnoreException == 0 && (parent || state&flag != 0)
 }
 
+// An exception ending in /.* covers every suffix once the slash
+// matches. Require the actual loop over every byte with an unconditional
+// exit to Match. A wildcard waiting for a literal is not sufficient.
+func matchesEverySuffix(prog *syntax.Prog, pc int) bool {
+	inst := prog.Inst[pc]
+	if inst.Op != syntax.InstRuneAny {
+		return false
+	}
+	loop := prog.Inst[inst.Out]
+	return loop.Op == syntax.InstAlt && loop.Out == uint32(pc) && prog.Inst[loop.Arg].Op == syntax.InstMatch
+}
+
 // Build a sparse deterministic table. Each state only needs entries for
 // bytes that change its answer, plus a default for all other bytes.
 // Bound both the compiled policy and the work spent on repository input.
@@ -289,6 +301,17 @@ func compileIgnore(rules []ignoreRule) (ignoreMachine, error) {
 			visit(p)
 		}
 		budget -= len(seen)
+		// Keep the flags for this name. Once a whole subtree is exempt,
+		// every continuation has the same answer. Carrying all the other
+		// rules through it multiplies the state count on ordinary projects.
+		if flags&fsfilter.IgnoreException != 0 {
+			for _, p := range active {
+				if rules[p.rule].exception && matchesEverySuffix(programs[p.rule], p.pc) {
+					active = []position{p}
+					break
+				}
+			}
+		}
 		key := make([]byte, 0, len(active)*8)
 		for _, p := range active {
 			key = binary.LittleEndian.AppendUint32(key, uint32(p.rule))

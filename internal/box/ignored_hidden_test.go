@@ -11,6 +11,48 @@ import (
 	"github.com/AndrewDryga/coop/internal/testutil/gitrepo"
 )
 
+func TestIgnoredHiddenSubtreeExceptions(t *testing.T) {
+	rules := []ignoreRule{
+		{expr: `.*`},
+		{expr: `(?:.*/)?\.git(?:/.*)?`, exception: true},
+		{expr: `\.agent(?:/tasks(?:/.*)?)?`, exception: true},
+		{expr: `\.config/shared`, exception: true},
+		{expr: `\.cache(?:/.*\.keep)?`, exception: true},
+	}
+	m, err := compileIgnore(rules)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, rel := range []string{".git", ".git/config", ".git/line\nbreak/.hidden", ".agent/tasks/task.md", ".config/shared", ".cache", ".cache/test.keep"} {
+		if m.private(rel, false, fsfilter.Profile{}) {
+			t.Errorf("lost exception %q", rel)
+		}
+	}
+	for _, rel := range []string{".gitignore", ".agent/other", ".agent/tasks-old/one", ".config/shared/.hidden", ".config/shared2", ".cache/test", ".cache/test.keep/nested"} {
+		if !m.private(rel, false, fsfilter.Profile{}) {
+			t.Errorf("extended exception to %q", rel)
+		}
+	}
+	// No other rule can affect a path below this boundary, even a
+	// rule that starts matching again at each separator.
+	state := uint32(1)
+	for _, c := range []byte(".git/") {
+		next := m.edges[[2]uint32{state, uint32(c)}]
+		if next == 0 {
+			next = m.edges[[2]uint32{state, 0}]
+		}
+		state = next & fsfilter.IgnoreState
+	}
+	for _, step := range m.steps {
+		if step.From == state && (step.To&fsfilter.IgnoreState != state || step.To&fsfilter.IgnoreException == 0) {
+			t.Fatal("subtree exception still tracks unrelated rules")
+		}
+	}
+	if _, err := compileIgnore(append(rules, ignoreRule{expr: strings.Repeat("a", 8193)})); err == nil {
+		t.Fatal("oversized rule accepted")
+	}
+}
+
 func TestIgnoredHiddenCheckout(t *testing.T) {
 	pinHome(t)
 	repo, git := gitrepo.New(t)

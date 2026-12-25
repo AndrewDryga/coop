@@ -1027,6 +1027,14 @@ usable. The task queue and runtime inputs keep their own policy. A person's exac
 exceptions are stored under the service identity and copied only when creating a fork.
 An exception only removes this layer. Keep other restrictions and identity checks.
 
+The ignore compiler charges the whole match before dropping redundant positions.
+Only an exception with an accepting loop over every remaining byte can do this.
+Exact shares, names like `.gitignore` and a wildcard waiting for another literal
+must keep matching. Otherwise ordinary projects with several nested ignore files
+can spend the 20 million operation limit representing combinations under paths
+whose final answer is already known. The table is part of session identity.
+Drafts from earlier development builds can require the original build to finish.
+
 `Policy.Ignored` carries the transitions in a separate key space of the frozen path map.
 Both host checks and the kernel evaluate the same table. Check it again before launch and
 include it in service reuse decisions even if no path matches yet. Controller receipts from version 2
@@ -1448,6 +1456,9 @@ driver options to rewrite and no changed volume definition to prompt about.
 Check the exact target inside a real service, including a second session.
 
 ## Changelog
+
+- 2026-12-25 — Stop carrying unrelated rules beyond a permanent exception.
+  Keep the full work and map limits. Checked LZ4 and exact-file boundaries.
 
 - 2026-12-25 — Keep policy files stable across restarts and shorten the
   paths repeated for case aliases. Cover concurrent starts and fork cleanup.
