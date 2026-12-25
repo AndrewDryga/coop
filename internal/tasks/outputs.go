@@ -12,6 +12,9 @@ import (
 	"slices"
 	"strings"
 	"syscall"
+
+	"github.com/AndrewDryga/coop/internal/randid"
+	"github.com/AndrewDryga/coop/internal/safefile"
 )
 
 // PrepareQueueMounts makes the empty mount points of optional projects
@@ -291,7 +294,7 @@ func (o *TaskOutputs) publish(src *os.Root, path string, want outputVersion) err
 		return errors.New("also changed on the host, both versions kept")
 	}
 	if !want.exists {
-		return dst.Remove(name)
+		return o.replaceOutput(dst, name, "", current, want)
 	}
 	if want.kind.IsDir() {
 		return dst.Mkdir(name, 0755)
@@ -331,12 +334,107 @@ func (o *TaskOutputs) publish(src *os.Root, path string, want outputVersion) err
 		if latest != current {
 			return errors.New("also changed on the host, both versions kept")
 		}
-		if err := o.verify(); err != nil {
+		return o.replaceOutput(dst, name, tmp, current, want)
+	})
+}
+
+// A host editor does not take the task lease. Check the version actually
+// displaced by the operation. An interrupted exchange leaves the new file
+// in place and the prior entry beside it under the named staging prefix.
+func (o *TaskOutputs) replaceOutput(dst *os.Root, name, staged string, current, want outputVersion) error {
+	dir, err := dst.Open(".")
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	var candidate os.FileInfo
+	if staged != "" {
+		candidate, err = projectionRootRegular(dst, staged)
+		if err != nil {
 			return err
 		}
-		if !current.exists {
-			return dst.Link(tmp, name)
+	}
+	if err := o.verify(); err != nil {
+		return err
+	}
+	fd := int(dir.Fd())
+	if !current.exists {
+		if err := dst.Link(staged, name); err != nil {
+			return err
 		}
-		return dst.Rename(tmp, name)
-	})
+		if err := dst.Remove(staged); err != nil {
+			return err
+		}
+		if err := o.verify(); err != nil {
+			_, undo := withdrawOutput(dst, fd, name, candidate, want)
+			return errors.Join(err, undo)
+		}
+		return nil
+	}
+	held := staged
+	if staged != "" {
+		err = safefile.Exchange(fd, staged, fd, name)
+	} else {
+		held = previousOutputName(name)
+		err = safefile.RenameNew(fd, name, fd, held)
+	}
+	if err != nil {
+		return err
+	}
+	before, known := stampIn(dst, held)
+	actual, _, err := readOutput(dst, held)
+	if actual != current || !known || !before.present {
+		err = errors.Join(errors.New("also changed on the host, both versions kept"), err)
+	}
+	if err == nil {
+		err = o.verify()
+	}
+	// A host writer may still hold the old descriptor during validation.
+	if after, ok := stampIn(dst, held); !ok || before != after {
+		err = errors.Join(err, errors.New("also changed on the host, both versions kept"))
+	}
+	if err == nil {
+		err = dst.Remove(held)
+		if err == nil {
+			return nil
+		}
+	}
+	// Never swap back blindly. A second editor save or deletion wins.
+	if staged != "" {
+		removed, undo := withdrawOutput(dst, fd, name, candidate, want)
+		err = errors.Join(err, undo)
+		if !removed {
+			return fmt.Errorf("previous entry kept as %s: %w", held, err)
+		}
+	}
+	if restore := safefile.RenameNew(fd, held, fd, name); restore != nil {
+		return fmt.Errorf("previous entry kept as %s: %w", held, errors.Join(err, restore))
+	}
+	return err
+}
+
+func previousOutputName(name string) string {
+	if len(name) > 200 {
+		name = fmt.Sprintf("%x", sha256.Sum256([]byte(name)))
+	}
+	return "." + name + ".coop-previous-" + randid.Hex(12)
+}
+
+func withdrawOutput(dst *os.Root, fd int, name string, candidate os.FileInfo, want outputVersion) (bool, error) {
+	slot := previousOutputName(name)
+	if err := safefile.RenameNew(fd, name, fd, slot); err != nil {
+		return false, err
+	}
+	got, _, err := readOutput(dst, slot)
+	info, statErr := dst.Lstat(slot)
+	if err == nil && statErr == nil && os.SameFile(info, candidate) && info.Mode() == candidate.Mode() && got == want {
+		if err := dst.Remove(slot); err != nil {
+			return true, fmt.Errorf("withdrawn output kept as %s: %w", slot, err)
+		}
+		return true, nil
+	}
+	if restore := safefile.RenameNew(fd, slot, fd, name); restore != nil {
+		return false, fmt.Errorf("another edit kept as %s: %w", slot, restore)
+	}
+	return false, errors.New("a newer host save was preserved")
 }

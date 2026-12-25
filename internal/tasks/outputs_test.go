@@ -1,6 +1,7 @@
 package tasks
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -250,5 +251,119 @@ func TestSessionOutputsPinThePrivateSlot(t *testing.T) {
 	}
 	if err := out.Flush(false); err == nil {
 		t.Fatal("replacement slot accepted")
+	}
+}
+
+func TestTaskOutputsDisplacedEditorSave(t *testing.T) {
+	for _, action := range []string{"edit", "delete", "second save", "second deletion", "retired", "retired creation", "open descriptor"} {
+		t.Run(action, func(t *testing.T) {
+			lease, host := outputAssignment(t)
+			draft := t.TempDir()
+			const path = "artifacts/file"
+			dst := filepath.Join(host, path)
+			if action != "retired creation" {
+				for _, dir := range []string{host, draft} {
+					writeTaskFile(t, filepath.Join(dir, path), "original")
+				}
+			}
+			out, err := lease.PrepareOutputs(draft, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if action == "delete" {
+				if err := os.Remove(filepath.Join(draft, path)); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				writeTaskFile(t, filepath.Join(draft, path), "worker")
+			}
+			source, err := os.OpenRoot(draft)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer source.Close()
+			next, err := outputVersions(source)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// Save after the final host read and assignment validation.
+			save := func(body string) error {
+				tmp := filepath.Join(host, "editor")
+				writeTaskFile(t, tmp, body)
+				return os.Rename(tmp, dst)
+			}
+			var opened *os.File
+			if action == "open descriptor" {
+				opened, err = os.OpenFile(dst, os.O_WRONLY, 0)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer opened.Close()
+			}
+			calls := 0
+			check := out.verify
+			out.verify = func() error {
+				if err := check(); err != nil {
+					return err
+				}
+				calls++
+				switch action {
+				case "open descriptor":
+					if calls == 2 {
+						if err := opened.Truncate(0); err != nil {
+							return err
+						}
+						_, err := opened.WriteString("owner")
+						return err
+					}
+					return nil
+				case "retired", "retired creation":
+					if calls > 1 {
+						return os.ErrClosed
+					}
+					return nil
+				case "second save", "second deletion":
+					if calls == 2 {
+						if action == "second deletion" {
+							return errors.Join(os.ErrClosed, os.Remove(dst))
+						}
+						return errors.Join(os.ErrClosed, save("second"))
+					}
+					return nil
+				default:
+					return save("owner")
+				}
+			}
+			err = out.publish(source, path, next[path])
+			if err == nil || !strings.Contains(err.Error(), "also changed") && !errors.Is(err, os.ErrClosed) {
+				t.Fatalf("expected conflict: %v", err)
+			}
+			want := "owner"
+			switch action {
+			case "retired":
+				want = "original"
+			case "second save", "second deletion":
+				want = "second"
+				held, globErr := filepath.Glob(filepath.Join(filepath.Dir(dst), ".file-*"))
+				if globErr != nil || len(held) != 1 || !strings.Contains(err.Error(), filepath.Base(held[0])) {
+					t.Fatalf("missing recovery path: %v, %v, %v", held, globErr, err)
+				}
+				if data, err := os.ReadFile(held[0]); err != nil || string(data) != "original" {
+					t.Fatalf("previous file: %q, %v", data, err)
+				}
+			}
+			data, err := os.ReadFile(dst)
+			if action == "second deletion" || action == "retired creation" {
+				if !os.IsNotExist(err) {
+					t.Fatalf("recreated a deleted file: %q, %v", data, err)
+				}
+			} else if err != nil || string(data) != want {
+				t.Fatalf("editor save: %q, %v", data, err)
+			}
+			data, err = os.ReadFile(filepath.Join(draft, path))
+			if action == "delete" && !os.IsNotExist(err) || action == "edit" && (err != nil || string(data) != "worker") {
+				t.Fatalf("worker edit: %q, %v", data, err)
+			}
+		})
 	}
 }

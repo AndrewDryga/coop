@@ -3131,7 +3131,18 @@ func stageTaskFile(root *os.Root, name string, body []byte, mode os.FileMode, pu
 	if err != nil {
 		return err
 	}
-	defer root.Remove(tmp)
+	// Publication can exchange this name with an editor save. Only
+	// clean up the temporary file that we created.
+	created, statErr := f.Stat()
+	if statErr != nil {
+		_ = f.Close()
+		return statErr
+	}
+	defer func() {
+		if info, err := root.Lstat(tmp); err == nil && os.SameFile(created, info) {
+			_ = root.Remove(tmp)
+		}
+	}()
 	if err := f.Chmod(mode); err != nil {
 		_ = f.Close()
 		return err

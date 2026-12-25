@@ -492,44 +492,79 @@ echo '{"jsonrpc":"2.0","id":"new","method":"tools/call","params":{"name":"tasks_
 	}
 	t.Log("host denied overlapping owner, retired first channel and reassigned same task; second box read the earlier progress, late output and an old open file remained private")
 
-	// A host move is different from completion through this session.
-	// There is no flush before the move, and the worker is still running.
 	if err := next.lease.Release(); err != nil {
 		t.Fatal(err)
 	}
-	external := begin("external")
-	current := item()
-	moved := make(chan error, 1)
-	stop := make(chan struct{})
-	go func() {
-		for {
-			select {
-			case <-stop:
-				moved <- fmt.Errorf("worker stopped before opening the artifact")
-				return
-			case <-time.After(40 * time.Millisecond):
-				if _, err := os.Stat(filepath.Join(repo, "opened")); err == nil {
-					err := tasks.MoveTaskDir(queue, current, tasks.StateDone)
-					moved <- errors.Join(err, os.WriteFile(filepath.Join(repo, "moved"), nil, 0600))
+	// Outside writers do not hold the task lease. Synchronize on the
+	// private draft being open, before any publication on worker exit.
+	interrupt := func(r *run, signal, script string, act func() error) string {
+		t.Helper()
+		ready, resume := filepath.Join(repo, signal+"-opened"), filepath.Join(repo, signal+"-resume")
+		defer os.Remove(ready)
+		defer os.Remove(resume)
+		done := make(chan error, 1)
+		stop := make(chan struct{})
+		go func() {
+			for {
+				select {
+				case <-stop:
+					done <- fmt.Errorf("worker stopped before opening the artifact")
 					return
+				case <-time.After(40 * time.Millisecond):
+					if _, err := os.Stat(ready); err == nil {
+						done <- errors.Join(act(), os.WriteFile(resume, nil, 0600))
+						return
+					}
 				}
 			}
+		}()
+		err := launch(r, "signal="+signal+"\n"+script)
+		close(stop)
+		if actionErr := <-done; actionErr != nil {
+			t.Fatalf("host edit: %v, launch: %v", actionErr, err)
 		}
-	}()
-	err = launch(external, `
+		return recoveredTaskDraft(t, err)
+	}
+	conflict := begin("conflict")
+	evidence := filepath.Join(saved, "artifacts", "evidence")
+	draft = interrupt(conflict, "edit", `
+grep -qx current "$task/artifacts/evidence"
+echo worker > "$task/artifacts/evidence"
+touch "/workspace/$signal-opened"
+wait_for "$signal-resume"
+`, func() error {
+		tmp := filepath.Join(saved, "artifacts", "editor-save")
+		if err := os.WriteFile(tmp, []byte("editor\n"), 0600); err != nil {
+			return err
+		}
+		return os.Rename(tmp, evidence)
+	})
+	conflict.server.Retire()
+	conflict.lease.Quiesce()
+	if err := conflict.lease.Release(); err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]string{evidence: "editor\n", filepath.Join(draft, "artifacts", "evidence"): "worker\n"} {
+		if data, err := os.ReadFile(name); err != nil || string(data) != want {
+			t.Fatalf("conflict at %s: %q, %v", name, data, err)
+		}
+	}
+	t.Log("host replaced the same artifact before worker exit, both versions retained")
+
+	// A host move is different from completion through this session.
+	// There is no flush before the move, and the worker is still running.
+	external := begin("external")
+	current := item()
+	draft = interrupt(external, "move", `
+grep -qx editor "$task/artifacts/evidence"
 exec 3>"$task/artifacts/evidence"
 echo pending >&3
-touch /workspace/opened
-wait_for moved
+touch "/workspace/$signal-opened"
+wait_for "$signal-resume"
 echo late >&3
 exec 3>&-
 echo unsaved > "$task/tmp/scratch"
-`)
-	close(stop)
-	if moveErr := <-moved; moveErr != nil {
-		t.Fatalf("host move: %v, launch: %v", moveErr, err)
-	}
-	draft = recoveredTaskDraft(t, err)
+`, func() error { return tasks.MoveTaskDir(queue, current, tasks.StateDone) })
 	if err := external.lease.CheckAssignment(queue, "mine", tasks.StateDone); err != nil {
 		t.Fatalf("archive does not hold the original assignment: %v", err)
 	}
@@ -541,7 +576,7 @@ echo unsaved > "$task/tmp/scratch"
 		t.Fatalf("late scratch reached the archive: %v", err)
 	}
 	for path, want := range map[string]string{
-		filepath.Join(archive, "artifacts", "evidence"): "current\n",
+		filepath.Join(archive, "artifacts", "evidence"): "editor\n",
 		filepath.Join(draft, "artifacts", "evidence"):   "pending\nlate\n",
 		filepath.Join(draft, "tmp", "scratch"):          "unsaved\n",
 	} {

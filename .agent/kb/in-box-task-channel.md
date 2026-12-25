@@ -39,8 +39,14 @@ A moved assignment seals import. Changed files are checked against their
 launch versions and the lease, including after staging. Conflicts keep the
 private draft. A crash leaves recovery to `runfiles.RescueDrafts`.
 Scratch that exceeds projection limits can be discarded on completion.
-`TestTaskChannelPrivateHandoff` uses production mounts and two successive
-owners on a disposable queue, including a retired channel and an open file.
+`TestTaskChannelPrivateHandoff` uses production mounts and successive
+owners on a disposable queue. A retired worker keeps its open writes privately.
+If an editor replaces the same artifact before publication, the next worker
+reads the host version. The conflicting draft stays available for recovery.
+Replacement exchanges the staged file with the host entry and validates the
+version actually displaced. Deletion parks it first. The channel rechecks the
+assignment and the displaced file's identity and times before cleanup. A second
+host edit during recovery keeps the previous entry under its staging name.
 Keep completion audits and departure tracking for other writers.
 
 **Interactive sessions get the same server, with nothing assigned.** An editor's `coop acp` inner
@@ -360,6 +366,8 @@ The worker must retain its changed files in a recovery draft, including writes
 through files opened before the move. The archived folder keeps its prior bytes.
 
 ## Changelog
+
+- 2026-12-24 — exercise editor replacement and subsequent reassignment on the real channel.
 
 - 2026-12-24 — Retire a task view atomically. Verify individual claim replies by ID and check the resulting paths instead of waiting for a persistent transport to close.
 - 2026-12-24 — Record engine and kernel versions with the actual protection selected. The completion fixture times the batch launch through checking the archive and counts retained output bytes.
