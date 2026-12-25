@@ -50,7 +50,7 @@ func takeSessionResume(args []string) (string, []string, error) {
 }
 
 func sessionLaunch(spec box.RunSpec, base, resume string) (bool, error) {
-	if spec.Repo == "" || spec.Repo != spec.ActivityRepo || spec.ActivityKind != forkspace.ExecutionInteractive || spec.Login || spec.RepoReadOnly || spec.ControllerJob || spec.HandshakeOnly || spec.ForkName != "" {
+	if spec.Repo == "" || (spec.ActivityKind != forkspace.ExecutionForkInteractive && (spec.Repo != spec.ActivityRepo || spec.ActivityKind != forkspace.ExecutionInteractive || spec.ForkName != "")) || spec.Login || spec.RepoReadOnly || spec.ControllerJob || spec.HandshakeOnly {
 		return false, nil
 	}
 	return projectCheckout(spec.Repo, base, resume)
@@ -85,7 +85,10 @@ func projectCheckout(repo, base, resume string) (bool, error) {
 
 // The provider can resume a conversation with a new working copy. Only
 // include the checkout key when there is private Git work to resume too.
-type sessionRun struct{ resume, kept string }
+type sessionRun struct {
+	resume, kept string
+	pending      bool
+}
 
 func (a *app) runSessionCheckout(spec box.RunSpec, launch *sessionRun) (code int, err error) {
 	resume := launch.resume
@@ -120,7 +123,9 @@ func (a *app) runSessionCheckout(spec box.RunSpec, launch *sessionRun) (code int
 			if recoveryErr != nil {
 				return 1, errors.Join(errors.New("command not started"), recoveryErr)
 			}
-			a.signSession(spec.Repo, commits)
+			if spec.ForkName == "" {
+				a.signSession(spec.Repo, commits)
+			}
 			return 1, errors.New("finished the interrupted session update. Run the command again")
 		}
 	}
@@ -142,11 +147,20 @@ func (a *app) runSessionCheckout(spec box.RunSpec, launch *sessionRun) (code int
 	commits, err := a.publishStoppedSession(spec.Ctx, spec.Repo, g)
 	if err == nil {
 		if resume != "" || g.HasSessionGitWork(before) {
+			if spec.ForkName != "" {
+				ui.Note("Run the next command from %s", ui.SafeInline(spec.Repo))
+			}
 			launch.kept = checkpoint.Key
 			ui.Note("Reopen this private checkout with coop shell --resume-checkout %s", checkpoint.Key)
 		}
-		a.signSession(spec.Repo, commits)
+		if spec.ForkName == "" {
+			a.signSession(spec.Repo, commits)
+		}
 		return code, runErr
+	}
+	launch.pending = true
+	if spec.ForkName != "" {
+		ui.Note("Continue in fork %s from %s", ui.SafeInline(spec.ForkName), ui.SafeInline(spec.Repo))
 	}
 	var paused *forkspace.GitOperationError
 	switch {

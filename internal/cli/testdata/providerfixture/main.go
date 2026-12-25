@@ -55,21 +55,22 @@ type runtimeCommand struct {
 }
 
 type runCommand struct {
-	Image        string            `json:"image"`
-	Workdir      string            `json:"workdir"`
-	HostWorkdir  string            `json:"host_workdir"`
-	Provider     string            `json:"provider"`
-	ProviderArgv []string          `json:"provider_argv"`
-	Mounts       []mount           `json:"mounts"`
-	Environment  []envTrace        `json:"environment,omitempty"`
-	Env          map[string]string `json:"-"`
-	EnvFiles     []string          `json:"env_files,omitempty"`
-	Labels       []string          `json:"labels,omitempty"`
-	Tmpfs        []string          `json:"-"`
-	Network      string            `json:"network,omitempty"`
-	Init         bool              `json:"init,omitempty"`
-	Interactive  bool              `json:"interactive,omitempty"`
-	TTY          bool              `json:"tty,omitempty"`
+	privateProject string
+	Image          string            `json:"image"`
+	Workdir        string            `json:"workdir"`
+	HostWorkdir    string            `json:"host_workdir"`
+	Provider       string            `json:"provider"`
+	ProviderArgv   []string          `json:"provider_argv"`
+	Mounts         []mount           `json:"mounts"`
+	Environment    []envTrace        `json:"environment,omitempty"`
+	Env            map[string]string `json:"-"`
+	EnvFiles       []string          `json:"env_files,omitempty"`
+	Labels         []string          `json:"labels,omitempty"`
+	Tmpfs          []string          `json:"-"`
+	Network        string            `json:"network,omitempty"`
+	Init           bool              `json:"init,omitempty"`
+	Interactive    bool              `json:"interactive,omitempty"`
+	TTY            bool              `json:"tty,omitempty"`
 }
 
 type mount struct {
@@ -424,8 +425,8 @@ func serveRuntime(root, image, trace, scenarioPath string, args []string) error 
 				}
 				if m.Target == target {
 					project := parsed.Run.HostWorkdir
-					if fixturePrivateSessionOrReview(parsed.Run.Workdir, project) {
-						project = parsed.Run.Workdir
+					if parsed.Run.privateProject != "" {
+						project = parsed.Run.privateProject
 					}
 					expected, pathErr := box.NativeHomePath(&config.Config{ConfigDir: filepath.Join(root, "config")}, parsed.Run.Provider, activeScenario.NativeSession.Account, project, false)
 					if pathErr != nil || source != expected || m.ReadOnly {
@@ -728,6 +729,7 @@ func parseRun(root, image string, args []string, provider string, providerHomes 
 		return runCommand{}, err
 	}
 	run.Image, run.Provider, run.ProviderArgv, run.HostWorkdir = image, provider, tail, hostWorkdir
+	run.privateProject = fixtureProject(root, run)
 	if err := validateMountPolicy(root, run, providerHomes); err != nil {
 		return runCommand{}, err
 	}
@@ -1209,7 +1211,7 @@ func validateGitSettingsCardinality(run runCommand) error {
 	for _, m := range run.Mounts {
 		if m.Target == run.Workdir && !m.Named && !m.ReadOnly {
 			info, err := os.Lstat(filepath.Join(m.Source, ".git"))
-			want = err == nil && info.IsDir() && !fixtureLocalWorker(run.Workdir, run.HostWorkdir) && !fixturePrivateSessionOrReview(run.Workdir, run.HostWorkdir)
+			want = err == nil && info.IsDir() && !fixtureLocalWorker(run.Workdir, run.HostWorkdir) && run.privateProject == ""
 		}
 	}
 	for _, target := range []string{box.GitSettingsPath, box.GitLauncherPath} {
@@ -1359,7 +1361,9 @@ func credentialSourceMatches(root, provider, source string, run runCommand) bool
 		return false
 	}
 	repo := run.HostWorkdir
-	if fixtureLocalWorker(run.Workdir, repo) || fixturePrivateSessionOrReview(run.Workdir, repo) {
+	if run.privateProject != "" {
+		repo = run.privateProject
+	} else if fixtureLocalWorker(run.Workdir, repo) {
 		repo = run.Workdir
 	}
 	// Format-only reviewer continuation hides the workspace behind an empty, read-only

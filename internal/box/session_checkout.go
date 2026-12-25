@@ -41,11 +41,12 @@ func readSavedSession(repo, key string) (SessionCheckpoint, *sessionBinding, err
 	if err != nil || json.Unmarshal(data, &r) != nil || r.Session == nil || r.Session.Key != key || r.Version != 1 || !r.Session.validRevision(r.Base) || r.Name == "" {
 		return empty, nil, errors.Join(errors.New("no matching session checkout in this project"), err)
 	}
-	return SessionCheckpoint{Key: key, Name: r.Name, Base: r.Base}, r.Session, nil
+	return SessionCheckpoint{Key: key, Name: r.Name, Base: r.Base}, r.Session, r.Session.checkWorkspace(repo)
 }
 
 type sessionBinding struct {
-	Folder   bool `json:",omitempty"`
+	Fork     sessionFork `json:",omitzero"`
+	Folder   bool        `json:",omitempty"`
 	Key      string
 	Kind     forkspace.ExecutionKind
 	Session  string
@@ -57,7 +58,7 @@ func (s *sessionBinding) matches(other *sessionBinding) bool {
 	if s == nil || other == nil {
 		return s == other
 	}
-	return s.Folder == other.Folder && s.Key == other.Key && s.Kind == other.Kind && s.Session == other.Session && slices.Equal(s.Queues, other.Queues)
+	return s.Fork == other.Fork && s.Folder == other.Folder && s.Key == other.Key && s.Kind == other.Kind && s.Session == other.Session && slices.Equal(s.Queues, other.Queues)
 }
 
 func sessionQueues(spec RunSpec) ([]string, error) {
@@ -90,15 +91,19 @@ func (s *sessionBinding) accepts(parent string, spec RunSpec) bool {
 		spec.ActivitySession, spec.ActivityKind = s.Session, s.Kind
 		queues = s.Queues
 	}
+	authority := parent
+	if s.Fork.Project != "" {
+		authority = s.Fork.Project
+	}
 	return err == nil && slices.Equal(s.Queues, queues) && !spec.Review && !spec.ControllerJob && !spec.HandshakeOnly && spec.PolicyRepo == parent &&
-		spec.ActivityRepo == parent && spec.ActivitySession == s.Session && spec.ActivityKind == s.Kind &&
-		spec.ActivityTask == nil && spec.AssignedTask == "" && spec.ForkName == "" && spec.ForkGeneration == "" &&
+		spec.ActivityRepo == authority && spec.ActivitySession == s.Session && spec.ActivityKind == s.Kind &&
+		spec.ActivityTask == nil && spec.AssignedTask == "" && spec.ForkName == s.Fork.ID.Name && spec.ForkGeneration == string(s.Fork.ID.Generation) && spec.ForkOwner == s.Fork.Owner &&
 		spec.IsolatedParent == "" && spec.IsolatedFork == (forkspace.Identity{}) && spec.IsolatedTree == "" &&
 		len(spec.LoopQueues) == 0 && len(spec.RepoReadOnlyPaths) == 0
 }
 
 func rawRecovery(spec RunSpec) bool {
-	return spec.ActivityKind == forkspace.ExecutionInteractive && spec.ActivitySession == "" && spec.TaskTools == nil && !spec.AgentCommand && spec.Agent == "" && !spec.Login
+	return (spec.ActivityKind == forkspace.ExecutionInteractive || spec.ActivityKind == forkspace.ExecutionForkInteractive) && spec.ActivitySession == "" && spec.TaskTools == nil && !spec.AgentCommand && spec.Agent == "" && !spec.Login
 }
 
 // OpenSessionCheckout creates a private writable checkout or reacquires
@@ -109,9 +114,12 @@ func OpenSessionCheckout(cfg *config.Config, rt runtime.Runtime, spec RunSpec, c
 	if spec.Ctx == nil {
 		spec.Ctx = context.Background()
 	}
-	if spec.Repo == "" || spec.ActivityRepo != spec.Repo || spec.PolicyRepo != "" ||
-		(spec.ActivityKind != forkspace.ExecutionInteractive && spec.ActivityKind != forkspace.ExecutionACP) {
+	if spec.Repo == "" || spec.PolicyRepo != "" {
 		return nil, RunSpec{}, checkpoint, invalid
+	}
+	fork, err := resolveSessionFork(spec)
+	if err != nil {
+		return nil, RunSpec{}, checkpoint, errors.Join(invalid, err)
 	}
 	queues, err := sessionQueues(spec)
 	if err != nil {
@@ -126,12 +134,12 @@ func OpenSessionCheckout(cfg *config.Config, rt runtime.Runtime, spec RunSpec, c
 	} else if len(checkpoint.Key) != 32 || !lowerHex(checkpoint.Key) || checkpoint.Name == "" || checkpoint.Base != "" && !forkspace.ValidObjectID(checkpoint.Base) {
 		return nil, RunSpec{}, checkpoint, invalid
 	}
-	binding := &sessionBinding{Folder: checkpoint.Base == "", Key: checkpoint.Key, Kind: spec.ActivityKind, Session: spec.ActivitySession, Queues: queues}
+	binding := &sessionBinding{Fork: fork, Folder: checkpoint.Base == "", Key: checkpoint.Key, Kind: spec.ActivityKind, Session: spec.ActivitySession, Queues: queues}
 	// A shell can finish an agent's rebase without being issued task tools.
 	// Keep the original queue exclusions. Never infer them from the draft.
 	if checkpoint.Name != "" && rawRecovery(spec) {
 		saved, original, err := readSavedSession(spec.Repo, checkpoint.Key)
-		if err != nil || saved != checkpoint || original.Kind != forkspace.ExecutionACP && (original.Kind != binding.Kind || original.Session != binding.Session) {
+		if err != nil || saved != checkpoint || original.Fork != fork || original.Kind != forkspace.ExecutionACP && original.Kind != forkspace.ExecutionForkACP && (original.Kind != binding.Kind || original.Session != binding.Session) {
 			return nil, RunSpec{}, checkpoint, errors.Join(err, invalid)
 		}
 		binding.Kind, binding.Session = original.Kind, original.Session
@@ -206,6 +214,11 @@ func (g *GateCheckout) PublishSession(ctx context.Context) error {
 	if g.retain || g.draft.record.Owner != [2]string{} {
 		return errors.New("session writers have not stopped")
 	}
+	release, err := g.worker.session.lockWorkspace(g.parent)
+	if err != nil {
+		return err
+	}
+	defer release()
 	if err := g.validateLocked(); err != nil {
 		return err
 	}

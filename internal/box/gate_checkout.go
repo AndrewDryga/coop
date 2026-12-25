@@ -140,7 +140,11 @@ func (spec RunSpec) gateMounts() gateMountScope {
 		if g.draft != nil {
 			draft = g.dir
 		}
-		return gateMountScope{folder: folder, draft: draft, disposable: true, parent: g.parent, fork: g.fork, shares: g.shares, preview: g.preview}
+		parent := g.parent
+		if w := g.worker; w != nil && w.session != nil && w.session.Fork.Project != "" {
+			parent = w.session.Fork.Project
+		}
+		return gateMountScope{folder: folder, draft: draft, disposable: true, parent: parent, fork: g.fork, shares: g.shares, preview: g.preview}
 	}
 	return gateMountScope{parent: spec.IsolatedParent}
 }
@@ -174,6 +178,11 @@ func (g *GateCheckout) checkRoots() error {
 		id, _, err := forkspace.ReadGeneration(g.parent, filepath.Base(g.fork))
 		if err != nil || id != g.identity {
 			return errors.Join(errors.New("fork generation changed during merge checks"), err)
+		}
+	}
+	if w := g.worker; w != nil && w.session != nil && w.session.Fork.Project != "" {
+		if err := w.session.checkWorkspace(g.parent); err != nil {
+			return err
 		}
 	}
 	if g.fork != "" && g.identity.Generation != "" {

@@ -1052,7 +1052,8 @@ func (a *app) forkCreate(args []string) (code int, err error) {
 		}
 	}
 	a.sweepBeforeFirstBox(ws) // a killed session's services in this fork would break the ones about to start
-	code, err = a.runBox(spec)
+	checkout := &sessionRun{}
+	code, err = a.launchBox(spec, checkout)
 	agentRan = code >= 0 // runBox says -1 when it stops before the box runs; otherwise it is the box's exit
 	if err == nil {
 		var rememberErr error
@@ -1061,7 +1062,9 @@ func (a *app) forkCreate(args []string) (code int, err error) {
 				rememberErr = saveErr
 			}
 		}
-		forkctl.ForkNextSteps(fa.name) // the box ran (the work is in the fork); print next steps even on a nonzero agent exit
+		if !checkout.pending {
+			forkctl.ForkNextSteps(fa.name)
+		}
 		if rememberErr != nil {
 			return code, rememberErr
 		}

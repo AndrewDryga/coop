@@ -356,6 +356,9 @@ func (s *sessionReview) lock(repo string) (*workerDraft, error) {
 
 func (d *workerDraft) openReview(ctx context.Context, repo string) (*GateCheckout, error) {
 	record := d.record
+	if err := record.Session.checkWorkspace(repo); err != nil {
+		return nil, errors.Join(err, d.close())
+	}
 	w := workerAssignment{session: record.Session, localQueues: record.Session.Queues}
 	if w.localQueues == nil {
 		w.localQueues = []string{}
@@ -396,7 +399,7 @@ func (r HostFilesReview) answerSession(ctx context.Context, yes bool) (result Ho
 			return result, err
 		}
 		defer func() { err = errors.Join(err, g.ParkWorker()) }()
-		if sign, ok := ctx.Value(sessionSignerKey{}).(func(string, SessionCommits)); ok {
+		if sign, ok := ctx.Value(sessionSignerKey{}).(func(string, SessionCommits)); ok && d.record.Session.Fork.Project == "" {
 			defer func() {
 				if err == nil {
 					sign(r.Repo, result.Session)
@@ -418,6 +421,13 @@ func (r HostFilesReview) answerSession(ctx context.Context, yes bool) (result Ho
 		return result, err
 	}
 	defer release()
+	if yes {
+		unlock, err := d.record.Session.lockWorkspace(r.Repo)
+		if err != nil {
+			return result, err
+		}
+		defer unlock()
+	}
 	err = withHostFilesLock(ctx, home, func() error {
 		groups, err := sessionGroups(s.cfg, r.Repo)
 		if err != nil {

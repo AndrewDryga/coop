@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,8 +17,9 @@ import (
 	"syscall"
 	"time"
 
-	"crypto/sha256"
 	agents "github.com/AndrewDryga/coop/internal/agent"
+	"github.com/AndrewDryga/coop/internal/box"
+	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/tasks"
 	"github.com/AndrewDryga/coop/internal/testutil/procharness"
 )
@@ -933,7 +935,7 @@ func verifyLoopTaskDone(root, taskID string) error {
 	}
 	// This shim changes cwd but cannot mount the read-only queue.
 	// Only this read of the completed subject uses the original project.
-	if host := filepath.Join(root, "repo"); fixtureCheckout(host, repo, "local-reviews", 64) {
+	if host := filepath.Join(root, "repo"); fixtureCheckout(root, host, repo, "local-reviews", 64) {
 		repo = host
 	}
 	tasks, err := loopTaskQueue(root, repo, taskID)
@@ -1766,12 +1768,37 @@ func loopRepo(root string) (string, error) {
 	return procharness.CanonicalUnderRoot(root, repo)
 }
 
-func fixturePrivateSessionOrReview(project, repo string) bool {
-	return fixtureCheckout(project, repo, "local-sessions", 32) || fixtureCheckout(project, repo, "local-reviews", 64)
+// A private checkout has an independent cwd. Validate its original
+// project before comparing history and the destination of the native home.
+func fixtureProject(root string, run runCommand) string {
+	labels, err := runtimeLabels(run.Labels)
+	if err != nil {
+		return ""
+	}
+	project, err := loopRepo(root)
+	if err != nil {
+		return ""
+	}
+	if name := labels[box.LabelFork]; name != "" {
+		if !forkspace.ValidExistingName(name) {
+			return ""
+		}
+		if _, id, err := forkspace.ResolveProjectBinding(project); err != nil {
+			return ""
+		} else if id == nil {
+			project = forkspace.Workspace(project, name)
+		} else if id.Name != name {
+			return ""
+		}
+	}
+	if fixtureCheckout(root, project, run.HostWorkdir, "local-sessions", 32) || fixtureCheckout(root, project, run.HostWorkdir, "local-reviews", 64) {
+		return project
+	}
+	return ""
 }
 
-func fixtureCheckout(project, repo, role string, n int) bool {
-	rel, err := filepath.Rel(filepath.Join(filepath.Dir(project), "home", ".local", "state", "coop", "forks", fmt.Sprintf("%x", sha256.Sum256([]byte(project))), role), repo)
+func fixtureCheckout(root, project, repo, role string, n int) bool {
+	rel, err := filepath.Rel(filepath.Join(root, "home", ".local", "state", "coop", "forks", fmt.Sprintf("%x", sha256.Sum256([]byte(project))), role), repo)
 	key, suffix, cut := strings.Cut(filepath.ToSlash(rel), "/checkout-")
 	return err == nil && cut && len(key) == n && len(suffix) == 8 && strings.Trim(key+suffix, "0123456789abcdef") == ""
 }

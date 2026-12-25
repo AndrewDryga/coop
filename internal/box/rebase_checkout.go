@@ -127,6 +127,9 @@ func newWorkerCheckout(cfg *config.Config, spec RunSpec, head, onto string, work
 			return nil, RunSpec{}, errors.New("private worker requires an ordinary assignment")
 		}
 		views, modules = worker.views(), workingModules
+		if worker.session != nil {
+			parent = ws
+		}
 		if worker.session != nil && worker.session.Folder {
 			modules = folderFiles
 		}

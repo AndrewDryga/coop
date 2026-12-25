@@ -554,7 +554,7 @@ func TestProviderScriptedForkLoopMergeProcess(t *testing.T) {
 		t.Fatalf("provider %s has no streaming loop command", provider)
 	}
 	work := firstForkRunTrace(trace)
-	assertForkProcessContract(t, suite, work, ws, provider, account, taskToolsArgv(provider, forkLoopArgv), model, effort)
+	assertForkMounts(t, suite, work, ws, ws, false, provider, account, taskToolsArgv(provider, forkLoopArgv), model, effort)
 	run := oneProcessEvent(t, work, "runtime", "run").Run
 	for _, folder := range []string{owner.Projection, tasks.ForkProposalOutbox(owner)} {
 		target := processTracePath(suite.layout.Root, folder)
@@ -802,10 +802,28 @@ func assertForkProcessContract(t *testing.T, suite *directProcessSuite, trace []
 
 func assertForkProcessContractWorkdir(t *testing.T, suite *directProcessSuite, trace []*processTrace, ws, workdir, provider, account string, argv []string, model, effort string) {
 	t.Helper()
+	assertForkMounts(t, suite, trace, ws, workdir, true, provider, account, argv, model, effort)
+}
+func assertForkMounts(t *testing.T, suite *directProcessSuite, trace []*processTrace, ws, workdir string, private bool, provider, account string, argv []string, model, effort string) {
+	t.Helper()
 	wantArgv := processTraceArgv(argv)
 	run := oneProcessEvent(t, trace, "runtime", "run")
 	start := oneProcessEvent(t, trace, "provider", "start")
 	wantRepo := processTracePath(suite.layout.Root, ws)
+	if private && run.Run != nil {
+		prefix := fmt.Sprintf("<root>/home/.local/state/coop/forks/%x/local-sessions/", sha256.Sum256([]byte(ws)))
+		rel, ok := strings.CutPrefix(run.Run.HostWorkdir, prefix)
+		key, suffix, cut := strings.Cut(rel, "/checkout-")
+		if !ok || !cut || len(key) != 32 || len(suffix) != 8 || strings.Trim(key+suffix, "0123456789abcdef") != "" {
+			t.Fatalf("expected a private fork session: %s", run.Run.HostWorkdir)
+		}
+		for _, m := range run.Run.Mounts {
+			if m.Source == wantRepo {
+				t.Fatalf("live fork mount: %#v", m)
+			}
+		}
+		wantRepo = run.Run.HostWorkdir
+	}
 	wantWorkdir := "<container>" + filepath.ToSlash(filepath.Clean(workdir))
 	if rel, err := filepath.Rel(suite.layout.Root, workdir); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		wantWorkdir = processTracePath(suite.layout.Root, workdir)
@@ -816,7 +834,7 @@ func assertForkProcessContractWorkdir(t *testing.T, suite *directProcessSuite, t
 	if start.Cwd != wantRepo || !reflect.DeepEqual(start.Argv, wantArgv) {
 		t.Fatalf("fork provider contract = cwd %q argv %q, want %q %q", start.Cwd, start.Argv, wantRepo, wantArgv)
 	}
-	assertProcessMountsAtTarget(t, suite.layout, ws, wantWorkdir, provider, account, run.Run.Mounts)
+	assertProcessMountSources(t, suite.layout, ws, wantRepo, wantWorkdir, provider, account, run.Run.Mounts)
 	assertDirectEnvironment(t, run.Run.Environment, suite.allCredKeys, provider, directProviderContracts[provider], model, effort)
 	assertDirectEnvironment(t, start.Environment, suite.allCredKeys, provider, directProviderContracts[provider], model, effort)
 	for _, event := range trace {
