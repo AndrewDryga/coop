@@ -1667,14 +1667,6 @@ func FinalizeQueuedCompletion(task QueuedTask) error {
 	return nil
 }
 
-// ReconcileInterruptedCompletions closes the crash window around accepted completion. A matching
-// host receipt means finalization finished and only stale lease metadata needs removal. Without a
-// receipt, the lease does not retain the iteration base, so the task is restored for a new
-// range-bound attempt; an older matching commit must never validate new unbound work.
-func ReconcileInterruptedCompletions(hosts []string) error {
-	return RecoverInterruptedCompletions(hosts, nil)
-}
-
 // RecoverInterruptedCompletions allows a controller with a durable
 // publication checkpoint to retry the exact range instead of rewriting
 // its evidence as a rejected binding. The crash lock excludes a live lease.
@@ -5073,7 +5065,7 @@ const maxLeaseRescans = 3
 // work the loop was never going to adopt anyway, and `coop tasks claim` writes this record BEFORE it
 // moves the task's folder (see claimTaskOwnerRecord), so the record protects an in-flight claim from
 // the instant it starts — before a concurrent scan could even see the folder move. noted dedupes the
-// human-facing notice per AssignLoopTaskOnly call, so a candidate seen again on an internal rescan
+// human-facing notice per AssignLoopTaskExcept call, so a candidate seen again on an internal rescan
 // (maxLeaseRescans) is skipped again silently rather than re-announced.
 func skipOwnedCandidate(root, id string, noted map[string]bool) (bool, error) {
 	rec, ok, err := ReadTaskClaim(root, id)
@@ -5123,13 +5115,6 @@ func releaseClaimedLease(candidate QueuedTask, lease *TaskLease, noted map[strin
 	}
 	busy.Owned++
 	return true, lease.Release()
-}
-
-// AssignLoopTaskOnly scopes assignment to the current task in a limited run. Counts still cover the
-// whole queue for truthful banners, but another actionable task can never be claimed while the
-// selected task is retrying or has been reopened by its between-task audit.
-func AssignLoopTaskOnly(hosts []string, owner TaskLeaseOwner, onlyID string) (TaskAssignment, error) {
-	return AssignLoopTaskExcept(hosts, owner, onlyID, nil)
 }
 
 // AssignLoopTaskExcept leaves this run's pending host approvals visible to

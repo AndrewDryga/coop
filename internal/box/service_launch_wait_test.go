@@ -958,3 +958,7 @@ func TestEditorServicePrivateLock(t *testing.T) {
 		t.Fatal("ignored shared project holder")
 	}
 }
+
+func serviceLaunchHolders(repo string, project bool, except, source string) (busy *ServiceLaunchBusy, own bool) {
+	return RunSpec{}.serviceLaunchHolders(repo, project, except, source)
+}

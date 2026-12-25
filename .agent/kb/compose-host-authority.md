@@ -3,7 +3,7 @@ name: compose-host-authority
 description: sibling Compose execution uses a validated private snapshot and explicit values rather than ambient host imports
 subsystem: box/services
 sources: [internal/box/apple_plan.go, internal/box/apple_services.go, internal/box/fork_service_files.go, internal/box/service_bind_sources.go, internal/cli/fork_cmd.go, internal/box/composecheck.go, internal/box/services.go, internal/box/serviceports.go, internal/box/service_observation.go, internal/box/filtered_services.go, internal/runtime/service_observation.go, internal/runtime/mounts.go, internal/runtime/compose.go, internal/runtime/runtime.go, internal/box/run.go, internal/box/serviceshadow.go, internal/box/serviceapproval.go, internal/box/service_launch_wait.go, internal/box/service_start_locks.go, internal/box/serviceimages.go, internal/box/serviceanchor.go, internal/box/gone_checkout_sweep.go, internal/box/sweep.go, internal/forkspace/execution.go, internal/forkspace/service_lock_sweep.go, internal/box/spellings.go, internal/cli/services_cmd.go]
-updated: 2026-12-24
+updated: 2026-12-25
 ---
 
 Session services carry the checkout root's device and inode in the definition digest.
@@ -45,7 +45,7 @@ registry authentication settings; validated `DOCKER_AUTH_CONFIG` remains availab
 Compose client, while host proxy injection rules never reach a sidecar. This freezes
 configuration bytes, not bind-source filesystem identity.
 
-Bind sources are pinned by Docker itself. `composeSnapshot` turns every bind into
+Bind sources are pinned by Docker itself. `composeSourceSnapshot` turns every bind into
 `{type: volume, source: coop-workspace, volume: {subpath, nocopy}}` and declares `coop-workspace` as a
 local volume (`type: none, o: bind, device: <canonical workspace>`). Compose names it
 `<project>_coop-workspace`, one per Compose project. The subpath is the declared source's place in the
@@ -247,6 +247,8 @@ By id alone, one fork's start removed a sibling's just-prepared network (measure
 Compose 5.5, 2026-11-05; `TestRuntimeComposeTwoWorkspacesStartTheirServicesTogether`).
 
 ## Changelog
+
+- 2026-12-25 — Checked bind projection against composeSourceSnapshot.
 
 - 2026-12-24 — Bind session joins and prepared starts to the checkout directory.
 - 2026-12-14 — verified optional profiles, health ordering and restart edges on both engines.

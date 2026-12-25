@@ -47,7 +47,7 @@ func TestWorkerCheckout(t *testing.T) {
 	pinHome(t)
 	spec, head := workerCheckoutFixture(t)
 	cfg := &config.Config{ConfigDir: t.TempDir()}
-	g, attempt, err := NewForkWorkerCheckout(cfg, runtime.Runtime{}, spec, head)
+	g, attempt, err := OpenForkWorker(cfg, runtime.Runtime{}, spec, head, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,7 +103,7 @@ func TestWorkerDraftOwnership(t *testing.T) {
 	spec, head := workerCheckoutFixture(t)
 	cfg := &config.Config{ConfigDir: t.TempDir()}
 	open := func(base string) (*GateCheckout, error) {
-		g, _, err := NewForkWorkerCheckout(cfg, runtime.Runtime{}, spec, base)
+		g, _, err := OpenForkWorker(cfg, runtime.Runtime{}, spec, base, "")
 		if err == nil {
 			t.Cleanup(func() {
 				if err := g.Close(); err != nil {
@@ -177,7 +177,7 @@ func TestWorkerDraftOwnership(t *testing.T) {
 func TestWorkerDraftServiceScope(t *testing.T) {
 	pinHome(t)
 	spec, head := workerCheckoutFixture(t)
-	g, attempt, err := NewForkWorkerCheckout(&config.Config{ConfigDir: t.TempDir()}, runtime.Runtime{}, spec, head)
+	g, attempt, err := OpenForkWorker(&config.Config{ConfigDir: t.TempDir()}, runtime.Runtime{}, spec, head, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -208,7 +208,7 @@ func TestWorkerDraftServiceScope(t *testing.T) {
 func TestWorkerDraftOwnerWriteFailure(t *testing.T) {
 	pinHome(t)
 	spec, head := workerCheckoutFixture(t)
-	g, _, err := NewForkWorkerCheckout(&config.Config{ConfigDir: t.TempDir()}, runtime.Runtime{}, spec, head)
+	g, _, err := OpenForkWorker(&config.Config{ConfigDir: t.TempDir()}, runtime.Runtime{}, spec, head, "")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -714,7 +714,7 @@ identity):
   Nothing in co:op writes a project `.mcp.json` (`MCPInBox` is the box home's);
 - `.claude/hooks`: `Frozen` with every descendant, or reserved when absent;
 - `.claude/.coop-publish`, the publication's staging folder: `Frozen`, or reserved when absent;
-- each path a settings command names (`hostsurface.ReadClaudeCommands`): `ReadOnly`, or reserved
+- each path a settings command names (`hostsurface.FileCommandsIn`): `ReadOnly`, or reserved
   when absent. With an absent parent, the missing folders are reserved as `Folder` and the script
   below them as `ReadOnly`;
 - `.claude` itself: `Custody` as an ancestor when it exists; when absent, a reserved `Folder`.
@@ -898,9 +898,9 @@ shared part for `.claude` and `.codex`):
 
 - `.codex/config.toml` and `.codex/hooks.json`: `ReadOnly`, or reserved when absent;
 - `.codex/hooks` and `.codex/rules`: `Frozen` with every descendant, or reserved when absent;
-- each path a command names: `ReadOnly` or reserved. `hostsurface.ReadCodexCommands` parses the
+- each path a command names: `ReadOnly` or reserved. `hostsurface.FileCommandsIn` parses the
   TOML (go-toml, already a dependency) and reads hook commands, `mcp_servers.*.command` + `args`
-  in the server's `cwd`, and `notify`; `hooks.json` goes through `ReadClaudeCommands`;
+  in the server's `cwd`, and `notify`; `hooks.json` goes through `readClaudeCommands`;
 - `.codex` itself: `Custody` as an ancestor, or a reserved `Folder` when absent, so the box can
   still make `.codex/skills` and `.codex/agents`.
 
@@ -930,7 +930,7 @@ folder present and absent. No Codex runs in it.
 
 Verified in the openai/codex source at tag `rust-v0.177.3` (the installed codex-cli) and the
 Claude Code docs. The first two determine which folders need review. The rest decide what
-`ReadCodexCommands` reads.
+`readCodexCommands` reads.
 
 - Codex loads `.codex/config.toml`, `hooks.json` and `rules/` from every folder between the
   project root and its working folder (`codex-rs/config/src/loader/mod.rs`
@@ -1378,13 +1378,15 @@ Each function needs its own fault setting or the test loader fails to compile.
 ## Rebase approval
 
 Ordinary fork attempts can edit their own startup inputs. At installation
-`ReviewRebase` applies the project activation rules even for a fork. Keep
+`ReviewForkUpdate` applies the project activation rules even for a fork. Keep
 nested commands and their helper identities in the digest. Companion paths
 show object IDs and modes without reading their contents into the review.
 The host answer belongs to one generation, nonce and resolution. It never
 publishes individual files into the parent checkout.
 
 ## Changelog
+
+- 2026-12-25 — Checked command discovery and fork review against the current production entry points.
 
 - 2026-12-25 — Cover nested startup files and helper-only changes through private session review.
 

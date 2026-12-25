@@ -874,3 +874,7 @@ func testGateSlotCountsMemoryInUse(t *testing.T, legacy bool) {
 		}
 	}
 }
+
+func gateTmpfs(memory string) string {
+	return gateTmpfsOption(gateTmpfsBytes(memory, 0))
+}

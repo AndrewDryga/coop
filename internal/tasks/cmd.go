@@ -1065,9 +1065,9 @@ func (c claimTakeover) note(leaseEnded bool) string {
 }
 
 // claimTaskOwnerRecord writes durable evidence that a HUMAN — not a loop-adopted process — owns
-// this task, so AssignLoopTaskOnly refuses to adopt it even long after the `coop tasks claim`
+// this task, so AssignLoopTaskExcept refuses to adopt it even long after the `coop tasks claim`
 // process that called this has exited. Called ONLY from the interactive claim path below: the
-// loop's own todo->in_progress adoption (AssignLoopTaskOnly -> MoveTaskDir) must never call this, or
+// loop's own todo->in_progress adoption (AssignLoopTaskExcept -> MoveTaskDir) must never call this, or
 // the loop would lock itself out of its own resumed work. It returns the claim it took over, so the
 // caller can say whose it was and end the lease of a process --force displaced.
 func claimTaskOwnerRecord(root, id string, opts claimOptions) (claimTakeover, error) {
@@ -4230,7 +4230,7 @@ func listMarkers(p ui.Palette, t Item, waits queueIndex) string {
 // inProgressMarker labels an in-progress task with the one fact that explains whether the loop will
 // touch it next: a durable human claim beats the lease-derived reservation, because a claimed task
 // with nobody actively holding its lease would otherwise read as free work (it never is: see
-// AssignLoopTaskOnly). A claim whose process has died is the exception worth flagging on its own —
+// AssignLoopTaskExcept). A claim whose process has died is the exception worth flagging on its own —
 // nobody is on it, and the loop needs `coop loop --preflight` to take it back. An unclaimed,
 // unreserved task says nothing: that IS the ordinary in-progress row. A read error falls back to
 // the reservation: ls is a display, not the adoption gate, so it degrades instead of failing.
@@ -4252,7 +4252,7 @@ func inProgressMarker(t Item) string {
 // unacceptedCompletion reports a done task that a loop moved to done and then stopped before Coop
 // accepted the move: the loop's lease record is still there, nothing holds the lease, and no
 // completion receipt names the folder. The next loop's start settles it
-// (ReconcileInterruptedCompletions). Only a task with a lease record left behind pays for more than
+// (RecoverInterruptedCompletions). Only a task with a lease record left behind pays for more than
 // one look, and the lock probe never waits: a running loop's own task reads as held and says nothing.
 func unacceptedCompletion(t Item) bool {
 	root := filepath.Dir(filepath.Dir(t.Dir))

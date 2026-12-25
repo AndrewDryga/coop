@@ -337,3 +337,7 @@ func TestServiceShadowPlanIsComputedOncePerReviewAndStart(t *testing.T) {
 		}
 	}
 }
+
+func durableServicePolicySnapshot(data []byte) (string, error) {
+	return serviceDecoy{}.policyFile(data)
+}

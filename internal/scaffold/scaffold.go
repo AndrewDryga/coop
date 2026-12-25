@@ -671,10 +671,6 @@ func ReadHooksPath(repo string) (string, bool, error) {
 	return strings.TrimSuffix(string(out), "\x00"), true, nil
 }
 
-// HooksPath is repo's core.hooksPath as Git reports it, or "" when it is not set. A setup
-// preview copies it into its scratch repository, because it decides what setup does.
-func HooksPath(repo string) string { v, _, _ := ReadHooksPath(repo); return v }
-
 // SetHooksPath sets core.hooksPath in repo's own config.
 func SetHooksPath(repo, value string) error { return gitConfigSet(repo, "core.hooksPath", value) }
 

@@ -65,12 +65,6 @@ type workerRequest struct {
 	expected string
 }
 
-// NewForkWorkerCheckout gives one ordinary assignment a native working
-// checkout. Callers must finish or preserve the draft before closing it.
-func NewForkWorkerCheckout(cfg *config.Config, rt runtime.Runtime, spec RunSpec, head string) (*GateCheckout, RunSpec, error) {
-	return OpenForkWorker(cfg, rt, spec, head, "")
-}
-
 // OpenForkWorker can prepare the Git baseline before constructing the
 // task server. Run always requires the assigned server. With a draft ID
 // it can only recover that existing checkout.

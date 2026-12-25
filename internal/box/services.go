@@ -271,7 +271,7 @@ func startServicesFileOnce(ctx context.Context, rt runtime.Runtime, workspace, f
 }
 
 // checkVolumeSubpaths refuses a start on a Docker that cannot mount a volume subpath, which every
-// repository bind of a start is (composeSnapshot). Engine 26 is the first. Falling back to plain binds
+// repository bind of a start is (composeSourceSnapshot). Engine 26 is the first. Falling back to plain binds
 // would bring back the swap of a checked folder for a link, so there is no fallback.
 func checkVolumeSubpaths(rt runtime.Runtime) error {
 	if !rt.IsDocker() {
@@ -346,7 +346,7 @@ func snapshotComposeArgs(workspace, file string, repoReadOnly bool, exposedRoots
 }
 
 // Inspection and teardown need the same Compose project definition, but never start containers, so
-// they leave out a bind a start would refuse for its spelling (composeSnapshot) instead of failing.
+// they leave out a bind a start would refuse for its spelling (composeSourceSnapshot) instead of failing.
 func snapshotComposeArgsForInspect(workspace, file, owner string, repoReadOnly bool, exposedRoots ...string) (args []string, cleanup func(), hidden []string, err error) {
 	data, err := readValidatedCompose(file, workspace, repoReadOnly)
 	if err != nil {
@@ -393,10 +393,6 @@ func snapshotComposeArgsForStartPinned(ctx context.Context, rt runtime.Runtime, 
 	}
 	baseCleanup := cleanup
 	return args, func() { cleanupPins(); baseCleanup(); view.close() }, hidden, nil
-}
-
-func snapshotComposeArgsForStartData(workspace, file, owner string, data []byte, allowOutsideData bool, exposedRoots ...string) (args []string, cleanup func(), hidden []string, err error) {
-	return snapshotComposeArgsForStartDataMode(nil, nil, workspace, file, owner, data, allowOutsideData, true, false, exposedRoots...)
 }
 
 func snapshotComposeArgsForStartDataMode(plans *shadowPlans, view *serviceView, workspace, file, owner string, data []byte, allowOutsideData, shadows, inspect bool, exposedRoots ...string) (args []string, cleanup func(), hidden []string, err error) {

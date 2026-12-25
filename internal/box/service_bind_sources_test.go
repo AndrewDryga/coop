@@ -512,3 +512,11 @@ func TestValidateComposeNamesTheSpellingOfABindInAnotherLetterCase(t *testing.T)
 		t.Errorf("a bind outside the repo = %v", err)
 	}
 }
+
+func composeSnapshot(workspace, file string, data []byte, inspect bool) ([]byte, error) {
+	return composeSourceSnapshot(workspace, file, data, inspect, nil)
+}
+
+func snapshotComposeArgsForStartData(workspace, file, owner string, data []byte, allowOutsideData bool, exposedRoots ...string) (args []string, cleanup func(), hidden []string, err error) {
+	return snapshotComposeArgsForStartDataMode(nil, nil, workspace, file, owner, data, allowOutsideData, true, false, exposedRoots...)
+}

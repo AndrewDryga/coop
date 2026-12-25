@@ -402,7 +402,7 @@ func TestFilesystemWorkerCheckoutRuntime(t *testing.T) {
 			cfg := &config.Config{ConfigDir: t.TempDir(), LocalDir: t.TempDir(), HomeInBox: "/home/node", BaseImage: image, Egress: "none", NoNewPrivileges: backend == "bpf", Memory: "512m", Pids: "128", CPUs: "1"}
 			spec, head := workerCheckoutFixture(t)
 			rt := fixtureRuntime(t, cfg)
-			g, attempt, err := NewForkWorkerCheckout(cfg, rt, spec, head)
+			g, attempt, err := OpenForkWorker(cfg, rt, spec, head, "")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -485,13 +485,13 @@ test "$(cat source)" = worker`,
 							}
 						}
 						g = nil
-						if old, _, err := NewForkWorkerCheckout(cfg, runtime.Runtime{}, spec, head); err == nil {
+						if old, _, err := OpenForkWorker(cfg, runtime.Runtime{}, spec, head, ""); err == nil {
 							t.Fatalf("reopened draft on unknown runtime: %s", old.Dir())
 						}
 					} else if err := g.ParkWorker(); err != nil {
 						t.Fatal(err)
 					}
-					g, attempt, err = NewForkWorkerCheckout(cfg, rt, spec, head)
+					g, attempt, err = OpenForkWorker(cfg, rt, spec, head, "")
 					if err != nil {
 						t.Fatal(err)
 					}

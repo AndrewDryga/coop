@@ -112,12 +112,14 @@ func sourceRules(s *filesystemSnapshot, private []string) (sourcePolicy, error) 
 	for _, step := range p.hidden.steps {
 		p.hidden.edges[[2]uint32{step.From, step.Char}] = step.To
 	}
-	for _, e := range s.policy.Entries {
-		delete(p.defaults, fsfilter.NormalizeName(e.Path, p.profile))
-	}
+	// Runtime reservations already enforce the same policy when a
+	// previously absent root setting appears. Only skip defaults added
+	// solely by discovering a new nested settings scope.
 	for _, list := range [][]fsfilter.Entry{s.policy.Entries, s.policy.Reserved} {
 		for _, e := range list {
-			p.flags[fsfilter.NormalizeName(e.Path, p.profile)] |= e.Flags
+			key := fsfilter.NormalizeName(e.Path, p.profile)
+			delete(p.defaults, key)
+			p.flags[key] |= e.Flags
 		}
 	}
 	excluded := slices.Concat(private, []string{forkspace.GenerationMarkerName, serviceApprovalMarker, networkstate.ProjectApprovalMarker})
@@ -281,10 +283,6 @@ func sourceAuthority(s *filesystemSnapshot, p sourcePolicy) string {
 // The stage is a new host-only folder next to the draft, outside all box
 // mounts. A crash before recording a successful exchange leaves equal
 // files. Unequal changes on both sides always require reconciliation.
-func openSourceEdits(ctx context.Context, host, work, stage string, views, private []string, resume bool) (*sourceEdits, error) {
-	return openSourceBaseline(ctx, host, work, stage, views, private, resume, nil, false, nil)
-}
-
 func openSourceBaseline(ctx context.Context, host, work, stage string, views, private []string, resume bool, previous *sourceEdits, folder bool, service *serviceSources) (out *sourceEdits, err error) {
 	e := &sourceEdits{service: service, views: slices.Clone(views), private: slices.Clone(private)}
 	defer func() {
@@ -499,10 +497,6 @@ type sourceChanges struct{ Sent, Received, Conflicts, Private []string }
 // Reconcile a set of independent editor saves. A checkout or staging
 // transition is handled separately, as one operation. Names are hints,
 // never authority to publish a protected input.
-func (e *sourceEdits) reconcile(ctx context.Context, names []string) (sourceChanges, error) {
-	return e.reconcileAt(ctx, names, e.Git)
-}
-
 func (e *sourceEdits) reconcileAt(ctx context.Context, names []string, observed [2]string) (sourceChanges, error) {
 	var result sourceChanges
 	if len(names) == 0 {

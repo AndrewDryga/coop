@@ -15,6 +15,11 @@ internal/box.BaseDockerfile
 internal/box.SnapshotNativeAccess
 internal/box.readNativeAccountSnapshot
 
+# The separate cli/testdata/providerfixture executable validates both launch
+# sizes against a scripted runtime that supplies no Docker memory ceiling.
+internal/box.IsGateTmpfs
+internal/box.SharedMemorySize
+
 # The cli tests write box labels that name this host and this process.
 internal/box.ThisHost
 internal/box.WorkspaceSupervisorLabel

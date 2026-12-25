@@ -54,7 +54,7 @@ func TestSetupHookPublication(t *testing.T) {
 			group := groups[0]
 			checkOff := func() {
 				t.Helper()
-				if _, err := os.Stat(settings); !os.IsNotExist(err) || scaffold.HooksPath(repo) != "" {
+				if _, err := os.Stat(settings); !os.IsNotExist(err) || checkedHookPath(t, repo) != "" {
 					t.Fatalf("enabled hooks: %v", err)
 				}
 			}
@@ -143,9 +143,18 @@ func TestSetupHookPublication(t *testing.T) {
 			if _, err := groups[0].Publish(ctx); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := os.Stat(settings); err != nil || scaffold.HooksPath(repo) != ".githooks" {
+			if _, err := os.Stat(settings); err != nil || checkedHookPath(t, repo) != ".githooks" {
 				t.Fatalf("retry: %v", err)
 			}
 		})
 	}
+}
+
+func checkedHookPath(t *testing.T, repo string) string {
+	t.Helper()
+	value, set, err := scaffold.ReadHooksPath(repo)
+	if err != nil || set != (value != "") {
+		t.Fatalf("read core.hooksPath: %q, set %t, %v", value, set, err)
+	}
+	return value
 }

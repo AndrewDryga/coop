@@ -107,10 +107,6 @@ func gateTmpfsBytes(memory string, daemonMemory int64) int64 {
 	return max(size, 1<<20) >> 20 << 20 // zero would mean unlimited
 }
 
-func gateTmpfs(memory string) string {
-	return gateTmpfsOption(gateTmpfsBytes(memory, 0))
-}
-
 func gateTmpfsOption(size int64) string {
 	unit, shift := "m", 20
 	if size%(1<<30) == 0 {
@@ -121,7 +117,9 @@ func gateTmpfsOption(size int64) string {
 
 // IsGateTmpfs checks the default plan without a bound daemon's capacity.
 // A filtered launch also uses the memory reported by its own Docker daemon.
-func IsGateTmpfs(value, memory string) bool { return value == gateTmpfs(memory) }
+func IsGateTmpfs(value, memory string) bool {
+	return value == gateTmpfsOption(gateTmpfsBytes(memory, 0))
+}
 
 // GateSlotScript runs a command under a project slot. Ordinary boxes use
 // ~/.cache. Isolated forks and their checks share a second pool through

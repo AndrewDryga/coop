@@ -3,7 +3,7 @@ name: task-authority-model
 description: four separate authorities decide who may act on a task/checkout — durable owner, iteration lease, checkout lock, and ref window — never merge them
 subsystem: tasks
 sources: [internal/tasks/lease_cmd.go, internal/tasks/discard.go, internal/forkctl/rm.go, internal/tasks/claimactor.go, internal/tasks/lease.go, internal/tasks/refauthority.go, internal/tasks/audit.go, internal/tasks/cmd.go, internal/tasks/owner.go, internal/tasks/identity.go, internal/tasks/assignment.go, internal/tasks/candidate.go, internal/tasks/queue.go, internal/forkctl/land.go, internal/loop/lock.go, internal/loop/loop.go, internal/tasks/completion.go, internal/tasks/session_claim.go, internal/cli/commands.go, internal/config/private.go, internal/cli/session_tasks.go, internal/acpctl/bindings.go]
-updated: 2026-12-23
+updated: 2026-12-25
 ---
 co:op has FOUR separate authorities over a task and its checkout. Each answers a different question,
 each is held a different length of time, and each fails differently — conflating any two of them is
@@ -39,7 +39,7 @@ the work." PID, run-id, and heartbeat are recovery evidence and UI only, never a
 reads on a done row: lease metadata left with nothing holding the lock and no completion receipt
 means a loop moved the task and stopped before co:op accepted it, so the row says "Its loop stopped
 before co:op accepted it · finish it: coop loop" until the next loop's start settles it
-(`unacceptedCompletion` in `internal/tasks/cmd.go`, `ReconcileInterruptedCompletions`). No record
+(`unacceptedCompletion` in `internal/tasks/cmd.go`, `RecoverInterruptedCompletions`). No record
 keeps that loop's own command before the acceptance, so the row names plain `coop loop`.
 
 A loop lease keeps both its queue and its task open while the worker runs. The
@@ -59,7 +59,7 @@ PID liveness, or heartbeat age (unlike a lease, which a heartbeat CAN mark `leas
 though even a stalled lease still blocks nobody but its own kernel lock) — a timeout can't distinguish
 "went quiet for a good reason" from "abandoned," and guessing wrong is the 2026-07-25 dogfood incident
 this authority exists to fix: the loop adopted a task a founder had claimed, because claim held no
-lease and left no record, so `AssignLoopTaskOnly` (`internal/tasks/audit.go`) saw a free flock
+lease and left no record, so `AssignLoopTaskExcept` (`internal/tasks/audit.go`) saw a free flock
 and took it.
 
 ## How claim and lease interact — claim wins unconditionally
@@ -214,6 +214,8 @@ names the task and `coop fork rm <fork> --force`. A box's task tools refuse it i
 host command.
 
 ## Changelog
+
+- 2026-12-25 — Verified the assignment and interrupted completion entry points after private checkout migration.
 - 2026-12-23 — Kept loop assignments bound to their acquired folders through terminal validation and receipt publication.
 - 2026-12-12 — a task folder without its identity file counts as replaced in a fork discard (`assignedFolderReplaced`): the inode-only fallback failed on Linux, which reuses a deleted folder's inode
 - 2026-12-12 — `coop fork rm --force` ends an assignment into a whole queue deleted and not added again (`evalSymlinksOfGone`, `currentTaskOrGoneQueue`) (task 2026-12-12-let-coop-fork-rm-finish-when-the-fork-s-whole-ta). Checked lease.go and discard.go.

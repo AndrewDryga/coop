@@ -56,7 +56,7 @@ type Authority struct {
 	// inside Workspace.
 	QueueRoots []string
 	// Assigned is the task the launching iteration already leases host-side (the loop's
-	// AssignLoopTaskOnly). Mutations on it run under that lease; the server never takes a second
+	// AssignLoopTaskExcept). Mutations on it run under that lease; the server never takes a second
 	// one on the same id. Empty when nothing is assigned: then every mutation leases for itself.
 	Assigned string
 	// AssignedRoot identifies the exact leased queue in a multi-project workspace.

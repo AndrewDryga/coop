@@ -43,7 +43,7 @@ func TestReviewRepeatedFindingAfterReclose(t *testing.T) {
 			root := filepath.Join(repo, tasks.TasksRoot)
 			taskForLease(t, root, tasks.StateTodo, "subject")
 			assign := func() tasks.TaskAssignment {
-				a, err := tasks.AssignLoopTaskOnly([]string{root}, tasks.TaskLeaseOwner{RunID: "repeat-test", PID: os.Getpid()}, "subject")
+				a, err := tasks.AssignLoopTaskExcept([]string{root}, tasks.TaskLeaseOwner{RunID: "repeat-test", PID: os.Getpid()}, "subject", nil)
 				if err != nil || a.Lease == nil {
 					t.Fatalf("assign: %v", err)
 				}

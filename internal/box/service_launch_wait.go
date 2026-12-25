@@ -29,7 +29,7 @@ func LockServiceLaunch(ctx context.Context, repo string) (func(), error) {
 // serviceStartsNeedBarrier reports whether a service start in workspace still has to wait for every box
 // working there (the exclusive side of the workspace's launch lock, which each box holds shared for its
 // life). Docker resolves each repository bind of a start as a subpath of one volume bound to the
-// workspace (composeSnapshot), and refuses a path that a link sends outside it, at every start and
+// workspace (composeSourceSnapshot), and refuses a path that a link sends outside it, at every start and
 // restart. A link that stays inside, to a file the box sees only as a decoy, is followed, though, and
 // only kernel filesystem protection keeps a service from reading the real file then. So a host without
 // it keeps the old barrier: validation and Docker opening the mounts happen while no box can swap a path.
@@ -302,10 +302,6 @@ func (e *ServiceLaunchBusy) Say() (title string, details []string) {
 // lock too, and a box may only hold prompts, in this session or any other. Counting those made two
 // sessions wait on each other. Of a session's own boxes only a parked one counts. own reports that parked
 // boxes of its own session are all there is. An unreadable record names nobody; the wait is still real.
-func serviceLaunchHolders(repo string, project bool, except, source string) (busy *ServiceLaunchBusy, own bool) {
-	return RunSpec{}.serviceLaunchHolders(repo, project, except, source)
-}
-
 func (spec RunSpec) serviceLaunchHolders(repo string, project bool, except, source string) (*ServiceLaunchBusy, bool) {
 	private := !project && spec.gateCheckout != nil && editorKind(spec.ActivityKind) && repo == spec.Repo
 	if private {

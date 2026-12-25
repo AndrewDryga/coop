@@ -598,3 +598,15 @@ command = "./run"`, []string{"check", "service/api/check", "service/bin/node", "
 		})
 	}
 }
+
+func ReadClaudeCommands(settings []byte) ClaudeCommands {
+	return readClaudeCommands(settings, ".")
+}
+
+func ReadClaudeMCPCommands(list []byte) ClaudeCommands {
+	return readClaudeMCPCommands(list, ".")
+}
+
+func ReadCodexCommands(settings []byte) ClaudeCommands {
+	return readCodexCommands(settings, ".")
+}

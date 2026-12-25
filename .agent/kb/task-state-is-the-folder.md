@@ -3,7 +3,7 @@ name: task-state-is-the-folder
 description: a task's state IS its directory; a bare `mv` to a missing state dir silently corrupts the queue
 subsystem: tasks
 sources: [internal/tasks/dir.go, internal/tasks/cmd.go, internal/tasks/queue.go, internal/tasks/projection.go, internal/cli/context.go, internal/cli/session_tasks.go, internal/tasks/wait.go, internal/tasks/audit.go, internal/tasks/session_claim.go, internal/tasks/completion_checklist.go, internal/loop/report.go, internal/loop/banners.go, internal/cli/fork_loop_report.go, .agent/skills/sweep/queue-guard.sh, internal/tasks/reopen.go, internal/tasks/blocked_periods.go]
-updated: 2026-12-18
+updated: 2026-12-25
 ---
 A task is a folder, and its STATE is which directory it sits in: `00_todo/` `10_in_progress/`
 `50_blocked/` `99_done/` (the numeric prefix only sorts `ls` in lifecycle order). Moving the folder
@@ -41,7 +41,7 @@ time holds nothing back, because a typo must not hide a task for good (`coop tas
 Only the two claims look at `not_before` on their own (`claimRefusal`, `ClaimSessionTask`): they
 refuse a todo task before its time, with no flag past it, and they do not look at `waits_on`. The
 listing and the board mark the time on a todo task only. When every task left is one that waits and
-at least one waits only for its time, `AssignLoopTaskOnly` reports a drained queue, not
+at least one waits only for its time, `AssignLoopTaskExcept` reports a drained queue, not
 foreign-held work, so the run still gets its final review. A todo task only its time holds back
 (`queueIndex.notYetDue`, listed by `TasksNotYetDue`) is not work left over: the loop's closing
 verdict and exit status leave it out, so a run that leaves only such tasks passes with status 0
@@ -105,6 +105,8 @@ argument boundaries before extracting queue flags, then resolves task metadata b
 Git status; task paths still append last so route reasons and scope ordering stay stable.
 
 ## Changelog
+
+- 2026-12-25 — Checked time-based queue selection through AssignLoopTaskExcept.
 - 2026-12-12 — `MoveTaskDir` notes each move into or out of blocked with its time, read back as
   `blocked_periods` (task 2026-12-12-record-when-a-task-was-blocked-and-when-it-was-a). Checked
   against cmd.go, blocked_periods.go, snapshot.go and watch.go.

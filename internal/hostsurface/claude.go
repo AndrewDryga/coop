@@ -106,16 +106,12 @@ func (c ClaudeCommands) Notes(exists func(rel string) bool) []string {
 	return notes
 }
 
-// ReadClaudeCommands reads every command in a settings document. For each simple command on a
+// readClaudeCommands reads every command in a settings document. For each simple command on a
 // line (split at && || ; | & and line breaks) it names the program when that is a path, the script
 // an interpreter or a runner is given (bash x.sh, node tools/hook.js, npx tsx x.ts, uv run x.py),
 // and a file read with . or source. cd with a literal folder moves the paths that follow. Only
 // literal paths count. One level only: what a named file itself runs is not followed. Settings that
 // do not parse as JSON name nothing, as Claude Code runs nothing from them.
-func ReadClaudeCommands(settings []byte) ClaudeCommands {
-	return readClaudeCommands(settings, ".")
-}
-
 func readClaudeCommands(settings []byte, project string) ClaudeCommands {
 	var doc any
 	if json.Unmarshal(settings, &doc) != nil {
@@ -156,15 +152,11 @@ func (r *commandReader) commands() ClaudeCommands {
 	return ClaudeCommands{Targets: slices.Sorted(maps.Keys(r.targets)), Unread: r.unreadRows, Runners: r.runners}
 }
 
-// ReadClaudeMCPCommands reads the command of every server in an MCP server list (.mcp.json):
+// readClaudeMCPCommands reads the command of every server in an MCP server list (.mcp.json):
 // "command" is the program and "args" its arguments, run with no shell, in the project's folder.
-// They are read as ReadClaudeCommands reads one simple command, so node tools/server.js names
+// They are read as readClaudeCommands reads one simple command, so node tools/server.js names
 // tools/server.js. A word with a $ is expanded by Claude Code from the environment and is no
 // literal path. A server reached by URL runs nothing.
-func ReadClaudeMCPCommands(list []byte) ClaudeCommands {
-	return readClaudeMCPCommands(list, ".")
-}
-
 func readClaudeMCPCommands(list []byte, project string) ClaudeCommands {
 	var doc struct {
 		Servers map[string]json.RawMessage `json:"mcpServers"`

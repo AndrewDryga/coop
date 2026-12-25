@@ -517,10 +517,6 @@ func writeServiceShadowOverride(plans *shadowPlans, repo string, decoys map[stri
 
 // A sidecar may restart long after the per-command Compose snapshot is removed. Its .coopignore
 // bind therefore needs an immutable, host-private source that survives the command lifetime.
-func durableServicePolicySnapshot(data []byte) (string, error) {
-	return serviceDecoy{}.policyFile(data)
-}
-
 func (d serviceDecoy) policyFile(data []byte) (string, error) {
 	root, err := serviceStateRoot("policies")
 	if err != nil {

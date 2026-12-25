@@ -1,6 +1,7 @@
 package box
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -315,6 +316,10 @@ func TestSourceSettingsAuthority(t *testing.T) {
 		return sourceAuthority(snap, p)
 	}
 	before := digest()
+	putHostFile(t, host, ".codex/config.toml", "# reserved at the root", 0644)
+	if digest() != before {
+		t.Fatal("filling an existing root reservation invalidated an independent review")
+	}
 	putHostFile(t, host, "new/.Codex/skills/demo/SKILL.md", "skill", 0644)
 	if digest() != before {
 		t.Fatal("creating a skill invalidated this session")
@@ -366,4 +371,12 @@ func TestSourceFirstCensus(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertSource(t, work, "source", "saved again")
+}
+
+func openSourceEdits(ctx context.Context, host, work, stage string, views, private []string, resume bool) (*sourceEdits, error) {
+	return openSourceBaseline(ctx, host, work, stage, views, private, resume, nil, false, nil)
+}
+
+func (e *sourceEdits) reconcile(ctx context.Context, names []string) (sourceChanges, error) {
+	return e.reconcileAt(ctx, names, e.Git)
 }

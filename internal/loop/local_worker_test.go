@@ -321,7 +321,7 @@ func TestDebugReopensOnlyTheFailedAssignment(t *testing.T) {
 	c.runID = "debug"
 	c.net = newNetworkLog()
 	owner := tasks.TaskLeaseOwner{RunID: c.runID, PID: os.Getpid(), Provider: "claude"}
-	a, err := tasks.AssignLoopTaskOnly([]string{root}, owner, "subject")
+	a, err := tasks.AssignLoopTaskExcept([]string{root}, owner, "subject", nil)
 	if err != nil || a.Lease == nil {
 		t.Fatalf("assign: %v", err)
 	}

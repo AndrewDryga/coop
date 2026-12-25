@@ -53,8 +53,8 @@ func CodexHostFile(rel string) (trigger string, ok bool) {
 	return "", false
 }
 
-// ReadCodexCommands reads what a Codex settings file (config.toml) runs: the command of every hook
-// under hooks, read as ReadClaudeCommands reads one; for every server under mcp_servers its command
+// readCodexCommands reads what a Codex settings file (config.toml) runs: the command of every hook
+// under hooks, read as readClaudeCommands reads one; for every server under mcp_servers its command
 // and args, run with no shell in the server's cwd or the project's folder, and the shell command
 // that prints the headers of a server reached by URL (http_headers_helper); the notify program;
 // and the Node program of js_repl_node_path, a path that starts in the .codex folder. Settings
@@ -64,10 +64,6 @@ func CodexHostFile(rel string) (trigger string, ok bool) {
 // Not read, because Codex 0.177 runs nothing from them in a project's file: model_providers and
 // profiles, which it drops there, and an agent role file (agents.<role>.config_file,
 // agents/*.toml), from which it applies the instructions and the model only.
-func ReadCodexCommands(settings []byte) ClaudeCommands {
-	return readCodexCommands(settings, ".")
-}
-
 func readCodexCommands(settings []byte, project string) ClaudeCommands {
 	var doc map[string]any
 	if toml.Unmarshal(settings, &doc) != nil {

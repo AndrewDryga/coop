@@ -197,7 +197,7 @@ func TestInitHookAmbientCheckoutDoesNotRedirectSetup(t *testing.T) {
 	if len(plan.Effects) == 0 || plan.activateHooks(repo) != nil {
 		t.Fatal("could not activate in the reviewed checkout")
 	}
-	if scaffold.HooksPath(repo) != ".githooks" || scaffold.HooksPath(other) != "other-hooks" {
+	if checkedHookPath(t, repo) != ".githooks" || checkedHookPath(t, other) != "other-hooks" {
 		t.Fatal("changed another checkout's hook setting")
 	}
 }
@@ -260,7 +260,7 @@ func TestOrdinaryInitHookApproval(t *testing.T) {
 			case "configured":
 				want = f.hooks
 			}
-			if got := scaffold.HooksPath(repo); got != want {
+			if got := checkedHookPath(t, repo); got != want {
 				t.Fatalf("hooksPath = %q, want %q", got, want)
 			}
 			settings := filepath.Join(repo, ".claude/settings.json")
@@ -286,7 +286,7 @@ func TestOrdinaryInitHookApproval(t *testing.T) {
 					t.Fatal(err)
 				}
 				setup()
-				if len(groups()) != 0 || scaffold.HooksPath(repo) != "" {
+				if len(groups()) != 0 || checkedHookPath(t, repo) != "" {
 					t.Fatal("declined files reactivated")
 				}
 				return
@@ -295,7 +295,7 @@ func TestOrdinaryInitHookApproval(t *testing.T) {
 				if err := os.WriteFile(filepath.Join(repo, hook), []byte("changed"), 0755); err != nil {
 					t.Fatal(err)
 				}
-				if _, err := r.Publish(t.Context()); err == nil || scaffold.HooksPath(repo) != "" {
+				if _, err := r.Publish(t.Context()); err == nil || checkedHookPath(t, repo) != "" {
 					t.Fatal("stale approval applied")
 				}
 				return
@@ -303,7 +303,7 @@ func TestOrdinaryInitHookApproval(t *testing.T) {
 			if _, err := r.Publish(t.Context()); err != nil {
 				t.Fatal(err)
 			}
-			if len(groups()) != 0 || scaffold.HooksPath(repo) != ".githooks" {
+			if len(groups()) != 0 || checkedHookPath(t, repo) != ".githooks" {
 				t.Fatal("did not enable reviewed hooks")
 			}
 			if _, err := os.Stat(settings); err != nil {
@@ -355,4 +355,13 @@ func TestInitHookApplyDefersCustomClaudeGate(t *testing.T) {
 	if _, err := groups[0].Publish(t.Context()); err == nil {
 		t.Fatal("stale gate mode accepted")
 	}
+}
+
+func checkedHookPath(t *testing.T, repo string) string {
+	t.Helper()
+	value, set, err := scaffold.ReadHooksPath(repo)
+	if err != nil || set != (value != "") {
+		t.Fatalf("read core.hooksPath: %q, set %t, %v", value, set, err)
+	}
+	return value
 }

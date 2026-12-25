@@ -68,12 +68,6 @@ type rebasePath struct {
 	from, to, oldMode, newMode string
 }
 
-// Collect the complete delta before deciding whether any part needs review.
-// Tracked editor settings remain ordinary Git edits.
-func ReviewRebase(ctx context.Context, parent string, id forkspace.Identity, before, after, request string) (HostFilesReview, error) {
-	return ReviewForkUpdate(ctx, parent, id, before, after, request, "", "")
-}
-
 // ReviewForkUpdate binds approval to the worker or reviewer that supplied the commits.
 func ReviewForkUpdate(ctx context.Context, parent string, id forkspace.Identity, before, after, request, digest, worker string) (HostFilesReview, error) {
 	var empty HostFilesReview

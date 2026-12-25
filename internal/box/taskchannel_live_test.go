@@ -144,7 +144,7 @@ func taskChannelLiveInARealBox(t *testing.T, rt runtime.Runtime, kernel bool) {
 		owner := tasks.TaskLeaseOwner{RunID: id, PID: os.Getpid(), Provider: "codex", Target: "codex"}
 		var lease *tasks.TaskLease
 		if id == "mine" {
-			assignment, assignErr := tasks.AssignLoopTaskOnly([]string{queue}, owner, id)
+			assignment, assignErr := tasks.AssignLoopTaskExcept([]string{queue}, owner, id, nil)
 			lease, err = assignment.Lease, assignErr
 		} else {
 			lease, _, err = tasks.TryTaskLease(queue, item, owner)
@@ -359,7 +359,7 @@ hidden /workspace/` + assignment + `/proposals/hidden
 		return got
 	}
 	begin := func(id string) *run {
-		assignment, err := tasks.AssignLoopTaskOnly([]string{queue}, tasks.TaskLeaseOwner{RunID: id, PID: os.Getpid(), Provider: "codex", Target: "codex"}, "mine")
+		assignment, err := tasks.AssignLoopTaskExcept([]string{queue}, tasks.TaskLeaseOwner{RunID: id, PID: os.Getpid(), Provider: "codex", Target: "codex"}, "mine", nil)
 		lease := assignment.Lease
 		if err != nil || lease == nil {
 			t.Fatalf("assign %s: %v", id, err)

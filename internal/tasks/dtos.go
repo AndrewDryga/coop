@@ -30,7 +30,7 @@ type QueuedTask struct {
 // QueueState reads the queue union once, tallying it and selecting the authoritative next task.
 // An interrupted task wins globally, even when an earlier subproject queue still has todo work;
 // a todo task's priority comes next, and ties preserve queue order and ReadTaskTree's stable ID
-// order — the order AssignLoopTaskOnly claims in, so cli's banner cannot disagree about what's
+// order — the order AssignLoopTaskExcept claims in, so cli's banner cannot disagree about what's
 // next.
 func QueueState(hosts []string) (TaskCounts, QueuedTask, bool, error) {
 	var total TaskCounts

@@ -254,7 +254,7 @@ func TestRebaseReviewNestedCommands(t *testing.T) {
 	after := forkspace.GitOut(ws, "rev-parse", "HEAD")
 	git("-C", ws, "checkout", "-q", "--detach", before)
 	read := func(request string) HostFilesReview {
-		review, err := ReviewRebase(t.Context(), spec.ActivityRepo, id, before, after, request)
+		review, err := ReviewForkUpdate(t.Context(), spec.ActivityRepo, id, before, after, request, "", "")
 		if err != nil || len(review.Changes) != 2 {
 			t.Fatalf("nested review: %v %+v", err, review.Changes)
 		}
@@ -368,7 +368,7 @@ command = "./script"
 	put("service/api/tools/notify.sh", "old\n")
 	before := commit()
 	review := func(head string) HostFilesReview {
-		r, err := ReviewRebase(t.Context(), spec.ActivityRepo, id, before, head, "fixed")
+		r, err := ReviewForkUpdate(t.Context(), spec.ActivityRepo, id, before, head, "fixed", "", "")
 		if err != nil {
 			t.Fatal(err)
 		}

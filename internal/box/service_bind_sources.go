@@ -223,13 +223,13 @@ func workspaceRoots(workspace string) (spelled, root string, err error) {
 }
 
 // serviceWorkspaceVolume is the volume every private Compose snapshot adds: a local volume bound to the
-// canonical workspace, which each repository bind becomes a subpath of (composeSnapshot). Compose names
+// canonical workspace, which each repository bind becomes a subpath of (composeSourceSnapshot). Compose names
 // it after the project (<project>_coop-workspace), so each Compose project, a session's or a loop's
 // included, has its own, and it goes with the project's volumes. The name is Coop's: a project's file
 // may not declare or use it (checkReservedVolumes).
 const serviceWorkspaceVolume = "coop-workspace"
 
-// composeSnapshot is the file Compose runs instead of the project's own. Every bind becomes a subpath
+// composeSourceSnapshot is the file Compose runs instead of the project's own. Every bind becomes a subpath
 // of serviceWorkspaceVolume, so Docker itself resolves the path under the workspace each time it starts
 // the container, a restart included (Docker Engine 26 or later): it follows a link that stays inside and
 // refuses one that leads out. The subpath is the declared source's place in the workspace, worked out
@@ -243,10 +243,6 @@ const serviceWorkspaceVolume = "coop-workspace"
 //
 // inspect is for a snapshot nothing starts from (port discovery, teardown). Such a source is then left
 // out of it, never kept as a bind, so stopping services does not depend on how a source is spelled.
-func composeSnapshot(workspace, file string, data []byte, inspect bool) ([]byte, error) {
-	return composeSourceSnapshot(workspace, file, data, inspect, nil)
-}
-
 func composeSourceSnapshot(workspace, file string, data []byte, inspect bool, view *serviceView) ([]byte, error) {
 	var doc map[string]any
 	if err := yaml.Unmarshal(data, &doc); err != nil {

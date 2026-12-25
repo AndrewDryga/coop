@@ -299,7 +299,7 @@ func prepareServiceFilesystemStart(ctx context.Context, rt runtime.Runtime, repo
 	deferred, _ := ctx.Value(deferServiceShadowsKey{}).(bool)
 	fallback := func() (*serviceFilesystemStart, error) {
 		// Without kernel protection a link that stays in the workspace can still reach a hidden file
-		// (composeSnapshot), so this start has to hold the workspace's barrier, as on a host without it.
+		// (composeSourceSnapshot), so this start has to hold the workspace's barrier, as on a host without it.
 		if !holdsWorkspace(ctx) {
 			return nil, errServiceStartNeedsBarrier
 		}

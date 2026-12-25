@@ -1463,3 +1463,7 @@ func TestAForkTakesNoTaskWithAnUnreadableReopenRecord(t *testing.T) {
 		t.Fatalf("fork assignment = %q, %v; want z-next", fork.Task.Item.ID, err)
 	}
 }
+
+func AssignLoopTaskOnly(hosts []string, owner TaskLeaseOwner, onlyID string) (TaskAssignment, error) {
+	return AssignLoopTaskExcept(hosts, owner, onlyID, nil)
+}

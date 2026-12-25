@@ -884,3 +884,7 @@ func TestUnblockRefusesToAcceptAForkCommitItCannotVouchFor(t *testing.T) {
 		}
 	})
 }
+
+func ReconcileInterruptedCompletions(hosts []string) error {
+	return RecoverInterruptedCompletions(hosts, nil)
+}

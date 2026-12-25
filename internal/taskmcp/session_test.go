@@ -578,7 +578,7 @@ func TestAssignmentFollowsMovesButRefusesAReplacementDuringCompletion(t *testing
 		t.Run(replace, func(t *testing.T) {
 			root := queue(t, map[string]string{"mine": tasks.StateTodo})
 			workspace := filepath.Dir(filepath.Dir(root))
-			a, err := tasks.AssignLoopTaskOnly([]string{root}, tasks.TaskLeaseOwner{RunID: "work", PID: os.Getpid(), Provider: "codex", Target: "codex"}, "mine")
+			a, err := tasks.AssignLoopTaskExcept([]string{root}, tasks.TaskLeaseOwner{RunID: "work", PID: os.Getpid(), Provider: "codex", Target: "codex"}, "mine", nil)
 			if err != nil || a.Lease == nil {
 				t.Fatalf("assign: %v", err)
 			}
@@ -651,7 +651,7 @@ func TestAssignedTaskOutputHandoff(t *testing.T) {
 	for _, op := range []string{"complete", "block", "wait", "external", "replacement", "retry"} {
 		t.Run(op, func(t *testing.T) {
 			root, _ := committedQueue(t, map[string]string{"mine": tasks.StateTodo, "other": tasks.StateTodo})
-			a, err := tasks.AssignLoopTaskOnly([]string{root}, tasks.TaskLeaseOwner{RunID: "work", PID: os.Getpid(), Provider: "codex", Target: "codex"}, "mine")
+			a, err := tasks.AssignLoopTaskExcept([]string{root}, tasks.TaskLeaseOwner{RunID: "work", PID: os.Getpid(), Provider: "codex", Target: "codex"}, "mine", nil)
 			if err != nil || a.Lease == nil {
 				t.Fatalf("assign: %v", err)
 			}
