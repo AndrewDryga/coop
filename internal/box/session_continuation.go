@@ -83,7 +83,7 @@ func (g *GateCheckout) ContinueSession(ctx context.Context) error {
 		if p.Authorized || p.Attempted != 0 {
 			return ErrHostFilesChanged
 		}
-		if d.record.Session.Kind == forkspace.ExecutionACP {
+		if editorKind(d.record.Session.Kind) {
 			d.record.Declined, _ = e.editorVersion(ctx)
 			if err := d.write(); err != nil {
 				return err

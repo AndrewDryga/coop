@@ -160,7 +160,15 @@ func TestEditorCheckoutRequiresRetirement(t *testing.T) {
 }
 
 func TestEditorCheckoutBetweenTurns(t *testing.T) {
+	t.Run("local", func(t *testing.T) { testEditorTurns(t, false) })
+	t.Run("fork", func(t *testing.T) { testEditorTurns(t, true) })
+}
+func testEditorTurns(t *testing.T, fork bool) {
 	cfg, rt, spec := editorFixture(t)
+	if fork {
+		spec, _ = forkSessionFixture(t)
+		spec.ActivityKind, spec.ActivitySession, spec.Workdir = forkspace.ExecutionForkACP, "acp-session", spec.Repo
+	}
 	ctx := t.Context()
 	e, err := OpenEditorCheckout(cfg, rt, spec, "")
 	if err != nil {
@@ -243,7 +251,7 @@ func TestEditorCheckoutBetweenTurns(t *testing.T) {
 	if _, err = groups[0].Publish(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if !signed || EditorReviewPending(spec.Repo, request) {
+	if signed == fork || EditorReviewPending(spec.Repo, request) {
 		t.Fatal("stuck on approval")
 	}
 	resume()
@@ -265,4 +273,51 @@ func TestEditorCheckoutBetweenTurns(t *testing.T) {
 	putHostFile(t, work, file, `{"env":{"COOP_TEST":"on"}}`, 0644)
 	publish(false)
 	assertSource(t, spec.Repo, "source", "after approval")
+}
+
+func TestForkEditorCheckout(t *testing.T) {
+	cfg, rt, _ := editorFixture(t)
+	spec, id := forkSessionFixture(t)
+	spec.ActivityKind, spec.ActivitySession, spec.Workdir = forkspace.ExecutionForkACP, "acp-session", spec.Repo
+	editor, err := OpenEditorCheckout(cfg, rt, spec, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	service := editor.ServiceSpec(RunSpec{SupervisorID: "session"})
+	if service.Repo != editor.Workspace() || service.ActivityRepo != spec.ActivityRepo || service.ForkName != id.Name || service.PolicyRepo != spec.Repo || service.ForkGeneration != string(id.Generation) || service.ActivityKind != spec.ActivityKind {
+		t.Fatal("wrong editor service binding")
+	}
+	lease, err := editor.Lend()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lease.Close()
+	wrong := spec
+	wrong.ForkGeneration = "replacement"
+	if g, _, err := AttachEditorCheckout(cfg, rt, wrong, editor.Key(), lease); err == nil {
+		g.Close()
+		t.Fatal("lent to another generation")
+	}
+	g, run, err := AttachEditorCheckout(cfg, rt, spec, editor.Key(), lease)
+	if err != nil {
+		t.Fatal(err)
+	}
+	putHostFile(t, run.Repo, "source", "from editor", 0644)
+	localFixtureGit(t, run.Repo, "commit", "--only", "-qm", "editor change", "--", "source")
+	if err := g.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := lease.Close(); err != nil {
+		t.Fatal(err)
+	}
+	stopped, err := editor.Stop(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stopped.Close()
+	if err := stopped.PublishSession(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	assertSource(t, spec.Repo, "source", "from editor")
+	assertSource(t, spec.ActivityRepo, "source", "start")
 }

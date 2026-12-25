@@ -130,14 +130,34 @@ func validateWorkspaceStore(g *GateCheckout, workspace string) error {
 // Both service and adapter bind checks must exclude the entire original
 // directory, even when there are no Git administration roots to add.
 func (scope gateMountScope) folderParents(workspace string) ([]string, error) {
-	parent, err := canonicalProjectDir(scope.parent)
-	if err != nil || scope.fork != scope.parent || !sameDirectory(workspace, scope.draft) || !scope.folder.sameFolder(parent) {
+	parent, err := canonicalProjectDir(scope.fork)
+	if err != nil || !sameDirectory(workspace, scope.draft) || !scope.folder.sameFolder(parent) {
 		return nil, errors.Join(err, ErrHostFilesChanged)
+	}
+	parents := []string{parent}
+	if scope.parent != scope.fork {
+		repo, id, err := forkspace.ResolveProjectBinding(scope.fork)
+		if err != nil || id == nil || repo != scope.parent {
+			return nil, errors.Join(err, ErrHostFilesChanged)
+		}
+		if _, err := os.Lstat(filepath.Join(repo, ".git")); errors.Is(err, os.ErrNotExist) {
+			root, err := canonicalProjectDir(repo)
+			if err != nil {
+				return nil, err
+			}
+			parents = append(parents, root)
+		} else {
+			roots, err := excludedProjectRoots(repo)
+			if err != nil {
+				return nil, err
+			}
+			parents = append(parents, roots...)
+		}
 	}
 	if _, err := os.Lstat(filepath.Join(workspace, ".git")); !errors.Is(err, os.ErrNotExist) {
 		if err := forkspace.ValidateIndependentGit(workspace); err != nil {
 			return nil, err
 		}
 	}
-	return []string{parent}, nil
+	return parents, nil
 }

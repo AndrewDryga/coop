@@ -40,6 +40,10 @@ func (s *sessionBinding) lockWorkspace(ws string) (func(), error) {
 		release()
 		return nil, err
 	}
+	if err := forkspace.RequireNoWorkspaceReservationLocked(s.Fork.Project, s.Fork.ID); err != nil {
+		release()
+		return nil, err
+	}
 	return release, nil
 }
 
@@ -63,7 +67,12 @@ func resolveSessionFork(spec RunSpec) (sessionFork, error) {
 		return fork, err
 	}
 	if fork.Project != "" {
-		return fork, forkspace.PrepareForkObjects(spec.Repo)
+		release, err := s.lockWorkspace(spec.Repo)
+		if err != nil {
+			return fork, err
+		}
+		defer release()
+		return fork, forkspace.EnsurePrivateObjectsLocked(fork.Project, fork.ID)
 	}
 	return fork, nil
 }

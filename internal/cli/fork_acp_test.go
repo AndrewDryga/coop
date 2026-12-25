@@ -259,3 +259,25 @@ func TestForkACPEditorChildStoppedBySupervisorIsQuiet(t *testing.T) {
 		})
 	}
 }
+
+func TestForkACPFixedHooksCheckpoint(t *testing.T) {
+	ctrl := newForkACPControl(&config.Config{ConfigDir: t.TempDir()}, agents.Target{Provider: "codex"}, t.TempDir())
+	hooks := fixedForkACPHooks(ctrl, t.TempDir(), t.TempDir())
+	ended := 0
+	ctrl.OnTurnEnd(func() { ended++ })
+	ctrl.Notify("Pending checkout")
+	line := []byte(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s","update":{}}}`)
+	if got, _ := hooks.ToEditor(line); !strings.Contains(string(got), "Pending checkout") || !strings.HasSuffix(string(got), string(line)) {
+		t.Fatalf("missing notice or native update %s", got)
+	}
+	hooks.PromptForwarded([]byte(`{"id":1,"method":"session/prompt","params":{"sessionId":"a"}}`), false)
+	hooks.PromptForwarded([]byte(`{"id":2,"method":"session/prompt","params":{"sessionId":"b"}}`), false)
+	hooks.ToEditor([]byte(`{"id":1,"result":{"stopReason":"end_turn"}}`))
+	if ended != 0 {
+		t.Fatal("published while another prompt was active")
+	}
+	hooks.ToEditor([]byte(`{"id":2,"result":{"stopReason":"end_turn"}}`))
+	if ended != 1 {
+		t.Fatalf("checkpoints %d", ended)
+	}
+}

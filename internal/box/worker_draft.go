@@ -178,7 +178,7 @@ func (d *workerDraft) open(ctx context.Context, parent string, id forkspace.Iden
 	}
 	dir := filepath.Join(base, d.record.Name)
 	if d.borrowed {
-		if !d.resumed || d.record.Owner == [2]string{} || worker.session == nil || worker.session.Kind != forkspace.ExecutionACP {
+		if !d.resumed || d.record.Owner == [2]string{} || worker.session == nil || !editorKind(worker.session.Kind) {
 			return nil, ErrHostFilesChanged
 		}
 		if _, err := d.startWriter(ctx, worker.rt); err != nil {

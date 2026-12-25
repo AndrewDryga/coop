@@ -86,8 +86,8 @@ func projectCheckout(repo, base, resume string) (bool, error) {
 // The provider can resume a conversation with a new working copy. Only
 // include the checkout key when there is private Git work to resume too.
 type sessionRun struct {
-	resume, kept string
-	pending      bool
+	resume, kept     string
+	pending, started bool
 }
 
 func (a *app) runSessionCheckout(spec box.RunSpec, launch *sessionRun) (code int, err error) {
@@ -134,6 +134,7 @@ func (a *app) runSessionCheckout(spec box.RunSpec, launch *sessionRun) (code int
 	}
 	before := box.SessionGitFacts(run.Repo)
 	code, runErr := g.Run(a.cfg, a.rt, run)
+	launch.started = code >= 0
 	if before != nil && !spec.Quiet {
 		for _, change := range before.Changes() {
 			ui.Note("Private checkout · %s", change.Row(ui.SafeInline))

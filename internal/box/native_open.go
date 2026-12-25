@@ -41,7 +41,9 @@ func startNativeOpen(ctx context.Context, cfg *config.Config, rt runtime.Runtime
 		return nil, err
 	}
 	endpoint, daemon := rt.ComposeBinding()
-	docker, err := runtime.BindDocker(ctx, rt, endpoint, daemon)
+	// A private checkout freezes the daemon before the broker starts.
+	// Qualify a new launch on that exact daemon, including when pinned.
+	docker, err := runtime.BindDockerForSetup(ctx, rt, endpoint, daemon)
 	if err != nil {
 		return nil, err
 	}

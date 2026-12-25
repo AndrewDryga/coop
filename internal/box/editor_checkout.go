@@ -32,7 +32,7 @@ type EditorCheckout struct {
 // OpenEditorCheckout restores the prior assignment on supervisor re-exec.
 // Only after verifying the old generation is idle may its owner change.
 func OpenEditorCheckout(cfg *config.Config, rt runtime.Runtime, spec RunSpec, key string) (*EditorCheckout, error) {
-	if spec.ActivityKind != forkspace.ExecutionACP || spec.ActivitySession == "" || spec.Ctx == nil {
+	if !editorKind(spec.ActivityKind) || spec.ActivitySession == "" || spec.Ctx == nil {
 		return nil, ErrHostFilesChanged
 	}
 	active := spec.ActivitySession
@@ -81,6 +81,10 @@ func OpenEditorCheckout(cfg *config.Config, rt runtime.Runtime, spec RunSpec, ke
 	return &EditorCheckout{g: g, rt: bound, stop: stop, cancel: cancel, key: saved.Key}, nil
 }
 
+func editorKind(kind forkspace.ExecutionKind) bool {
+	return kind == forkspace.ExecutionACP || kind == forkspace.ExecutionForkACP
+}
+
 func (e *EditorCheckout) Key() string              { return e.key }
 func (e *EditorCheckout) Workspace() string        { return e.g.dir }
 func (e *EditorCheckout) Runtime() runtime.Runtime { return e.rt }
@@ -89,7 +93,11 @@ func (e *EditorCheckout) Runtime() runtime.Runtime { return e.rt }
 // activity observations stay anchored in the project the user opened.
 func (e *EditorCheckout) ServiceSpec(spec RunSpec) RunSpec {
 	spec.Repo, spec.PolicyRepo, spec.ActivityRepo = e.g.dir, e.g.parent, e.g.parent
-	spec.ActivityKind, spec.ActivitySource = forkspace.ExecutionACP, spec.SupervisorID
+	s := e.g.worker.session
+	spec.ActivityKind, spec.ActivitySession, spec.ActivitySource = s.Kind, s.Session, spec.SupervisorID
+	if fork := s.Fork; fork.Project != "" {
+		spec.ActivityRepo, spec.ForkName, spec.ForkOwner, spec.ForkGeneration = fork.Project, fork.ID.Name, fork.Owner, string(fork.ID.Generation)
+	}
 	spec.gateCheckout = e.g
 	return spec
 }
@@ -99,6 +107,13 @@ func (e *EditorCheckout) Lend() (*os.File, error) {
 	defer e.mu.Unlock()
 	if e.stop == nil {
 		return nil, ErrHostFilesChanged
+	}
+	if s := e.g.worker.session; s.Fork.Project != "" {
+		release, err := s.lockWorkspace(e.g.parent)
+		if err != nil {
+			return nil, err
+		}
+		defer release()
 	}
 	lease := e.g.draft.lock
 	fd, err := unix.FcntlInt(lease.Fd(), unix.F_DUPFD_CLOEXEC, 0)
@@ -140,7 +155,7 @@ func (e *EditorCheckout) Stop(ctx context.Context, cleanup error) (*GateCheckout
 // AttachEditorCheckout does not take ownership of lease. The adapter must
 // keep it open until after closing its child checkout.
 func AttachEditorCheckout(cfg *config.Config, rt runtime.Runtime, spec RunSpec, key string, lease *os.File) (*GateCheckout, RunSpec, error) {
-	if spec.ActivityKind != forkspace.ExecutionACP || spec.ActivitySession == "" || spec.ActivityRepo != spec.Repo || spec.PolicyRepo != "" || lease == nil || spec.Ctx == nil {
+	if !editorKind(spec.ActivityKind) || spec.ActivitySession == "" || spec.PolicyRepo != "" || lease == nil || spec.Ctx == nil {
 		return nil, RunSpec{}, ErrHostFilesChanged
 	}
 	saved, s, err := readSavedSession(spec.Repo, key)

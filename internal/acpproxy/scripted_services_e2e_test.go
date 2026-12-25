@@ -155,7 +155,17 @@ func TestScriptedForkACPRemovesItsOwnServices(t *testing.T) {
 	if len(supervisors) != 1 {
 		t.Fatalf("box runs name supervisors %q, want the fork session's one", supervisors)
 	}
-	servicesTeardown(t, calls, ws, supervisors[0])
+	workspace := ""
+	for _, arg := range calls[firstBoxRun(calls, supervisors[0])] {
+		if src, ok := strings.CutSuffix(arg, ":"+ws); ok {
+			workspace = src
+		}
+	}
+	if !filepath.IsAbs(workspace) || workspace == repo || workspace == ws || !strings.Contains(workspace, "/local-sessions/") {
+		t.Fatalf("lost private fork checkout: %q", workspace)
+	}
+	servicesTeardown(t, calls, workspace, supervisors[0])
+	assertNeverSelectsProject(t, calls, box.ComposeProjectFor(ws, supervisors[0]))
 	for _, project := range []string{box.ComposeProjectFor(repo, supervisors[0]), box.ComposeProject(repo), box.ComposeProject(ws)} {
 		assertNeverSelectsProject(t, calls, project)
 	}

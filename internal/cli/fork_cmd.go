@@ -1054,7 +1054,7 @@ func (a *app) forkCreate(args []string) (code int, err error) {
 	a.sweepBeforeFirstBox(ws) // a killed session's services in this fork would break the ones about to start
 	checkout := &sessionRun{}
 	code, err = a.launchBox(spec, checkout)
-	agentRan = code >= 0 // runBox says -1 when it stops before the box runs; otherwise it is the box's exit
+	agentRan = checkout.started
 	if err == nil {
 		var rememberErr error
 		if captureNewSession {
@@ -1287,6 +1287,16 @@ func (a *app) forkACPRun(name string, rest []string) (int, error) {
 	// editor's model and effort selectors choose from there. A preset fork's supervisor names each
 	// child's preset and ladder rung in the environment, as coop acp's does.
 	innerProcess := os.Getenv("COOP_ACP_INNER") != ""
+	if innerProcess {
+		lease, err := inheritedEditorLease()
+		if err != nil {
+			return 1, err
+		}
+		if lease != nil {
+			a.editorLease = lease
+			defer func() { _ = lease.file.Close(); a.editorLease = nil }()
+		}
+	}
 	// An editor session's own launch supervises its boxes (superviseForkACP); a supervised child, a
 	// session daemon's child and a read-only session run their one box here.
 	supervised := !innerProcess && sessionsvc.RunIDFromEnv() == "" && !repositoryReadOnly
@@ -1510,7 +1520,7 @@ func (a *app) forkACPRun(name string, rest []string) (int, error) {
 		}
 	}
 	if supervised {
-		return a.superviseForkACP(repo, ws, name, t, presetName, peers, scope, capture)
+		return a.superviseForkACP(repo, ws, identity, t, presetName, peers, scope, capture)
 	}
 	code, err := a.runBox(spec)
 	if code >= 0 { // the box ran, so an agent has now worked in this fork (see forkctl.NoteForkStart)

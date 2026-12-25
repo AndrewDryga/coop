@@ -15,6 +15,7 @@ import (
 
 	"github.com/AndrewDryga/coop/internal/acpctl"
 	"github.com/AndrewDryga/coop/internal/box"
+	"github.com/AndrewDryga/coop/internal/forkctl"
 	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/runtime"
 	"github.com/AndrewDryga/coop/internal/ui"
@@ -33,6 +34,8 @@ type editorSession struct {
 	lastWorkspace            string
 	lastRuntime              runtime.Runtime
 	project, supervisor, key string
+	authority                string
+	fork                     *forkspace.Identity
 	owner                    *box.EditorCheckout
 	waitServices             func()
 	initial                  *forkspace.GitFacts
@@ -45,8 +48,8 @@ func (a *app) prepareEditorSession(repo, supervisor string) error {
 	if err != nil || controller {
 		return err
 	}
-	_, fork, err := forkspace.ResolveProjectBinding(repo)
-	if err != nil || fork != nil {
+	authority, fork, err := forkspace.ResolveProjectBinding(repo)
+	if err != nil {
 		return err
 	}
 	var key string
@@ -57,7 +60,7 @@ func (a *app) prepareEditorSession(repo, supervisor string) error {
 	if err != nil || !use {
 		return err
 	}
-	a.editor = &editorSession{project: repo, supervisor: supervisor, key: key, resumed: key != ""}
+	a.editor = &editorSession{project: repo, authority: authority, fork: fork, supervisor: supervisor, key: key, resumed: key != ""}
 	if a.acpResume != nil {
 		a.editor.review = a.acpResume.CheckoutReview
 	}
@@ -76,7 +79,13 @@ func (a *app) lendEditor(ctx context.Context, cmd *exec.Cmd, env *[]string, prov
 	}
 	if s.owner == nil {
 		spec := box.RunSpec{Ctx: ctx, Repo: s.project, ActivityRepo: s.project, ActivityKind: forkspace.ExecutionACP, ActivitySession: "acp-" + s.supervisor, Workdir: s.project, Cache: a.cfg.Cache}
-		spec.TaskTools = a.sessionTaskTools(s.project, provider, os.Getpid())
+		if id := s.fork; id != nil {
+			spec.ActivityRepo, spec.ActivityKind = s.authority, forkspace.ExecutionForkACP
+			spec.ForkName, spec.ForkGeneration = id.Name, string(id.Generation)
+			spec.ForkOwner = forkctl.ForkContainerOwner(s.authority, id.Name, id.Generation)
+		} else {
+			spec.TaskTools = a.sessionTaskTools(s.project, provider, os.Getpid())
+		}
 		owner, err := box.OpenEditorCheckout(a.cfg, a.rt, spec, s.key)
 		if err != nil {
 			return nil, err
@@ -186,6 +195,9 @@ func (a *app) finishEditor(cleanup error, reload bool) (key string, err error) {
 		return s.key, cleanup
 	}
 	s.closed = true
+	if s.fork != nil && s.key != "" && !reload {
+		ui.Note("Resume private work from %s", ui.SafeInline(s.project))
+	}
 	if s.waitServices != nil {
 		s.waitServices()
 	}
@@ -228,7 +240,9 @@ func (a *app) finishEditor(cleanup error, reload bool) (key string, err error) {
 	if s.resumed || g.HasSessionGitWork(s.initial) {
 		ui.Note("Reopen this private checkout with coop shell --resume-checkout %s", s.key)
 	}
-	a.signSession(s.project, commits)
+	if s.fork == nil {
+		a.signSession(s.project, commits)
+	}
 	return key, nil
 }
 

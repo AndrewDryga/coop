@@ -307,7 +307,7 @@ func serviceLaunchHolders(repo string, project bool, except, source string) (bus
 }
 
 func (spec RunSpec) serviceLaunchHolders(repo string, project bool, except, source string) (*ServiceLaunchBusy, bool) {
-	private := !project && spec.gateCheckout != nil && spec.ActivityKind == forkspace.ExecutionACP && repo == spec.Repo
+	private := !project && spec.gateCheckout != nil && editorKind(spec.ActivityKind) && repo == spec.Repo
 	if private {
 		repo = spec.executionWorkspace()
 	}

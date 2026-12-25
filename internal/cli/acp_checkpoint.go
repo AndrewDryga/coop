@@ -182,6 +182,8 @@ func (a *app) checkpointEditor(pool *acpctl.WarmPool, ctrl *acpctl.Control, chan
 		ctrl.Notify(acpctl.MarkdownText(note))
 		return nil
 	}
-	a.signSession(s.project, commits)
+	if s.fork == nil {
+		a.signSession(s.project, commits)
+	}
 	return nil
 }

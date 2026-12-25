@@ -16,6 +16,7 @@ import (
 	agents "github.com/AndrewDryga/coop/internal/agent"
 	"github.com/AndrewDryga/coop/internal/box"
 	"github.com/AndrewDryga/coop/internal/config"
+	"github.com/AndrewDryga/coop/internal/forkspace"
 )
 
 // superviseForkACP gives a local fork the same ACP permission and target-setting
@@ -25,11 +26,12 @@ import (
 // <preset>` does, its ladder, roles and limit rotation included, and stays on it. Its
 // child still takes the forkACP path, which owns the parent's image, fork generation and
 // network policy. scope is what admission covered for a preset.
-func (a *app) superviseForkACP(repo, workspace, name string, target agents.Target, presetName string, peers, scope []agents.Target, capture *box.CapturedEgress) (int, error) {
+func (a *app) superviseForkACP(repo, workspace string, identity forkspace.Identity, target agents.Target, presetName string, peers, scope []agents.Target, capture *box.CapturedEgress) (int, error) {
 	self, err := os.Executable()
 	if err != nil {
 		return 1, err
 	}
+	name := identity.Name
 	superID := newSupervisorID()
 	a.acpCapture = capture
 	a.acpPeers = peers
@@ -74,6 +76,12 @@ func (a *app) superviseForkACP(repo, workspace, name string, target agents.Targe
 	if a.acpSupervise != nil {
 		return a.acpSupervise(inner, ctrl)
 	}
+	if err := a.prepareEditorSession(workspace, superID); err != nil {
+		return 1, err
+	}
+	if s := a.editor; s != nil && (s.authority != repo || s.fork == nil || *s.fork != identity) {
+		return 1, errors.New("fork generation changed after editor admission")
+	}
 	// A preset child starts on the rung the control names now: a limit moves it along the ladder.
 	spawnTarget := func() (agents.Target, string, bool, *acpctl.Control) {
 		if presetName == "" {
@@ -98,6 +106,17 @@ func (a *app) superviseForkACP(repo, workspace, name string, target agents.Targe
 	}
 	a.sweepBeforeFirstBox(workspace) // the fork's own children run their boxes and services in the fork
 	factory := func(ctx context.Context) (*acpproxy.Child, error) {
+		if a.editor != nil {
+			changed, err := a.editor.policyChanged(ctx)
+			if err != nil {
+				return nil, err
+			}
+			if a.editor.requested.Swap(false) || changed {
+				if err := a.checkpointEditor(nil, ctrl, changed); err != nil {
+					return nil, err
+				}
+			}
+		}
 		if err := a.acpBoxWait.refreshStale(ctx); err != nil {
 			acpproxy.Trace("box wait: could not look: %v", err)
 		}
@@ -111,13 +130,16 @@ func (a *app) superviseForkACP(repo, workspace, name string, target agents.Targe
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
 	a.acpBoxWait.start()
+	stopCheckpoints := a.watchEditor(ctx, ctrl, restarter)
 	hooks.HeldCommand = a.acpBoxWait.heldCommand
 	err = acpproxy.RunWith(ctx, os.Stdin, os.Stdout, factory, hooks, acpproxy.RunOpts{NoEditorHostAccess: true, RestrictedNetwork: a.acpRestrictedNetwork(), Restarter: restarter, Stopping: func() { go a.acpBoxWait.close() }, ChildFailed: a.acpBoxWait.childFailedHook()})
+	stopCheckpoints()
 	a.acpBoxWait.close()
 	cleanupErr := a.reapACPBoxes(superID)
 	if cleanupErr == nil {
-		a.removeACPServices(workspace, superID) // the fork's own children ran its services in the fork
+		cleanupErr = a.removeACPServices(workspace, superID)
 	}
+	_, cleanupErr = a.finishEditor(cleanupErr, false)
 	if err != nil && !errors.Is(err, context.Canceled) {
 		return 1, errors.Join(err, cleanupErr)
 	}
@@ -145,9 +167,10 @@ func fixedForkACPHooks(ctrl *acpctl.Control, repo, workspace string) *acpproxy.H
 		AutoReply:        base.AutoReply,
 		ChildReset:       base.ChildReset,
 		PromptHeld:       base.PromptHeld,
+		PromptForwarded:  base.PromptForwarded,
+		PromptCancelled:  base.PromptCancelled, SessionClosed: base.SessionClosed, SessionEnded: base.SessionEnded,
 		ToEditor: func(line []byte) ([]byte, bool) {
-			ctrl.ObserveNativeTargetResponse(line)
-			return line, false
+			return ctrl.ObserveNativeTargetResponse(line), false
 		},
 		FromEditor: func(line []byte) (bool, []byte, []byte, bool) {
 			handled, response, rewritten, restart := forkACPFromEditor(line, repo, workspace)

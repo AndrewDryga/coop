@@ -838,7 +838,14 @@ func (c *Control) ObserveNativeTargetRequest(line []byte) {
 }
 
 // ObserveNativeTargetResponse commits a choice only after the adapter accepts it.
-func (c *Control) ObserveNativeTargetResponse(line []byte) { c.commitNativeTarget(line) }
+func (c *Control) ObserveNativeTargetResponse(line []byte) []byte {
+	c.commitNativeTarget(line)
+	c.finishForwardedTurn(line)
+	if notice := c.noticeFor(line); notice != nil {
+		return append(notice, line...)
+	}
+	return line
+}
 
 func (c *Control) trackNativeOption(id json.RawMessage, configID, value, session string) {
 	if len(id) == 0 {
@@ -1548,6 +1555,12 @@ func (c *Control) captureTurn(line []byte) {
 		}
 		return
 	}
+	c.finishForwardedTurn(line)
+}
+
+// A fixed fork keeps the provider's toolbar but still checkpoints its
+// private workspace when the last admitted prompt receives a reply.
+func (c *Control) finishForwardedTurn(line []byte) {
 	if id := terminalResponseID(line); id != "" {
 		c.mu.Lock()
 		ended := false
