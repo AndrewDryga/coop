@@ -3,7 +3,7 @@ name: provider-live-e2e
 description: Probe installed upstream CLIs with isolated read-only, native-resume, and task-completion workflows
 subsystem: testing
 sources: [Makefile, internal/agent/agent.go, internal/agent/claude.go, internal/agent/codex.go, internal/agent/antigravity.go, internal/agent/antigravity_usage.go, internal/agent/antigravity_credentials.go, internal/agent/grok.go, internal/box/image.go, internal/box/run.go, internal/testutil/liveprovider/credentials.go, internal/testutil/liveprovider/contract.go, internal/testutil/liveprovider/copytree.go, internal/testutil/liveprovider/orchestration.go, internal/testutil/liveprovider/cleanup.go, internal/cli/provider_live_e2e_test.go, internal/cli/provider_consult_live_e2e_test.go, internal/cli/provider_resume_live_e2e_test.go, internal/cli/provider_loop_live_e2e_test.go, internal/cli/provider_network_live_e2e_test.go, internal/loop/live_stream_probe.go, internal/loop/provider_accounts_live_e2e_test.go, internal/loop/provider_accounts_live_credentials_test.go, internal/cli/provider_loop_task_channel_live_test.go, internal/cli/provider_loop_task_observation_live_test.go, internal/acpproxy/e2e_test.go, internal/acpproxy/rpcclient_test.go, live_selection_test.go, internal/box/provider_network_live.go, internal/box/apple_acp_live.go, internal/applevm/seed.go]
-updated: 2026-12-18
+updated: 2026-12-25
 ---
 
 `make provider-live-e2e COOP_LIVE_TARGETS='...'` is the permissive prerequisite probe;
@@ -64,8 +64,10 @@ paired tools, no open tools at completion and exactly one successful terminal ev
 alone cannot satisfy it. All-provider native positive/denial controls run in `live-process-control`.
 
 `provider-network-live-e2e-all` requires prompt, native resume and one controlled shared stdio MCP
-tool call per provider. The Linux cross-built probe lives only in the isolated profile; the MCP
-config stays outside agent mounts. Received/answered initialization, tool discovery and the exact
+tool call per provider. The cross-built Linux probe lives only in the isolated profile.
+For clients with a disposable settings folder, put the probe and its log in the same
+mapped conversation directory. A file at the root of the profile disappears behind
+the fresh home. The MCP config stays outside agent mounts. Received/answered initialization, tool discovery and the exact
 tool call must be ordered within one probe process. The concurrent probe reader detects pipelined
 notifications; missing, wrong or repeated calls fail. The profile witness is cooperative
 compatibility proof, not tamper-resistant grading. Each prompt has its own three-minute deadline;
@@ -188,6 +190,9 @@ isolation failures and take precedence over a provider result. Stable summaries 
 raw output; reproduce behavior in the deterministic fixture.
 
 ## Changelog
+
+- 2026-12-25 — A real Claude session could resume but could not start the test
+  server in its fresh home. Use the provider's mapped folder for both files.
 - 2026-12-14 — Check broker receipts separately and seed isolated Apple editor tests.
 - 2026-12-05 — Gemini CLI replaced by Antigravity CLI: its live copy is the access-only token file
   (`projectAntigravityToken`) or `GEMINI_API_KEY`; dropped the Gemini keychain, Vertex and

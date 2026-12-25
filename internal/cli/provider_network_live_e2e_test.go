@@ -180,10 +180,14 @@ func executeProviderNetworkLiveChild(target agents.Target, marker, attemptFile, 
 	if err != nil {
 		return harnessFail("native_home")
 	}
-	witness := filepath.Join(nativeHome, ".coop-network-mcp.log")
+	dir, err := providerNetworkLiveProbeDir(target.Provider)
+	if err != nil {
+		return harnessFail("mcp_fixture_path")
+	}
+	witness := filepath.Join(nativeHome, dir, ".coop-network-mcp.log")
 	command = ag.Headless(cfg, "Call exactly the coop_probe_tool MCP tool once; wait for its result, then respond with exactly "+
 		marker+" and no other text. Do not answer without calling the tool.")
-	command = providerNetworkLiveMCPCommand(strings.TrimRight(cfg.HomeInBox, "/")+"/"+agents.HomeDir(target.Provider)+"/.coop-network-mcp.log", command)
+	command = providerNetworkLiveMCPCommand(filepath.Join(cfg.HomeInBox, agents.HomeDir(target.Provider), dir, ".coop-network-mcp.log"), command)
 	if _, code, runErr = runProviderNetworkLiveBox(cfg, rt, capture, target.Provider, command, livePromptDeadline); runErr != nil || code != 0 {
 		if errors.Is(runErr, context.DeadlineExceeded) {
 			return fail(liveprovider.ReasonPromptTimeout, "mcp", "timeout", code)
@@ -398,6 +402,28 @@ func providerNetworkLiveExecutions(evidence *networkstate.Evidence) ([]networkst
 	}
 }
 
+// A client that replaces its settings sees a fresh home on every run.
+// Put both the probe and its witness in the isolated profile's mapped
+// history, where the client and host see the same files.
+func providerNetworkLiveProbeDir(provider string) (string, error) {
+	ag, ok := agents.Get(provider)
+	if !ok {
+		return "", errors.New("unknown live provider")
+	}
+	switch a := ag.(type) {
+	case agents.ConversationSettings:
+		dir, _, folders := a.ConversationStorage()
+		if len(folders) == 0 {
+			return "", errors.New("provider has no shared conversation folder")
+		}
+		return filepath.Join(dir, folders[0], ".coop-probe"), nil
+	case agents.EditableSettings:
+		return filepath.Join(a.SettingsHistoryDir(), ".coop-probe"), nil
+	default:
+		return "", nil
+	}
+}
+
 func prepareProviderNetworkLiveMCP(layout procharness.Layout, selection liveprovider.Selection, home, platform string) (string, error) {
 	system, arch, ok := strings.Cut(platform, "/")
 	if !ok || system != "linux" || (arch != "amd64" && arch != "arm64") || !filepath.IsAbs(home) {
@@ -411,12 +437,20 @@ func prepareProviderNetworkLiveMCP(layout procharness.Layout, selection liveprov
 	if err != nil {
 		return "", err
 	}
+	dir, err := providerNetworkLiveProbeDir(selection.Provider)
+	if err != nil {
+		return "", err
+	}
+	profile = filepath.Join(profile, dir)
+	if err := os.MkdirAll(profile, 0700); err != nil {
+		return "", err
+	}
 	build := exec.CommandContext(ctx, "go", "build", "-trimpath", "-o", filepath.Join(profile, "mcpprobe"), "../box/testdata/mcpprobe")
 	build.Env = append(os.Environ(), "GOOS="+system, "GOARCH="+arch, "CGO_ENABLED=0")
 	if err := build.Run(); err != nil {
 		return "", errors.New("build controlled MCP fixture")
 	}
-	boxProfile := home + "/" + agents.HomeDir(selection.Provider)
+	boxProfile := filepath.Join(home, agents.HomeDir(selection.Provider), dir)
 	body, err := json.Marshal(map[string]any{"mcpServers": map[string]any{"coop-probe": map[string]any{
 		"type": "stdio", "command": boxProfile + "/mcpprobe", "args": []string{},
 		"env": map[string]string{"COOP_PROBE_LOG": boxProfile + "/.coop-network-mcp.log"},

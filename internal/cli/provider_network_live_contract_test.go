@@ -171,6 +171,22 @@ func TestProviderNetworkLiveContractFailureEvidence(t *testing.T) {
 	}
 }
 
+func TestProviderNetworkLiveContractProbeDir(t *testing.T) {
+	for provider, want := range map[string]string{
+		"codex":       "",
+		"claude":      "projects/.coop-probe",
+		"grok":        "sessions/.coop-probe",
+		"antigravity": "antigravity-cli/conversations/.coop-probe",
+	} {
+		if got, err := providerNetworkLiveProbeDir(provider); err != nil || got != want {
+			t.Errorf("%s probe dir %q, want %q: %v", provider, got, want, err)
+		}
+	}
+	if _, err := providerNetworkLiveProbeDir("unknown"); err == nil {
+		t.Fatal("accepted an unknown provider")
+	}
+}
+
 func TestProviderNetworkLiveContractFixture(t *testing.T) {
 	layout, err := procharness.NewLayout(t.TempDir())
 	if err != nil {
@@ -193,7 +209,7 @@ func TestProviderNetworkLiveContractFixture(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	info, err := os.Stat(filepath.Join(nativeHome, "mcpprobe"))
+	info, err := os.Stat(filepath.Join(nativeHome, "antigravity-cli/conversations/.coop-probe/mcpprobe"))
 	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o111 == 0 {
 		t.Fatalf("probe executable missing: %v", err)
 	}
@@ -211,7 +227,7 @@ func TestProviderNetworkLiveContractFixture(t *testing.T) {
 		t.Fatal(err)
 	}
 	server := config.Servers["coop-probe"]
-	if len(config.Servers) != 1 || server.Command != "/home/node/.gemini/mcpprobe" || server.Env["COOP_PROBE_LOG"] != "/home/node/.gemini/.coop-network-mcp.log" {
+	if len(config.Servers) != 1 || server.Command != "/home/node/.gemini/antigravity-cli/conversations/.coop-probe/mcpprobe" || server.Env["COOP_PROBE_LOG"] != "/home/node/.gemini/antigravity-cli/conversations/.coop-probe/.coop-network-mcp.log" {
 		t.Fatalf("MCP config does not use the selected provider home: %s", data)
 	}
 }
