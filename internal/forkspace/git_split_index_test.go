@@ -45,6 +45,12 @@ func TestObserveSplitIndex(t *testing.T) {
 			write("tracked.txt", "working\n")
 			write("links", "later\n")
 			run("add", "links")
+			if mode == "v3" {
+				// Git can move all flagged entries into the shared base and
+				// write an empty v2 delta, depending on the file timestamps.
+				// Keep an extended entry in the delta as well as in the base.
+				run("-c", "splitIndex.maxPercentChange=100", "update-index", "--skip-worktree", "links")
+			}
 			want := run("ls-files", "-v", "--stage", "-z")
 			index := strings.TrimSpace(string(run("rev-parse", "--absolute-git-dir")))
 			shared := strings.TrimSpace(string(run("rev-parse", "--shared-index-path")))
