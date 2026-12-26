@@ -419,6 +419,84 @@ print('guarded box works')`}})
 		t.Fatalf("no workload proof: %s", output.String())
 	}
 	t.Log(output.String())
+	if os.Getenv("COOP_RUNTIME") == "container" {
+		t.Run("read during host saves", checkAppleHostSaves)
+	}
+}
+
+// Exercise the actual private checkout exchange. A successful final read alone
+// misses a stale cached file that was unreadable for most of the preceding second.
+func checkAppleHostSaves(t *testing.T) {
+	host, work, stage, _ := sourcePair(t)
+	edits := seedSourcePair(t, host, work, stage)
+	names := []string{"owner", "shared"}
+	save := func(i int) {
+		t.Helper()
+		for j, mode := range []os.FileMode{0600, 0644} {
+			name := names[j]
+			body := strings.Repeat(strconv.Itoa(i), 256)
+			if i%2 == 0 {
+				putHostFile(t, host, name, body, mode)
+			} else {
+				putHostFile(t, host, name+".new", body, mode)
+				if err := os.Rename(filepath.Join(host, name+".new"), filepath.Join(host, name)); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		change, err := edits.reconcile(t.Context(), names)
+		if err != nil || len(change.Sent) != 0 || !slices.Equal(change.Received, names) {
+			t.Fatalf("save %d: %+v %v", i, change, err)
+		}
+	}
+	save(0)
+	image := filesystemClientImage()
+	cfg := &config.Config{ConfigDir: t.TempDir(), HomeInBox: "/home/node", BaseImage: image, Egress: "none", NoNewPrivileges: true}
+	rt := fixtureRuntime(t, cfg)
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	var output bytes.Buffer
+	done := make(chan struct{})
+	var code int
+	var err error
+	go func() {
+		defer close(done)
+		code, err = Run(cfg, rt, RunSpec{Ctx: ctx, Repo: work, Image: image, Workdir: "/workspace", Batch: true, Quiet: true,
+			Stdout: &output, Stderr: &output, Cmd: []string{"python3", "-c", `import time
+from pathlib import Path
+allowed = {str(i)*256 for i in range(6)}
+paths = [Path("owner"), Path("shared")]
+assert all(p.read_text() == "0"*256 for p in paths)
+Path("reading").touch()
+for _ in range(300):
+    for p in paths:
+        assert p.read_text() in allowed, p
+    time.sleep(.02)
+assert all(p.read_text() == "5"*256 for p in paths)
+print("all reads complete")`}})
+	}()
+	defer func() {
+		cancel()
+		<-done
+		if code != 0 || err != nil || !strings.Contains(output.String(), "all reads complete") {
+			t.Errorf("reader exited %d: %v\n%s", code, err, output.String())
+		}
+	}()
+	for {
+		if _, err := os.Stat(filepath.Join(work, "reading")); err == nil {
+			break
+		}
+		select {
+		case <-done:
+			return
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+	for i := 1; i <= 5; i++ {
+		time.Sleep(800 * time.Millisecond)
+		save(i)
+	}
+	<-done
+
 }
 
 // A box can write its project's Dockerfile. A HEALTHCHECK line there used to move every later box of

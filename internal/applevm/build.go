@@ -91,7 +91,7 @@ func Ensure(ctx context.Context, rt runtime.Runtime, local string, out io.Writer
 	return Boot{kernel, image, id}, nil
 }
 
-const kernelHash = "69176fd090a0ccf618b3e37bec2ff983f18274e9e4ac033cb4fe25385271c787"
+const kernelHash = "a3ae32034e9b92c95253417197b541eb6499faa75fda3f8087883c1936ab6f99"
 
 func kernelReady(name string) bool {
 	data, err := os.ReadFile(name)
