@@ -1974,7 +1974,7 @@ fn asked_words(review: &crate::approve::Review, changed: &[crate::approve::Part]
     let parts: Vec<_> = changed.iter().filter(|p| p.rows.iter().any(|r| r.mark != '!') && !p.items().0.is_empty()).collect();
     let several = parts.len() + files.map_or(0, |f| file_groups(&f.changes).count());
     if several > 1 {
-        return format!("Approve {several} changes?");
+        return format!("Approve {several} groups of changes?");
     }
     if let Some(files) = files {
         if files.changes[0].session_update {
@@ -2007,9 +2007,9 @@ fn asked_words(review: &crate::approve::Review, changed: &[crate::approve::Part]
     let n = |one: &str, many: &str| if items.len() == 1 { format!("1 {one}") } else { format!("{} {many}", items.len()) };
     match part.title.as_str() {
         crate::approve::MODE_TITLE => "Change the network access?".into(),
-        "Network rules" if all('+') => format!("Allow {}?", n("new site", "new sites")),
-        "Network rules" if all('-') => format!("Remove {}?", n("site", "sites")),
-        "Network rules" => "Change which sites agents can reach?".into(),
+        "Network rules" if all('+') => format!("Add {}?", n("network rule", "network rules")),
+        "Network rules" if all('-') => format!("Remove {}?", n("network rule", "network rules")),
+        "Network rules" => "Change network rules?".into(),
         "Secrets" if all('-') => format!("Stop using {}?", n("secret", "secrets")),
         "Secrets" if items.len() == 1 && items[0].details.iter().all(|d| d.mark == '+') => format!("Let agents use {}?", items[0].head.text),
         "Secrets" => format!("Change {}?", n("secret", "secrets")),
@@ -2041,7 +2041,7 @@ fn same_part(shell: &Shell, settings: Option<Div>, mode: &str, same: &[crate::ap
         let n = part.items().0.len();
         match part.title.as_str() {
             _ if n == 0 => {}
-            "Network rules" => sum.push(if n == 1 { "1 site".into() } else { format!("{n} sites") }),
+            "Network rules" => sum.push(if n == 1 { "1 network rule".into() } else { format!("{n} network rules") }),
             "Secrets" => sum.push(if n == 1 { "1 secret".into() } else { format!("{n} secrets") }),
             "SSH" => sum.push(if n == 1 { "1 server".into() } else { format!("{n} servers") }),
             _ => {}
@@ -3556,6 +3556,25 @@ fn hot(age: f32, still: bool) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_heading_counts_groups_when_a_group_has_many_changes() {
+        use crate::approve::{Part, Review, Row};
+        let row = |text: &str| Row { mark: '+', depth: 0, text: text.into() };
+        let mode = Part { title: "Network".into(), rows: vec![row("Filtered")], ..Default::default() };
+        let rules = Part { title: "Rules".into(), rows: vec![row("one.example"), row("two.example")], ..Default::default() };
+        assert_eq!(asked_words(&Review::default(), &[mode, rules]), "Approve 2 groups of changes?");
+    }
+
+    #[test]
+    fn a_network_rule_can_cover_a_range_of_addresses() {
+        use crate::approve::{Part, Review, Row};
+        let row = |mark, depth, text: &str| Row { mark, depth, text: text.into() };
+        let heading = |rows| asked_words(&Review::default(), &[Part { title: "Network rules".into(), rows, ..Default::default() }]);
+        assert_eq!(heading(vec![row('+', 0, "10.42.9.0/24"), row('+', 1, "256 addresses")]), "Add 1 network rule?");
+        assert_eq!(heading(vec![row('-', 0, "one.example"), row('-', 0, "two.example")]), "Remove 2 network rules?");
+        assert_eq!(heading(vec![row('-', 0, "one.example"), row('+', 0, "two.example")]), "Change network rules?");
+    }
 
     #[test]
     fn spoken_review_keeps_the_target_and_direction_of_each_change() {

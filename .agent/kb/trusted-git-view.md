@@ -593,7 +593,17 @@ at least as long as the directory walk and at least 25 ms. A second
 consecutive transfer waits for its full elapsed time with the same 25 ms
 minimum. Idle and failed scans keep the longer 150 ms minimum.
 
+A guest on Apple Container can keep a stale lookup for about a second
+after replacement. Even an in-place host save is exchanged in the draft.
+A tight guest read loop saw EACCES during this gap, while the previous
+direct mount saw ENOENT on replacements. The tested Node polling
+watcher read every revision. Keep the atomic replacement and rechecks.
+An in-place copy can truncate a competing formatter save.
+
 ## Changelog
+
+- 2026-12-25 — Compared guest reads under both permission modes with
+  direct mounts and recorded the limit for Apple file watchers.
 
 - 2026-12-25 — Stream large ordinary edits and Git comparisons separately
   from the bounded startup file preview.

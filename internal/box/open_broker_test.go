@@ -167,6 +167,12 @@ func TestOpenBrokerJoinsTheBoxsNetwork(t *testing.T) {
 	}
 }
 
+// Record only the ordered build and run calls. A concurrent Docker ps
+// can otherwise land in the middle of a long bind-mount argument.
+func openBrokerLaunchLog(path string) string {
+	return "#!/bin/sh\ncase \"$1\" in build|run) printf '%s\\n' \"$*\" >> " + strconv.Quote(path) + " ;; esac\n"
+}
+
 // An open run starts one helper before its box, points every projection at it, keeps the brokered
 // secrets out of the box's environment, and removes the helper and its secrets when the run ends.
 func TestOpenRunBrokersItsSecretMCPServers(t *testing.T) {
@@ -176,7 +182,7 @@ func TestOpenRunBrokersItsSecretMCPServers(t *testing.T) {
 	shim := filepath.Join(dir, "docker") // its base name is how the runtime reads as Docker
 	// The runtime answers as Docker would: the helper image is present, and the helper itself names
 	// the address it listens on and then holds its stdin open, as the real one does.
-	writeRepoFile(t, shim, "#!/bin/sh\necho \"$@\" >> "+strconv.Quote(calls)+"\n"+
+	writeRepoFile(t, shim, openBrokerLaunchLog(calls)+
 		"case \"$1 $2\" in \"image inspect\") echo "+gatewayimage.Fingerprint()+"; exit 0 ;; esac\n"+
 		"case \"$*\" in *\" broker\") echo 172.18.0.5; cat > /dev/null; exit 0 ;; esac\n"+
 		"case \"$1\" in network) exit 1 ;; ps) exit 0 ;; esac\n"+
@@ -327,7 +333,7 @@ func TestOpenBrokerRebuildsStaleImageBeforeLaunching(t *testing.T) {
 			if fail {
 				buildEnd = "printf 'discard-one\ndiscard-two\nkeep-three\nkeep-four\nkeep-five\nkeep-six\n' >&2; exit 17"
 			}
-			body := "#!/bin/sh\nprintf '%s\\n' \"$*\" >> " + strconv.Quote(calls) + "\n" +
+			body := openBrokerLaunchLog(calls) +
 				"case \"$1 $2\" in \"image inspect\") printf 'stale-definition\\n'; exit 0 ;; esac\n" +
 				"case \"$1\" in info) printf 'linux/amd64\\n'; exit 0 ;; build) cat > " + strconv.Quote(source) + "; " + buildEnd + " ;; network) exit 1 ;; ps) exit 0 ;; esac\n" +
 				"case \"$*\" in *\" broker\") echo 172.18.0.5; cat > /dev/null; exit 0 ;; esac\nexit 0\n"

@@ -211,6 +211,12 @@ including old and new versions. Files that need startup approval, including
 scripts named by settings, must fit in a 1 MiB review per file. If a change
 is too large to check, co:op keeps the private checkout for recovery.
 
+On Apple Container, file sharing can briefly report a missing file or a
+permission error while a save reaches the box. Even an edit in place on
+your Mac arrives as a complete replacement in the box. If a tool misses
+a save, try it again after a second. For development servers, enable file
+polling if the server depends on file change notifications.
+
 A paused merge or rebase stays in the private checkout. Use the key co:op
 prints in the same project to finish it. For example, to continue a rebase
 after resolving conflicts, run `coop run --resume-checkout <key> -- git rebase --continue`.
