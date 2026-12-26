@@ -5,6 +5,9 @@
 TestFilesystemCrashOwnerRuntime
 TestKilledFilteredRunSupervisor
 
+# File attribute ioctls need a native Linux filesystem, even with a Linux guest on a Mac.
+TestFilesystemFileAttributesRuntime
+
 # An opt-in measurement (COOP_FILESYSTEM_BENCHMARK=1), not a check.
 TestFilesystemPerformanceRuntime
 
