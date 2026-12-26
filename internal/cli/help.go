@@ -1631,9 +1631,10 @@ EXAMPLES
 
 	"backlog rm": `coop backlog rm: permanently delete a saved idea
 
-Usage: coop backlog rm <id> [--tasks <path>]... [--yes]
+Usage: coop backlog rm <id> [--tasks <path>]... [--if-unchanged <sha256>] [--yes]
 
 OPTIONS
+  --if-unchanged <sha256>  require the full ID, one --tasks queue and this task.md digest
   -y, --yes  skip confirmation
 
   Deletes the idea's folder, including its notes and saved files.

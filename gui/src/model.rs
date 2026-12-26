@@ -233,6 +233,7 @@ impl OpenDecision {
 pub struct TaskMore {
     /// The queue path relative to the project, as accepted by --tasks.
     pub queue: String,
+    pub idea_digest: Option<Arc<str>>,
     pub decision: Option<std::sync::Arc<OpenDecision>>,
     /// `labels:` in the task file's header.
     pub labels: Vec<String>,
@@ -3164,6 +3165,71 @@ pub fn short(text: &str, max: usize) -> String {
 /// queue-qualified key in the window. co:op takes the two parts separately.
 pub fn task_target(key: &str) -> (Option<&str>, &str) {
     key.rsplit_once('/').map_or((None, key), |(queue, id)| (Some(queue), id))
+}
+
+/// A backlog key can change when an identically named task appears in another
+/// queue. Keep the owner and folder shown when Delete was pressed.
+#[derive(Clone, PartialEq)]
+pub struct BacklogIdea {
+    pub project: String,
+    pub dir: String,
+    pub key: String,
+    pub title: String,
+    queue: String,
+    path: String,
+    digest: Option<Arc<str>>,
+}
+
+impl BacklogIdea {
+    pub fn from_card(p: &Project, t: &Task) -> Self {
+        Self {
+            project: p.name.clone(),
+            dir: p.path.clone(),
+            key: t.id.clone(),
+            title: t.title.clone(),
+            queue: t.more.queue.clone(),
+            path: t.path.clone(),
+            digest: t.more.idea_digest.clone(),
+        }
+    }
+
+    pub fn matches(&self, p: &Project, t: &Task) -> bool {
+        t.more.backlog && self.key == t.id && *self == Self::from_card(p, t)
+    }
+
+    pub fn remove_command(&self) -> Option<Vec<String>> {
+        let (queue, id) = task_target(&self.key);
+        let path = std::path::Path::new(&self.dir).join(&self.queue).join("xx_backlog").join(id);
+        if self.queue.is_empty() || queue.is_some_and(|q| q != self.queue) || path != std::path::Path::new(&self.path) || id.starts_with('-') {
+            return None;
+        }
+        Some(vec!["coop".into(), "backlog".into(), "rm".into(), id.into(), "--tasks".into(), self.queue.clone(), "--if-unchanged".into(), self.digest.as_ref()?.to_string(), "--yes".into()])
+    }
+}
+
+#[derive(Default)]
+pub enum DeleteRequest {
+    #[default]
+    None,
+    Tasks(Vec<(String, String, String)>),
+    Idea(BacklogIdea),
+}
+
+impl DeleteRequest {
+    pub fn tasks(&self) -> &[(String, String, String)] {
+        match self {
+            Self::Tasks(tasks) => tasks,
+            _ => &[],
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        matches!(self, Self::None)
+    }
+
+    pub fn clear(&mut self) {
+        *self = Self::None;
+    }
 }
 
 pub fn task_command(verb: &str, key: &str) -> Vec<String> {

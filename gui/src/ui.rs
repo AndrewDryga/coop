@@ -1734,9 +1734,8 @@ pub struct Shell {
     pub confirm_merge: bool,
     /// The fork's Discard button was pressed once and waits for the second press.
     pub confirm_discard: bool,
-    /// The tasks Delete asks about in the confirm card, as project, id and title: the open
-    /// task's, or every picked one. Empty while nothing asks.
-    pub confirm_delete: Vec<(String, String, String)>,
+    /// An idea and a live task use different delete commands, even if they share a key.
+    pub confirm_delete: DeleteRequest,
     /// The branch page a commit was opened from, to go back to.
     pub commit_from: Option<String>,
     /// What had focus when Tab went into a menu or card, to give it back when that closes.
@@ -2694,7 +2693,7 @@ impl Shell {
             pulling_pr: None,
             confirm_merge: false,
             confirm_push: None,
-            confirm_delete: Vec::new(),
+            confirm_delete: DeleteRequest::None,
             just_merged: None,
             pulling: Vec::new(),
             push_after_update: HashSet::new(),
@@ -6589,6 +6588,7 @@ impl Shell {
     ) {
         let shared = self.live.clone();
         self.say("Working…", cx);
+        let argv_is_backlog_delete = argv.get(1..3).is_some_and(|args| args == ["backlog", "rm"]);
         let closing = (argv.len() == 4 && argv[..3] == ["coop", "tasks", "done"]).then(|| argv[3].clone());
         let doing = crate::diagnostics::command(&argv);
         let at = dir.clone();
@@ -6602,6 +6602,9 @@ impl Shell {
             let _ = this.update(cx, |this, cx| {
                 if let Some(key) = offer {
                     this.finish_offer(key, result.as_ref().is_some_and(|out| out.status.success()));
+                }
+                if argv_is_backlog_delete {
+                    live::reread(&at);
                 }
                 match result {
                     Some(out) if out.status.success() => {

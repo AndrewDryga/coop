@@ -2026,7 +2026,7 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         // Delete asks in the shared confirm card: Cancel takes the keyboard, so Return keeps the
         // task; Escape closes the card and keeps the selection; the danger button deletes.
         let asking = |window: &gpui::WindowHandle<ui::Shell>, cx: &mut gpui::AsyncApp| {
-            window.update(cx, |s, w, _| (s.confirm_delete.iter().map(|(p, id, _)| (p.clone(), id.clone())).collect::<Vec<_>>(), s.confirm_focus.is_focused(w))).unwrap_or_default()
+            window.update(cx, |s, w, _| (s.confirm_delete.tasks().iter().map(|(p, id, _)| (p.clone(), id.clone())).collect::<Vec<_>>(), s.confirm_focus.is_focused(w))).unwrap_or_default()
         };
         let _ = window.update(cx, |shell, _, cx| {
             shell.open_task(&todo[0].0, &todo[0].1, cx);
@@ -2115,6 +2115,27 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
             "a selection moves to the backlog together",
             places(&window, cx) == vec![(true, false); 2] && window.update(cx, |shell, _, _| shell.picked.is_empty()).unwrap_or(false),
         );
+        let _ = window.update(cx, |s, _, cx| s.open_task(&todo[0].0, &todo[0].1, cx));
+        for action in ["enter", "escape", "delete cancel", "delete go"] {
+            let asked = press_drawn(cx, "idea menu").await && press_drawn(cx, "idea delete").await;
+            let focused = window.update(cx, |s, w, _| matches!(s.confirm_delete, model::DeleteRequest::Idea(_)) && s.confirm_focus.is_focused(w)).unwrap_or(false);
+            let pressed = if action.starts_with("delete") {
+                press_drawn(cx, action).await
+            } else {
+                key(cx, action);
+                true
+            };
+            let closed = window.update(cx, |s, _, _| {
+                s.confirm_delete.is_empty() && (action != "delete go" || s.toast.as_ref().is_some_and(|t| t.text.contains("would delete this idea")))
+            }).unwrap_or(false);
+            check(&format!("backlog Delete focuses Cancel and handles {action}"), asked && focused && pressed && closed && places(&window, cx) == vec![(true, false); 2]);
+        }
+        let moved = press_drawn(cx, "promote idea").await;
+        check("Move to Todo still promotes one idea in one click", moved && places(&window, cx) == vec![(false, true), (true, false)]);
+        let _ = window.update(cx, |s, _, cx| {
+            s.close_task(cx);
+            s.park(&todo[0].0, &todo[0].1, cx);
+        });
         let _ = window.update(cx, |shell, _, cx| {
             shell.pick_task(&todo[0].0, &todo[0].1, cx);
             shell.pick_task(&todo[1].0, &todo[1].1, cx);

@@ -1,6 +1,7 @@
 package tasks
 
 import (
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"os"
@@ -28,7 +29,7 @@ var BacklogVerbs = []string{"ls", "add", "rm", "promote"}
 // a free-form title, so it's intentionally absent and validates its own args in tasksFolderAdd.
 // ls takes a text to match (parseBacklogListArgs), and CmdBacklog takes its --project first.
 var backlogArgSpecs = map[string]taskArgSpec{
-	"rm":      {[]string{"--yes", "-y"}, 1, "coop backlog rm <task-id> [--yes]"},
+	"rm":      {[]string{"--yes", "-y"}, 1, "coop backlog rm <task-id> [--if-unchanged <sha256> --tasks <path>] [--yes]"},
 	"promote": {nil, 1, "coop backlog promote <task-id>"},
 }
 
@@ -82,10 +83,32 @@ func CmdBacklog(cfg *config.Config, args []string) (int, error) {
 		}
 		rels = []string{ch.Rel}
 	}
+	var expected string
+	if at := slices.Index(rest, "--if-unchanged"); sub == "rm" && at > 0 {
+		if at+1 >= len(rest) || rest[at+1] == "" || !validDigest(rest[at+1]) {
+			return 2, taskLookupRefusal("Use the SHA-256 of task.md with --if-unchanged", "coop help backlog rm")
+		}
+		expected = rest[at+1]
+		rest = append(rest[:at:at], rest[at+2:]...)
+	}
 	if spec, ok := backlogArgSpecs[sub]; ok {
 		if err := validateArgs("backlog "+sub, rest[1:], spec); err != nil {
 			return 2, err
 		}
+	}
+	// A click in a previously drawn panel must never search another queue,
+	// even when the selected idea has since moved.
+	if expected != "" {
+		if len(flags) != 1 || flags[0] == "" || len(rels) != 1 {
+			return 2, taskLookupRefusal("Choose one queue with --tasks for an exact deletion", "coop help backlog rm")
+		}
+		root := filepath.Join(repo, rels[0])
+		release, err := PinQueues(repo, []string{root})
+		if err != nil {
+			return -1, err
+		}
+		defer release()
+		return removeBacklogIdea(root, rest[1:], expected)
 	}
 	if len(rels) > 1 {
 		// A monorepo configures several queues (the same set coop tasks/loop drain), each with its own
@@ -222,6 +245,10 @@ func printBacklog(items []Item, text string) {
 // a fat-fingered id can't silently drop an idea and a piped run must opt in with --yes. A person who
 // answers no gets exit 1, as every declined confirmation does (ui.DeclineExit).
 func backlogFolderRemove(root string, args []string) (int, error) {
+	return removeBacklogIdea(root, args, "")
+}
+
+func removeBacklogIdea(root string, args []string, expected string) (int, error) {
 	yes := hasYes(args)
 	var pos []string
 	for _, a := range args {
@@ -236,6 +263,9 @@ func backlogFolderRemove(root string, args []string) (int, error) {
 	if err != nil {
 		return lookupExit(err), err
 	}
+	if expected != "" && t.ID != pos[0] {
+		return 2, taskLookupRefusal(fmt.Sprintf("Idea %q is no longer in this backlog", pos[0]), "coop backlog")
+	}
 	// The blast radius before the question: which idea, its exact folder, and what goes with it.
 	ui.Note("Delete idea: %s", t.Title)
 	ui.Note("")
@@ -244,6 +274,15 @@ func backlogFolderRemove(root string, args []string) (int, error) {
 	ui.Note("")
 	if err := ui.DestroyGate("Delete this idea", yes); err != nil {
 		return ui.DeclineExit(err), backlogCancelled(err)
+	}
+	if expected != "" {
+		body, err := readTaskFile(t.Dir)
+		if err != nil {
+			return -1, err
+		}
+		if fmt.Sprintf("%x", sha256.Sum256(body)) != expected {
+			return 1, taskLookupRefusal("The idea changed. Read it again before deleting it", "coop backlog")
+		}
 	}
 	if err := removeTaskFolder(root, t); err != nil {
 		return -1, err

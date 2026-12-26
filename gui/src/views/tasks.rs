@@ -1349,7 +1349,10 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
                     let top = shell.composer_top.clone();
                     gpui::canvas(move |bounds, _, _| top.set(f32::from(bounds.top())), |_, _, _, _| {}).absolute().top_0().size(px(1.))
                 })
-                .when(shell.confirm_delete.iter().any(|(p, id, _)| *p == project.name && *id == t.id), |d| d.child(delete_card(shell, cx)))
+                .when(match &shell.confirm_delete {
+                    DeleteRequest::Idea(idea) => idea.project == project.name && idea.key == t.id,
+                    ask => ask.tasks().iter().any(|(p, id, _)| *p == project.name && *id == t.id),
+                }, |d| d.child(delete_card(shell, cx)))
                 // "Undo this change…" from this panel's menu asks here.
                 .children(
                     shell
@@ -4939,12 +4942,45 @@ fn detail_extras(shell: &Shell, w: &World, p: &Project, t: &Task, cx: &mut Conte
         .children(delivery(shell, w, p, t, cx))
 }
 
-fn promote_button(key: &'static str, p: &Project, t: &Task, cx: &mut Context<Shell>) -> Div {
+fn promote_button(shell: &Shell, p: &Project, t: &Task, cx: &mut Context<Shell>) -> Div {
     let (name, id) = (p.name.clone(), t.id.clone());
-    div()
-        .flex()
-        .flex_none()
-        .child(button(key, "Move to Todo", true).on_click(cx.listener(move |this, _, _, cx| this.promote(&name, &id, cx))))
+    let open = shell.run_menu == Some("idea-more");
+    split_button(
+        crate::controls::probe(
+            button("promote-task", "Move to Todo", true).on_click(cx.listener(move |this, _, _, cx| {
+                this.run_menu = None;
+                this.confirm_delete.clear();
+                this.promote(&name, &id, cx);
+            })),
+            || "promote idea",
+        ),
+        crate::controls::probe(
+            ButtonSize::REGULAR.arrow("idea-more", true, open).on_click(cx.listener(|this, _, _, cx| this.toggle_run_menu("idea-more", "", cx))),
+            || "idea menu",
+        ),
+    )
+    .when(open, |d| {
+        let idea = BacklogIdea::from_card(p, t);
+        d.child(
+            gpui::deferred(
+                menu_card("menu-idea", theme::MENU_PICKER, cx)
+                    .bottom(relative(1.))
+                    .right_0()
+                    .above_gap(theme::SPACE_6)
+                    .child(crate::controls::probe(
+                        menu_row("delete-idea", None, "Delete…".into(), None, false)
+                            .text_color(theme::danger())
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.run_menu = None;
+                                this.confirm_delete = DeleteRequest::Idea(idea.clone());
+                                cx.notify();
+                            })),
+                        || "idea delete",
+                    )),
+            )
+            .with_priority(2),
+        )
+    })
 }
 
 /// How tall a row of the Changes list is, and how many rows a long list shows before it scrolls.
@@ -5222,7 +5258,7 @@ fn picked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
                 .border_t_1()
                 .border_color(theme::rule())
                 .bg(theme::rail())
-                .when(shell.confirm_delete.len() > 1, |d| d.child(delete_card(shell, cx)))
+                .when(shell.confirm_delete.tasks().len() > 1, |d| d.child(delete_card(shell, cx)))
                 .child(
                     div()
                         .flex()
@@ -5240,10 +5276,15 @@ fn picked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
 /// The question before Delete removes tasks for good: the task's title, or how many are picked,
 /// and what goes with them. Cancel takes the keyboard, so Return keeps the tasks.
 fn delete_card(shell: &Shell, cx: &mut Context<Shell>) -> Div {
-    let n = shell.confirm_delete.len();
-    let (question, said, act) = match shell.confirm_delete.first() {
-        Some((_, _, title)) if n == 1 => (
-            format!("Delete task “{title}”?"),
+    let n = shell.confirm_delete.tasks().len();
+    let (question, said, act) = match &shell.confirm_delete {
+        DeleteRequest::Idea(idea) => (
+            format!("Delete idea “{}”?", idea.title),
+            "This permanently deletes its folder, notes, screenshots and artifacts.".to_string(),
+            "Delete idea".to_string(),
+        ),
+        DeleteRequest::Tasks(tasks) if n == 1 => (
+            format!("Delete task “{}”?", tasks[0].2),
             "Its folder is deleted, with its notes, screenshots and artifacts. Its commits stay.".to_string(),
             "Delete task".to_string(),
         ),
@@ -5272,7 +5313,7 @@ fn delete_card(shell: &Shell, cx: &mut Context<Shell>) -> Div {
 fn run_bar(shell: &Shell, w: &World, p: &Project, t: &Task, cx: &mut Context<Shell>) -> Option<Div> {
     let working = t.worker.is_some() || t.run(&p.name, &w.runs).is_some();
     if t.more.backlog {
-        return Some(promote_button("promote-task", p, t, cx));
+        return Some(promote_button(shell, p, t, cx));
     }
     // A task a dead session still claims has to be released first: a loop will not take it.
     if t.more.standing.as_ref().is_some_and(|s| s.dead_claim()) {
@@ -10838,14 +10879,46 @@ impl Shell {
     /// one, or every picked one. Nothing is deleted until the card's Delete is pressed.
     pub fn ask_delete(&mut self, tasks: Vec<(String, String, String)>, cx: &mut Context<Self>) {
         self.run_menu = None;
-        self.confirm_delete = tasks;
+        self.confirm_delete = DeleteRequest::Tasks(tasks);
         cx.notify();
+    }
+
+    fn delete_idea(&mut self, idea: BacklogIdea, cx: &mut Context<Self>) {
+        let selected = (idea.project.clone(), idea.key.clone());
+        let current = self.task.as_ref() == Some(&selected)
+            && self.shared().world.lock().is_ok_and(|w| {
+                w.project(&idea.project).is_some_and(|p| p.backlog.iter().any(|t| idea.matches(p, t)))
+            });
+        if current && self.mode == Mode::Demo {
+            return self.say("Simulated data. On this Mac co:op would delete this idea.", cx);
+        }
+        let Some(argv) = idea.remove_command().filter(|_| current && self.project_path(&idea.project).as_ref() == Some(&idea.dir)) else {
+            if self.mode != Mode::Demo {
+                live::reread(&idea.dir);
+            }
+            return self.say("The idea changed or moved. Open it again to delete it.", cx);
+        };
+        self.run_for_offer(None, idea.dir.clone(), argv, "Deleted the idea.".into(), move |this, cx| {
+            live::expect(&idea.project, |p| {
+                if let Some(i) = p.backlog.iter().position(|t| idea.matches(p, t)) {
+                    p.backlog.remove(i);
+                }
+            });
+            this.picked.retain(|key| *key != selected);
+            if this.task.as_ref() == Some(&selected) {
+                this.close_task(cx);
+            }
+        }, cx);
     }
 
     /// Deletes the tasks the confirm card asked about, for good: `coop tasks rm <id> --yes` each,
     /// one project's after another's.
     pub fn delete_asked(&mut self, cx: &mut Context<Self>) {
-        let tasks = std::mem::take(&mut self.confirm_delete);
+        let tasks = match std::mem::take(&mut self.confirm_delete) {
+            DeleteRequest::None => return,
+            DeleteRequest::Idea(idea) => return self.delete_idea(idea, cx),
+            DeleteRequest::Tasks(tasks) => tasks,
+        };
         let Some((_, _, title)) = tasks.first() else { return };
         let short: String = title.chars().take(32).collect();
         let done = if tasks.len() == 1 { format!("Deleted “{short}”") } else { format!("Deleted {} tasks", tasks.len()) };

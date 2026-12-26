@@ -6508,6 +6508,7 @@ fn watch_project(live: Arc<Live>, path: String, active: Arc<AtomicBool>) {
 
 /// The ideas saved for later in a queue: the folders of its xx_backlog, read as files.
 fn backlog_from(v: &Value) -> Vec<Task> {
+    use sha2::{Digest, Sha256};
     let mut ideas = Vec::new();
     for q in list(v, "queues") {
         let Ok(entries) = std::fs::read_dir(Path::new(&text(q, "root")).join("xx_backlog")) else { continue };
@@ -6535,7 +6536,13 @@ fn backlog_from(v: &Value) -> Vec<Task> {
                 fork: None,
                 phase: String::new(),
                 subtasks,
-                more: TaskMore { queue: text(q, "label"), labels: header_labels(&header), backlog: true, ..Default::default() },
+                more: TaskMore {
+                    queue: text(q, "label"),
+                    idea_digest: Some(Sha256::digest(body.as_bytes()).iter().map(|b| format!("{b:02x}")).collect::<String>().into()),
+                    labels: header_labels(&header),
+                    backlog: true,
+                    ..Default::default()
+                },
             });
         }
     }
@@ -7921,6 +7928,31 @@ mod tests {
             task_answer_command(&task.id, "--keep both"),
             ["coop", "tasks", "unblock", "2026-11-30-link", "--tasks", "portal/.agent/tasks", " --keep both"]
         );
+    }
+
+    #[test]
+    fn deleting_an_idea_keeps_the_queue_even_when_its_key_is_unique() {
+        let project = Project { name: "demo".into(), path: "/demo".into(), ..Default::default() };
+        let (tasks, _) = tasks_from(&json!({"tasks":[{"id":"a", "state":"todo", "queue_label":"web", "path":"/demo/web/xx_backlog/a"}]}));
+        let mut card = tasks[0].clone();
+        card.more.backlog = true;
+        assert!(BacklogIdea::from_card(&project, &card).remove_command().is_none());
+        let digest = "f".repeat(64);
+        card.more.idea_digest = Some(digest.clone().into());
+        let idea = BacklogIdea::from_card(&project, &card);
+        let expected = ["coop", "backlog", "rm", "a", "--tasks", "web", "--if-unchanged", &digest, "--yes"];
+        assert_eq!(idea.remove_command().unwrap(), expected);
+        assert!(idea.matches(&project, &card));
+        card.more.backlog = false;
+        assert!(!idea.matches(&project, &card));
+        card.more.backlog = true;
+        card.id = "web/a".into();
+        assert!(!idea.matches(&project, &card));
+        assert_eq!(BacklogIdea::from_card(&project, &card).remove_command().unwrap(), expected);
+        card.more.queue = "api".into();
+        assert!(BacklogIdea::from_card(&project, &card).remove_command().is_none());
+        card.id = "a".into();
+        assert!(BacklogIdea::from_card(&project, &card).remove_command().is_none());
     }
 
     #[test]

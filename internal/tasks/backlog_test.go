@@ -1,6 +1,8 @@
 package tasks
 
 import (
+	"crypto/sha256"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -321,5 +323,48 @@ func TestBacklogBareLeadingFlagRoutesToLs(t *testing.T) {
 	})
 	if out != "" {
 		t.Errorf("umbrella coop backlog -x printed a listing despite invalid arguments:\n%s", out)
+	}
+}
+
+func TestBacklogExactRemoval(t *testing.T) {
+	repo := t.TempDir()
+	cfg := &config.Config{RepoOverride: repo}
+	const a, b, id = "a/.agent/tasks", "b/.agent/tasks", "2026-12-26-rotations"
+	folder := func(q, state, key string) string { return filepath.Join(repo, q, state, key) }
+	idea := folder(a, StateBacklog, id)
+	other := folder(b, StateBacklog, id)
+	longer := folder(a, StateBacklog, id+"-followup")
+	for _, dir := range []string{idea, other, longer} {
+		writeTaskFile(t, filepath.Join(dir, "task.md"), "# Rotate keys\n")
+	}
+	digest := fmt.Sprintf("%x", sha256.Sum256([]byte("# Rotate keys\n")))
+	remove := func(ok bool, flags ...string) {
+		t.Helper()
+		code, err := CmdBacklog(cfg, append([]string{"rm", id, "--if-unchanged", digest, "--yes"}, flags...))
+		if ok != (err == nil && code == 0) {
+			t.Fatalf("remove %v: code %d, error %v", flags, code, err)
+		}
+	}
+	remove(false)
+	remove(false, "--tasks", a, "--tasks", b)
+	remove(true, "--tasks", a)
+	if _, err := os.Stat(idea); !os.IsNotExist(err) {
+		t.Fatalf("expected idea to be deleted, got %v", err)
+	}
+	remove(false, "--tasks", a)
+	writeTaskFile(t, filepath.Join(idea, "task.md"), "# New idea\n")
+	remove(false, "--tasks", a)
+	if code, err := CmdBacklog(cfg, []string{"promote", id, "--tasks", a}); code != 0 || err != nil {
+		t.Fatalf("promote: %d %v", code, err)
+	}
+	remove(false, "--tasks", a)
+	for _, dir := range []string{folder(a, StateTodo, id), other, longer} {
+		if _, err := os.Stat(filepath.Join(dir, "task.md")); err != nil {
+			t.Error(err)
+		}
+	}
+	// The interactive CLI still takes a fragment.
+	if code, err := CmdBacklog(cfg, []string{"rm", "followup", "--tasks", a, "--yes"}); code != 0 || err != nil {
+		t.Fatalf("ordinary removal: %d %v", code, err)
 	}
 }
