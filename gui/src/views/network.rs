@@ -2405,9 +2405,9 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
         div()
             .id(("review-earlier", i))
             .flex()
-            .items_center()
+            .items_start()
             .gap(px(theme::SPACE_8))
-            .child(icon(mark, theme::ICON_MD, color))
+            .child(first_line_mark(theme::LINE_MD, icon(mark, theme::ICON_MD, color)))
             .child(said(line.trim_start_matches(['✓', '⚠']).trim().to_string(), color))
     }));
     // The files' own result, once nothing else is being saved.
@@ -2415,7 +2415,7 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
     let foot = foot.children(files_said.clone().map(|line| {
         let saved = line.contains("applied") && !line.contains("not applied");
         let color = if saved { theme::success() } else { theme::muted() };
-        div().id("review-files-result").flex().items_center().gap(px(theme::SPACE_8)).when(saved, |d| d.child(icon(Glyph::Ticked, theme::ICON_MD, color))).child(said(line, color))
+        div().id("review-files-result").flex().items_start().gap(px(theme::SPACE_8)).when(saved, |d| d.child(first_line_mark(theme::LINE_MD, icon(Glyph::Ticked, theme::ICON_MD, color)))).child(said(line, color))
     }));
     // A settled review with nothing saved earlier has nothing to say below the settings: no foot.
     let quiet = !files_below && files_said.is_none() && preview.is_none() && review.question.is_none() && review.done.is_none() && review.settled && review.earlier.is_empty();
@@ -2518,7 +2518,7 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
             )
         }
         (_, None, Some(true)) => {
-            foot.child(div().flex().items_center().gap(px(theme::SPACE_8)).child(icon(Glyph::Ticked, theme::ICON_MD, theme::success())).child(said(
+            foot.child(div().flex().items_start().gap(px(theme::SPACE_8)).child(first_line_mark(theme::LINE_MD, icon(Glyph::Ticked, theme::ICON_MD, theme::success()))).child(said(
                 review.after.last().map(|l| l.trim_start_matches('✓').trim().to_string()).unwrap_or_else(|| "Approved".into()),
                 theme::success(),
             )))
@@ -2670,9 +2670,9 @@ pub fn box_review_panel(shell: &Shell, cx: &mut Context<Shell>) -> Option<Div> {
             .child(
                 div()
                     .flex()
-                    .items_center()
+                    .items_start()
                     .gap(px(theme::SPACE_8))
-                    .child(icon(Glyph::Network, theme::ICON_SM, theme::attention()))
+                    .child(first_line_mark(theme::LINE_MD, icon(Glyph::Network, theme::ICON_SM, theme::attention())))
                     .child(div().type_md().text_color(theme::body()).child("Builds run with open network access.")),
             )
             .child(buttons.child(show).child(div().flex_1()).child(approve));

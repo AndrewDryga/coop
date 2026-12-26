@@ -17,6 +17,10 @@ Put the fact on the thing it describes (the row, the label, the button's tooltip
 second copy. When a state needs emphasis, color the row's own words (yellow for what waits for the
 person) instead of adding a notice.
 
+Keep the dashed placeholder in an empty task column. It shows where to drop a
+task even when the heading says zero. The Accounts tile counts accounts needing
+sign-in when there are any. It gives the total across providers at a glance.
+
 **Why:** the owner, 2026-12-19, on the fork Checks tab and the Review list: "why we show that
 warning duping the error below? make sure we don't do that in any state", "can we show it better
 than add ugly warnings?", "1 to push already says the text below, can you fix it and find other
@@ -45,3 +49,6 @@ says it, extend that row. Text buttons in a row that repeat on every row become 
   services. Move queued timing to the clock's tooltip and accessible name. Keep
   one primary action per step and keep a shortcut when the footer offers a
   different step. Preserve real errors alongside the global offline notice.
+- 2026-12-25 — Restored the empty task columns and the Accounts sign-in count
+  after the owner reviewed the simplifications. Checked all four task states, the
+  filtered and archive hints, and the zero, one and many sign-in cases.

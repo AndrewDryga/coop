@@ -304,7 +304,7 @@ fn conflict_card(title: String, detail: String, files: &[String], shown: usize, 
         .bg(theme::tint_bg(color))
         .border_1()
         .border_color(theme::tint_border(color))
-        .child(div().mt(px(theme::SPACE_2)).flex_none().child(icon(Glyph::Warning, theme::ICON_SM, color)))
+        .child(first_line_mark(theme::LINE_BASE, icon(Glyph::Warning, theme::ICON_SM, color)))
         .child(
             div()
                 .flex_1()
@@ -2422,7 +2422,7 @@ fn tasks_block(project: &Project, f: &Fork, cx: &mut Context<Shell>) -> Option<D
                             .flex()
                             .items_start()
                             .gap(px(theme::SPACE_8))
-                            .child(done_mark(*done).mt(px(theme::SPACE_2)))
+                            .child(first_line_mark(theme::LINE_MD, done_mark(*done)))
                             .child(
                                 div().flex_1().min_w_0().text_color(if *done { theme::muted() } else { theme::body() }).child(text.clone()),
                             )
@@ -4325,12 +4325,12 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                                 d.child(
                                     div()
                                         .flex()
-                                        .items_center()
+                                        .items_start()
                                         .gap(px(theme::SPACE_6))
                                         .type_base()
                                         .font_weight(FontWeight::MEDIUM)
                                         .text_color(theme::warning())
-                                        .child(icon(Glyph::Warning, theme::ICON_SM, theme::warning()))
+                                        .child(first_line_mark(theme::LINE_BASE, icon(Glyph::Warning, theme::ICON_SM, theme::warning())))
                                         .child("Your review has not been answered yet."),
                                 )
                             })

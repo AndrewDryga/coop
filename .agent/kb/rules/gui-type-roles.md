@@ -4,7 +4,7 @@ description: desktop text takes its size and line height together from theme.rs,
 scope: architecture
 sources: [gui/src/theme.rs, gui/src/controls.rs, gui/src/pieces.rs, gui/src/ui.rs, gui/src/input.rs, gui/src/views/tasks.rs, gui/src/views/review.rs, gui/src/model.rs]
 check: make desktop-test
-updated: 2026-12-20
+updated: 2026-12-25
 ---
 
 # Desktop text keeps its role's style
@@ -44,6 +44,10 @@ Every text in the desktop app plays one role, and each role has one style.
 - **Mixed sizes or families on one row** sit on one baseline only through their line heights:
   GPUI's text reports no baseline, so `items_baseline` lines up box bottoms. Set the row
   `items_start` and give the smaller text `theme::line_beside(..)`.
+- **A mark beside text centers on the first line.** Use `first_line_mark` with the
+  label’s line height when it can wrap. Keep that pair together when a taller button
+  centers the message in its row. A centered single-line control can still center
+  its contents directly.
 - **A path is cut at its start** (`clipped_path`), so the file name stays.
 - **The app's own sentences use real punctuation:** ’ for an apostrophe, “ ” around a name, …,
   – for a range, − for minus, × between figures, and `\u{a0}` where a line must not break (a
@@ -87,3 +91,8 @@ Reuse the helpers above before writing a style. `make desktop-test` runs the sou
   the Overview chart's "0 B/s" cut by the bottom bar (the page scrolls there, and scrolled to the
   end the label shows whole). All views were taken again after the hyphen fix as this task's
   `before.png`.
+- 2026-12-25 — The existing-folder warning icon was 5.5 points above its title.
+  Checked notices, task cards, message queues, tool steps, checklists, approvals,
+  search, reviews, sign-in feedback and toasts. Kept single-line controls and
+  avatars centered in their own rows. `notice_mark_tracks_the_first_line_beside_taller_actions`
+  checks single and multiline titles in the desktop suite.

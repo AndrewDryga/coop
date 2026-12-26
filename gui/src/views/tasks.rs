@@ -524,7 +524,7 @@ fn subtask_row(done: bool, text: gpui::Entity<crate::input::TextInput>) -> Div {
         .max_w(px(theme::MEASURE))
         .flex()
         .gap(px(theme::SPACE_8))
-        .child(done_mark(done).mt(px(theme::SPACE_2)))
+        .child(first_line_mark(theme::LINE_READ, done_mark(done)))
         .child(
             div()
                 .flex_1()
@@ -1002,7 +1002,7 @@ fn option_row(ix: usize, option: &str, recommended: bool, on: bool) -> gpui::Sta
             d.child(chip_sized(PillSize::Small, theme::cyan()).mt(px(theme::SPACE_1)).child("Recommended"))
         })
         // Chosen is said by a mark as well as by the row's look.
-        .when(on, |d| d.child(div().mt(px(theme::SPACE_2)).flex_none().child(icon(Glyph::Ticked, theme::ICON_MD, theme::text()))))
+        .when(on, |d| d.child(first_line_mark(theme::LINE_LG, icon(Glyph::Ticked, theme::ICON_MD, theme::text()))))
 }
 
 fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Window, cx: &mut Context<Shell>) -> Div {
@@ -1120,7 +1120,7 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
                                             .when(!q.answered && !on, |d| {
                                                 d.hover(|s| s.bg(theme::wash_hover())).tipped("Puts this question in the answer field").on_click(cx.listener(move |this, _, window, cx| this.pick_question(number, window, cx)))
                                             })
-                                            .child(div().mt(px(theme::SPACE_2)).flex_none().child(if q.answered { icon(Glyph::Ticked, theme::ICON_SM, theme::success()) } else { icon(Glyph::Asks, theme::ICON_SM, if on { theme::attention() } else { theme::muted() }) }))
+                                            .child(first_line_mark(theme::LINE_MD, if q.answered { icon(Glyph::Ticked, theme::ICON_SM, theme::success()) } else { icon(Glyph::Asks, theme::ICON_SM, if on { theme::attention() } else { theme::muted() }) }))
                                             .child(
                                                 div()
                                                     .flex_1()
@@ -1914,8 +1914,8 @@ fn draft_card(d: &DraftCard, labeled: bool, cx: &mut Context<Shell>) -> gpui::St
                 .items_start()
                 .gap(px(theme::SPACE_6))
                 .pr(px(theme::SPACE_16))
-                .when(d.priority == "high", |d| d.child(div().mt(px((19. - theme::ICON_SM) / 2.)).flex_none().child(icon(Glyph::HighPriority, theme::ICON_SM, theme::text()))))
-                .when(d.priority == "low", |d| d.child(div().mt(px((19. - theme::ICON_SM) / 2.)).flex_none().child(icon(Glyph::LowPriority, theme::ICON_SM, theme::muted()))))
+                .when(d.priority == "high", |d| d.child(first_line_mark(theme::LINE_MD, icon(Glyph::HighPriority, theme::ICON_SM, theme::text()))))
+                .when(d.priority == "low", |d| d.child(first_line_mark(theme::LINE_MD, icon(Glyph::LowPriority, theme::ICON_SM, theme::muted()))))
                 .child(
                     div()
                         .flex_1()
@@ -2156,8 +2156,8 @@ fn card(
                         .flex()
                         .items_start()
                         .gap(px(theme::SPACE_6))
-                        .when(t.more.priority == "high", |d| d.child(div().mt(px((19. - theme::ICON_SM) / 2.)).flex_none().child(icon(Glyph::HighPriority, theme::ICON_SM, theme::text()))))
-                        .when(t.more.priority == "low", |d| d.child(div().mt(px((19. - theme::ICON_SM) / 2.)).flex_none().child(icon(Glyph::LowPriority, theme::ICON_SM, theme::muted()))))
+                        .when(t.more.priority == "high", |d| d.child(first_line_mark(theme::LINE_MD, icon(Glyph::HighPriority, theme::ICON_SM, theme::text()))))
+                        .when(t.more.priority == "low", |d| d.child(first_line_mark(theme::LINE_MD, icon(Glyph::LowPriority, theme::ICON_SM, theme::muted()))))
                         .child(
                             div()
                                 .flex_1()
@@ -2225,7 +2225,7 @@ fn card(
                     .flex()
                     .items_start()
                     .gap(px(theme::SPACE_6))
-                    .child(div().mt(px(theme::SPACE_2)).flex_none().child(icon(name, theme::ICON_SM, theme::attention())))
+                    .child(first_line_mark(theme::LINE_SM, icon(name, theme::ICON_SM, theme::attention())))
                     .child(div().flex_1().min_w_0().line_clamp(2).child(text))
             };
             d.child(
@@ -3117,7 +3117,12 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
                     color: state_color(state),
                     count,
                     tasks,
-                    empty: if state == TaskState::Done { archive_notice.unwrap_or_default() } else { "" },
+                    empty: match state {
+                        TaskState::Todo => "Nothing queued",
+                        TaskState::InProgress => "No agent is on a task",
+                        TaskState::Blocked => "Nothing is blocked",
+                        TaskState::Done => archive_notice.unwrap_or("Nothing finished yet"),
+                    },
                     form: false,
                 });
             }
@@ -3380,12 +3385,7 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
                             [p] if fill && p.tasks.is_empty() && !p.dev_server => Some(p.name.clone()),
                             _ => None,
                         };
-                        // The column itself remains a drop target even when there is nothing to explain.
-                        let hint = if filtering { archive_notice.unwrap_or_default() } else { col.empty };
-                        if hint.is_empty() && blank.is_none() {
-                            return d;
-                        }
-                        d.child(div().min_h(px(64.)).flex_none().flex().flex_col().items_center().justify_center().gap(px(theme::SPACE_8)).py(px(theme::SPACE_12)).rounded(px(theme::RADIUS_10)).border_1().border_dashed().border_color(theme::border_outline()).type_base().text_color(theme::muted()).when(!hint.is_empty(), |d| d.child(hint))
+                        d.child(div().min_h(px(64.)).flex_none().flex().flex_col().items_center().justify_center().gap(px(theme::SPACE_8)).py(px(theme::SPACE_12)).rounded(px(theme::RADIUS_10)).border_1().border_dashed().border_color(theme::border_outline()).type_base().text_color(theme::muted()).child(if filtering { archive_notice.unwrap_or("Nothing matches") } else { col.empty })
                             .when_some(blank, |d, name| d.child(super::preview::set_up_button(crate::controls::ButtonSize::SMALL, &name, cx))))
                     })
                     .scrolled(&shell.scroll(&format!("column-{}",col.key))),
@@ -5592,14 +5592,11 @@ fn going_row(to: &crate::queue::To, text: &str, alone: bool, cx: &mut Context<Sh
         .gap(px(theme::SPACE_8))
         .when(!alone, |d| d.border_b_1().border_color(theme::rule()))
         .child(
-            div()
+            first_line_mark(theme::LINE_MD, icon(Glyph::Waits, theme::ICON_SM, theme::cyan()))
                 .id("going-clock")
-                .mt(px(theme::SPACE_4))
-                .flex_none()
                 .role(gpui::Role::Label)
                 .aria_value("Sends when the box is ready")
-                .tipped("Sends when the box is ready")
-                .child(icon(Glyph::Waits, theme::ICON_SM, theme::cyan())),
+                .tipped("Sends when the box is ready"),
         )
         .child(div().flex_1().min_w_0().type_md().text_color(theme::body()).clamped_styled(3, gpui::StyledText::new(shown.clone()), shown.into()))
         .child(
@@ -5718,7 +5715,7 @@ pub fn queued(shell: &Shell, to: crate::queue::To, cx: &mut Context<Shell>) -> O
         let text = div().flex_1().min_w_0().type_md().text_color(theme::body());
         if open {
             return row
-                .child(div().mt(px(theme::SPACE_4)).flex_none().child(icon(Glyph::Edit, theme::ICON_SM, theme::body())))
+                .child(first_line_mark(theme::LINE_MD, icon(Glyph::Edit, theme::ICON_SM, theme::body())))
                 .child(text.child("Editing queued message"))
                 .child(
                     action(("queued-cancel", key))
@@ -5732,7 +5729,7 @@ pub fn queued(shell: &Shell, to: crate::queue::To, cx: &mut Context<Shell>) -> O
         }
         if chosen {
             return row
-                .child(div().mt(px(theme::SPACE_4)).flex_none().child(icon(Glyph::Send, theme::ICON_SM, theme::cyan())))
+                .child(first_line_mark(theme::LINE_MD, icon(Glyph::Send, theme::ICON_SM, theme::cyan())))
                 .child({
                     let (shown, _) = queued_tags(&message.text);
                     text.clamped_styled(3, gpui::StyledText::new(shown.clone()), shown.into())
@@ -5754,7 +5751,7 @@ pub fn queued(shell: &Shell, to: crate::queue::To, cx: &mut Context<Shell>) -> O
         row.cursor_text()
             .hover(|s| s.bg(theme::wash_hover()))
             .on_click(cx.listener(move |this, _, window, cx| this.edit_queued(press.clone(), id, window, cx)))
-            .child(div().mt(px(theme::SPACE_4)).flex_none().child(icon(Glyph::Waits, theme::ICON_SM, theme::muted())))
+            .child(first_line_mark(theme::LINE_MD, icon(Glyph::Waits, theme::ICON_SM, theme::muted())))
             .child({
                 let (shown, tags) = queued_tags(&message.text);
                 let chip = gpui::HighlightStyle { color: Some(theme::text()), background_color: Some(theme::white(0.10)), ..Default::default() }; // wash: a file tag drawn as a highlight inside text, as in input.rs
@@ -6164,7 +6161,7 @@ pub(super) fn rich_view(
                         div()
                             .flex()
                             .gap(px(theme::SPACE_8))
-                            .child(done_mark(done).mt(px(theme::SPACE_2)))
+                            .child(first_line_mark(theme::LINE_READ, done_mark(done)))
                             .child(div().flex_1().min_w_0().when(done, |d| d.text_color(theme::muted())).child(reader(
                                 part + 1 + k,
                                 rich,
@@ -6276,7 +6273,7 @@ pub(super) fn rich_view(
                                 .gap(px(theme::SPACE_8))
                                 .border_t_1()
                                 .border_color(theme::rule())
-                                .child(div().mt(px(theme::SPACE_4)).child(icon(Glyph::Agent, theme::ICON_SM, theme::cyan())))
+                                .child(first_line_mark(theme::LINE_READ, icon(Glyph::Agent, theme::ICON_SM, theme::cyan())))
                                 .child(div().flex_1().min_w_0().text_color(theme::text()).child(l.text.clone()))
                                 .when(draft.is_none() && !replying, |d| {
                                     let place = slot.clone();
@@ -6732,7 +6729,7 @@ pub(super) fn rich_view(
                         (_, true) => icon(Glyph::Ticked, theme::ICON_SM, theme::success()),
                         _ => icon(Glyph::Asks, theme::ICON_SM, theme::muted()),
                     };
-                    let title = div().flex().items_start().gap(px(theme::SPACE_8)).child(div().pt(px(theme::SPACE_4)).child(sign)).child(
+                    let title = div().flex().items_start().gap(px(theme::SPACE_8)).child(first_line_mark(theme::LINE_READ, sign)).child(
                         div().flex_1().min_w_0().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child((*question).clone()),
                     );
                     let mut body = div()
@@ -6743,7 +6740,7 @@ pub(super) fn rich_view(
                         .child(title);
                     // A live choice is a checkbox or a radio; an answered one is a read-only mark.
                     let box_of = |on: bool, live: bool| {
-                        if !live {
+                        let mark = if !live {
                             done_mark(on)
                         } else if multi {
                             check_mark(if on { CheckState::On } else { CheckState::Off }, true)
@@ -6758,8 +6755,8 @@ pub(super) fn rich_view(
                                 .rounded_full()
                                 .border_color(if on { theme::cyan() } else { theme::border_input() })
                                 .when(on, |d| d.child(div().size(px(theme::SPACE_8)).rounded_full().bg(theme::cyan())))
-                        }
-                        .mt(px(theme::SPACE_2))
+                        };
+                        first_line_mark(theme::LINE_READ, mark)
                     };
                     match (live, answer) {
                         (Some(_), _) => {
@@ -7021,14 +7018,18 @@ fn setting_refused(text: &str) -> Option<(String, String)> {
 }
 
 fn quiet_line(glyph: Glyph, text: String) -> Div {
+    quiet_note(glyph, theme::muted(), text)
+}
+
+fn quiet_note(glyph: Glyph, color: gpui::Hsla, text: String) -> Div {
     div()
         .min_h(px(20.))
         .flex()
-        .items_center()
+        .items_start()
         .gap(px(theme::SPACE_6))
         .type_sm()
         .text_color(theme::muted())
-        .child(icon(glyph, theme::ICON_SM, theme::muted()))
+        .child(first_line_mark(theme::LINE_SM, icon(glyph, theme::ICON_SM, color)))
         .child(div().flex_1().min_w_0().child(text))
 }
 
@@ -7074,8 +7075,11 @@ fn build_card(
         .flex_row()
         .items_center()
         .gap(px(theme::SPACE_12))
-        .child(icon(Glyph::Boxes, theme::ICON_SM, theme::muted()))
-        .child(div().flex_1().min_w_0().type_md().font_weight(FontWeight::MEDIUM).text_color(theme::text()).child("Box build required"))
+        .child(
+            div().flex_1().min_w_0().flex().items_start().gap(px(theme::SPACE_12))
+                .child(first_line_mark(theme::LINE_MD, icon(Glyph::Boxes, theme::ICON_SM, theme::muted())))
+                .child(div().flex_1().min_w_0().type_md().font_weight(FontWeight::MEDIUM).text_color(theme::text()).child("Box build required")),
+        )
         .child(action)
         .into_any_element()
 }
@@ -7637,7 +7641,7 @@ pub fn said(
                                 .flex()
                                 .items_start()
                                 .gap(px(theme::SPACE_6))
-                                .child(div().pt(px(theme::SPACE_4)).child(match thread.step_state(at) {
+                                .child(first_line_mark(theme::LINE_SM, match thread.step_state(at) {
                                     Some(crate::acp::StepState::Failed) => {
                                         icon(Glyph::Failed, theme::ICON_XS, theme::danger()).into_any_element()
                                     }
@@ -7661,7 +7665,7 @@ pub fn said(
                                 )
                                 .when(more, |d| {
                                     d.hover(|s| s.text_color(theme::body()))
-                                        .child(div().pt(px(theme::SPACE_4)).flex_none().child(icon(
+                                        .child(first_line_mark(theme::LINE_SM, icon(
                                             if shown { Glyph::OpensBelow } else { Glyph::Right },
                                             theme::ICON_XS,
                                             theme::faint(),
@@ -7711,13 +7715,14 @@ pub fn said(
                                 .flex_row()
                                 .items_center()
                                 .gap(px(theme::SPACE_12))
-                                .child(icon(Glyph::ApprovalWaits, theme::ICON_MD, theme::attention()))
                                 .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .child(div().type_md().font_weight(FontWeight::MEDIUM).text_color(theme::text()).child("Network access needs your approval"))
-                                        .child(div().type_sm().text_color(theme::muted()).child("No agent runs here until you approve it. Your messages go out after that.")),
+                                    div().flex_1().min_w_0().flex().items_start().gap(px(theme::SPACE_12))
+                                        .child(first_line_mark(theme::LINE_MD, icon(Glyph::ApprovalWaits, theme::ICON_MD, theme::attention())))
+                                        .child(
+                                            div().flex_1().min_w_0()
+                                                .child(div().type_md().font_weight(FontWeight::MEDIUM).text_color(theme::text()).child("Network access needs your approval"))
+                                                .child(div().type_sm().text_color(theme::muted()).child("No agent runs here until you approve it. Your messages go out after that.")),
+                                        ),
                                 )
                                 .child(
                                     button(("coop-fix", ix), "Review the request", true)
@@ -7737,16 +7742,8 @@ pub fn said(
                 } else if let Some((says, detail)) = setting_refused(text) {
                     // coop's notice quotes the adapter's own error, for other editors. Here it is
                     // one quiet line, and the error is in its tooltip.
-                    div()
+                    quiet_note(Glyph::Warning, theme::amber(), says)
                         .id(("coop-note", ix))
-                        .min_h(px(20.))
-                        .flex()
-                        .items_center()
-                        .gap(px(theme::SPACE_6))
-                        .type_sm()
-                        .text_color(theme::muted())
-                        .child(icon(Glyph::Warning, theme::ICON_SM, theme::amber()))
-                        .child(div().flex_1().min_w_0().child(says))
                         .tipped(detail)
                         .into_any_element()
                 } else if let Some(mut troubles) = troubles_in(text) {
@@ -7967,8 +7964,7 @@ pub fn said(
                 2 => done_mark(true),
                 1 => done_mark(false).border_color(theme::working()).child(div().size(px(theme::SPACE_6)).rounded_full().bg(theme::working())),
                 _ => done_mark(false),
-            }
-            .mt(px(theme::SPACE_2));
+            };
             steps = steps.child(
                 div()
                     .flex()
@@ -7980,7 +7976,7 @@ pub fn said(
                         1 => theme::text(),
                         _ => theme::body(),
                     })
-                    .child(mark)
+                    .child(first_line_mark(theme::LINE_MD, mark))
                     .child(div().flex_1().min_w_0().child(text.clone())),
             );
         }

@@ -1013,7 +1013,9 @@ pub(super) fn field(input: &Entity<TextInput>, bad: bool) -> Div {
 }
 
 pub(super) fn good(text: impl Into<SharedString>) -> Div {
-    div().flex().items_center().gap(px(theme::SPACE_6)).type_sm().text_color(theme::success()).child(icon(Glyph::Ticked, theme::ICON_SM, theme::success())).child(text.into())
+    div().flex().items_start().gap(px(theme::SPACE_6)).type_sm().text_color(theme::success())
+        .child(first_line_mark(theme::LINE_SM, icon(Glyph::Ticked, theme::ICON_SM, theme::success())))
+        .child(text.into())
 }
 
 pub(super) fn body_frame(shell: &Shell, id: &'static str) -> Stateful<Div> {

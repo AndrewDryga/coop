@@ -13,7 +13,7 @@ use gpui::{AnyElement, Context, Div, Focusable, FontWeight, IntoElement, Window,
 use crate::controls::{ClippedLabel, menu_row};
 use crate::model::*;
 use crate::theme::{self, Typeset};
-use crate::ui::{Console, Glyph, Shell, agent_icon, icon};
+use crate::ui::{Console, Glyph, Shell, agent_icon, first_line_mark, icon};
 use crate::views;
 
 type Matches = (Vec<usize>, usize);
@@ -540,7 +540,7 @@ fn render_text_search(shell: &Shell, words: &str, window: &Window, cx: &mut Cont
                 .when(n == 0 && filter_focused, |d| d.bg(theme::wash_control_hover()))
                 .hover(|s| s.bg(theme::wash_control_hover()))
                 .ringed(|s| s.bg(theme::wash_control_hover()).shadow(crate::controls::focus_ring()))
-                .child(div().flex_none().pt(px(theme::SPACE_2)).child(icon(mark, theme::ICON_SM, theme::muted())))
+                .child(first_line_mark(theme::LINE_MD, icon(mark, theme::ICON_SM, theme::muted())))
                 .child(
                     div()
                         .flex_1()

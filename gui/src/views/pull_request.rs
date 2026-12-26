@@ -1281,7 +1281,7 @@ fn compose(
                 .type_md()
                 .text_color(theme::body())
                 .child(
-                    div().flex().items_center().gap(px(theme::SPACE_8)).child(icon(Glyph::TaskDone, theme::ICON_MD, theme::success())).child(
+                    div().flex().items_start().gap(px(theme::SPACE_8)).child(first_line_mark(theme::LINE_MD, icon(Glyph::TaskDone, theme::ICON_MD, theme::success()))).child(
                         div().flex_1().min_w_0().font_weight(FontWeight::MEDIUM).text_color(theme::text()).child(task.title.clone()),
                     ),
                 )
@@ -1290,7 +1290,7 @@ fn compose(
                         .flex()
                         .gap(px(theme::SPACE_8))
                         .pl(px(theme::ICON_MD + theme::SPACE_8))
-                        .child(icon(Glyph::Ticked, theme::ICON_SM, theme::muted()).mt(px(theme::SPACE_2)))
+                        .child(first_line_mark(theme::LINE_MD, icon(Glyph::Ticked, theme::ICON_SM, theme::muted())))
                         .child(div().flex_1().min_w_0().child(line.clone()))
                 }));
         if form.images {

@@ -5349,7 +5349,7 @@ impl Shell {
                 .gap(px(theme::SPACE_8))
                 .rounded(px(theme::RADIUS_6))
                 .hover(|s| s.bg(theme::wash_control_hover()))
-                .child(div().flex_none().h(px(theme::LINE_MD)).flex().items_center().child(mark))
+                .child(first_line_mark(theme::LINE_MD, mark))
                 .child(
                     div()
                         .flex_1()
@@ -5421,7 +5421,7 @@ impl Shell {
                     .gap(px(theme::SPACE_8))
                     .rounded(px(theme::RADIUS_6))
                     .hover(|s| s.bg(theme::wash_control_hover()))
-                    .child(div().flex_none().h(px(theme::LINE_MD)).flex().items_center().child(icon(Glyph::Waits, theme::ICON_SM, theme::muted())))
+                    .child(first_line_mark(theme::LINE_MD, icon(Glyph::Waits, theme::ICON_SM, theme::muted())))
                     .child(
                         div()
                             .flex_1()
@@ -8945,7 +8945,7 @@ impl Shell {
             .gap(px(theme::SPACE_8))
             .rounded(px(theme::RADIUS_6))
             .hover(|s| s.bg(theme::wash_hover()))
-            .child(div().pt(px(theme::SPACE_2)).child(icon(Glyph::Ai, theme::ICON_SM, theme::muted())))
+            .child(first_line_mark(theme::LINE_BASE, icon(Glyph::Ai, theme::ICON_SM, theme::muted())))
             .child(div().flex_1().min_w_0().type_md().line_height(px(theme::LINE_BASE)).text_color(theme::body()).child(ask)) // tighter: a suggestion wraps in the narrow side panel
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.agent_input.update(cx, |i, cx| i.set_text(ask, cx));
@@ -14218,18 +14218,14 @@ impl Render for Shell {
                             .items_center()
                             .gap(px(theme::SPACE_8))
                             .when(toast.failed, |d| d.border_color(alpha(theme::danger(), 0.45)))
-                            .child(div().flex_none().child(if toast.failed {
-                                icon(Glyph::Failed, theme::ICON_MD, theme::danger())
-                            } else {
-                                icon(Glyph::Ticked, theme::ICON_MD, theme::success())
-                            }))
                             .child(
-                                div()
-                                    .min_w_0()
-                                    .type_md()
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(theme::text())
-                                    .child(toast.text.clone()),
+                                div().min_w_0().flex().items_start().gap(px(theme::SPACE_8))
+                                    .child(first_line_mark(theme::LINE_MD, if toast.failed {
+                                        icon(Glyph::Failed, theme::ICON_MD, theme::danger())
+                                    } else {
+                                        icon(Glyph::Ticked, theme::ICON_MD, theme::success())
+                                    }))
+                                    .child(div().min_w_0().type_md().font_weight(FontWeight::MEDIUM).text_color(theme::text()).child(toast.text.clone())),
                             )
                             .when_some(
                                 toast.fix.clone().filter(|fix| fix.force.is_some() || action_project(w, &fix.origin, &fix.dir).is_some()),

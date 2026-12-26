@@ -16,6 +16,11 @@ pub fn icon(glyph: impl Into<Drawn>, size: f32, color: Hsla) -> Svg {
     svg().path(glyph.into().path()).size(px(size)).flex_none().text_color(color)
 }
 
+/// Keep a mark on the first line of a wrapping label, independent of the glyph size.
+pub fn first_line_mark(line: f32, mark: impl IntoElement) -> Div {
+    div().flex_none().h(px(line)).flex().items_center().child(mark)
+}
+
 /// The mark of the company behind an agent. When the agent is not known, the
 /// kind of run stands in: a loop, a fork, an editor session or a plain box.
 pub fn agent_icon(agent: &str, kind: RunKind, size: f32, color: Hsla) -> Svg {
@@ -34,7 +39,6 @@ pub fn agent_icon(agent: &str, kind: RunKind, size: f32, color: Hsla) -> Svg {
     }
 }
 
-/// The small box that appears when the pointer rests on something.
 /// How serious a `notice` is: it sets the icon and the tint.
 #[derive(Clone, Copy, PartialEq)]
 pub enum Tone {
@@ -112,6 +116,10 @@ fn notice_of((glyph, color): (Glyph, Hsla), title: SharedString, detail: SharedS
                 }),
         )
     });
+    let mark = first_line_mark(theme::LINE_BASE, icon(glyph, theme::ICON_SM, color));
+    let heading = div().type_base().font_weight(FontWeight::MEDIUM).text_color(theme::text()).child(title);
+    #[cfg(all(test, feature = "shots", debug_assertions))]
+    let (mark, heading) = (mark.debug_selector(|| "notice-mark".into()), heading.debug_selector(|| "notice-title".into()));
     div()
         .flex_none()
         .px(px(theme::SPACE_12))
@@ -124,27 +132,46 @@ fn notice_of((glyph, color): (Glyph, Hsla), title: SharedString, detail: SharedS
         .border_1()
         .border_color(theme::tint_border(color))
         .font_family(SANS)
-        // Beside the title, also where the caller centers a button against the whole box.
-        .child(div().self_start().mt(px(theme::SPACE_2)).flex_none().child(icon(glyph, theme::ICON_SM, color)))
+        // Center the whole message beside actions, even when the title is shorter than a button.
         .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .gap(px(theme::SPACE_2))
+            div().flex_1().min_w_0().flex().items_start().gap(px(theme::SPACE_8))
+                .child(mark)
                 .child(
                     div()
-                        .type_base()
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(theme::text())
-                        .child(title),
-                )
-                .when(!detail.is_empty(), |d| {
-                    d.child(div().type_base().text_color(theme::body()).child(detail))
-                })
-                .children(copy),
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap(px(theme::SPACE_2))
+                        .child(heading)
+                        .when(!detail.is_empty(), |d| d.child(div().type_base().text_color(theme::body()).child(detail)))
+                        .children(copy),
+                ),
         )
+}
+
+#[cfg(all(test, feature = "shots", debug_assertions))]
+#[test]
+fn notice_mark_tracks_the_first_line_beside_taller_actions() {
+    struct Sample(bool);
+    impl Render for Sample {
+        fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+            let (title, detail) = if self.0 { ("Two\nlines", "A reason") } else { ("One line", "") };
+            div().flex().items_start().child(
+                notice(Tone::Warn, title, detail).w(px(360.)).items_center().child(button("open", "Open", false)),
+            )
+        }
+    }
+    let mut app = gpui::TestAppContext::single();
+    for multiline in [false, true] {
+        let (_, cx) = app.add_window_view(|_, _| Sample(multiline));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let mark = cx.debug_bounds("notice-mark").unwrap();
+        let title = cx.debug_bounds("notice-title").unwrap();
+        assert_eq!(title.size.height > px(theme::LINE_BASE), multiline);
+        let offset = mark.center().y - title.top() - px(theme::LINE_BASE / 2.);
+        assert!(offset.abs() <= px(1.), "notice mark is off by {offset:?}");
+    }
 }
 
 /// How long "Copy details" reads "Copied" after a press.
