@@ -1,8 +1,9 @@
 # Changelog
 
-## Unreleased
+## 20.0.4
 
-<!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
+- **Keep sign-in codes private on Mac.** The Claude and Antigravity sign-in fields mask what you type or paste. A code echoed by the provider stays out of the console and copied output. A new paste replaces the previous entry.
+- **Retry sign-in with a fresh link.** Selecting the same account again returns to its active sign-in. When an attempt ends, its old link is disabled. If it failed, choose **Sign in again** to start a new attempt for that account.
 
 ## 20.0.3
 
