@@ -1,8 +1,6 @@
 # Changelog
 
-## Unreleased
-
-<!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
+## 20.0.2
 
 - **Old build requests stay in chat history.** Reopening the Mac app no longer asks you to review a build that already finished. An open chat also retires the button when the project is ready, even if you have no message waiting.
 
