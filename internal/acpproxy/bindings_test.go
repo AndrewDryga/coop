@@ -127,8 +127,11 @@ func TestProxyColdLoadUsesStoredBinding(t *testing.T) {
 	if update := string(readLine(t, h.clientOut)); !strings.Contains(update, `"sessionId":"S1"`) || strings.Contains(update, `"N1"`) {
 		t.Fatalf("replayed history reached the editor as %s, want the editor id S1", update)
 	}
-	writeLine(t, h.children[0].outW, `{"jsonrpc":"2.0","id":2,"result":{}}`)
+	writeLine(t, h.children[0].outW, `{"jsonrpc":"2.0","id":2,"result":{"_meta":{"coop":{"recreated":true,"other":7},"provider":"ok"}}}`)
 	loaded := readLine(t, h.clientOut)
+	if !bytes.Contains(loaded, []byte(`"other":7`)) || !bytes.Contains(loaded, []byte(`"provider":"ok"`)) {
+		t.Fatalf("lost unrelated metadata: %s", loaded)
+	}
 	if strings.Contains(string(loaded), "recreated") {
 		t.Fatalf("a session the agent still had was answered %s, marked as new", loaded)
 	}
@@ -260,7 +263,7 @@ func TestProxyLoadWithNoTranscriptStartsAfresh(t *testing.T) {
 	if fresh.Method != "session/new" || sessionID(fresh.Params) != "" || !strings.Contains(string(fresh.Params), `"cwd":"/w"`) {
 		t.Fatalf("after a missing transcript the box got %s %s, want session/new in /w", fresh.Method, fresh.Params)
 	}
-	writeLine(t, h.children[0].outW, `{"jsonrpc":"2.0","id":`+string(fresh.ID)+`,"result":{"sessionId":"N2","modes":{"currentModeId":"default"}}}`)
+	writeLine(t, h.children[0].outW, `{"jsonrpc":"2.0","id":`+string(fresh.ID)+`,"result":{"sessionId":"N2","modes":{"currentModeId":"default"},"_meta":{"coop":null}}}`)
 	answer := string(readLine(t, h.clientOut))
 	if !strings.Contains(answer, `"id":2`) || !strings.Contains(answer, `"result"`) || strings.Contains(answer, "N2") || strings.Contains(answer, "error") {
 		t.Fatalf("editor's load was answered %s, want success without the native id", answer)
@@ -471,5 +474,17 @@ func TestProxyLoadFailureOtherThanMissingTranscriptIsForwarded(t *testing.T) {
 			}
 			h.shutdown()
 		})
+	}
+}
+
+func TestRecreatedMetaPreservesProviderFields(t *testing.T) {
+	for _, tc := range []struct{ input, want string }{
+		{`null`, `{"coop":{"recreated":true}}`},
+		{`{"coop":null,"model":"kept"}`, `{"coop":{"recreated":true},"model":"kept"}`},
+		{`{"coop":{"other":"kept"},"model":"kept"}`, `{"coop":{"other":"kept","recreated":true},"model":"kept"}`},
+	} {
+		if got := string(recreatedMeta(json.RawMessage(tc.input))); got != tc.want {
+			t.Errorf("metadata %s became %s, want %s", tc.input, got, tc.want)
+		}
 	}
 }

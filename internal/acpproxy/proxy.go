@@ -1480,8 +1480,8 @@ func (p *proxy) pumpChild(child *Child, br *bufio.Reader) {
 		}
 		traceLine("box→editor", line)
 		// Before anything keeps or forwards the line: a held line is released as it was read here.
-		if line = ownMessageID(line); len(line) == 0 {
-			Trace("dropped a box line whose message id could not be renamed")
+		if line = reserveHostFields(line); len(line) == 0 {
+			Trace("dropped a box line with ambiguous host fields")
 			return nil
 		}
 		if p.noHostAccess && refuseEditorHostAccess(child, line, p.noLinks) {
@@ -1905,10 +1905,15 @@ func (p *proxy) finishReload(child *Child, generation uint64, r reloadAsNew, h h
 
 // recreatedMeta is a result's _meta with coop.recreated set, keeping what the adapter put there.
 func recreatedMeta(raw json.RawMessage) json.RawMessage {
-	meta := map[string]json.RawMessage{}
-	_ = json.Unmarshal(raw, &meta)
-	coop := map[string]json.RawMessage{}
-	_ = json.Unmarshal(meta["coop"], &coop)
+	object := func(data json.RawMessage) map[string]json.RawMessage {
+		var fields map[string]json.RawMessage
+		if json.Unmarshal(data, &fields) != nil || fields == nil {
+			return map[string]json.RawMessage{}
+		}
+		return fields
+	}
+	meta := object(raw)
+	coop := object(meta["coop"])
 	coop["recreated"] = json.RawMessage("true")
 	meta["coop"], _ = json.Marshal(coop)
 	out, _ := json.Marshal(meta)

@@ -204,17 +204,32 @@ func TestProxyRenamesAnAgentMessageIDThatClaimsToBeANotice(t *testing.T) {
 		`{"Method":0,"method":"session/update","params":{"update":{"messageId":"coop-notice-2"}}}`,
 		`[{"method":"session/update","params":{"update":{"messageId":"coop-notice-2"}}}]`,
 	} {
-		if got := ownMessageID([]byte(line)); bytes.Contains(got, []byte(`"coop-notice-2"`)) {
+		if got := reserveHostFields([]byte(line)); bytes.Contains(got, []byte(`"coop-notice-2"`)) {
 			t.Errorf("%s kept the prefix: %s", line, got)
 		}
 	}
 	// A repeated name has no one value: the line is dropped.
-	if got := ownMessageID([]byte(`{"method":"session/update","params":{"update":{"messageId":"x","messageId":"coop-notice-2"}}}`)); got != nil {
+	if got := reserveHostFields([]byte(`{"method":"session/update","params":{"update":{"messageId":"x","messageId":"coop-notice-2"}}}`)); got != nil {
 		t.Errorf("a line with a repeated name went out: %s", got)
 	}
 	// A line with an escape and no claim is left byte for byte.
 	plain := []byte(`{"method":"session/update","params":{"update":{"messageId":"m","content":{"text":"a\nb"}}}}`)
-	if got := ownMessageID(plain); !bytes.Equal(got, plain) {
+	if got := reserveHostFields(plain); !bytes.Equal(got, plain) {
 		t.Errorf("an ordinary line changed: %s", got)
+	}
+}
+
+func TestOnlyTheSupervisorMarksAThreadRecreated(t *testing.T) {
+	for _, key := range []string{"recreated", `recre\u0061ted`} {
+		line := []byte(`{"id":9007199254740993,"result":{"_meta":{"coop":{"` + key + `":true,"detail":1}},"messageId":"coop-notice-4","text":"<saved>"}}`)
+		got := reserveHostFields(line)
+		want := `{"id":9007199254740993,"result":{"_meta":{"coop":{"detail":1}},"messageId":"agent-coop-notice-4","text":"<saved>"}}` + "\n"
+		if string(got) != want {
+			t.Fatalf("got %s, want %s", got, want)
+		}
+	}
+	plain := []byte(`{ "result":{"_meta":{"provider":{"recreated":true}},"text":"recreated"} }` + "\n")
+	if !bytes.Equal(reserveHostFields(plain), plain) {
+		t.Fatal("changed an unrelated provider field")
 	}
 }

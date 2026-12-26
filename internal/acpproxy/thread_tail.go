@@ -18,16 +18,15 @@ var noticeIDs atomic.Uint64
 // agentNoticeIDPrefix goes in front of a message id an agent sent that starts with noticeIDPrefix.
 const agentNoticeIDPrefix = "agent-"
 
-// ownMessageID returns a line from the box with every message id that claims noticeIDPrefix renamed.
+// reserveHostFields leaves notice IDs and the decision to resend saved history to the supervisor.
 // An editor may draw a message with that prefix as Coop's own words, so only Coop may send one; an
 // agent's message keeps its text and gets another id. The line is read as plain values, not into
 // fields: a reader that matches names by case, or merges objects whose names differ only by case,
 // would see another line than a strict editor does. So any "messageId", in any spelling and at any
 // depth, is renamed, and a line with a repeated name is dropped, since parsers disagree on which
-// value it has. A line that cannot hold the prefix comes back byte for byte.
-func ownMessageID(line []byte) []byte {
-	// Without an escape the prefix can only be spelled out.
-	if !bytes.Contains(line, []byte(noticeIDPrefix)) && !bytes.Contains(line, []byte(`\`)) {
+// value it has. Ordinary lines come back byte for byte.
+func reserveHostFields(line []byte) []byte {
+	if !bytes.Contains(line, []byte(noticeIDPrefix)) && !bytes.Contains(line, []byte(`\`)) && !bytes.Contains(line, []byte(`"recreated"`)) {
 		return line
 	}
 	if !json.Valid(line) {
@@ -39,7 +38,15 @@ func ownMessageID(line []byte) []byte {
 	if !plain {
 		return nil
 	}
-	if !renameNoticeIDs(value) {
+	// Only this exact result field tells the desktop to resend history.
+	// Preserve provider metadata and tools' own fields of the same name.
+	message, _ := value.(map[string]any)
+	result, _ := message["result"].(map[string]any)
+	meta, _ := result["_meta"].(map[string]any)
+	coop, _ := meta["coop"].(map[string]any)
+	_, marked := coop["recreated"]
+	delete(coop, "recreated")
+	if !renameNoticeIDs(value) && !marked {
 		return line
 	}
 	var out bytes.Buffer

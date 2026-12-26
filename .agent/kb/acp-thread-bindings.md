@@ -2,7 +2,7 @@
 name: acp-thread-bindings
 description: an editor thread's native session moves with every provider/account switch; the binding is persisted per thread so a fresh coop acp reopens the transcript the conversation actually continued on
 subsystem: acp
-sources: [internal/acpproxy/bindings.go, internal/acpproxy/proxy.go, internal/acpctl/bindings.go, internal/acpctl/control.go, internal/cli/acp_cmd.go, internal/cli/session_tasks.go, internal/box/history.go, internal/box/native_home.go, internal/agent/antigravity.go, internal/acpproxy/e2e_test.go, gui/src/acp.rs, gui/src/ui.rs]
+sources: [internal/acpproxy/thread_tail.go, internal/acpproxy/bindings.go, internal/acpproxy/proxy.go, internal/acpctl/bindings.go, internal/acpctl/control.go, internal/cli/acp_cmd.go, internal/cli/session_tasks.go, internal/box/history.go, internal/box/native_home.go, internal/agent/antigravity.go, internal/acpproxy/e2e_test.go, gui/src/acp.rs, gui/src/ui.rs]
 updated: 2026-12-25
 ---
 
@@ -95,7 +95,13 @@ and waits up to five seconds for pending saves. Reopening a partial conversation
 keeps the visible text and marks unfinished steps interrupted. No prompt is
 replayed just because the app reopened.
 
+The desktop resends saved history when a load result says the supervisor created a new session.
+`reserveHostFields` strips `result._meta.coop.recreated` from incoming adapter lines before the proxy
+stores or forwards them. Only `finishReload` can set it after binding the replacement session.
+Normal adapter metadata, ordinary text and permission questions keep their existing paths.
+
 ## Changelog
+- 2026-12-25 — reserved the history recovery flag alongside host notice IDs.
 
 - 2026-12-25 — Documented desktop transcript checkpoints and interrupted turns.
 
