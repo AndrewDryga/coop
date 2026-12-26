@@ -252,10 +252,19 @@ check-race-rest: require-git-lfs ## Race-detector tests of every package except 
 	@# longer grace, is the fix: the gate must fail on a real regression, not on a busy laptop.
 	@# Serial session Git/LFS fixtures take over 20 m with race instrumentation. The 30 m bound
 	@# gives this whole-package hang guard contention headroom, not a longer per-operation deadline.
-	@# Keep behavioral timing assertions tight.
+	@# Fill the four slots with long packages. Start forkctl when the first frees up.
+	@# Everything else keeps go list order, including new packages.
 	@pkgs="$$(go list ./...)" || exit 1; rest="$$(printf '%s\n' "$$pkgs" | grep -vx '$(SESSIONSVC)')"; \
 	{ [ -n "$$rest" ] && [ "$$rest" != "$$pkgs" ]; } || { echo 'check-race-rest: go list must name $(SESSIONSVC) and other packages'; exit 1; }; \
-	go test -count=1 -race -p 4 -timeout 30m $$rest
+	first=; next=; later=; \
+	for pkg in $$rest; do \
+	  case "$$pkg" in \
+	    */internal/box|*/internal/cli|*/internal/loop|*/internal/tasks) first="$$first $$pkg" ;; \
+	    */internal/forkctl) next="$$next $$pkg" ;; \
+	    *) later="$$later $$pkg" ;; \
+	  esac; \
+	done; \
+	go test -count=1 -race -p 4 -timeout 30m $$first $$next $$later
 
 check-race-sessionsvc-1: require-git-lfs ## Race-detector tests of internal/sessionsvc that match the shard pattern
 	@go test -count=1 -race -timeout 30m -run '$(SESSIONSVC_SHARD)' ./internal/sessionsvc

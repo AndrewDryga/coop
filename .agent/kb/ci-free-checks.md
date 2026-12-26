@@ -3,7 +3,7 @@ name: ci-free-checks
 description: Make-owned CI partitions, per-owner caches and a status-only required check
 subsystem: development
 sources: [Makefile, .github/workflows/ci.yml, .github/workflows/release.yml, release_test.go]
-updated: 2026-12-11
+updated: 2026-12-25
 ---
 
 CI runs each Make owner in the Makefile's `CI_OWNERS` on its own runner: static, unit (with only
@@ -12,6 +12,8 @@ shellcheck or any other program must skip and name it), the scripted provider su
 race suite as three (every package but `internal/sessionsvc`, then that package in two shards).
 A shard pair's `-run` and `-skip` share one pattern, so no test falls outside both; a release
 test keeps each side non-empty. Ordinary unit and race package batches stay capped at four.
+The race batch starts box, cli, loop and tasks together. The next slot goes to forkctl,
+which can take over ten minutes. The other packages keep go list order.
 Local `make check` runs every owner but `check-unit` ([[local-development-checks]]).
 Docker doctor, review-writes and network-runtime remain unconditional runtime jobs; network-runtime
 runs `make live-qualification QUALIFY_SUITES=network-runtime-e2e`, so a test that skips on the
@@ -37,6 +39,8 @@ CI artifacts. Local tests prove workflow shape and refusal behavior, not hosted 
 publication. Related: [[local-development-checks]], [[release-qualification]].
 
 ## Changelog
+
+- 2026-12-25 — Start long race packages early within the existing four slots.
 - 2026-11-10 — isolate the hosted npm installation in a runner-owned prefix after a real EACCES
   failure writing global manual pages; verified isolated installation, exact version and audit.
 - 2026-11-09 — added lockfile-only npm auditing to the static owner and a separate required
