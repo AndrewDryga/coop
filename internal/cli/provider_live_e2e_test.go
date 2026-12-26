@@ -181,6 +181,7 @@ func runProviderLiveCompatibility(
 	if err != nil {
 		return fail(false, liveprovider.ReasonHarnessFailed, "layout_setup")
 	}
+	box.CleanupProviderFilesystem(t, layout.Home)
 	if err := liveprovider.InitRepository(layout); err != nil {
 		return fail(false, liveprovider.ReasonHarnessFailed, "repository_setup")
 	}
@@ -400,6 +401,7 @@ func TestProviderLiveChild(t *testing.T) {
 		(workflow == liveWorkflowResume && (sessionFile == "" || (stage != liveResumeFresh && stage != liveResumeContinue))) {
 		t.Fatal("incomplete live child control contract")
 	}
+	box.UseProviderServiceState(t)
 	result := executeProviderLiveChild(target, workflow, stage, sessionID, sessionFile, marker, attemptFile, supervisor, preflightReason, cidDir)
 	if err := writeLiveChildResult(resultFile, result); err != nil {
 		t.Fatal("write live child result")

@@ -91,6 +91,7 @@ func runAccountLivePair(t *testing.T, source *config.Config, pair []liveprovider
 	if err != nil {
 		return fail("layout_setup")
 	}
+	box.CleanupProviderFilesystem(t, layout.Home)
 	image := box.ImageForRepo(layout.Repo, source.BaseImage, source.ImageOverride)
 	if !box.ImageExists(rt, image) {
 		return fail("missing_image")
@@ -195,6 +196,7 @@ func TestProviderAccountsLiveChild(t *testing.T) {
 	if err != nil || len(target.Accounts) != 2 || target.Accounts[0] == target.Accounts[1] || os.Getenv("COOP_TEST_LIVE_WORKFLOW") != "loop" {
 		t.Fatal("invalid account child contract")
 	}
+	box.UseProviderServiceState(t)
 	result := accountLiveFailure(target.Provider, "controller")
 	defer func() {
 		data, err := json.Marshal(result)

@@ -93,6 +93,7 @@ func testProviderPeerLiveCompatibility(t *testing.T, delegate bool) {
 		emit(failedConsultLiveResults(targets, liveprovider.ReasonHarnessFailed, "layout_setup"))
 		return
 	}
+	box.CleanupProviderFilesystem(t, layout.Home)
 	marker, err := liveIdentifier("CONSULT_LIVE_")
 	if err != nil {
 		emit(failedConsultLiveResults(targets, liveprovider.ReasonHarnessFailed, "identifier_generation"))
@@ -388,6 +389,7 @@ func TestProviderConsultLiveChild(t *testing.T) {
 	if err := validateConsultLiveChildControls(marker, resultFile, attemptDir, supervisor, cidDir); err != nil {
 		t.Fatal("invalid consult live child controls")
 	}
+	box.UseProviderServiceState(t)
 	preflight := map[string]string{}
 	for _, target := range targets {
 		preflight[target.Provider] = os.Getenv("COOP_TEST_CONSULT_LIVE_PREFLIGHT_" + strings.ToUpper(target.Provider))

@@ -169,6 +169,7 @@ func startLiveACP(t *testing.T, provider string, requiredProviders ...string) *l
 	if err != nil {
 		failLiveACPSetup(t, "layout")
 	}
+	box.CleanupProviderFilesystem(t, processLayout.Home)
 	processLayout.Repo = coopE2ERepo
 	if err := os.Remove(processLayout.Config); err != nil {
 		failLiveACPSetup(t, "config_reset")
@@ -1086,7 +1087,7 @@ func TestForeignSessionLoadRejectsUnknownID(t *testing.T) {
 			}
 			loadCtx, cancelLoad := context.WithTimeout(context.Background(), loadTimeout)
 			started := time.Now()
-			_, err := live.client.req(loadCtx, "session/load", map[string]any{
+			reply, err := live.client.req(loadCtx, "session/load", map[string]any{
 				"cwd":        cwd,
 				"mcpServers": []any{},
 				"sessionId":  foreignID,
@@ -1098,11 +1099,17 @@ func TestForeignSessionLoadRejectsUnknownID(t *testing.T) {
 			}
 			var rpcError *rpcErr
 			switch {
-			case tc.code == -32002:
+			case tc.code == -32002 || (tc.provider == "codex" && err == nil):
 				// The proxy recovers legacy threads without a transcript. Prove it
 				// rejected the foreign native ID and durably bound a fresh one.
 				if err != nil {
 					live.fail(t, "foreign_session_recovery", err)
+				}
+				result, _ := reply["result"].(map[string]any)
+				meta, _ := result["_meta"].(map[string]any)
+				coop, _ := meta["coop"].(map[string]any)
+				if _, leaked := result["sessionId"]; leaked || coop["recreated"] != true {
+					live.fail(t, "foreign_session_recreation", nil)
 				}
 				cfg, err := config.Load()
 				if err != nil {

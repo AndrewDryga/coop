@@ -3,7 +3,7 @@ name: acp-thread-bindings
 description: an editor thread's native session moves with every provider/account switch; the binding is persisted per thread so a fresh coop acp reopens the transcript the conversation actually continued on
 subsystem: acp
 sources: [internal/acpproxy/thread_tail.go, internal/acpproxy/bindings.go, internal/acpproxy/proxy.go, internal/acpctl/bindings.go, internal/acpctl/control.go, internal/cli/acp_cmd.go, internal/cli/session_tasks.go, internal/box/history.go, internal/box/native_home.go, internal/agent/antigravity.go, internal/acpproxy/e2e_test.go, gui/src/acp.rs, gui/src/ui.rs]
-updated: 2026-12-25
+updated: 2026-12-26
 ---
 
 The editor knows a thread by one stable session id for its whole life. The box does not: every
@@ -37,7 +37,9 @@ The fresh session receives the current child's shared tools, including if that c
 during recovery. The editor keeps its ID across the rebind.
 
 For an unknown editor ID, standard resource-not-found (-32002) still recovers legacy threads.
-The live test requires a fresh, distinct native ID stored for that editor ID on the same provider.
+Codex can now take this path too. The live test requires a fresh, distinct native ID stored for
+that editor ID on the same provider. The load reply must set `_meta.coop.recreated` and omit
+`sessionId`, so the editor can restore its history without switching threads.
 An unbound internal error (-32603) must reach the editor with the original native ID.
 
 The store is `acpctl.ThreadBindings` (`internal/acpctl/bindings.go`): one 0600 JSON file per thread
@@ -101,6 +103,7 @@ stores or forwards them. Only `finishReload` can set it after binding the replac
 Normal adapter metadata, ordinary text and permission questions keep their existing paths.
 
 ## Changelog
+- 2026-12-26 — Verified the recovery signal and binding for a missing Codex thread.
 - 2026-12-25 — reserved the history recovery flag alongside host notice IDs.
 
 - 2026-12-25 — Documented desktop transcript checkpoints and interrupted turns.

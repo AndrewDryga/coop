@@ -43,6 +43,7 @@ func runProviderResumeLiveCompatibility(
 	if err != nil {
 		return fail(false, "layout_setup")
 	}
+	box.CleanupProviderFilesystem(t, layout.Home)
 	if err := liveprovider.InitRepository(layout); err != nil {
 		return fail(false, "repository_setup")
 	}
@@ -448,6 +449,33 @@ func writeLiveSessionID(path, id string) error {
 }
 
 func TestProviderResumeLiveContract(t *testing.T) {
+	t.Run("both children share the layout registry and cleanup restores the parent", func(t *testing.T) {
+		layout, err := procharness.NewLayout(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		parent := os.Getenv(box.ServiceStateRootEnv)
+		state := filepath.Join(layout.Home, ".local", "state", "coop")
+		if err := os.MkdirAll(state, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		t.Run("session", func(t *testing.T) {
+			box.CleanupProviderFilesystem(t, layout.Home)
+			for _, stage := range []string{liveResumeFresh, liveResumeContinue} {
+				t.Run(stage, func(t *testing.T) {
+					t.Setenv("HOME", layout.Home)
+					t.Setenv("TMPDIR", layout.Tmp)
+					box.UseProviderServiceState(t)
+					if root := os.Getenv(box.ServiceStateRootEnv); root != state {
+						t.Fatal("child used another service registry")
+					}
+				})
+			}
+		})
+		if os.Getenv(box.ServiceStateRootEnv) != parent {
+			t.Fatal("cleanup changed the parent service registry")
+		}
+	})
 	const (
 		id     = "018f6352-6281-7ae1-a1d5-07c3399de43d"
 		marker = "COOP_LIVE_RESUME_0123456789abcdef0123456789abcdef"
