@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+<!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
+
 ## 20.0.4
 
 - **Keep sign-in codes private on Mac.** The Claude and Antigravity sign-in fields mask what you type or paste. A code echoed by the provider stays out of the console and copied output. A new paste replaces the previous entry.
