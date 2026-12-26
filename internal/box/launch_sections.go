@@ -196,14 +196,6 @@ func (s *launchSections) mountProtection() {
 	}
 }
 
-// gitIdentity says once when the global Git config (includes followed) names no author, so a
-// person learns before the first commit, not from a commit with none.
-func (s *launchSections) gitIdentity(found bool) {
-	if s.on && !found {
-		ui.Caution("Your global Git config sets no user.name or user.email, so commits in this box have no author.")
-	}
-}
-
 // gitCredential says why git over HTTPS to github.com goes without a secret's decoy: a repository
 // Coop's download route serves, or git lines split between secrets.
 func (s *launchSections) gitCredential(notes []string) {

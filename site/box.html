@@ -454,6 +454,10 @@ same checkout:</p>
 <li>a submodule&#39;s <code>url</code> and <code>active</code></li>
 <li><code>user.name</code> and <code>user.email</code></li>
 </ul>
+<p>At interactive and loop startup, co:op asks Git in the box for the effective name and email.
+It checks each separately, so a project name and global email work together. If one is missing,
+the warning shows how to set it for the repository. The check runs with a co:op entrypoint or
+a known image without an entrypoint. Custom commands on other images start unchanged.</p>
 <p>Every other setting lasts only for the box that saved it. That covers every setting that names a
 program, such as an alias, <code>core.fsmonitor</code>, a filter or a remote&#39;s <code>uploadpack</code>. An address that
 starts with <code>ext::</code> or <code>-</code> is not kept either. The kept settings are in

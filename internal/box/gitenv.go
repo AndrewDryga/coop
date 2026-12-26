@@ -206,3 +206,37 @@ func hostGlobalGitignore() string {
 	}
 	return string(data)
 }
+
+// Only Git inside the box sees the image's system settings, the curated
+// global file and the launcher's private checkout settings together.
+func gitIdentityCommand(spec RunSpec, base string) []string {
+	if !spec.Homes || spec.Login || spec.FormatCorrection || len(spec.Cmd) == 0 {
+		return spec.Cmd
+	}
+	if fs := spec.filesystem; fs != nil && fs.workloadExecution != nil {
+		if entry := fs.workloadExecution.Entrypoint; len(entry) != 0 && entry[0] != "/usr/local/bin/coop-entry" {
+			return spec.Cmd
+		}
+	} else if !IsManagedBase(spec.Image) && !(IsToolchainImage(spec.Image) && IsManagedBase(base)) {
+		// With no image metadata, a custom entrypoint may interpret argv itself.
+		return spec.Cmd
+	}
+	return append([]string{"/bin/sh", "-c", gitIdentityCheck, "coop-git-author"}, spec.Cmd...)
+}
+
+// An unreadable config or a slow include is inconclusive. Never delay
+// the workload indefinitely, consume its input or print a setting's value.
+const gitIdentityCheck = `
+check_author() (
+	value=$(timeout -k 1 1 git config --get "$1" </dev/null 2>/dev/null)
+	case $? in
+		0) case $value in *[![:space:]]*) return ;; esac ;;
+		1) ;;
+		*) return ;;
+	esac
+	printf '  ⚠ Git has no %s in this checkout. Run git config --local %s "%s"\n' "$1" "$1" "$2" >&2
+)
+check_author user.name "Your Name"
+check_author user.email "you@example.com"
+exec "$@"
+`

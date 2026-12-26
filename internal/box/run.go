@@ -2494,7 +2494,6 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		}
 		credentialSecret, credentialNotes := spec.native.gitHubCredential(rewrites)
 		gitConfig := gitConfigForBox(coAuthor, hooksPath, excludesPath, spec.AssignedTask, rewrites, credentialSecret)
-		sections.gitIdentity(strings.Contains(gitConfig, "[user]\n")) // buildGitConfig writes [user] only for an identity
 		sections.gitCredential(credentialNotes)
 		p, err := artifacts.writeFile(artifacts.parent, gitConfig)
 		if err != nil {
@@ -2748,6 +2747,11 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		if err := startTasks(stepCtx, helperRT, spec.TaskTools); err != nil {
 			return finish(-1, err)
 		}
+	}
+	// Keep the original command visible to the gate relay and leave
+	// explicitly supplied images in charge of their own command line.
+	if sections.on && cfg.ImageOverride == "" {
+		spec.Cmd = gitIdentityCommand(spec, cfg.BaseImage)
 	}
 	if filtered != nil {
 		// Publication and the services were decided when the launch was prepared, so the agent's

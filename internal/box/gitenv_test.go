@@ -1,13 +1,17 @@
 package box
 
 import (
+	"bytes"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/AndrewDryga/coop/internal/config"
+	"github.com/AndrewDryga/coop/internal/runtime"
+	"github.com/AndrewDryga/coop/internal/testutil/gitrepo"
 )
 
 func TestBoxCommitTrailer(t *testing.T) {
@@ -533,5 +537,78 @@ func TestPrepareCommitMsgHookKeepsTheBindingOutOfAMixedParagraph(t *testing.T) {
 	want := "Picked\n\n(cherry picked from commit " + picked + ")\n\nCo-authored-by: coop (claude) <noreply@coop.dev>\nCoop-Task: " + id + "\n\n# Please enter the commit message.\n" + scissors
 	if !strings.HasPrefix(string(data), want) || !strings.HasSuffix(string(data), "diff --git a/x b/x\n") {
 		t.Errorf("edited message =\n%s\nwant it to start\n%s", data, want)
+	}
+}
+
+// The host checkout has an author throughout. What matters is the
+// effective identity after the guest launcher selects its private config.
+func TestGitIdentityCommand(t *testing.T) {
+	repo, _ := gitSettingsProject(t)
+	settings := prepared(t, repo)
+	defer settings.remove()
+	launcher := launcherBin(t)
+	if _, err := exec.LookPath("timeout"); err != nil {
+		// The Linux image has coreutils. A stock Mac does not.
+		if err := os.WriteFile(filepath.Join(launcher, "timeout"), []byte("#!/bin/sh\nshift 3\nexec \"$@\"\n"), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tmp := t.TempDir()
+	write := func(path, data string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	common := filepath.Join(settings.dir, ".git")
+	global, system := filepath.Join(tmp, "global"), filepath.Join(tmp, "system")
+	write(filepath.Join(tmp, "included"), buildGitConfig("Included", "included@local"))
+	full := buildGitConfig("Private", "private@local")
+	const name = "  ⚠ Git has no user.name in this checkout. Run git config --local user.name \"Your Name\"\n"
+	const email = "  ⚠ Git has no user.email in this checkout. Run git config --local user.email \"you@example.com\"\n"
+	for _, tc := range []struct{ label, local, global, system, want string }{
+		{"local", full, "", "", ""},
+		{"global", "", full, "", ""},
+		{"system", "", "", full, ""},
+		{"mixed", buildGitConfig("Local", ""), buildGitConfig("", "global@local"), "", ""},
+		{"include", "", "[include]\n path = included\n", "", ""},
+		{"neither", "", "", "", name + email},
+		{"email missing", buildGitConfig("Local", ""), "", "", email},
+		{"name missing", "", buildGitConfig("", "global@local"), "", name},
+		{"empty override", "[user]\n name =\n", full, "", name},
+		{"invalid", "[invalid", "", "", ""},
+	} {
+		t.Run(tc.label, func(t *testing.T) {
+			write(filepath.Join(common, "config"), tc.local)
+			write(global, tc.global)
+			write(system, tc.system)
+			args := gitIdentityCommand(RunSpec{Image: managedBaseImage(strings.Repeat("a", 32)), Homes: true, Cmd: []string{"sh", "-c", `read -r line; printf '%s:%s:%s' "$1" "$line" "$value"; exit 7`, "cmd", "a $ b"}}, "")
+			cmd := exec.CommandContext(t.Context(), args[0], args[1:]...)
+			cmd.Dir = repo
+			cmd.Env = append(gitrepo.Environ(), "value=kept", "PATH="+launcher+":"+os.Getenv("PATH"), "GIT_CONFIG_GLOBAL="+global, "GIT_CONFIG_SYSTEM="+system, "GIT_CONFIG_NOSYSTEM=0", "COOP_GIT_PROJECT="+repo+"/.git", "COOP_GIT_COMMON="+common, "COOP_GIT_EXEC="+filepath.Join(settings.dir, "exec"))
+			cmd.Stdin = strings.NewReader("input\n")
+			var stderr bytes.Buffer
+			cmd.Stderr = &stderr
+			out, err := cmd.Output()
+			if err == nil || cmd.ProcessState.ExitCode() != 7 || string(out) != "a $ b:input:kept" || stderr.String() != tc.want {
+				t.Fatalf("got %q, %q, %v, want warning %q", out, stderr.String(), err, tc.want)
+			}
+		})
+	}
+}
+
+func TestGitIdentityLeavesOtherLaunchesAlone(t *testing.T) {
+	custom := &filesystemAdmission{workloadExecution: &runtime.DockerImageExecution{Entrypoint: []string{"/custom"}}}
+	image := managedBaseImage(strings.Repeat("a", 32))
+	for _, spec := range []RunSpec{
+		{Image: image, Cmd: []string{"sh"}},
+		{Image: image, Homes: true},
+		{Image: image, Homes: true, Login: true, Cmd: []string{"login"}},
+		{Image: image, Homes: true, filesystem: custom, Cmd: []string{"arg"}},
+		{Image: "unknown", Homes: true, Cmd: []string{"arg"}},
+	} {
+		if !slices.Equal(gitIdentityCommand(spec, ""), spec.Cmd) {
+			t.Fatalf("wrapped %v", spec.Cmd)
+		}
 	}
 }
