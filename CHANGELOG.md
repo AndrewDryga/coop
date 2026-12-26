@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+<!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
+
 ## 20.0.1
 
 - **co:op builds can overlap on Apple Container.** Starting a build in the terminal could interrupt a build in the Mac app with “Stream unexpectedly closed.” Both now use the same color settings for the shared builder.
