@@ -173,7 +173,7 @@ func copyGitStore(ctx context.Context, source, metadata string, view *gitView, e
 // CopyCheckFile clones an already admitted regular file to an unpublished
 // directory. A failed clone may fall back to a bounded copy, never a hardlink.
 func CopyCheckFile(root *os.File, rel, dst string, admitted func(os.FileInfo) bool) error {
-	src, before, err := safefile.OpenRegularInfo(root, rel)
+	src, before, err := safefile.OpenAdmittedRegular(root, rel)
 	if err != nil {
 		return err
 	}

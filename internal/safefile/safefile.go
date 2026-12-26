@@ -64,15 +64,32 @@ func CloneDir(dir *os.File) (*os.File, error) {
 	return os.NewFile(uintptr(fd), dir.Name()), nil
 }
 
+const regularFlags = unix.O_RDONLY | unix.O_CLOEXEC | unix.O_NOFOLLOW | unix.O_NONBLOCK
+
 // OpenRegular opens a regular-file rel below root without following a symlink in any component.
 func OpenRegular(root *os.File, rel string) (*os.File, error) {
-	f, _, err := OpenRegularInfo(root, rel)
+	f, _, err := checkedRegular(openAt(root, rel, regularFlags))
 	return f, err
 }
 
-// OpenRegularInfo also returns the metadata that admitted the file.
-func OpenRegularInfo(root *os.File, rel string) (*os.File, os.FileInfo, error) {
-	f, err := openAt(root, rel, unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW|unix.O_NONBLOCK)
+// OpenAdmittedRegular is for copying a file from an already enumerated tree.
+// The caller must verify its identity against that inventory. A single strict
+// kernel lookup requires search but not read permission on parents, so it
+// cannot replace the component walk for directory listings or ordinary reads.
+func OpenAdmittedRegular(root *os.File, rel string) (*os.File, os.FileInfo, error) {
+	parts, err := localParts(rel)
+	if err != nil {
+		return nil, nil, err
+	}
+	if len(parts) > 1 && filepath.Clean(rel) == rel {
+		if fd, err := strictOpen(int(root.Fd()), rel, regularFlags); err == nil {
+			return checkedRegular(os.NewFile(uintptr(fd), rel), nil)
+		}
+	}
+	return checkedRegular(openAt(root, rel, regularFlags))
+}
+
+func checkedRegular(f *os.File, err error) (*os.File, os.FileInfo, error) {
 	if err != nil {
 		return nil, nil, err
 	}
@@ -82,7 +99,7 @@ func OpenRegularInfo(root *os.File, rel string) (*os.File, os.FileInfo, error) {
 		if err != nil {
 			return nil, nil, err
 		}
-		return nil, nil, fmt.Errorf("%s is not a regular file", rel)
+		return nil, nil, fmt.Errorf("%s is not a regular file", f.Name())
 	}
 	return f, info, nil
 }
@@ -234,13 +251,6 @@ func openAt(root *os.File, rel string, finalFlags int) (*os.File, error) {
 		return nil, err
 	}
 	current := int(root.Fd())
-	// Resolve all components in one syscall where supported. A sandboxed or
-	// older kernel, or a path longer than PATH_MAX, still gets the strict walk.
-	if len(parts) > 1 && filepath.Clean(rel) == rel {
-		if fd, err := strictOpen(current, rel, finalFlags); err == nil {
-			return os.NewFile(uintptr(fd), rel), nil
-		}
-	}
 	owned := false
 	closeCurrent := func() {
 		if owned {

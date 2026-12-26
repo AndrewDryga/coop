@@ -12,6 +12,10 @@ keep the serial path. Links wait until Git and the file workers finish. The
 checkout still revalidates the source tree before publication. Nested regular
 files can use the kernel's single no-link lookup from the pinned directory,
 falling back to the per-component walk whenever that lookup fails.
+This shortcut belongs only to regular files from the admitted inventory.
+A kernel path lookup needs search permission on intermediate directories.
+History listing and ordinary reads must still open each parent for reading,
+so a non-listable home yields the partial usage warning and retains its cache.
 
 The mount backend uses `box.ComputeMounts`; qualified eBPF launches capture the same semantic
 decisions before spelling expansion (see [[filesystem-enforcement]]). It walks the whole repository, skipping only

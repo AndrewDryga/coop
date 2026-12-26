@@ -40,6 +40,10 @@ func TestStrictReadsRejectLinksAndSpecialFiles(t *testing.T) {
 		t.Fatalf("regular read = %q, %v", got, err)
 	}
 	for _, rel := range []string{"linked-dir/value", "linked-file", "real/linked", "fifo"} {
+		if file, _, err := OpenAdmittedRegular(root, rel); err == nil {
+			file.Close()
+			t.Errorf("unsafe checkout input %q", rel)
+		}
 		if data, err := ReadRegular(root, rel, 64); err == nil || len(data) != 0 {
 			t.Errorf("unsafe read %q = %q, %v", rel, data, err)
 		}
