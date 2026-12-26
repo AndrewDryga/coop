@@ -2,7 +2,7 @@
 //
 // os.Root confines paths, but intentionally resolves symlinks itself even when an OpenFile caller
 // supplies O_NOFOLLOW. Host control files selected from a writable repository need the stronger
-// property: every fixed path component is opened with raw openat(2), and a special-file leaf is
+// property: no path component can be a symlink, and a special-file leaf is
 // rejected before any read can block.
 package safefile
 
@@ -66,19 +66,25 @@ func CloneDir(dir *os.File) (*os.File, error) {
 
 // OpenRegular opens a regular-file rel below root without following a symlink in any component.
 func OpenRegular(root *os.File, rel string) (*os.File, error) {
+	f, _, err := OpenRegularInfo(root, rel)
+	return f, err
+}
+
+// OpenRegularInfo also returns the metadata that admitted the file.
+func OpenRegularInfo(root *os.File, rel string) (*os.File, os.FileInfo, error) {
 	f, err := openAt(root, rel, unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW|unix.O_NONBLOCK)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	info, err := f.Stat()
 	if err != nil || !info.Mode().IsRegular() {
 		_ = f.Close()
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		return nil, fmt.Errorf("%s is not a regular file", rel)
+		return nil, nil, fmt.Errorf("%s is not a regular file", rel)
 	}
-	return f, nil
+	return f, info, nil
 }
 
 // ErrNotRegular and ErrTooLarge are what a bounded read refuses: a path that is not a regular file,
@@ -228,6 +234,13 @@ func openAt(root *os.File, rel string, finalFlags int) (*os.File, error) {
 		return nil, err
 	}
 	current := int(root.Fd())
+	// Resolve all components in one syscall where supported. A sandboxed or
+	// older kernel, or a path longer than PATH_MAX, still gets the strict walk.
+	if len(parts) > 1 && filepath.Clean(rel) == rel {
+		if fd, err := strictOpen(current, rel, finalFlags); err == nil {
+			return os.NewFile(uintptr(fd), rel), nil
+		}
+	}
 	owned := false
 	closeCurrent := func() {
 		if owned {

@@ -289,7 +289,7 @@ func copyPrivateCheckout(ctx context.Context, source, dst, head string, queues, 
 	}
 	var links map[string]string
 	requested := map[string]string{}
-	if modules != folderFiles {
+	prepareGit := func() error {
 		if snap.objects[".git/config"].mode&os.ModeSymlink != 0 {
 			view := gitConfigView{snapshot: snap, workdir: "/workspace"}
 			for rel, entry := range snap.objects {
@@ -327,11 +327,27 @@ func copyPrivateCheckout(ctx context.Context, source, dst, head string, queues, 
 				return err
 			}
 		}
-		links, err = modules.links(ctx, dst, head)
-		if err != nil {
+		found, err := modules.links(ctx, dst, head)
+		links = found
+		return err
+	}
+	// Without populated submodules, the regular inputs and the private
+	// Git store are independent. Keep all links out until Git has finished.
+	parallel := modules == workingModules && snap.objects[".git/config"].mode&os.ModeSymlink == 0
+	if parallel {
+		for name := range snap.objects {
+			if strings.HasSuffix(name, "/.git") {
+				parallel = false
+				break
+			}
+		}
+	}
+	if modules != folderFiles && !parallel {
+		if err := prepareGit(); err != nil {
 			return err
 		}
 	}
+	var symlinks []string
 	var files []string
 	for _, name := range slices.Sorted(maps.Keys(snap.objects)) {
 		if err := ctx.Err(); err != nil {
@@ -427,6 +443,10 @@ func copyPrivateCheckout(ctx context.Context, source, dst, head string, queues, 
 		case entry.mode.IsRegular():
 			files = append(files, name)
 		case entry.mode&os.ModeSymlink != 0:
+			if parallel {
+				symlinks = append(symlinks, name)
+				continue
+			}
 			if err := copyCheckLink(root, name, target); err != nil {
 				return err
 			}
@@ -434,7 +454,12 @@ func copyPrivateCheckout(ctx context.Context, source, dst, head string, queues, 
 			return fmt.Errorf("cannot copy special check input %q", name)
 		}
 	}
-	if err := visitCheckoutFiles(ctx, files, func(name string) error {
+	var git sync.WaitGroup
+	var gitErr error
+	if parallel {
+		git.Go(func() { gitErr = prepareGit() })
+	}
+	copyErr := visitCheckoutFiles(ctx, files, func(name string) error {
 		err := forkspace.CopyCheckFile(root, name, filepath.Join(dst, name), func(info os.FileInfo) bool {
 			id, ok := identityOf(info)
 			return ok && id == snap.objects[name].id
@@ -443,8 +468,18 @@ func copyPrivateCheckout(ctx context.Context, source, dst, head string, queues, 
 			return fmt.Errorf("copy check input %q: %w", name, err)
 		}
 		return nil
-	}); err != nil {
+	})
+	git.Wait()
+	if err := errors.Join(gitErr, copyErr); err != nil {
 		return err
+	}
+	for _, name := range symlinks {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := copyCheckLink(root, name, filepath.Join(dst, name)); err != nil {
+			return err
+		}
 	}
 	return snap.revalidateFull()
 }

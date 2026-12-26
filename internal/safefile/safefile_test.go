@@ -33,10 +33,13 @@ func TestStrictReadsRejectLinksAndSpecialFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer root.Close()
+	if err := os.Symlink("value", filepath.Join(rootPath, "real", "linked")); err != nil {
+		t.Fatal(err)
+	}
 	if got, err := ReadRegular(root, "real/value", 6); err != nil || string(got) != "secret" {
 		t.Fatalf("regular read = %q, %v", got, err)
 	}
-	for _, rel := range []string{"linked-dir/value", "linked-file", "fifo"} {
+	for _, rel := range []string{"linked-dir/value", "linked-file", "real/linked", "fifo"} {
 		if data, err := ReadRegular(root, rel, 64); err == nil || len(data) != 0 {
 			t.Errorf("unsafe read %q = %q, %v", rel, data, err)
 		}

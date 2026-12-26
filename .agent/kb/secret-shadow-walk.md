@@ -2,9 +2,16 @@
 name: secret-shadow-walk
 description: every launch walks the whole checkout from a real-folder root (a linked root is refused, though a box that writes the root's parent can still swap it), gitignored task folders included, to hide secrets; its cost grows with local clutter, so the decider remembers directory verdicts, lstats for .coopignore and pre-filters its globs; the .coopignore files above the repository, short of home, apply too
 subsystem: box
-sources: [internal/box/ignored_hidden.go, internal/box/ignored_patterns.go, internal/box/ignored_share.go, internal/box/filesystem_walk.go, internal/box/filesystem_snapshot.go, internal/box/mounts.go, internal/box/hidden_files.go, internal/box/hidden_files_linux.go, internal/box/fork_approvals.go, internal/box/gone_checkout_sweep.go, internal/shadowpath/shadowpath.go, internal/shadowpath/homepath_darwin.go, internal/shadowpath/homepath_linux.go, internal/shadowpath/shadowpath_test.go, internal/box/run.go, internal/box/repo.go, internal/box/sourcecopies.go, internal/forkctl/merge.go, internal/sessionsvc/review_scan.go, internal/cli/desktop_commit.go, tools/lifecyclebench]
+sources: [internal/box/rebase_checkout.go, internal/forkspace/check_copy.go, internal/safefile/safefile.go, internal/safefile/strict_darwin.go, internal/safefile/strict_linux.go, internal/box/ignored_hidden.go, internal/box/ignored_patterns.go, internal/box/ignored_share.go, internal/box/filesystem_walk.go, internal/box/filesystem_snapshot.go, internal/box/mounts.go, internal/box/hidden_files.go, internal/box/hidden_files_linux.go, internal/box/fork_approvals.go, internal/box/gone_checkout_sweep.go, internal/shadowpath/shadowpath.go, internal/shadowpath/homepath_darwin.go, internal/shadowpath/homepath_linux.go, internal/shadowpath/shadowpath_test.go, internal/box/run.go, internal/box/repo.go, internal/box/sourcecopies.go, internal/forkctl/merge.go, internal/sessionsvc/review_scan.go, internal/cli/desktop_commit.go, tools/lifecyclebench]
 updated: 2026-12-25
 ---
+
+A private working checkout can prepare its Git store alongside regular-file
+copies once the folders exist. Populated submodules and linked Git configs
+keep the serial path. Links wait until Git and the file workers finish. The
+checkout still revalidates the source tree before publication. Nested regular
+files can use the kernel's single no-link lookup from the pinned directory,
+falling back to the per-component walk whenever that lookup fails.
 
 The mount backend uses `box.ComputeMounts`; qualified eBPF launches capture the same semantic
 decisions before spelling expansion (see [[filesystem-enforcement]]). It walks the whole repository, skipping only
@@ -199,6 +206,8 @@ builds alternated, load 8 to 10), a filtered start in this checkout took 2.62 s 
 and a clean clone 2.30 s; on 2026-10-04 the same checkout took 8.1 s.
 
 ## Changelog
+
+- 2026-12-25 — Recorded checkout ordering and strict path lookup.
 
 - 2026-12-25 — The ignore compiler numbers visits within one compilation.
   Each transition still pays for each instruction it reaches once. Only the

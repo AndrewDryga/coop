@@ -15,6 +15,37 @@ import (
 	"github.com/AndrewDryga/coop/internal/testutil/gitrepo"
 )
 
+func TestSessionCheckoutKeepsLinksAndStagedContent(t *testing.T) {
+	host, _, _, git := sourcePair(t)
+	putHostFile(t, host, "lib/file", "staged", 0644)
+	if err := os.Symlink("file", filepath.Join(host, "lib", "link")); err != nil {
+		t.Fatal(err)
+	}
+	git("add", "lib")
+	putHostFile(t, host, "lib/file", "working", 0644)
+	cfg := &config.Config{ConfigDir: t.TempDir(), LocalDir: t.TempDir()}
+	spec := RunSpec{Ctx: t.Context(), Repo: host, ActivityRepo: host, ActivityKind: forkspace.ExecutionInteractive}
+	checkout, _, _, err := OpenSessionCheckout(cfg, runtime.Runtime{}, spec, SessionCheckpoint{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := checkout.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	if got := forkspace.GitOut(checkout.Dir(), "show", ":lib/file"); got != "staged" {
+		t.Fatalf("index content = %q", got)
+	}
+	link := filepath.Join(checkout.Dir(), "lib", "link")
+	if target, err := os.Readlink(link); err != nil || target != "file" {
+		t.Fatalf("link %q: %v", target, err)
+	}
+	if data, err := os.ReadFile(link); err != nil || string(data) != "working" {
+		t.Fatalf("worktree content %q: %v", data, err)
+	}
+}
+
 func TestVisitCheckoutFiles(t *testing.T) {
 	t.Run("cancellation during the last read", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
