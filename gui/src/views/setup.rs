@@ -51,7 +51,7 @@ fn welcome(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
                 .type_read()
                 .font_features(theme::features_read())
                 .text_color(theme::body())
-                .child("Open a project folder, or start a new one. You see every file co:op adds before it is written."),
+                .child("Review every file before co:op adds it to your project."),
         )
         .child(
             div()
@@ -297,7 +297,7 @@ fn git_row(shell: &Shell, s: &Setup, cx: &mut Context<Shell>) -> Part {
         });
         return part(
             Mark::Problem,
-            "This checkout is a shallow clone, so its history is incomplete. co:op needs the whole history to check an agent’s work, so no task can run here yet. You can still set up and write tasks.",
+            "Agents need the full Git history to run tasks. You can still set up this project and write tasks.",
             vec![
                 crate::controls::probe(
                     button("setup-git-fetch", "Fetch the full history", false)
@@ -339,7 +339,7 @@ fn get_runtime(id: &'static str, label: &'static str, url: &'static str, cx: &mu
 const APPLE_RELEASES: &str = "https://github.com/apple/container/releases";
 
 fn get_apple(cx: &mut Context<Shell>) -> AnyElement {
-    get_runtime("setup-get-apple", "Get Apple Container", APPLE_RELEASES, cx)
+    get_runtime("setup-get-apple", "Get Apple Container (macOS 26+)", APPLE_RELEASES, cx)
 }
 
 thread_local! {
@@ -366,7 +366,7 @@ fn get_runtimes(cx: &mut Context<Shell>) -> Vec<AnyElement> {
     let focus = runtime_focus(cx);
     vec![
         // Focused by the footer's Choose a runtime, which a pointer press shows too.
-        button("setup-get-apple", "Get Apple Container", false)
+        button("setup-get-apple", "Get Apple Container (macOS 26+)", false)
             .track_focus(&focus)
             .focus(|s| s.shadow(crate::controls::focus_ring()))
             .on_click(cx.listener(|_, _, _, cx| cx.open_url(APPLE_RELEASES)))
@@ -443,7 +443,7 @@ fn runtime_row(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Part {
         ),
         Runtime::Missing => part(
             Mark::Todo,
-            "No runtime was found. Install Apple Container on macOS 26 or later, or open OrbStack or Docker Desktop. This page continues by itself.",
+            "Install or open a runtime. Setup resumes automatically.",
             get_runtimes(cx),
         ),
     }
@@ -1028,7 +1028,7 @@ const TOOLS_UNCHECKED: (&str, &str) = ("co:op could not check the project’s to
 fn tool_check_part(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Option<Part> {
     let plan = s.plan.as_ref().filter(|p| p.set_up() && !p.stacks.is_empty())?;
     if s.checking_tools {
-        return Some(part(Mark::Busy, "Built. Checking the project’s tools: each language’s version command runs in the sandbox…", Vec::new()));
+        return Some(part(Mark::Busy, "Checking project tools…", Vec::new()));
     }
     let check = s.tool_check.as_ref().or(plan.tool_check.as_ref());
     let label = "Check again";
@@ -1048,7 +1048,7 @@ fn tool_check_part(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Option<Part
         // The page starts the check by itself as soon as the sandbox is ready.
         return Some(match in_fork(s) {
             true => part(Mark::Todo, "Built. The project’s tools are checked in the checkout’s setup.", Vec::new()),
-            false => part(Mark::Busy, "Built. co:op checks the project’s tools in it next.", Vec::new()),
+            false => part(Mark::Busy, "Checking project tools…", Vec::new()),
         });
     };
     let lines: Vec<String> = check.tools.iter().map(setup::tool_line).collect();
@@ -1316,8 +1316,13 @@ fn sandbox_part(shell: &Shell, s: &Setup, w: &World, cx: &mut Context<Shell>) ->
     } else {
         "The first build downloads several gigabytes and can take 15 minutes or more."
     };
-    // The build needs the runtime and the project's files. It does not need an account.
-    let why = match s.step(w) {
+    let mark = if s.prepare_failed && !stopped { Mark::Failed } else { Mark::Todo };
+    // Keep the shortcut when the footer offers another step, such as signing in.
+    let step = s.step(w);
+    if matches!(step, Step::Prepare) && !in_fork(s) {
+        return part(mark, detail, Vec::new());
+    }
+    let why = match step {
         _ if in_fork(s) => Some(IN_FORK),
         Step::GetRuntime | Step::StartRuntime => Some("Start the container runtime first."),
         _ if s.plan.as_ref().is_some_and(|p| p.set_up()) => None,
@@ -1328,7 +1333,7 @@ fn sandbox_part(shell: &Shell, s: &Setup, w: &World, cx: &mut Context<Shell>) ->
         None => button("setup-prepare", label, false).on_click(cx.listener(|this, _, _, cx| this.setup_prepare(cx))).into_any_element(),
         Some(why) => idle_button("setup-prepare", label, why).into_any_element(),
     };
-    part(if s.prepare_failed && !stopped { Mark::Failed } else { Mark::Todo }, detail, vec![press])
+    part(mark, detail, vec![press])
 }
 
 /// The files setup writes: what to choose, the list, and the open file's content.
@@ -1669,7 +1674,7 @@ fn footer(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
             if s.check.as_ref().is_some_and(|check| check.runtime_name == "container")
                 || w.runtime_issue == Some(RuntimeIssue::MissingContainer) =>
         {
-            HERO.button("setup-next", "Get Apple Container", true)
+            HERO.button("setup-next", "Get Apple Container (macOS 26+)", true)
                 .on_click(cx.listener(|_, _, _, cx| cx.open_url(APPLE_RELEASES)))
                 .into_any_element()
         }
@@ -1993,17 +1998,19 @@ fn new_project(shell: &Shell, form: &crate::onboard::NewProject, cx: &mut Contex
     };
     let found = target.as_ref().ok().map(|(_, found)| *found);
     let exists = (found == Some(Found::Holds)).then(|| {
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(theme::SPACE_8))
-            .child(notice(Tone::Warn, "This folder already exists", "It holds files, so co:op does not write into it. Open it as a project, or choose another name."))
+        let name = form.name.clone();
+        notice(Tone::Warn, "This folder already contains files.", "")
+            .items_center()
             .child(
-                div().flex().child(
-                    button("new-project-open-existing", "Open it instead", false)
-                        .on_click(cx.listener(|this, _, _, cx| this.new_project_open_existing(cx))),
-                ),
+                button("new-project-open-existing", "Open existing project", false)
+                    .on_click(cx.listener(|this, _, _, cx| this.new_project_open_existing(cx))),
             )
+            .child(crate::controls::quiet_link("new-project-rename", "Choose another name", ButtonSize::REGULAR).on_click(cx.listener(
+                move |_, _, window, cx| {
+                    window.focus(&gpui::Focusable::focus_handle(name.read(cx), cx), cx);
+                    name.update(cx, |input, cx| input.select(0..input.text().len(), cx));
+                },
+            )))
     });
     let other = (found == Some(Found::Other)).then(|| notice(Tone::Warn, "Something else has this name", "It is not a folder. Choose another name."));
     let failed = form.error.clone().map(|why| notice(Tone::Fail, "co:op could not create the folder", why));

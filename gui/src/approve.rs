@@ -953,7 +953,7 @@ fn host_files_changes(doc: &Value) -> Vec<FileChange> {
     file_groups(doc).into_iter().flat_map(group_changes).collect()
 }
 
-fn group_changes(files: &Value) -> Vec<FileChange> {
+pub(crate) fn group_changes(files: &Value) -> Vec<FileChange> {
     list(files, "changes")
         .iter()
         .map(|c| {
@@ -992,6 +992,7 @@ fn group_changes(files: &Value) -> Vec<FileChange> {
             }
             if text(c, "operation") == "delete" && refused.is_empty() && conflict.is_empty() {
                 let removed = match files["personal_kind"].as_str() {
+                    _ if files["directory"].is_string() => "No longer included in the build.",
                     Some("roles" | "skills" | "commands" | "rules" | "hooks" | "plugins" | "settings") => "Future sessions stop using this file.",
                     _ => "The file is removed from the project.",
                 };

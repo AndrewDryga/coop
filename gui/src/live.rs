@@ -1170,7 +1170,13 @@ fn project_needs(parts: &Parts) -> Vec<Need> {
                 project: p.project.name.clone(),
                 detail: build.reason.clone(),
                 since: None,
-                action: if build.refused { "Show the folder" } else { "Build box" },
+                action: if build.refused {
+                    "Show the folder"
+                } else if build.automatic() {
+                    "Build"
+                } else {
+                    "Review changes"
+                },
                 argv: if build.refused { Vec::new() } else { build.command.clone() },
                 task: None,
                 fork: None,

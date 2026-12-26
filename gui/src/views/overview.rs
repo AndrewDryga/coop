@@ -151,18 +151,18 @@ pub const WAITING_FOR_NETWORK: &str = "Waiting for the network";
 /// Why a run may need the person: it failed, it stopped, or its task has not
 /// changed for a long time. None for a run that works as it should.
 pub fn run_trouble(w: &World, r: &Run) -> Option<String> {
-    if w.offline {
-        return Some(WAITING_FOR_NETWORK.into());
-    }
     if matches!(r.step.as_str(), "Failed" | "Merge conflict") {
         return Some(r.step.clone());
     }
-    let t = run_task(w, r)?;
-    if t.state == TaskState::Blocked {
+    let task = run_task(w, r);
+    if task.is_some_and(|t| t.state == TaskState::Blocked) {
         return Some("Blocked".into());
     }
+    if w.offline {
+        return Some(WAITING_FOR_NETWORK.into());
+    }
     // As if nobody worked on it: a run that has not changed its task for hours reads as stalled.
-    t.stuck(false)
+    task?.stuck(false)
 }
 
 /// One running agent: whose mark it carries, what it works on, what it did
@@ -221,8 +221,19 @@ pub fn run_row(ix: usize, r: &Run, trouble: Option<String>, (doing, action): (St
                         )
                         // Offline is not the person's to fix: it waits in a quiet color.
                         .when_some(trouble, |d, why| {
-                            let color = if why == WAITING_FOR_NETWORK { theme::muted() } else { theme::warning() };
-                            d.child(status(why, color))
+                            if why == WAITING_FOR_NETWORK {
+                                d.child(
+                                    div()
+                                        .id(("run-offline", ix))
+                                        .flex_none()
+                                        .role(gpui::Role::Label)
+                                        .aria_value(WAITING_FOR_NETWORK)
+                                        .tipped(WAITING_FOR_NETWORK)
+                                        .child(icon(Glyph::Network, theme::ICON_SM, theme::muted())),
+                                )
+                            } else {
+                                d.child(status(why, theme::warning()))
+                            }
                         })
                         .when_some(r.started, |d, at| {
                             d.child(num(fmt_dur(elapsed(at))).flex_none().text_color(theme::text()).font_weight(FontWeight::MEDIUM))
@@ -630,7 +641,7 @@ pub fn render(shell: &Shell, w: &World, window: &Window, cx: &mut Context<Shell>
             parts.push(count(n, one));
         }
     }
-    let running_caption = if parts.is_empty() { "Nothing is running".to_string() } else { parts.join(" · ") };
+    let running_caption = parts.join(" · ");
     let oldest = needs.iter().filter_map(|n| n.since).min();
     let needs_caption = match (needs.len(), oldest) {
         // Nothing waiting is said by the 0 above: a line that only says nothing is wrong is not drawn.
@@ -744,7 +755,7 @@ pub fn render(shell: &Shell, w: &World, window: &Window, cx: &mut Context<Shell>
 
     // What stalled, failed or sat idle comes first, so it is never past the fifth row.
     let mut runs: Vec<(&Run, Option<String>)> = runs.iter().map(|r| (*r, run_trouble(w, r))).collect();
-    runs.sort_by_key(|(_, trouble)| trouble.is_none());
+    runs.sort_by_key(|(_, trouble)| matches!(trouble.as_deref(), None | Some(WAITING_FOR_NETWORK)));
     let projects: Vec<&Project> = w.projects.iter().filter(|p| scope.has_project(&p.name)).collect();
     let running = panel()
         .flex_1()
@@ -754,7 +765,7 @@ pub fn render(shell: &Shell, w: &World, window: &Window, cx: &mut Context<Shell>
         .child(panel_head("Running", page_link("all-running", all_of(runs.len(), "Boxes"), Page::Boxes, cx)))
         .children(if runs.is_empty() {
             vec![
-                empty_state(Glyph::Start, "Nothing is running", "Start a task and an agent works on it in a box.")
+                empty_state(Glyph::Start, "Nothing is running", "")
                     .child(
                         div().mt(px(theme::SPACE_12)).child(
                             button("running-new-task", "New task", true)
@@ -1098,8 +1109,11 @@ mod tests {
         assert_eq!(run_trouble(&w, &run_on("", "Failed")).as_deref(), Some("Failed"));
         // A run whose task is not known is not called stalled.
         assert_eq!(run_trouble(&w, &run_on("gone", "work")), None);
-        // Offline, every run waits for the network instead of reading as stalled.
+        // Offline suppresses inferred stalls, never known failures.
         w.offline = true;
+        assert_eq!(run_trouble(&w, &run_on("held", "work")).as_deref(), Some("Blocked"));
+        assert_eq!(run_trouble(&w, &run_on("", "Failed")).as_deref(), Some("Failed"));
+        assert_eq!(run_trouble(&w, &run_on("", "Merge conflict")).as_deref(), Some("Merge conflict"));
         assert_eq!(run_trouble(&w, &run_on("busy", "work")).as_deref(), Some(WAITING_FOR_NETWORK));
         assert_eq!(run_trouble(&w, &run_on("idle", "work")).as_deref(), Some(WAITING_FOR_NETWORK));
     }

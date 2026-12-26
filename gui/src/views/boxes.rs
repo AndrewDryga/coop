@@ -808,10 +808,11 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
         )
         .into_any_element(),
     ];
-    // Beside the services panel at the smallest window a row of four cuts the figures off, so the
-    // tiles stand two by two.
+    // Keep every figure inside its tile beside a review, even at the minimum window size.
     let tile_row = || div().flex().flex_none().gap(px(theme::SPACE_16));
-    let tiles = if room < TILES_IN_A_ROW {
+    let tiles = if room < TILES_IN_A_ROW / 2. {
+        tile_row().flex_col().children([containers, cpu_tile, memory, traffic].map(|tile| tile_row().child(tile)))
+    } else if room < TILES_IN_A_ROW {
         div().flex().flex_col().flex_none().gap(px(theme::SPACE_16)).child(tile_row().child(containers).child(cpu_tile)).child(tile_row().child(memory).child(traffic))
     } else {
         tile_row().child(containers).child(cpu_tile).child(memory).child(traffic)

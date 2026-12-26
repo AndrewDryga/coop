@@ -2,9 +2,9 @@
 name: desktop-approvals-are-native
 description: the desktop app answers every approval in its own panel from coop's JSON review and digest, never by running coop in its console for a person to type y
 scope: architecture
-sources: [internal/cli/net_settings.go, gui/src/approve/settings.rs, gui/src/approve.rs, gui/src/start.rs, gui/src/views/network.rs, gui/src/ui.rs, internal/cli/net_approve_json.go, internal/cli/net_approve.go, internal/cli/up_review_json.go, internal/cli/services_cmd.go, internal/cli/up_serve.go, internal/cli/uses_start.go]
+sources: [internal/cli/net_settings.go, gui/src/approve/settings.rs, gui/src/approve.rs, gui/src/start.rs, gui/src/views/network.rs, gui/src/ui.rs, internal/cli/net_approve_json.go, internal/cli/net_approve.go, internal/cli/up_review_json.go, internal/cli/services_cmd.go, internal/cli/up_serve.go, internal/cli/uses_start.go, gui/src/ui/box_review.rs, internal/box/build_review.go, internal/cli/build_review.go, internal/networkstate/project_builds.go]
 check: make desktop-test
-updated: 2026-12-23
+updated: 2026-12-25
 ---
 
 # Answer approvals in the desktop app's own panel, not in a terminal
@@ -19,6 +19,10 @@ When an approval has no program form yet, add one to coop in the same shape (a J
 digest covers what a yes saves, and a `--digest … --yes` save that refuses a changed review), then
 draw it in the panel. The console stays only for a review coop names in `needs_terminal`
 that JSON cannot carry, such as a path that is not valid UTF-8.
+
+For a build, keep the one-use answer on the private pipe of the process holding
+the saved files. Reuse the file review controls, show the open-network consequence
+once and keep build consent separate from all other approvals.
 
 **Why:** the owner, 2026-12-14, with a screenshot of the app's console waiting on coop approve's
 "Add these rules and approve them for new runs and running editor sessions? [y/N]": "all approvals
@@ -124,3 +128,6 @@ for its first snapshot. Report a failed read only after the reader fails.
   panel beside the Boxes page (2026-12-14-approve-coop-up-s-docker-volumes-and-secret-file). Swept
   `gui/src` again: every approval is answered in the app; the console stays only for a review coop
   names in `needs_terminal`.
+- 2026-12-25 — Checked chat, Needs you, task instructions, setup, diagnostics
+  and background builds. Changed project inputs open the same native diff.
+  Setup retains its combined review. An already approved rebuild stays automatic.

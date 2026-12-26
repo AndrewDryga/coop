@@ -288,7 +288,8 @@ func buildPreparedFilteredProject(ctx context.Context, rt runtime.Runtime, cfg *
 	if prepared.settings != projectBuildSettings() {
 		return ImageChange{}, errors.New("project build settings changed during the build — run it again")
 	}
-	if err := prepared.verifySnapshot(ctx); err != nil {
+	shown, err := prepared.reviewFiles(ctx)
+	if err != nil {
 		return ImageChange{}, err
 	}
 	if err := docker.TagImage(ctx, built, tag); err != nil {
@@ -301,6 +302,9 @@ func buildPreparedFilteredProject(ctx context.Context, rt runtime.Runtime, cfg *
 	err = store.ApproveProjectBuild(tag, inputs, built)
 	if err == nil {
 		err = store.RecordProjectBuildReview(project, review, prepared.files)
+		if err == nil {
+			_ = store.RememberBuildText(project, false, networkstate.BuildComparison{Approval: review, Dockerfile: prepared.dockerfile, Files: shown})
+		}
 	}
 	if err != nil {
 		return ImageChange{}, fmt.Errorf("project image built, but its approval could not be saved: %w; fix host state permissions and run 'coop build --egress filtered' again", err)

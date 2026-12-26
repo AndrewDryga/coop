@@ -247,6 +247,10 @@ func (b *PreparedProjectBuild) Dockerfile() string { return b.dockerfile }
 func (b *PreparedProjectBuild) Directory() string  { return b.dir }
 
 func (b *PreparedProjectBuild) verifySnapshot(ctx context.Context) error {
+	return b.verifyFiles(ctx, nil)
+}
+
+func (b *PreparedProjectBuild) verifyFiles(ctx context.Context, read func(contextEntry, io.Reader) error) error {
 	// Include every saved entry, not a second sanitized selection that could hide new files.
 	var entries []contextEntry
 	err := filepath.WalkDir(b.dir, func(path string, entry fs.DirEntry, walkErr error) error {
@@ -285,7 +289,7 @@ func (b *PreparedProjectBuild) verifySnapshot(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	digest, files, err := contextDigestFiles(ctx, b.dir, entries, nil)
+	digest, files, err := contextDigestFiles(ctx, b.dir, entries, read)
 	if err != nil {
 		return err
 	}
@@ -422,24 +426,29 @@ func (b *PreparedProjectBuild) Close() error {
 }
 
 func (b *PreparedProjectBuild) Build(ctx context.Context, rt runtime.Runtime, cfg *config.Config, out, errOut io.Writer) error {
+	_, err := b.BuildImage(ctx, rt, cfg, out, errOut)
+	return err
+}
+
+// BuildImage also reports image replacement to the explicit host build,
+// which reconnects supervised editors using the old image.
+func (b *PreparedProjectBuild) BuildImage(ctx context.Context, rt runtime.Runtime, cfg *config.Config, out, errOut io.Writer) (ImageChange, error) {
 	if b == nil || b.dir == "" || b.consumed {
-		return errors.New("the reviewed project build is no longer available")
+		return ImageChange{}, errors.New("the reviewed project build is no longer available")
 	}
 	b.consumed = true
 	if b.settings != projectBuildSettings() {
-		return errors.New("project build settings changed while awaiting confirmation — run it again")
+		return ImageChange{}, errors.New("project build settings changed while awaiting confirmation — run it again")
 	}
 	if rt.AppleReady() {
-		_, err := b.buildApple(ctx, rt, cfg, "", errOut)
-		return err
+		return b.buildApple(ctx, rt, cfg, "", errOut)
 	}
-	_, err := buildFilteredProjectWith(ctx, rt, cfg, b.repo, out, errOut, func(rt runtime.Runtime, docker filteredDocker, store *networkstate.Store, repo string, candidate networkstate.CandidateSpec) (ImageChange, error) {
+	return buildFilteredProjectWith(ctx, rt, cfg, b.repo, out, errOut, func(rt runtime.Runtime, docker filteredDocker, store *networkstate.Store, repo string, candidate networkstate.CandidateSpec) (ImageChange, error) {
 		if b.repo != repo {
 			return ImageChange{}, errors.New("the reviewed build belongs to a different project")
 		}
 		return buildPreparedFilteredProject(ctx, rt, cfg, docker, store, b, candidate, errOut)
 	})
-	return err
 }
 
 // EditorBoxReadiness says whether a filtered editor session's next box can start: nil, or the

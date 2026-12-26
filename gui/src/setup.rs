@@ -217,7 +217,7 @@ impl Purpose {
         match self {
             Purpose::Instructions if agents > 0 => format!("Instructions and skills for {}", count(agents, "agent")),
             Purpose::Instructions => "Instructions and skills for agents".into(),
-            Purpose::Check => "A check that runs before each commit".into(),
+            Purpose::Check => "Pre-commit check".into(),
             Purpose::Tasks => "Task folder".into(),
             Purpose::Sandbox => "The sandbox’s tools".into(),
             Purpose::Settings => "co:op’s settings for this project".into(),

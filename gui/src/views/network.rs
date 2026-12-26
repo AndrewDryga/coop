@@ -2600,6 +2600,98 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
     Some(review_frame((label, color), name, worktree, close, headline, body, (!quiet).then_some(foot)))
 }
 
+/// The same file rows as a host review, with an independent build decision.
+pub fn box_review_panel(shell: &Shell, cx: &mut Context<Shell>) -> Option<Div> {
+    let review = shell.build_review.as_ref()?;
+    let close = icon_button("close-build", Glyph::Close, "Close review").on_click(cx.listener(|this, _, _, cx| {
+        this.build_review = None;
+        cx.notify();
+    }));
+    let mut body = div().id("build-files").flex_1().min_h_0().overflow_y_scroll().px(px(theme::SPACE_20)).pb(px(theme::SPACE_20));
+    let mut foot = div()
+        .flex_none()
+        .px(px(theme::SPACE_20))
+        .py(px(theme::SPACE_16))
+        .flex()
+        .flex_col()
+        .gap(px(theme::SPACE_12))
+        .border_t_1()
+        .border_color(theme::rule());
+    let buttons = div().flex().items_center().gap(px(theme::SPACE_8));
+    let label = if let Some(error) = &review.error {
+        body = body.child(review_notice(Tone::Fail, "Could not review this build", error.clone()));
+        foot = foot.child(
+            buttons
+                .when_some(review.output.clone(), |d, output| {
+                    d.child(review_button("build-output", "Show output", false).on_click(cx.listener(move |this, _, _, cx| {
+                        this.build_review = None;
+                        this.consoles.push(output.clone());
+                        this.show_console(output.clone(), cx);
+                    })))
+                })
+                .child(div().flex_1())
+                .child(
+                    review_button("build-retry", "Review again", true)
+                        .on_click(cx.listener(|this, _, _, cx| this.refresh_box_review(false, cx))),
+                ),
+        );
+        ("Build paused", theme::warning())
+    } else if let Some(files) = &review.files {
+        if review.changed {
+            body = body.child(review_notice(Tone::Info, "Build inputs changed", "Review the updated files before building."));
+        }
+        let long = files.changes.len() > 6 || files.changes.iter().map(|f| f.rows.len()).sum::<usize>() > 200;
+        body = body.children(files.changes.iter().enumerate().map(|(i, f)| file_change(shell, i, f, long && i > 0, cx)));
+        if files.external {
+            let detail = if files.more > 0 {
+                format!("{} more entries. Open the saved folder to review all inputs.", files.more)
+            } else {
+                "Open the saved folder to review files without a preview.".into()
+            };
+            body = body.child(div().mt(px(theme::SPACE_12)).child(review_notice(
+                Tone::Warn,
+                detail,
+                "Press ⇧⌘. in Finder to show hidden files.",
+            )));
+        }
+        let id = review.id.clone();
+        let approve = if review.submitting {
+            review_busy("build-yes", "Checking files…")
+        } else if files.external && !review.opened {
+            review_idle("build-yes", "Approve & build", "Review the saved files first.")
+        } else {
+            crate::controls::grants(review_button("build-yes", "Approve & build", true), "build-yes")
+                .on_click(cx.listener(move |this, click: &gpui::ClickEvent, _, cx| this.answer_build_click(click, &id, cx)))
+        };
+        let show = review_button("build-show", "Show files", false)
+            .tipped("Opens the saved folder. Press ⇧⌘. in Finder to show hidden files.")
+            .on_click(cx.listener(|this, _, _, cx| this.show_build_files(cx)));
+        foot = foot
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(theme::SPACE_8))
+                    .child(icon(Glyph::Network, theme::ICON_SM, theme::attention()))
+                    .child(div().type_md().text_color(theme::body()).child("Builds run with open network access.")),
+            )
+            .child(buttons.child(show).child(div().flex_1()).child(approve));
+        ("Needs approval", theme::attention())
+    } else {
+        body = body.child(shell.loading_state("Reading build files…"));
+        ("Reading", theme::cyan())
+    };
+    Some(review_frame(
+        label,
+        review.project.clone(),
+        None,
+        close,
+        "Review box build".into(),
+        body.scrolled(&shell.scroll("build-files")),
+        (review.files.is_some() || review.error.is_some()).then_some(foot),
+    ))
+}
+
 /// Whether Start services has a review to show beside the Boxes page: once coop has said what the
 /// start needs, or that reading it downloads a service image, which can take minutes. While it
 /// reads, the group's row says so; a start that asks nothing and downloads nothing never opens it.

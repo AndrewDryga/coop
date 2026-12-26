@@ -2483,6 +2483,7 @@ mod guard_tests {
             "approve_in_console(&project",
             "answer_fork_ask(",
             "this.build_box(",
+            "this.answer_build_click(",
             "this.run_queue(",
             "BranchOp::Destroy(",
             "this.delete_secret(",

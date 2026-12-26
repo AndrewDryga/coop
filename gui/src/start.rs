@@ -713,34 +713,21 @@ fn parts(doc: &Value) -> Vec<Part> {
     if let Some(serve) = doc.get("serve").filter(|s| s.is_object()) {
         // The command exactly as coop escaped it: shown, never run or read by the app.
         let mut rows = vec![row('$', 0, text(serve, "command"))];
-        rows.push(row(
-            ' ',
-            0,
-            if flag(serve, "watch") {
-                "Runs again when its files change, and after it stops.".into()
-            } else {
-                "Runs once: a change to its files does not restart it.".into()
-            },
-        ));
-        rows.push(row(
-            ' ',
-            0,
-            match text(serve, "egress").as_str() {
-                "open" => "The project’s network is open: its boxes reach any site.".into(),
-                "filtered" => "The project’s network is filtered: its boxes reach only the sites its rules allow.".into(),
-                "offline" => "The project is offline: its boxes reach no site.".into(),
-                other => format!("The project’s network mode is {other}."),
-            },
-        ));
-        rows.push(row(
-            ' ',
-            0,
-            match (flag(serve, "services"), text(serve, "egress").as_str()) {
-                (true, _) => "co:op starts the project’s services first.".into(),
-                (false, "offline") => "No services start, because the project is offline.".into(),
-                (false, _) => "co:op does not start the services: the box starts the ones its approved rules name.".into(),
-            },
-        ));
+        let network = text(serve, "egress");
+        let startup = match (flag(serve, "services"), network.as_str()) {
+            (true, _) => "co:op starts services first.",
+            (false, "offline") => "No services start.",
+            (false, _) => "The box starts only approved services.",
+        };
+        let watch = if flag(serve, "watch") { "Server restarts on file changes or exit." } else { "Server runs once." };
+        let scope = match network.as_str() {
+            "open" => "Open network. Boxes can reach any site.".into(),
+            "filtered" => "Filtered network. Boxes can reach only allowed sites.".into(),
+            "offline" => "Offline. Boxes cannot reach any site.".into(),
+            other => format!("Network mode · {other}"),
+        };
+        rows.push(row(' ', 0, format!("{startup} {watch}")));
+        rows.push(row(' ', 0, scope));
         parts.push(Part { title: "Dev server".into(), legend: String::new(), rows });
     }
     let serving = parts.len();
@@ -1315,11 +1302,7 @@ mod tests {
         let said: Vec<&str> = serve.rows[1..].iter().map(|r| r.text.as_str()).collect();
         assert_eq!(
             said,
-            [
-                "Runs once: a change to its files does not restart it.",
-                "The project’s network is filtered: its boxes reach only the sites its rules allow.",
-                "co:op does not start the services: the box starts the ones its approved rules name.",
-            ]
+            ["The box starts only approved services. Server runs once.", "Filtered network. Boxes can reach only allowed sites."]
         );
         doc["serve"] = json!({"command": "make dev", "watch": true, "egress": "open", "services": true});
         let said: Vec<String> = parts(&doc)[0].rows.iter().map(|r| r.text.clone()).collect();
@@ -1327,15 +1310,14 @@ mod tests {
             said,
             [
                 "make dev",
-                "Runs again when its files change, and after it stops.",
-                "The project’s network is open: its boxes reach any site.",
-                "co:op starts the project’s services first.",
+                "co:op starts services first. Server restarts on file changes or exit.",
+                "Open network. Boxes can reach any site."
             ]
         );
         doc["serve"]["egress"] = "offline".into();
         doc["serve"]["services"] = false.into();
         let said: Vec<String> = parts(&doc)[0].rows.iter().map(|r| r.text.clone()).collect();
-        assert_eq!(said[2..], ["The project is offline: its boxes reach no site.", "No services start, because the project is offline."]);
+        assert_eq!(said[1..], ["No services start. Server restarts on file changes or exit.", "Offline. Boxes cannot reach any site."]);
     }
 
     /// The dev server's review is read with --serve --watch, and its approved start keeps them.

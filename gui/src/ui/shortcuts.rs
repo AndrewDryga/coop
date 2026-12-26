@@ -113,7 +113,8 @@ impl Shell {
     pub fn send_or_approve(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // Every press is recorded, so the repeat of a held key is known wherever the first went.
         let fresh = self.fresh_press("enter");
-        if self.sheet.is_some() || self.lightbox.is_some() {
+        // Build consent belongs to its own button. Nothing behind the review may answer.
+        if self.build_review.is_some() || self.sheet.is_some() || self.lightbox.is_some() {
             return;
         }
         if self.answer_input.read(cx).focus_handle(cx).is_focused(window) {

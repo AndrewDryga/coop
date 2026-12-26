@@ -247,7 +247,6 @@ fn covered_why(accounts: &[&Account], why: &str) -> String {
 
 pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<Shell>) -> impl IntoElement {
     let accounts: usize = w.providers.iter().map(|p| p.accounts.len()).sum();
-    let need_login = w.providers.iter().flat_map(|p| &p.accounts).filter(|a| !a.ok).count();
     // The same tiles as the Overview: a figure, what is behind it, and a small picture.
     let (drawn, more) = tile_marks(w.providers.len());
     let marks = div().size_full().flex().items_end().justify_end().gap(px(theme::SPACE_6)).children(w.providers.iter().take(drawn).map(|p| {
@@ -300,17 +299,7 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
         .flex()
         .flex_none()
         .gap(px(theme::SPACE_16))
-        .child(stat_tile(
-            Glyph::Accounts,
-            "Accounts",
-            accounts.to_string(),
-            match need_login {
-                0 => String::new(),
-                1 => "1 needs a sign-in".into(),
-                n => format!("{n} need a sign-in"),
-            },
-            marks,
-        ))
+        .child(stat_tile(Glyph::Accounts, "Accounts", accounts.to_string(), String::new(), marks))
         .child(stat_tile(
             Glyph::Usage,
             "Usage",

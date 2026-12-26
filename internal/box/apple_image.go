@@ -207,7 +207,8 @@ func (b *PreparedProjectBuild) buildApple(ctx context.Context, rt runtime.Runtim
 	if err := proveAppleLayers(ctx, rt, pending, baseID, change.After); err != nil {
 		return ImageChange{}, err
 	}
-	if err := b.verifySnapshot(ctx); err != nil {
+	shown, err := b.reviewFiles(ctx)
+	if err != nil {
 		return ImageChange{}, err
 	}
 	after, err := appleInputs(ctx, repo, baseID)
@@ -218,7 +219,11 @@ func (b *PreparedProjectBuild) buildApple(ctx context.Context, rt runtime.Runtim
 		return ImageChange{}, errors.Join(errors.New("could not publish the verified Apple project image"), err)
 	}
 	StampImageInputs(cfg, repo, tag)
-	return change, store.ApproveProjectBuild("apple-"+tag, before, change.After)
+	err = store.ApproveProjectBuild("apple-"+tag, before, change.After)
+	if err == nil {
+		_ = store.RememberBuildText(project, true, networkstate.BuildComparison{Approval: before, Dockerfile: b.dockerfile, Files: shown})
+	}
+	return change, err
 }
 
 // Apple resolves run arguments by tag only. Pin the selected image under

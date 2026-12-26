@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"strings"
 	"testing"
@@ -246,5 +247,51 @@ func TestLockProjectBuildRunsOneBuildAtATime(t *testing.T) {
 	})
 	if !errors.Is(err, context.DeadlineExceeded) || runs != 1 {
 		t.Fatalf("a build that timed out: %v after %d runs", err, runs)
+	}
+}
+
+func TestBuildTextIsAdvisoryPrivateAndRetiredWithTheFork(t *testing.T) {
+	s := openStore(t)
+	project := forkApprovalDir(t)
+	a, b := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	image := "sha256:" + a
+	const tag = "apple-test:latest"
+	shown := BuildComparison{Approval: a, Dockerfile: "Dockerfile", Files: map[string]BuildFile{"Dockerfile": {Text: "example", Full: true}}}
+	for _, apple := range []bool{true, false} {
+		if err := s.RememberBuildText(project, apple, shown); err != nil {
+			t.Fatal(err)
+		}
+		info, err := s.root.Stat(buildTextName(project, apple))
+		if err != nil || info.Mode().Perm() != 0600 {
+			t.Fatalf("private evidence: %v, %v", info, err)
+		}
+	}
+	if s.ProjectBuildReviewed(project, a) || s.ApprovedProjectBuild(tag, a) != "" || s.BuildText(project, tag).Files != nil || s.BuildText(project, "").Files != nil {
+		t.Fatal("comparison granted approval")
+	}
+	record := func(digest string) {
+		t.Helper()
+		if err := s.RecordProjectBuildReview(project, digest, nil); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.ApproveProjectBuild(tag, digest, image); err != nil {
+			t.Fatal(err)
+		}
+	}
+	record(a)
+	if s.BuildText(project, tag).Files["Dockerfile"].Text != "example" || s.BuildText(project, "").Files["Dockerfile"].Text != "example" {
+		t.Fatal("lost display evidence")
+	}
+	record(b)
+	if s.BuildText(project, tag).Files != nil || s.BuildText(project, "").Files != nil {
+		t.Fatal("stale baseline")
+	}
+	if err := s.RetireForkApprovals(t.Context(), project, "coop-fork-filtered"); err != nil {
+		t.Fatal(err)
+	}
+	for _, apple := range []bool{true, false} {
+		if _, err := s.root.Stat(buildTextName(project, apple)); !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("fork text retained: %v", err)
+		}
 	}
 }

@@ -374,6 +374,7 @@ pub enum ServiceAction {
 }
 
 pub mod blocked;
+pub mod box_review;
 pub mod branches;
 
 /// An update from the remote that stopped on a conflict and was undone.
@@ -965,6 +966,7 @@ pub struct Shell {
     pub secret_typed: Vec<(String, String, Vec<String>)>,
     /// The open access request is shown beside the Loadout page, which stays as it is.
     pub approval_here: bool,
+    pub build_review: Option<box_review::Review>,
     /// A secret form stays drawn over the approval panel until the review is read.
     pub approval_covered: bool,
     /// The folders the add menu offers again: read as the menu opens.
@@ -2191,7 +2193,7 @@ impl Shell {
         })
         .detach();
         let create_inputs: Vec<_> =
-            ["Task title", "What should change, and why", "What must be true when it is done", "How to do it"]
+            ["Title", "What should change, and why?", "What must be true when it is done", "How to do it"]
                 .into_iter()
                 .enumerate()
                 .map(|(i, hint)| {
@@ -2547,6 +2549,7 @@ impl Shell {
             secret_deleting: Vec::new(),
             secret_typed: Vec::new(),
             approval_here: false,
+            build_review: None,
             approval_covered: false,
             recent_closed: Vec::new(),
             approval_hold: None,
@@ -3221,6 +3224,7 @@ impl Shell {
         let mut h = std::collections::hash_map::DefaultHasher::new();
         std::mem::discriminant(&self.page).hash(&mut h);
         self.approval.hash(&mut h);
+        self.build_review.as_ref().map(|r| (Arc::as_ptr(&r.id), r.files.is_some(), r.opened, r.submitting)).hash(&mut h);
         (&self.scope.project, &self.scope.run).hash(&mut h);
         for review in [self.approve.as_ref().map(|s| s.review()), self.start_review.as_ref().map(|s| s.review())].into_iter().flatten() {
             (&review.question, review.answered.len(), review.loaded, review.settled, review.parts.len(), review.settings.is_some(), review.done).hash(&mut h);
@@ -4062,7 +4066,7 @@ impl Shell {
         self.agent_files = files;
         self.all_picking = false;
         let placeholder = match self.agent_open.as_deref() {
-            Some(views::all_projects::KEY) => "Message the Super Agent about all projects. / for a command",
+            Some(views::all_projects::KEY) => "Message the Super Agent, / for a command",
             _ => AGENT_PLACEHOLDER,
         };
         self.agent_input.update(cx, |i, cx| {
@@ -8928,8 +8932,6 @@ impl Shell {
             .pt(px(theme::SPACE_28))
             .flex()
             .flex_col()
-            .child(crate::controls::title_xl().child("Ask about all your projects"))
-            .child(div().h(px(theme::SPACE_8)))
             .children(ASKS.into_iter().enumerate().map(|(ix, ask)| self.ask_row(("all-ask", ix), ask, cx).mx(px(-theme::SPACE_8))))
     }
 
@@ -10334,6 +10336,7 @@ impl Shell {
 
     // The three network drawers share one position and one keyboard focus order.
     pub fn clear_network_panel(&mut self) {
+        self.build_review = None;
         self.activity.open = false;
         if self.record.take().is_some() {
             live::pin_record(None);
@@ -11551,6 +11554,9 @@ impl Shell {
         if !allowed {
             return self.warn("Build status changed. Check Needs you again.", cx);
         }
+        if expected != ["coop", "build", "--approved-only"] {
+            return self.review_box(project, &dir, false, cx);
+        }
         if self.mode == Mode::Demo {
             return self.say(format!("Simulated data. On this Mac it would run  {}", shell_line(expected)), cx);
         }
@@ -12302,7 +12308,9 @@ impl Shell {
 
     /// Closes the one thing on top: a sheet, a menu, a panel or an open item. False when nothing was open.
     pub fn close_top(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.sheet.is_some() && self.run_menu.is_some() {
+        if self.build_review.take().is_some() {
+            cx.notify();
+        } else if self.sheet.is_some() && self.run_menu.is_some() {
             self.shut_run_menu(cx)
         } else if self.sheet.take().is_some() {
             cx.notify();
@@ -13988,7 +13996,10 @@ impl Render for Shell {
                 let settings_panel = self.project_panel_here();
                 let net_panel = network_panel || settings_panel || (self.start_review_here() && views::network::services_panel_open(self));
                 // Boxes keeps its table beside the services panel at any width; it scrolls sideways.
-                self.net_modal.set((network_panel || (settings_panel && self.page == Page::Review)) && !views::network::panel_fits(window));
+                self.net_modal.set(
+                    self.build_review.is_some()
+                        || (network_panel || (settings_panel && self.page == Page::Review)) && !views::network::panel_fits(window),
+                );
                 // Review shares the window with the panel; Boxes makes the room itself.
                 let page = if settings_panel && self.page == Page::Review && !self.net_modal.get() {
                     div().flex_1().min_h_0().flex().flex_col().mr(px(PANEL_WIDTH)).child(page).into_any_element()
@@ -14067,7 +14078,7 @@ impl Render for Shell {
             )
             // A window too narrow for the page and a side panel shows the panel alone: the page
             // dims behind it, a press there closes the panel, and Tab stays in the panel.
-            .when(self.net_modal.get() && !onboarding, |d| {
+            .when(self.net_modal.get() && !onboarding && self.build_review.is_none(), |d| {
                 d.child(
                     div()
                         .id("network-scrim")
@@ -14115,6 +14126,22 @@ impl Render for Shell {
             .when(self.start_review_here() && !onboarding, |d| {
                 let modal = self.net_modal.get();
                 d.children(views::network::services_panel(self, cx).map(|panel| self.detail_panel("services-panel", modal, window, cx).child(panel)))
+            })
+            .when_some(views::network::box_review_panel(self, cx), |d, panel| {
+                d.child(
+                    div()
+                        .id("box-review-scrim")
+                        .absolute()
+                        .inset_0()
+                        .occlude()
+                        .bg(theme::scrim())
+                        // keys: Escape closes the review without approving it
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.build_review = None;
+                            cx.notify();
+                        })),
+                )
+                .child(self.detail_panel("box-review-panel", true, window, cx).child(panel))
             })
             .children(views::tasks::fork_ask(self, cx))
             .children(views::review::actions::panel(self, cx))
@@ -14543,7 +14570,7 @@ fn fix_for(output: &str, origin: &str) -> Option<Fix> {
     // Keep the entire hint, including cd. Searching for "coop approve"
     // inside a bad hint could approve the parent instead of the fork.
     let (label, verb, line) = if let Some((_, cmd)) = output.lines().find_map(|l| l.split_once("build it: ")) {
-        ("Build the box", "build", cmd)
+        ("Review changes", "build", cmd)
     } else {
         let cmd = output.lines().find_map(|l| {
             let l = l.trim();
@@ -15438,7 +15465,7 @@ fn diffstat(detail: &str) -> Option<(u64, u64, String)> {
 /// than pushing the detail and the counts out of the row.
 const NEED_PROJECT_W: f32 = 180.0;
 
-fn box_label(project: &str) -> String {
+pub(crate) fn box_label(project: &str) -> String {
     format!("Box build · {project}")
 }
 
@@ -15560,7 +15587,7 @@ pub fn need_row_in(
         NeedRoute::Folder => "Shows the project folder with the refused build files.".into(),
         NeedRoute::ShowBuild => "Shows the running build in the console.".into(),
         NeedRoute::Build if n.argv == ["coop", "build", "--approved-only"] => "Rebuilds from the files approved before.".into(),
-        NeedRoute::Build => "Approves these build files and builds with ordinary networking.".into(),
+        NeedRoute::Build => "Review the changed files before building.".into(),
         NeedRoute::Approval if n.argv.iter().any(|a| a == crate::approve::FILES_FLAG) => {
             "Opens the files co:op lists, to approve access to them.".to_string()
         }

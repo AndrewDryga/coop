@@ -3117,12 +3117,7 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
                     color: state_color(state),
                     count,
                     tasks,
-                    empty: match state {
-                        TaskState::Todo => "Nothing queued",
-                        TaskState::InProgress => "No agent is on a task",
-                        TaskState::Blocked => "Nothing is blocked",
-                        TaskState::Done => archive_notice.unwrap_or("Nothing finished yet"),
-                    },
+                    empty: if state == TaskState::Done { archive_notice.unwrap_or_default() } else { "" },
                     form: false,
                 });
             }
@@ -3385,7 +3380,12 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
                             [p] if fill && p.tasks.is_empty() && !p.dev_server => Some(p.name.clone()),
                             _ => None,
                         };
-                        d.child(div().min_h(px(64.)).flex_none().flex().flex_col().items_center().justify_center().gap(px(theme::SPACE_8)).py(px(theme::SPACE_12)).rounded(px(theme::RADIUS_10)).border_1().border_dashed().border_color(theme::border_outline()).type_base().text_color(theme::muted()).child(if filtering { archive_notice.unwrap_or("Nothing matches") } else { col.empty })
+                        // The column itself remains a drop target even when there is nothing to explain.
+                        let hint = if filtering { archive_notice.unwrap_or_default() } else { col.empty };
+                        if hint.is_empty() && blank.is_none() {
+                            return d;
+                        }
+                        d.child(div().min_h(px(64.)).flex_none().flex().flex_col().items_center().justify_center().gap(px(theme::SPACE_8)).py(px(theme::SPACE_12)).rounded(px(theme::RADIUS_10)).border_1().border_dashed().border_color(theme::border_outline()).type_base().text_color(theme::muted()).when(!hint.is_empty(), |d| d.child(hint))
                             .when_some(blank, |d, name| d.child(super::preview::set_up_button(crate::controls::ButtonSize::SMALL, &name, cx))))
                     })
                     .scrolled(&shell.scroll(&format!("column-{}",col.key))),
@@ -3501,7 +3501,7 @@ fn opening_panel(shell: &Shell, project: &str, title: &str, backlog: bool, cx: &
         .child(if shell.opening_late {
             // The task was filed; only the board has not listed it, so this is not a failure.
             div().p(px(theme::SPACE_20)).child(
-                notice(Tone::Info, "Filed, not listed yet", "co:op saved the task, but the board does not show it yet.").items_center().child(
+                notice(Tone::Info, "Task saved. Waiting for the board to refresh.", "").items_center().child(
                     button("opening-board", "Show the board", false)
                         .flex_none()
                         .tipped("Closes this panel. The task opens on the board once it is listed.")
@@ -4067,7 +4067,7 @@ fn create_panel(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<
                 )
                 // One question first: what it says becomes the task's Context. The rest an agent
                 // can write; it waits under Details.
-                .child(dictated("What do you want?", 5, shell, cx))
+                .child(dictated("Description", 5, shell, cx))
                 // How it is filed is the person's call, so it is always in sight: the priority and
                 // the labels. What an agent writes when it is left empty waits under Details, last.
                 .when(!shell.create_backlog, |d| {
@@ -4402,7 +4402,7 @@ fn create_button(shell: &Shell, placed: bool, titled: bool, cx: &mut Context<She
             d.child(
                 gpui::deferred(
                     menu_left("menu-create", theme::MENU_LIST, cx).child(
-                        menu_choice("create-other", other, other_does, partial.then(|| "“What do you want?”, Acceptance and Approach go together. Write all three, or let an agent write them.".into()))
+                        menu_choice("create-other", other, other_does, partial.then(|| "Description, Acceptance and Approach go together. Write all three, or let an agent write them.".into()))
                             .when(!partial, |d| d.on_click(cx.listener(move |this, _, _, cx| file(this, !investigate, cx)))),
                     ),
                 )
@@ -4826,9 +4826,11 @@ fn host_steps(shell: &Shell, p: &Project, t: &Task, cx: &mut Context<Shell>) -> 
             Some(console) => button("host-build", "Show the build", false)
                 .on_click(cx.listener(move |this, _, _, cx| this.show_console(console.clone(), cx))),
             None if b.refused => idle_button("host-build", "Build the box", "Fix the refused build files first."),
-            None => crate::controls::grants(button("host-build", "Build the box", false), "host-build")
-                .tipped(format!("Runs  {}  in a console.", shell_line(&b.command)))
-                .on_click(cx.listener(move |this, _, _, cx| this.build_box(&name, &command, cx))),
+            None => {
+                crate::controls::grants(button("host-build", if b.automatic() { "Build" } else { "Review changes" }, false), "host-build")
+                    .tipped(if b.automatic() { "Rebuilds from approved files." } else { "Review the changed files before building." })
+                    .on_click(cx.listener(move |this, _, _, cx| this.build_box(&name, &command, cx)))
+            }
         };
         let name = p.name.clone();
         let show = button("host-dockerfile", "Show the Dockerfile", false)
@@ -5589,9 +5591,17 @@ fn going_row(to: &crate::queue::To, text: &str, alone: bool, cx: &mut Context<Sh
         .items_start()
         .gap(px(theme::SPACE_8))
         .when(!alone, |d| d.border_b_1().border_color(theme::rule()))
-        .child(div().mt(px(theme::SPACE_4)).flex_none().child(icon(Glyph::Waits, theme::ICON_SM, theme::cyan())))
+        .child(
+            div()
+                .id("going-clock")
+                .mt(px(theme::SPACE_4))
+                .flex_none()
+                .role(gpui::Role::Label)
+                .aria_value("Sends when the box is ready")
+                .tipped("Sends when the box is ready")
+                .child(icon(Glyph::Waits, theme::ICON_SM, theme::cyan())),
+        )
         .child(div().flex_1().min_w_0().type_md().text_color(theme::body()).clamped_styled(3, gpui::StyledText::new(shown.clone()), shown.into()))
-        .child(div().mt(px(theme::SPACE_2)).flex_none().type_sm().text_color(theme::muted()).child("Goes when the box is ready"))
         .child(
             small(("going-edit", 0))
                 .tipped("Puts the message back in the message box to change it. The box goes on starting.")
@@ -6922,15 +6932,6 @@ pub fn coop_command(text: &str, dir: &str) -> Option<Vec<String>> {
     (target == dir).then_some(argv)
 }
 
-/// Where a box build that needs a person's review stands, read from coop's own notice.
-#[derive(Debug, PartialEq)]
-pub enum BuildStep {
-    /// The build files changed since they were approved. Nothing is saved yet.
-    Needed,
-    /// coop saved the files: the Dockerfile's path, and the message that builds exactly them.
-    Saved { dockerfile: String, build: String },
-}
-
 /// The words of coop's notice that a project's network access waits for approval
 /// (`internal/cli/acp_box_wait.go`).
 const APPROVAL_WAITS: &str = "network access needs your approval";
@@ -7031,79 +7032,52 @@ fn quiet_line(glyph: Glyph, text: String) -> Div {
         .child(div().flex_1().min_w_0().child(text))
 }
 
-/// coop's notice that a box build waits for a review, or that it saved the files for one.
-pub fn build_step(text: &str) -> Option<BuildStep> {
-    let title = text.trim_start().trim_start_matches('⚠').trim_start().strip_prefix("**")?.split("**").next()?;
-    match title {
-        "This project's box needs a build." if text.contains("/build") => Some(BuildStep::Needed), // text: coop's own title, matched
-        "Review this project's box build." => { // text: coop's own title, matched
-            // Two fenced lines, in coop's order: the Dockerfile, then the message with the code.
-            let mut fenced = text.split("```").skip(1).step_by(2).map(|block| block.trim().to_string());
-            let (dockerfile, build) = (fenced.next()?, fenced.next()?);
-            let code = build.strip_prefix("/build ")?;
-            (dockerfile.starts_with('/') && !code.is_empty() && code.chars().all(|c| c.is_ascii_alphanumeric()))
-                .then_some(BuildStep::Saved { dockerfile, build })
-        }
-        _ => None,
-    }
+/// Only the title of coop's own notice selects this view. Never treat
+/// paths or confirmation codes in a transcript as build instructions.
+fn build_notice(text: &str) -> bool {
+    let title = text.trim_start().trim_start_matches('⚠').trim_start().strip_prefix("**").and_then(|s| s.split_once("**"));
+    matches!(title, Some(("This project's box needs a build." | "Review this project's box build.", _))) && text.contains("/build") // text: coop's own titles
 }
 
-fn build_card(thread: &Arc<crate::acp::Thread>, ix: usize, step: BuildStep, newest: bool, cx: &mut Context<Shell>) -> gpui::AnyElement {
-    let line = |text: &'static str| div().type_base().line_height(px(theme::LINE_READ)).text_color(theme::body()).child(text); // looser: a build step reads as a paragraph
-    let title = |text: &'static str| div().type_md().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(text);
-    let mut card = talk_card().gap(px(theme::SPACE_8));
-    match step {
-        BuildStep::Needed => {
-            card = card
-                .child(title("This project’s box needs a build"))
-                .child(line("Its build files changed since you approved them. A build runs them with open network access, so read them first."));
-            if newest {
-                let agent = thread.clone();
-                card = card.child(
-                    div().flex().child(
-                        button(("build-review", ix), "Review the files", true)
-                            .tipped("Saves the build files as they are now and shows where to read them. Nothing is built yet.")
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                if !agent.send_command("/build".into()) {
-                                    this.warn("The session is still starting. Press it again in a moment.", cx);
-                                }
-                                cx.notify();
-                            })),
-                    ),
-                );
+fn build_card(
+    shell: &Shell,
+    w: &World,
+    thread: &Arc<crate::acp::Thread>,
+    ix: usize,
+    newest: bool,
+    cx: &mut Context<Shell>,
+) -> gpui::AnyElement {
+    let dir = thread_checkout(w, &thread.spec).unwrap_or_default();
+    let project = action_project(w, &thread.spec.dir, dir);
+    let waiting = !matches!(thread.state(), crate::acp::State::Off | crate::acp::State::Failed(_));
+    let Some(p) = project.filter(|_| newest && waiting) else {
+        return quiet_line(Glyph::Boxes, "Box build requested".into()).into_any_element();
+    };
+    let name = p.forks.iter().find(|f| f.path == dir).map(|f| format!("{} · {}", p.name, f.name)).unwrap_or_else(|| p.name.clone());
+    let action = if let Some(console) = shell.active_console(&crate::ui::box_label(&name), dir) {
+        button(("build-show", ix), "Show build", false).on_click(cx.listener(move |this, _, _, cx| this.show_console(console.clone(), cx)))
+    } else if let Some(build) = p.box_build.as_ref().filter(|b| dir == p.path && b.automatic()) {
+        let command = build.command.clone();
+        crate::controls::grants(button(("build-run", ix), "Build", true), "build-run")
+            .on_click(cx.listener(move |this, _, _, cx| this.build_box(&name, &command, cx)))
+    } else {
+        let (origin, dir) = (thread.spec.dir.clone(), dir.to_owned());
+        button(("build-review", ix), "Review changes", true).on_click(cx.listener(move |this, _, _, cx| {
+            if this.action_project(&origin, &dir).is_some() {
+                this.review_box(&name, &dir, true, cx)
+            } else {
+                this.warn("That checkout is no longer available.", cx);
             }
-        }
-        BuildStep::Saved { dockerfile, build } => {
-            card = card
-                .child(title("Read the build files, then build"))
-                .child(line("co:op saved the files as they are now. The build runs exactly these, with open network access, and your agent then runs in the box they make."))
-                .child(div().font_family(MONO).type_sm().text_color(theme::muted()).clipped_path(dockerfile.clone()));
-            if newest {
-                let agent = thread.clone();
-                card = card.child(
-                    div()
-                        .flex()
-                        .gap(px(theme::SPACE_8))
-                        .child(
-                            button(("build-show", ix), "Show the files", false)
-                                .tipped("Shows the saved Dockerfile in Finder, beside the files it copies.")
-                                .on_click(cx.listener(move |this, _, _, cx| this.reveal(&dockerfile, cx))),
-                        )
-                        .child(
-                            button(("build-run", ix), "Build these files", true)
-                                .tipped("Builds the saved files. Works for 10 minutes; edits made since are not part of it.")
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    if !agent.send_command(build.clone()) {
-                                        this.warn("The session is still starting. Press it again in a moment.", cx);
-                                    }
-                                    cx.notify();
-                                })),
-                        ),
-                );
-            }
-        }
-    }
-    card.into_any_element()
+        }))
+    };
+    talk_card()
+        .flex_row()
+        .items_center()
+        .gap(px(theme::SPACE_12))
+        .child(icon(Glyph::Boxes, theme::ICON_SM, theme::muted()))
+        .child(div().flex_1().min_w_0().type_md().font_weight(FontWeight::MEDIUM).text_color(theme::text()).child("Box build required"))
+        .child(action)
+        .into_any_element()
 }
 
 /// The same fork conversation appears in both Tasks and Review. It starts
@@ -7181,6 +7155,15 @@ fn talk_rows(
     let mut rows = Vec::new();
     let mut ix = 0;
     while ix < live_from {
+        // Older editors printed the request, /build, and a second request.
+        // Keep the final card without removing the person's ordinary messages.
+        if matches!(&items[ix],Item::Coop(t) if build_notice(t)) {
+            let next = ix + 1 + usize::from(matches!(items.get(ix+1),Some(Item::You(t)) if t.trim()=="/build"));
+            if matches!(items.get(next),Some(Item::Coop(t)) if build_notice(t)) {
+                ix = next;
+                continue;
+            }
+        }
         let end = match &items[ix] {
             Item::Tool(_) => items[ix..live_from].iter().position(|i| !matches!(i, Item::Tool(_))).map(|n| ix + n).unwrap_or(live_from),
             _ => ix + 1,
@@ -7712,11 +7695,8 @@ pub fn said(
                 // What coop asks to be run on this Mac gets a button that runs it, while it is the
                 // newest thing said: an older one may be settled already.
                 let newest = ix + 2 >= items.len();
-                // A build of files nobody approved is reviewed here, in two steps coop keeps: the
-                // app says each in its own few words and sends coop's /build for the person. The
-                // command for a terminal is for other editors.
-                if let Some(step) = build_step(text) {
-                    build_card(&thread, ix, step, newest, cx)
+                if build_notice(text) {
+                    build_card(shell, w, thread, ix, ix + 1 == items.len() || (newest && held == Some(ix + 1)), cx)
                 } else if text.contains(APPROVAL_WAITS) {
                     // coop's own words list a command for a terminal and what is allowed, for
                     // other editors. Here the request has its panel, so the card is a title, one
@@ -7750,7 +7730,7 @@ pub fn said(
                     }
                 } else if text.starts_with("**Starting this project's box.**") { // text: coop's own title, matched
                     // coop's two paragraphs say one thing: one quiet line.
-                    quiet_line(Glyph::Boxes, "Starting this project’s box. Your messages go out once it is ready.".to_string()).into_any_element()
+                    quiet_line(Glyph::Boxes, "Starting the box…".to_string()).into_any_element()
                 } else if text.contains("moved this session to a new box") {
                     // coop's own sentence is three lines long: the app says the same in one.
                     quiet_line(Glyph::Ticked, "Moved to a new box with the access you approved".to_string()).into_any_element()
@@ -7799,9 +7779,13 @@ pub fn said(
                                 (Some((checkout, argv)), _) if n == last => {
                                     let (origin, dir, argv) = (thread.spec.dir.clone(), checkout.to_string(), argv.clone());
                                     let approve = argv.get(1).is_some_and(|a| a == "approve");
-                                    let tip = if approve { "Opens what waits for your approval.".to_string() } else { format!("Runs {} in {dir}", argv.join(" ")) };
+                                    let tip = if approve {
+                                        "Opens what waits for your approval."
+                                    } else {
+                                        "Review the changed files before building."
+                                    };
                                     card.child(
-                                        button(("coop-fix", ix), if approve { "Review the request" } else { "Run it" }, true)
+                                        button(("coop-fix", ix), if approve { "Review the request" } else { "Review changes" }, true)
                                             .flex_none()
                                             .tipped(tip)
                                             .on_click(cx.listener(move |this, _, _, cx| this.run_coop_fix(&origin, &dir, &argv, cx))),
@@ -7857,14 +7841,8 @@ pub fn said(
                     let approve = argv.get(1).is_some_and(|a| a == "approve");
                     card = card.child(
                         div().flex().child(
-                            button(("coop-fix", ix), if approve { "Review the request" } else { "Run it" }, true)
-                                .tipped(if dir != origin {
-                                    format!("Runs {} in {dir}", argv.join(" "))
-                                } else if approve {
-                                    "Opens what waits for your approval.".to_string()
-                                } else {
-                                    format!("Runs  {}  in this project, in a tab below.", argv.join(" "))
-                                })
+                            button(("coop-fix", ix), if approve { "Review the request" } else { "Review changes" }, true)
+                                .tipped(if approve { "Opens what waits for your approval." } else { "Review the changed files before building." })
                                 .on_click(cx.listener(move |this, _, _, cx| this.run_coop_fix(&origin, &dir, &argv, cx))),
                         ),
                     );
@@ -8497,7 +8475,18 @@ impl Shell {
                 None => self.warn("That checkout is no longer available.", cx),
             };
         }
-        self.console(&format!("Build · {project}"), dir, argv, false, cx);
+        if argv == ["coop", "build", "--egress", "filtered"] {
+            let name = self
+                .shared()
+                .world
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .project(&project)
+                .and_then(|p| p.forks.iter().find(|f| f.path == dir))
+                .map(|f| format!("{project} · {}", f.name))
+                .unwrap_or(project);
+            self.review_box(&name, dir, false, cx);
+        }
     }
 
     /// Where a conversation's stops (the person's messages and open questions) are noted as it
@@ -10347,7 +10336,7 @@ impl Shell {
             return self.warn_as("Create task", "Tasks with subtasks need context, acceptance and approach.", cx);
         }
         if !noted && filled != 0 && filled != 3 {
-            return self.warn_as("Create task", "Fill in “What do you want?”, Acceptance and Approach together, or leave all three empty.", cx);
+            return self.warn_as("Create task", "Fill in Description, Acceptance and Approach together, or leave all three empty.", cx);
         }
         let subtask = self.subtask_input.read(cx).text().trim().to_string();
         if !subtask.is_empty() {

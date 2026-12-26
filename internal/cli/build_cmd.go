@@ -44,8 +44,10 @@ func (a *app) cmdBuild(args []string) (int, error) {
 		}
 		args = nil
 	}
+	waiting := slices.Equal(args, []string{"--review-json", "--waiting"})
+	preview := waiting || slices.Equal(args, []string{"--review-json"})
 	rebuild := slices.Equal(args, []string{approvedOnly})
-	if rebuild {
+	if rebuild || preview {
 		args = nil
 	}
 	mode, err := parseBuildMode(args)
@@ -75,6 +77,9 @@ func (a *app) cmdBuild(args []string) (int, error) {
 	}
 	if err := a.ensureRuntime(); err != nil {
 		return -1, err
+	}
+	if preview {
+		return a.desktopBuildReview(repo, waiting, os.Stdin, os.Stdout)
 	}
 	release, err := a.desktopBudget().build(context.Background(), rebuild)
 	if err != nil {

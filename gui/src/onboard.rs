@@ -2371,7 +2371,7 @@ impl Found {
     pub fn refusal(self) -> Option<&'static str> {
         match self {
             Found::Free | Found::Empty => None,
-            Found::Holds => Some("A folder with this name already exists and has files. Open it instead, or choose another name."),
+            Found::Holds => Some("This folder already contains files."),
             Found::Other => Some("Something that is not a folder has this name there. Choose another name."),
         }
     }

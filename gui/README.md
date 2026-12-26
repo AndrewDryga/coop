@@ -215,9 +215,10 @@ data in the same window, and **Leave the demo** at the bottom of the sidebar ret
 name, the folder it goes in (only through the system's folder picker) and, optionally, what you
 want to build. The full path shows before anything is made. A name is one folder's name: an empty
 one, or one with `/`, `\`, `:`, `..`, a leading `-` or a line break, leaves **Create** disabled
-with the reason on hover. A folder of that name that holds files is never written into: the page
-offers **Open it instead**; an empty one is used as it is. Create makes the folder and opens its
-setup with the Git repository chosen, so setup creates it with the files. Text in the last box
+with the reason on hover. For a folder with files, choose **Open existing project** or
+**Choose another name**. Existing files stay intact. **Create** uses an empty folder or makes
+a new one, then opens setup with Git selected. Setup creates the repository along with the files.
+Text in the last box
 opens New task with it, as the task's context, once setup finishes and lists the project, in place
 of the setup task, which is still filed. In the demo nothing is made: Create says what it would do.
 
@@ -502,19 +503,19 @@ When the agent could not start, for example because the container runtime is not
 the card reads **Waiting for you** and the conversation says why. Your next message in that
 conversation starts the investigation, with what you wrote in the form.
 
-The form asks for a title and one box, **What do you want?**, which becomes the task's Context.
+The form asks for a title and one box, **Description**, which becomes the task's Context.
 Acceptance criteria, Approach, subtasks, labels and priority are under **Details**, which stays
 open or closed from one form to the next and, closed, counts the parts already written.
 The main button always reads **Create task** (**Save idea** for the backlog), and the line over
-it says what it does: until What do you want?, Acceptance criteria and Approach are all written,
+it says what it does: until Description, Acceptance criteria and Approach are all written,
 an agent investigates first; with all three written the task goes to Todo (or the backlog) as
 written. The button's menu holds the other way, with a line on what it does. `coop tasks add`
 takes the three together or not at all, so with part of them written the menu's as-written
 choice is disabled and says why: the task is filed by its title, and the agent gets what you
 wrote with its first message.
 After the press the panel shows the new task's head and **Opening the task…** until coop lists
-it, then opens it. If it is not listed after 20 seconds, the panel says it was filed but is not
-listed yet, with **Show the board**; it still opens if it is listed later.
+it, then opens it. After 20 seconds, **Task saved. Waiting for the board to refresh.** appears
+with **Show the board**. The task still opens when it appears in the list.
 
 | Page | Reads |
 | --- | --- |
@@ -1298,9 +1299,14 @@ does not name it back is not read, nor is one whose object or ref store links el
   Only the first row's button is filled, here and in the Overview's list; the others are plain.
   With one project chosen in the sidebar, a row's second line leaves that project's name out.
   Opening a project starts a missing Docker image rebuild in the background when
-  the exact inputs are already approved. New or changed build inputs need a click
-  on **Build box** because builds use ordinary networking. **Show the build** and the
-  **Box build** tab both show progress in the bottom terminal.
+  the exact inputs are already approved. **Build** starts that same rebuild by hand.
+  For new or changed inputs, choose **Review changes** in the conversation or Needs you.
+  The panel shows changes since the last successful build, or the full saved files
+  when there is no earlier copy. **Show files** opens the saved folder in Finder.
+  Press ⇧⌘. to see hidden files there. Large or binary files need this step.
+  **Approve & build** runs those files with open network access. A review expires
+  after ten minutes. If the inputs change, review the new copy before building.
+  **Show the build** and the **Box build** tab show progress in the bottom terminal.
 - **Stop**, on a running fork, runs `coop fork stop <name>`. The fork's work and its task stay.
   While the loop runs it is the header's main button, and **Stop loop** sits in the arrow menu.
 - The arrow menu beside a fork's main button lists every fork action: **Run checks**,

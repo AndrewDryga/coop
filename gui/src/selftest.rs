@@ -2602,6 +2602,26 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
             .unwrap_or(false)
     };
     check("a request nobody answered still waits", waiting(cx));
+    // Build review may cover an existing network question. No shortcut
+    // may answer the one underneath, and Escape returns to that question.
+    let _ = window.update(cx, |s, _, cx| s.review_box("ledger", "/demo", false, cx));
+    cx.background_executor().timer(Duration::from_millis(200)).await;
+    let old = window.update(cx, |s, _, _| {
+        s.rest();
+        s.request_stamp()
+    }).unwrap_or_default();
+    key(cx, "cmd-enter");
+    cx.background_executor().timer(Duration::from_millis(200)).await;
+    let open = window.update(cx, |s, _, cx| {
+        let loaded = s.build_review.as_ref().and_then(|r| r.files.as_ref()).is_some_and(|f| f.changes.len()==2);
+        s.refresh_box_review(true, cx);
+        loaded && old != s.request_stamp()
+    }).unwrap_or(false);
+    check("a fresh build review resets keyboard consent and leaves the access request alone", open && waiting(cx));
+    key(cx, "escape");
+    cx.background_executor().timer(Duration::from_millis(200)).await;
+    let back = window.update(cx, |s, _, _| s.build_review.is_none() && s.approval.as_deref()==Some("ledger")).unwrap_or(false);
+    check("Escape cancels just the build review", back && waiting(cx));
     // Approve is a button that grants. The app never leaves the keyboard on it, and Return
     // presses it only after a person's own Tab put the keyboard there and it rested there.
     send(cx, vec![]);

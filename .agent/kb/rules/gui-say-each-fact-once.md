@@ -2,9 +2,9 @@
 name: gui-say-each-fact-once
 description: the desktop app shows a fact once on a page: no notice, count or line that repeats what a row next to it already says
 scope: architecture
-sources: [gui/src/views/review.rs, gui/src/views/timeline.rs, gui/src/views/accounts.rs, gui/src/views/boxes.rs]
+sources: [gui/src/views/review.rs, gui/src/views/timeline.rs, gui/src/views/accounts.rs, gui/src/views/boxes.rs, gui/src/views/tasks.rs, gui/src/views/overview.rs, gui/src/views/setup.rs, gui/src/start.rs]
 check: none
-updated: 2026-12-19
+updated: 2026-12-25
 ---
 
 # Say each fact once on a page
@@ -41,3 +41,7 @@ says it, extend that row. Text buttons in a row that repeat on every row become 
   "Tasks closed N" beside "Commits N"; the branch menu's "An agent is at work" line under the field
   repeated the button's hover text and was removed; "Pushing…" in a branch's list row was replaced
   by the push icon's own motion.
+- 2026-12-25 — Checked 20 desktop states across chat, setup, access, tasks and
+  services. Move queued timing to the clock's tooltip and accessible name. Keep
+  one primary action per step and keep a shortcut when the footer offers a
+  different step. Preserve real errors alongside the global offline notice.

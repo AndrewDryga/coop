@@ -291,3 +291,59 @@ func (s *Store) LockProjectBuild(ctx context.Context, project string, waiting fu
 	}
 	return s.lockFile(ctx, name, run)
 }
+
+// BuildFile is display evidence only. Keep it out of the authority record:
+// startup reads that record frequently, and a fork must never inherit text.
+type BuildFile struct {
+	Digest string `json:"digest"`
+	Mode   uint32 `json:"mode"`
+	Text   string `json:"text,omitempty"`
+	Full   bool   `json:"full,omitempty"`
+}
+
+type BuildComparison struct {
+	Approval   string               `json:"approval"`
+	Dockerfile string               `json:"dockerfile"`
+	Files      map[string]BuildFile `json:"files"`
+}
+
+func buildTextName(project string, apple bool) string {
+	return fmt.Sprintf("buildtext-%t-%s.json", apple, projectBuildReviewID(project))
+}
+
+// RememberBuildText replaces the single private comparison copy after success.
+// An oversized context invalidates the old copy and gets a full review next time.
+func (s *Store) RememberBuildText(project string, apple bool, files BuildComparison) error {
+	if err := s.intactAuthority(); err != nil {
+		return err
+	}
+	data, err := json.Marshal(files)
+	if err != nil {
+		return err
+	}
+	if len(data) > maxReviewedFilesBytes {
+		data = []byte("null")
+	}
+	return s.publish(buildTextName(project, apple), data, true)
+}
+
+// BuildText reads display evidence only for the latest successful build.
+// An older CLI can have recorded a newer approval without updating this copy.
+func (s *Store) BuildText(project, appleTag string) BuildComparison {
+	if s.intactAuthority() != nil {
+		return BuildComparison{}
+	}
+	data, err := s.read(buildTextName(project, appleTag != ""))
+	var shown BuildComparison
+	if err != nil || len(data) > maxReviewedFilesBytes || json.Unmarshal(data, &shown) != nil {
+		return BuildComparison{}
+	}
+	if appleTag != "" {
+		if s.ApprovedProjectBuild(appleTag, shown.Approval) == "" {
+			return BuildComparison{}
+		}
+	} else if !s.ProjectBuildReviewed(project, shown.Approval) {
+		return BuildComparison{}
+	}
+	return shown
+}

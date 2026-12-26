@@ -722,7 +722,7 @@ fn overview(shell: &Shell, w: &World, beside: bool, cx: &mut Context<Shell>) -> 
         .collect();
     let quiet = match () {
         _ if !w.loadout.loaded && !w.demo => empty("Reading your servers", ""),
-        _ => empty("Nothing waits for you", "Open a tile to see or add what agents can use."),
+        _ => empty("Select a category to manage agent access.", ""),
     };
     div()
         .flex()

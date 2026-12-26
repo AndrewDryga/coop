@@ -913,7 +913,7 @@ pub fn table(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<S
         let add = super::loadout::blank_button("secret-add-first", "Add a secret", true).on_click(cx.listener(move |this, _, window, cx| this.open_secret_add(&at, window, cx)));
         return super::loadout::blank_page(
             super::loadout::none_yet(shell, "secrets"),
-            "Agents need API keys, and with co:op they never hold one. The sandbox sends a placeholder, and co:op swaps in the real value on the requests you approved.",
+            "Agents use a placeholder. co:op adds the real key only to approved\u{a0}requests.",
             shell.secret_add.is_none().then_some(add),
         );
     }

@@ -81,7 +81,7 @@ func (s *Store) snapshotForkApprovals(fork, id, image string, approval *Approval
 	if err := s.retireProjectAnchor(fork, prior); err != nil {
 		return err
 	}
-	for _, name := range []string{approvalRecord(id), projectBuildReviewName(projectBuildReviewID(fork))} {
+	for _, name := range []string{approvalRecord(id), projectBuildReviewName(projectBuildReviewID(fork)), buildTextName(fork, false), buildTextName(fork, true)} {
 		if err := s.removeRecord(name); err != nil {
 			return err
 		}
@@ -142,7 +142,7 @@ func (s *Store) RetireForkApprovals(ctx context.Context, fork, forkImage string)
 		if err := s.retireProjectAnchor(fork, approval); err != nil {
 			return fmt.Errorf("retire fork network approval identity: %w", err)
 		}
-		for _, name := range []string{approvalRecord(id), projectBuildReviewName(projectBuildReviewID(fork))} {
+		for _, name := range []string{approvalRecord(id), projectBuildReviewName(projectBuildReviewID(fork)), buildTextName(fork, false), buildTextName(fork, true)} {
 			if err := s.removeRecord(name); err != nil {
 				return err
 			}
