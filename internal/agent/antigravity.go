@@ -28,9 +28,9 @@ func (antigravityAgent) DisplayName() string { return "Antigravity CLI" }
 func (antigravityAgent) Vendor() string      { return "Google" }
 
 const (
-	antigravityVersion = "1.6.1"
+	antigravityVersion = "1.6.5"
 	// antigravityBuild names the vendor's build of antigravityVersion in its download path.
-	antigravityBuild  = "5833254750781440"
+	antigravityBuild  = "6315821237141504"
 	antigravityBinary = lockedClientRoot + "/native/agy"
 	// antigravityState is the client's own folder inside its home.
 	antigravityState = "antigravity-cli"
@@ -43,9 +43,9 @@ func (antigravityAgent) LockedClients(platform ClientPlatform) []LockedClient {
 	if !platform.valid() {
 		return nil
 	}
-	dir, file, digest := "linux-arm", "cli_linux_arm64", "ca5075ade756035c111c4e7a94387e28aa51d07e2eba7f3cdebd44a01ae895aa"
+	dir, file, digest := "linux-arm", "cli_linux_arm64", "1ee21efa52064c6fee0d2adab72a22cab423c2648e24e933c05cbd76c10fc4e6"
 	if platform.Architecture == "amd64" {
-		dir, file, digest = "linux-x64", "cli_linux_x64", "773d7e6bdcd48d5d522e09ffa100b56d3247a95d570f41ad72fe4ce4dd2f963b"
+		dir, file, digest = "linux-x64", "cli_linux_x64", "0af5de1e4d28115fa7b860a1217a975e80278ffc7d9aac45aeb571ee4b299f06"
 	}
 	client := LockedClient{Version: antigravityVersion, Binary: "agy", Exec: []string{antigravityBinary}, SetupFile: antigravityFamilySetup,
 		RequiredExecutables: []LockedExecutable{{Path: antigravityBinary, Version: antigravityVersion}},

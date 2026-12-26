@@ -514,13 +514,13 @@ func TestMCPRoutesAdmitWhatThePinnedClientsSend(t *testing.T) {
 	lines := []string{"POST /mcp", "GET /mcp"}
 	headers := []string{"x-api-key: <stand-in>", "x-auth: Token <stand-in>"}
 	captured := map[string]map[egress.Client]capture{
-		"claude": {egress.ClientCLI: {"2.1.353", lines, headers}, egress.ClientACP: {"0.118.1", lines, headers}}, // the adapter's SDK claude, 2.1.341
+		"claude": {egress.ClientCLI: {"2.1.358", lines, headers}, egress.ClientACP: {"0.119.2", lines, headers}}, // the adapter's SDK claude, 2.1.355
 		// codex-acp drives the same codex, and Coop refuses text before a reference for Codex.
-		"codex": {egress.ClientCLI: {"0.178.0", []string{"POST /mcp", "GET /mcp", "DELETE /mcp"}, headers[:1]}, egress.ClientACP: {"2.16.1", lines, headers[:1]}},
+		"codex": {egress.ClientCLI: {"0.180.0", []string{"POST /mcp", "GET /mcp", "DELETE /mcp"}, headers[:1]}, egress.ClientACP: {"2.18.0", lines, headers[:1]}},
 		"grok":  {egress.ClientCLI: {"1.0.116", lines, headers}, egress.ClientACP: {"1.0.116", lines, headers}},
-		// agy 1.6.1 headless and ACP against a logging server (2026-12-19 qualification). It sends a
+		// agy 1.6.5 headless and ACP against a logging server (2026-12-26 qualification). It sends a
 		// header exactly as its file holds it, and Coop writes the stand-in into that file.
-		"antigravity": {egress.ClientCLI: {"1.6.1", lines[:1], headers}, egress.ClientACP: {"1.6.1", lines[:1], headers}},
+		"antigravity": {egress.ClientCLI: {"1.6.5", lines[:1], headers}, egress.ClientACP: {"1.6.5", lines[:1], headers}},
 	}
 	cfg, spec := brokerFixture(t, "TOKEN=secret\nKEY=secret\nAUTH=secret\n")
 	plan, err := planMCPRoutes(cfg, spec, []byte(`{"mcpServers":{

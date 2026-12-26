@@ -33,7 +33,7 @@ var wrapper []byte
 const (
 	base    = "ghcr.io/apple/containerization/vminit:0.54.0"
 	layer   = "e95fdac57a28e0f5e8b29e1c9514735fd9f6db2b869a29ff74407dc11d8fe786"
-	builder = "docker.io/library/debian@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0"
+	builder = "docker.io/library/debian@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979"
 )
 
 type Boot struct{ Kernel, Image, ImageID string }
@@ -91,7 +91,7 @@ func Ensure(ctx context.Context, rt runtime.Runtime, local string, out io.Writer
 	return Boot{kernel, image, id}, nil
 }
 
-const kernelHash = "c2fb42328d98181f34ae0bba356ac16fe556192d6c3536817c741b04e536ce25"
+const kernelHash = "69176fd090a0ccf618b3e37bec2ff983f18274e9e4ac033cb4fe25385271c787"
 
 func kernelReady(name string) bool {
 	data, err := os.ReadFile(name)

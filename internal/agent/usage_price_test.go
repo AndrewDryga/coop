@@ -13,6 +13,8 @@ func TestUsageTokenValue(t *testing.T) {
 		input, read, write, hour, output int64
 		expected                         float64
 	}{
+		{"claude", "claude-opus-5-6", 20, 100, 10, 20, 40, .00111},
+		{"claude", "claude-sonnet-5-6", 20, 100, 10, 20, 40, .000555},
 		{"claude", "claude-sonnet-4-6", 20, 100, 10, 20, 40, .0008475},
 		{"claude", "claude-haiku-4-5-20251001", 20, 100, 10, 20, 40, .0002825},
 		{"codex", "gpt-6.3-astra", 0, 40, 60, 0, 10, .001016},

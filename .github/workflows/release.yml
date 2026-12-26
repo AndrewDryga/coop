@@ -38,7 +38,7 @@ jobs:
           RELEASE_TAG: ${{ github.ref_name }}
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         with:
-          cosign-release: 'v3.1.6' # pin cosign so its CLI defaults can't drift the release
+          cosign-release: 'v3.1.7' # pin cosign so its CLI defaults can't drift the release
       # Point-in-time recheck, not an atomic lock. Keep v* tag update/deletion rules
       # enforced; trusted bypass actors must not change tags during publication.
       - name: Recheck remote tag identity before publication
@@ -48,7 +48,7 @@ jobs:
           RELEASE_REMOTE_URL: ${{ github.server_url }}/${{ github.repository }}.git
       - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
-          version: 'v2.20.6' # pin the goreleaser binary, not a floating "~> v2"
+          version: 'v2.20.7' # pin the goreleaser binary, not a floating "~> v2"
           args: release --clean --release-notes ${{ runner.temp }}/release-notes.md
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

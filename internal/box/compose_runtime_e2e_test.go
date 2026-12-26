@@ -161,7 +161,7 @@ func TestRuntimeComposeLogicalOwnersShareSourceButNotServices(t *testing.T) {
 	rt := composeTestRuntime(t)
 	repo, source := writeCompose(t, `services:
   probe:
-    image: alpine:3.24.4
+    image: alpine:3.25.1
     command: ["sh", "-c", "sleep 300"]
     expose: ["8080"]
     volumes:
@@ -224,7 +224,7 @@ func TestRuntimeComposeReapOrphanServicesRemovesAKilledRunsProject(t *testing.T)
 	repo, source := writeCompose(t, "")
 	body := `services:
   probe:
-    image: alpine:3.24.4
+    image: alpine:3.25.1
     command: ["sh", "-c", "sleep 300"]
     labels:
       - coop=service
@@ -310,7 +310,7 @@ func TestRuntimeComposeTwoWorkspacesStartTheirServicesTogether(t *testing.T) {
 	for range 2 {
 		repo, source := writeCompose(t, `services:
   probe:
-    image: alpine:3.24.4
+    image: alpine:3.25.1
     command: ["sh", "-c", "sleep 300"]
 `)
 		args, cleanup, _, err := snapshotComposeArgs(repo, source, false)
@@ -343,7 +343,7 @@ func TestRuntimeComposeTwoWorkspacesStartTheirServicesTogether(t *testing.T) {
 				project := ComposeProject(w.repo)
 				stack := appleStack{rt: rt, project: project, stderr: &stderr}
 				if _, err = stack.resource(t.Context(), "network", network); err == nil {
-					err = stack.command(t.Context(), "create", "--network", network, "--name", project+"-probe", "--label", composeProjectLabel+"="+project, "--label", composeServiceLabel+"=probe", "alpine:3.24.4", "sleep", "300")
+					err = stack.command(t.Context(), "create", "--network", network, "--name", project+"-probe", "--label", composeProjectLabel+"="+project, "--label", composeServiceLabel+"=probe", "alpine:3.25.1", "sleep", "300")
 				}
 			} else {
 				err = runCompose(rt, io.Discard, &stderr, "up --no-start", append(slices.Clone(w.args), "up", "--no-start"))
@@ -391,7 +391,7 @@ func TestRuntimeComposeAppleReviewedVolume(t *testing.T) {
 	name := "coop-reviewed-" + newAppleLaunchID()
 	repo, file := writeCompose(t, fmt.Sprintf(`services:
   store:
-    image: alpine:3.24.4
+    image: alpine:3.25.1
     volumes: ["saved:/saved"]
     command: ["sh","-ec","echo first > /saved/marker && exec sleep 300"]
     healthcheck:
@@ -441,10 +441,10 @@ func TestRuntimeComposeSessionMigration(t *testing.T) {
 	rt := composeTestRuntime(t)
 	repo, file := writeCompose(t, `services:
   migrate:
-    image: alpine:3.24.4
+    image: alpine:3.25.1
     command: ["sh","-c","exit 0"]
   probe:
-    image: alpine:3.24.4
+    image: alpine:3.25.1
     restart: "on-failure:2"
     stop_grace_period: 4s
     depends_on:
@@ -500,10 +500,10 @@ func TestRuntimeComposeDependencyOptions(t *testing.T) {
 	const spec = `services:
   disabled:
     profiles: [extra]
-    image: alpine:3.24.4
+    image: alpine:3.25.1
     command: ["false"]
   db:
-    image: alpine:3.24.4
+    image: alpine:3.25.1
     environment: ["REVISION=%d"]
     command: ["sh","-c","sleep 1; touch /tmp/ready; exec sleep 300"]
     healthcheck:
@@ -513,7 +513,7 @@ func TestRuntimeComposeDependencyOptions(t *testing.T) {
       interval: 10s
       retries: 1
   probe:
-    image: alpine:3.24.4
+    image: alpine:3.25.1
     depends_on:
       disabled: {condition: service_started, required: false}
       db: {condition: service_healthy, restart: true}
@@ -564,10 +564,10 @@ func TestRuntimeComposeAppleOptionalFailure(t *testing.T) {
 		t.Run(tc.condition, func(t *testing.T) {
 			repo, file := writeCompose(t, fmt.Sprintf(`services:
   dep:
-    image: alpine:3.24.4
+    image: alpine:3.25.1
     %s
   probe:
-    image: alpine:3.24.4
+    image: alpine:3.25.1
     depends_on:
       dep: {condition: %s, required: false}
     volumes: ["../out:/out"]
@@ -597,17 +597,17 @@ func TestRuntimeComposeStartedBeforeHealthy(t *testing.T) {
 	rt := composeTestRuntime(t)
 	repo, file := writeCompose(t, `services:
   app:
-    image: alpine:3.24.4
+    image: alpine:3.25.1
     depends_on:
       db: {condition: service_healthy}
     command: [sleep, '120']
   db:
-    image: alpine:3.24.4
+    image: alpine:3.25.1
     command: [sleep, '120']
     volumes: ["../out:/out:ro"]
     healthcheck: {test: [CMD, test, -f, /out/started], interval: 1s, retries: 30}
   probe:
-    image: alpine:3.24.4
+    image: alpine:3.25.1
     depends_on:
       db: {condition: service_started}
     volumes: ["../out:/out"]
@@ -637,7 +637,7 @@ func TestRuntimeComposeAppleExitedDuringHealthCheck(t *testing.T) {
 	}
 	repo, file := writeCompose(t, `services:
   dep:
-    image: alpine:3.24.4
+    image: alpine:3.25.1
     command: [sh, -c, "until test -f /tmp/probed; do sleep 0.1; done; exit 17"]
     healthcheck:
       test: [CMD-SHELL, "touch /tmp/probed; exit 1"]

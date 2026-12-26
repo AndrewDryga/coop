@@ -61,9 +61,9 @@ func renderBaseDockerfile(parts baseImageParts) string {
 
 // The upstream binaries for this release embed an older Go runtime. Build the
 // exact source in the existing pinned helper stage rather than shipping that runtime.
-const asdfVersion = "0.20.2"
-const asdfSourceCommit = "cb72590e9f9691b6e651aecfe4b0c9334adff41b"
-const asdfSourceSHA256 = "f1247d8e3b119b80bfbea2bb29ee7748591f8c782d4969d4c988a8553f8a27a0"
+const asdfVersion = "0.20.3"
+const asdfSourceCommit = "896b70eeb4b1650c390e3a1c76c429bf2075e6f9"
+const asdfSourceSHA256 = "05b08630028dc48f037df7a3ea3be39294b14fb14fcfdbc0f5accdf7cb3c5603"
 
 func asdfBuild() string {
 	return fmt.Sprintf(`curl --fail --silent --show-error --location --proto '=https' --output /tmp/coop-asdf.tar.gz 'https://codeload.github.com/asdf-vm/asdf/tar.gz/%s' \

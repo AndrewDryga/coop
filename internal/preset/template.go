@@ -16,7 +16,7 @@ lead:
   # The lead owns the session and combines the roles' work.
   # A list tries agents in order where automatic rotation is supported.
   # Model, effort and account syntax: coop help models
-  agent: [claude:claude-opus-5-5/xhigh, codex:gpt-6-astra/xhigh]
+  agent: [claude:claude-opus-5-6/xhigh, codex:gpt-6-astra/xhigh]
 
   # Extra instructions for the lead. Omit this field when not needed.
   prompt: roles/lead.md

@@ -1,4 +1,4 @@
 [toolchain]
-# GPUI 0.3.0 builds with this release and not with older ones. Bump it together with gpui.
-channel = "1.100.1"
+# Keep the stable toolchain used for GPUI builds reproducible.
+channel = "1.101.0"
 profile = "minimal"

@@ -74,7 +74,7 @@ func daemonCanary(t *testing.T, rt runtime.Runtime) string {
 	}
 	var output, stderr bytes.Buffer
 	code, err := d.RunWorkload(ctx, nil, &output, &stderr, "run", "--rm", "--network", "none",
-		"-v", ref.Name+":/fixture", "alpine:3.24.4", "sh", "-ec", "echo COOP-SYNTHETIC-CANARY > /fixture/f; cat /fixture/f")
+		"-v", ref.Name+":/fixture", "alpine:3.25.1", "sh", "-ec", "echo COOP-SYNTHETIC-CANARY > /fixture/f; cat /fixture/f")
 	if err != nil || code != 0 || strings.TrimSpace(output.String()) != "COOP-SYNTHETIC-CANARY" {
 		t.Fatalf("prepare test volume: %v (%d) %s %s", err, code, output.String(), stderr.String())
 	}
@@ -107,7 +107,7 @@ func dockerOutput(t *testing.T, rt runtime.Runtime, args ...string) (string, err
 func TestRuntimeComposeSubpathRefusesASwapBeforeUp(t *testing.T) {
 	rt, repo, file, canary := subpathRepo(t, `services:
   probe:
-    image: alpine:3.24.4
+    image: alpine:3.25.1
     command: ["sh", "-c", "cat /data/f; sleep 300"]
     volumes: ["../data:/data:ro"]
 `)
@@ -163,7 +163,7 @@ func TestRuntimeComposeSubpathRefusesASwapBeforeUp(t *testing.T) {
 func TestRuntimeComposeSubpathRefusesASwapBeforeTheSnapshot(t *testing.T) {
 	rt, repo, file, canary := subpathRepo(t, `services:
   probe:
-    image: alpine:3.24.4
+    image: alpine:3.25.1
     command: ["sh", "-c", "cat /data/f; sleep 300"]
     volumes: ["../data:/data:ro"]
 `)
@@ -196,7 +196,7 @@ func TestRuntimeComposeSubpathRefusesASwapBeforeTheSnapshot(t *testing.T) {
 func TestRuntimeComposeSubpathRefusesASwapAtRestart(t *testing.T) {
 	rt, repo, file, canary := subpathRepo(t, `services:
   probe:
-    image: alpine:3.24.4
+    image: alpine:3.25.1
     restart: always
     command: ["sh", "-c", "cat /data/f; sleep 300"]
     volumes: ["../data:/data:ro"]
@@ -254,7 +254,7 @@ func TestRuntimeComposeSubpathRefusesASwapAtRestart(t *testing.T) {
 func TestRuntimeComposeSubpathMountsBehaveLikeBinds(t *testing.T) {
 	rt, repo, file, _ := subpathRepo(t, `services:
   probe:
-    image: alpine:3.24.4
+    image: alpine:3.25.1
     command: ["sh", "-c", "sleep 300"]
     volumes:
       - ../init.sql:/init.sql:ro

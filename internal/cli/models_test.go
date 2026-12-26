@@ -198,7 +198,7 @@ func TestModelsMenuHasFrontierIDs(t *testing.T) {
 			t.Errorf("cmdModels = (%d, %v)", code, err)
 		}
 	})
-	for _, want := range []string{"claude-fable-5-2", "claude-opus-5-5", "gpt-6-astra", "gemini-3.8-flash"} {
+	for _, want := range []string{"claude-fable-5-2", "claude-opus-5-6", "claude-sonnet-5-6", "claude-opus-5-5", "gpt-6-astra", "gemini-3.8-flash"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("menu missing the recipe id %q:\n%s", want, out)
 		}

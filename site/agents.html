@@ -668,7 +668,7 @@ order to try them. co:op&#39;s messages call this list a ladder. For example, ru
 <div class="reference-code-frame code-file" data-copy-kind="configuration"><p class="code-file-name">YAML</p><pre class="code" role="region" aria-label="Failover code example" tabindex="0" data-copy-source=""><code class="language-yaml"># .agent/presets/my-ladder/preset.yaml (lead excerpt)
 lead:
   # Opus on all accounts, then Fable on work.
-  agent: [claude:claude-opus-5-5, claude:claude-fable-5-2@work]
+  agent: [claude:claude-opus-5-6, claude:claude-fable-5-2@work]
 </code></pre></div>
 <div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Failover code example" tabindex="0"><code class="language-bash">coop loop my-ladder            # tries that list in order
 coop loop claude:opus@work     # one target, no preset
@@ -968,7 +968,7 @@ uses it:</p>
 <p>For example:</p>
 <div class="reference-code-frame code-file" data-copy-kind="configuration"><p class="code-file-name">YAML</p><pre class="code" role="region" aria-label="Presets code example" tabindex="0" data-copy-source=""><code class="language-yaml">lead:
   # One target, or fallbacks tried in order, from any providers.
-  agent: [claude:claude-opus-5-5/xhigh, codex:gpt-6-astra/xhigh]
+  agent: [claude:claude-opus-5-6/xhigh, codex:gpt-6-astra/xhigh]
   prompt: roles/lead.md       # optional Markdown for the lead
 
 roles:

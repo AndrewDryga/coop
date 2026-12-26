@@ -1069,10 +1069,10 @@ contract:
 ```dockerfile
 FROM <your-language-base>
 RUN <install your toolchain> \
- && npm install -g @anthropic-ai/claude-code@2.1.353 \
-      @openai/codex@0.178.0 \
-      @agentclientprotocol/claude-agent-acp@0.118.1 \
-      @agentclientprotocol/codex-acp@2.16.1 \
+ && npm install -g @anthropic-ai/claude-code@2.1.358 \
+      @openai/codex@0.180.0 \
+      @agentclientprotocol/claude-agent-acp@0.119.2 \
+      @agentclientprotocol/codex-acp@2.18.0 \
  && url=https://storage.googleapis.com/grok-build-public-artifacts \
  && curl -fsSL "$url/cli/grok-1.0.116-linux-$(uname -m).gz" \
       | gunzip > /usr/local/bin/grok \
@@ -1080,7 +1080,7 @@ RUN <install your toolchain> \
  && url=https://storage.googleapis.com/antigravity-public/antigravity-cli \
  && case "$(uname -m)" in x86_64) agy=linux-x64/cli_linux_x64 ;; \
       *) agy=linux-arm/cli_linux_arm64 ;; esac \
- && curl -fsSL "$url/1.6.1-5833254750781440/$agy.tar.gz" \
+ && curl -fsSL "$url/1.6.5-6315821237141504/$agy.tar.gz" \
       | tar -xzO antigravity > /usr/local/bin/agy \
  && chmod 755 /usr/local/bin/agy \
  && git config --system --add safe.directory '*'
@@ -1167,10 +1167,10 @@ top:
 ```dockerfile
 # The team's source of truth for the environment.
 FROM your-devcontainer-image
-RUN npm install -g @anthropic-ai/claude-code@2.1.353 \
-      @openai/codex@0.178.0 \
-      @agentclientprotocol/claude-agent-acp@0.118.1 \
-      @agentclientprotocol/codex-acp@2.16.1 \
+RUN npm install -g @anthropic-ai/claude-code@2.1.358 \
+      @openai/codex@0.180.0 \
+      @agentclientprotocol/claude-agent-acp@0.119.2 \
+      @agentclientprotocol/codex-acp@2.18.0 \
  && url=https://storage.googleapis.com/grok-build-public-artifacts \
  && curl -fsSL "$url/cli/grok-1.0.116-linux-$(uname -m).gz" \
       | gunzip > /usr/local/bin/grok \
@@ -1178,7 +1178,7 @@ RUN npm install -g @anthropic-ai/claude-code@2.1.353 \
  && url=https://storage.googleapis.com/antigravity-public/antigravity-cli \
  && case "$(uname -m)" in x86_64) agy=linux-x64/cli_linux_x64 ;; \
       *) agy=linux-arm/cli_linux_arm64 ;; esac \
- && curl -fsSL "$url/1.6.1-5833254750781440/$agy.tar.gz" \
+ && curl -fsSL "$url/1.6.5-6315821237141504/$agy.tar.gz" \
       | tar -xzO antigravity > /usr/local/bin/agy \
  && chmod 755 /usr/local/bin/agy \
  && git config --system --add safe.directory '*'

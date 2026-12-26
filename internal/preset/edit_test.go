@@ -66,7 +66,7 @@ func TestSaveChangesOnlyTheEditedLines(t *testing.T) {
 	}{
 		{"nothing", func(*RoleEdit, *[]RoleEdit) {}, nil, nil},
 		{"lead agent stays a list", func(l *RoleEdit, _ *[]RoleEdit) { l.Targets = []agents.Target{target(t, "claude@work,home")} },
-			[]string{"  agent: [claude:claude-opus-5-5/xhigh, codex:gpt-6-astra/xhigh]"}, []string{`  agent: ["claude@work,home"]`}},
+			[]string{"  agent: [claude:claude-opus-5-6/xhigh, codex:gpt-6-astra/xhigh]"}, []string{`  agent: ["claude@work,home"]`}},
 		{"role agent", func(_ *RoleEdit, r *[]RoleEdit) {
 			(*r)[1].Targets = []agents.Target{target(t, "codex"), target(t, "claude/high")}
 		}, []string{"    agent: codex:gpt-6-astra/xhigh"}, []string{"    agent: [codex, claude/high]"}},

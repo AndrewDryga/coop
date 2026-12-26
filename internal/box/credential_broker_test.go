@@ -260,17 +260,19 @@ func TestCredentialBrokerRoutesAdmitWhatThePinnedClientsSend(t *testing.T) {
 		version  string
 		requests []string
 	}
-	// agy's API-key generation lines, from the 2026-12-19 qualification of agy 1.6.1: its default
-	// model, then a Gemini 4 family picked with --model. Its ACP server is the same binary.
-	antigravity := capture{"1.6.1", []string{"POST /v1beta/models/gemini-3.1-pro-preview:streamGenerateContent?alt=sse",
+	// agy's API-key generation lines, from the 2026-12-26 qualification of agy 1.6.5: its default
+	// model, then two explicit --model selections. Its ACP server is the same binary.
+	antigravity := capture{"1.6.5", []string{
+		"POST /v1beta/models/gemini-4-neon:streamGenerateContent?alt=sse",
+		"POST /v1beta/models/gemini-3.1-pro-preview:streamGenerateContent?alt=sse",
 		"POST /v1beta/models/gemini-4-carbon:streamGenerateContent?alt=sse"}}
 	captured := map[string]map[egress.Client]capture{
-		// claude-agent-acp runs its SDK's own claude (2.1.341), which sends the same line.
-		"claude": {egress.ClientCLI: {"2.1.353", []string{"POST /v1/messages?beta=true"}},
-			egress.ClientACP: {"0.118.1", []string{"POST /v1/messages?beta=true"}}},
+		// claude-agent-acp runs its SDK's own claude (2.1.355), which sends the same line.
+		"claude": {egress.ClientCLI: {"2.1.358", []string{"POST /v1/messages?beta=true"}},
+			egress.ClientACP: {"0.119.2", []string{"POST /v1/messages?beta=true"}}},
 		// codex-acp drives the same native codex.
-		"codex": {egress.ClientCLI: {"0.178.0", []string{"POST /v1/responses"}},
-			egress.ClientACP: {"2.16.1", []string{"POST /v1/responses"}}},
+		"codex": {egress.ClientCLI: {"0.180.0", []string{"POST /v1/responses"}},
+			egress.ClientACP: {"2.18.0", []string{"POST /v1/responses"}}},
 		"antigravity": {egress.ClientCLI: antigravity, egress.ClientACP: antigravity},
 	}
 	for _, name := range agents.Names() {

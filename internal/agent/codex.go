@@ -155,7 +155,7 @@ func codexBrokerRoutes(selection string) ([]NativeBrokerRoute, error) {
 	add("GET", "/backend-api/codex/responses", "")
 	add("POST", "/backend-api/codex/images/generations", "")
 	add("POST", "/backend-api/codex/images/edits", "")
-	add("GET", "/backend-api/codex/models", "client_version=0.178.0")
+	add("GET", "/backend-api/codex/models", "client_version=0.180.0")
 	add("GET", "/backend-api/wham/accounts/check", "")
 	out[len(out)-1].AccountResponse = &NativeBrokerAccountResponse{
 		Header: "Chatgpt-Account-Id", CollectionKey: "accounts", IDKey: "id",
@@ -200,7 +200,7 @@ func codexBrokerRoutes(selection string) ([]NativeBrokerRoute, error) {
 	paged("/backend-api/ps/plugins/installed", NativeBrokerQuery{Name: "scope", Values: []string{"GLOBAL", "WORKSPACE"}}, scopedLimit, downloads)
 	paged("/backend-api/ps/plugins/list", NativeBrokerQuery{Name: "scope", Values: []string{"GLOBAL"}}, limit)
 	add("GET", "/backend-api/ps/plugins/suggested/codex", "scope=GLOBAL")
-	// Plugin discovery reads this line at startup (0.178.0, captured offline through a TLS proxy
+	// Plugin discovery reads this line at startup (0.180.0, captured offline through a TLS proxy
 	// with the public broker selector). Keep includeInstalled=false an exact query.
 	add("GET", "/backend-api/ps/plugins/suggested/codex", "scope=GLOBAL&includeInstalled=false")
 	return out, nil
@@ -408,7 +408,7 @@ var codexUsageRates = map[string]usageTariff{
 	"gpt-5.3-codex": {Input: 1.75, Read: .175, Write: 1.75, Output: 14},
 	// The automatic approval reviewer on a ChatGPT sign-in. OpenAI lists no price for this name;
 	// Codex runs gpt-5.6-luna for the same review on an API key (model-provider/src/provider.rs,
-	// client 0.178.0), so that is what the review costs at API prices.
+	// client 0.180.0), so that is what the review costs at API prices.
 	"codex-auto-review": {Input: .2, Read: .02, Write: .25, Output: 1.2, LongAt: 272001, LongInput: 2, LongOutput: 1.5, RequireWrites: true},
 }
 
@@ -573,7 +573,7 @@ func codexUsageQuota(ctx context.Context, input UsageQuotaInput) (UsageQuota, er
 	var raw codexQuotaResponse
 	headers := http.Header{
 		"Authorization":      {"Bearer " + state.AccessToken},
-		"Chatgpt-Account-Id": {state.AccountID}, "User-Agent": {"codex_cli_rs/0.178.0"},
+		"Chatgpt-Account-Id": {state.AccountID}, "User-Agent": {"codex_cli_rs/0.180.0"},
 	}
 	err = readUsageQuota(ctx, http.MethodGet, "https://chatgpt.com/backend-api/wham/usage", headers, nil, &raw)
 	if err != nil {
@@ -725,8 +725,8 @@ func (codexAgent) LockedClients(platform ClientPlatform) []LockedClient {
 	}
 	native := lockedClientRoot + "/node_modules/@openai/codex-linux-" + cpu + "/vendor/" + target + "/bin/codex"
 	return []LockedClient{
-		{Client: egress.ClientCLI, Package: "@openai/codex", Version: "0.178.0", Binary: "codex", SetupFile: codexNativeCLISetup, Exec: []string{"/usr/local/bin/node", lockedClientRoot + "/node_modules/@openai/codex/bin/codex.js"}, RequiredExecutables: []LockedExecutable{{Path: native, Version: "0.178.0-linux-" + cpu}}},
-		{Client: egress.ClientACP, Package: "@agentclientprotocol/codex-acp", Version: "2.16.1", Binary: "codex-acp", SetupFile: codexNativeACPSetup, Exec: []string{"/usr/local/bin/node", lockedClientRoot + "/node_modules/@agentclientprotocol/codex-acp/dist/index.js"}, UnsetEnv: []string{"CODEX_PATH", "DEFAULT_AUTH_REQUEST"}, RequiredExecutables: []LockedExecutable{{Path: native, Version: "0.178.0-linux-" + cpu}}},
+		{Client: egress.ClientCLI, Package: "@openai/codex", Version: "0.180.0", Binary: "codex", SetupFile: codexNativeCLISetup, Exec: []string{"/usr/local/bin/node", lockedClientRoot + "/node_modules/@openai/codex/bin/codex.js"}, RequiredExecutables: []LockedExecutable{{Path: native, Version: "0.180.0-linux-" + cpu}}},
+		{Client: egress.ClientACP, Package: "@agentclientprotocol/codex-acp", Version: "2.18.0", Binary: "codex-acp", SetupFile: codexNativeACPSetup, Exec: []string{"/usr/local/bin/node", lockedClientRoot + "/node_modules/@agentclientprotocol/codex-acp/dist/index.js"}, UnsetEnv: []string{"CODEX_PATH", "DEFAULT_AUTH_REQUEST"}, RequiredExecutables: []LockedExecutable{{Path: native, Version: "0.180.0-linux-" + cpu}}},
 	}
 }
 
@@ -734,7 +734,7 @@ func (codexAgent) LockedClients(platform ClientPlatform) []LockedClient {
 func (a codexAgent) NetworkBundle(input NetworkBundleInput) (egress.Bundle, error) {
 	return directNetworkBundle(a.Name(), "chatgpt-file", input,
 		[]string{"chatgpt.com", "auth.openai.com"},
-		[]string{"https://github.com/openai/codex/blob/rust-v0.178.0/codex-rs/model-provider-info/src/lib.rs", "https://github.com/openai/codex/blob/rust-v0.178.0/codex-rs/login/src/auth/manager.rs"})
+		[]string{"https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/model-provider-info/src/lib.rs", "https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/login/src/auth/manager.rs"})
 }
 
 // Stream: codex keys every item lifecycle event on the item id, so command_execution, MCP, and
@@ -933,11 +933,11 @@ func (codexAgent) Login(*config.Config) []string {
 }
 
 // codexManagedConfig is the pinned codex's managed layer, which it loads after -c, the project
-// and the user's own config (verified on 0.166.0, 0.171.0, 0.176.1, 0.177.3 and 0.178.0: its model beats
+// and the user's own config (verified on 0.166.0, 0.171.0, 0.176.1, 0.177.3 and 0.180.0: its model beats
 // both -c and the user's; /etc/codex/config.toml is only a default the user's overrides) — so what
 // it sets holds whatever a home or project sets.
 //
-// codexNoDaemon opens the layer's one [features] table (0.178.0 still has daemon_auto_start).
+// codexNoDaemon opens the layer's one [features] table (0.180.0 still has daemon_auto_start).
 // Otherwise 0.166.0's interactive screen,
 // launched without -c or --profile, starts a shared background server: the first time in a home it
 // copies the whole client package (382 MB) into $CODEX_HOME/packages, a home Coop keeps per

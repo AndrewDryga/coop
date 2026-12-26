@@ -129,7 +129,7 @@ git clone https://github.com/AndrewDryga/coop && \
   cd coop && make desktop-dmg
 ```
 
-The build needs Go, Rust 1.100.1 or later and the Xcode Command Line Tools. It writes the disk
+The build needs Go, the Rust version in `gui/rust-toolchain.toml` and the Xcode Command Line Tools. It writes the disk
 image to `gui/target/dist/`.
 
 ## Update

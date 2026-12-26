@@ -314,10 +314,10 @@ func TestScaffold(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the scaffolded template must load cleanly: %v", err)
 	}
-	if p.Lead().Provider != "claude" || p.Lead().Model != "claude-opus-5-5" {
+	if p.Lead().Provider != "claude" || p.Lead().Model != "claude-opus-5-6" {
 		t.Errorf("template lead = %s/%s", p.Lead().Provider, p.Lead().Model)
 	}
-	wantLadder := []string{"claude:claude-opus-5-5/xhigh", "codex:gpt-6-astra/xhigh"}
+	wantLadder := []string{"claude:claude-opus-5-6/xhigh", "codex:gpt-6-astra/xhigh"}
 	if len(p.LeadTargets) != len(wantLadder) {
 		t.Fatalf("template lead targets = %v, want %v", p.LeadTargets, wantLadder)
 	}

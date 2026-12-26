@@ -1396,7 +1396,7 @@ latest** shows how many complete lines arrived and resumes following the output.
 
 ## Building
 
-GPUI follows the newest stable Rust. Version 0.3.0 builds with Rust 1.100.1 and does not build
+The desktop build pins Rust 1.101.0. GPUI 0.3.0 does not build
 with 1.97.1. `run` uses the toolchain in `~/.cache/coop-gui/rust` when that folder exists, and
 your own `cargo` otherwise.
 The build needs the Xcode Command Line Tools and not a full Xcode: the Metal shaders are compiled

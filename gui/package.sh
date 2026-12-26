@@ -83,8 +83,8 @@ if [ "$what" = release ]; then
 fi
 
 # The updater framework, pinned by version and checksum. It is downloaded once into target/.
-SPARKLE_VERSION=2.10.1
-SPARKLE_SHA256=1a856d2a9edb8e628de88121d7be04cf0e2167f8641650b78fca00b14244cf27
+SPARKLE_VERSION=2.11.1
+SPARKLE_SHA256=d1ab0b72bb04127d1bc3c530a65521a69399149c772d18937e4b5a18a73ade98
 sparkle=""
 if [ -n "${SPARKLE_PUBLIC_KEY:-}" ]; then
   sparkle="${SPARKLE_DIR:-target/sparkle/$SPARKLE_VERSION}"

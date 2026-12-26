@@ -16,7 +16,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/config"
 )
 
-const reviewWritesTestImage = "alpine:3.24.4"
+const reviewWritesTestImage = "alpine:3.25.1"
 
 func TestReviewWritesDockerRuntime(t *testing.T) {
 	if os.Getenv("COOP_RUNTIME") != "container" {

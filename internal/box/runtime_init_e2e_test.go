@@ -21,7 +21,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/runtime"
 )
 
-const runtimeInitTestImage = "alpine:3.24.4"
+const runtimeInitTestImage = "alpine:3.25.1"
 
 func TestRuntimeEntrypointDescendantSupervision(t *testing.T) {
 	rt := runtimeInitTestRuntime(t)
@@ -631,7 +631,7 @@ func buildRuntimeEntrypointImage(t *testing.T, rt runtime.Runtime) string {
 	if output, err := helper.CombinedOutput(); err != nil {
 		t.Fatalf("build supervisor: %v\n%s", err, output)
 	}
-	dockerfile := "FROM alpine:3.24.4\nRUN apk add --no-cache util-linux socat\nCOPY coop-entry /usr/local/bin/coop-entry\nCOPY coop-supervise /usr/local/libexec/coop-supervise\nENTRYPOINT [\"/usr/local/bin/coop-entry\"]\n"
+	dockerfile := "FROM alpine:3.25.1\nRUN apk add --no-cache util-linux socat\nCOPY coop-entry /usr/local/bin/coop-entry\nCOPY coop-supervise /usr/local/libexec/coop-supervise\nENTRYPOINT [\"/usr/local/bin/coop-entry\"]\n"
 	if err := os.WriteFile(filepath.Join(dir, "Dockerfile"), []byte(dockerfile), 0o644); err != nil {
 		t.Fatal(err)
 	}

@@ -7,6 +7,8 @@ is the client's stdout, `.stderr` its stderr; a missing `.stderr` was empty. Cla
 stdout, in its JSON result. On 2026-12-12 Claude Code 2.1.346, Codex 0.176.1 and 0.177.3, and agy
 1.5.30 printed the same rejected-key output as the versions before them, against a local listener,
 offline. So did Claude Code 2.1.353, Codex 0.178.0 and agy 1.6.1 on 2026-12-19.
+On 2026-12-26 the same offline check with Claude Code 2.1.358, Codex 0.180.0 and agy 1.6.5
+confirmed that the rejected-key errors still match.
 
 `codex-workspace-routing.stdout` retains only the final stable error events captured from
 Codex 0.159.2 on 2026-10-01 with a closed synthetic ChatGPT credential. Reconnect counters,

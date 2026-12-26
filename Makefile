@@ -494,7 +494,7 @@ acp-e2e: ## Real ACP adapter e2e (isolated binary; needs a configured runtime, b
 	@COOP_ACP_LIVE_REQUIRE_ALL=1 go test -timeout 30m -tags acpe2e -run 'Test(LiveProviderConformance|LiveCrossProviderCarry|ForeignSessionLoadRejectsUnknownID|PresetOwnsSelectorState|CodexTargetRolloutTruth|FrontierStoredTargetTruth)$$' -count=1 -v ./internal/acpproxy/
 
 review-writes-e2e: ## Review mount isolation with a small Alpine image
-	@if [ "$$COOP_RUNTIME" = container ]; then container image inspect alpine:3.24.4 >/dev/null 2>&1 || container image pull alpine:3.24.4; else docker image inspect alpine:3.24.4 >/dev/null 2>&1 || docker pull alpine:3.24.4; fi
+	@if [ "$$COOP_RUNTIME" = container ]; then container image inspect alpine:3.25.1 >/dev/null 2>&1 || container image pull alpine:3.25.1; else docker image inspect alpine:3.25.1 >/dev/null 2>&1 || docker pull alpine:3.25.1; fi
 	@go test -tags reviewwritee2e -run '^TestReviewWritesDockerRuntime$$' -count=1 -v $(LIVE_TEST_FLAGS) ./internal/box/
 
 native-roles-e2e: ## Offline role discovery for Codex/Grok; Claude validates explicit role files (needs locked image)

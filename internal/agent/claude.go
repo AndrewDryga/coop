@@ -280,7 +280,8 @@ func (claudeAgent) Usage() UsageSpec {
 		HistoryFile: func(path string) bool { return strings.HasSuffix(path, ".jsonl") }, ParseHistory: claudeUsageHistory, Price: claudeUsagePrice}
 }
 
-// https://platform.claude.com/docs/en/about-claude/pricing — verified 2026-10-01; Fable 5.2,
+// https://platform.claude.com/docs/en/about-claude/pricing — Opus and Sonnet 5.6 verified 2026-12-26.
+// Earlier rates verified 2026-10-01, with Fable 5.2,
 // Mythos 5.2, Haiku 5.5 and Sonnet 5.5's cache reads verified 2026-11-20. Haiku 5.5 prices a
 // request whose prompt is over 100,000 tokens at five times its rates, cache reads and writes too.
 var claudeUsageRates = map[string]usageTariff{
@@ -290,12 +291,14 @@ var claudeUsageRates = map[string]usageTariff{
 	"claude-mythos-5-1":         {Input: 10, Read: .25, Write: 12.5, Write1h: 20, Output: 50},
 	"claude-fable-5":            {Input: 10, Read: 1, Write: 12.5, Write1h: 20, Output: 50},
 	"claude-mythos-5":           {Input: 10, Read: 1, Write: 12.5, Write1h: 20, Output: 50},
+	"claude-opus-5-6":           {Input: 4, Read: .2, Write: 5, Write1h: 8, Output: 20},
 	"claude-opus-5-5":           {Input: 4, Read: .2, Write: 5, Write1h: 8, Output: 20},
 	"claude-opus-5":             {Input: 5, Read: .5, Write: 6.25, Write1h: 10, Output: 25},
 	"claude-opus-4-8":           {Input: 5, Read: .5, Write: 6.25, Write1h: 10, Output: 25},
 	"claude-opus-4-7":           {Input: 5, Read: .5, Write: 6.25, Write1h: 10, Output: 25},
 	"claude-opus-4-6":           {Input: 5, Read: .5, Write: 6.25, Write1h: 10, Output: 25},
 	"claude-opus-4-5":           {Input: 5, Read: .5, Write: 6.25, Write1h: 10, Output: 25},
+	"claude-sonnet-5-6":         {Input: 2, Read: .1, Write: 2.5, Write1h: 4, Output: 10},
 	"claude-sonnet-5-5":         {Input: 2, Read: .1, Write: 2.5, Write1h: 4, Output: 10},
 	"claude-sonnet-5":           {Input: 2, Read: .2, Write: 2.5, Write1h: 4, Output: 10},
 	"claude-sonnet-4-6":         {Input: 3, Read: .3, Write: 3.75, Write1h: 6, Output: 15},
@@ -406,7 +409,7 @@ func claudeUsageQuota(ctx context.Context, input UsageQuotaInput) (UsageQuota, e
 	var raw claudeQuotaResponse
 	headers := http.Header{
 		"Authorization": {"Bearer " + source.AccessToken}, "Anthropic-Beta": {"oauth-2025-04-20"},
-		"Content-Type": {"application/json"}, "User-Agent": {"claude-cli/2.1.353 (external, cli)"},
+		"Content-Type": {"application/json"}, "User-Agent": {"claude-cli/2.1.358 (external, cli)"},
 	}
 	err = readUsageQuota(ctx, http.MethodGet, "https://api.anthropic.com/api/oauth/usage", headers, nil, &raw)
 	if err != nil {
@@ -622,8 +625,8 @@ func (claudeAgent) LockedClients(platform ClientPlatform) []LockedClient {
 		cpu = "x64"
 	}
 	return []LockedClient{
-		{Client: egress.ClientCLI, Package: "@anthropic-ai/claude-code", Version: "2.1.353", Binary: "claude", Exec: []string{lockedClientRoot + "/node_modules/@anthropic-ai/claude-code-linux-" + cpu + "/claude"}, RequiredExecutables: []LockedExecutable{{Path: lockedClientRoot + "/node_modules/@anthropic-ai/claude-code-linux-" + cpu + "/claude", Version: "2.1.353"}}},
-		{Client: egress.ClientACP, Package: "@agentclientprotocol/claude-agent-acp", Version: "0.118.1", Binary: "claude-agent-acp", Exec: []string{"/usr/local/bin/node", lockedClientRoot + "/node_modules/@agentclientprotocol/claude-agent-acp/dist/index.js"}, UnsetEnv: []string{"CLAUDE_CODE_EXECUTABLE"}, RequiredExecutables: []LockedExecutable{{Path: lockedClientRoot + "/node_modules/@anthropic-ai/claude-agent-sdk-linux-" + cpu + "/claude", Version: "0.3.347"}}},
+		{Client: egress.ClientCLI, Package: "@anthropic-ai/claude-code", Version: "2.1.358", Binary: "claude", Exec: []string{lockedClientRoot + "/node_modules/@anthropic-ai/claude-code-linux-" + cpu + "/claude"}, RequiredExecutables: []LockedExecutable{{Path: lockedClientRoot + "/node_modules/@anthropic-ai/claude-code-linux-" + cpu + "/claude", Version: "2.1.358"}}},
+		{Client: egress.ClientACP, Package: "@agentclientprotocol/claude-agent-acp", Version: "0.119.2", Binary: "claude-agent-acp", Exec: []string{"/usr/local/bin/node", lockedClientRoot + "/node_modules/@agentclientprotocol/claude-agent-acp/dist/index.js"}, UnsetEnv: []string{"CLAUDE_CODE_EXECUTABLE"}, RequiredExecutables: []LockedExecutable{{Path: lockedClientRoot + "/node_modules/@anthropic-ai/claude-agent-sdk-linux-" + cpu + "/claude", Version: "0.3.355"}}},
 	}
 }
 
@@ -866,14 +869,14 @@ var claudeAliases = []string{"fable", "opus", "sonnet", "haiku"}
 // list when the pin moves. Opus 4.8 is the model Claude Code itself retries a declined request on.
 var claudeVersions = map[string][]string{
 	"fable":  {"claude-fable-5-2"},
-	"opus":   {"claude-opus-5-5", "claude-opus-4-8"},
-	"sonnet": {"claude-sonnet-5-5"},
+	"opus":   {"claude-opus-5-6", "claude-opus-5-5", "claude-opus-4-8"},
+	"sonnet": {"claude-sonnet-5-6", "claude-sonnet-5-5"},
 	"haiku":  {"claude-haiku-5-5"},
 }
 
 // Models are the aliases plus full ids as examples. Illustrative — any id the CLI accepts works.
 func (claudeAgent) Models() []string {
-	return append(slices.Clone(claudeAliases), "claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5")
+	return append(slices.Clone(claudeAliases), "claude-fable-5-2", "claude-opus-5-6", "claude-sonnet-5-6", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5")
 }
 
 // ExampleModel: the alias people recognize, and the one coop's examples have always used.
@@ -888,7 +891,7 @@ func (claudeAgent) Effort() EffortSpec {
 	return EffortSpec{Flag: "--effort", Levels: claudeEfforts, Validate: validateClaudeEffort}
 }
 
-// claudeEfforts are the levels the pinned Claude Code lists for --effort (2.1.353). It only warns
+// claudeEfforts are the levels the pinned Claude Code lists for --effort (2.1.358). It only warns
 // about any other level and runs at its default effort, so a typo in a preset would quietly lower
 // every run: Coop refuses the rest itself. Recheck this list when the pin moves.
 var claudeEfforts = []string{"low", "medium", "high", "xhigh", "max"}

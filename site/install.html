@@ -223,7 +223,7 @@ whichever you install second cannot.</p>
 <div class="reference-code-frame code-file" data-copy-kind="command"><p class="code-file-name">Shell</p><pre class="code" role="region" aria-label="Desktop app for macOS code example" tabindex="0" data-copy-source=""><code class="language-copy">git clone https://github.com/AndrewDryga/coop &amp;&amp; \
   cd coop &amp;&amp; make desktop-dmg
 </code></pre></div>
-<p>The build needs Go, Rust 1.100.1 or later and the Xcode Command Line Tools. It writes the disk
+<p>The build needs Go, the Rust version in <code>gui/rust-toolchain.toml</code> and the Xcode Command Line Tools. It writes the disk
 image to <code>gui/target/dist/</code>.</p>
 </section><section class="doc-section reference-section" id="update"><h2>Update</h2>
 <p><code>coop update</code> installs the newest release, then rebuilds the box image for this project&#39;s network

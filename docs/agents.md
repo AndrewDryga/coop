@@ -444,7 +444,7 @@ order to try them. co:op's messages call this list a ladder. For example, run
 # .agent/presets/my-ladder/preset.yaml (lead excerpt)
 lead:
   # Opus on all accounts, then Fable on work.
-  agent: [claude:claude-opus-5-5, claude:claude-fable-5-2@work]
+  agent: [claude:claude-opus-5-6, claude:claude-fable-5-2@work]
 ```
 
 ```bash
@@ -764,7 +764,7 @@ For example:
 ```yaml
 lead:
   # One target, or fallbacks tried in order, from any providers.
-  agent: [claude:claude-opus-5-5/xhigh, codex:gpt-6-astra/xhigh]
+  agent: [claude:claude-opus-5-6/xhigh, codex:gpt-6-astra/xhigh]
   prompt: roles/lead.md       # optional Markdown for the lead
 
 roles:

@@ -3,7 +3,7 @@ name: provider-client-qualification
 description: locked clients, conformance rows, on-demand live suites and the client bump procedure
 subsystem: agent
 sources: [internal/agent/locked_clients.go, internal/agent/model_catalog_test.go, internal/agent/codex.go, internal/agent/antigravity.go, internal/agent/grok.go, internal/networkgateway/native_client_requests_test.go, internal/agent/locked-clients/package.json, internal/agent/locked-clients/package-lock.json, internal/box/locked_image.go, internal/box/image.go, internal/box/gitenv.go, Makefile, internal/cli/provider_live_e2e_test.go, internal/cli/provider_loop_live_e2e_test.go, internal/cli/provider_resume_live_e2e_test.go, internal/cli/provider_network_live_e2e_test.go, internal/cli/provider_consult_live_e2e_test.go, internal/loop/provider_accounts_live_e2e_test.go, internal/acpproxy/e2e_test.go, internal/box/credential_broker_test.go, internal/box/locked_client_fixture_e2e_test.go, internal/box/skills_runtime_e2e_test.go, internal/box/native_roles_runtime_e2e_test.go, internal/box/mcp_runtime_e2e_test.go, internal/testutil/liveprovider/contract.go, internal/testutil/liveprovider/credentials.go, internal/acpctl/network.go, internal/acpctl/control.go, internal/acpctl/visible_selects.go, internal/box/mcp_broker_test.go, internal/ladder/limit_test.go, internal/cli/scripted_skills_process_e2e_test.go, internal/cli/scripted_mcp_process_e2e_test.go, internal/box/testdata/mcpprobe/main.go]
-updated: 2026-12-19
+updated: 2026-12-26
 ---
 
 **One manifest.** `locked-clients/package.json` + `package-lock.json` (embedded) and each adapter's
@@ -247,6 +247,14 @@ executable or world-writable modes, retaining their paths/types and exact semant
 reflog and index checks.
 
 ## Changelog
+- 2026-12-26 — Claude Code 2.1.358, claude-agent-acp 0.119.2 (SDK 0.3.355, claude 2.1.355),
+  Codex 0.180.0 with codex-acp 2.18.0 and agy 1.6.5. Replayed the offline kit on the old and
+  new Linux arm64 images. Claude lists Opus and Sonnet 5.6. The adapter offers Fast by model,
+  including on Fable, so select the model first. agy now defaults to Gemini 4 Neon high.
+  Its prior default and Carbon still send their original generation paths when selected.
+  Refreshed the catalogs and broker captures. Rejected keys, shell configuration and streaming
+  still match. Native Codex also requested Statsig bootstrap in this recording. No new network
+  permissions were added. Bundle 2026-12-26.1 records the changed versions.
 - 2026-12-19 — Claude Code 2.1.353, claude-agent-acp 0.118.1 (SDK claude 2.1.347, package
   0.3.347), Codex 0.178.0 (not 0.179.0: codex-acp 2.16.1 requires ^0.178.0, and npm nests a second
   codex under the adapter otherwise), codex-acp 2.16.1, Grok 1.0.116, agy 1.6.1 (build
