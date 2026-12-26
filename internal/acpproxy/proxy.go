@@ -539,7 +539,7 @@ func RunWith(ctx context.Context, clientIn io.Reader, clientOut io.Writer, facto
 					continue
 				}
 				if opts.ChildFailed != nil {
-					p.tellOpenThreads(sessionEndedNoBoxText)
+					p.tellOpenThreads(restartFailureText(err))
 				}
 				p.failAllPending()
 				return err
@@ -855,6 +855,17 @@ func (p *proxy) setChild(c *Child) {
 	p.unavailable = map[string]bool{}
 	p.reactivating = map[string]string{}
 	p.mu.Unlock()
+}
+
+// ErrStatusRefresh lets the supervisor report a known cause without
+// putting paths or a process's error text into the thread.
+var ErrStatusRefresh = errors.New("project status kept changing")
+
+func restartFailureText(err error) string {
+	if errors.Is(err, ErrStatusRefresh) {
+		return "⚠ **The box could not restart.**\n\nProject status kept changing. Reconnect your editor and try again."
+	}
+	return "⚠ **The box could not restart.**\n\nCheck the agent log, then reconnect your editor."
 }
 
 // sessionEndedNoBoxText is what every open thread hears when even a child that only holds prompts

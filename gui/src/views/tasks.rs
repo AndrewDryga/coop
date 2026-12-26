@@ -6974,6 +6974,14 @@ fn troubles_in(text: &str) -> Option<Vec<Trouble>> {
                     _ if has("box did not answer") => ("The box did not answer".to_string(), TroubleNext::Retry), // text: matched
                     _ if has("box took too long") => ("The box took too long to start".to_string(), TroubleNext::Retry), // text: matched
                     _ if has("Reconnect your editor") || has("could not be re-established") => ("This conversation has to start again".to_string(), TroubleNext::Retry), // text: matched
+                    _ if has("The box could not restart") => {
+                        let why = if rest.starts_with("Project status kept changing.") { // text: matched
+                            "Project status kept changing. Try again."
+                        } else {
+                            "Check the agent log and try again."
+                        };
+                        (format!("The box could not restart. {why}"), TroubleNext::Told)
+                    }
                     _ if has("This session stopped") => ("The session stopped because no box could start".to_string(), TroubleNext::Told), // text: matched
                     _ => (plain(&head).trim_end_matches('.').to_string(), TroubleNext::Nothing),
                 };
@@ -12091,6 +12099,9 @@ mod trouble_tests {
     fn a_coop_problem_is_a_title_and_one_sentence() {
         let docker = "⚠ **co:op could not start this project's box.**\n\nDocker attachment ended without a confirmed workload outcome: exit status 1\n\nco:op tries again later.";
         let ended = "⚠ **This session stopped.**\n\nco:op could not start any box for this project. The reason is in the agent log.";
+        let restart = troubles_in("⚠ **The box could not restart.**\n\nProject status kept changing. Reconnect your editor and try again.").unwrap();
+        assert_eq!(restart[0].title, "The box could not restart. Project status kept changing. Try again.");
+        assert_eq!(restart[0].next, TroubleNext::Told);
         let both = troubles_in(&format!("{docker}\n\n{ended}")).unwrap();
         assert_eq!(both.len(), 2);
         assert_eq!((both[0].title.as_str(), both[0].says.as_str(), both[0].next), ("The box could not start", "Docker did not start the box.", TroubleNext::Retry));

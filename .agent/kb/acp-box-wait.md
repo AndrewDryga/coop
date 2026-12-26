@@ -2,8 +2,8 @@
 name: acp-box-wait
 description: how an editor session stays connected while its project box cannot start, and why no turn runs meanwhile
 subsystem: acp
-sources: [internal/box/service_launch_wait.go, internal/box/service_start_locks.go, internal/box/filtered_services.go, internal/box/service_observation.go, internal/runtime/service_observation.go, internal/cli/acp_box_wait.go, internal/cli/acp_build_command.go, internal/cli/acp_cmd.go, internal/cli/fork_cmd.go, internal/cli/acp_box_wait_test.go, internal/cli/acp_refresh.go, internal/cli/fork_acp.go, internal/acpproxy/proxy.go, internal/acpproxy/first_answer.go, internal/acpproxy/restarter.go, internal/acpproxy/holding_handoff.go, internal/acpproxy/holding_handoff_test.go, internal/acpctl/start_notice.go, internal/box/project_preparation.go, internal/box/run.go, internal/box/network_admission.go, internal/box/filtered.go, internal/box/filtered_launch.go, internal/box/authority_mounts.go, internal/cli/acp_serve.go, internal/cli/acp_serve_watch.go, internal/acpctl/control.go, internal/box/editor_box_wait_live_test.go, internal/cli/cli.go, internal/forkspace/execution.go, internal/forkspace/launch_wait.go, internal/forkctl/status.go, internal/cli/net_approve.go, internal/box/network_approval.go, internal/box/services.go, internal/cli/services_cmd.go]
-updated: 2026-12-21
+sources: [internal/box/session_checkout.go, internal/box/rebase_checkout.go, internal/box/filesystem_snapshot.go, internal/box/service_launch_wait.go, internal/box/service_start_locks.go, internal/box/filtered_services.go, internal/box/service_observation.go, internal/runtime/service_observation.go, internal/cli/acp_box_wait.go, internal/cli/acp_build_command.go, internal/cli/acp_cmd.go, internal/cli/fork_cmd.go, internal/cli/acp_box_wait_test.go, internal/cli/acp_refresh.go, internal/cli/fork_acp.go, internal/acpproxy/proxy.go, internal/acpproxy/first_answer.go, internal/acpproxy/restarter.go, internal/acpproxy/holding_handoff.go, internal/acpproxy/holding_handoff_test.go, internal/acpctl/start_notice.go, internal/box/project_preparation.go, internal/box/run.go, internal/box/network_admission.go, internal/box/filtered.go, internal/box/filtered_launch.go, internal/box/authority_mounts.go, internal/cli/acp_serve.go, internal/cli/acp_serve_watch.go, internal/acpctl/control.go, internal/box/editor_box_wait_live_test.go, internal/cli/cli.go, internal/forkspace/execution.go, internal/forkspace/launch_wait.go, internal/forkctl/status.go, internal/cli/net_approve.go, internal/box/network_approval.go, internal/box/services.go, internal/cli/services_cmd.go]
+updated: 2026-12-25
 ---
 
 A filtered `coop acp` no longer exits when its project box cannot start. Admission runs with
@@ -291,7 +291,17 @@ the hook ran, the project was read-only, and it could reach only the provider. T
 to keep this rather than start the adapter with hooks off. It reaches a project that asked for offline in
 a file that no longer loads too, since nothing can read that request.
 
+## Desktop status during a restart
+
+The desktop replaces files under `.agent/tmp/app` between replies. A fresh editor checkout can observe
+a different regular file at copy time or during the final protected-file check. In either case it
+discards the unpublished copy and inventories everything again once. That attempt shares the same
+budget as a concurrent commit. Saved sessions and combined failures stay on the ordinary error path.
+A failed replacement can precede child creation. Its safe reason must reach open threads through
+the proxy even when the editor is idle and no child can write a refusal.
+
 ## Changelog
+- 2026-12-25 — traced a status refresh through private checkout and the replacement factory.
 - 2026-12-14 — Apple reports the runtime launch separately from the Docker cidfile.
 - 2026-12-14 — checked the stable port and queued recovery notice on Apple Container and Docker.
 - 2026-12-13 — a session waits on `*box.ServiceFilesMissing` and names each service and file; the wait

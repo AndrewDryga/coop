@@ -460,14 +460,7 @@ func copyPrivateCheckout(ctx context.Context, source, dst, head string, queues, 
 		git.Go(func() { gitErr = prepareGit() })
 	}
 	copyErr := visitCheckoutFiles(ctx, files, func(name string) error {
-		err := forkspace.CopyCheckFile(root, name, filepath.Join(dst, name), func(info os.FileInfo) bool {
-			id, ok := identityOf(info)
-			return ok && id == snap.objects[name].id
-		})
-		if err != nil {
-			return fmt.Errorf("copy check input %q: %w", name, err)
-		}
-		return nil
+		return snap.copyCheckoutFile(root, name, filepath.Join(dst, name))
 	})
 	git.Wait()
 	if err := errors.Join(gitErr, copyErr); err != nil {
@@ -482,6 +475,26 @@ func copyPrivateCheckout(ctx context.Context, source, dst, head string, queues, 
 		}
 	}
 	return snap.revalidateFull()
+}
+
+// ErrDesktopBriefChanged marks a regular file the desktop atomically
+// replaced. A retry must inventory the entire project again.
+var ErrDesktopBriefChanged = errors.New("desktop project status changed during checkout")
+
+func (s *filesystemSnapshot) copyCheckoutFile(root *os.File, name, dst string) error {
+	replaced := false
+	err := forkspace.CopyCheckFile(root, name, dst, func(info os.FileInfo) bool {
+		id, ok := identityOf(info)
+		replaced = ok && id != s.objects[name].id
+		return ok && !replaced
+	})
+	if strings.HasPrefix(name, desktopBrief+"/") && (replaced || errors.Is(err, os.ErrNotExist)) {
+		return ErrDesktopBriefChanged
+	}
+	if err != nil {
+		return fmt.Errorf("copy check input %q: %w", name, err)
+	}
+	return nil
 }
 
 // Only regular files are independent. Limit simultaneous reads and join

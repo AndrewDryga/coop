@@ -1720,6 +1720,9 @@ func (a *app) spawnBox(ctx context.Context, self string, inner []string, superID
 		}
 		defer a.editor.spawns.RUnlock()
 		lease, err := a.lendEditor(ctx, cmd, &env, provider, ctrl)
+		if err == box.ErrDesktopBriefChanged {
+			return nil, errors.Join(acpproxy.ErrStatusRefresh, err)
+		}
 		if err != nil {
 			return nil, err
 		}

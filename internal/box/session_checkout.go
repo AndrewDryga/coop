@@ -166,15 +166,7 @@ func openSessionDraft(cfg *config.Config, rt runtime.Runtime, spec RunSpec, chec
 	open := func() (*GateCheckout, RunSpec, error) {
 		return newWorkerCheckout(cfg, spec, checkpoint.Base, "", &workerRequest{worker, rt, checkpoint.Name}, forkspace.Identity{}, false)
 	}
-	g, run, err := open()
-	// Only a fresh editor session can follow a concurrent commit. Start
-	// the whole copy over, including policy, staging and file checks.
-	if err != nil && worker.editorBase != nil {
-		if tip := movedEditorTip(spec, base, err); tip != "" {
-			checkpoint.Base, base.Head = tip, tip
-			g, run, err = open()
-		}
-	}
+	g, run, err := openDraftWithRetry(spec, &checkpoint, worker.editorBase, open)
 	if err != nil {
 		return nil, RunSpec{}, checkpoint, err
 	}
@@ -188,16 +180,40 @@ func openSessionDraft(cfg *config.Config, rt runtime.Runtime, spec RunSpec, chec
 	return g, run, checkpoint, nil
 }
 
-func movedEditorTip(spec RunSpec, base localGitBase, err error) string {
+// A fresh editor gets one clean attempt after a desktop refresh or
+// concurrent commit. Never retry a saved checkout or a cleanup failure.
+func openDraftWithRetry(spec RunSpec, checkpoint *SessionCheckpoint, base *localGitBase, open func() (*GateCheckout, RunSpec, error)) (*GateCheckout, RunSpec, error) {
+	g, run, err := open()
+	if err == nil || checkpoint.Name != "" || !editorKind(spec.ActivityKind) || spec.Ctx.Err() != nil {
+		return g, run, err
+	}
+	cause := soleCheckoutError(err)
+	if cause == ErrDesktopBriefChanged {
+		g, run, err = open()
+		return g, run, soleCheckoutError(err)
+	}
+	if base != nil {
+		if tip := movedEditorTip(spec, *base, cause); tip != "" {
+			checkpoint.Base, base.Head = tip, tip
+			return open()
+		}
+	}
+	return nil, RunSpec{}, cause
+}
+
+func soleCheckoutError(err error) error {
 	// errors.Join also wraps a single error. Never retry through an
 	// additional file copy, lease release or cleanup failure.
 	for {
 		group, ok := err.(interface{ Unwrap() []error })
 		if !ok || len(group.Unwrap()) != 1 {
-			break
+			return err
 		}
 		err = group.Unwrap()[0]
 	}
+}
+
+func movedEditorTip(spec RunSpec, base localGitBase, err error) string {
 	moved, ok := err.(forkspace.CheckoutMoved)
 	if !ok || base.Folder || base.Unborn || base.Branch == "HEAD" || moved.Head == base.Head || spec.Ctx.Err() != nil {
 		return ""

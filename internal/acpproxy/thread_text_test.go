@@ -11,6 +11,8 @@ func TestThreadMessagesAreStructured(t *testing.T) {
 	sign := "Sign in to grok@default on the host:\n\n```\ncoop login grok@default\n```"
 	for name, text := range map[string]string{
 		"no box":          sessionEndedNoBoxText,
+		"restart":         restartFailureText(nil),
+		"status":          restartFailureText(ErrStatusRefresh),
 		"replay failed":   replayFailedText("The provider refused."),
 		"replay, sign in": replayFailedText(sign),
 		"no such method":  errorMessage(parse(authenticationUnavailableResponse("1", "grok", "x")).Error),

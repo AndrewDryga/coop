@@ -378,3 +378,91 @@ func TestEditorCheckoutConcurrentCommit(t *testing.T) {
 		})
 	}
 }
+
+func TestDesktopBriefRefreshDuringCheckout(t *testing.T) {
+	const status = desktopBrief + "/status.md"
+	for _, name := range []string{status, desktopBrief + "/conversations.json", "source"} {
+		t.Run(name, func(t *testing.T) {
+			cfg, rt, spec := editorFixture(t)
+			host := spec.Repo
+			putHostFile(t, host, name, "old", 0644)
+			snap, err := captureFilesystemSnapshot(host, ignoredProfile(host), nil, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			root, err := os.Open(host)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer root.Close()
+			dst := filepath.Join(t.TempDir(), "copy")
+			if err := snap.copyCheckoutFile(root, name, dst); err != nil {
+				t.Fatal(err)
+			}
+			putHostFile(t, host, "refresh", "new", 0644)
+			if err := os.Rename(filepath.Join(host, "refresh"), filepath.Join(host, name)); err != nil {
+				t.Fatal(err)
+			}
+			err = snap.copyCheckoutFile(root, name, dst+"-changed")
+			if name == "source" {
+				if err == nil || errors.Is(err, ErrDesktopBriefChanged) {
+					t.Fatalf("ordinary replacement: %v", err)
+				}
+				return
+			}
+			if err != ErrDesktopBriefChanged || snap.revalidateFull() != ErrDesktopBriefChanged {
+				t.Fatalf("unrecognized refresh: %v", err)
+			}
+			first := errors.Join(errors.Join(err))
+			calls := 0
+			g, _, err := openDraftWithRetry(spec, &SessionCheckpoint{}, nil, func() (*GateCheckout, RunSpec, error) {
+				calls++
+				if calls == 1 {
+					return nil, RunSpec{}, first
+				}
+				g, run, _, err := OpenSessionCheckout(cfg, rt, spec, SessionCheckpoint{})
+				return g, run, err
+			})
+			if err != nil || calls != 2 {
+				t.Fatalf("after %d attempts: %v", calls, err)
+			}
+			defer g.Close()
+			assertSource(t, g.dir, name, "new")
+		})
+	}
+}
+
+func TestDesktopBriefRetryLimits(t *testing.T) {
+	for _, test := range []string{"repeated refresh", "saved", "canceled", "cleanup failed", "shell", "unrelated"} {
+		t.Run(test, func(t *testing.T) {
+			spec := RunSpec{Ctx: t.Context(), ActivityKind: forkspace.ExecutionACP}
+			var checkpoint SessionCheckpoint
+			failure := ErrDesktopBriefChanged
+			want := 1
+			switch test {
+			case "repeated refresh":
+				want = 2
+			case "saved":
+				checkpoint.Name = "existing"
+			case "canceled":
+				ctx, cancel := context.WithCancel(t.Context())
+				cancel()
+				spec.Ctx = ctx
+			case "cleanup failed":
+				failure = errors.Join(ErrDesktopBriefChanged, os.ErrPermission)
+			case "shell":
+				spec.ActivityKind = forkspace.ExecutionInteractive
+			case "unrelated":
+				failure = os.ErrPermission
+			}
+			calls := 0
+			_, _, err := openDraftWithRetry(spec, &checkpoint, nil, func() (*GateCheckout, RunSpec, error) {
+				calls++
+				return nil, RunSpec{}, errors.Join(failure)
+			})
+			if calls != want || !errors.Is(err, failure) || (test == "cleanup failed" && err == ErrDesktopBriefChanged) {
+				t.Fatalf("after %d attempts: %v", calls, err)
+			}
+		})
+	}
+}

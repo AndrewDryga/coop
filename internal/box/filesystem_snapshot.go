@@ -552,6 +552,9 @@ func (s *filesystemSnapshot) revalidateFull() error {
 	}
 	for _, p := range s.protectedPaths() {
 		if s.objects[p] != next.objects[p] {
+			if strings.HasPrefix(p, desktopBrief+"/") && s.objects[p].mode.IsRegular() && next.objects[p].mode.IsRegular() && s.objects[p].id != next.objects[p].id {
+				return ErrDesktopBriefChanged
+			}
 			return fmt.Errorf("protected filesystem object %q changed during admission; retry the launch", p)
 		}
 	}

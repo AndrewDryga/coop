@@ -411,6 +411,25 @@ func TestHoldingHandoffStartsReplacementBeforeStoppingOldChild(t *testing.T) {
 	}
 }
 
+func TestRestartFailureTellsTheOpenThreadOnlyTheKnownReason(t *testing.T) {
+	old := newHoldingHandoffChild(true, false)
+	opts := RunOpts{Restarter: &Restarter{}, ChildFailed: func(ChildFailure) {}}
+	h := newHoldingHandoffRun(t, old, opts, func(context.Context) (*Child, error) {
+		return nil, errors.Join(ErrStatusRefresh, errors.New("private path"))
+	})
+	h.prepareHeldPrompt(old)
+	if !h.awaitMove(h.startMove(false)) {
+		t.Fatal("holding move was refused")
+	}
+	line := string(h.readEditor())
+	if !strings.Contains(line, "The box could not restart") || !strings.Contains(line, "Project status kept changing") || strings.Contains(line, "private path") {
+		t.Fatal(line)
+	}
+	if answer := h.promptAnswer(); len(answer.Error) == 0 {
+		t.Fatal("failed replacement acknowledged the held prompt")
+	}
+}
+
 func TestHoldingHandoffStopsOldChildWhenReplacementFactoryFails(t *testing.T) {
 	old := newHoldingHandoffChild(true, true)
 	factoryEntered := make(chan struct{}, 1)

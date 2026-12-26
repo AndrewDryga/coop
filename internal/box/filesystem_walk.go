@@ -112,6 +112,9 @@ func inventoryFilesystem(root string, fullMetadata bool) (*filesystemInventory, 
 						err = errors.New("filesystem object identity changed during inventory")
 					}
 				}
+				if errors.Is(err, os.ErrNotExist) && pathContains(desktopBrief, dir) {
+					err = ErrDesktopBriefChanged
+				}
 				if err != nil {
 					r.err, r.last = err, true
 					break
