@@ -3,6 +3,53 @@
 Older upgrade notes are in
 [the v16.2.2 copy of this file](https://github.com/AndrewDryga/coop/blob/v16.2.2/MIGRATING.md).
 
+## v20.0.0
+
+### Before upgrading
+
+Finish sessions in older isolated forks with the old version. When you reopen a fork,
+co:op copies the conversations it can match to that workspace once per agent and account.
+The original history stays in the project. Older forks may need to reinstall dependencies.
+
+Then stop all co:op processes, including any running `coop loop`. Different major versions
+cannot share a task queue.
+
+Check `box.private` in `.agent/project.yaml` if you changed it in the old version.
+The first launch with private folders records the current list. After that, sharing a
+previously private folder needs your approval.
+
+### Resume Git work in the same checkout
+
+Agents, editor sessions, `coop shell` and `coop run` now use private working folders.
+Ordinary edits sync as you work. co:op checks Git changes before bringing them back.
+Your local Git settings stay separate. A new command starts a fresh checkout, so scripts
+that rely on a previous command’s stash or unfinished merge need to use the same checkout.
+
+Keep the key co:op prints when work stops, or run `coop shell --list-checkouts` in the
+same project or fork. Use `coop shell --resume-checkout KEY` to inspect the files. For
+example, after resolving conflicts, run `coop run --resume-checkout KEY -- git rebase --continue`.
+A checkout key selects the files and Git state. A provider’s session ID selects the conversation.
+See [Your checkout and Git](docs/box.md#your-checkout-and-git) for recovery and size limits.
+
+### Review settings and file access
+
+Review existing personal agent settings, plugins, roles and skills once in the desktop app
+or with `coop approve`. Declining leaves the original files in place. The Mac app’s
+**Loadout** page now includes **Secrets**.
+
+Git-ignored dotfiles and ignored files inside hidden folders stay private by default.
+If a box needs one, run `coop approve --share-file PATH` from the checkout on your computer.
+This lets new boxes and services read and edit that path. Restart any affected boxes and services.
+Use `coop approve --unshare-file PATH` to remove the exception.
+
+### Update approval scripts
+
+If you use `coop approve --digest DIGEST --yes`, check the output of `coop approve --json`
+first. When `project_accounts` is present, show the requested accounts and settings and
+include `--use-accounts` only after reviewing them. For `private_folders`, show which
+folders will be shared and which will stay private before including `--share-folders`.
+An older script that skips a required review stops without granting that access.
+
 ## v19.0.0
 
 ### A saved secret belongs to projects

@@ -106,6 +106,11 @@
       <details class="docs-side" open>
         <summary>On this page</summary><script>if(!matchMedia("(min-width:1280px)").matches)document.currentScript.parentElement.open=false</script>
         <nav aria-label="On this page"><ul role="list"><li><a href="#overview">Overview</a></li>
+<li><a href="#v2000">v20.0.0</a></li>
+<li class="reference-subsection"><a href="#before-upgrading">Before upgrading</a></li>
+<li class="reference-subsection"><a href="#resume-git-work-in-the-same-checkout">Resume Git work in the same checkout</a></li>
+<li class="reference-subsection"><a href="#review-settings-and-file-access">Review settings and file access</a></li>
+<li class="reference-subsection"><a href="#update-approval-scripts">Update approval scripts</a></li>
 <li><a href="#v1900">v19.0.0</a></li>
 <li class="reference-subsection"><a href="#a-saved-secret-belongs-to-projects">A saved secret belongs to projects</a></li>
 <li class="reference-subsection"><a href="#records-from-older-versions-are-not-read">Records from older versions are not read</a></li>
@@ -120,6 +125,40 @@
         <section class="doc-section reference-section" id="overview"><h2 class="sr-only">Overview</h2>
 <p>Older upgrade notes are in
 <a href="https://github.com/AndrewDryga/coop/blob/v16.2.2/MIGRATING.md" target="_blank" rel="nofollow noopener">the v16.2.2 copy of this file</a>.</p>
+</section><section class="doc-section reference-section" id="v2000"><h2>v20.0.0</h2>
+<h3 id="before-upgrading">Before upgrading</h3>
+<p>Finish sessions in older isolated forks with the old version. When you reopen a fork,
+co:op copies the conversations it can match to that workspace once per agent and account.
+The original history stays in the project. Older forks may need to reinstall dependencies.</p>
+<p>Then stop all co:op processes, including any running <code>coop loop</code>. Different major versions
+cannot share a task queue.</p>
+<p>Check <code>box.private</code> in <code>.agent/project.yaml</code> if you changed it in the old version.
+The first launch with private folders records the current list. After that, sharing a
+previously private folder needs your approval.</p>
+<h3 id="resume-git-work-in-the-same-checkout">Resume Git work in the same checkout</h3>
+<p>Agents, editor sessions, <code>coop shell</code> and <code>coop run</code> now use private working folders.
+Ordinary edits sync as you work. co:op checks Git changes before bringing them back.
+Your local Git settings stay separate. A new command starts a fresh checkout, so scripts
+that rely on a previous command’s stash or unfinished merge need to use the same checkout.</p>
+<p>Keep the key co:op prints when work stops, or run <code>coop shell --list-checkouts</code> in the
+same project or fork. Use <code>coop shell --resume-checkout KEY</code> to inspect the files. For
+example, after resolving conflicts, run <code>coop run --resume-checkout KEY -- git rebase --continue</code>.
+A checkout key selects the files and Git state. A provider’s session ID selects the conversation.
+See <a href="box.html#your-checkout-and-git">Your checkout and Git</a> for recovery and size limits.</p>
+<h3 id="review-settings-and-file-access">Review settings and file access</h3>
+<p>Review existing personal agent settings, plugins, roles and skills once in the desktop app
+or with <code>coop approve</code>. Declining leaves the original files in place. The Mac app’s
+<strong>Loadout</strong> page now includes <strong>Secrets</strong>.</p>
+<p>Git-ignored dotfiles and ignored files inside hidden folders stay private by default.
+If a box needs one, run <code>coop approve --share-file PATH</code> from the checkout on your computer.
+This lets new boxes and services read and edit that path. Restart any affected boxes and services.
+Use <code>coop approve --unshare-file PATH</code> to remove the exception.</p>
+<h3 id="update-approval-scripts">Update approval scripts</h3>
+<p>If you use <code>coop approve --digest DIGEST --yes</code>, check the output of <code>coop approve --json</code>
+first. When <code>project_accounts</code> is present, show the requested accounts and settings and
+include <code>--use-accounts</code> only after reviewing them. For <code>private_folders</code>, show which
+folders will be shared and which will stay private before including <code>--share-folders</code>.
+An older script that skips a required review stops without granting that access.</p>
 </section><section class="doc-section reference-section" id="v1900"><h2>v19.0.0</h2>
 <h3 id="a-saved-secret-belongs-to-projects">A saved secret belongs to projects</h3>
 <p>Before, one saved value of a secret served every project that listed its name. Now a value
