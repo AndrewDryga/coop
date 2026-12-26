@@ -613,6 +613,8 @@ func (w *acpBoxWait) refreshStale(ctx context.Context) error {
 func (w *acpBoxWait) settle(blocked error, required *box.ProjectBuildRequired, stamp string) {
 	w.mu.Lock()
 	cleared := w.blocked != nil && blocked == nil && !w.startFailed
+	var previousBuild *box.ProjectBuildRequired
+	wasBuild := errors.As(w.blocked, &previousBuild)
 	changed := blocked != nil && (w.blocked == nil || w.blocked.Error() != blocked.Error())
 	w.blocked, w.checked, w.seen = blocked, w.now(), stamp
 	w.moving = w.moving || cleared
@@ -664,7 +666,8 @@ func (w *acpBoxWait) settle(blocked error, required *box.ProjectBuildRequired, s
 	var busy *box.ServiceLaunchBusy
 	switch {
 	case repeat:
-	case errors.As(blocked, &busy):
+	case wasBuild && text != "" || errors.As(blocked, &busy):
+		// Even an idle editor can still show the build request.
 		w.announce(text)
 	default:
 		w.publish(text)

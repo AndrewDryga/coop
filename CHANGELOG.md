@@ -4,6 +4,8 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- **Old build requests stay in chat history.** Reopening the Mac app no longer asks you to review a build that already finished. An open chat also retires the button when the project is ready, even if you have no message waiting.
+
 ## 20.0.1
 
 - **co:op builds can overlap on Apple Container.** Starting a build in the terminal could interrupt a build in the Mac app with “Stream unexpectedly closed.” Both now use the same color settings for the shared builder.

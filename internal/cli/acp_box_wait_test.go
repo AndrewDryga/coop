@@ -297,8 +297,25 @@ func TestBoxWaitLeavesChangedFilesToAPerson(t *testing.T) {
 	if h.opened != 1 || h.lastSaid() != "" {
 		t.Fatalf("opened=%d said=%q once the replacement answered, want the fan-out once and the wait over", h.opened, h.lastSaid())
 	}
+	if !slices.Equal(h.told, []string{acpBoxStartingText}) {
+		t.Fatalf("idle threads heard %q, want the build prompt retired once", h.told)
+	}
 	if len(h.logged) != 1 {
 		t.Fatalf("the agent log got %v, want the reason once", h.logged)
+	}
+}
+
+func TestBoxWaitReplacesIdleBuildRequestWithNextBlocker(t *testing.T) {
+	h := newBoxWaitHarness(t)
+	refusal := servicesRefusal(t, "services:\n  db:\n    image: postgres:18\n    expose: [\"5432\"]\n", "")
+	for _, answer := range []error{errNeedsAPerson, refusal, refusal} {
+		h.set(func() { h.answer = answer })
+		if err := h.w.refresh(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !slices.Equal(h.told, []string{acpBoxWaitText(refusal, nil, false)}) {
+		t.Fatalf("idle threads heard %q, want the service approval once", h.told)
 	}
 }
 

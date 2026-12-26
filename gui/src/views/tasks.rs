@@ -7099,8 +7099,7 @@ fn build_card(
 ) -> gpui::AnyElement {
     let dir = thread_checkout(w, &thread.spec).unwrap_or_default();
     let project = action_project(w, &thread.spec.dir, dir);
-    let waiting = !matches!(thread.state(), crate::acp::State::Off | crate::acp::State::Failed(_));
-    let Some(p) = project.filter(|_| newest && waiting) else {
+    let Some(p) = project.filter(|_| newest && thread.current_notice(ix)) else {
         return quiet_line(Glyph::Boxes, "Box build requested".into()).into_any_element();
     };
     let name = p.forks.iter().find(|f| f.path == dir).map(|f| format!("{} · {}", p.name, f.name)).unwrap_or_else(|| p.name.clone());
@@ -7108,11 +7107,19 @@ fn build_card(
         button(("build-show", ix), "Show build", false).on_click(cx.listener(move |this, _, _, cx| this.show_console(console.clone(), cx)))
     } else if let Some(build) = p.box_build.as_ref().filter(|b| dir == p.path && b.automatic()) {
         let command = build.command.clone();
-        crate::controls::grants(button(("build-run", ix), "Build", true), "build-run")
-            .on_click(cx.listener(move |this, _, _, cx| this.build_box(&name, &command, cx)))
+        let thread = thread.clone();
+        crate::controls::grants(button(("build-run", ix), "Build", true), "build-run").on_click(cx.listener(move |this, _, _, cx| {
+            if thread.current_notice(ix) {
+                this.build_box(&name, &command, cx);
+            }
+        }))
     } else {
         let (origin, dir) = (thread.spec.dir.clone(), dir.to_owned());
+        let thread = thread.clone();
         button(("build-review", ix), "Review changes", true).on_click(cx.listener(move |this, _, _, cx| {
+            if !thread.current_notice(ix) {
+                return;
+            }
             if this.action_project(&origin, &dir).is_some() {
                 this.review_box(&name, &dir, true, cx)
             } else {

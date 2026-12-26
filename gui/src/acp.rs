@@ -648,6 +648,8 @@ pub struct Thread {
     errs: Mutex<Vec<String>>,
     /// coop's reason the box could not start, from its last notice, until a later one or an answer.
     box_problem: Mutex<Option<String>>,
+    /// Only a notice from this connection can offer a build. Never restored from history.
+    live_notice: std::sync::atomic::AtomicUsize,
     pub startup_output: Arc<Mutex<live::ConsoleText>>,
     /// The steps the agent listed for the answer it is working on, each with how far it is:
     /// 0 waiting, 1 on it, 2 done.
@@ -976,6 +978,7 @@ impl Thread {
             errs: Mutex::new(Vec::new()),
             startup_output: Default::default(),
             box_problem: Mutex::new(None),
+            live_notice: std::sync::atomic::AtomicUsize::new(usize::MAX),
             usage: Mutex::new(usage),
             peak: AtomicU64::new(0),
             plan: Mutex::new(Vec::new()),
@@ -1122,9 +1125,14 @@ impl Thread {
     }
 
     #[cfg(feature = "shots")]
-    pub fn show_box_wait(&self, review: bool) {
-        if review {
-            self.push(Item::Coop("**This project's box needs a build.** Send /build to review.".into())); // text: coop notice fixture
+    pub fn show_box_wait(&self, kind: &str) {
+        if kind != "box-pending" {
+            let text = "**This project's box needs a build.** Send /build to review.".into(); // text: coop notice fixture
+            if kind == "box-review" {
+                self.receive_notice(text);
+            } else {
+                self.push(Item::Coop(text));
+            }
             self.set(State::Waiting);
         } else {
             self.push(Item::You("Check the test results and summarize any failures.".into()));
@@ -1375,13 +1383,35 @@ impl Thread {
         self.touch();
     }
 
-    /// This conversation's startup as background work: when it began, when it ended, and
-    /// whether it failed. None before any startup has written a line.
+    fn receive_notice(&self, text: String) {
+        *locked(&self.box_problem) = box_problem_of(&text);
+        if text.is_empty() {
+            return;
+        }
+        let mut kept = locked(&self.items);
+        let items = Arc::make_mut(&mut kept);
+        match said_again(items.last(), &text) {
+            Again::Same => {}
+            Again::More => *items.last_mut().unwrap() = Item::Coop(text),
+            Again::New => items.push(Item::Coop(text)),
+        }
+        // A reconnect can repeat the saved request word for word.
+        self.live_notice.store(items.len() - 1, Ordering::Release);
+        drop(kept);
+        self.touch();
+    }
+
+    pub fn current_notice(&self, ix: usize) -> bool {
+        self.live_notice.load(Ordering::Acquire) == ix && !matches!(self.state(), State::Off | State::Failed(_))
+    }
+
     /// Why coop last said this conversation's box could not start, while that still holds.
     pub fn box_problem(&self) -> Option<String> {
         locked(&self.box_problem).clone()
     }
 
+    /// This conversation's startup as background work: when it began, when it ended, and
+    /// whether it failed. None before any startup has written a line.
     pub fn startup_work(&self) -> Option<(std::time::Instant, Option<std::time::Instant>, bool)> {
         if locked(&self.startup_output).lines.is_empty() {
             return None;
@@ -1868,6 +1898,7 @@ impl Thread {
     }
 
     fn start(self: &Arc<Self>, state: State) {
+        self.live_notice.store(usize::MAX, Ordering::Release);
         locked(&self.timings).clear();
         let step = Startup::new();
         *locked(&self.startup) = step;
@@ -2514,28 +2545,11 @@ impl Thread {
                                 // coop marks what it says itself. That a session's network is
                                 // filtered is on the Network page and is not repeated here.
                                 if update.get("messageId").and_then(Value::as_str).is_some_and(|id| id.starts_with("coop-notice-")) {
-                                    let text = notice_shown(text);
-                                    // coop's latest word decides: a later notice that the box
-                                    // starts or is ready takes the problem away.
-                                    *locked(&self.box_problem) = box_problem_of(&text);
-                                    if !text.is_empty() {
-                                        let mut kept = locked(&self.items);
-                                        let items = Arc::make_mut(&mut kept);
-                                        let said = said_again(items.last(), &text);
-                                        match said {
-                                            Again::Same => {}
-                                            Again::More => {
-                                                items.pop();
-                                                items.push(Item::Coop(text));
-                                            }
-                                            Again::New => items.push(Item::Coop(text)),
-                                        }
-                                        drop(kept);
-                                        self.touch();
-                                    }
+                                    self.receive_notice(notice_shown(text));
                                     continue;
                                 }
                                 // The agent answers, so its box runs.
+                                self.live_notice.store(usize::MAX, Ordering::Release);
                                 *locked(&self.box_problem) = None;
                                 let mut kept = locked(&self.items);
                                 let items = Arc::make_mut(&mut kept);
@@ -3322,6 +3336,24 @@ mod tests {
         t.before_next(move || seen.store(true, Ordering::Relaxed));
         t.get_ready();
         assert!(ran.load(Ordering::Relaxed), "the next job runs");
+    }
+
+    #[test]
+    fn a_saved_build_notice_needs_a_live_request_even_when_the_text_repeats() {
+        let wait = "**This project's box needs a build.** Send /build to review.";
+        let thread = Thread::shown(vec![Item::Coop(wait.into())], State::Waiting);
+        assert!(!thread.current_notice(0));
+        thread.receive_notice(wait.into());
+        assert_eq!(thread.items().len(), 1);
+        assert!(thread.current_notice(0));
+        thread.receive_notice(format!("{wait} More."));
+        assert!(thread.current_notice(0));
+        thread.receive_notice("**Starting this project's box.**".into());
+        assert!(!thread.current_notice(0));
+        thread.receive_notice(wait.into());
+        assert!(thread.current_notice(2));
+        thread.set(State::Off);
+        assert!(!thread.current_notice(2));
     }
 
     #[test]
