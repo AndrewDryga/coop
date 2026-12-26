@@ -1073,7 +1073,16 @@ func TestGitLauncherPicksTheProjectOnly(t *testing.T) {
 		_, err := os.Stat(at("work", ".git", "lfs"))
 		return err == nil
 	}
-	without, with := launcher+":"+fake+":/usr/bin:/bin", launcher+":"+fake+":"+lfsBin+":/usr/bin:/bin"
+	// The runner may have git-lfs in /usr/bin. Give the launcher just mkdir.
+	mkdir, err := exec.LookPath("mkdir")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(mkdir, filepath.Join(fake, "mkdir")); err != nil {
+		t.Fatal(err)
+	}
+	without := launcher + ":" + fake
+	with := without + ":" + lfsBin
 	if lfs(with, "status") {
 		t.Fatal("the LFS folder was made in a checkout that does not use Git LFS")
 	}

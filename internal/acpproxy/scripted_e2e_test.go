@@ -844,12 +844,12 @@ func buildTestBinary(t *testing.T, root, output, pkg string) {
 }
 
 // awaitLifelines waits until no box lifeline started from coopBin, and naming every marker (a
-// subtest's repository, say), is running. A helper exits at once after a clean finish and within
+// subtest's temporary root, say), is running. A helper exits at once after a clean finish and within
 // its own bound after a killed coop.
 func awaitLifelines(t *testing.T, coopBin string, markers ...string) {
 	t.Helper()
 	for deadline := time.Now().Add(wait.Deadline); ; time.Sleep(50 * time.Millisecond) {
-		out, err := exec.Command("ps", "-A", "-o", "args=").Output()
+		out, err := exec.Command("ps", "-Aww", "-o", "args=").Output()
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -910,7 +910,8 @@ func startScriptedACPArgs(t *testing.T, coopBin, fixtureBin, repo, tmp, plan str
 	t.Helper()
 	// Registered before the process's own stop, so it runs after that stop and before tmp is
 	// removed: this run's box lifeline may still call the scripted runtime, which writes into tmp.
-	t.Cleanup(func() { awaitLifelines(t, coopBin, repo) })
+	// Both the original repo and the private checkout named by a lifeline live under tmp.
+	t.Cleanup(func() { awaitLifelines(t, coopBin, tmp) })
 	for _, provider := range providers {
 		signInScriptedProfile(t, tmp, provider, "default")
 	}

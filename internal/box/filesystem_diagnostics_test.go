@@ -366,7 +366,12 @@ func TestFilesystemOrdinaryImageRechecksMissingTag(t *testing.T) {
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"Id": fixtureBuiltImage, "Config": map[string]any{"Cmd": []string{"sh"}}})
 	}))
-	docker, err := runtime.BindDockerForSetup(t.Context(), runtime.Runtime{Name: "docker"}, endpoint, "fixture-daemon")
+	// The binding resolves a CLI, but every image query must use the fixture socket.
+	shim := filepath.Join(t.TempDir(), "docker")
+	if err := os.WriteFile(shim, []byte("#!/bin/sh\nexit 91\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	docker, err := runtime.BindDockerForSetup(t.Context(), runtime.Runtime{Name: shim}, endpoint, "fixture-daemon")
 	if err != nil {
 		t.Fatal(err)
 	}
