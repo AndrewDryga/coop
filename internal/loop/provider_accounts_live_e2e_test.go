@@ -16,6 +16,7 @@ import (
 	"time"
 
 	agents "github.com/AndrewDryga/coop/internal/agent"
+	"github.com/AndrewDryga/coop/internal/applevm"
 	"github.com/AndrewDryga/coop/internal/box"
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/ladder"
@@ -146,6 +147,11 @@ func runAccountLivePair(t *testing.T, source *config.Config, pair []liveprovider
 		// The host's `coop net setup` record; the parent itself keeps its own state.
 		if spec.NetworkStateHome = teststate.DeveloperStateHome(); spec.NetworkStateHome == "" {
 			return fail("network_state")
+		}
+	}
+	if rt.AppleReady() && spec.NetworkStateHome == "" {
+		if err := applevm.SeedProviderBoot(teststate.DeveloperStateHome(), layout.XDGState); err != nil {
+			return fail("apple_boot")
 		}
 	}
 	env, err := liveprovider.ChildEnvironment(layout, spec)

@@ -21,6 +21,7 @@ import (
 	"time"
 
 	agents "github.com/AndrewDryga/coop/internal/agent"
+	"github.com/AndrewDryga/coop/internal/applevm"
 	"github.com/AndrewDryga/coop/internal/box"
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/egress"
@@ -276,6 +277,11 @@ func runProviderLiveCompatibility(
 		childSpec.NetworkMCPFile, err = prepareProviderNetworkLiveMCP(layout, selection, runtimeSettings.HomeInBox, platform)
 		if err != nil {
 			return fail(false, liveprovider.ReasonHarnessFailed, "mcp_fixture_setup")
+		}
+	}
+	if rt.AppleReady() && childSpec.NetworkStateHome == "" {
+		if err := applevm.SeedProviderBoot(hostStateHome(), layout.XDGState); err != nil {
+			return fail(false, liveprovider.ReasonHarnessFailed, "apple_boot")
 		}
 	}
 	env, err := liveprovider.ChildEnvironment(layout, childSpec)

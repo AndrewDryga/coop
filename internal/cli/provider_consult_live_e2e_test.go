@@ -18,6 +18,7 @@ import (
 	"time"
 
 	agents "github.com/AndrewDryga/coop/internal/agent"
+	"github.com/AndrewDryga/coop/internal/applevm"
 	"github.com/AndrewDryga/coop/internal/box"
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/consult"
@@ -172,6 +173,12 @@ func testProviderPeerLiveCompatibility(t *testing.T, delegate bool) {
 	}
 	if brokered {
 		childSpec.NetworkStateHome = hostStateHome()
+	}
+	if rt.AppleReady() && childSpec.NetworkStateHome == "" {
+		if err := applevm.SeedProviderBoot(hostStateHome(), layout.XDGState); err != nil {
+			emit(failedConsultLiveResults(targets, liveprovider.ReasonHarnessFailed, "apple_boot"))
+			return
+		}
 	}
 	env, err := liveprovider.ConsultChildEnvironment(layout, childSpec)
 	if err != nil {

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	agents "github.com/AndrewDryga/coop/internal/agent"
+	"github.com/AndrewDryga/coop/internal/applevm"
 	"github.com/AndrewDryga/coop/internal/box"
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/loop"
@@ -60,6 +61,11 @@ func runProviderResumeLiveCompatibility(
 	networkStateHome, err := providerResumeNetworkStateHome(realConfig, selection, hostStateHome())
 	if err != nil {
 		return fail(false, "credential_kind")
+	}
+	if rt.AppleReady() && networkStateHome == "" {
+		if err := applevm.SeedProviderBoot(hostStateHome(), layout.XDGState); err != nil {
+			return fail(false, "apple_boot")
+		}
 	}
 	if err := os.Remove(layout.Config); err != nil {
 		return fail(false, "config_reset")

@@ -1,4 +1,4 @@
-//go:build acpe2e || boxruntimee2e || filesystemruntimee2e || reviewwritee2e || networkruntimee2e
+//go:build acpe2e || boxruntimee2e || filesystemruntimee2e || reviewwritee2e || networkruntimee2e || providerlivee2e
 
 package applevm
 
@@ -9,6 +9,17 @@ import (
 	"path/filepath"
 	"strings"
 )
+
+// SeedProviderBoot keeps an open-network provider probe from spending its
+// version-check deadline building a kernel. Filtered probes already use the
+// host state home. Copy only the two boot inputs into disposable state.
+func SeedProviderBoot(hostState, localState string) error {
+	seed := os.Getenv("COOP_TEST_APPLE_BOOT")
+	if seed == "" {
+		seed = filepath.Join(hostState, "coop")
+	}
+	return SeedTestBoot(seed, filepath.Join(localState, "coop"))
+}
 
 // SeedTestBoot reuses just the kernel and init identity in disposable test
 // homes. Ensure still checks the kernel digest and installed image at launch.

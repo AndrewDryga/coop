@@ -434,7 +434,7 @@ provider-scripted-other-e2e: ## The scripted provider suite's other tests and it
 # prefix selects a paid test, so a rename or a new package cannot drop one or run one silently. Keep
 # one go test line that runs tests; others may only compile (-c).
 live-process-control: ## Deterministic tests of the tagged live-provider harness and contracts
-	@go test -race -tags providerlivee2e -run '^Test(ProviderConsultLiveContract|ProviderLoopLiveContract|ProviderResumeLiveContract|ProviderNetworkLiveContract|ProviderLiveStreamContract|ProviderAccountsLiveContract)' -count=1 ./internal/cli/ ./internal/loop/
+	@go test -race -tags providerlivee2e -run '^Test(ProviderConsultLiveContract|ProviderLoopLiveContract|ProviderResumeLiveContract|ProviderNetworkLiveContract|ProviderLiveStreamContract|ProviderAccountsLiveContract|SeedProviderBoot)' -count=1 ./internal/cli/ ./internal/loop/ ./internal/applevm/
 	@tmp="$$(mktemp)"; trap 'rm -f "$$tmp"' 0; go test -c -tags acpe2e -o "$$tmp" ./internal/acpproxy/
 
 provider-live-e2e: ## Opt-in read-only upstream CLI probe (set COOP_LIVE_TARGETS=provider,...)
