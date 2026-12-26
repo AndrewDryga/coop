@@ -724,7 +724,7 @@ Usage: coop-gui [options] [<project path>...]
 
 OPTIONS
   --demo            start on simulated data
-  --page <name>     overview, needs-you, tasks, review, secrets, network, boxes or
+  --page <name>     overview, needs-you, tasks, review, loadout, network, boxes or
                     accounts
   --size <WxH>      window size, for example 1440x900
   --shot <file>     render one frame to a PNG and quit
@@ -925,7 +925,7 @@ fn args() -> Args {
             }
             "--page" => match it.next().as_deref().and_then(Page::parse) {
                 Some(p) => a.page = p,
-                None => fail("--page takes overview, needs-you, tasks, review, secrets, network, boxes or accounts"),
+                None => fail("--page takes overview, needs-you, tasks, review, loadout, network, boxes or accounts"),
             },
             "--size" => match it.next().and_then(|s| window_size(&s)) {
                 Some(s) => a.size = s,

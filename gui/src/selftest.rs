@@ -2631,7 +2631,7 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
                 let all = model::Scope::default();
                 let needs = crate::views::needs::in_order(&world, &all);
                 let row = needs.iter().any(|n| n.kind == model::NeedKind::Approval && n.project == "ledger");
-                (row, crate::views::needs::row_count(&world, &needs))
+                (row, crate::views::needs::row_count(&needs))
             })
             .unwrap_or_default()
     };
@@ -4193,12 +4193,14 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     snap(cx, "branch-delete-ask");
     press_drawn(cx, "branch delete go").await;
     send(cx, vec![]);
-    press_drawn(cx, "branch name").await;
-    send(cx, vec![]);
-    let deleted = asked && !branch_names(cx).contains(&"spike-cache".to_string());
+    // Delete keeps the menu open for the next branch. Toggling it here
+    // would hide the second button and wait for a row that cannot appear.
+    let remaining = branch_names(cx);
+    let deleted = asked && !remaining.iter().any(|b| b == "spike-cache") && remaining.iter().any(|b| b == "release/2.4");
     press_drawn(cx, "branch menu delete release/2.4").await;
     send(cx, vec![]);
-    let at_once = window.update(cx, |s, _, _| s.branch_delete.is_none()).unwrap_or(false);
+    let at_once =
+        window.update(cx, |s, _, _| s.branch_delete.is_none()).unwrap_or(false) && branch_names(cx) == [was.as_str(), "feature/quota"];
     // Back as it was, for the checks after this one.
     let _ = window.update(cx, |s, _, cx| {
         s.run_branch("dispatch", crate::git::BranchOp::Switch(was.clone()), cx);

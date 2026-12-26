@@ -25,7 +25,6 @@ struct Group<'a> {
     key: String,
     family: &'static str,
     items: Vec<(usize, &'a Need)>,
-    tasks: Vec<&'a Task>,
 }
 
 // Group only after applying the scope and kind filters. Each original request
@@ -34,13 +33,18 @@ struct Group<'a> {
 const MANY_BUILDS: usize = 3;
 const ALL_BUILDS: &str = "all-builds";
 
-fn groups<'a>(w: &'a World, needs: &[&'a Need]) -> Vec<Group<'a>> {
+fn groups<'a>(needs: &[&'a Need]) -> Vec<Group<'a>> {
     let mut groups: Vec<Group<'a>> = Vec::new();
     // The same request from many projects is one row to open, not a page of them. A project whose
     // setup also lacks files keeps its own row.
-    let builds_only = |n: &Need| {
-        n.kind == NeedKind::Build && !needs.iter().any(|x| x.project == n.project && matches!(x.kind, NeedKind::Build | NeedKind::Files) && !std::ptr::eq(*x, n))
-    };
+    let mut setup = std::collections::HashMap::new();
+    for &n in needs.iter().filter(|n| matches!(n.kind, NeedKind::Build | NeedKind::Files)) {
+        let first = setup.entry(n.project.as_str()).or_insert(Some(n));
+        if first.is_some_and(|other| !std::ptr::eq(n, other)) {
+            *first = None;
+        }
+    }
+    let builds_only = |n: &Need| n.kind == NeedKind::Build && setup[n.project.as_str()].is_some();
     let many_builds = needs.iter().filter(|n| builds_only(n)).count() >= MANY_BUILDS;
     let mut indices = std::collections::HashMap::new();
     for (i, &n) in needs.iter().enumerate() {
@@ -56,56 +60,59 @@ fn groups<'a>(w: &'a World, needs: &[&'a Need]) -> Vec<Group<'a>> {
         let task = if n.kind == NeedKind::Decision { n.task.as_deref() } else { None };
         let key = if many_builds && builds_only(n) { ALL_BUILDS.to_string() } else if family.is_empty() { format!("single-{i}") } else { format!("{family}-{:?}", (&n.project, task)) };
         let at = *indices.entry(key.clone()).or_insert_with(|| {
-            groups.push(Group { key, family, items: Vec::new(), tasks: Vec::new() });
+            groups.push(Group { key, family, items: Vec::new() });
             groups.len() - 1
         });
         groups[at].items.push((i, n));
     }
-    for group in &mut groups {
-        let first = group.items[0].1;
-        let Some(project) = w.project(&first.project) else { continue };
-        // Its rows are of many projects; each one's tasks are in that project.
-        if group.key == ALL_BUILDS
-            || group.family.is_empty()
-            || (group.items.len() == 1 && matches!(first.kind, NeedKind::Decision | NeedKind::Host | NeedKind::Files))
-        {
-            continue;
-        }
-        let has = |kind| group.items.iter().any(|(_, n)| n.kind == kind);
-        let network = has(NeedKind::Approval);
-        let build = has(NeedKind::Build);
-        let ids: std::collections::HashSet<_> = group.items.iter().filter_map(|(_, n)| n.task.as_deref()).collect();
-        // Never count the whole project queue. A need names its own task; project-wide causes
-        // use the task's own reported stop reason.
-        group.tasks = project
-            .tasks
-            .iter()
-            .filter(|t| {
-                t.state != TaskState::Done
-                    && (ids.contains(t.id.as_str())
-                        || t.more.standing.as_ref().is_some_and(|s| {
-                            s.section == "stopped"
-                                && match s.reason.as_str() {
-                                    "network_not_approved" => network,
-                                    "build_needed" | "build_refused" => build,
-                                    _ => false,
-                                }
-                        }))
-            })
-            .collect();
-    }
     groups
 }
 
+// Only rendered rows need task details. Counts in the rail and filter
+// chips depend on the grouping alone.
+fn affected_tasks<'a>(w: &'a World, group: &Group) -> Vec<&'a Task> {
+    let first = group.items[0].1;
+    let Some(project) = w.project(&first.project) else { return Vec::new() };
+    // Its rows are of many projects; each one's tasks are in that project.
+    if group.key == ALL_BUILDS
+        || group.family.is_empty()
+        || (group.items.len() == 1 && matches!(first.kind, NeedKind::Decision | NeedKind::Host | NeedKind::Files))
+    {
+        return Vec::new();
+    }
+    let has = |kind| group.items.iter().any(|(_, n)| n.kind == kind);
+    let network = has(NeedKind::Approval);
+    let build = has(NeedKind::Build);
+    let ids: std::collections::HashSet<_> = group.items.iter().filter_map(|(_, n)| n.task.as_deref()).collect();
+    // Never count the whole project queue. A need names its own task; project-wide causes
+    // use the task's own reported stop reason.
+    project
+        .tasks
+        .iter()
+        .filter(|t| {
+            t.state != TaskState::Done
+                && (ids.contains(t.id.as_str())
+                    || t.more.standing.as_ref().is_some_and(|s| {
+                        s.section == "stopped"
+                            && match s.reason.as_str() {
+                                "network_not_approved" => network,
+                                "build_needed" | "build_refused" => build,
+                                _ => false,
+                            }
+                    }))
+        })
+        .collect()
+}
+
 /// How many rows Needs you lists for these needs: every count of needs is in rows.
-pub fn row_count(w: &World, needs: &[&Need]) -> usize {
-    groups(w, needs).len()
+pub fn row_count(needs: &[&Need]) -> usize {
+    groups(needs).len()
 }
 
 /// The rows a project has on this page, counted by kind in the page's own order, and the same in
 /// words: "2 questions · 1 approval".
-pub fn kind_counts(w: &World, needs: &[&Need]) -> (Vec<(NeedKind, usize)>, String) {
-    let groups = groups(w, needs);
+pub fn kind_counts(needs: &[&Need]) -> (Vec<(NeedKind, usize)>, String) {
+    let groups = groups(needs);
     let counts: Vec<(NeedKind, usize)> = KINDS
         .iter()
         .map(|(kind, _)| (*kind, groups.iter().filter(|g| g.items[0].1.kind == *kind).count()))
@@ -183,11 +190,12 @@ pub fn rows(shell: &Shell, w: &World, needs: &[&Need], limit: usize, cx: &mut Co
         let mark = if shell.page == Page::Needs { shell.step_row(ListStep::Need(key), "", 0) } else { crate::controls::RowMark::new(false, true) };
         (on, mark)
     };
-    for group in groups(w, needs).into_iter().take(limit) {
+    for group in groups(needs).into_iter().take(limit) {
         let (ix, first) = group.items[0];
         let (on, mark) = chosen(first);
         let many = group.items.len() > 1;
-        let affected = group.tasks.len();
+        let tasks = affected_tasks(w, &group);
+        let affected = tasks.len();
         let explain = affected > 0 && (many || matches!(first.kind, NeedKind::Build | NeedKind::Approval));
         let key = group.key.clone();
         let expanded = shell.open_needs.contains(&key);
@@ -219,7 +227,7 @@ pub fn rows(shell: &Shell, w: &World, needs: &[&Need], limit: usize, cx: &mut Co
             if !explain {
                 continue;
             }
-            let summary = group.tasks.iter().map(|t| t.title.as_str()).take(3).collect::<Vec<_>>().join(" · ");
+            let summary = tasks.iter().map(|t| t.title.as_str()).take(3).collect::<Vec<_>>().join(" · ");
             rows.push(
                 action(SharedString::from(format!("needs-{key}")))
                     .flex_none()
@@ -247,7 +255,7 @@ pub fn rows(shell: &Shell, w: &World, needs: &[&Need], limit: usize, cx: &mut Co
         if expanded {
             // The tasks a group holds back, unless its title already names the one task.
             let named = many && first.kind == NeedKind::Decision;
-            for (index, task) in group.tasks.iter().enumerate().filter(|_| !named) {
+            for (index, task) in tasks.iter().enumerate().filter(|_| !named) {
                 let (project, id) = (first.project.clone(), task.id.clone());
                 rows.push(
                     action(SharedString::from(format!("needs-task-{ix}-{index}")))
@@ -290,7 +298,7 @@ pub fn in_order<'a>(w: &'a World, scope: &'a Scope) -> Vec<&'a Need> {
 pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> impl IntoElement {
     let all = in_order(w, &shell.scope);
     // Each chip counts the rows the list shows with it picked.
-    let count = |kind: NeedKind| row_count(w, &all.iter().copied().filter(|n| n.kind == kind).collect::<Vec<_>>());
+    let count = |kind: NeedKind| row_count(&all.iter().copied().filter(|n| n.kind == kind).collect::<Vec<_>>());
     // A kind that emptied while it was the filter shows everything again.
     let only = shell.needs_kind.filter(|kind| count(*kind) > 0);
     let kinds: Vec<(NeedKind, &str, usize)> = KINDS.iter().map(|(kind, name)| (*kind, *name, count(*kind))).filter(|k| k.2 > 0).collect();
@@ -300,7 +308,7 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> impl IntoEle
         .flex_wrap()
         .items_center()
         .gap(px(theme::SPACE_8))
-        .child(toggle_chip("needs-all", "All", Some(row_count(w, &all)), only.is_none(), theme::cyan()).on_click(cx.listener(|this, _, _, cx| {
+        .child(toggle_chip("needs-all", "All", Some(row_count(&all)), only.is_none(), theme::cyan()).on_click(cx.listener(|this, _, _, cx| {
             this.needs_kind = None;
             cx.notify();
         })))
@@ -390,14 +398,14 @@ mod tests {
         };
         let request = Need { task: Some("request".into()), fork: Some("trial".into()), ..approval.clone() };
         let other = Need { project: "other".into(), ..approval.clone() };
-        let rows = groups(&w, &[&approval, &request, &request, &other]);
+        let rows = groups(&[&approval, &request, &request, &other]);
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[0].items.len(), 3);
         assert_eq!(rows[0].items[1].1.fork.as_deref(), Some("trial"));
-        assert_eq!(rows[0].tasks.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["approval", "request"]);
-        assert!(rows[1].tasks.is_empty());
-        let only = groups(&w, &[&request]);
-        assert_eq!(only[0].tasks.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["approval", "request"]);
+        assert_eq!(affected_tasks(&w, &rows[0]).iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["approval", "request"]);
+        assert!(affected_tasks(&w, &rows[1]).is_empty());
+        let only = groups(&[&request]);
+        assert_eq!(affected_tasks(&w, &only[0]).iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["approval", "request"]);
     }
 
     #[test]
@@ -415,19 +423,18 @@ mod tests {
             fork: None,
         };
         let (a, b, c, d) = (build("a"), build("b"), build("c"), build("d"));
-        assert_eq!(row_count(&w, &[&a, &b]), 2);
+        assert_eq!(row_count(&[&a, &b]), 2);
         let three = [&a, &b, &c];
-        assert_eq!(row_count(&w, &three), 1);
-        assert_eq!(group_title(&w, &Scope::default(), &groups(&w, &three)[0]), "3 project boxes need a build");
+        assert_eq!(row_count(&three), 1);
+        assert_eq!(group_title(&w, &Scope::default(), &groups(&three)[0]), "3 project boxes need a build");
         // A project that also lacks a file keeps its own row, with both.
         let files = Need { kind: NeedKind::Files, ..build("d") };
-        let rows = groups(&w, &[&a, &b, &c, &d, &files]);
+        let rows = groups(&[&a, &b, &c, &d, &files]);
         assert_eq!(rows.iter().map(|g| g.items.len()).collect::<Vec<_>>(), [3, 2]);
     }
 
     #[test]
     fn every_needs_count_is_in_the_rows_the_list_shows() {
-        let w = World::default();
         let question = Need {
             kind: NeedKind::Decision,
             title: String::new(),
@@ -443,10 +450,10 @@ mod tests {
         let sign_in = Need { kind: NeedKind::SignIn, task: None, ..question.clone() };
         // Two questions on one task are one row: three rows, not four needs.
         let all = [&question, &question, &other, &sign_in];
-        assert_eq!(groups(&w, &all).len(), 3);
-        assert_eq!(row_count(&w, &all), 3);
-        assert_eq!(row_count(&w, &[&question, &question, &other]), 2);
-        assert_eq!(row_count(&w, &[]), 0);
+        assert_eq!(groups(&all).len(), 3);
+        assert_eq!(row_count(&all), 3);
+        assert_eq!(row_count(&[&question, &question, &other]), 2);
+        assert_eq!(row_count(&[]), 0);
     }
 
     #[test]
@@ -474,7 +481,7 @@ mod tests {
         let kinds: Vec<NeedKind> = all.iter().map(|n| n.kind).collect();
         assert!(kinds == [NeedKind::SignIn, NeedKind::Decision, NeedKind::Decision, NeedKind::Review]);
         assert!(all[1].since < all[2].since);
-        let grouped = groups(&w, &all);
+        let grouped = groups(&all);
         assert_eq!(grouped.len(), 3, "the two questions of one task are one row");
         assert_eq!(group_title(&w, &scope, &grouped[1]), "2 questions from Pick the date library");
     }
@@ -495,7 +502,7 @@ mod tests {
         };
         let (build, files) = (need(NeedKind::Build), need(NeedKind::Files));
         let title = |items: &[&Need]| {
-            let grouped = groups(&w, items);
+            let grouped = groups(items);
             assert_eq!(grouped.len(), 1, "one family in one project is one row");
             group_title(&w, &Scope::default(), &grouped[0])
         };
@@ -524,7 +531,7 @@ mod tests {
             fork: None,
         };
         let (main, worktree) = (need("orbit-web"), need("orbit-web-rollout"));
-        let title = |n: &Need, scope: &Scope| group_title(&w, scope, &groups(&w, &[n, n])[0]);
+        let title = |n: &Need, scope: &Scope| group_title(&w, scope, &groups(&[n, n])[0]);
         let chosen = Scope { project: Some("orbit-web".into()), also: vec!["orbit-web-rollout".into()], ..Default::default() };
         // All projects: the name says where.
         assert_eq!(title(&main, &Scope::default()), "2 approvals in orbit-web");

@@ -8,6 +8,9 @@
 //! which leaves out what the project ignores; names that start with a dot and names that look like
 //! credentials are left out here.
 
+use rustix::fs::{Mode, OFlags, open, openat};
+use std::borrow::Cow;
+use std::fs::File;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -262,33 +265,40 @@ fn reorders(c: char) -> bool {
 /// The bytes of a real file no larger than `most`. The file is opened without following a link
 /// and checked through its handle, so one swapped for a link or a device after it was listed is
 /// not read, and never more than `most` is.
-fn read_real(file: &Path, most: u64) -> Option<Vec<u8>> {
-    use std::io::Read as _;
-    use std::os::unix::fs::OpenOptionsExt as _;
-    let handle = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(file).ok()?;
-    let meta = handle.metadata().ok()?;
-    if !meta.is_file() || meta.len() > most {
-        return None;
+fn read_real(dir: &File, name: &str, most: u64) -> std::io::Result<Vec<u8>> {
+    use std::io::{ErrorKind, Read as _};
+    let flags = OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK;
+    let handle = File::from(openat(dir, name, flags, Mode::empty())?);
+    let meta = handle.metadata()?;
+    if !meta.is_file() {
+        return Err(ErrorKind::InvalidInput.into());
     }
-    let mut data = Vec::new();
-    handle.take(most + 1).read_to_end(&mut data).ok()?;
-    (data.len() as u64 <= most).then_some(data)
+    if meta.len() > most {
+        return Err(ErrorKind::FileTooLarge.into());
+    }
+    let mut data = Vec::with_capacity(meta.len() as usize + 1);
+    handle.take(most + 1).read_to_end(&mut data)?;
+    if data.len() as u64 > most {
+        return Err(ErrorKind::FileTooLarge.into());
+    }
+    Ok(data)
 }
 
-/// A real file inside `root`, reached through real folders only, when it is no larger than
-/// `most`. Nothing is created: a task that moved since the app listed it is simply not there.
-fn plain_file(root: &str, file: &Path, most: u64) -> Option<String> {
-    let inside = file.strip_prefix(root).ok()?;
-    let mut at = PathBuf::from(root);
-    let mut parts = inside.components().peekable();
-    while let Some(part) = parts.next() {
+fn open_dir(path: &Path) -> Option<File> {
+    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
+    Some(File::from(open(path, flags, Mode::empty()).ok()?))
+}
+
+/// Open the task once for all five documents. Relative opens keep each
+/// lookup in the checked folder, even if a task moves during a search.
+fn task_folder(root: &File, relative: &Path) -> Option<File> {
+    let mut dir = root.try_clone().ok()?;
+    for part in relative.components() {
         let std::path::Component::Normal(name) = part else { return None };
-        at.push(name);
-        if parts.peek().is_some() && !at.symlink_metadata().ok()?.is_dir() {
-            return None;
-        }
+        let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC | OFlags::NOFOLLOW;
+        dir = File::from(openat(&dir, name, flags, Mode::empty()).ok()?);
     }
-    String::from_utf8(read_real(&at, most)?).ok()
+    Some(dir)
 }
 
 /// A name that should not be opened for a search: hidden, or a credential by its look.
@@ -346,18 +356,22 @@ const TASK_FILES: [&str; 5] = ["task.md", "spec.md", "decision.md", "state.md", 
 fn search_tasks(query: &Query, places: &[Where], stop: &AtomicBool, found: &mut Found) {
     let mut take = Take::new(found, Source::Tasks);
     for place in places {
+        let Some(root) = open_dir(Path::new(&place.dir)) else { continue };
         for task in &place.tasks {
             if stop.load(Ordering::Relaxed) {
                 return;
             }
             let path = Path::new(&task.path);
             let folder = if path.file_name().is_some_and(|n| n == "task.md") { path.parent().unwrap_or(path) } else { path };
+            let Ok(relative) = folder.strip_prefix(&place.dir) else { continue };
+            let Some(dir) = task_folder(&root, relative) else { continue };
             for name in TASK_FILES {
-                let Some(text) = plain_file(&place.dir, &folder.join(name), MOST_TASK_FILE) else { continue };
-                if !has_all(&text, &query.terms) {
+                let Ok(data) = read_real(&dir, name, MOST_TASK_FILE) else { continue };
+                let Ok(text) = std::str::from_utf8(&data) else { continue };
+                if !has_all(text, &query.terms) {
                     continue;
                 }
-                let (snippet, mark) = snippet(&text, &query.terms);
+                let (snippet, mark) = snippet(text, &query.terms);
                 take.push(Hit {
                     source: Source::Tasks,
                     project: place.name.clone(),
@@ -380,7 +394,51 @@ pub fn thread_prefix(dir: &str) -> String {
     format!("{hash:016x}-")
 }
 
+// Borrow ordinary text from the saved chat. Flattening the unused fields
+// requires objects, so positional arrays cannot turn into chat messages.
+#[derive(serde::Deserialize)]
+struct Message<'a> {
+    #[serde(borrow, default)]
+    kind: Cow<'a, str>,
+    #[serde(borrow, default)]
+    text: Cow<'a, str>,
+    #[serde(borrow, default)]
+    detail: Cow<'a, str>,
+    #[serde(flatten)]
+    _other: serde::de::IgnoredAny,
+}
+
+fn messages(data: &[u8]) -> Option<Vec<Message<'_>>> {
+    #[derive(serde::Deserialize)]
+    struct Chat<'a> {
+        #[serde(borrow)]
+        items: Vec<Message<'a>>,
+        #[serde(flatten)]
+        _other: serde::de::IgnoredAny,
+    }
+    if let Ok(chat) = serde_json::from_slice::<Chat>(data) {
+        return Some(chat.items);
+    }
+    // Keep readable neighbors and original indices even when an older
+    // record has non-string fields.
+    let saved: serde_json::Value = serde_json::from_slice(data).ok()?;
+    let field = |v: &serde_json::Value| Cow::Owned(v.as_str().unwrap_or_default().to_string());
+    Some(
+        saved["items"]
+            .as_array()?
+            .iter()
+            .map(|v| Message {
+                kind: field(&v["kind"]),
+                text: field(&v["text"]),
+                detail: field(&v["detail"]),
+                _other: serde::de::IgnoredAny,
+            })
+            .collect(),
+    )
+}
+
 fn search_chats(query: &Query, places: &[Where], threads: &Path, stop: &AtomicBool, found: &mut Found) {
+    let Some(dir) = open_dir(threads) else { return };
     let Ok(listed) = std::fs::read_dir(threads) else { return };
     let names: Vec<String> = listed.filter_map(|e| e.ok()?.file_name().into_string().ok()).filter(|n| n.ends_with(".json")).collect();
     let mut skipped = 0;
@@ -403,23 +461,22 @@ fn search_chats(query: &Query, places: &[Where], threads: &Path, stop: &AtomicBo
             } else {
                 continue;
             };
-            let file = threads.join(name);
-            let Ok(meta) = file.symlink_metadata() else { continue };
-            if !meta.is_file() {
-                continue;
-            }
-            if meta.len() > MOST_THREAD_FILE {
-                skipped += 1;
-                continue;
-            }
-            let Some(saved) = read_real(&file, MOST_THREAD_FILE).and_then(|t| serde_json::from_slice::<serde_json::Value>(&t).ok()) else { continue };
-            for (index, item) in saved["items"].as_array().map(Vec::as_slice).unwrap_or_default().iter().enumerate() {
-                let said = item["text"].as_str().unwrap_or_default();
-                let detail = item["detail"].as_str().unwrap_or_default();
-                let (who, text) = match item["kind"].as_str().unwrap_or_default() {
-                    "you" => ("You", said.to_string()),
-                    "agent" => ("Agent", said.to_string()),
-                    "tool" => ("Step", format!("{said}\n{detail}")),
+            let data = match read_real(&dir, name, MOST_THREAD_FILE) {
+                Ok(data) => data,
+                Err(error) => {
+                    if error.kind() == std::io::ErrorKind::FileTooLarge {
+                        skipped += 1;
+                    }
+                    continue;
+                }
+            };
+            let Some(items) = messages(&data) else { continue };
+            for (index, item) in items.iter().enumerate() {
+                let said = item.text.as_ref();
+                let (who, text) = match item.kind.as_ref() {
+                    "you" => ("You", Cow::Borrowed(said)),
+                    "agent" => ("Agent", Cow::Borrowed(said)),
+                    "tool" => ("Step", Cow::Owned(format!("{said}\n{}", item.detail))),
                     // A notice from co:op is not something anyone said.
                     _ => continue,
                 };
@@ -603,26 +660,43 @@ fn search_code(query: &Query, places: &[Where], stop: &AtomicBool, found: &mut F
 /// until then is returned and should be dropped by the caller.
 pub fn run(query: &Query, places: &[Where], notes: &[Note], threads: &Path, stop: &AtomicBool) -> Found {
     let mut found = Found::default();
-    if query.terms.is_empty() {
+    if query.terms.is_empty() || stop.load(Ordering::Relaxed) {
         return found;
     }
-    let places: Vec<Where> =
-        places.iter().filter(|p| query.project.as_ref().is_none_or(|want| p.name.to_lowercase().contains(want.as_str()))).cloned().collect();
-    if query.wants(Source::Tasks) {
-        search_tasks(query, &places, stop, &mut found);
-    }
-    if query.wants(Source::Chats) {
-        search_chats(query, &places, threads, stop, &mut found);
-    }
-    if query.wants(Source::Notes) {
-        search_notes(query, &places, notes, &mut found);
-    }
-    if query.wants(Source::Commits) {
-        search_commits(query, &places, stop, &mut found);
-    }
-    if query.wants(Source::Code) {
-        search_code(query, &places, stop, &mut found);
-    }
+    let selected: Vec<Where>;
+    let places = if let Some(want) = &query.project {
+        selected = places.iter().filter(|p| p.name.to_lowercase().contains(want.as_str())).cloned().collect();
+        selected.as_slice()
+    } else {
+        places
+    };
+    // Git and the archive each account for much of a large search. Overlap
+    // them on one extra worker, then append in the usual source order.
+    let mut git = Found::default();
+    std::thread::scope(|scope| {
+        if query.wants(Source::Commits) || query.wants(Source::Code) {
+            scope.spawn(|| {
+                if query.wants(Source::Commits) {
+                    search_commits(query, places, stop, &mut git);
+                }
+                if query.wants(Source::Code) {
+                    search_code(query, places, stop, &mut git);
+                }
+            });
+        }
+        if query.wants(Source::Tasks) {
+            search_tasks(query, places, stop, &mut found);
+        }
+        if query.wants(Source::Chats) {
+            search_chats(query, places, threads, stop, &mut found);
+        }
+        if query.wants(Source::Notes) {
+            search_notes(query, places, notes, &mut found);
+        }
+    });
+    found.hits.extend(git.hits);
+    found.more.extend(git.more);
+    found.notes.extend(git.notes);
     found
 }
 
@@ -869,6 +943,21 @@ mod tests {
     }
 
     #[test]
+    fn messages_keep_escapes_and_indices_in_older_chats() {
+        let items = messages(br#"{"items":[{"kind":"you","text":"line\nnext"},{"kind":"tool","detail":"ok"}]}"#).unwrap();
+        assert_eq!(items[0].text, "line\nnext");
+        assert!(matches!(items[1].detail, Cow::Borrowed("ok")));
+        let older = messages(br#"{"items":[null,{"kind":"agent","text":"found","detail":false}]}"#).unwrap();
+        assert_eq!(older[1].text, "found");
+        assert_eq!(older[1].detail, "");
+        let arrays = messages(br#"{"items":[["agent","ignored"],{"kind":"agent","text":"ok"}]}"#).unwrap();
+        assert_eq!(arrays[0].kind, "");
+        assert_eq!(arrays[1].text, "ok");
+        assert!(messages(br#"[[{"kind":"agent","text":"ignored"}]]"#).is_none());
+        assert!(messages(b"{").is_none());
+    }
+
+    #[test]
     fn every_source_is_searched_and_two_checkouts_of_one_name_stay_apart() {
         let fx = Fixture::new("all");
         let notes = [
@@ -876,6 +965,9 @@ mod tests {
             Note { project: "api-one".into(), fork: "gone".into(), at: "a:1".into(), text: "webhook signature on a fork that is gone".into() },
         ];
         let all = fx.run(r#""webhook signature""#, &notes);
+        let mut sources: Vec<_> = all.hits.iter().map(|h| h.source).collect();
+        sources.dedup();
+        assert_eq!(sources, Source::ALL);
         // Two tasks in each of two projects; one row per task.
         assert_eq!(count(&all, Source::Tasks), 4);
         // Per project: the Super Agent, one task and one fork, each with the person's message
@@ -922,6 +1014,18 @@ mod tests {
         assert_eq!(count(&fx.run("webhook signature in:tasks", &[]), Source::Tasks), 0);
         // Searching a task that moved away does not put its folder back.
         assert!(!dir.join(".agent/tasks/00_todo/open-task").exists());
+        let archived = old.with_file_name("moved");
+        std::fs::rename(&old, &archived).unwrap();
+        std::fs::write(archived.join("log.md"), "webhook signature").unwrap();
+        std::os::unix::fs::symlink(&archived, &old).unwrap();
+        assert_eq!(count(&fx.run("webhook signature in:tasks", &[]), Source::Tasks), 0);
+        let prefix = thread_prefix(&fx.places[0].dir);
+        let thread = |of: &str| fx.root.join("threads").join(format!("{prefix}{of}.json"));
+        File::create(thread("project")).unwrap().set_len(MOST_THREAD_FILE + 1).unwrap();
+        std::os::unix::fs::symlink(thread("project"), thread("old-task")).unwrap();
+        let chats = fx.run("webhook signature in:chats", &[]);
+        assert_eq!(chats.notes, ["1 very long conversation was not searched."]);
+        assert_eq!(count(&chats, Source::Chats), 4);
         // A removed project's conversations are not searched once it is not listed.
         let none: Vec<Where> = Vec::new();
         assert!(run(&parse("webhook"), &none, &[], &fx.root.join("threads"), &AtomicBool::new(false)).hits.is_empty());

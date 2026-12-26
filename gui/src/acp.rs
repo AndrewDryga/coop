@@ -1140,9 +1140,17 @@ impl Thread {
     /// 0 for one that cannot change any more. Only the newest item grows or is replaced, and a
     /// step of the answer in progress gets its title and details late.
     pub fn version(&self, ix: usize) -> u64 {
-        let items = locked(&self.items);
-        let open = ix + 1 >= items.len() || (ix >= self.settled.load(Ordering::Relaxed) && matches!(items.get(ix), Some(Item::Tool(_))));
-        if open { self.rev() } else { 0 }
+        self.versions(self.rev())(&locked(&self.items), ix)
+    }
+
+    /// Capture before reading the item snapshot. A step that settles while
+    /// the frame is being drawn will get its final version on the next frame.
+    pub fn versions(&self, rev: u64) -> impl Fn(&[Item], usize) -> u64 {
+        let settled = self.settled.load(Ordering::Relaxed);
+        move |items, ix| {
+            let open = ix + 1 >= items.len() || (ix >= settled && matches!(items.get(ix), Some(Item::Tool(_))));
+            if open { rev } else { 0 }
+        }
     }
 
     /// The person has what was said on screen.
@@ -3048,6 +3056,11 @@ mod tests {
         assert_eq!((t.version(0), t.version(1), t.version(2)), (0, 0, 0));
         // A step of this answer can still get its title or result; the newest item can grow.
         assert_eq!((t.version(3), t.version(4)), (rev, rev));
+        let versions = t.versions(rev);
+        let items = t.items();
+        t.push(Item::Tool("next".into()));
+        assert_eq!(versions(&items, 4), rev);
+        assert_eq!(t.version(4), 0);
         assert_ne!(Thread::shown(Vec::new(), State::Off).key(), t.key());
     }
 

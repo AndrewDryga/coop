@@ -83,12 +83,23 @@ fn recent_rate(link: &Link, live: bool, at: f64) -> f32 {
     link.hist.pts.back().filter(|(t, _)| live && at - t < 5.).map_or(0., |&(_, rate)| rate)
 }
 
+fn source_rates(w: &World, at: f64) -> Vec<f32> {
+    let mut rates = vec![0.0; w.net.sources.len()];
+    for link in &w.net.links {
+        if let Some(source) = w.net.sources.get(link.src) {
+            rates[link.src] += recent_rate(link, source.live, at);
+        }
+    }
+    rates
+}
+
 fn reached(w: &World, scope: &Scope, sources: &[usize]) -> Vec<Reached> {
     let mut out: Vec<Reached> = Vec::new();
     let at = now();
+    let positions = w.source_positions(sources);
     let mut slot: Vec<Option<usize>> = vec![None; w.net.dests.len()];
     for (link, l) in w.net.links.iter().enumerate() {
-        let (Some(pos), Some(dest)) = (sources.iter().position(|s| *s == l.src), w.net.dests.get(l.dst)) else { continue };
+        let (Some(pos), Some(dest)) = (positions.get(l.src).copied().flatten(), w.net.dests.get(l.dst)) else { continue };
         let i = *slot[l.dst].get_or_insert_with(|| {
             out.push(Reached {
                 dest: dest.clone(),
@@ -629,9 +640,10 @@ fn diagram(shell: &Shell, w: &World, sources: &[usize], hosts: &[Reached], cx: &
     }
     let height = (TOP + frame_h + 16.0).max(y + 10.0).max(260.0);
 
+    let rates = source_rates(w, now_t);
     let source_nodes = sources.iter().enumerate().filter_map(|(pos, &si)| {
         let s = w.net.sources.get(si)?;
-        let rate: f32 = w.net.links.iter().filter(|l| l.src == si).map(|l| recent_rate(l, s.live, now_t)).sum::<f32>();
+        let rate = rates[si];
         let on = shell.scope.run.as_deref() == Some(s.run.as_str());
         let (project, run) = (s.project.clone(), s.run.clone());
         Some(
@@ -3777,6 +3789,12 @@ mod tests {
         assert_eq!(recent_rate(&link, true, 31.), 3.);
         assert_eq!(recent_rate(&link, false, 31.), 0.);
         assert_eq!(recent_rate(&link, true, 40.), 0.);
+        let mut w = World::default();
+        w.net.sources = vec![NetSource { live: true, ..Default::default() }, NetSource::default()];
+        w.net.links = vec![link.clone(), Link { src: 1, ..link.clone() }, link];
+        assert_eq!(source_rates(&w, 31.), [6., 0.]);
+        assert_eq!(source_rates(&w, 40.), [0., 0.]);
+        assert_eq!(w.source_positions(&[1]), [None, Some(0)]);
     }
 
     #[test]

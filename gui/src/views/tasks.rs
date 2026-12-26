@@ -7134,6 +7134,7 @@ fn talk_rows(
     let said: Vec<usize> = (0..items.len()).filter(|&at| matches!(items[at], Item::You(_) | Item::Agent(_))).collect();
     let mut answered = std::collections::HashMap::new();
     let mut folded = std::collections::HashMap::new();
+    let version_of = thread.versions(rev);
     for pair in said.windows(2) {
         let (Item::Agent(text), Item::You(reply)) = (&items[pair[0]], &items[pair[1]]) else { continue };
         if !crate::markdown::has_ask(text) || !reply.starts_with("> ") {
@@ -7141,7 +7142,7 @@ fn talk_rows(
         }
         let Some((answers, rest)) = crate::markdown::answers(reply) else { continue };
         let at = pair[0];
-        let blocks = shell.blocks((thread.key(), at), thread.version(at), text, &thread.spec.dir);
+        let blocks = shell.blocks((thread.key(), at), version_of(items, at), text, &thread.spec.dir);
         if answers
             .iter()
             .all(|a| blocks.iter().any(|b| matches!(b, crate::markdown::Block::Ask { question, .. } if *question == a.question)))
@@ -7207,6 +7208,7 @@ pub fn said(
     use crate::acp::{Item, State};
     // Read before the items: a change between the two is then drawn again next frame.
     let rev = thread.rev();
+    let version_of = thread.versions(rev);
     let items = thread.items();
     let state = thread.state();
     let busy = thread.busy();
@@ -7290,17 +7292,27 @@ pub fn said(
     let lit = shell.talk_marked.get().filter(|m| m.0 == key && m.2 > crate::model::now()).map(|m| m.1);
     // The message that waits for the box is in the queue, under the conversation.
     let held = thread.held().map(|h| h.0);
+    let unfold = crate::steps_unfolded();
     for &(ix, end) in talk.rows.iter() {
         if held == Some(ix) {
             continue;
         }
         let last = !busy && talk.last_said == Some(ix);
-        let opened = crate::steps_unfolded() || shell.steps_open.borrow().contains(&(key, ix));
+        let opened = unfold || shell.steps_open.borrow().contains(&(key, ix));
         let shows = {
             use std::hash::{Hash, Hasher};
             let mut hash = std::collections::hash_map::DefaultHasher::new();
             let coop_last = ix + 2 >= items.len();
-            (end, thread.version(end - 1), answered.contains_key(&ix), folded.contains_key(&ix), last, blocked && !busy, opened, coop_last)
+            (
+                end,
+                version_of(&items, end - 1),
+                answered.contains_key(&ix),
+                folded.contains_key(&ix),
+                last,
+                blocked && !busy,
+                opened,
+                coop_last,
+            )
                 .hash(&mut hash);
             hash.finish()
         };
@@ -7528,7 +7540,7 @@ pub fn said(
                 let tops = tops.clone();
                 let k: usize = asked;
                 asked += 1;
-                let version = thread.version(ix);
+                let version = version_of(&items, ix);
                 let rich = shell.said_rich((key, ix), version, text, &thread.spec.dir);
                 div()
                     .id(("question", k))
@@ -7557,7 +7569,7 @@ pub fn said(
                     .into_any_element()
             }
             Item::Agent(text) => {
-                let version = thread.version(ix);
+                let version = version_of(&items, ix);
                 let blocks = shell.blocks((key, ix), version, text, &thread.spec.dir);
                 // A question can be answered while it is the last thing said.
                 let asking = last.then_some(thread);
@@ -7641,7 +7653,7 @@ pub fn said(
                                 }),
                         );
                         if shown && let Some(detail) = thread.detail(at) {
-                            let version = thread.version(at);
+                            let version = version_of(&items, at);
                             let blocks = shell.blocks(dkey, version, &detail, &thread.spec.dir);
                             run = run.child(
                                 div()
@@ -8801,15 +8813,25 @@ impl Shell {
                     looping: w.runs.iter().any(|r| r.project == p.name && r.kind == RunKind::Loop),
                     secrets: p.secrets.as_ref().map(|s| s.entries.clone()).unwrap_or_default(),
                     approval_waits: p.policy.as_ref().is_some_and(|policy| policy.pending.is_some()),
-                    tagged: w.shipped.iter().filter(|c| c.project == p.name).fold(HashMap::new(), |mut n, c| {
-                        *n.entry(c.task.clone()).or_insert(0) += 1;
-                        n
-                    }),
-                    commits: w.shipped.iter().chain(&w.history).filter(|c| c.project == p.name).map(|c| (c.sha.clone(), c.subject.clone())).collect(),
+                    tagged: HashMap::new(),
+                    commits: Vec::new(),
                 };
                 (p.name.clone(), known)
             })
             .collect();
+        // Keep shipped rows first, including duplicates. A short commit
+        // prefix can be ambiguous across the two lists.
+        for c in &w.shipped {
+            if let Some(p) = facts.projects.get_mut(&c.project) {
+                *p.tagged.entry(c.task.clone()).or_insert(0) += 1;
+                p.commits.push((c.sha.clone(), c.subject.clone()));
+            }
+        }
+        for c in &w.history {
+            if let Some(p) = facts.projects.get_mut(&c.project) {
+                p.commits.push((c.sha.clone(), c.subject.clone()));
+            }
+        }
     }
 
     /// How one offer reads and whether it can be pressed: what it names by its title, why not
@@ -9171,6 +9193,7 @@ impl Shell {
             if self.decides_read.borrow_mut().insert(t.key(), mark) == Some(mark) {
                 continue;
             }
+            let version_of = t.versions(mark.0);
             let items = t.items();
             let from = items.iter().rposition(|i| matches!(i, Item::You(_))).map_or(0, |at| at + 1);
             for (at, item) in items.iter().enumerate().skip(from) {
@@ -9179,7 +9202,7 @@ impl Shell {
                     continue;
                 }
                 // The parts are numbered as `rich_view` numbers them.
-                for (bi, block) in self.blocks((t.key(), at), t.version(at), text, &t.spec.dir).iter().enumerate() {
+                for (bi, block) in self.blocks((t.key(), at), version_of(&items, at), text, &t.spec.dir).iter().enumerate() {
                     let crate::markdown::Block::Actions(offers) = block else { continue };
                     for (k, (_, about)) in offers.iter().enumerate().filter(|(_, offer)| offer.0 == "decide") {
                         let look = self.offer_look(t.key(), &t.spec.dir, "decide", about, false);

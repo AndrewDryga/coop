@@ -12793,7 +12793,7 @@ impl Shell {
     fn rail(&self, w: &World, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         // A click in the sidebar gives it the arrow keys; one in the page takes them back.
         let root = self.panel_root(Panel::Sidebar, div().w(px(RAIL)).h_full().flex_none(), window, cx);
-        let waiting = views::needs::row_count(w, &w.needs_in(&self.scope).collect::<Vec<_>>());
+        let waiting = views::needs::row_count(&w.needs_in(&self.scope).collect::<Vec<_>>());
         // The queue at a glance, for the Tasks row: how the open tasks split between being
         // worked, blocked and waiting their turn.
         let queue = views::tasks::task_projects(w, &self.scope).into_iter().fold([0u32; 3], |mut c, p| {
@@ -13038,7 +13038,8 @@ impl Shell {
                 None => !elsewhere && self.scope.project.as_deref() == Some(p.name.as_str()) && self.scope.run.is_none(),
             };
             let running = w.runs_for(&p.name);
-            let (waits, waits_words) = views::needs::kind_counts(w, &w.needs.iter().filter(|n| n.project == p.name).collect::<Vec<_>>());
+            let project_needs: Vec<_> = w.needs.iter().filter(|n| n.project == p.name).collect();
+            let (waits, waits_words) = views::needs::kind_counts(&project_needs);
             let needs: usize = waits.iter().map(|k| k.1).sum();
             let open = p.active_counts()[0] + p.counts[1];
             let (name, gone) = (p.name.clone(), p.name.clone());
@@ -13141,8 +13142,7 @@ impl Shell {
                     .into_any_element(),
             );
             let runs: Vec<&Run> = w.runs.iter().filter(|r| r.project == p.name).collect();
-            let needs: Vec<&Need> = w.needs.iter().filter(|n| n.project == p.name).collect();
-            let (mut shown, mut folded) = rail_runs(&runs, &needs, self.scope.run.as_deref());
+            let (mut shown, mut folded) = rail_runs(&runs, &project_needs, self.scope.run.as_deref());
             let unfolded = folded > 0 && self.rail_open.contains(&p.name);
             if unfolded {
                 (shown, folded) = ((0..runs.len()).collect(), 0);

@@ -521,6 +521,13 @@ impl Session {
         self.lock().done
     }
 
+    /// The same success condition as the review panel, without rebuilding
+    /// its file diffs and rule lists on every frame.
+    pub fn approved(&self) -> bool {
+        let state = self.lock();
+        state.done == Some(true) && state.failed.is_none()
+    }
+
     /// The person pressed Decline: nothing was approved, by their choice.
     pub fn declined(&self) -> bool {
         self.lock().declined
@@ -2107,6 +2114,7 @@ esac
         let refused = session.review();
         assert_eq!((refused.done, refused.question.as_deref(), refused.unread), (Some(false), None, false));
         assert!(refused.settings_preview().is_none(), "a kept preview would offer Save and approve");
+        assert!(!session.approved());
         let rules = refused.parts.iter().find(|p| p.title == "Network rules").unwrap();
         assert_eq!(rules.rows.iter().map(|r| r.text.as_str()).collect::<Vec<_>>(), ["tls://github.com:443"]);
         session.answer(true);
@@ -2898,6 +2906,7 @@ esac
             session.answer_all(yes);
             assert_eq!(session.host_files_args(), ["approve", "--host-files-digest", "files", if yes { "--yes" } else { "--no" }]);
             assert_eq!((session.done(), session.declined()), (Some(yes), !yes));
+            assert_eq!(session.approved(), yes);
         }
         // Files that changed under the button are answered by nothing.
         let session = Session::simulated("p", Some(doc));

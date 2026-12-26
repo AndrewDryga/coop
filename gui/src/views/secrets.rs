@@ -1809,7 +1809,7 @@ impl Shell {
     pub fn note_approvals(&mut self) {
         // Only an approval the person gave in this window counts: a project file an agent put
         // back by itself, or a decline, tells no agent to go on.
-        if let Some(session) = self.approve.as_ref().filter(|s| self.approval_fork.is_none() && !self.approval_files && s.review().done == Some(true)) {
+        if let Some(session) = self.approve.as_ref().filter(|s| self.approval_fork.is_none() && !self.approval_files && s.approved()) {
             self.approved_here.insert(session.project.clone());
         }
         if !self.approval_watch.borrow().is_empty() {

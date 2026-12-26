@@ -1228,9 +1228,21 @@ fn project_needs(parts: &Parts) -> Vec<Need> {
 /// Two tasks can ask the same question for the same reason. Their rows then name their tasks,
 /// so the list never shows one row twice.
 pub fn tell_apart(needs: &mut [Need], task_title: impl Fn(&Need) -> Option<String>) {
-    let same = |a: &Need, b: &Need| a.kind == NeedKind::Decision && a.kind == b.kind && a.project == b.project && a.title == b.title && a.detail == b.detail;
-    let twins: Vec<usize> = (0..needs.len()).filter(|&i| needs.iter().enumerate().any(|(j, other)| i != j && same(&needs[i], other))).collect();
-    for i in twins {
+    let mut seen = HashMap::new();
+    let mut twins = vec![false; needs.len()];
+    for (i, n) in needs.iter().enumerate() {
+        if n.kind == NeedKind::Decision {
+            let key = (&n.project, &n.title, &n.detail);
+            if let Some(other) = seen.insert(key, i) {
+                twins[other] = true;
+                twins[i] = true;
+            }
+        }
+    }
+    for (i, twin) in twins.into_iter().enumerate() {
+        if !twin {
+            continue;
+        }
         if let Some(title) = task_title(&needs[i]).filter(|title| *title != needs[i].title) {
             needs[i].detail = format!("Blocks: {title}");
         }
@@ -2948,7 +2960,7 @@ fn read_worktree(live: &Live, path: &str) {
     let same = parts.projects.iter().any(|p| p.project.path == path && p.project.worktree.as_ref() == Some(&read));
     drop(parts);
     if !same {
-        live.update(|parts| {
+        live.update_parts(Change::Status, |parts| {
             if let Some(p) = parts.projects.iter_mut().find(|p| p.project.path == path) {
                 p.project.worktree = Some(read);
             }
@@ -6146,7 +6158,7 @@ fn follow_all(live: Arc<Live>) {
 /// A watcher that exits before its first line otherwise leaves the board reading
 /// forever. The next accepted document replaces both warnings and the old data.
 fn status_interrupted(live: &Live, path: &str) {
-    live.update(|parts| {
+    live.update_parts(Change::Status, |parts| {
         let Some(p) = parts.projects.iter_mut().find(|p| p.project.path == path) else { return };
         let project = &mut p.project;
         let warning = "Status unavailable. Trying again. Any cards shown are from the last successful read.";
@@ -6245,7 +6257,7 @@ impl HistoryReader {
         let moved = refs.is_some() && refs != self.refs_seen;
         let tags = if moved { self.releases.read(path, head.as_deref()) } else { None };
         if let Some((tags, unreleased)) = &tags {
-            live.update(|parts| {
+            live.update_parts(Change::Status, |parts| {
                 if let Some(p) = parts.projects.iter_mut().find(|p| active.load(Ordering::Acquire) && p.project.path == path) {
                     (p.project.releases, p.project.unreleased) = (tags.clone(), unreleased.clone());
                 }
@@ -6412,7 +6424,7 @@ fn watch_project(live: Arc<Live>, path: String, active: Arc<AtomicBool>) {
             // computing patch statistics and matching commits to forks.
             let github = github_of(&path);
             if !github.is_empty() {
-                live.update(|parts| {
+                live.update_parts(Change::Status, |parts| {
                     if active.load(Ordering::Acquire)
                         && let Some(p) = parts.projects.iter_mut().find(|p| p.project.path == path)
                     {
@@ -9622,9 +9634,19 @@ mod tests {
             task: Some(id.into()),
             fork: None,
         };
-        let mut needs = vec![ask("one", "Pick a color"), ask("two", "Pick a color"), ask("three", "Pick a size")];
+        let mut needs = vec![
+            ask("one", "Pick a color"),
+            ask("two", "Pick a color"),
+            ask("three", "Pick a size"),
+            Need { project: "other".into(), ..ask("four", "Pick a color") },
+            Need { kind: NeedKind::Reply, ..ask("five", "Pick a color") },
+            ask("six", "Pick a color"),
+        ];
         tell_apart(&mut needs, |n| n.task.clone());
-        assert_eq!(needs.iter().map(|n| n.detail.as_str()).collect::<Vec<_>>(), ["Blocks: one", "Blocks: two", "Pick a size"]);
+        assert_eq!(
+            needs.iter().map(|n| n.detail.as_str()).collect::<Vec<_>>(),
+            ["Blocks: one", "Blocks: two", "Pick a size", "Pick a color", "Pick a color", "Blocks: six"]
+        );
     }
 
     #[test]

@@ -4113,7 +4113,18 @@ impl World {
                 })
     }
 
+    /// A link stores a source index, while the diagram draws positions
+    /// within the selection. Resolve the mapping once per traversal.
+    pub fn source_positions(&self, sources: &[usize]) -> Vec<Option<usize>> {
+        let mut positions = vec![None; self.net.sources.len()];
+        for (pos, &src) in sources.iter().enumerate() {
+            positions[src] = Some(pos);
+        }
+        positions
+    }
+
     pub fn network_counts(&self, scope: &Scope, sources: &[usize]) -> NetworkCounts {
+        let positions = self.source_positions(sources);
         let past = || self.net.past.iter().filter(|s| scope.has_run(&s.project, &s.run));
         let shown = || sources.iter().map(|&i| &self.net.sources[i]).chain(past());
         let missing = self.missing_network_records(scope);
@@ -4122,7 +4133,10 @@ impl World {
             .net
             .links
             .iter()
-            .filter(|l| sources.contains(&l.src) && self.net.dests.get(l.dst).is_some_and(|d| d.verdict == Verdict::Allowed))
+            .filter(|l| {
+                positions.get(l.src).is_some_and(Option::is_some)
+                    && self.net.dests.get(l.dst).is_some_and(|d| d.verdict == Verdict::Allowed)
+            })
             .map(|l| l.conns as u64)
             .sum::<u64>()
             + past().filter_map(|s| s.totals.connections).sum::<u64>();

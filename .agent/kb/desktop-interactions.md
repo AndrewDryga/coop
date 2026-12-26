@@ -279,6 +279,12 @@ takes parts, then the world, and the window froze when both met. Look commits up
 with `World::commit`, which falls back from `shipped` to `history`. While more
 commits can come (rows not drawn yet, or `history_more` names a project), the
 list ends with a `ui::scramble` row, so its end never looks like the history's.
+
+Use `Change::Status` for worktree details, warnings, release labels and the GitHub URL.
+It refreshes projects while keeping the existing commit lists. Changes to project
+membership, names or history still need a full rebuild. Review groups commits by
+repository once per render. Keep the original row indices for folding and paging.
+
 `read_log` and `live::commit_show` pass `--diff-merges=first-parent`: git log prints no diff
 for a merge, and git show's combined diff holds only hand-resolved lines, so a clean merge read
 as +0 −0 and "No text changed". The walk itself stays without `--first-parent`. Every app git
@@ -1159,6 +1165,8 @@ marks resolved while the app was closed, removes the record. Read such an ID wit
 number.
 
 ## Changelog
+
+- 2026-12-25. Recorded when status updates can keep history and how Review preserves row identity.
 
 - 2026-12-25. The real setup probe assumed the first file opened automatically.
   Shared the group and file actions with the simulated window check.

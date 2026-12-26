@@ -621,7 +621,7 @@ pub fn render(shell: &Shell, w: &World, window: &Window, cx: &mut Context<Shell>
     let runs: Vec<&Run> = w.runs_in(scope).collect();
     let needs: Vec<&Need> = w.needs_in(scope).collect();
     // Counted in the rows Needs you lists: two questions on one task are one row.
-    let need_rows = super::needs::row_count(w, &needs);
+    let need_rows = super::needs::row_count(&needs);
 
     let mut parts = Vec::new();
     for (kind, one) in [(RunKind::Loop, "loop"), (RunKind::Fork, "fork"), (RunKind::Editor, "editor session"), (RunKind::Run, "box"), (RunKind::Task, "task")] {

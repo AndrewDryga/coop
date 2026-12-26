@@ -6047,6 +6047,42 @@ fn repos(w: &World) -> std::collections::HashMap<&str, String> {
     w.projects.iter().filter(|p| !p.worktree_of.is_empty()).map(|p| (p.name.as_str(), repo_name(w, &p.name))).collect()
 }
 
+fn repository<'a>(repos: &'a HashMap<&str, String>, name: &'a str) -> &'a str {
+    repos.get(name).map_or(name, String::as_str)
+}
+
+// Index the visible history once, including folded rows. Repositories with
+// outgoing commits come first, then the most recently shipped. Keep project
+// order for ties and the original row indices for selection and paging.
+fn commit_groups<'a>(
+    repos: &'a HashMap<&str, String>,
+    projects: &[&'a Project],
+    branches: &[(&Project, &Branch, Option<Vec<usize>>)],
+    commits: &[&'a Shipped],
+) -> Vec<(&'a str, Vec<usize>)> {
+    let mut groups: Vec<(&str, Vec<usize>)> = Vec::new();
+    let mut slots = HashMap::new();
+    let mut add = |name: &'a str, row: Option<usize>| {
+        let repo = repository(repos, name);
+        let index = *slots.entry(repo).or_insert_with(|| {
+            groups.push((repo, Vec::new()));
+            groups.len() - 1
+        });
+        if let Some(row) = row {
+            groups[index].1.push(row);
+        }
+    };
+    for p in projects {
+        add(&p.name, None);
+    }
+    for (i, c) in commits.iter().enumerate() {
+        add(&c.project, Some(i));
+    }
+    let waiting: std::collections::HashSet<_> = branches.iter().map(|(p, ..)| repository(repos, &p.name)).collect();
+    groups.sort_by_key(|(name, rows)| (!waiting.contains(name), rows.first().copied().unwrap_or(usize::MAX)));
+    groups
+}
+
 /// An unpushed branch under a search: `None` when it is not listed, `Some(None)` when its name or
 /// project matches and it lists its commits as usual, else the commits the search finds.
 fn branch_found(p: &Project, b: &Branch, typed: &str) -> Option<Option<Vec<usize>>> {
@@ -6154,15 +6190,17 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
     let unpushed_all: Vec<(&Project, &Branch)> = projects.iter().filter_map(|p| unpushed(p).map(|b| (*p, b))).collect();
     let branches: Vec<(&Project, &Branch, Option<Vec<usize>>)> =
         unpushed_all.iter().filter_map(|&(p, b)| branch_found(p, b, q).map(|found| (p, b, found))).collect();
+    let repositories = repos(w);
     let mut entries: Vec<&Project> = projects
         .iter()
         .copied()
         .filter(|p| listed_worktree(w, p) || branch_home(p, &shell.scope))
-        .filter(|p| holds(&p.name, q) || holds(&repo_name(w, &p.name), q) || p.branch.as_ref().is_some_and(|b| holds(&b.name, q)))
+        .filter(|p| {
+            holds(&p.name, q) || holds(repository(&repositories, &p.name), q) || p.branch.as_ref().is_some_and(|b| holds(&b.name, q))
+        })
         .collect();
     if !q.is_empty() {
-        let repos = repos(w);
-        commits.retain(|c| commit_found(c, q, repos.get(c.project.as_str()).map(String::as_str)));
+        commits.retain(|c| commit_found(c, q, repositories.get(c.project.as_str()).map(String::as_str)));
     }
     // Older commits read for a search: until they arrive, an empty list is not "Nothing matches".
     let reading = !q.is_empty() && live::reading_history();
@@ -6270,30 +6308,19 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
     let roots = entries.partition_point(|p| p.worktree_of.is_empty());
     // The list is one group per repository in view: its branch, what it has not pushed, its
     // worktrees, then what it shipped, folded. A search lists by kind.
-    let mut names: Vec<String> = Vec::new();
-    if q.is_empty() {
-        for name in projects.iter().map(|p| repo_name(w, &p.name)).chain(commits.iter().map(|c| repo_name(w, &c.project))) {
-            if !names.contains(&name) {
-                names.push(name);
-            }
-        }
-        // What waits for a push first, then by the newest commit shipped.
-        names.sort_by_key(|name| {
-            let waits = branches.iter().any(|(p, ..)| repo_name(w, &p.name) == *name);
-            (!waits, commits.iter().position(|c| repo_name(w, &c.project) == *name).unwrap_or(usize::MAX))
-        });
-    }
-    let grouped = !names.is_empty();
-    let groups: Vec<Option<&str>> = if grouped { names.iter().map(|n| Some(n.as_str())).collect() } else { vec![None] };
+    let groups = if q.is_empty() { commit_groups(&repositories, &projects, &branches, &commits) } else { Vec::new() };
+    let grouped = !groups.is_empty();
     if grouped && poll {
         shell.sync_actions(w, &[], 0, cx);
     }
     // One project needs no heading alone, but under the forks it does: its branch is not a fork.
-    if names.len() > 1 || (!names.is_empty() && !forks.is_empty()) {
-        list.push(section("Projects", names.len()).into_any_element());
+    if groups.len() > 1 || (grouped && !forks.is_empty()) {
+        list.push(section("Projects", groups.len()).into_any_element());
     }
-    for (gi, group) in groups.into_iter().enumerate() {
-    let in_group = |project: &str| group.is_none_or(|g| repo_name(w, project) == g);
+    // Search shows a single list across repositories.
+    let sections = groups.into_iter().map(|(name, rows)| (Some(name), rows)).chain((!grouped).then(|| (None, Vec::new())));
+    for (gi, (group, mine)) in sections.enumerate() {
+    let in_group = |project: &str| group.is_none_or(|g| repository(&repositories, project) == g);
     // Room between one repository's rows and the next.
     if grouped && gi > 0 {
         list.push(div().flex_none().h(px(theme::SPACE_8)).into_any_element());
@@ -6571,7 +6598,6 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
         );
     }
     // A group's shipped commits: folded until its row is pressed, or one of them is open.
-    let mine: Vec<usize> = if grouped { (0..commits.len()).filter(|&i| in_group(&commits[i].project)).collect() } else { Vec::new() };
     let open_at = match &shell.landing {
         Some(Landing::Commit { project, sha }) => mine.iter().position(|&i| commits[i].project == *project && commits[i].sha == *sha),
         _ => None,
@@ -9420,6 +9446,23 @@ mod shipped_tests {
         w.history.clear();
         w.history_key += 1;
         assert!(order.list(&w, &all).0.is_empty());
+    }
+
+    #[test]
+    fn folded_groups_keep_branch_priority_and_commit_order() {
+        let project =
+            |name: &str, of: &str| Project { name: name.into(), path: format!("/r/{name}"), worktree_of: of.into(), ..Default::default() };
+        let w = World {
+            projects: vec![project("idle", ""), project("main", ""), project("wt", "/r/main"), project("other", "")],
+            history: vec![commit("other", "a", 1, ""), commit("wt", "b", 2, ""), commit("main", "c", 3, ""), commit("older", "d", 4, "")],
+            ..Default::default()
+        };
+        let projects = w.projects.iter().collect::<Vec<_>>();
+        let commits = w.history.iter().collect::<Vec<_>>();
+        let repos = repos(&w);
+        let branch = Branch::default();
+        let groups = commit_groups(&repos, &projects, &[(projects[2], &branch, None)], &commits);
+        assert_eq!(groups, [("main", vec![1, 2]), ("other", vec![0]), ("older", vec![3]), ("idle", vec![])]);
     }
 
     #[test]
