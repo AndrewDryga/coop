@@ -1,8 +1,9 @@
 # Changelog
 
-## Unreleased
+## 20.0.5
 
-<!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
+- **Close editor sessions without waiting for a spare box.** On Apple Container, a box still starting when you closed the editor could wait three minutes for permission to run. co:op now cancels that wait. If the runtime stops responding during cleanup, co:op reports the failed check instead of saying the installation changed.
+- **Avoid false cleanup errors on Docker.** If Docker removes a box automatically as an editor session ends, co:op checks the original Docker daemon for that exact box before reporting a failure.
 
 ## 20.0.4
 
