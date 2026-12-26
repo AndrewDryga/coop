@@ -308,6 +308,44 @@ func TestSupportsInit(t *testing.T) {
 	}
 }
 
+func TestAppleBuildColorEnvironment(t *testing.T) {
+	t.Setenv("NO_COLOR", "") // Even an empty value configures the Apple builder.
+	t.Setenv("BUILDKIT_COLORS", "warning=yellow")
+	t.Setenv("NO_COLOR_TEST", "keep")
+	dir := t.TempDir()
+	for _, name := range []string{"container", "docker"} {
+		script := `#!/bin/sh
+printf '%s' "${NO_COLOR+set}:${BUILDKIT_COLORS-unset}:$NO_COLOR_TEST"
+`
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(script), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct{ name, arg, want string }{
+		{"container", "build", ":unset:keep"},
+		{"container", "run", "set:warning=yellow:keep"},
+		{"docker", "build", "set:warning=yellow:keep"},
+	} {
+		rt := Runtime{Name: filepath.Join(dir, tc.name)}
+		for _, method := range []string{"Run", "RunContext", "RunInterruptible"} {
+			var out strings.Builder
+			var code int
+			var err error
+			switch method {
+			case "Run":
+				code, err = rt.Run(nil, &out, nil, tc.arg)
+			case "RunContext":
+				code, err = rt.RunContext(t.Context(), nil, &out, nil, tc.arg)
+			case "RunInterruptible":
+				code, err = rt.RunInterruptible(t.Context(), nil, &out, nil, tc.arg)
+			}
+			if code != 0 || err != nil || out.String() != tc.want {
+				t.Errorf("%s %s %s: got %q, code %d, err %v, want %q", method, tc.name, tc.arg, out.String(), code, err, tc.want)
+			}
+		}
+	}
+}
+
 func TestRunExitCodes(t *testing.T) {
 	// Use coreutils true/false as stand-in runtimes to exercise exit handling
 	// without needing a real container daemon.

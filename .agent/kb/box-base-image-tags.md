@@ -3,7 +3,7 @@ name: box-base-image-tags
 description: co:op's shared base is tagged by its box definition so two co:op versions on one host keep their own; why there is no :latest alias, how an upgrade is repaired, and what stays shared
 subsystem: box
 sources: [internal/box/build-module-git.sh, internal/box/reclaim.go, internal/box/derived_image.go, internal/box/network_setup.go, internal/runtime/docker.go, internal/runtime/runtime.go, internal/box/project_preparation.go, internal/box/network_admission.go, internal/box/network_qualification.go, internal/box/filtered.go, internal/box/image.go, internal/box/staleness.go, internal/box/locked_image.go, internal/cli/launch_box.go, internal/cli/commands.go, internal/cli/loop_cmd.go, internal/cli/cli.go, internal/cli/build_cmd.go, internal/cli/project_build.go, internal/cli/selfupdate.go, internal/runtime/project_build.go, internal/cli/eval_cmd.go, internal/cli/session_cmd.go, internal/forkctl/host.go, internal/forkctl/merge.go, internal/sessionsvc/service.go, internal/cli/tempreap.go, internal/box/run.go, internal/box/gone_checkouts.go]
-updated: 2026-12-24
+updated: 2026-12-26
 ---
 
 `COOP_BASE_IMAGE` defaults to the bare repository `coop-box`, which `box.ResolveBaseImage` (run
@@ -146,8 +146,17 @@ its images (`ReapGoneCheckouts`, gone_checkouts.go), but only when every tag is 
 checkout: its `<project>-filtered:<16 hex>` tags, or its `coop-<folder>:latest` name while no
 checkout that is still there builds under the same folder name. A container created from it keeps it.
 
+Apple Container 1.8 shares a builder across projects. Its
+[startup check](https://github.com/apple/container/blob/1.8.0/Sources/ContainerBuild/Builder%2BStart.swift)
+replaces the builder if even the presence of `NO_COLOR` or the value of
+`BUILDKIT_COLORS` changes. That closes the stream of an unrelated build.
+`Runtime.commandEnv` omits both variables only for Apple builds. The parent
+still controls the displayed colors through `buildOutput`. Other programs
+can still replace the builder by changing its configuration.
+
 ## Changelog
 
+- 2026-12-26 — Keep the desktop and terminal on the same Apple builder settings.
 - 2026-12-24 — Include the module helper script in both managed image definitions.
 - 2026-12-14 — project images carry their checkout, and the daily pass removes a gone checkout's
   (task 2026-12-14-remove-docker-volumes-images-and-per-run-service).

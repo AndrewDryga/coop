@@ -360,6 +360,17 @@ func (r Runtime) BuildPlatform() (platform string, flags []string, err error) {
 	return platform, []string{"--platform", platform}, nil
 }
 
+// Apple replaces its shared builder when color settings differ, aborting other
+// builds. Use the same builder defaults in the desktop app and the terminal.
+func (r Runtime) commandEnv(args []string) []string {
+	if len(args) == 0 || args[0] != "build" || !r.IsApple() {
+		return nil // inherit the caller's environment
+	}
+	return slices.DeleteFunc(os.Environ(), func(entry string) bool {
+		return strings.HasPrefix(entry, "NO_COLOR=") || strings.HasPrefix(entry, "BUILDKIT_COLORS=")
+	})
+}
+
 // Run executes the runtime with the given stdio and returns its exit code. A
 // non-zero exit code comes back with a nil error (the command ran to
 // completion); err is non-nil only when the process could not be started.
@@ -368,6 +379,7 @@ func (r Runtime) Run(stdin io.Reader, stdout, stderr io.Writer, args ...string) 
 	args = withSELinuxLabel(r.selinuxFor(args), args)
 	cmd := exec.Command(r.Name, args...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, stdout, stderr
+	cmd.Env = r.commandEnv(args)
 	return exitCode(r.Name, cmd.Run())
 }
 
@@ -378,6 +390,7 @@ func (r Runtime) RunContext(ctx context.Context, stdin io.Reader, stdout, stderr
 	args = withSELinuxLabel(r.selinuxFor(args), args)
 	cmd := exec.Command(r.Name, args...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, stdout, stderr
+	cmd.Env = r.commandEnv(args)
 	return runForegroundCommand(ctx, cmd)
 }
 
@@ -458,6 +471,7 @@ func (r Runtime) RunInterruptible(ctx context.Context, stdin io.Reader, stdout, 
 	args = withSELinuxLabel(r.selinuxFor(args), args)
 	cmd := exec.Command(r.Name, args...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, stdout, stderr
+	cmd.Env = r.commandEnv(args)
 	return runInterruptibleCommand(ctx, cmd)
 }
 

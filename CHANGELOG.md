@@ -4,6 +4,8 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- **co:op builds can overlap on Apple Container.** Starting a build in the terminal could interrupt a build in the Mac app with “Stream unexpectedly closed.” Both now use the same color settings for the shared builder.
+
 ## 20.0.0
 
 - **Agents and commands use private checkouts.** Ordinary edits sync while you work. co:op checks Git changes before bringing them back and keeps the private copy if the two sides conflict. Use `coop shell --list-checkouts` to find interrupted work and `--resume-checkout KEY` to continue it. See [Migrating to v20](MIGRATING.md#v2000) before upgrading.
