@@ -176,7 +176,7 @@ impl Thread {
                 change.attempts += 1;
                 change.requested = std::time::Instant::now();
                 w.switch = Some(change);
-                if writeln!(w.stdin, "{request}").and_then(|_| w.stdin.flush()).is_err() {
+                if !write_request(&mut locked(&w.stdin), &request) {
                     self.fail_switch(w);
                 }
                 None

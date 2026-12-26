@@ -2,8 +2,8 @@
 name: acp-thread-bindings
 description: an editor thread's native session moves with every provider/account switch; the binding is persisted per thread so a fresh coop acp reopens the transcript the conversation actually continued on
 subsystem: acp
-sources: [internal/acpproxy/bindings.go, internal/acpproxy/proxy.go, internal/acpctl/bindings.go, internal/acpctl/control.go, internal/cli/acp_cmd.go, internal/cli/session_tasks.go, internal/box/history.go, internal/box/native_home.go, internal/agent/antigravity.go, internal/acpproxy/e2e_test.go]
-updated: 2026-12-23
+sources: [internal/acpproxy/bindings.go, internal/acpproxy/proxy.go, internal/acpctl/bindings.go, internal/acpctl/control.go, internal/cli/acp_cmd.go, internal/cli/session_tasks.go, internal/box/history.go, internal/box/native_home.go, internal/agent/antigravity.go, internal/acpproxy/e2e_test.go, gui/src/acp.rs, gui/src/ui.rs]
+updated: 2026-12-25
 ---
 
 The editor knows a thread by one stable session id for its whole life. The box does not: every
@@ -87,7 +87,17 @@ It checks the source filename, preserves newer mappings and writes a completion 
 provider under binding custody. Forgetting a thread after that point survives restart. A
 provider whose home cannot be copied can retry independently of those already complete.
 
+The desktop keeps its own visible transcript alongside the provider binding.
+The dispatch receipt records a message that may have gone out. The first visible
+reply clears that uncertainty and starts a partial transcript. Later pieces share
+a trailing save at most 750 ms apart under normal I/O. Quit flushes active replies
+and waits up to five seconds for pending saves. Reopening a partial conversation
+keeps the visible text and marks unfinished steps interrupted. No prompt is
+replayed just because the app reopened.
+
 ## Changelog
+
+- 2026-12-25 — Documented desktop transcript checkpoints and interrupted turns.
 
 - 2026-12-23 — checked v4 provider receipts and binding replay across deletion and restart.
 - 2026-12-21 — a load answered with a fresh session now carries `_meta.coop.recreated: true` in its

@@ -466,8 +466,12 @@ struct Wire {
     previous_targets: std::collections::HashMap<String, String>,
     speeds: Option<Speeds>,
     changing_speed: Option<SpeedChange>,
-    stdin: std::process::ChildStdin,
+    stdin: Arc<Mutex<std::process::ChildStdin>>,
     child: Arc<Mutex<std::process::Child>>,
+}
+
+fn write_request(stdin: &mut std::process::ChildStdin, request: &Value) -> bool {
+    writeln!(stdin, "{request}").and_then(|_| stdin.flush()).is_ok()
 }
 
 struct SpeedChange {
@@ -503,6 +507,18 @@ impl Startup {
         let now = std::time::Instant::now();
         Self { label: "Checking the project", started: now, changed: now, active: true, retry: false, ended: None }
     }
+}
+
+struct Turn {
+    id: i64,
+    child: Arc<Mutex<std::process::Child>>,
+}
+
+#[derive(Clone, Copy)]
+pub enum StepState {
+    Running(std::time::Instant, bool),
+    Failed,
+    Interrupted,
 }
 
 struct Pending {
@@ -550,8 +566,6 @@ pub struct Thread {
     state: Mutex<State>,
     session: Mutex<String>,
     wire: Mutex<Option<Wire>>,
-    /// The newest step is a shell command.
-    commanding: AtomicBool,
     /// The agent said it only plans: codex's `collaboration_mode`.
     plans: AtomicBool,
     /// The commands the agent says it takes after `/`, each with what it does.
@@ -573,10 +587,13 @@ pub struct Thread {
     /// Last queued prompt for which the write may have started.
     dispatched: AtomicU64,
     unconfirmed: AtomicBool,
+    partial: AtomicBool,
+    saving_reply: AtomicBool,
+    stopping: AtomicBool,
     /// Work that must finish before the next message reaches the agent.
     ready: Mutex<Option<Box<dyn FnOnce() + Send>>>,
-    /// The id of the prompt the agent is answering.
-    turn: Mutex<Option<i64>>,
+    /// Reachable even while a large prompt fills the wire's input pipe.
+    turn: Mutex<Option<Turn>>,
     /// Why the last answer did not finish: it was stopped or failed.
     cut: Mutex<Option<String>>,
     /// The checkout as it was when the prompt went out.
@@ -607,8 +624,8 @@ pub struct Thread {
     /// What the agent sent with a step, as markdown: its command or file edit and what came back.
     /// Keyed by where the step is in `items`.
     details: Mutex<std::collections::HashMap<usize, String>>,
-    /// The steps the agent reported as failed, by where each is in `items`.
-    failed: Mutex<std::collections::HashSet<usize>>,
+    /// Steps other than successful ones, keyed by transcript row.
+    steps: Mutex<std::collections::BTreeMap<usize, StepState>>,
     /// What a command printed, sent piece by piece beside its step (Codex), and how it ended.
     terminal: Mutex<std::collections::HashMap<usize, (String, Option<String>, usize)>>,
     /// Set when the saved conversation was held with another agent than the one named now: the
@@ -653,7 +670,12 @@ pub fn finish_saves(limit: std::time::Duration) {
 
 /// The checkout's tracked and untracked changes and its commit, as text to compare.
 fn checkout(dir: &str) -> Option<String> {
-    let git = |args: &[&str]| crate::git::read(dir, args);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    let git = |args: &[&str]| {
+        let cmd = crate::git::reader(dir, args).ok()?;
+        let out = crate::git::output_within(cmd, deadline.checked_duration_since(std::time::Instant::now())?).ok()?;
+        out.status.success().then(|| crate::live::output_text(out.stdout))
+    };
     Some(format!("HEAD {}{}", git(&["rev-parse", "HEAD"]).unwrap_or_default(), git(&["status", "--porcelain"])?))
 }
 
@@ -809,7 +831,7 @@ impl Thread {
     pub fn open(spec: Spec) -> Arc<Thread> {
         let kept = std::fs::read_to_string(&spec.file).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()).unwrap_or(Value::Null);
         let mut details = std::collections::HashMap::new();
-        let mut failed = std::collections::HashSet::new();
+        let mut steps = std::collections::BTreeMap::new();
         let items = kept.get("items").and_then(Value::as_array).map(|a| {
             let mut items = Vec::new();
             for i in a {
@@ -822,7 +844,9 @@ impl Thread {
                     details.insert(items.len(), detail.to_string());
                 }
                 if i.get("failed").and_then(Value::as_bool) == Some(true) {
-                    failed.insert(items.len());
+                    steps.insert(items.len(), StepState::Failed);
+                } else if i["interrupted"] == true {
+                    steps.insert(items.len(), StepState::Interrupted);
                 }
                 items.push(match kind {
                     "you" => Item::You(text),
@@ -861,11 +885,12 @@ impl Thread {
             .collect();
         // A file written before the app kept them seals nothing: its newest answer is bound as it was then.
         let sealed = if kept_decides.is_some() { items.len() } else { 0 };
+        let partial = kept["partial"].as_bool().unwrap_or(false);
         Arc::new(Thread {
             command: Mutex::new(spec.argv.clone()),
             changing_target: AtomicBool::new(false),
             details: Mutex::new(details),
-            failed: Mutex::new(failed),
+            steps: Mutex::new(steps),
             terminal: Mutex::new(Default::default()),
             handed: Mutex::new(handed),
             spec,
@@ -884,7 +909,6 @@ impl Thread {
             state: Mutex::new(State::Off),
             session: Mutex::new(session),
             wire: Mutex::new(None),
-            commanding: AtomicBool::new(false),
             plans: AtomicBool::new(false),
             commands: Mutex::new(Arc::new(Vec::new())),
             speed: Mutex::new(None),
@@ -900,7 +924,10 @@ impl Thread {
             unconfirmed: AtomicBool::new(kept["unconfirmed"].as_bool().unwrap_or(false)),
             ready: Mutex::new(None),
             turn: Mutex::new(None),
-            cut: Mutex::new(None),
+            cut: Mutex::new(partial.then(|| "The reply was interrupted".to_string())),
+            partial: AtomicBool::new(partial),
+            saving_reply: AtomicBool::new(false),
+            stopping: AtomicBool::new(false),
             before: Mutex::new(None),
             briefed: AtomicBool::new(false),
             told: std::sync::atomic::AtomicU64::new(told),
@@ -986,21 +1013,40 @@ impl Thread {
         });
     }
 
-    /// Whether the agent reported this step as failed.
-    pub fn step_failed(&self, at: usize) -> bool {
-        locked(&self.failed).contains(&at)
+    pub fn step_state(&self, at: usize) -> Option<StepState> {
+        locked(&self.steps).get(&at).copied()
     }
 
-    /// Keeps a step's reported status. A later update of the same step can clear a failure.
+    pub fn step_failed(&self, at: usize) -> bool {
+        matches!(self.step_state(at), Some(StepState::Failed))
+    }
+
     pub fn note_status(&self, at: usize, update: &Value) {
+        let mut steps = locked(&self.steps);
         match update.get("status").and_then(Value::as_str) {
             Some("failed") => {
-                locked(&self.failed).insert(at);
+                steps.insert(at, StepState::Failed);
             }
-            Some(_) => {
-                locked(&self.failed).remove(&at);
+            Some("cancelled") => {
+                steps.insert(at, StepState::Interrupted);
             }
-            None => {}
+            Some("completed") => {
+                steps.remove(&at);
+            }
+            status if matches!(status, Some("pending" | "in_progress")) || update["sessionUpdate"] == "tool_call" => {
+                if !matches!(steps.get(&at), Some(StepState::Running(..))) {
+                    steps.insert(at, StepState::Running(std::time::Instant::now(), update["kind"] == "execute"));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn end_tools(&self) {
+        for state in locked(&self.steps).values_mut() {
+            if matches!(state, StepState::Running(..)) {
+                *state = StepState::Interrupted;
+            }
         }
     }
 
@@ -1027,6 +1073,9 @@ impl Thread {
     pub fn shown_in(dir: &str, items: Vec<Item>, state: State) -> Arc<Thread> {
         let t = Thread::open(Spec { dir: dir.to_string(), ..Spec::default() });
         t.settled.store(items.len(), Ordering::Relaxed);
+        if state == State::Working && matches!(items.last(), Some(Item::Tool(_))) {
+            locked(&t.steps).insert(items.len() - 1, StepState::Running(std::time::Instant::now(), false));
+        }
         *locked(&t.items) = Arc::new(items);
         *locked(&t.state) = state;
         t
@@ -1034,7 +1083,9 @@ impl Thread {
 
     #[cfg(feature = "shots")]
     pub fn show_command(&self) {
-        self.commanding.store(true, Ordering::Relaxed);
+        if let Some((_, StepState::Running(_, command))) = locked(&self.steps).iter_mut().next_back() {
+            *command = true;
+        }
     }
 
     #[cfg(feature = "shots")]
@@ -1422,6 +1473,8 @@ impl Thread {
         fresh.settled.store(said.len(), Ordering::Relaxed);
         *locked(&fresh.items) = said;
         *locked(&fresh.details) = locked(&old.details).clone();
+        *locked(&fresh.steps) = locked(&old.steps).clone();
+        fresh.end_tools();
         *locked(&fresh.decides) = locked(&old.decides).clone();
         fresh.sealed.store(old.sealed.load(Ordering::Relaxed), Ordering::Relaxed);
         locked(&fresh.session).clear();
@@ -1532,6 +1585,30 @@ impl Thread {
         });
     }
 
+    /// A provider reply proves delivery. Save its first visible part, then
+    /// coalesce bursts into one trailing save that quit also waits for.
+    fn reply_changed(self: &Arc<Self>) {
+        if self.spec.file.is_empty() || locked(&self.turn).is_none() {
+            return;
+        }
+        self.unconfirmed.store(false, Ordering::Release);
+        if !self.partial.swap(true, Ordering::AcqRel) {
+            self.save();
+        } else if !self.saving_reply.swap(true, Ordering::AcqRel) {
+            let thread = self.clone();
+            self.save_after(move || {
+                std::thread::sleep(std::time::Duration::from_millis(750));
+                thread.saving_reply.store(false, Ordering::Release);
+            });
+        }
+    }
+
+    pub fn flush_reply(self: &Arc<Self>) {
+        if self.partial.load(Ordering::Acquire) && self.busy() {
+            self.save();
+        }
+    }
+
     /// Writes the conversation to `spec.file`, as it is when the write starts. Saves run one at a
     /// time, so the last to run writes the newest.
     fn keep(&self) {
@@ -1545,7 +1622,7 @@ impl Thread {
             return false;
         }
         let items = locked(&self.items).clone();
-        let failed = locked(&self.failed).clone();
+        let steps = locked(&self.steps).clone();
         let details = {
             let all = locked(&self.details);
             let mut kept = std::collections::HashMap::new();
@@ -1575,8 +1652,10 @@ impl Thread {
                     if let Some(detail) = details.get(&at) {
                         step["detail"] = json!(detail);
                     }
-                    if failed.contains(&at) {
-                        step["failed"] = json!(true);
+                    match steps.get(&at) {
+                        Some(StepState::Failed) => step["failed"] = json!(true),
+                        Some(StepState::Running(..) | StepState::Interrupted) => step["interrupted"] = json!(true),
+                        None => {}
                     }
                     step
                 }
@@ -1602,6 +1681,7 @@ impl Thread {
             path,
             &json!({"session": session, "agent": agent_command(&locked(&self.command)),
                 "brief": self.told.load(Ordering::Relaxed), "usage": usage, "items": items, "decides": decides,
+                "partial": dispatch.is_none() && self.partial.load(Ordering::Acquire),
                 "dispatched": dispatch.unwrap_or_else(|| self.dispatched()), "unconfirmed": dispatch.is_some() || self.delivery_uncertain()
             })
             .to_string(),
@@ -1617,7 +1697,7 @@ impl Thread {
 
     fn write(&self, v: Value) -> bool {
         match locked(&self.wire).as_mut() {
-            Some(w) => writeln!(w.stdin, "{v}").and_then(|_| w.stdin.flush()).is_ok(),
+            Some(w) => write_request(&mut locked(&w.stdin), &v),
             None => false,
         }
     }
@@ -1684,6 +1764,7 @@ impl Thread {
                 return false;
             }
         }
+        self.partial.store(false, Ordering::Release);
         self.sending.store(delivery, Ordering::Release);
         self.away.store(false, Ordering::Relaxed);
         if let Some(who) = locked(&self.handed).take() {
@@ -1744,6 +1825,8 @@ impl Thread {
             this.changing_target.store(false, Ordering::Release);
             *wire = None;
             *locked(&this.turn) = None;
+            this.end_tools();
+            this.stopping.store(false, Ordering::Release);
             // Keep this turn busy until its brief is finished, without holding
             // the wire while the writer waits on the window's project list.
             let pending = locked(&this.pending).take();
@@ -1804,9 +1887,19 @@ impl Thread {
         *locked(&self.speed) = speed;
     }
 
-    /// Whether the newest step is a shell command, as the agent reports it.
-    pub fn runs_command(&self) -> bool {
-        self.commanding.load(Ordering::Relaxed)
+    pub fn live_tool(&self) -> Option<(usize, f64, bool)> {
+        locked(&self.steps).iter().rev().find_map(|(&row, state)| match state {
+            StepState::Running(start, command) => Some((row, start.elapsed().as_secs_f64(), *command)),
+            _ => None,
+        })
+    }
+
+    pub fn interrupted_reply(&self) -> bool {
+        self.partial.load(Ordering::Acquire) && !self.busy()
+    }
+
+    pub fn stopping(&self) -> bool {
+        self.stopping.load(Ordering::Acquire) || self.closing.load(Ordering::Acquire)
     }
 
     /// The agent is in plan mode: it plans and changes nothing.
@@ -1849,7 +1942,7 @@ impl Thread {
                 let request = json!({"jsonrpc":"2.0","id":id,"method":"session/set_config_option",
                     "params":{"sessionId":session,"configId":key,"value":value}});
                 w.changing_speed = Some(SpeedChange { id, speed, key, value, text, requested: std::time::Instant::now() });
-                if writeln!(w.stdin, "{request}").and_then(|_| w.stdin.flush()).is_err() {
+                if !write_request(&mut locked(&w.stdin), &request) {
                     let _ = locked(child).kill();
                 }
                 return;
@@ -1901,7 +1994,7 @@ impl Thread {
             if said.is_empty() { text } else { format!("{said}\n\n{text}") }
         };
         let id = self.ids.fetch_add(1, Ordering::Relaxed);
-        *locked(&self.turn) = Some(id);
+        *locked(&self.turn) = Some(Turn { id, child: child.clone() });
         let session = locked(&self.session).clone();
         let request = json!({"jsonrpc": "2.0", "id": id, "method": "session/prompt", "params": {"sessionId": session, "prompt": [{"type": "text", "text": said}]}});
         let delivery = self.sending();
@@ -1911,39 +2004,85 @@ impl Thread {
             let _ = locked(child).kill();
             return;
         }
-        // A failing flush can still deliver a complete request.
+        // Serialize writes without holding up the toolbar or Stop if the
+        // adapter stops draining a large prompt. Even a failed flush may deliver.
         self.unsent.store(false, Ordering::Release);
-        if writeln!(w.stdin, "{request}").and_then(|_| w.stdin.flush()).is_err() {
-            *locked(&self.turn) = None;
-            let _ = locked(child).kill();
-        } else {
-            self.unsent.store(false, Ordering::Release);
+        let input = w.stdin.clone();
+        let mut stdin = locked(&input);
+        drop(wire);
+        if write_request(&mut stdin, &request) {
             self.save();
+        } else {
+            let _ = locked(child).kill();
         }
     }
 
     /// Asks the agent to stop what it is doing. The conversation stays open.
-    pub fn cancel(&self) {
-        let session = locked(&self.session).clone();
-        let idle = locked(&self.turn).is_none();
-        if idle || !self.write(json!({"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": session}})) {
+    pub fn cancel(self: &Arc<Self>) {
+        if self.spec.argv.is_empty() || self.interrupt() != Some(true) {
             self.close();
         }
     }
 
-    /// Asks the agent to stop the answer in progress, for messages the person sends now. Unlike
-    /// `cancel` it never ends the agent: `None` while no answer has started, so the caller asks
-    /// again later, and `Some(false)` when the request could not be written.
-    pub fn interrupt(&self) -> Option<bool> {
+    /// A successful pipe write is not an acknowledgement. Give the adapter
+    /// time to cancel normally, then close only the still unanswered session.
+    pub fn interrupt(self: &Arc<Self>) -> Option<bool> {
         if self.spec.argv.is_empty() {
-            // A simulated answer has no turn to cancel: it ends here.
             return (self.state() == State::Working).then(|| self.set(State::Waiting)).map(|_| true);
         }
-        if locked(&self.turn).is_none() {
-            return None;
+        let turn = locked(&self.turn);
+        let Turn { id, child } = turn.as_ref()?;
+        if self.stopping.swap(true, Ordering::AcqRel) {
+            return Some(true);
         }
-        let session = locked(&self.session).clone();
-        Some(self.write(json!({"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": session}})))
+        self.touch();
+        let (id, child) = (*id, child.clone());
+        let thread = Arc::downgrade(self);
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_secs(2));
+            if let Some(thread) = thread.upgrade() {
+                thread.stop_unanswered(id, &child);
+            }
+        });
+        // Never wait on the window thread for an adapter to read stdin.
+        let t = self.clone();
+        std::thread::spawn(move || {
+            let Some(input) = locked(&t.wire).as_ref().map(|w| w.stdin.clone()) else { return };
+            let mut stdin = locked(&input);
+            if t.answering(id) {
+                let session = locked(&t.session).clone();
+                let request = json!({"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": session}});
+                // The deadline covers both write failure and a missing answer.
+                write_request(&mut stdin, &request);
+            }
+        });
+        Some(true)
+    }
+
+    fn answering(&self, id: i64) -> bool {
+        locked(&self.turn).as_ref().is_some_and(|turn| turn.id == id)
+    }
+
+    fn stop_unanswered(&self, id: i64, child: &Arc<Mutex<std::process::Child>>) {
+        let mut wire = self.wire.try_lock().ok();
+        let turn = locked(&self.turn);
+        if !turn.as_ref().is_some_and(|turn| turn.id == id && Arc::ptr_eq(&turn.child, child)) {
+            return;
+        }
+        *locked(&self.cut) = Some("The agent was stopped".into());
+        if let Some(wire) = wire.as_mut()
+            && wire.as_ref().is_none_or(|w| w.stdin.try_lock().is_ok())
+        {
+            self.close_wire(wire);
+        } else {
+            // The writer may itself be stuck. Ending this child releases
+            // the pipe. The reader remains responsible for reaping it.
+            self.closing.store(true, Ordering::Release);
+            let mut process = locked(child);
+            if matches!(process.try_wait(), Ok(None)) {
+                let _ = process.kill();
+            }
+        }
     }
 
     /// Ends the agent and takes its tab away, whatever it was doing.
@@ -2109,7 +2248,7 @@ impl Thread {
                 options: Value::Null,
                 switch: None,
                 previous_targets: Default::default(),
-                stdin,
+                stdin: Arc::new(Mutex::new(stdin)),
                 child: child.clone(),
                 speeds: None,
                 changing_speed: None,
@@ -2232,9 +2371,11 @@ impl Thread {
                     self.resumed.store(false, Ordering::Relaxed);
                     self.opened(&child);
                 }
-                (None, Some(id)) if *locked(&self.turn) == Some(id) => {
+                (None, Some(id)) if self.answering(id) => {
                     *locked(&self.turn) = None;
                     self.unconfirmed.store(false, Ordering::Release);
+                    self.partial.store(false, Ordering::Release);
+                    self.end_tools();
                     let reason = v.pointer("/result/stopReason").and_then(Value::as_str);
                     let cancelled = reason == Some("cancelled");
                     *locked(&self.cut) = error.clone().or_else(|| cancelled.then(|| "The agent was stopped".to_string()));
@@ -2261,6 +2402,8 @@ impl Thread {
                             self.push(Item::Coop(done));
                         }
                     }
+                    // Quit waits on counted saves, including while Git is busy.
+                    self.save();
                     let (before, after) = (locked(&self.before).take(), checkout(&self.spec.dir));
                     if let (Some(before), Some(after)) = (before, after) {
                         // co:op's own working state (the task queue, attachments) is not the person's work.
@@ -2271,14 +2414,15 @@ impl Thread {
                             let more = if files.len() > 6 { format!(" and {} more", files.len() - 6) } else { String::new() };
                             // A fact about the answer, not a warning: the Review page shows the changes.
                             self.push(Item::Coop(format!("Changed in the project folder: {shown}{more}")));
+                            self.save();
                         }
                     }
                     tools.clear();
                     self.sending.store(0, Ordering::Release);
                     // The answer ended: that is what the person has not read yet.
                     self.said.fetch_add(1, Ordering::Relaxed);
+                    self.stopping.store(false, Ordering::Release);
                     self.set(State::Waiting);
-                    self.keep();
                 }
                 // Sent when a session opens or reopens, so it is read while one loads too.
                 (Some("session/update"), _) if v.pointer("/params/update/sessionUpdate").and_then(Value::as_str) == Some("available_commands_update") => {
@@ -2334,6 +2478,9 @@ impl Thread {
                                     _ => items.push(Item::Agent(text.to_string())),
                                 }
                                 drop(kept);
+                                if !text.is_empty() {
+                                    self.reply_changed();
+                                }
                                 self.touch();
                             }
                         }
@@ -2382,7 +2529,6 @@ impl Thread {
                             self.touch();
                         }
                         "tool_call" => {
-                            self.commanding.store(update.get("kind").and_then(Value::as_str) == Some("execute"), Ordering::Relaxed);
                             let title = update
                                 .get("title")
                                 .and_then(Value::as_str)
@@ -2400,6 +2546,7 @@ impl Thread {
                             self.note_terminal(at, &update);
                             self.note_status(at, &update);
                             self.push(Item::Tool(title));
+                            self.reply_changed();
                         }
                         // A tool starts under its kind ("Terminal") and gets its real title,
                         // such as the command, a moment later.
@@ -2421,6 +2568,9 @@ impl Thread {
                                     *line = title.to_string();
                                 }
                                 self.touch();
+                            }
+                            if at.is_some() {
+                                self.reply_changed();
                             }
                         }
                         _ => {}
@@ -2451,7 +2601,7 @@ impl Thread {
         let mut child = locked(&child);
         let _ = child.kill();
         let _ = child.wait();
-        if closed || self.state() == State::Waiting {
+        if closed || self.closing.load(Ordering::Acquire) || self.state() == State::Waiting {
             return Ok(());
         }
         let said = locked(&said);
@@ -2659,6 +2809,97 @@ mod tests {
         assert!(log.lines.iter().any(|l| l == "Waiting for a startup slot"));
     }
 
+    #[test]
+    fn a_silent_turn_survives_reopen_and_stop_releases_only_its_agent() {
+        use std::time::{Duration, Instant};
+        let dir = std::env::temp_dir().join(format!("coop-gui-silent-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("agent"), r#"
+            read -r line || exit 1
+            echo '{"jsonrpc":"2.0","id":1,"result":{}}'
+            read -r line || exit 1
+            echo '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"s1"}}'
+            read -r line || exit 1
+            echo '{"method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk","content":{"text":"First part"}}}}'
+            echo '{"method":"session/update","params":{"update":{"sessionUpdate":"tool_call","toolCallId":"a","title":"Check","status":"in_progress"}}}'
+            echo '{"method":"session/update","params":{"update":{"sessionUpdate":"tool_call_update","toolCallId":"a","status":"completed"}}}'
+            echo '{"method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk","content":{"text":"Last part"}}}}'
+            while read -r line; do printf '%s\n' "$line" >> said; done
+        "#).unwrap();
+        let t = Thread::open(Spec {
+            dir: dir.to_string_lossy().into_owned(),
+            argv: vec!["/bin/sh".into(), "agent".into()],
+            project_agent: true,
+            file: dir.join("thread.json").to_string_lossy().into_owned(),
+            ..Default::default()
+        });
+        assert!(t.send_queued(&t.current_spec(), 17, "Check something".into()));
+        let wait = |done: &dyn Fn() -> bool| {
+            let until = Instant::now() + Duration::from_secs(8);
+            while !done() && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        };
+        wait(&|| t.items().len() == 4);
+        assert_eq!(t.items().len(), 4);
+        finish_saves(Duration::from_secs(5));
+        let restored = Thread::open(t.current_spec());
+        t.cancel();
+        t.cancel();
+        wait(&|| !t.busy());
+        let stopped = !t.busy();
+        t.close();
+        let lines = std::fs::read_to_string(dir.join("said")).unwrap_or_default();
+        assert!(stopped, "a silent agent blocked the next message");
+        assert_eq!(lines.matches("session/cancel").count(), 1);
+        assert!(restored.interrupted_reply());
+        assert!(restored.live_tool().is_none());
+        assert_eq!(restored.dispatched(), 17);
+        assert!(!restored.delivery_uncertain());
+        assert!(matches!(&restored.items()[..], [Item::You(_), Item::Agent(_), Item::Tool(_), Item::Agent(s)] if s == "Last part"));
+        assert!(!restored.send_queued(&restored.current_spec(), 17, "Check something".into()));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn stop_does_not_wait_for_a_full_prompt_pipe() {
+        use std::time::{Duration, Instant};
+        let dir = std::env::temp_dir().join(format!("coop-gui-full-pipe-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("agent"),
+            r#"
+            read -r line || exit 1
+            echo '{"jsonrpc":"2.0","id":1,"result":{}}'
+            read -r line || exit 1
+            echo '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"busy"}}'
+            exec sleep 10
+        "#,
+        )
+        .unwrap();
+        let t = Thread::open(Spec {
+            dir: dir.to_string_lossy().into_owned(),
+            argv: vec!["/bin/sh".into(), "agent".into()],
+            ..Default::default()
+        });
+        t.send("a".repeat(2 << 20));
+        let until = Instant::now() + Duration::from_secs(8);
+        while locked(&t.turn).is_none() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(locked(&t.turn).is_some());
+        let started = Instant::now();
+        t.cancel();
+        // The view reads the toolbar from the same connection while stopping.
+        let _ = t.speeds();
+        assert!(started.elapsed() < Duration::from_secs(1));
+        while t.busy() && started.elapsed() < Duration::from_secs(6) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(!t.busy());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     /// A scripted agent: it answers the first prompt only once it is cancelled, and records each
     /// line it reads in `said`.
     #[test]
@@ -2701,11 +2942,13 @@ mod tests {
         assert_eq!(t.interrupt(), None);
         t.send("A long question".into());
         wait(&|| locked(&t.turn).is_some());
+        let (first, child) = locked(&t.turn).as_ref().map(|turn| (turn.id, turn.child.clone())).unwrap();
         assert_eq!(t.interrupt(), Some(true));
         wait(&|| t.state() == State::Waiting);
         assert_eq!(t.cut().as_deref(), Some("The agent was stopped"));
         assert_eq!(t.interrupt(), None);
         assert!(t.send_queued(&t.current_spec(), 7, "The correction".into()));
+        t.stop_unanswered(first, &child);
         wait(&|| t.state() == State::Waiting && t.cut().is_none());
         let said = std::fs::read_to_string(dir.join("said")).unwrap_or_default();
         assert_eq!(t.dispatched(), 7);
@@ -3176,6 +3419,23 @@ mod tests {
         let killed = json!({"_meta": {"terminal_exit": {"exit_code": null, "signal": "SIGKILL"}}});
         t.note_terminal(0, &killed);
         assert!(t.detail(0).unwrap().ends_with("Ended by signal SIGKILL"));
+    }
+
+    #[test]
+    fn parallel_tools_keep_their_own_clock_and_never_resume_as_running() {
+        let t = Thread::shown(Vec::new(), State::Working);
+        t.note_status(0, &json!({"sessionUpdate":"tool_call", "kind":"execute"}));
+        let Some(StepState::Running(start, true)) = t.step_state(0) else { panic!() };
+        t.note_status(1, &json!({"status":"pending"}));
+        assert_eq!(t.live_tool().unwrap().0, 1);
+        t.note_status(0, &json!({"status":"in_progress"}));
+        t.note_status(1, &json!({"status":"completed"}));
+        assert_eq!(t.live_tool().unwrap().0, 0);
+        assert!(matches!(t.step_state(0), Some(StepState::Running(at, true)) if at == start));
+        t.end_tools();
+        assert!(t.live_tool().is_none());
+        assert!(matches!(t.step_state(0), Some(StepState::Interrupted)));
+        assert!(t.step_state(1).is_none());
     }
 
     #[test]

@@ -1905,7 +1905,9 @@ impl Shell {
         // Worker events wake an idle window. Animate only while activity is visible.
         cx.on_app_quit(|this: &mut Shell, cx| {
             this.keep_state(cx);
-            // A message sent just now is in a save of its own: the file gets it before the app ends.
+            for thread in this.project_threads.values().chain(this.threads.values()).chain(this.fork_threads.values()) {
+                thread.flush_reply();
+            }
             crate::acp::finish_saves(Duration::from_secs(5));
             stop_thumbnails();
             live::stop_followers();

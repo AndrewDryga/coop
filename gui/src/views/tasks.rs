@@ -5633,6 +5633,7 @@ pub fn queued(shell: &Shell, to: crate::queue::To, cx: &mut Context<Shell>) -> O
         let many = visible.len() > 1;
         // One sentence: a paused queue's reason takes the count's place, in amber after its mark.
         let says = match &paused {
+            Some(why) if why == STOPPED && shell.queue_thread(&to).is_some_and(|t| t.stopping()) => "Stopping…".to_string(),
             Some(why) => paused_says(visible.len(), why),
             None if line.now.is_some() => "Sending once the current answer stops".to_string(),
             None => format!("{} waiting", visible.len()),
@@ -7140,7 +7141,11 @@ fn talk_rows(
     if let Some(known) = shell.talk_rows.borrow().get(&thread.key()).filter(|t| t.rev == rev && t.busy == busy) {
         return known.clone();
     }
-    let live_from = if busy { items.iter().rposition(|i| !matches!(i, Item::Tool(_))).map(|i| i + 1).unwrap_or(0) } else { items.len() };
+    // Keep completed calls accessible while the next answer is still streaming.
+    let live_from = match thread.live_tool() {
+        Some((at, _, _)) if busy && at + 1 == items.len() => at,
+        _ => items.len(),
+    };
     let said: Vec<usize> = (0..items.len()).filter(|&at| matches!(items[at], Item::You(_) | Item::Agent(_))).collect();
     let mut answered = std::collections::HashMap::new();
     let mut folded = std::collections::HashMap::new();
@@ -7637,10 +7642,17 @@ pub fn said(
                                 .flex()
                                 .items_start()
                                 .gap(px(theme::SPACE_6))
-                                .child(div().pt(px(theme::SPACE_4)).child(if thread.step_failed(at) {
-                                    icon(Glyph::Failed, theme::ICON_XS, theme::danger()).into_any_element()
-                                } else {
-                                    icon(Glyph::Ticked, theme::ICON_XS, theme::faint()).into_any_element()
+                                .child(div().pt(px(theme::SPACE_4)).child(match thread.step_state(at) {
+                                    Some(crate::acp::StepState::Failed) => {
+                                        icon(Glyph::Failed, theme::ICON_XS, theme::danger()).into_any_element()
+                                    }
+                                    Some(crate::acp::StepState::Running(..)) => {
+                                        charts::pulse(theme::working()).size(px(theme::ICON_XS)).into_any_element()
+                                    }
+                                    Some(crate::acp::StepState::Interrupted) => {
+                                        icon(Glyph::Pause, theme::ICON_XS, theme::muted()).into_any_element()
+                                    }
+                                    None => icon(Glyph::Ticked, theme::ICON_XS, theme::faint()).into_any_element(),
                                 }))
                                 // In full, a long step shows all of its text. One whose detail is
                                 // open stays one line: the detail under it has the text in full.
@@ -7934,7 +7946,8 @@ pub fn said(
     // the words breathing slowly, and how long it has been at it.
     let startup = matches!(&state, State::Starting | State::Preparing);
     let compact = startup && !thread.spec.project_agent;
-    let (secs, total) = if startup { thread.startup_times() } else { (thread.busy_for(), 0.0) };
+    let live = thread.live_tool().filter(|(at, _, _)| matches!(items.get(*at), Some(Item::Tool(_))));
+    let (secs, total) = if startup { thread.startup_times() } else { (live.map_or_else(|| thread.busy_for(), |(_, secs, _)| secs), 0.0) };
     let timer = || {
         num(fmt_dur(if startup { total } else { secs } as u64)).flex_none().type_sm().text_color(theme::muted())
     };
@@ -8046,11 +8059,13 @@ pub fn said(
                 out.child(line)
             }
         }
+        State::Working if thread.stopping() => out.child(doing(theme::muted(), "Stopping…".into(), false)),
         State::Working if thread.switching() => out.child(doing(theme::cyan(), "Switching agent settings".into(), false)),
-        State::Working => match items.last() {
-            // A command is long and only the agent's own: the steps above list it in full.
-            Some(Item::Tool(_)) if thread.runs_command() => out.child(doing(theme::working(), "Running a command".into(), false)),
-            Some(Item::Tool(title)) => out.child(doing(theme::working(), title.clone(), true)),
+        State::Working => match live.and_then(|(at, _, _)| items.get(at)).or_else(|| items.last()) {
+            Some(Item::Tool(_)) if live.is_some_and(|(_, _, command)| command) => {
+                out.child(doing(theme::working(), "Running a command".into(), false))
+            }
+            Some(Item::Tool(title)) if live.is_some() => out.child(doing(theme::working(), title.clone(), true)),
             Some(Item::Agent(_)) => out.child(doing(theme::working(), "Writing".into(), false)),
             // coop holds the message until something is done on this Mac: the agent is not thinking.
             Some(Item::Coop(text)) if thread_command(w, &thread.spec, text).is_some() => {
@@ -8095,6 +8110,9 @@ pub fn said(
                 return out.child(notice(Tone::Warn, "The agent stopped before it answered", "It may have done part of the work. Start it again and check before you send the message again.").items_center().child(press));
             }
             out.child(notice(Tone::Fail, "The agent stopped", said).items_center().child(press))
+        }
+        State::Off | State::Waiting if thread.interrupted_reply() => {
+            out.child(div().type_sm().text_color(theme::muted()).child("Reply interrupted"))
         }
         State::Off | State::Waiting => out,
     }
