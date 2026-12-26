@@ -2438,8 +2438,7 @@ func TestSessionTurnRunnerBoundsFramesStderrAndCancellation(t *testing.T) {
 	}
 }
 
-// A turn that runs out of time names the step that never finished: an agent that never read its
-// prompt reads differently from one that never answered it (above).
+// A blocked prompt write must be distinguishable from an unanswered prompt.
 func TestTurnDeadlineWhileSendingNamesTheSend(t *testing.T) {
 	fixture := newSessionACPFixture(t, "unread-prompt")
 	// Larger than any pipe buffer, under the prompt limit; submit keys a turn by its prompt.
@@ -2456,9 +2455,9 @@ func TestTurnDeadlineWhileSendingNamesTheSend(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("lease turn = %v, %v", turn, err)
 	}
-	ctx := hangTimeoutAfter(t, fixture.childLog, `"method":"session/new"`, 100*time.Millisecond)
+	ctx := hangTimeout(t, fixture.childLog, 100*time.Millisecond)
 	if _, err := fixture.runner.Run(ctx, fixture.session, turn); err == nil {
-		t.Fatal("a prompt the agent never read was delivered")
+		t.Fatal("a prompt the agent stopped reading was delivered")
 	}
 	got, err := fixture.store.GetTurn(context.Background(), fixture.session.ID, turn.ID)
 	if err != nil {
@@ -3722,17 +3721,11 @@ func (f *sessionACPFixture) submitRequest(t *testing.T, req session.SubmitTurnRe
 	return leased
 }
 
-// hangTimeout bounds a HANG, not the child's start-up: the context expires — as a deadline, the
-// timeout path under test — hang after the child has received the prompt, however long spawning
-// and initializing it took. Log creation precedes initialize/session/new and is not readiness.
-// Prompt readiness is a fixture guard; only the hang is a timing bound.
-func hangTimeout(t *testing.T, childLog string, hang time.Duration) context.Context {
-	t.Helper()
-	return hangTimeoutAfter(t, childLog, `"method":"session/prompt"`, hang)
-}
+const promptMarker = `"method":"session/prompt"`
 
-// hangTimeoutAfter is hangTimeout from the moment the child logs marker instead of the prompt.
-func hangTimeoutAfter(t *testing.T, childLog, marker string, hang time.Duration) context.Context {
+// Start the deadline when the child sees the prompt, after session setup and the
+// send-intent write. The blocked writer case sees only the start of the frame.
+func hangTimeout(t *testing.T, childLog string, hang time.Duration) context.Context {
 	t.Helper()
 	base, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
@@ -3745,7 +3738,7 @@ func hangTimeoutAfter(t *testing.T, childLog, marker string, hang time.Duration)
 		defer poll.Stop()
 		for {
 			data, err := os.ReadFile(childLog)
-			if err == nil && bytes.Contains(data, []byte(marker)) {
+			if err == nil && bytes.Contains(data, []byte(promptMarker)) {
 				timer := time.NewTimer(hang)
 				defer timer.Stop()
 				select {
@@ -3759,6 +3752,7 @@ func hangTimeoutAfter(t *testing.T, childLog, marker string, hang time.Duration)
 			case <-base.Done():
 				return
 			case <-guard.C:
+				t.Error("child did not see session/prompt before the fixture deadline")
 				cancel()
 				return
 			case <-poll.C:
@@ -3993,6 +3987,16 @@ func TestSessionACPChildHelper(t *testing.T) {
 	}
 	reader := bufio.NewScanner(os.Stdin)
 	reader.Buffer(make([]byte, 1024), sessionACPFrameLimit)
+	if scenario == "unread-prompt" {
+		reader.Split(func(data []byte, atEOF bool) (int, []byte, error) {
+			if bytes.Contains(data, []byte(promptMarker)) {
+				// Leave the rest of the oversized prompt in the pipe, blocking the writer.
+				fmt.Fprintln(log, promptMarker)
+				time.Sleep(time.Hour)
+			}
+			return bufio.ScanLines(data, atEOF)
+		})
+	}
 	writer := bufio.NewWriter(os.Stdout)
 	send := func(value any) {
 		data, _ := json.Marshal(value)
@@ -4068,10 +4072,6 @@ func TestSessionACPChildHelper(t *testing.T) {
 		case "session/new":
 			cwd = frame.Params.CWD
 			send(map[string]any{"jsonrpc": "2.0", "id": frame.ID, "result": map[string]any{"sessionId": "native-1"}})
-			if scenario == "unread-prompt" {
-				// Stops reading its input, so a prompt larger than the pipe never finishes writing.
-				time.Sleep(time.Hour)
-			}
 		case "session/load":
 			cwd = frame.Params.CWD
 			if scenario == "load-fail" {
