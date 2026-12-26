@@ -31,6 +31,10 @@ type sourceStamp struct {
 type sourceCensus map[string][2]sourceStamp
 
 func (e *sourceEdits) census(ctx context.Context) (sourceCensus, error) {
+	return e.watchedCensus(ctx, nil)
+}
+
+func (e *sourceEdits) watchedCensus(ctx context.Context, subscribe func(*os.File)) (sourceCensus, error) {
 	files := make(sourceCensus, len(e.Original))
 	for i, r := range e.roots {
 		// CloneDir may share the seek offset. Reopen for a fresh listing.
@@ -42,7 +46,7 @@ func (e *sourceEdits) census(ctx context.Context) (sourceCensus, error) {
 			dir.Close()
 			return nil, ErrHostFilesChanged
 		}
-		err = files.walk(ctx, dir, ".", i, 0, &e.nested)
+		err = files.walk(ctx, dir, ".", i, 0, &e.nested, subscribe)
 		dir.Close()
 		if err != nil {
 			return nil, err
@@ -51,9 +55,12 @@ func (e *sourceEdits) census(ctx context.Context) (sourceCensus, error) {
 	return files, nil
 }
 
-func (files sourceCensus) walk(ctx context.Context, dir *os.File, base string, side, depth int, nested *atomic.Bool) error {
+func (files sourceCensus) walk(ctx context.Context, dir *os.File, base string, side, depth int, nested *atomic.Bool, subscribe func(*os.File)) error {
 	if depth > 256 || len(files) > 1000000 {
 		return errors.New("working copy exceeds live source limits")
+	}
+	if subscribe != nil {
+		subscribe(dir)
 	}
 	for {
 		if err := ctx.Err(); err != nil {
@@ -107,7 +114,7 @@ func (files sourceCensus) walk(ctx context.Context, dir *os.File, base string, s
 					child.Close()
 					continue
 				}
-				err = files.walk(ctx, child, name, side, depth+1, nested)
+				err = files.walk(ctx, child, name, side, depth+1, nested, subscribe)
 				child.Close()
 				if err != nil {
 					return err
@@ -274,6 +281,8 @@ type sourceWatch struct {
 	transferred bool
 	walk        time.Duration
 	followUp    bool
+	events      *sourceEvents
+	pollOnly    bool
 }
 
 func (w *sourceWatch) scan(ctx context.Context) error {
@@ -304,7 +313,22 @@ func (w *sourceWatch) scan(ctx context.Context) error {
 
 func (w *sourceWatch) exchange(ctx context.Context) error {
 	start := time.Now()
-	files, err := w.edits.census(ctx)
+	var subscribe func(*os.File)
+	if w.events != nil {
+		subscribe = func(dir *os.File) {
+			if w.events != nil && !w.events.add(dir) {
+				w.disarm()
+				w.pollOnly = true
+			}
+		}
+	}
+	files, err := w.edits.watchedCensus(ctx, subscribe)
+	// Descriptor pressure must never turn optional hints into a failed save.
+	if subscribe != nil && (errors.Is(err, unix.EMFILE) || errors.Is(err, unix.ENFILE)) {
+		w.disarm()
+		w.pollOnly = true
+		files, err = w.edits.census(ctx)
+	}
 	w.walk = time.Since(start)
 	if err != nil {
 		return err
@@ -394,10 +418,32 @@ func (w *sourceWatch) nextScan(elapsed time.Duration) time.Duration {
 	return max(150*time.Millisecond, elapsed)
 }
 
+func (w *sourceWatch) disarm() {
+	if w.events != nil {
+		w.events.close()
+		w.events = nil
+	}
+}
+
+// Even without an edit a service start must acknowledge a fresh census.
+func (w *sourceWatch) wake() bool {
+	if w.edits.service != nil {
+		_, err := safefile.LstatMode(w.edits.stage, "refresh")
+		if !errors.Is(err, os.ErrNotExist) {
+			return true
+		}
+	}
+	return w.events.changed()
+}
+
 func (e *sourceEdits) watch(ctx context.Context) (func() error, error) {
 	return e.watchUntil(ctx, nil)
 }
 func (e *sourceEdits) watchUntil(ctx context.Context, ended chan struct{}) (func() error, error) {
+	return e.watchChanges(ctx, ended, newSourceEvents)
+}
+
+func (e *sourceEdits) watchChanges(ctx context.Context, ended chan struct{}, subscribe func() *sourceEvents) (func() error, error) {
 	// Include files removed while parked. A first scan is mandatory:
 	// adopting current timestamps would lose edits since the handoff.
 	e.conflicts, e.pending = map[string]bool{}, map[string]bool{}
@@ -422,15 +468,30 @@ func (e *sourceEdits) watchUntil(ctx context.Context, ended chan struct{}) (func
 		}
 		timer := time.NewTimer(150 * time.Millisecond)
 		defer timer.Stop()
+		defer w.disarm()
+		var next time.Time
+		const checkEvents = 50 * time.Millisecond
 		for {
 			select {
 			case <-ctx.Done():
 				done <- ctx.Err()
 				return
 			case <-stop:
+				w.disarm()
 				done <- w.scan(ctx)
 				return
 			case <-timer.C:
+				if w.events != nil && time.Now().Before(next) && !w.wake() {
+					timer.Reset(min(checkEvents, time.Until(next)))
+					continue
+				}
+				w.disarm()
+				// Arm during the walk so a change behind the scanner wakes it.
+				// Never defer retrying a pending transfer or an unstable baseline.
+				if !w.pollOnly && !w.transferred && len(w.pending) == 0 {
+					w.events = subscribe()
+					w.pollOnly = w.events == nil
+				}
 				start := time.Now()
 				if err := w.scan(ctx); err != nil {
 					if !errors.Is(err, os.ErrNotExist) && !errors.Is(err, ErrHostFilesChanged) {
@@ -438,8 +499,17 @@ func (e *sourceEdits) watchUntil(ctx context.Context, ended chan struct{}) (func
 						return
 					}
 					w.transferred = false
+					w.disarm()
 				}
-				timer.Reset(w.nextScan(time.Since(start)))
+				elapsed := time.Since(start)
+				delay := w.nextScan(elapsed)
+				if w.events == nil || w.transferred || len(w.pending) != 0 {
+					w.disarm()
+					timer.Reset(delay)
+					continue
+				}
+				next = time.Now().Add(max(sourceRecheck, delay))
+				timer.Reset(max(elapsed, checkEvents))
 			}
 		}
 	}()
