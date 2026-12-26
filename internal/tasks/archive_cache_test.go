@@ -152,11 +152,8 @@ func TestADoneTaskFolderMadeAgainIsADifferentTask(t *testing.T) {
 	root := archiveQueue(t, "a")
 	_, first, _ := readArchive(t, root)
 	dir := filepath.Join(root, StateDone, "a")
-	if err := os.RemoveAll(dir); err != nil {
-		t.Fatal(err)
-	}
-	// Hold the old folder's place so the new one cannot get its inode back.
-	if err := os.MkdirAll(filepath.Join(filepath.Dir(root), "held"), 0o755); err != nil {
+	// Keep the original inode allocated until the replacement has been read.
+	if err := os.Rename(dir, filepath.Join(filepath.Dir(root), "held")); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
