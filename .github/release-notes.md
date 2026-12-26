@@ -2,16 +2,22 @@
      release skill rewrites this file in each finalize commit, and the release workflow publishes
      its section as is (tools/releasenotes). CHANGELOG.md keeps every change. -->
 
-## 20.0.0
+## 19.0.0
 
-**Keep Git work separate.** Agents, editor sessions, `coop shell` and `coop run` now work in private checkouts. Ordinary edits still sync as you work. co:op checks the branch and staged changes before bringing them back. If a rebase stops or your files conflict, the private copy stays available.
+**Give agents API keys they never hold.** List a secret in the project file, save its value on your computer, and co:op swaps it into the requests you approved. The sandbox only ever has a placeholder. The Mac app has a Secrets page with each value, its projects, its requests and a chart of its use, and an agent can offer a card in the conversation where you paste a value it cannot see. A secret can have several values, each for the projects you choose.
 
-**Review changes that can run code on your computer.** The Mac app shows the changed lines in startup files and agent settings. Unchanged settings stay folded away. You can also review pending changes with `coop approve`.
+**Run on OpenRouter or your own server.** `coop login openrouter`, `coop login local` or `coop login <name> <url>` signs in, and `coop openrouter:<model>` runs it. In the Mac app such a server is a provider of its own, with a searchable model menu and its credit shown on Accounts.
 
-**Choose what each project gets.** Loadout replaces Secrets in the Mac app. Manage secrets, MCP and SSH servers, skills and presets there. Read an imported skill before sharing it, or use `coop mcp projects` to limit a shared server and its token to specific projects.
+**Talk to the Mac app.** Tap Option twice, or hold it, to dictate into any message, task, commit or review box. Words appear as you speak, and Settings lets you choose the microphone.
 
-**Before upgrading**, finish sessions in older isolated forks, stop all co:op processes and check your project’s private folders. Scripts that rely on shared Git state or automate approvals may need changes. The [migration guide](https://github.com/AndrewDryga/coop/blob/v20.0.0/MIGRATING.md) explains how to resume work and review existing settings.
+**Use the Mac app from the keyboard.** Control-Tab moves between the parts of the window, the arrows move through lists, boards and charts, and Command-P opens a palette of commands, tasks and projects. Hold Control to see the keys of the page you are on.
 
-**Known issues.** On Docker Desktop for Mac, a tool that reads a file just as you save it can briefly report that the file is missing. Retry the read. Avoid extracting untrusted archives with npm’s bundled tar 7.5.24.
+**Messages wait in a queue you can see.** A message sent while a box starts or an agent is busy waits above the message box, where you can change or remove it. A message that got no answer comes back to the queue, and co:op retries a passing server error once.
 
-[Full changelog](https://github.com/AndrewDryga/coop/compare/v19.0.0...v20.0.0)
+**Choose who works the queue.** Start on the Todo column names the agent it runs and opens the agent, model and effort pickers.
+
+**Upgrading from an earlier version?** This version does not read records written by older versions, including the saved secrets file, and a worker's session store must already be at schema 27. Read [MIGRATING.md](https://github.com/AndrewDryga/coop/blob/v19.0.0/MIGRATING.md) before you upgrade. `coop tasks rm --old-locks` is removed.
+
+**Known issue.** The bundled npm 12.2.3 still uses tar 7.5.22. Avoid extracting untrusted archives with it because of known archive-extraction and memory-exhaustion issues.
+
+[Full changelog](https://github.com/AndrewDryga/coop/compare/v18.2.0...v19.0.0)
