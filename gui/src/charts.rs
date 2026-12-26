@@ -583,8 +583,8 @@ pub fn flow(links: Vec<FlowLink>, g: FlowGeometry) -> impl IntoElement + Styled 
     )
 }
 
-/// One pulse of a working dot, in seconds: the pace of the Tasks bar's running part.
-const PULSE: f64 = 2.4;
+/// Seconds in one direction. Out and back take the Tasks bar's 2.4-second beat.
+const PULSE: f64 = 1.2;
 
 /// A dot that breathes, for something that is working right now. Held still, its ring rests
 /// at one size, so it still differs in shape from a plain dot.
@@ -603,10 +603,11 @@ pub fn pulse(color: Hsla) -> Div {
     } else {
         part(RING).with_timed_transformation(
             TimedTransformation::new(std::time::Duration::from_secs_f64(PULSE))
-                .from(grown(0.45).with_alpha(0.55))
-                .to(grown(1.).with_alpha(0.))
-                .with_scale_easing(Easing::EaseOutQuint)
-                .with_max_fps(30.),
+                .from(grown(0.6).with_alpha(0.65))
+                .to(grown(1.).with_alpha(0.08))
+                .alternate()
+                .with_easing(Easing::EaseInOut)
+                .with_max_fps(60.),
         )
     };
     div().relative().child(ring).child(part(DOT))
@@ -708,14 +709,44 @@ impl Grid {
     }
 }
 
+// Reduce the clock to one cycle before narrowing it. A week of uptime
+// in f32 loses several frames between adjacent representable times.
+fn phase(seconds: f64, period: f32) -> f32 {
+    (seconds / f64::from(period)).fract() as f32
+}
+
+fn dot_light(beat: f32, dot: usize, count: usize) -> f32 {
+    let distance = (beat - dot as f32).abs();
+    let x = distance.min(count as f32 - distance).clamp(0., 1.);
+    1. - 0.7 * x * x * (3. - 2. * x)
+}
+
+#[test]
+fn agent_lights_crossfade_even_across_the_loop_boundary() {
+    for frame in 0..108 {
+        for dot in 0..3 {
+            let light = |i: u32| dot_light((i % 108) as f32 / 36., dot, 3);
+            assert!((light(frame + 1) - light(frame)).abs() < 0.04);
+        }
+    }
+    assert!(dot_light(0., 0, 3) > 0.95 && dot_light(1., 0, 3) < 0.35);
+}
+
+#[test]
+fn animation_clock_retains_frames_after_a_week() {
+    let week = 7. * 86_400.;
+    let elapsed = phase(week + 1. / 60., 1.5) - phase(week, 1.5);
+    assert!((elapsed - 1. / 90.).abs() < 0.00001);
+}
+
 fn paint_motion(window: &mut Window, grid: &Grid, motion: Motion, parts: &[Element], color: Hsla) {
-    let t = now() as f32;
+    let t = now();
     let rest = |i: usize, moved: &[usize]| !moved.contains(&i);
     match motion {
         Motion::Travel { parts: moved, way, .. } => {
             // One beat: the parts come from `way` behind, pass their resting place whole, and
             // leave `way` ahead as they fade.
-            let beat = (t / timing::TRAVEL).fract();
+            let beat = phase(t, timing::TRAVEL);
             let eased = beat * beat * (3. - 2. * beat);
             let d = -1. + 2. * eased;
             let fade = (1. - d.abs()).clamp(0., 1.);
@@ -731,14 +762,13 @@ fn paint_motion(window: &mut Window, grid: &Grid, motion: Motion, parts: &[Eleme
             for (i, e) in parts.iter().enumerate() {
                 grid.paint(window, e, if i == part { alpha(color, 0.28) } else { color });
             }
-            // The head crosses the line and runs on past its end so the tail leaves too, then a
-            // short rest before the next pass. Brightest at the head, fading in three steps.
-            let beat = (t / timing::FLOW).fract();
+            // Let the tail clear the path just as the next pass begins.
             let tail = 0.55;
-            let head = (beat / 0.8).min(1.) * (1. + tail);
+            let head = phase(t, timing::FLOW) * (1. + tail);
             for line in parts.get(part).map(|e| e.lines.as_slice()).unwrap_or_default() {
-                for (k, strength) in [(3., 0.35), (2., 0.6), (1., 1.0)] {
-                    let from = (head - tail * k / 3.).max(0.);
+                for k in (1..=6).rev() {
+                    let from = (head - tail * k as f32 / 6.).max(0.);
+                    let strength = 1. / k as f32;
                     if head.min(1.) > from {
                         grid.line(window, &stretch(line, from, head.min(1.)), false, alpha(color, strength));
                     }
@@ -747,7 +777,7 @@ fn paint_motion(window: &mut Window, grid: &Grid, motion: Motion, parts: &[Eleme
         }
         Motion::Draw { parts: drawn } => {
             // Drawn out from the point nearest the middle and back: whole at the beat's ends.
-            let p = 0.5 + 0.5 * (t / timing::BREATH * std::f32::consts::TAU).cos();
+            let p = 0.5 + 0.5 * (phase(t, timing::BREATH) * std::f32::consts::TAU).cos();
             for (i, e) in parts.iter().enumerate() {
                 if rest(i, drawn) {
                     grid.paint(window, e, color);
@@ -760,14 +790,14 @@ fn paint_motion(window: &mut Window, grid: &Grid, motion: Motion, parts: &[Eleme
             }
         }
         Motion::Blink { parts: lit } => {
-            let beat = (t / timing::BREATH).fract() * lit.len() as f32;
+            let beat = phase(t, timing::BREATH) * lit.len() as f32;
             for (i, e) in parts.iter().enumerate() {
-                let on = lit.iter().position(|l| *l == i).is_none_or(|k| beat as usize == k);
-                grid.paint(window, e, if on { color } else { alpha(color, 0.3) });
+                let light = lit.iter().position(|l| *l == i).map_or(1., |k| dot_light(beat, k, lit.len()));
+                grid.paint(window, e, alpha(color, light));
             }
         }
         Motion::Breathe { parts: grown } => {
-            let k = 1. + 0.5 * (t / timing::BREATH * std::f32::consts::PI).sin().abs();
+            let k = 1.25 - 0.25 * (phase(t, timing::BREATH) * std::f32::consts::TAU).cos();
             for (i, e) in parts.iter().enumerate() {
                 grid.paint(window, &if rest(i, grown) { e.clone() } else { scaled(e, k) }, color);
             }

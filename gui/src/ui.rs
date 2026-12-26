@@ -15059,7 +15059,7 @@ fn running_segment(width: f32, color: Hsla, moves: bool) -> Svg {
                 .to(Transformation::alpha(0.44))
                 .alternate()
                 .with_easing(Easing::EaseInOut)
-                .with_max_fps(30.),
+                .with_max_fps(60.),
         )
     })
 }

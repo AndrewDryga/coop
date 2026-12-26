@@ -210,6 +210,7 @@ updated: <YYYY-MM-DD>                # last edit
 - [every-list-stays-reachable](every-list-stays-reachable.md) — every list in the desktop app and the CLI reaches every item, and its work grows with what is shown, not with project size
 - [gui-problems-use-the-notice](gui-problems-use-the-notice.md) — in the desktop app a caution or an error uses the notice component, never a bare sentence between other elements
 - [gui-confirm-by-what-is-lost](gui-confirm-by-what-is-lost.md) — a desktop action confirms by what it loses: the shared confirm card, a second press within 6 seconds, or nothing for what can be restored
+- [desktop-motion](desktop-motion.md) — keep activity labels steady and indicators smooth without faster window polling
 - [desktop-turn-progress](desktop-turn-progress.md) — save streamed replies, time active tools and bound Stop to its own turn
 - [gui-reuse-existing-surfaces](gui-reuse-existing-surfaces.md) — reuse desktop controls, add no panel or row an existing element can carry, and give detailed investigations a navigable page
 - [gui-clipped-labels](gui-clipped-labels.md) — reveal the full text of shortened desktop labels on hover

@@ -7942,8 +7942,8 @@ pub fn said(
         out = out.child(blank(height, stops, needs));
     }
     shell.talk_drawn.set(drawn);
-    // What the agent is doing now, as one quiet line where its next message will be: a pulse,
-    // the words breathing slowly, and how long it has been at it.
+    // The clock refreshes twice a second. Keep the label steady and let
+    // GPUI animate the ring independently between window updates.
     let startup = matches!(&state, State::Starting | State::Preparing);
     let compact = startup && !thread.spec.project_agent;
     let live = thread.live_tool().filter(|(at, _, _)| matches!(items.get(*at), Some(Item::Tool(_))));
@@ -7952,7 +7952,6 @@ pub fn said(
         num(fmt_dur(if startup { total } else { secs } as u64)).flex_none().type_sm().text_color(theme::muted())
     };
     let doing = |color: gpui::Hsla, text: String, mono: bool| {
-        let breath = if charts::still() { 0.8 } else { 0.62 + 0.30 * ((secs * 2.2).sin() as f32 * 0.5 + 0.5) };
         div()
             .h(px(24.))
             .flex()
@@ -7963,7 +7962,7 @@ pub fn said(
                 div()
                     .min_w_0()
                     .type_md()
-                    .text_color(alpha(theme::text(), breath))
+                    .text_color(theme::body())
                     .when(mono, |d| d.font_family(MONO).type_sm())
                     .clipped(text),
             )
