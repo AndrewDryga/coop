@@ -342,4 +342,37 @@ else:
 	if err != nil || seen != 1 {
 		t.Fatalf("observed %d qualifying runs: %v", seen, err)
 	}
+
+	t.Run("sign-in", func(t *testing.T) {
+		// Start the actual client without requesting a device code or using an account.
+		stage, _, err := NativeSignInStage(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		stage.SetActiveProfile("codex", "work")
+		writeCopyFixture(t, filepath.Join(repo, "project-only"), "private")
+		const login = `set -eu
+test "$PWD" = /tmp
+test ! -e /tmp/project-only
+test ! -e /workspace/project-only
+codex --version
+touch "$HOME/.codex/login-started"
+`
+		var output bytes.Buffer
+		var report NetworkReport
+		code, err := Run(stage, rt, RunSpec{
+			Repo: repo, Image: appleBase(), Agent: "codex", Homes: true, Login: true,
+			Batch: true, Quiet: true, Ctx: t.Context(), Stdout: &output, Stderr: &output,
+			CapturedEgress:  &CapturedEgress{Store: store, Project: repo, Fingerprint: policy.Fingerprint, QualificationID: appleQualification + id},
+			OnNetworkReport: func(r NetworkReport) { report = r },
+			Cmd:             []string{"sh", "-c", login + qualifiedTrafficScript},
+		})
+		denied := slices.ContainsFunc(report.Denials, func(d NetworkDenial) bool { return d.Name == "example.org" })
+		if err != nil || code != 0 || report.RunID == "" || !denied {
+			t.Fatalf("filtered login: %v (%d), report %+v, %s", err, code, report, output.String())
+		}
+		if _, err := os.Stat(filepath.Join(stage.AgentDir("codex"), "login-started")); err != nil {
+			t.Fatalf("missing write in sign-in home: %v", err)
+		}
+	})
 }

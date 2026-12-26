@@ -37,14 +37,17 @@ type appleAdmission struct {
 
 var appleUnicode = sync.OnceValues(fsfilter.UnicodeData)
 
-// appleGuardPlan says whether a run starts Apple's guest guard, and with which mounts. A commit
-// message draft and a review format repair get no project folder, so there is no file to guard,
-// but restricted network rules live in the same guest and need it all the same.
+// Sign-ins, commit message drafts and review repairs have no project folder.
+// They still need the guest guard to enforce a restricted network policy.
+func (spec RunSpec) appleNetworkOnly() bool {
+	return spec.Login || spec.FormatCorrection
+}
+
 func appleGuardPlan(spec RunSpec, restricted bool, mounts []Mount) (bool, []Mount) {
 	switch {
-	case spec.Login || spec.GradeSnapshot:
+	case spec.GradeSnapshot:
 		return false, nil
-	case spec.FormatCorrection:
+	case spec.appleNetworkOnly():
 		return restricted, nil
 	}
 	return true, mounts

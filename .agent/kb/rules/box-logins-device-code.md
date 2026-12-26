@@ -2,9 +2,9 @@
 name: box-logins-device-code
 description: "boxed agent logins use device-code/paste flows; browser OAuth hangs in a container"
 scope: box
-sources: [internal/agent/codex.go, internal/agent/claude.go, internal/agent/antigravity.go, internal/agent/grok.go, internal/box/run.go, internal/box/login_test.go, internal/box/filtered.go, internal/box/derived_image.go, internal/box/network_bundles.go, internal/box/network_bundles_test.go, internal/cli/commands.go, internal/cli/commands_test.go, internal/cli/launch_box.go]
+sources: [internal/box/apple_admission.go, internal/box/apple_test.go, internal/box/network_qualification_live_test.go, internal/agent/codex.go, internal/agent/claude.go, internal/agent/antigravity.go, internal/agent/grok.go, internal/box/run.go, internal/box/login_test.go, internal/box/filtered.go, internal/box/derived_image.go, internal/box/network_bundles.go, internal/box/network_bundles_test.go, internal/cli/commands.go, internal/cli/commands_test.go, internal/cli/launch_box.go]
 check: "none"
-updated: 2026-12-05
+updated: 2026-12-26
 ---
 
 # Agent logins in the box use device-code flows, not browser OAuth
@@ -39,7 +39,14 @@ A filtered capture with service grants cannot run without service bindings: refu
 runtime setup rather than starting services or silently changing the admitted policy. The operator
 can sign in from a project with a service-free policy; never change network posture automatically.
 
+On Apple Container a filtered sign-in needs the guest guard even with no repository mounts.
+Use the same network-only admission as a draft. Keep the refusal if the guard is missing.
+Testing a client with an existing account skips this startup path.
+
 ## Changelog
+- 2026-12-26 — Checked all four providers. They share the same Apple guard selection.
+  TestAppleGuardPlan covers open and filtered login. TestRestrictedNetworkRuntime exercises
+  a fresh named sign-in home, client startup and allowed and denied traffic in a real Apple VM.
 - 2026-12-05 — Gemini CLI replaced by Antigravity CLI: `antigravityAgent.Login` is agy's paste-a-code
   Google sign-in; the API-key prompt is gone.
 - 2026-10-17 — the 2026-08-09 sweep entry names each adapter's `Login()` without line numbers.

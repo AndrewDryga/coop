@@ -1403,8 +1403,9 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		}
 		var admissionErr error
 		if guard, folders := appleGuardPlan(spec, appleNetwork != nil, mounts); rt.AppleReady() && guard {
-			appleGuard, admissionErr = prepareAppleGuest(filesystemCtx, rt, cfg, artifacts.parent, folders, sections.filesystemProgress, "", spec.FormatCorrection, nil, assignedTaskViews(spec)...)
-			if admissionErr == nil && !spec.FormatCorrection {
+			networkOnly := spec.appleNetworkOnly()
+			appleGuard, admissionErr = prepareAppleGuest(filesystemCtx, rt, cfg, artifacts.parent, folders, sections.filesystemProgress, "", networkOnly, nil, assignedTaskViews(spec)...)
+			if admissionErr == nil && !networkOnly {
 				filesystemSpec.OnFilesystemReport(FilesystemReport{Backend: "bpf"})
 			}
 			return admissionErr
