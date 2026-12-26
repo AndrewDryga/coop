@@ -261,7 +261,7 @@ pub fn lit(field: &gpui::Entity<TextInput>) -> bool {
 
 /// Whether any text field or reader in the window has the keyboard, as the last frame drew it.
 pub fn typing(window: &Window) -> bool {
-    window.context_stack().iter().any(|context| context.contains("TextInput"))
+    window.context_stack().iter().any(|context| context.contains("TextInput") || context.contains("SecretInput"))
 }
 
 /// The frame colour of a field: cyan while it has the keyboard.
@@ -570,6 +570,17 @@ impl TextInput {
             cx.notify();
         }
         self.show(text, cx);
+    }
+
+    /// Expire sign-in links without disturbing a selection or a paused scroll.
+    pub fn disable_links(&mut self, cx: &mut Context<Self>) {
+        if !self.links.is_empty() {
+            self.links.clear();
+            for (_, style) in &mut self.spans {
+                *style &= !crate::markdown::LINK;
+            }
+            cx.notify();
+        }
     }
 
     /// The link under a point of the window, when the point is on its letters.

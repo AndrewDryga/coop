@@ -1893,8 +1893,8 @@ impl Shell {
         if let Some((running, console)) = s.login.clone() {
             // A tab closed by hand stopped its sign-in, so there is nothing to show again.
             let open = self.consoles.iter().any(|c| Arc::ptr_eq(c, &console));
-            if running == agent && open {
-                return self.show_console(console, cx);
+            if running == agent && open && console.text.lock().unwrap_or_else(|e| e.into_inner()).exit.is_none() {
+                return self.focus_sign_in(console, cx);
             }
             self.remove_console(&console);
             if let Some(s) = self.setup.as_mut() {

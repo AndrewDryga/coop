@@ -278,6 +278,8 @@ pub struct Console {
     pub label: String,
     /// The command, as a person would type it.
     pub title: String,
+    /// The original login target. A retry never parses a display label or replays terminal input.
+    login: Option<String>,
     pub text: Arc<std::sync::Mutex<live::ConsoleText>>,
     operation: std::sync::Weak<Op>,
     /// Only follows output, such as a loop's log: it takes no typing, and closing it stops
@@ -531,7 +533,11 @@ impl Console {
 
     /// It is a sign-in, `coop login …`: ending one loses nothing.
     fn signs_in(&self) -> bool {
-        self.title.starts_with("coop login ")
+        self.login.is_some()
+    }
+
+    fn takes_code(&self) -> bool {
+        self.login.as_deref().is_some_and(|target| matches!(target.split('@').next(), Some("claude" | "antigravity")))
     }
 
     fn waiting_for_output(&self, w: &World, text: &live::ConsoleText) -> bool {
@@ -559,6 +565,7 @@ impl Console {
             operation: Default::default(),
             label: label.to_string(),
             title: String::new(),
+            login: None,
             text: Arc::new(std::sync::Mutex::new(text)),
             follows: true,
             asks_nothing: Default::default(),
@@ -586,6 +593,7 @@ impl Console {
             operation: Default::default(),
             label: label.to_string(),
             title: title.into(),
+            login: None,
             text: Arc::new(std::sync::Mutex::new(text)),
             follows: false,
             asks_nothing: Default::default(),
@@ -1812,6 +1820,7 @@ pub struct Shell {
     /// failed is not built again until that reason changes or a person builds it.
     box_tried: std::collections::HashSet<(String, String)>,
     pub console_input: gpui::Entity<crate::input::TextInput>,
+    pub(crate) sign_in_code: views::secrets::SignInCode,
     /// The sign-in form of the Accounts page while it is open, and its text fields.
     pub login: Option<views::accounts::LoginForm>,
     pub login_opened: u64,
@@ -2098,7 +2107,15 @@ impl Shell {
         let server_url = cx.new(|cx| crate::input::TextInput::new("https://llm.example.com/v1", cx).bare());
         cx.subscribe(&server_url, |this: &mut Shell, _, _: &crate::input::Submitted, cx| this.save_login(cx)).detach();
         let console_text = cx.new(|cx| crate::input::TextInput::new("", cx).reader());
-        cx.subscribe(&console_text, |this: &mut Shell, _, link: &crate::input::OpenLink, cx| this.open_web_link(&link.0, cx)).detach();
+        cx.subscribe(&console_text, |this: &mut Shell, _, link: &crate::input::OpenLink, cx| {
+            // A selection or a paused scroll can still show the last frame after exit.
+            let Some(console) = &this.console else { return };
+            if console.signs_in() && console.text.lock().unwrap_or_else(|e| e.into_inner()).exit.is_some() {
+                return this.warn("This sign-in has ended. Sign in again for a new link.", cx);
+            }
+            this.open_web_link(&link.0, cx);
+        })
+        .detach();
         let answer_input = cx.new(|cx| crate::input::TextInput::new("Your answer", cx).area().sends().bare().low());
         let thread_input =
             cx.new(|cx| crate::input::TextInput::new("Message an agent about this task. @ for a file, / for a command", cx).area().sends().bare().low().chips());
@@ -2724,6 +2741,7 @@ impl Shell {
             box_attempt: None,
             box_tried: Default::default(),
             console_input,
+            sign_in_code: Default::default(),
             account_name,
             login: None,
             login_opened: 0,
@@ -4535,11 +4553,31 @@ impl Shell {
         self.sign_in_console(agent, &home, cx);
     }
 
+    pub(crate) fn focus_sign_in(&mut self, active: Arc<Console>, cx: &mut Context<Self>) {
+        if self.console.as_ref().is_some_and(|c| Arc::ptr_eq(c, &active)) {
+            self.console_focus.set(true);
+            cx.notify();
+        } else {
+            self.show_console(active, cx);
+        }
+    }
+
     /// Runs `coop login` for an agent, or for `agent@account`, in a tab. A sign-in that worked
     /// closes its tab and says so; one that failed keeps the tab open, with what it printed.
     pub fn sign_in_console(&mut self, target: &str, dir: &str, cx: &mut Context<Self>) -> Option<Arc<Console>> {
         let name = crate::setup::agent_name(target.split('@').next().unwrap_or(target));
         let argv: Vec<String> = ["coop", "login", target].into_iter().map(String::from).collect();
+        // Each browser link belongs to exactly one attempt. A second click must not
+        // leave two identical prompts accepting each other's one-time codes.
+        if let Some(active) = self
+            .consoles
+            .iter()
+            .find(|c| c.login.as_deref() == Some(target) && c.text.lock().unwrap_or_else(|e| e.into_inner()).exit.is_none())
+            .cloned()
+        {
+            self.focus_sign_in(active.clone(), cx);
+            return Some(active);
+        }
         if self.mode == Mode::Demo {
             // The same tab opens, with no command behind it: nothing signs in on simulated data.
             let mut text = live::ConsoleText::default();
@@ -4548,6 +4586,7 @@ impl Shell {
                 operation: Default::default(),
                 label: format!("Sign in · {name}"),
                 title: shell_line(&argv),
+                login: Some(target.to_owned()),
                 text: Arc::new(std::sync::Mutex::new(text)),
                 follows: false,
                 asks_nothing: Default::default(),
@@ -4810,6 +4849,7 @@ impl Shell {
             operation: Default::default(),
             label: label.to_string(),
             title,
+            login: login_target(argv),
             text: Default::default(),
             follows,
             asks_nothing: Default::default(),
@@ -4887,6 +4927,7 @@ impl Shell {
             operation: Default::default(),
             label,
             title,
+            login: None,
             text: agent.startup_output.clone(),
             follows: true,
             asks_nothing: Default::default(),
@@ -4940,6 +4981,7 @@ impl Shell {
             operation,
             label: Self::operation_label(op),
             title: title.into(),
+            login: None,
             text: Default::default(),
             follows: true,
             asks_nothing: Default::default(),
@@ -4995,6 +5037,7 @@ impl Shell {
         self.scrolls.get_mut().remove("console-output");
         self.console_text.update(cx, |f, cx| f.set_text("", cx));
         self.console_input.update(cx, |i, cx| i.set_text("", cx));
+        self.sign_in_code.clear();
         self.sync_console(cx);
         cx.notify();
     }
@@ -5012,6 +5055,7 @@ impl Shell {
         console.stop();
         self.consoles.retain(|c| !Arc::ptr_eq(c, console));
         if self.console.as_ref().is_some_and(|c| Arc::ptr_eq(c, console)) {
+            self.sign_in_code.clear();
             self.console = None;
         }
         self.live.poke.store(true, Ordering::Relaxed);
@@ -6188,12 +6232,39 @@ impl Shell {
     /// Types the console's line at the command, as Return does at a terminal.
     fn console_send(&mut self, cx: &mut Context<Self>) {
         let Some(console) = self.console.clone() else { return };
+        if console.takes_code() {
+            return;
+        }
         let line = self.console_input.read(cx).text();
         if let Some(keys) = console.keys.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
             use std::io::Write;
             let _ = keys.write_all(format!("{line}\n").as_bytes());
         }
         self.console_input.update(cx, |i, cx| i.set_text("", cx));
+        cx.notify();
+    }
+
+    pub(crate) fn send_sign_in_code(&mut self, cx: &mut Context<Self>) {
+        let Some(console) = self.console.clone().filter(|c| c.takes_code()) else { return };
+        let code = std::mem::take(&mut self.sign_in_code);
+        let result = {
+            let mut text = console.text.lock().unwrap_or_else(|e| e.into_inner());
+            let mut keys = console.keys.lock().unwrap_or_else(|e| e.into_inner());
+            match keys.as_mut() {
+                Some(keys) => text.send_code(keys, code.value),
+                None => Err(std::io::ErrorKind::NotConnected.into()),
+            }
+        };
+        if let Err(err) = result {
+            self.warn(
+                match err.kind() {
+                    std::io::ErrorKind::InvalidInput => "Paste the full code from this sign-in, without the link or any spaces.",
+                    std::io::ErrorKind::WouldBlock => "Waiting for the sign-in to finish.",
+                    _ => "Could not send the code. Close this tab and sign in again.",
+                },
+                cx,
+            );
+        }
         cx.notify();
     }
 
@@ -6205,10 +6276,20 @@ impl Shell {
     /// Copies what the console printed into the text a person selects from: its last 800 lines.
     /// New output is drawn 30 times a second, see `frame_interval`.
     fn sync_console(&mut self, cx: &mut Context<Self>) {
-        let Some(console) = self.console.clone() else { return };
+        let Some(console) = self.console.clone() else {
+            self.sign_in_code.clear();
+            return;
+        };
         Self::feed_op(&console);
-        let (shown, spans) = {
+        let (shown, spans, ended_login) = {
             let mut text = console.text.lock().unwrap_or_else(|e| e.into_inner());
+            let ended_login = console.signs_in() && text.exit.is_some();
+            if ended_login {
+                self.sign_in_code.clear();
+                if self.console_seen.get() != text.revision {
+                    self.console_text.update(cx, |i, cx| i.disable_links(cx));
+                }
+            }
             // The command's terminal is as wide as the panel: a table or a progress line it
             // draws fits the rows the panel has.
             let fits = self.console_text.read(cx).columns();
@@ -6253,9 +6334,9 @@ impl Shell {
                 spans.extend(styles.iter().map(|(r, how)| (from + r.start..from + r.end, *how)));
                 shown.push_str(line);
             }
-            (shown, spans)
+            (shown, spans, ended_login)
         };
-        let links = crate::input::web_links(&shown);
+        let links = if ended_login { Vec::new() } else { crate::input::web_links(&shown) };
         let spans = crate::input::link_spans(spans, &links);
         self.console_text.update(cx, |i, cx| i.show_styled(&shown, spans, links, cx));
     }
@@ -6378,6 +6459,20 @@ impl Shell {
                                 }),
                         )
                         .child(state)
+                        .when_some(console.login.clone().filter(|_| text.exit.is_some_and(|code| code != 0)), |d, target| {
+                            let old = console.clone();
+                            d.child(button("retry-sign-in", "Sign in again", false).on_click(cx.listener(move |this, _, _, cx| {
+                                if let Some(new) = this.sign_in_console(&target, &old.dir, cx) {
+                                    if let Some(setup) = this.setup.as_mut()
+                                        && setup.dir == old.dir
+                                        && setup.login.as_ref().is_none_or(|(_, c)| Arc::ptr_eq(c, &old))
+                                    {
+                                        setup.login = Some((target.clone(), new));
+                                    }
+                                    this.remove_console(&old);
+                                }
+                            })))
+                        })
                         // Every command can be ended from here. A sign-in is only cancelled: its tab goes too.
                         .when(running && !console.follows && console.stops.is_none(), |d| {
                             let command = console.clone();
@@ -6431,7 +6526,11 @@ impl Shell {
                         ),
                 )
                 .child(output)
-                .when(running && !console.follows && !console.asks_nothing.load(Ordering::Relaxed), |d| {
+                .when(running && console.takes_code(), |d| {
+                    let focus = self.console_input.read(cx).focus_handle(cx);
+                    d.child(div().flex_none().px(px(theme::PAGE_GUTTER)).py(px(theme::SPACE_8)).child(self.sign_in_code.field(&focus, cx)))
+                })
+                .when(running && !console.takes_code() && !console.follows && !console.asks_nothing.load(Ordering::Relaxed), |d| {
                     d.child(
                         div()
                             .flex_none()
@@ -6858,6 +6957,7 @@ impl Shell {
                     operation: Default::default(),
                     label,
                     title: shell_line(&argv[..argv.iter().position(|a| a == "--digest").unwrap_or(argv.len())]),
+                    login: None,
                     text: Arc::new(std::sync::Mutex::new(text)),
                     follows: false,
                     asks_nothing: Default::default(),

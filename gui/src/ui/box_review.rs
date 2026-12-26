@@ -73,6 +73,7 @@ fn run(project: &str, dir: &str, waiting: bool, send: &async_channel::Sender<Upd
     let console = Arc::new(Console {
         label: box_label(project),
         title: "coop build".into(),
+        login: None,
         dir: dir.into(),
         pid: child.id() as i32,
         follows: false,

@@ -35,7 +35,7 @@ impl SecretValue {
     }
 
     /// Adds text, or nothing at all when it would pass the limit.
-    pub(super) fn push(&mut self, text: &str) -> bool {
+    pub(crate) fn push(&mut self, text: &str) -> bool {
         if self.0.len() + text.len() > VALUE_LIMIT {
             return false;
         }
@@ -65,7 +65,7 @@ impl SecretValue {
     }
 
     /// The value, for the one buffer that takes it to coop.
-    pub(super) fn text(&self) -> &str {
+    pub(crate) fn text(&self) -> &str {
         std::str::from_utf8(&self.0).unwrap_or("")
     }
 
@@ -1211,9 +1211,37 @@ pub fn add_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option<Di
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum ValueIn {
     Login,
+    SignInCode,
     Mcp,
     Add,
     Form,
+}
+
+#[derive(Default)]
+pub(crate) struct SignInCode {
+    pub value: SecretValue,
+    error: Option<String>,
+}
+
+impl SignInCode {
+    pub fn clear(&mut self) {
+        self.value.clear();
+        self.error = None;
+    }
+
+    pub fn field(&self, focus: &FocusHandle, cx: &mut Context<Shell>) -> gpui::Stateful<Div> {
+        value_field(
+            ValueOf {
+                of: ValueIn::SignInCode,
+                value: &self.value,
+                sent: 0,
+                focus,
+                empty: "If prompted, paste the code here and press Return",
+                bad: self.error.is_some(),
+            },
+            cx,
+        )
+    }
 }
 
 pub(super) struct ValueOf<'a> {
@@ -1243,7 +1271,7 @@ pub(super) fn value_field(of: ValueOf, cx: &mut Context<Shell>) -> gpui::Statefu
     let typed = if of.value.is_empty() { of.sent } else { of.value.chars() };
     let (place, focus) = (of.of, of.focus.clone());
     div()
-        .id("secret-value")
+        .id(if place == ValueIn::SignInCode { "sign-in-code" } else { "secret-value" })
         .key_context("SecretInput")
         .track_focus(of.focus)
         .h(px(36.))
@@ -1266,6 +1294,7 @@ pub(super) fn value_field(of: ValueOf, cx: &mut Context<Shell>) -> gpui::Statefu
         // Enter is the window's "open" key everywhere else: here it saves.
         .on_action(cx.listener(move |this, _: &crate::OpenStep, _, cx| match place {
             ValueIn::Login => this.save_login(cx),
+            ValueIn::SignInCode => this.send_sign_in_code(cx),
             ValueIn::Mcp => this.save_mcp(cx),
             ValueIn::Add => this.save_secret_add(cx),
             ValueIn::Form => this.save_secret(cx),
@@ -2222,6 +2251,7 @@ impl Shell {
 
     pub(crate) fn secret_key(&mut self, place: ValueIn, event: &KeyDownEvent, cx: &mut Context<Self>) {
         let open = match place {
+            ValueIn::SignInCode => Some((&mut self.sign_in_code.value, &mut self.sign_in_code.error)),
             ValueIn::Login => self.login.as_mut().filter(|f| !f.busy).map(|f| (&mut f.key, &mut f.error)),
             ValueIn::Mcp => self.loadout.mcp.as_mut().filter(|f| !f.busy).map(|f| f.token_typed()),
             ValueIn::Add => self.secret_add.as_mut().filter(|a| !a.busy).map(|a| (&mut a.value, &mut a.error)),
@@ -2244,6 +2274,10 @@ impl Shell {
             }
             "v" if mods.platform && !mods.control && !mods.alt => match cx.read_from_clipboard().and_then(|item| item.text()) {
                 Some(mut text) => {
+                    // A fresh paste replaces the whole hidden answer, including a previous bad paste.
+                    if place == ValueIn::SignInCode {
+                        value.clear();
+                    }
                     let fits = value.push(text.trim_end_matches(['\r', '\n']));
                     // SAFETY: zero bytes are valid UTF-8, and the string is dropped right after.
                     wipe(unsafe { text.as_bytes_mut() });

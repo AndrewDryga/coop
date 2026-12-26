@@ -5255,6 +5255,39 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     }
     snap(cx, "accounts-sign-in");
     check("Sign in on a signed-out account's card opens the app's sign-in tab", sign_in_tab(cx));
+    let one_attempt = window.update(cx, |shell, _, cx| {
+        let first = shell.sign_in_console("claude@work", "/tmp", cx)?;
+        let second = shell.sign_in_console("claude@work", "/tmp", cx)?;
+        let other = shell.sign_in_console("claude@personal", "/tmp", cx)?;
+        first.text.lock().unwrap().exit = Some(1);
+        let retry = shell.sign_in_console("claude@work", "/tmp", cx)?;
+        Some(
+            std::sync::Arc::ptr_eq(&first, &second)
+                && !std::sync::Arc::ptr_eq(&first, &other)
+                && !std::sync::Arc::ptr_eq(&first, &retry)
+                && retry.text.lock().unwrap().exit.is_none(),
+        )
+    });
+    check("one live sign-in per account and a fresh attempt after rejection", one_attempt.ok().flatten() == Some(true));
+    send(cx, vec![]);
+    for c in "Ab_9-Z#fake".chars() {
+        let _ = cx.update_window(any, |_, window, cx| {
+            window.dispatch_keystroke(Keystroke { modifiers: Modifiers::default(), key: c.to_string(), key_char: Some(c.to_string()) }, cx);
+        });
+    }
+    let private = window.update(cx, |s, window, cx| {
+        crate::input::typing(window) && s.sign_in_code.value.text() == "Ab_9-Z#fake" && s.console_input.read(cx).text().is_empty()
+    });
+    key(cx, "enter");
+    let cleared = window.update(cx, |s, _, _| {
+        // The demo has no writer. A failed send still clears the secret.
+        s.toast = None;
+        s.sign_in_code.value.text().is_empty()
+    });
+    check(
+        "sign-in keys stay out of ordinary text and Return clears a failed submission",
+        private.ok() == Some(true) && cleared.ok() == Some(true),
+    );
     let _ = window.update(cx, |shell, _, cx| {
         shell.close_consoles(cx);
         shell.go(Page::Overview, cx);

@@ -112,6 +112,13 @@ during a redraw and restores them as the cursor moves down. `rows` joins the vis
 text and styles for selection. Count new rows only when output extends the screen.
 Full-screen applications still use an external terminal.
 
+Claude and Antigravity receive a one-time code through the masked field. The
+client can echo the answer even when the outer terminal has echo disabled.
+`ConsoleText` matches it across reads before the reader can display or copy it.
+A repeated sign-in for the same target reuses the running tab. Ended attempts
+lose their links even while selection pauses the reader. Retry uses the saved
+target and starts a new command without any of the old input.
+
 The console's terminal is as wide as its panel: the reader reports how many letters of its
 one-width face fit (`TextInput::columns`), `sync_console` sends that to the running command
 (`live::resize_terminal`) and a new command starts at it (`live::terminal_cols`). Rows stay 40.
@@ -1210,6 +1217,7 @@ number.
 
 ## Changelog
 
+- 2026-12-26 — Checked the sign-in tab, code entry, terminal echo and retry.
 - 2026-12-26 — Checked restored and repeated box requests, idle builds and the action handlers.
 - 2026-12-25 — Documented the native box review, comparison fallback and keyboard isolation.
 

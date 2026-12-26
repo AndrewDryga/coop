@@ -6591,9 +6591,54 @@ pub struct ConsoleText {
     skipped: u16,
     /// The terminal's width when it is not the usual one: the console's panel sets it.
     cols: usize,
+    // The client can echo a pasted answer itself even with terminal echo disabled.
+    // Match it before drawing or recording any part, including across PTY reads.
+    echo: Option<CodeEcho>,
+}
+
+#[derive(Default)]
+struct CodeEcho {
+    // A delayed echo may arrive after the next reply. Keep each value in its
+    // wiping buffer until exit. The length covers a short write as well.
+    answers: Vec<(crate::views::secrets::SecretValue, usize)>,
+    pending: Option<(usize, usize)>,
+    revision: usize,
+}
+
+impl CodeEcho {
+    fn answer(&self, index: usize) -> &str {
+        let (code, len) = &self.answers[index];
+        &code.text().trim()[..*len]
+    }
 }
 
 impl ConsoleText {
+    pub fn send_code(&mut self, keys: &mut impl std::io::Write, code: crate::views::secrets::SecretValue) -> std::io::Result<()> {
+        if self.exit.is_some() {
+            return Err(std::io::ErrorKind::NotConnected.into());
+        }
+        if self.echo.as_ref().is_some_and(|echo| echo.revision == self.revision) {
+            return Err(std::io::ErrorKind::WouldBlock.into());
+        }
+        let line = code.text().trim();
+        // Keep it to one terminal line. Never send a pasted URL or a terminal control.
+        if line.is_empty() || !line.bytes().all(|b| b.is_ascii_graphic()) || line.len() > 1023 || line.contains("://") {
+            return Err(std::io::ErrorKind::InvalidInput.into());
+        }
+        // The reader holds the same lock. Even a short write may be echoed.
+        let len = line.len();
+        let written = keys.write(line.as_bytes())?;
+        if written > 0 {
+            let echo = self.echo.get_or_insert_with(CodeEcho::default);
+            echo.revision = self.revision;
+            echo.answers.push((code, written));
+        }
+        if written != len {
+            return Err(std::io::ErrorKind::WriteZero.into());
+        }
+        keys.write_all(b"\n")
+    }
+
     /// How many columns the command's terminal has.
     pub fn cols(&self) -> usize {
         if self.cols == 0 { TERMINAL_COLS } else { self.cols }
@@ -6812,6 +6857,48 @@ impl ConsoleText {
     }
 
     fn put(&mut self, text: &str) {
+        let Some(mut echo) = self.echo.take() else { return self.put_plain(text) };
+        // Match printable runs independently of ANSI styling and read boundaries.
+        // Keep only the index and length of a possible match between reads.
+        let mut joined = String::new();
+        let mut rest = if let Some((index, n)) = echo.pending.take() {
+            joined.reserve_exact(n + text.len());
+            joined.push_str(&echo.answer(index)[..n]);
+            joined.push_str(text);
+            joined.as_str()
+        } else {
+            text
+        };
+        while !rest.is_empty() {
+            let mut hide = 0;
+            for index in 0..echo.answers.len() {
+                let code = echo.answer(index);
+                if code.len() > rest.len() && code.starts_with(rest) {
+                    echo.pending = Some((index, rest.len()));
+                    break;
+                }
+                if rest.starts_with(code) {
+                    hide = hide.max(code.len());
+                }
+            }
+            if echo.pending.is_some() {
+                break;
+            }
+            if hide == 0 {
+                let first = |c: char| (0..echo.answers.len()).any(|i| echo.answer(i).starts_with(c));
+                let next = rest.char_indices().skip(1).find(|&(_, c)| first(c)).map_or(rest.len(), |(i, _)| i);
+                self.put_plain(&rest[..next]);
+                rest = &rest[next..];
+            } else {
+                rest = &rest[hide..];
+            }
+        }
+        // SAFETY: zero is valid UTF-8 and this temporary string is dropped immediately.
+        crate::views::secrets::wipe(unsafe { joined.as_bytes_mut() });
+        self.echo = Some(echo);
+    }
+
+    fn put_plain(&mut self, text: &str) {
         if self.column.is_some() {
             self.overwrite(text, self.pen);
         } else {
@@ -7202,7 +7289,12 @@ pub fn read_terminal(mut child: std::process::Child, mut from: std::fs::File, te
         text.lock().unwrap_or_else(|e| e.into_inner()).feed(&said);
     }
     let code = child.wait().ok().and_then(|s| s.code()).unwrap_or(-1);
-    text.lock().unwrap_or_else(|e| e.into_inner()).exit = Some(code);
+    {
+        let mut text = text.lock().unwrap_or_else(|e| e.into_inner());
+        text.echo = None;
+        text.exit = Some(code);
+        text.revision = text.revision.wrapping_add(1);
+    }
     crate::changes::wake();
     if let Some(live) = LIVE.get() {
         live.shared.poke.store(true, Ordering::Relaxed);
@@ -7583,6 +7675,92 @@ mod tests {
         follow_log(command, &tail, 2);
         assert_eq!(tail.completed.load(Ordering::Relaxed), 3);
         assert_eq!(*tail.lines.lock().unwrap(), ["warning", "last"]);
+    }
+
+    #[test]
+    fn sign_in_code_goes_to_the_terminal_once_and_never_into_the_transcript() {
+        const PROMPT: &str = "Paste code here if prompted > ";
+        const SAMPLE: &str = "Fake_Only-Example#State_ABC123";
+        for split in 0..=SAMPLE.len() {
+            let mut text = ConsoleText::default();
+            text.feed(PROMPT);
+            let mut code = crate::views::secrets::SecretValue::default();
+            assert!(code.push(SAMPLE));
+            let mut keys = Vec::new();
+            text.send_code(&mut keys, code).unwrap();
+            assert_eq!(keys, format!("{SAMPLE}\n").as_bytes());
+            text.feed(&SAMPLE[..split]);
+            assert_eq!(text.partial, PROMPT);
+            text.feed(&format!("{}\r\r\nFinishing sign-in…\r\nRejected\r\n", &SAMPLE[split..]));
+            assert_eq!(text.lines, [PROMPT, "Finishing sign-in…", "Rejected"]);
+        }
+    }
+
+    #[test]
+    fn sign_in_echo_can_share_a_read_with_a_prompt_or_a_redraw() {
+        let mut text = ConsoleText::default();
+        let mut keys = Vec::new();
+        let mut code = crate::views::secrets::SecretValue::default();
+        code.push("  Case_1-2#Ab9\r\n");
+        text.send_code(&mut keys, code).unwrap();
+        assert_eq!(keys, b"Case_1-2#Ab9\n");
+        text.feed("Ready\nPaste code > Case_");
+        assert_eq!(text.partial, "Paste code > ");
+        text.feed("1-2#Ab9\x1b[0mCase_1-2#Ab9\r\nSigned in\n");
+        assert_eq!(text.lines, ["Ready", "Paste code > ", "Signed in"]);
+        text.feed("Case_1-2#Ab9\r\nNormal output\n");
+        assert!(text.lines.iter().all(|line| !line.contains("Case_1")));
+        assert_eq!(text.lines.last().unwrap(), "Normal output");
+    }
+
+    #[test]
+    fn sign_in_keeps_prompt_text_and_allows_a_retry_without_an_echo() {
+        let mut text = ConsoleText::default();
+        let mut keys = Vec::new();
+        let submit = |text: &mut ConsoleText, keys: &mut Vec<u8>| {
+            let mut code = crate::views::secrets::SecretValue::default();
+            code.push("AAB");
+            text.send_code(keys, code)
+        };
+        submit(&mut text, &mut keys).unwrap();
+        assert_eq!(submit(&mut text, &mut keys).unwrap_err().kind(), std::io::ErrorKind::WouldBlock);
+        text.feed("Another code please > ");
+        submit(&mut text, &mut keys).unwrap();
+        text.feed("AA");
+        text.feed("AB\r\r\nAAB\r\nSuccess\n");
+        assert_eq!(text.lines, ["Another code please > A", "", "Success"]);
+        assert_eq!(keys, b"AAB\nAAB\n");
+    }
+
+    #[test]
+    fn sign_in_retries_do_not_expose_a_late_echo_of_an_earlier_answer() {
+        let mut text = ConsoleText::default();
+        let mut keys = Vec::new();
+        for (answer, echoed) in [("Old#State", "Old"), ("New#State", "#State\r\r\nOld#State\r\nNew#State\r\nDone\n")] {
+            let mut code = crate::views::secrets::SecretValue::default();
+            code.push(answer);
+            text.send_code(&mut keys, code).unwrap();
+            text.feed(echoed);
+            assert!(text.partial.is_empty());
+        }
+        assert_eq!(text.lines, ["", "", "", "Done"]);
+    }
+
+    #[test]
+    fn sign_in_refuses_bad_pastes_and_reports_a_closed_writer() {
+        let mut text = ConsoleText::default();
+        let mut keys = Vec::new();
+        for bad in ["", "only one line", "a\nb", "https://example.org", "a\x1bb", &"a".repeat(1024)] {
+            let mut code = crate::views::secrets::SecretValue::default();
+            code.push(bad);
+            assert_eq!(text.send_code(&mut keys, code).unwrap_err().kind(), std::io::ErrorKind::InvalidInput);
+        }
+        assert!(keys.is_empty());
+        let mut code = crate::views::secrets::SecretValue::default();
+        code.push("test#state");
+        assert!(text.send_code(&mut &mut [0u8; 3][..], code).is_err());
+        text.feed("tes error\r\n");
+        assert_eq!(text.lines, [" error"]);
     }
 
     #[test]
