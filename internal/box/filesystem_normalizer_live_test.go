@@ -317,7 +317,9 @@ func filesystemNormalizerExec(t *testing.T, a *filesystemAdmission, ref runtime.
 
 func filesystemNormalizerIdentities(t *testing.T, ids []filesystemKernelIdentity, fault string) {
 	t.Helper()
-	maps, guards := map[string]uint32{}, map[uint32]uint32{}
+	maps := map[string]uint32{}
+	guards := map[string]filesystemKernelIdentity{}
+	programs := map[uint32]bool{}
 	var function uint32
 	for _, id := range ids {
 		switch id.Kind {
@@ -327,40 +329,52 @@ func filesystemNormalizerIdentities(t *testing.T, ids []filesystemKernelIdentity
 			maps[id.Name] = id.ID
 		case "program":
 			if strings.HasPrefix(id.Name, "guard_") {
-				guards[id.ID] = id.Function
+				if _, seen := guards[id.Name]; seen || programs[id.ID] {
+					t.Fatalf("duplicate guard: %+v", id)
+				}
+				guards[id.Name] = id
+				programs[id.ID] = true
 			}
 		}
 	}
 	if maps["work"] == 0 || maps["runes"] == 0 || function == 0 {
 		t.Fatalf("missing normalizer state: function=%d maps=%v", function, maps)
 	}
-	for id, fn := range guards {
-		if fn != function {
-			t.Fatalf("guard %d has no linked filename check", id)
+	hooks := fsfilter.HookNames()
+	if _, ok := guards["guard_file_ioctl"]; ok {
+		hooks = fsfilter.IoctlHookNames()
+	}
+	if len(guards) != len(hooks) {
+		t.Fatalf("loaded %d guards, want %d", len(guards), len(hooks))
+	}
+	for _, hook := range hooks {
+		want := function
+		if hook == "inode_permission" {
+			// The socket check receives an inode and a mask, with no path to normalize.
+			want = 0
+		}
+		if guard, ok := guards["guard_"+hook]; !ok || guard.Function != want {
+			t.Fatalf("%s: expected filename function %d, got %+v", hook, want, guard)
 		}
 	}
-	hooks := len(fsfilter.HookNames())
-	if len(guards) != hooks {
-		t.Fatalf("loaded %d guards, want %d", len(guards), hooks)
-	}
-	links := 0
+	links := map[uint32]bool{}
 	for _, id := range ids {
 		if id.Kind == "link" {
-			if id.Name != "guard" || guards[id.Program] != function {
+			if id.Name != "guard" || !programs[id.Program] || links[id.ID] {
 				t.Fatalf("unexpected or duplicate guard attachment: %+v", id)
 			}
-			delete(guards, id.Program)
-			links++
+			delete(programs, id.Program)
+			links[id.ID] = true
 		}
 	}
-	want := hooks
+	want := len(hooks)
 	switch fault {
 	case "partial":
 		want = 13
 	case "load-exit":
 		want = 0
 	}
-	if links != want {
-		t.Fatalf("attached %d guards, want %d", links, want)
+	if len(links) != want {
+		t.Fatalf("attached %d guards, want %d", len(links), want)
 	}
 }
