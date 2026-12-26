@@ -145,6 +145,8 @@ type Control struct {
 	// boxRun indirects box.Run so the engine's own suite can prove what every
 	// stage's launch carries without a container runtime. nil in production.
 	boxRun func(box.RunSpec) (int, error)
+	// Live account tests supervise attempts before the worker switches to its leased checkout.
+	beforeAttempt func(spec *box.RunSpec, localWorker bool) context.CancelFunc
 	// Tests can interrupt the handoff after finalization, before the receipt.
 	beforeLocalReceipt func() error
 }
@@ -216,6 +218,10 @@ func (c *Control) runAttemptBox(spec box.RunSpec, recovery iterationRecovery) (i
 				launch()
 			}
 		}
+	}
+	if c.beforeAttempt != nil {
+		cancel := c.beforeAttempt(&spec, recovery.worker.localWorker())
+		defer cancel()
 	}
 	if recovery.worker != nil {
 		if !spec.Batch {

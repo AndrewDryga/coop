@@ -1278,6 +1278,18 @@ func completeContainerID(id string) bool {
 // matches key=value. It distinguishes no-match from query/removal failure so a caller never reports
 // successful cleanup while a known container may remain. The caller owns the overall deadline.
 func (r Runtime) RemoveByLabel(ctx context.Context, key, value string) (int, error) {
+	// A frozen Docker client hides stderr, including a concurrent --rm.
+	// Resolve ambiguous removal by full ID on the same daemon.
+	if r.composeEndpoint != "" {
+		ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+		docker, err := InspectDocker(ctx, r)
+		if err != nil {
+			return 0, err
+		}
+		defer docker.Close()
+		return docker.RemoveByLabels(ctx, map[string]string{key: value})
+	}
 	return r.RemoveByLabels(ctx, map[string]string{key: value})
 }
 

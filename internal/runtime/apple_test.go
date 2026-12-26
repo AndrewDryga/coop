@@ -1,6 +1,8 @@
 package runtime
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -8,6 +10,15 @@ import (
 	"slices"
 	"testing"
 )
+
+func TestAppleBindingReportsCancelledInventory(t *testing.T) {
+	rt := Runtime{Name: "container", composeDaemon: "pinned"}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := rt.checkAppleBinding(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled identity check = %v", err)
+	}
+}
 
 func TestAppleRuntimeRequiresSupportedPair(t *testing.T) {
 	const status = `{"status":"%s","host":{"architecture":"%s"},"client":{"version":"%s"},"server":{"version":"%s"}}`

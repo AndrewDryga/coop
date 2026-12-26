@@ -4,7 +4,7 @@ description: "a new internal import edge is an architecture decision — the all
 scope: architecture
 sources: [internal, internal/importdag_test.go]
 check: "go test ./internal -run TestInternalImportDAG"
-updated: 2026-12-25
+updated: 2026-12-26
 ---
 
 # A new internal import edge is an architecture decision, not a convenience
@@ -46,6 +46,9 @@ this one has it.
   fixture programs import internal packages to act as independent oracles ([[agents-are-one-file]]).
 
 ## Changelog
+
+- 2026-12-26 — The live provider harness imports runfiles for the existing bounded macOS
+  unmount wait when removing an isolated credential home after the supervisor stops.
 
 - 2026-12-25 — `loop → forkctl` shares the exact rebase verification and approval hold.
   `forkctl → randid` gives each install its own request identity. `scaffold → forkspace`

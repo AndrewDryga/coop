@@ -3,7 +3,7 @@ name: in-box-task-channel
 description: a loop work box or an interactive agent box reaches its task queue through a coop-owned MCP server over a helper-container unix socket, never a host-created one and never HTTP
 subsystem: box
 sources: [internal/box/session_tasks.go, internal/tasks/session_completion.go, internal/cli/session_checkout.go, internal/box/session_workspace.go, internal/tasks/session_outputs.go, internal/taskmcp/session_outputs.go, internal/box/task_workspace.go, internal/tasks/outputs.go, internal/box/ssh_channel.go, internal/box/ssh_access.go, internal/box/authority_mounts.go, internal/box/composecheck.go, internal/networkgateway/ssh_agent_relay.go, .github/workflows/task-channel.yml, internal/taskmcp/taskmcp.go, internal/taskmcp/tools.go, internal/taskchannel/mux.go, internal/taskchannel/mux.js, internal/runtime/runtime.go, internal/runtime/docker.go, internal/box/taskchannel.go, internal/box/open_broker.go, internal/box/run.go, internal/box/filtered_mounts.go, internal/mcp/mcp.go, internal/loop/prompts.go, internal/cli/doctor.go, internal/tasks/lease.go, internal/tasks/channel.go, internal/tasks/decisions.go, internal/tasks/decision_answers.go, internal/tasks/completion_record.go, internal/tasks/pin.go, internal/tasks/dir.go, internal/tasks/clutter.go, internal/tasks/cmd.go, internal/tasks/template.go, internal/tasks/proposal.go, internal/tasks/projection.go, internal/loop/loop.go, internal/loop/review.go, internal/box/taskchannel_live_test.go, Makefile, internal/tasks/audit.go, internal/tasks/wait.go, internal/tasks/session_claim.go, internal/cli/session_tasks.go, internal/cli/commands.go, internal/cli/acp_cmd.go, internal/cli/boxsweep.go, internal/box/sweep.go, internal/loop/iteration.go, internal/box/supervisor/main.go]
-updated: 2026-12-25
+updated: 2026-12-26
 ---
 
 A loop work box is told to change task state through the `coop-tasks` MCP server (eleven tools:
@@ -144,9 +144,9 @@ per-call lease would clear the completion receipt, and the loop's completion aud
 the task as an unowned completion and reopen it.
 
 **A killed run's channel volume is removed by name or swept.** A run closes its channel on the way
-out, but a killed one leaves the volume, while its helper exits with its client on stdin EOF. Every
-replaced ACP child is killed (open and offline children are SIGKILLed), so the editor supervisor
-names each child's volume (`COOP_ACP_TASK_CHANNEL`, checked by `box.ValidTaskChannelVolume`,
+out, but a killed one leaves the volume, while its helper exits with its client on stdin EOF. A
+replaced ACP child can be killed even after the grace period for Apple and filtered children.
+The editor supervisor names each child's volume (`COOP_ACP_TASK_CHANNEL`, checked by `box.ValidTaskChannelVolume`,
 `RunSpec.TaskChannelVolume`) and removes it by that name once the child is gone, off the switch
 path and retrying while the helper still mounts it (`removeACPTaskChannel`) — on any runtime,
 Apple's included. The supervisor waits for those removals before its final reap and before a
@@ -380,6 +380,8 @@ The worker must retain its changed files in a recovery draft, including writes
 through files opened before the move. The archived folder keeps its prior bytes.
 
 ## Changelog
+
+- 2026-12-26. Clarified which editor children stop immediately and which get a grace period.
 
 - 2026-12-25 — Pass the static script directly to Node. Only the socket volume needs mounting. The stream carries every request and reply.
 

@@ -3,7 +3,7 @@ name: network-consumers
 description: how the loop, direct/ACP runs and remote sessions consume one frozen network capture per box, and which surface reads which evidence
 subsystem: networking
 sources: [internal/networkstate/execution.go, internal/networkstate/execution_index.go, internal/networkstate/diagnostic.go, internal/egress/snapshot.go, internal/networkreport/report.go, internal/box/run.go, internal/box/launch_sections.go, internal/box/network_summary.go, internal/box/network_admission.go, internal/cli/launch_box.go, internal/loop/network.go, internal/loop/host.go, internal/cli/commands.go, internal/cli/acp_cmd.go, internal/acpproxy/proxy.go, internal/acpctl/warm.go, internal/cli/fork_cmd.go, internal/cli/fork_acp.go, internal/cli/boxsweep.go, internal/forkctl/meta.go, internal/forkctl/merge.go, internal/forkctl/status.go, internal/forkctl/ls.go, internal/cli/net_cmd.go, internal/cli/net_diagnostic.go, internal/cli/net_ssh.go, internal/sshagent/record.go, internal/box/network_session.go, internal/box/network_recover.go, internal/sessionsvc/network.go, internal/sessionsvc/service.go, internal/sessionsvc/acp.go, internal/sessionsvc/http.go, internal/networkstate/admission.go, internal/networkstate/job.go, internal/networkstate/execution_retention.go, internal/networkstate/session_retention.go, internal/sessionsvc/network_retention.go, internal/networkstate/snapshot_retention.go, internal/networkstate/unretained.go, internal/networkstate/qualification.go, internal/box/network_setup.go, internal/session/schema.go, internal/workerproto/protocol.go, internal/cli/acp_refresh.go, internal/networkgateway/resolver.go, internal/networkgateway/collector.go, internal/networkstate/inspection.go, internal/box/project_preparation.go, internal/box/derived_image.go, internal/box/credential_broker.go, internal/box/network_bundles.go, internal/box/staleness.go, internal/ui/section.go, internal/box/repo.go, internal/box/apple_execution.go, internal/box/apple.go, gui/src/acp_host.rs, internal/cli/desktop_acp.go]
-updated: 2026-12-20
+updated: 2026-12-26
 ---
 
 Admission happens ONCE per unit of work and the resulting `*box.CapturedEgress` is passed down; a
@@ -57,10 +57,11 @@ per-child REFERENCE through `COOP_NETWORK_CAPTURE` (`acpChildCapture` in `cli/ac
 remote session uses — and an inherited one is stripped from the child environment. A filtered ACP
 child gets no `--cidfile` (the gateway engine owns its container ids) and a SIGTERM-cancelable
 context, and the supervisor's stop (`stopACPChild`) sends SIGTERM and waits up to 30 s
-(`acpFilteredStopGrace`) before SIGKILL, so an editor closing the session lets every box — active and
+(`acpChildStopGrace`) before SIGKILL, so an editor closing the session lets every box — active and
 parked, together — tear its own gateway down. Until 2026-09-19 it sent SIGKILL at once: every closed
 filtered editor session stranded each box's guard, controller and volumes until the next filtered
-launch settled them.
+launch settled them. Apple children also get this grace period in open and offline sessions
+so a pending VM can receive cancellation before the supervisor reaps it.
 
 For a filtered Super Agent, `prepareACPBoxes` overlaps one host-wide recovery pass
 with the checkout's orphan sweep. Both finish before the image check and first
@@ -298,6 +299,8 @@ Test with a real lookup. Address-family discovery can fail before DNS when
 the guest has no non-loopback interface.
 
 ## Changelog
+
+- 2026-12-26. Recorded the shared grace period for filtered and Apple editor children.
 - 2026-12-20 — names the unwritten kinds without saying which build wrote them.
 - 2026-12-15 — share completed run summaries across desktop projects during startup.
 - 2026-12-15 — traced desktop startup in coop-playground and shared filtered recovery across the session's children.

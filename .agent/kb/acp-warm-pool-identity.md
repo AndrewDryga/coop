@@ -2,8 +2,8 @@
 name: acp-warm-pool-identity
 description: coop acp parks one box per signed-in provider the session is not using, replaces a parked box that exits, and lends one to a switch only on an identical identity — plain target at the default model/effort, same account, box image and network policy; prove a hit from the trace, never from timing
 subsystem: acp
-sources: [internal/cli/acp_mount_check.go, internal/box/mounts.go, internal/box/run.go, internal/box/session_shares_test.go, internal/box/session_shares.go, internal/cli/desktop_budget.go, internal/cli/desktop_warm.go, internal/cli/desktop_pressure_darwin.go, internal/cli/desktop_pressure_linux.go, internal/acpctl/warm.go, internal/box/apple.go, internal/box/filtered_launch.go, internal/cli/acp_refresh.go, internal/cli/fork_cmd.go, internal/acpctl/resume.go, internal/acpctl/control.go, internal/cli/acp_cmd.go, internal/acpproxy/proxy.go, internal/runtime/runtime.go, internal/box/derived_image.go, tools/lifecyclebench/acp.go, internal/box/image.go, internal/acpctl/network.go, internal/cli/acp_box_wait.go, internal/acpproxy/scripted_e2e_test.go]
-updated: 2026-12-24
+sources: [internal/box/apple_admission.go, internal/applevm/init/main_linux.go, internal/box/editor_box_wait_live_test.go, internal/runtime/docker.go, internal/cli/acp_mount_check.go, internal/box/mounts.go, internal/box/run.go, internal/box/session_shares_test.go, internal/box/session_shares.go, internal/cli/desktop_budget.go, internal/cli/desktop_warm.go, internal/cli/desktop_pressure_darwin.go, internal/cli/desktop_pressure_linux.go, internal/acpctl/warm.go, internal/box/apple.go, internal/box/filtered_launch.go, internal/cli/acp_refresh.go, internal/cli/fork_cmd.go, internal/acpctl/resume.go, internal/acpctl/control.go, internal/cli/acp_cmd.go, internal/acpproxy/proxy.go, internal/runtime/runtime.go, internal/box/derived_image.go, tools/lifecyclebench/acp.go, internal/box/image.go, internal/acpctl/network.go, internal/cli/acp_box_wait.go, internal/acpproxy/scripted_e2e_test.go]
+updated: 2026-12-26
 ---
 Ordinary editor sessions under `coop acp` keep a parked box (`acpctl.WarmPool`) for each signed-in provider the session is not
 using. Once warming starts, after each factory spawn
@@ -135,14 +135,24 @@ wiring on the fixture runtime, also when the first parked box exits as it starts
 child; the supervisor then cancels in-flight warm fills (a fill that has not launched launches nothing)
 and reaps the pool, whose parked boxes stop concurrently — beside the active box, not after it. The
 deferred reap waits for that same teardown. Measured on a filtered project with two parked boxes:
-editor close → everything gone in ~1.4 s. A filtered child is stopped with SIGTERM (open and
-offline ones with SIGKILL), and one whose run ends with nothing but that stop (`box.Interrupted`)
-exits without a `✗ interrupted` line (`stoppedQuietly`); a cleanup failure still prints. A
+editor close → everything gone in ~1.4 s. Apple and filtered children get SIGTERM with up to
+30 seconds to finish. Other children get SIGKILL immediately. A child whose run ends with only
+that stop (`box.Interrupted`) exits quietly (`stoppedQuietly`). A cleanup failure still prints. A
 `coop fork <name> acp` child ends the same way (`forkACPChildEnded` in fork_cmd.go), but only an
 editor session's (`COOP_ACP_INNER`, no session run ID): a session daemon's child shares that path
 and still reports the stop.
 
+An Apple spare may be waiting for host admission while the host releases image tags.
+The host signals cancellation on the private control share so the guest can exit and
+unblock removal. A missing host still times out after three minutes. A frozen Docker
+client confirms that the exact container ID is gone from the same daemon even when
+automatic removal races cleanup. To identify the active box in an editor test use the
+sole active ACP execution's box ID from `coop status --json`. The original project path
+does not identify the private checkout.
+
 ## Changelog
+
+- 2026-12-26. Covered cancelled VM startup, private checkout identification and confirmed Docker removal.
 
 - 2026-12-24. Recheck fallback covers before a parked child serves a switch.
 

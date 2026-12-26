@@ -224,6 +224,21 @@ func TestProviderAccountsLiveContractTelemetry(t *testing.T) {
 	}
 }
 
+func TestProviderAccountsLiveContractVersionProbe(t *testing.T) {
+	work := box.RunSpec{
+		Repo: "/project", CapturedEgress: &box.CapturedEgress{Project: "/project"},
+		Agent: "codex", AgentCommand: true, AssignedTask: accountLiveTaskID, TaskTools: accountLiveNoopTaskTools{},
+	}
+	probe := accountVersionProbe(work, "codex")
+	if probe.Repo != work.Repo || probe.PolicyRepo != "" || probe.CapturedEgress != work.CapturedEgress {
+		t.Fatal("version probe must use the approved fixture project without mounting the worker draft")
+	}
+	if !probe.RepoReadOnly || probe.AgentCommand || probe.TaskTools != nil || probe.AssignedTask != "" ||
+		!slices.Equal(probe.Cmd, []string{"codex", "--version"}) {
+		t.Fatal("version probe must only read the client version without task access")
+	}
+}
+
 func TestProviderAccountsLiveContractLaunchCap(t *testing.T) {
 	// A nonnil task tool server is part of the paid-work scope; a tiny no-op fixture suffices here.
 	spec := box.RunSpec{Agent: "codex", AgentCommand: true, AssignedTask: accountLiveTaskID,
@@ -280,17 +295,25 @@ func TestProviderAccountsLiveContractController(t *testing.T) {
 	cfg.SetEgress("open")
 	c := New(cfg, runtime.Runtime{Name: "true"}, "test", Host{})
 	guard := accountLiveLaunchGuard{provider: "claude", accounts: []string{"first", "second"}}
-	c.boxRun = func(spec box.RunSpec) (int, error) {
-		if err := guard.admit(spec, cfg.ActiveProfile("claude")); err != nil {
+	c.beforeAttempt = func(spec *box.RunSpec, localWorker bool) context.CancelFunc {
+		if !localWorker || spec.Repo != layout.Repo || spec.PolicyRepo != "" {
+			t.Fatal("account probe requires the original fixture project before checkout handoff")
+		}
+		if err := guard.admit(*spec, cfg.ActiveProfile("claude")); err != nil {
 			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(spec.Ctx)
+		spec.Ctx = ctx
+		return cancel
+	}
+	c.boxRun = func(spec box.RunSpec) (int, error) {
+		if spec.Repo == layout.Repo || spec.PolicyRepo != layout.Repo {
+			t.Fatal("account recovery needs the assigned private checkout")
 		}
 		if guard.calls == 1 {
 			_, _ = io.WriteString(spec.Stderr, "Not logged in · Please run /login\n")
 			_, _ = io.WriteString(spec.Stdout, "{\"type\":\"result\",\"subtype\":\"error\",\"is_error\":true,\"result\":\"not logged in\"}\n")
 			return 1, nil
-		}
-		if spec.Repo == layout.Repo || spec.PolicyRepo != layout.Repo {
-			t.Fatal("account recovery needs the assigned private checkout")
 		}
 		worker := layout
 		worker.Repo = spec.Repo

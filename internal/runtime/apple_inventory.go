@@ -137,7 +137,13 @@ func (r Runtime) checkAppleBinding(ctx context.Context) error {
 		return nil
 	}
 	id, _, err := r.AppleIdentity(ctx)
-	if err != nil || id != r.composeDaemon {
+	if err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return err
+	}
+	if id != r.composeDaemon {
 		return errors.New("the Apple Container installation changed")
 	}
 	return nil

@@ -172,6 +172,7 @@ func runAccountLivePair(t *testing.T, source *config.Config, pair []liveprovider
 	cleanupCtx, cancelCleanup := context.WithTimeout(context.Background(), 30*time.Second)
 	cleanupErr := liveprovider.CleanupSupervisor(cleanupCtx, liveprovider.SupervisorCleanupSpec{
 		Root: layout.Root, CIDDir: cidDir, Supervisor: supervisor, LabelKey: box.LabelSupervisor,
+		Phases:           []string{"version", "work-1", "work-2"},
 		OperationTimeout: 2 * time.Second, QuietPeriod: time.Second, PollInterval: 100 * time.Millisecond,
 	}, liveprovider.SupervisorCleanupOps{RemoveContainer: rt.RemoveContainerContext, RemoveByLabel: rt.RemoveByLabel})
 	cancelCleanup()
@@ -187,7 +188,7 @@ func runAccountLivePair(t *testing.T, source *config.Config, pair []liveprovider
 }
 
 // The native controller owns admission, decoding, classification, rotation, task MCP and cleanup.
-// Its existing private launch seam adds only test ownership, deadlines and a two-work-call cap.
+// Supervise both calls without replacing the private checkout launch.
 func TestProviderAccountsLiveChild(t *testing.T) {
 	if os.Getenv("COOP_TEST_LIVE_CHILD") != "1" {
 		t.Skip("clean-process helper only")
@@ -218,8 +219,11 @@ func TestProviderAccountsLiveChild(t *testing.T) {
 	}
 	c := New(cfg, rt, "live-qualification", Host{})
 	guard := accountLiveLaunchGuard{provider: target.Provider, accounts: target.Accounts}
-	c.boxRun = func(spec box.RunSpec) (int, error) {
-		if err := guard.admit(spec, cfg.ActiveProfile(target.Provider)); err != nil {
+	c.beforeAttempt = func(spec *box.RunSpec, localWorker bool) context.CancelFunc {
+		if !localWorker || spec.Repo != cfg.RepoOverride || spec.PolicyRepo != "" {
+			t.Fatal("account probe requires the original fixture project before checkout handoff")
+		}
+		if err := guard.admit(*spec, cfg.ActiveProfile(target.Provider)); err != nil {
 			// An ordinary launch error asks the controller to retry. Fatal ends this clean helper
 			// before a third paid launch; the parent still sweeps its boxes and deletes credentials.
 			t.Fatal("account qualification launch bound or scope violated")
@@ -238,11 +242,10 @@ func TestProviderAccountsLiveChild(t *testing.T) {
 			}
 			stdout, stderr := liveprovider.NewBoundedBuffer(64<<10), liveprovider.NewBoundedBuffer(64<<10)
 			ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
-			code, err := box.Run(cfg, rt, box.RunSpec{
-				Image: spec.Image, Repo: spec.Repo, Agent: target.Provider, Cmd: []string{command[0], "--version"},
-				Batch: true, Quiet: true, RepoReadOnly: true, SupervisorID: os.Getenv("COOP_TEST_LIVE_SUPERVISOR"),
-				CapturedEgress: spec.CapturedEgress, ExtraArgs: cid("version"), Stdout: stdout, Stderr: stderr, Ctx: ctx,
-			})
+			probe := accountVersionProbe(*spec, command[0])
+			probe.SupervisorID, probe.ExtraArgs = os.Getenv("COOP_TEST_LIVE_SUPERVISOR"), cid("version")
+			probe.Stdout, probe.Stderr, probe.Ctx = stdout, stderr, ctx
+			code, err := box.Run(cfg, rt, probe)
 			cancel()
 			result.CLIVersion = liveprovider.CLIVersion(target.Provider, stdout.String(), stderr.String())
 			if err != nil || code != 0 || result.CLIVersion == "" || stdout.Truncated() || stderr.Truncated() {
@@ -256,9 +259,8 @@ func TestProviderAccountsLiveChild(t *testing.T) {
 		spec.SupervisorID = os.Getenv("COOP_TEST_LIVE_SUPERVISOR")
 		spec.ExtraArgs = append(spec.ExtraArgs, cid(fmt.Sprintf("work-%d", guard.calls))...)
 		ctx, cancel := context.WithTimeout(spec.Ctx, 5*time.Minute)
-		defer cancel()
 		spec.Ctx = ctx
-		return box.Run(cfg, rt, spec)
+		return cancel
 	}
 	rungs := []agents.Target{{Provider: target.Provider, Accounts: target.Accounts[:1]}, {Provider: target.Provider, Accounts: target.Accounts[1:]}}
 	code, runErr := c.Run(RunSpec{
@@ -275,6 +277,15 @@ func TestProviderAccountsLiveChild(t *testing.T) {
 	}
 	result = liveprovider.ProviderResult{Provider: target.Provider, CLIVersion: result.CLIVersion,
 		Attempted: true, Passed: true, Status: liveprovider.StatusPassed}
+}
+
+func accountVersionProbe(work box.RunSpec, binary string) box.RunSpec {
+	// Only the worker can mount its private checkout. Probe the approved fixture read-only.
+	return box.RunSpec{
+		Image: work.Image, Repo: work.Repo, CapturedEgress: work.CapturedEgress,
+		Agent: work.Agent, Cmd: []string{binary, "--version"},
+		Batch: true, Quiet: true, RepoReadOnly: true,
+	}
 }
 
 type accountLiveLaunchGuard struct {

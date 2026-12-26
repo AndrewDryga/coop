@@ -540,6 +540,13 @@ func (a *app) cmdACPRun(args []string) (int, error) {
 			return 1, err
 		}
 	}
+	// Even an open Apple box can be waiting on its host for VM admission.
+	// Give it the same chance to cancel as a filtered child's gateway.
+	if capture != nil || a.rt.IsApple() {
+		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+		defer stop()
+		spec.Ctx = ctx
+	}
 	if capture != nil {
 		if err := validateACPAccountBindings(a.cfg, spec, a.acpAccountBindings); err != nil {
 			return 1, err
@@ -547,17 +554,10 @@ func (a *app) cmdACPRun(args []string) (int, error) {
 		if !spec.ControllerJob {
 			a.inheritACPSweep(spec.SupervisorID)
 		}
-		// A filtered child owns a gateway, two volumes and a receipt. The
-		// supervisor stops it with a signal, so that signal has to arrive as a
-		// cancellation this run can clean up after — including while the scope
-		// below waits on an account another box is renewing.
-		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
-		defer stop()
-		spec.Ctx = ctx
 		// Rebuild the concrete credential scope after the child applied its lead
 		// target and preset. This is the final boundary before any provider home is
 		// mounted, and catches role/default-account drift hidden by a portable sibling.
-		if _, err := box.NetworkProviderBundles(ctx, a.cfg, spec); err != nil {
+		if _, err := box.NetworkProviderBundles(spec.Ctx, a.cfg, spec); err != nil {
 			return 1, fmt.Errorf("selected ACP scope is no longer available under this session's network rules: %w", err)
 		}
 		spec.CapturedEgress = capture
@@ -1275,11 +1275,11 @@ const acpCleanupTimeout = 5 * time.Second
 // teardown of its project gets.
 const acpServicesCleanupTimeout = 30 * time.Second
 
-// acpFilteredStopGrace bounds a filtered child's own teardown — agent absence, the gateway's final
+// acpChildStopGrace bounds Apple VM cancellation and filtered teardown — agent absence, the gateway's final
 // observation, then its guard, controller and volumes — before its process group is killed. It takes
 // under two seconds. A single runtime call may take up to its own minute (box.filteredControlTimeout),
 // so a wedged daemon is killed mid-teardown here; the next filtered launch's recovery settles the rest.
-const acpFilteredStopGrace = 30 * time.Second
+const acpChildStopGrace = 30 * time.Second
 const acpAccountBindingsEnv = "COOP_ACP_ACCOUNTS"
 
 type acpAccountBinding struct {
@@ -1773,8 +1773,8 @@ func (a *app) spawnBox(ctx context.Context, self string, inner []string, superID
 		stopOnce.Do(func() {
 			// End and await the generation group before its cid cleanup.
 			grace := time.Duration(0)
-			if a.acpCapture != nil {
-				grace = acpFilteredStopGrace
+			if a.acpCapture != nil || a.rt.IsApple() {
+				grace = acpChildStopGrace
 			}
 			stopACPChild(pid, grace)
 			inW.Close()

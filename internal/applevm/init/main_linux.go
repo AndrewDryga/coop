@@ -282,6 +282,9 @@ func admit(config string) error {
 	// revalidating the files. Each release can take 60s plus 10s to confirm.
 	deadline := time.Now().Add(3 * time.Minute)
 	for {
+		if _, err = os.Stat(dir + "/cancel"); !os.IsNotExist(err) {
+			return errors.New("host cancelled admission")
+		}
 		if _, err = os.Stat(dir + "/admit"); err == nil {
 			break
 		}

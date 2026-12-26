@@ -5,9 +5,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	agents "github.com/AndrewDryga/coop/internal/agent"
@@ -181,6 +183,31 @@ func TestDefaultSelectionsIsRegistryCompleteAndNarrow(t *testing.T) {
 	}
 	if !slices.Equal(providers, agents.Names()) {
 		t.Errorf("default selections = %v, want registry %v", providers, agents.Names())
+	}
+}
+
+func TestPreparedRevokeWaitsForMacMountRelease(t *testing.T) {
+	if runtime.GOOS != "darwin" || os.Geteuid() == 0 {
+		t.Skip("requires macOS directory permissions")
+	}
+	home := filepath.Join(t.TempDir(), "home")
+	mustMkdir(t, filepath.Join(home, "agents"))
+	t.Cleanup(func() { _ = os.Chmod(home, 0o700) })
+	if err := os.Chmod(home, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	synctest.Test(t, func(t *testing.T) {
+		time.AfterFunc(time.Second, func() {
+			if err := os.Chmod(home, 0o700); err != nil {
+				t.Error(err)
+			}
+		})
+		if err := (&Prepared{ConfigDir: home}).Revoke(); err != nil {
+			t.Error(err)
+		}
+	})
+	if _, err := os.Lstat(home); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("temporary provider home survived revocation")
 	}
 }
 

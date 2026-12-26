@@ -22,6 +22,7 @@ import (
 
 	"github.com/AndrewDryga/coop/internal/acpproxy"
 	"github.com/AndrewDryga/coop/internal/config"
+	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/project"
 	"github.com/AndrewDryga/coop/internal/randid"
 	"github.com/AndrewDryga/coop/internal/runtime"
@@ -587,13 +588,9 @@ func TestEditorBoxWaitHoldsAPromptUntilTheProjectFileIsFixed(t *testing.T) {
 	defer cancel()
 	marker := randid.Hex(16)
 	const serve = `node -e 'require("node:http").createServer((req,res)=>res.end(process.argv[1])).listen(4173,"0.0.0.0");setTimeout(()=>process.exit(),120000)' "$1" </dev/null >/dev/null 2>&1 &`
-	// A parked box may also mount the checkout. Only the live one has
-	// the editor's watcher and can answer through its stable port.
-	for _, name := range editorProjectBoxes(t, ctx, rt, repo) {
-		cmd := rt.ExecCommand(ctx, name, "sh", "-c", serve, "serve", marker)
-		if err := cmd.Run(); err != nil {
-			t.Fatal(err)
-		}
+	name := editorProjectBox(t, ctx, repo)
+	if err := rt.ExecCommand(ctx, name, "sh", "-c", serve, "serve", marker).Run(); err != nil {
+		t.Fatal(err)
 	}
 	editor.waitLog("serve watch: Port 4173 is up", time.Minute)
 	if err := occupied.Close(); err != nil {
@@ -625,41 +622,40 @@ func TestEditorBoxWaitHoldsAPromptUntilTheProjectFileIsFixed(t *testing.T) {
 	editor.hear("Port 4173 now reaches this box", time.Minute)
 }
 
-func editorProjectBoxes(t *testing.T, ctx context.Context, rt runtime.Runtime, repo string) []string {
+// The live editor mounts a private checkout. Use its execution record to exclude
+// parked boxes and helpers, even when several sessions use the same runtime.
+func editorProjectBox(t *testing.T, ctx context.Context, repo string) string {
 	t.Helper()
-	labels := map[string]string{LabelKey: LabelBox}
+	cmd := exec.CommandContext(ctx, liveCoop(t), "status", "--json")
+	cmd.Dir, cmd.Env = repo, liveCoopEnv()
+	data, err := cmd.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var status struct {
+		Runs []struct {
+			Kind       forkspace.ExecutionKind
+			Role       forkspace.ExecutionRole
+			Containers []struct{ ID, Role string }
+		}
+	}
+	if err := json.Unmarshal(data, &status); err != nil {
+		t.Fatal(err)
+	}
 	var ids []string
-	if rt.AppleReady() {
-		binds, err := rt.BindMountsByLabels(ctx, labels, false, false)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, bind := range binds {
-			if bind.Source == repo && !slices.Contains(ids, bind.Container) {
-				ids = append(ids, bind.Container)
-			}
-		}
-	} else {
-		boxes, err := rt.LabelledContainerBinds(ctx, labels)
-		if err != nil {
-			t.Fatal(err)
-		}
-		running, err := rt.RunningContainerIDsByLabel(ctx, LabelKey, LabelBox)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, box := range boxes {
-			if slices.Contains(box.Binds, repo) && slices.ContainsFunc(running, func(id string) bool {
-				return strings.HasPrefix(box.ID, id)
-			}) {
-				ids = append(ids, box.ID)
+	for _, run := range status.Runs {
+		if run.Kind == forkspace.ExecutionACP && run.Role == forkspace.ExecutionRoleActive {
+			for _, c := range run.Containers {
+				if c.Role == ContainerBox && c.ID != "" {
+					ids = append(ids, c.ID)
+				}
 			}
 		}
 	}
-	if len(ids) == 0 {
-		t.Fatal("no editor box mounts the repaired project")
+	if len(ids) != 1 {
+		t.Fatalf("expected one active editor box for the repaired project, got %d", len(ids))
 	}
-	return ids
+	return ids[0]
 }
 
 func (e *waitEditor) readMessages(stdout io.Reader) {

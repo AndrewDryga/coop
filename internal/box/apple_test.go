@@ -12,11 +12,42 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/egress"
 	"github.com/AndrewDryga/coop/internal/runtime"
 )
+
+func TestAppleCancelledLaunchReleasesWaitingGuest(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "ready"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	synctest.Test(t, func(t *testing.T) {
+		releasing, resume := make(chan struct{}), make(chan struct{})
+		a := &appleAdmission{dir: dir, releaseInit: func() error {
+			close(releasing)
+			<-resume
+			return nil
+		}}
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		a.run(ctx, func(child context.Context) (int, error) {
+			<-releasing
+			cancel()
+			synctest.Wait()
+			if _, err := os.Stat(filepath.Join(dir, "cancel")); err != nil {
+				t.Error("guest left waiting during image release", err)
+			}
+			close(resume)
+			return -1, child.Err()
+		})
+		if _, err := os.Stat(filepath.Join(dir, "admit")); !os.IsNotExist(err) {
+			t.Fatal("cancelled guest was admitted")
+		}
+	})
+}
 
 func TestAppleImageLayerRejectsLockedChanges(t *testing.T) {
 	for _, tc := range []struct {

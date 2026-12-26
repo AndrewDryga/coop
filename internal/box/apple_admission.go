@@ -182,7 +182,21 @@ func (a *appleAdmission) release() error {
 
 // Only the trusted init can see the control share. Recheck after the
 // guest holds its O_PATH pins, before any code from the workload starts.
-func (a *appleAdmission) admit(ctx context.Context, stopWorkload context.CancelFunc) error {
+func (a *appleAdmission) admit(ctx context.Context, stopWorkload context.CancelFunc) (err error) {
+	// Removal can queue behind a guest waiting for admission. Wake it
+	// even during slow image release. The guest's deadline remains the
+	// fallback if the share is unavailable.
+	refuse := sync.OnceFunc(func() {
+		_ = os.WriteFile(filepath.Join(a.dir, "cancel"), nil, 0600)
+	})
+	disarm := context.AfterFunc(ctx, refuse)
+	defer func() {
+		if err != nil {
+			disarm()
+			refuse() // also joins a cancellation in progress
+		}
+	}()
+
 	poll := time.NewTicker(15 * time.Millisecond)
 	defer poll.Stop()
 	for {
@@ -218,6 +232,9 @@ func (a *appleAdmission) admit(ctx context.Context, stopWorkload context.CancelF
 				if err := a.execution.start(ctx, stopWorkload); err != nil {
 					return err
 				}
+			}
+			if !disarm() || ctx.Err() != nil {
+				return ctx.Err()
 			}
 			return os.WriteFile(filepath.Join(a.dir, "admit"), nil, 0600)
 		}

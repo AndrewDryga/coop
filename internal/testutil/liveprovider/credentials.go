@@ -23,6 +23,7 @@ import (
 	agents "github.com/AndrewDryga/coop/internal/agent"
 	"github.com/AndrewDryga/coop/internal/box"
 	"github.com/AndrewDryga/coop/internal/config"
+	"github.com/AndrewDryga/coop/internal/runfiles"
 	"github.com/AndrewDryga/coop/internal/testutil/procharness"
 )
 
@@ -310,7 +311,8 @@ func (p *Prepared) Revoke() error {
 	if p == nil || p.ConfigDir == "" {
 		return errors.New("missing isolated credential directory")
 	}
-	if err := os.RemoveAll(p.ConfigDir); err != nil {
+	// Docker Desktop can retain a temporary deny-delete ACL on nested home mounts.
+	if err := runfiles.RemoveAfterUnmount(context.Background(), func() error { return os.RemoveAll(p.ConfigDir) }); err != nil {
 		return errors.New("remove isolated credential directory")
 	}
 	return nil

@@ -2,7 +2,7 @@
 name: provider-live-e2e
 description: Probe installed upstream CLIs with isolated read-only, native-resume, and task-completion workflows
 subsystem: testing
-sources: [Makefile, internal/agent/agent.go, internal/agent/claude.go, internal/agent/codex.go, internal/agent/antigravity.go, internal/agent/antigravity_usage.go, internal/agent/antigravity_credentials.go, internal/agent/grok.go, internal/box/image.go, internal/box/run.go, internal/testutil/liveprovider/credentials.go, internal/testutil/liveprovider/contract.go, internal/testutil/liveprovider/copytree.go, internal/testutil/liveprovider/orchestration.go, internal/testutil/liveprovider/cleanup.go, internal/cli/provider_live_e2e_test.go, internal/cli/provider_consult_live_e2e_test.go, internal/cli/provider_resume_live_e2e_test.go, internal/cli/provider_loop_live_e2e_test.go, internal/cli/provider_network_live_e2e_test.go, internal/loop/live_stream_probe.go, internal/loop/provider_accounts_live_e2e_test.go, internal/loop/provider_accounts_live_credentials_test.go, internal/cli/provider_loop_task_channel_live_test.go, internal/cli/provider_loop_task_observation_live_test.go, internal/acpproxy/e2e_test.go, internal/acpproxy/rpcclient_test.go, live_selection_test.go, internal/box/provider_network_live.go, internal/box/apple_acp_live.go, internal/applevm/seed.go]
+sources: [Makefile, internal/agent/agent.go, internal/agent/claude.go, internal/agent/codex.go, internal/agent/antigravity.go, internal/agent/antigravity_usage.go, internal/agent/antigravity_credentials.go, internal/agent/grok.go, internal/box/image.go, internal/box/run.go, internal/testutil/liveprovider/credentials.go, internal/testutil/liveprovider/contract.go, internal/testutil/liveprovider/copytree.go, internal/testutil/liveprovider/orchestration.go, internal/testutil/liveprovider/cleanup.go, internal/cli/provider_live_e2e_test.go, internal/cli/provider_consult_live_e2e_test.go, internal/cli/provider_resume_live_e2e_test.go, internal/cli/provider_loop_live_e2e_test.go, internal/cli/provider_network_live_e2e_test.go, internal/loop/live_stream_probe.go, internal/loop/host.go, internal/loop/provider_accounts_live_contract_test.go, internal/loop/provider_accounts_live_e2e_test.go, internal/loop/provider_accounts_live_credentials_test.go, internal/cli/provider_loop_task_channel_live_test.go, internal/cli/provider_loop_task_observation_live_test.go, internal/acpproxy/e2e_test.go, internal/acpproxy/rpcclient_test.go, live_selection_test.go, internal/box/provider_network_live.go, internal/box/apple_acp_live.go, internal/applevm/seed.go]
 updated: 2026-12-26
 ---
 
@@ -90,11 +90,14 @@ as well as every lead rung. The toolbar may hide a single model family. Verify t
 against the adapter's actual choices and check stored targets after a real prompt.
 
 `provider-accounts-live-e2e-all` is separate real-controller proof, in the loop package's tagged
-tests. It chooses the first two compatible configured accounts in name order, prepares both and
+tests. The read-only version probe runs in the original test project before the worker switches
+to its private checkout. Both runtimes check the captured network approval against that project.
+The attempt hook bounds the calls without replacing the checkout lease or its launch checks.
+The test chooses the first two compatible configured accounts in name order, prepares both and
 checks portability before replacing only the first copy with closed invalid synthetic authority.
-An opaque witness verifies the second copy was untouched by fault injection. The private boxRun
-seam preserves admission/decoding/task MCP and rejects any third or unexpected work launch before
-calling box.Run. Parent deadline/revocation/cleanup remain independent. Host-owned telemetry must
+An opaque witness verifies the second copy was untouched by fault injection. The hook rejects
+any third or unexpected work launch before dispatch. The controller still owns admission,
+decoding and task MCP. Parent deadline, revocation and cleanup remain independent. Host-owned telemetry must
 show authentication(first), success(second), one completed task and one exact task-bound commit.
 Its Git contract fixes the subject and requires exactly one correct task trailer through the
 production trailer reader; ordinary descriptive bodies and other trailers are allowed.
@@ -192,6 +195,9 @@ isolation failures and take precedence over a provider result. Stable summaries 
 raw output; reproduce behavior in the deterministic fixture.
 
 ## Changelog
+
+- 2026-12-26 - preserved the account probe's project identity and normal worker lease.
+  Revoke uses the bounded macOS unmount wait for nested home directories on Docker Desktop.
 
 - 2026-12-26 — Gave the live loop the exact commit command and checked that
   a matching message still fails when the history contains an amendment.

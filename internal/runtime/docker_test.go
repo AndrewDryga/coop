@@ -62,6 +62,23 @@ func TestDockerWorkloadKeepsOwnerBindingAndPrivateConfig(t *testing.T) {
 	}
 }
 
+func TestFrozenDockerLabelCleanupConfirmsConcurrentRemoval(t *testing.T) {
+	rt, file := fixtureDocker(t, dockerFixture{Mode: "lost-remove-reply", Container: dockerFixtureContainer()})
+	rt, err := rt.FreezeCompose(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if n, err := rt.RemoveByLabel(ctx, "coop.network.run", "fixture"); err != nil || n != 1 {
+		t.Fatalf("concurrent removal = %d, %v", n, err)
+	}
+	writeDockerFixture(t, file, dockerFixture{ID: "replacement-daemon"})
+	if _, err := rt.RemoveByLabel(t.Context(), "coop.network.run", "fixture"); err == nil || !strings.Contains(err.Error(), "daemon identity changed") {
+		t.Fatalf("cleanup on a replacement daemon = %v", err)
+	}
+}
+
 type dockerFixture struct {
 	Mode, ID, Kernel, Context string
 	Container                 *DockerContainer
@@ -229,6 +246,9 @@ func TestDockerFixtureProcess(t *testing.T) {
 	case "ps":
 		if !bound {
 			os.Exit(106)
+		}
+		if fixture.Mode == "lost-remove-reply" && fixture.Container != nil {
+			fmt.Println(fixture.Container.ID[:12])
 		}
 	case "context":
 		if args[1] == "show" {
@@ -438,6 +458,9 @@ func TestDockerFixtureProcess(t *testing.T) {
 			fixture.Container = nil
 			fixture.Mutations++
 			store()
+			if fixture.Mode == "lost-remove-reply" {
+				os.Exit(1)
+			}
 		case "prune":
 			// Only ever all three filters: one coop label, never a Compose service's, and the age the
 			// daemon judges by.
