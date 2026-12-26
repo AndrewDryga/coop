@@ -1288,6 +1288,8 @@ pub struct Project {
     /// The Coop-Task trailers on HEAD since its newest release tag. None without a tag.
     pub unreleased: Option<TaskIds>,
     pub loaded: bool,
+    /// Active work is visible while the first status finishes reading completed tasks.
+    pub archive_loading: bool,
     /// A status from this launch, including a watch event that arrived before discovery.
     pub live_status: bool,
 }

@@ -13,6 +13,46 @@ import (
 	"github.com/AndrewDryga/coop/internal/forkspace"
 )
 
+func TestActiveProjectSnapshot(t *testing.T) {
+	repo := t.TempDir()
+	one, two := filepath.Join(repo, "one"), filepath.Join(repo, "two")
+	roots := []string{one, two}
+	taskForLease(t, one, StateTodo, "next")
+	taskForLease(t, one, StateDone, "common")
+	taskForLease(t, two, StateDone, "common")
+	taskForLease(t, two, StateDone, "first")
+	writeTaskFile(t, filepath.Join(one, StateTodo, "next", "task.md"), "---\nwaits_on: first\n---\n# Next\n")
+	preview, ids := ReadActiveProjectSnapshot(repo, roots)
+	full := ReadProjectSnapshot(repo, roots)
+	full.FillStandings(roots)
+	if len(preview.Tasks) != 1 || !slices.Equal(ids, []string{"common", "common", "first"}) || len(full.Tasks) != 4 {
+		t.Fatalf("preview %d, complete %d, archived %v", len(preview.Tasks), len(full.Tasks), ids)
+	}
+	compare := func(a, b any) {
+		t.Helper()
+		x, err := json.Marshal(a)
+		y, other := json.Marshal(b)
+		if err != nil || other != nil || string(x) != string(y) {
+			t.Fatalf("preview %s (%v), full %s (%v)", x, err, y, other)
+		}
+	}
+	compare(preview.Queues, full.Queues)
+	i := slices.IndexFunc(full.Tasks, func(item ProjectTaskSnapshot) bool { return item.ID == "next" })
+	if i < 0 {
+		t.Fatal("active task missing from full snapshot")
+	}
+	compare(preview.Tasks[0], full.Tasks[i])
+	if err := os.Symlink(one, filepath.Join(two, StateDone, "link")); err != nil {
+		t.Fatal(err)
+	}
+	if _, ids := ReadActiveProjectSnapshot(repo, roots); ids != nil {
+		t.Fatal("published an incomplete preview")
+	}
+	if full := ReadProjectSnapshot(repo, roots); len(full.Problems) == 0 {
+		t.Fatal("lost the full read error")
+	}
+}
+
 func TestProjectSnapshotIncludesExternalCanonicalQueueAndExactSandbox(t *testing.T) {
 	repo := filepath.Join(t.TempDir(), "project")
 	external := filepath.Join(t.TempDir(), "external-tasks")

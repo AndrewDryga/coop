@@ -124,6 +124,43 @@ func TestStatusDigestIgnoresOnlyTheReadTime(t *testing.T) {
 }
 
 // --watch prints the document once, then only when it changes.
+func TestDesktopWatchActiveThenArchive(t *testing.T) {
+	repo := initRepo(t)
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	t.Setenv("COOP_DESKTOP_PROGRESSIVE", "1")
+	a := &app{cfg: freshConfig(t), rt: runtime.Runtime{Name: fakeRuntimeScript(t, "", "")}, rtSet: true, desktopStatus: true}
+	a.cfg.RepoOverride = repo
+	put := func(state, id string) {
+		t.Helper()
+		folder := filepath.Join(repo, ".agent", "tasks", state, id)
+		if err := os.MkdirAll(folder, 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(folder, "task.md"), []byte("# Title "+id+"\n"), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put("00_todo", "active")
+	for i := range 128 {
+		put("99_done", fmt.Sprintf("done-%03d", i))
+	}
+	watch := startStatusWatch(t, a, func() []string { return []string{repo} })
+	var preview, full statusJSON
+	for _, doc := range []*statusJSON{&preview, &full} {
+		if err := json.Unmarshal([]byte(watch.next()), doc); err != nil {
+			t.Fatal(err)
+		}
+		if len(doc.Queues) != 1 || doc.Queues[0].Counts.Done != 128 || doc.Queues[0].Counts.Todo != 1 || doc.Network == nil {
+			t.Fatalf("bad project status: %+v, %v", doc.Queues, doc.Problems)
+		}
+	}
+	if len(preview.LoadingArchive) != 128 || len(preview.Tasks) != 1 || preview.Tasks[0].ID != "active" || len(full.LoadingArchive) != 0 || len(full.Tasks) != 129 {
+		t.Fatalf("preview %d + %d, complete %d + %d", len(preview.Tasks), len(preview.LoadingArchive), len(full.Tasks), len(full.LoadingArchive))
+	}
+	watch.quiet()
+	watch.stop()
+}
+
 func TestStatusWatchPrintsOnChange(t *testing.T) {
 	repo := initRepo(t)
 	t.Setenv("XDG_STATE_HOME", t.TempDir())

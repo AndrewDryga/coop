@@ -43,6 +43,7 @@ pub enum Pick {
 #[derive(Default)]
 pub struct TextSearch {
     typed: String,
+    archives: Option<Vec<(String, bool)>>,
     stop: Arc<std::sync::atomic::AtomicBool>,
     pub running: bool,
     pub found: Option<Rc<crate::search::Found>>,
@@ -557,7 +558,7 @@ fn render_text_search(shell: &Shell, words: &str, window: &Window, cx: &mut Cont
     let asked = !query.terms.is_empty();
     let says = if !asked {
         Some("Type a word of two letters or more. Quotes keep a phrase together.".to_string())
-    } else if state.running && found.hits.is_empty() {
+    } else if (state.running || state.archives.as_ref().is_some_and(|a| a.iter().any(|(_, pending)| *pending))) && found.hits.is_empty() {
         Some("Searching…".to_string())
     } else if found.hits.is_empty() {
         Some(if shell.scope.project.is_some() { "Nothing found in this project".to_string() } else { "Nothing found in any project".to_string() })
@@ -602,6 +603,31 @@ fn render_text_search(shell: &Shell, words: &str, window: &Window, cx: &mut Cont
 const PALETTE_WIDTH: f32 = 720.;
 
 impl Shell {
+    fn search_archives(&self, world: &World, query: &crate::search::Query) -> Vec<(String, bool)> {
+        world
+            .projects
+            .iter()
+            .filter(|p| self.scope.has_project(&p.name) && query.project.as_ref().is_none_or(|want| p.name.to_lowercase().contains(want)))
+            .map(|p| {
+                let pending = (p.archive_loading || !p.loaded) && p.task_warning.is_none() && !world.projects_interrupted;
+                (p.path.clone(), pending)
+            })
+            .collect()
+    }
+
+    /// Repeat an open search when discovery adds projects or their archives arrive.
+    pub fn refresh_archive_search(&mut self, cx: &mut Context<Self>) {
+        let Some(previous) = &self.text_search.archives else { return };
+        let current = {
+            let world = self.shared().world.lock().unwrap_or_else(|e| e.into_inner());
+            self.search_archives(&world, &crate::search::parse(&self.text_search.typed))
+        };
+        if current != *previous {
+            self.text_search.typed.clear();
+            self.text_search_typed(cx);
+        }
+    }
+
     /// The palette's text changed: a text search starts for the words after `?`, once typing
     /// rests, and the search before it stops. Any other text ends the search.
     pub fn text_search_typed(&mut self, cx: &mut Context<Self>) {
@@ -621,6 +647,7 @@ impl Shell {
         self.text_search.stop.store(true, Ordering::Relaxed);
         let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let query = crate::search::parse(&words);
+        self.text_search.archives = None;
         self.text_search.typed = words;
         self.text_search.stop = stop.clone();
         self.text_search.running = !query.terms.is_empty();
@@ -637,6 +664,11 @@ impl Shell {
             let Ok((places, notes, simulated)) = this.update(cx, |this: &mut Shell, _| {
                 let shared = this.shared().clone();
                 let world = shared.world.lock().unwrap_or_else(|e| e.into_inner());
+                if this.mode == crate::ui::Mode::Live
+                    && (query.wants(crate::search::Source::Tasks) || query.wants(crate::search::Source::Chats))
+                {
+                    this.text_search.archives = Some(this.search_archives(&world, &query));
+                }
                 let places: Vec<crate::search::Where> = world
                     .projects
                     .iter()

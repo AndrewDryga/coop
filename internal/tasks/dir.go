@@ -527,20 +527,17 @@ func ParsedTask(t Item) (Item, error) {
 
 // readTaskTree reads the queue at root, knowing the tasks in the skim states by folder alone.
 func readTaskTree(root string, skim ...string) ([]Item, error) {
-	for attempt := 0; attempt < 3; attempt++ {
-		items, retry, err := readTaskTreeOnce(root, skim, false)
-		if err != nil || !retry {
-			return items, err
-		}
-	}
-	return nil, fmt.Errorf("task queue %s kept changing while it was read; retry", root)
+	return readTree(root, skim, false)
 }
 
-// readTaskTreeWithInstances is ReadTaskTree that also reads each task's identity while its folder
-// is open, for taskInstancesOf.
+// readTaskTreeWithInstances also reads each task's identity while its folder is open.
 func readTaskTreeWithInstances(root string) ([]Item, error) {
+	return readTree(root, nil, true)
+}
+
+func readTree(root string, skim []string, instances bool) ([]Item, error) {
 	for attempt := 0; attempt < 3; attempt++ {
-		items, retry, err := readTaskTreeOnce(root, nil, true)
+		items, retry, err := readTaskTreeOnce(root, skim, instances)
 		if err != nil || !retry {
 			return items, err
 		}

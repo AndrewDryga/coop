@@ -327,11 +327,68 @@ func queueSnapshotLabel(repo, root string) string {
 // working on it matches no task. Such a read is taken once more, and the second one is the answer:
 // a real mismatch is still there, and the move is over.
 func ReadProjectSnapshot(repo string, roots []string) ProjectSnapshot {
-	snapshot, unmatched := readProjectSnapshot(repo, roots)
+	snapshot, unmatched := readProjectSnapshot(repo, roots, snapshotQueueRead)
 	if unmatched {
-		snapshot, _ = readProjectSnapshot(repo, roots)
+		snapshot, _ = readProjectSnapshot(repo, roots, snapshotQueueRead)
 	}
 	return snapshot
+}
+
+// LargeArchive is only a scheduling hint. A missing or unreadable folder
+// takes the ordinary full read, which reports any errors.
+func LargeArchive(root string) bool {
+	queue, err := openQueueRoot(root)
+	if err != nil {
+		return false
+	}
+	defer queue.Close()
+	done, err := openRealSubroot(queue, StateDone)
+	if err != nil {
+		return false
+	}
+	defer done.Close()
+	dir, err := done.Open(".")
+	if err != nil {
+		return false
+	}
+	defer dir.Close()
+	const threshold = 128
+	names, _ := dir.Readdirnames(threshold)
+	return len(names) == threshold
+}
+
+// ReadActiveProjectSnapshot is for display while a full read is in flight.
+// Keep completed IDs (including duplicates) for counts, dependencies and
+// ambiguous names, without reading their histories or loading their cards.
+func ReadActiveProjectSnapshot(repo string, roots []string) (ProjectSnapshot, []string) {
+	var archived []ProjectTaskSnapshot
+	var ids []string
+	counts := map[string]int{}
+	snapshot, unmatched := readProjectSnapshot(repo, roots, func(root string) ([]Item, error) {
+		items, err := readTree(root, []string{StateDone}, true)
+		active := items[:0]
+		for _, item := range items {
+			if item.State == StateDone {
+				counts[root]++
+				ids = append(ids, item.ID)
+				archived = append(archived, ProjectTaskSnapshot{Queue: root, ID: item.ID, Item: item})
+			} else {
+				active = append(active, item)
+			}
+		}
+		return active, err
+	})
+	if unmatched || len(snapshot.Problems) != 0 || len(ids) == 0 {
+		return ProjectSnapshot{}, nil
+	}
+	for i, q := range snapshot.Queues {
+		snapshot.Queues[i].Counts.Done = counts[q.Root]
+	}
+	n := len(snapshot.Tasks)
+	snapshot.Tasks = append(snapshot.Tasks, archived...)
+	snapshot.FillStandings(roots)
+	snapshot.Tasks = snapshot.Tasks[:n]
+	return snapshot, ids
 }
 
 // snapshotQueueRead reads one queue for a snapshot. A test replaces it to move a task mid-read.
@@ -339,7 +396,7 @@ var snapshotQueueRead = readTaskTreeWithInstances
 
 // readProjectSnapshot is one reading. unmatched says a running box named a task the reading did
 // not find exactly once.
-func readProjectSnapshot(repo string, roots []string) (snapshot ProjectSnapshot, unmatched bool) {
+func readProjectSnapshot(repo string, roots []string, readQueue func(string) ([]Item, error)) (snapshot ProjectSnapshot, unmatched bool) {
 	repo = filepath.Clean(repo)
 	snapshot = ProjectSnapshot{Version: projectSnapshotVersion, Repository: repo, GeneratedAt: time.Now().UTC()}
 
@@ -421,7 +478,7 @@ func readProjectSnapshot(repo string, roots []string) (snapshot ProjectSnapshot,
 	taskIndexesByDurableKey := map[string][]int{}
 	taskIndexesByReadableID := map[string][]int{}
 	for _, root := range queueRoots {
-		items, err := snapshotQueueRead(root)
+		items, err := readQueue(root)
 		queueError := ""
 		if err != nil {
 			appendSnapshotProblem(&snapshot, "queue "+root, err)

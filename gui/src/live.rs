@@ -2011,6 +2011,10 @@ pub(crate) fn tasks_from(v: &Value) -> (Vec<Task>, [u32; 4]) {
     // co:op resolves a dependency across queues only when exactly one task matches.
     // A waiting card names the task it waits for by that task's title.
     let (mut states, mut titles) = (HashMap::new(), HashMap::new());
+    for id in list(v, "loading_archive").iter().filter_map(Value::as_str) {
+        states.entry(id).and_modify(|state| *state = None).or_insert(Some("done"));
+        titles.insert(id, None);
+    }
     for task in list(v, "tasks") {
         if let Some(id) = task["id"].as_str() {
             states.entry(id).and_modify(|state| *state = None).or_insert(task["state"].as_str());
@@ -2117,11 +2121,10 @@ pub(crate) fn tasks_from(v: &Value) -> (Vec<Task>, [u32; 4]) {
 
 /// A backlog idea and a task can have the same folder name in two queues.
 /// Keep the common, unambiguous ids usable in links and commit trailers.
-fn qualify_collisions(tasks: &mut [Task], backlog: &mut [Task]) -> HashSet<String> {
+fn qualify_collisions(tasks: &mut [Task], backlog: &mut [Task], archived: &[Value]) -> HashSet<String> {
     let mut seen = HashSet::new();
     let mut collisions = HashSet::new();
-    for t in tasks.iter().chain(backlog.iter()) {
-        let id = task_target(&t.id).1;
+    for id in archived.iter().filter_map(Value::as_str).chain(tasks.iter().chain(backlog.iter()).map(|t| task_target(&t.id).1)) {
         if !seen.insert(id) {
             collisions.insert(id.to_owned());
         }
@@ -2138,7 +2141,7 @@ fn qualify_collisions(tasks: &mut [Task], backlog: &mut [Task]) -> HashSet<Strin
 }
 
 fn qualify_cards(tasks: &mut [Task], backlog: &mut [Task], status: &Value, runs: &mut [Running]) {
-    let collisions = qualify_collisions(tasks, backlog);
+    let collisions = qualify_collisions(tasks, backlog, list(status, "loading_archive"));
     // Runs carry the bare id. Only co:op's validated execution binding can say
     // which of the identically named cards is actually being worked on.
     for t in list(status, "tasks").iter().filter(|t| t["id"].as_str().is_some_and(|id| collisions.contains(id))) {
@@ -2973,7 +2976,7 @@ pub fn insert_created(p: &mut Project, task: Task) {
     let list = if task.more.backlog { &mut p.backlog } else { &mut p.tasks };
     if !list.iter().any(|t| t.path == task.path) {
         list.push(task);
-        qualify_collisions(&mut p.tasks, &mut p.backlog);
+        qualify_collisions(&mut p.tasks, &mut p.backlog, &[]);
     }
 }
 
@@ -5649,6 +5652,10 @@ fn apply_document(live: &Live, path: &str, line: &str, v: Value, persist: bool) 
     if persist {
         let mut held = HELD.lock().unwrap_or_else(|e| e.into_inner());
         if held.0 > 0 {
+            // A provisional read must never displace a waiting complete update.
+            if v.get("loading_archive").is_some() {
+                return true;
+            }
             held.1.retain(|(waiting, _)| waiting != path);
             held.1.push((path.to_string(), line.to_string()));
             return true;
@@ -5695,6 +5702,7 @@ struct Document {
     path: String,
     generated: Option<SystemTime>,
     unavailable: bool,
+    preview: bool,
     apply: Box<dyn FnOnce(&mut ProjectPart)>,
 }
 
@@ -5702,6 +5710,7 @@ fn document(path: &str, v: Value) -> Option<Document> {
     if v["project"].as_str() != Some(path) || !v["version"].is_number() || !v.get("queues").is_some_and(|q| q.is_null() || q.is_array()) {
         return None;
     }
+    let preview = v.get("loading_archive").is_some();
     let generated = time_of(&v, "generated_at");
     let problems = list(&v, "problems");
     let failed = |part: &str| problems.iter().any(|s| s.as_str().and_then(|s| s.split_once(':')).is_some_and(|(label, _)| label == part));
@@ -5820,8 +5829,9 @@ fn document(path: &str, v: Value) -> Option<Document> {
             p.project.loop_ran = loop_ran;
         }
         p.project.loaded |= !unavailable;
+        p.project.archive_loading = preview;
     };
-    Some(Document { path: path.to_string(), generated, unavailable, apply: Box::new(apply) })
+    Some(Document { path: path.to_string(), generated, unavailable, preview, apply: Box::new(apply) })
 }
 
 /// Puts documents on their projects' rows in one update, and says which projects' it took.
@@ -5835,6 +5845,14 @@ fn apply_documents(live: &Live, docs: Vec<(Document, Option<String>)>) -> HashSe
     for (doc, line) in docs {
         let persist = line.is_some();
         let previous = snapshots.get(&doc.path).copied();
+        // A first view has no authority over a saved or live status. It cannot
+        // set the freshness watermark, populate the cache or start an automatic build.
+        if doc.preview {
+            if persist && !doc.unavailable && previous.is_none() {
+                taken.push((doc, false, None));
+            }
+            continue;
+        }
         if doc.generated < previous.map(|(at, _)| at) {
             continue;
         }
@@ -5857,6 +5875,9 @@ fn apply_documents(live: &Live, docs: Vec<(Document, Option<String>)>) -> HashSe
                 save.push((status_cache(&doc.path), line));
             }
             if let Some(&i) = at.get(&doc.path) {
+                if doc.preview && parts.projects[i].project.loaded {
+                    continue;
+                }
                 (doc.apply)(&mut parts.projects[i]);
                 parts.projects[i].project.live_status = live_status;
                 // The cache paints the window before the first live status. It cannot start a build.
@@ -6114,6 +6135,7 @@ fn follow_all(live: Arc<Live>) {
     loop {
         let child = Command::new(find("coop"))
             .args([STATUS, "--json", "--watch", "--all-projects"])
+            .env("COOP_DESKTOP_PROGRESSIVE", "1")
             .current_dir(std::env::var("HOME").unwrap_or_else(|_| "/".into()))
             .env("PATH", child_path())
             .env("NO_COLOR", "1")
@@ -6456,6 +6478,7 @@ fn watch_project(live: Arc<Live>, path: String, active: Arc<AtomicBool>) {
     loop {
         let child = Command::new(find("coop"))
             .args([STATUS, "--json", "--watch"])
+            .env("COOP_DESKTOP_PROGRESSIVE", "1")
             .current_dir(&path)
             .env("PATH", child_path())
             .env("NO_COLOR", "1")
@@ -9756,9 +9779,7 @@ mod tests {
         assert_eq!(approval(&live), [("Dependencies and MCP servers are not approved".to_string(), "Review")]);
     }
 
-    #[test]
-    fn wrong_project_and_failed_reads_cannot_overwrite_a_valid_queue() {
-        let path = "/missing/coop-gui-test";
+    fn empty_project(path: &str) -> Live {
         let part = ProjectPart {
             project: Project { path: path.into(), ..Default::default() },
             unsigned: false,
@@ -9770,14 +9791,51 @@ mod tests {
             log_head: String::new(),
             log_more: false,
         };
-        let live = Live {
+        Live {
             shared: Arc::new(Shared::default()),
             parts: Mutex::new(Parts { projects: vec![part], ..Default::default() }),
             coop: PathBuf::new(),
             watching: Mutex::new(HashSet::new()),
             reads: Mutex::default(),
             snapshots: Mutex::default(),
-        };
+        }
+    }
+
+    #[test]
+    fn archive_preview_preserves_identifiers_and_cannot_replace_a_full_status() {
+        let path = "/missing/coop-preview";
+        let live = empty_project(path);
+        let snapshot = || live.parts.lock().unwrap().projects[0].project.clone();
+        let preview = json!({
+            "project":path, "version":2, "queues":[{"counts":{"todo":1,"done":2}}],
+            "generated_at":"2026-12-25T01:00:00Z", "unapproved":["mcp"],
+            "tasks":[{"id":"same", "state":"todo", "queue_label":"app", "waits_on":"earlier"}],
+            "loading_archive":["earlier","same"]
+        });
+        let line = preview.to_string();
+        // A cache replay is never a source of partial data.
+        assert!(!apply_status(&live, path, &line, false));
+        assert!(apply_status(&live, path, &line, true));
+        let p = snapshot();
+        assert!(p.loaded && p.archive_loading && !p.live_status && p.waits_for_approval());
+        assert_eq!(p.counts, [1, 0, 0, 2]);
+        assert_eq!(p.tasks[0].id, "app/same");
+        assert!(p.tasks[0].waits.is_none());
+        assert!(live.snapshots.lock().unwrap().is_empty());
+        let full = json!({
+            "project":path, "version":2, "queues":[{"counts":{"done":1}}],
+            "generated_at":"2026-12-25T00:00:00Z", "tasks":[{"id":"older", "state":"done"}]
+        });
+        assert!(apply_status(&live, path, &full.to_string(), false));
+        assert!(!apply_status(&live, path, &line, true));
+        assert!(!snapshot().archive_loading);
+        assert_eq!(snapshot().tasks[0].id, "older");
+    }
+
+    #[test]
+    fn wrong_project_and_failed_reads_cannot_overwrite_a_valid_queue() {
+        let path = "/missing/coop-gui-test";
+        let live = empty_project(path);
         let mut status = json!({"project":path,"version":2,"queues":[
             {"counts":{"todo":3,"done":48}}, {"error":"offline","counts":{"done":7}}
         ]});

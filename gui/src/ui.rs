@@ -2007,6 +2007,7 @@ impl Shell {
                             this.refresh_linked_pr(views::pull_request::RECHECK, cx);
                         }
                         this.refresh_open_docs(cx);
+                        this.refresh_archive_search(cx);
                         this.sync_updates(cx);
                     }
                     this.settle_op(cx);

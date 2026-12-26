@@ -34,9 +34,10 @@ const statusSyntax = "coop status --json [--watch] [--all-projects]"
 // Each part is the document of the command that shows it to a person, so the two cannot drift.
 // Account usage is left out because reading it takes seconds: coop usage --json.
 type statusJSON struct {
-	Version     int       `json:"version"`
-	Project     string    `json:"project"`
-	GeneratedAt time.Time `json:"generated_at"`
+	LoadingArchive []string  `json:"loading_archive,omitempty"` // Completed IDs in a desktop preview only.
+	Version        int       `json:"version"`
+	Project        string    `json:"project"`
+	GeneratedAt    time.Time `json:"generated_at"`
 	// Queues and Tasks are coop tasks watch --json's.
 	Queues []tasks.ProjectQueueSnapshot `json:"queues"`
 	Tasks  []tasks.ProjectTaskSnapshot  `json:"tasks"`
@@ -378,6 +379,32 @@ type statusRead struct {
 	gone   bool // the folder was gone after the read, so its document is not the project's
 }
 
+// A preview keeps its worker slot. Only the complete read can advance
+// freshness, suppress a later update or change the polling interval.
+func (w *statusWatched) publish(read statusRead) bool {
+	if len(read.doc.LoadingArchive) != 0 {
+		return true
+	}
+	w.reading, w.gitDir = false, read.gitDir
+	// Don't retain a failed listing for the five-minute quiet interval, nor for a longer
+	// wait between two reads of a project with a box.
+	unlisted := slices.ContainsFunc(read.doc.Problems, func(s string) bool {
+		return strings.HasPrefix(s, "containers:")
+	})
+	w.busy = len(read.doc.Runs) > 0 || unlisted
+	if unlisted || read.gone || !bytes.Equal(read.digest, w.last) {
+		w.same = 0
+	} else if w.same < statusRefreshSteps {
+		w.same++
+	}
+	w.stamp, w.readAt = read.stamp, read.readAt
+	if read.gone || bytes.Equal(read.digest, w.last) {
+		return false
+	}
+	w.last = read.digest
+	return true
+}
+
 // Hash in the project worker so large queues neither stall the other
 // projects nor leave a whole JSON document resident for each idle watch.
 func statusDigest(doc statusJSON) ([]byte, error) {
@@ -420,26 +447,12 @@ func (a *app) watchStatus(ctx context.Context, projects func() []string, every t
 			if w != read.watch {
 				continue // it left the list while it was read
 			}
-			w.reading, w.gitDir = false, read.gitDir
-			// Don't retain a failed listing for the five-minute quiet interval, nor for a longer
-			// wait between two reads of a project with a box.
-			unlisted := slices.ContainsFunc(read.doc.Problems, func(s string) bool {
-				return strings.HasPrefix(s, "containers:")
-			})
-			w.busy = len(read.doc.Runs) > 0 || unlisted
-			if unlisted || read.gone || !bytes.Equal(read.digest, w.last) {
-				w.same = 0
-			} else if w.same < statusRefreshSteps {
-				w.same++
-			}
-			w.stamp, w.readAt = read.stamp, read.readAt
 			if read.err != nil {
 				return 1, read.err
 			}
-			if read.gone || bytes.Equal(read.digest, w.last) {
+			if !w.publish(read) {
 				continue
 			}
-			w.last = read.digest
 			if err := json.NewEncoder(os.Stdout).Encode(&read.doc); err != nil {
 				if errors.Is(err, syscall.EPIPE) {
 					return 0, nil // the reader stopped reading
@@ -503,7 +516,19 @@ func (a *app) watchStatus(ctx context.Context, projects func() []string, every t
 					}
 					queues, err := a.statusQueues(repo)
 					read.stamp = statusStamp(repo, queues, read.gitDir, a.desktopStatus) + a.secretsStamp()
-					read.doc = a.readStatus(repo, queues, err)
+					var preview func(statusJSON)
+					if a.desktopStatus && w.readAt.IsZero() && err == nil && os.Getenv("COOP_DESKTOP_PROGRESSIVE") == "1" && slices.ContainsFunc(queues, tasks.LargeArchive) {
+						preview = func(doc statusJSON) {
+							if _, err := os.Stat(repo); err != nil {
+								return
+							}
+							select {
+							case done <- statusRead{repo: repo, watch: w, doc: doc}:
+							case <-ctx.Done():
+							}
+						}
+					}
+					read.doc = a.readStatusProgressively(repo, queues, err, preview)
 					read.digest, read.err = statusDigest(read.doc)
 					// The folder can go between the listing and the read; the next listing drops it.
 					_, err = os.Stat(repo)
@@ -657,6 +682,10 @@ func (a *app) statusDocument(repo string) statusJSON {
 }
 
 func (a *app) readStatus(repo string, queues []string, queueErr error) statusJSON {
+	return a.readStatusProgressively(repo, queues, queueErr, nil)
+}
+
+func (a *app) readStatusProgressively(repo string, queues []string, queueErr error, preview func(statusJSON)) statusJSON {
 	doc := statusJSON{Version: 2, Project: repo, GeneratedAt: time.Now().UTC(), Runs: []statusRun{}}
 	problem := func(part string, err error) {
 		doc.Problems = append(doc.Problems, part+": "+err.Error())
@@ -736,39 +765,22 @@ func (a *app) readStatus(repo string, queues []string, queueErr error) statusJSO
 	if queueErr != nil {
 		problem("tasks", queueErr)
 	}
-	snapshot := tasks.ReadProjectSnapshot(repo, queues)
-	snapshot.FillStandings(queues)
-	doc.Queues, doc.Tasks = snapshot.Queues, snapshot.Tasks
-	doc.Problems = append(doc.Problems, snapshot.Problems...)
+	readFull := func() tasks.ProjectSnapshot {
+		snapshot := tasks.ReadProjectSnapshot(repo, queues)
+		snapshot.FillStandings(queues)
+		return snapshot
+	}
+	var snapshot tasks.ProjectSnapshot
+	var full func() tasks.ProjectSnapshot
+	if preview != nil {
+		full = statusInBackground(readFull)
+		snapshot, doc.LoadingArchive = tasks.ReadActiveProjectSnapshot(repo, queues)
+	} else {
+		snapshot = readFull()
+	}
 	backlog, unread := tasks.ReadProjectBacklog(queues)
 	doc.Backlog = backlog
 	doc.Problems = append(doc.Problems, unread...)
-	var facts map[string]forkspace.ExecutionFacts
-	for _, observation := range snapshot.Executions {
-		if !observation.Running {
-			continue
-		}
-		record := observation.Record
-		run := statusRun{
-			ID: record.ID, Kind: string(record.Kind), Role: string(record.Role), Workspace: record.Workspace,
-			StartedAt: record.StartedAt.UTC(), WaitingForServices: observation.WaitingForServices,
-		}
-		if record.Fork != nil {
-			run.Fork = record.Fork.Name
-		}
-		if record.Task != nil {
-			run.Task = record.Task.ID
-		}
-		if len(doc.Runs) == 0 {
-			facts = forkspace.ReadExecutionFacts(repo)
-		}
-		if f, ok := facts[record.ID]; ok {
-			run.Agent, run.Target, run.Stage, run.Roles = f.Agent, f.Target, f.Stage, f.Roles
-			run.TokensIn, run.TokensOut, run.ReportedCostUSD = f.TokensIn, f.TokensOut, f.ReportedCostUSD
-			run.Session, run.Label = f.Session, f.Label
-		}
-		doc.Runs = append(doc.Runs, run)
-	}
 	if background, err := statusLoopOf(repo); err != nil {
 		problem("loop", err)
 	} else {
@@ -790,7 +802,7 @@ func (a *app) readStatus(repo string, queues []string, queueErr error) statusJSO
 	// HEAD costs one rev-parse.
 	if closing != nil {
 		closing()
-		statusClosingCommits(repo, statusClosingLog(repo), doc.Tasks)
+		statusClosingCommits(repo, statusClosingLog(repo), snapshot.Tasks)
 	}
 	if read := network(); read.err != nil {
 		problem("network", read.err)
@@ -843,9 +855,53 @@ func (a *app) readStatus(repo string, queues []string, queueErr error) statusJSO
 		}
 		doc.Accounts = credentialsDocument(blocks)
 	}
-	if read := containers(); read.err != nil {
+	read := containers()
+	if read.err != nil {
 		problem("containers", read.err)
-	} else {
+	}
+	if full != nil {
+		if len(doc.LoadingArchive) != 0 {
+			preview(doc.withTasks(snapshot, read))
+			doc.LoadingArchive = nil
+		}
+		snapshot = full()
+	}
+	return doc.withTasks(snapshot, read)
+}
+
+// Both updates share the same host and approval reads. Bind running
+// containers to the execution registry read with each set of tasks.
+func (doc statusJSON) withTasks(snapshot tasks.ProjectSnapshot, read statusContainersPart) statusJSON {
+	repo := doc.Project
+	doc.Queues, doc.Tasks = snapshot.Queues, snapshot.Tasks
+	doc.Problems = append(slices.Clip(doc.Problems), snapshot.Problems...)
+	var facts map[string]forkspace.ExecutionFacts
+	for _, observation := range snapshot.Executions {
+		if !observation.Running {
+			continue
+		}
+		record := observation.Record
+		run := statusRun{
+			ID: record.ID, Kind: string(record.Kind), Role: string(record.Role), Workspace: record.Workspace,
+			StartedAt: record.StartedAt.UTC(), WaitingForServices: observation.WaitingForServices,
+		}
+		if record.Fork != nil {
+			run.Fork = record.Fork.Name
+		}
+		if record.Task != nil {
+			run.Task = record.Task.ID
+		}
+		if len(doc.Runs) == 0 {
+			facts = forkspace.ReadExecutionFacts(repo)
+		}
+		if f, ok := facts[record.ID]; ok {
+			run.Agent, run.Target, run.Stage, run.Roles = f.Agent, f.Target, f.Stage, f.Roles
+			run.TokensIn, run.TokensOut, run.ReportedCostUSD = f.TokensIn, f.TokensOut, f.ReportedCostUSD
+			run.Session, run.Label = f.Session, f.Label
+		}
+		doc.Runs = append(doc.Runs, run)
+	}
+	if read.err == nil {
 		byRun, strays := statusContainers(repo, doc.Runs, read.listed, read.use)
 		for i := range doc.Runs {
 			doc.Runs[i].Containers = nonNil(byRun[doc.Runs[i].ID])

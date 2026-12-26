@@ -2833,12 +2833,20 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
         let unopened = screens.iter().filter(|s| s.new > 0);
         shell.screens_visit.borrow_mut().extend(unopened.map(|s| (s.project.name.clone(), s.task.id.clone())));
     }
+    let archive_notice = if projects.iter().any(|p| p.task_warning.is_some()) || w.projects_interrupted {
+        Some("Some tasks are unavailable")
+    } else if projects.iter().any(|p| p.archive_loading) {
+        Some("Loading finished tasks…")
+    } else {
+        None
+    };
     let empty = match (shell.screens_pick.is_some(), !lists.pictured.iter().any(|p| p.matches), filtering) {
         (true, _, _) => ("No task here has these ids", ""),
         (false, true, true) => ("Nothing matches", ""),
         (false, true, false) => ("Screenshots show here when a task that changes the screen is done", ""),
         (false, false, _) => ("You opened every screenshot", "Show seen lists them again."),
     };
+    let empty = archive_notice.map_or(empty, |message| (message, ""));
     // Search and New task share a line. The label chips join them when they fit, and
     // take a line of their own when they do not. Widths are those drawn last.
     let measure = |slot: usize| {
@@ -3112,7 +3120,7 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
                         TaskState::Todo => "Nothing queued",
                         TaskState::InProgress => "No agent is on a task",
                         TaskState::Blocked => "Nothing is blocked",
-                        TaskState::Done => "Nothing finished yet",
+                        TaskState::Done => archive_notice.unwrap_or("Nothing finished yet"),
                     },
                     form: false,
                 });
@@ -3376,7 +3384,7 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
                             [p] if fill && p.tasks.is_empty() && !p.dev_server => Some(p.name.clone()),
                             _ => None,
                         };
-                        d.child(div().min_h(px(64.)).flex_none().flex().flex_col().items_center().justify_center().gap(px(theme::SPACE_8)).py(px(theme::SPACE_12)).rounded(px(theme::RADIUS_10)).border_1().border_dashed().border_color(theme::border_outline()).type_base().text_color(theme::muted()).child(if filtering { "Nothing matches" } else { col.empty })
+                        d.child(div().min_h(px(64.)).flex_none().flex().flex_col().items_center().justify_center().gap(px(theme::SPACE_8)).py(px(theme::SPACE_12)).rounded(px(theme::RADIUS_10)).border_1().border_dashed().border_color(theme::border_outline()).type_base().text_color(theme::muted()).child(if filtering { archive_notice.unwrap_or("Nothing matches") } else { col.empty })
                             .when_some(blank, |d, name| d.child(super::preview::set_up_button(crate::controls::ButtonSize::SMALL, &name, cx))))
                     })
                     .scrolled(&shell.scroll(&format!("column-{}",col.key))),
@@ -3390,7 +3398,9 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
         .min_h_0()
         .flex()
         .child(div().flex_1().min_w_0().h_full().flex().flex_col().px(px(theme::SPACE_28)).child(toolbar).child(
-            if let Some(empty) = release_gone {
+            if let Some(message) = archive_notice.filter(|_| release_gone.is_some() || unmatched || (shell.task_group == TaskGroup::Timeline && lists.shown.is_empty())) {
+                page_state(empty_state(Glyph::Tasks, message, "")).into_any_element()
+            } else if let Some(empty) = release_gone {
                 page_state(empty_state(Glyph::Tasks, &empty, "")).into_any_element()
             } else if unmatched {
                 page_state(no_match(shell, cx)).into_any_element()
