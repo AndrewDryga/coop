@@ -785,11 +785,55 @@ func sameFile(a, b string) bool {
 	return errA == nil && errB == nil && os.SameFile(infoA, infoB)
 }
 
+// selectBranch publishes an explicit choice to both copies of HEAD. The cached
+// copy may have a later timestamp after a clock adjustment. Letting it win on
+// the next reset would move the wrong branch. Leave ordinary refresh (including
+// rebase recovery) to reconcileHead.
+func selectBranch(ctx context.Context, dir, branch string, env []string) error {
+	gitDir, common, err := gitDirsOf(dir)
+	if err != nil {
+		return err
+	}
+	v, err := cachedGitView(gitDir, common)
+	if err != nil {
+		return err
+	}
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.operationInFlight() {
+		return errors.New("cannot select a branch during a Git operation")
+	}
+	ref := "refs/heads/" + branch
+	cmd := GitRefCommand(ctx, dir, "symbolic-ref", "HEAD", ref)
+	if env != nil {
+		cmd.Env = env
+	}
+	if err := cmd.Run(); err != nil {
+		return err
+	}
+	head := []byte("ref: " + ref + "\n")
+	if !viewFileHolds(filepath.Join(gitDir, "HEAD"), head) {
+		return fmt.Errorf("Git did not select %q", ref)
+	}
+	path := filepath.Join(v.dir, "HEAD")
+	old, _, err := readGitMetadata(path, gitPointerLimit)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	} // populate copies the real HEAD on first use.
+	if err != nil {
+		return err
+	}
+	if bytes.Equal(old, head) {
+		return nil
+	}
+	return config.WriteFileAtomic(path, head)
+}
+
 // GitSwitchBranch puts dir on branch: HEAD is rewritten on the real git dir (a view would keep the
 // rewrite to itself), then the index and files reset under the view, where the repository's config
 // can name no filter for the checkout to run. The tree must be clean; nothing is discarded.
 func GitSwitchBranch(ctx context.Context, dir, branch string) error {
-	if err := GitRefCommand(ctx, dir, "symbolic-ref", "HEAD", "refs/heads/"+branch).Run(); err != nil {
+	if err := selectBranch(ctx, dir, branch, nil); err != nil {
 		return err
 	}
 	cmd, err := GitCommand(ctx, dir, "reset", "--hard", "--quiet", "refs/heads/"+branch)

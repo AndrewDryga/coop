@@ -17,7 +17,7 @@ import (
 // fork of a worker-owned stage. Each clone gets an independent inode, and we
 // check its final bytes against the private index before accepting it.
 func checkoutStagedWritable(ctx context.Context, source, workspace, branch, commit string) error {
-	if err := GitRefCommand(ctx, workspace, "symbolic-ref", "HEAD", "refs/heads/"+branch).Run(); err != nil {
+	if err := selectBranch(ctx, workspace, branch, nil); err != nil {
 		return err
 	}
 	// Use the same host Git view as GitSwitchBranch, including its index and

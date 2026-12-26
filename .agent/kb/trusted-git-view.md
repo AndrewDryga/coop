@@ -3,7 +3,7 @@ name: trusted-git-view
 description: host git runs under a coop-owned GIT_DIR view with an allowlisted config, so a repository's filter/textconv/merge drivers never execute on the host; what the view carries, what must run on the real git dir, and the recovery consequences
 subsystem: forkspace
 sources: [internal/box/gitenv.go, internal/box/gitsettings.go, internal/box/run.go, internal/forkspace/git_split_index_test.go, internal/box/local_publication.go, internal/box/session_publication.go, internal/box/source_edits.go, internal/box/hostfiles_test.go, internal/box/hostfiles.go, internal/forkspace/reviewed_index_test.go, internal/box/source_edits_test.go, internal/box/source_watch.go, internal/forkspace/gitfacts.go, internal/forkspace/execution.go, internal/forkspace/private_objects_test.go, internal/forkspace/private_objects.go, internal/forkctl/own_range.go, internal/forkctl/review.go, internal/forkspace/review_branch.go, internal/forkspace/git_split_index.go, gui/src/git.rs, gui/src/git/pull_request/publish.rs, gui/src/git/pull_request/sync.rs, internal/forkctl/desktop.go, gui/src/git/pull_request/evidence.rs, internal/forkspace/gitcommand.go, internal/forkspace/gitindex.go, internal/forkspace/reviewed_index.go, internal/forkspace/reviewed_recovery.go, internal/cli/init_recovery.go, internal/cli/init_commit.go, internal/forkspace/gitview_redirect_test.go, internal/forkspace/gitcommand_source_test.go, internal/forkspace/gitcommand_alias_test.go, tools/releasenotes/main.go, internal/forkctl/landed_cleanup_test.go, internal/sessionsvc/tracked_snapshot.go, internal/sessionsvc/storage.go, internal/forkspace/gitview.go, internal/forkspace/gitview_sweep.go, internal/box/authority_mounts.go, internal/cli/tempreap.go, internal/forkspace/gitview_config.go, internal/forkspace/gitfsck.go, internal/forkspace/git.go, internal/cli/util.go, internal/forkctl/git.go, internal/forkctl/merge.go, internal/forkctl/worktree_clean.go, internal/forkctl/rm.go, internal/cli/fork_cmd.go, internal/forkctl/land.go, internal/cli/sign.go, internal/sessionsvc/workspace.go, internal/sessionsvc/companion.go, internal/tasks/git.go, internal/tasks/audit.go, internal/tasks/pending_review_test.go, internal/loop/changes.go, internal/loop/review_packet.go, internal/loop/git_test.go, internal/loop/changes_submodule_test.go, internal/box/repo.go, internal/cli/net_cmd.go, internal/forkspace/exclude_unix.go, internal/forkspace/gitobserve.go, internal/forkspace/gitview_metadata_test.go, internal/shadowpath/shadowpath.go, internal/testutil/teststate/teststate.go, internal/forkspace/independent_tree.go, internal/forkspace/gitview_headwrite_test.go, internal/forkctl/candidate_drift.go, internal/forkctl/land_check.go, internal/loop/headcause.go]
-updated: 2026-12-25
+updated: 2026-12-26
 ---
 
 Every repository coop touches on the host is agent-writable (the box binds `.git` read-write), and
@@ -183,9 +183,9 @@ HEAD file that already holds that commit unwritten, so right after a view rebase
 re-attached HEAD would win and the reset would move the branch to the commit. `GitDetach` and
 `CheckoutIndependent` therefore open the view first (`settleGitViewHead`), which copies that HEAD to
 the real file, so the `update-ref` is a real change
-(forkspace TestGitDetachAfterAViewRebaseLeavesTheBranchWhereItWas). `symbolic-ref` writes the file
-even when the value is the same (git 2.39.5), so `GitSwitchBranch`, the staged checkout and
-`PrepareProjectedForkContext` need no such step.
+(forkspace TestGitDetachAfterAViewRebaseLeavesTheBranchWhereItWas). For explicit branch changes, `selectBranch` takes the view lock, refuses an
+unfinished operation and checks the real symbolic ref before synchronizing the cached copy.
+A clock adjustment can otherwise make the previous branch look newer than a successful write.
 TestHeadWritersKeepTheirBranchesWhenTheWriteChangesNothing runs every forkspace HEAD writer in that
 state; a new function that writes a commit into the real HEAD calls `settleGitViewHead` first and
 joins that test. A caller outside forkspace that detaches HEAD and then checks out its own way uses
@@ -610,6 +610,10 @@ resolves includes. Only the guest Git sees all three layers together. Keep this 
 after relay selection and before launching the workload, with diagnostics on stderr and no values.
 
 ## Changelog
+
+- 2026-12-26 — All five explicit branch selection paths use the verified write. Checked
+  staged, independent and ordinary resets with both timestamp orders. Pinned setup now
+  propagates an incomplete checkout even when the requested branch name already matches.
 - 2026-12-25 — verified the guest identity check against the private launcher and effective settings.
 
 - 2026-12-25 — Documented how the split-index fixture maintains v3 coverage across timestamp changes.

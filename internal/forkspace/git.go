@@ -258,7 +258,7 @@ func gitCheckoutNewBranchContext(ctx context.Context, repo, branch string) error
 	if err := GitRefCommand(ctx, repo, "branch", branch, "HEAD").Run(); err != nil {
 		return err
 	}
-	return GitRefCommand(ctx, repo, "symbolic-ref", "HEAD", "refs/heads/"+branch).Run()
+	return selectBranch(ctx, repo, branch, nil)
 }
 
 func gitOutputContext(ctx context.Context, dir string, args ...string) (string, error) {

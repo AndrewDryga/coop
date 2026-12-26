@@ -3,6 +3,7 @@
 ## Unreleased
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
+- **New workspaces keep the branch you selected.** A clock adjustment could make co:op read the previous branch while opening a session. It now checks the branch before filling the workspace.
 - **Updated agents.** Boxes now include Claude Code 2.1.358, Codex 0.180.0 and Antigravity 1.6.5. The model menu and cost estimates include Claude Opus and Sonnet 5.6. Antigravity now defaults to Gemini 4 Neon at high effort. New presets use Opus 5.6. Existing presets keep their model choices.
 - **Codex usage stays inside the session folder.** co:op skips linked folders, linked files and special files when counting tokens. If it cannot read a safe record, it keeps the usage the agent reported.
 - **Box startup checks the Git author for this checkout.** A repository that already sets the author starts quietly. If a name or email is missing, co:op shows the command to set it for this repository.

@@ -47,14 +47,14 @@ func PrepareProjectedForkContext(ctx context.Context, repo, workspace, name, com
 	if err := ensureForkHome(repo); err != nil {
 		return err
 	}
-	for _, args := range [][]string{
-		{"update-ref", "refs/heads/" + name, commit},
-		{"symbolic-ref", "HEAD", "refs/heads/" + name},
-		{"config", "remote.origin.url", repo},
-	} {
-		if err := GitRefCommand(ctx, workspace, args...).Run(); err != nil {
-			return err
-		}
+	if err := GitRefCommand(ctx, workspace, "update-ref", "refs/heads/"+name, commit).Run(); err != nil {
+		return err
+	}
+	if err := selectBranch(ctx, workspace, name, nil); err != nil {
+		return err
+	}
+	if err := GitRefCommand(ctx, workspace, "config", "remote.origin.url", repo).Run(); err != nil {
+		return err
 	}
 	if err := propagateGitEnvContext(ctx, repo, workspace); err != nil {
 		return err
@@ -142,6 +142,11 @@ func setupContext(ctx context.Context, repo, name, commit string, kind checkoutK
 	if ctx.Err() != nil {
 		return ws, errors.Join(ctx.Err(), checkoutErr)
 	}
+	// An ordinary clone can already be on its requested branch. A pinned
+	// clone still needs the checkout to finish even when HEAD matches.
+	if commit != "" && checkoutErr != nil {
+		return ws, fmt.Errorf("check out fork branch %q: %w", name, checkoutErr)
+	}
 	branch, branchErr := gitOutputContext(ctx, ws, "symbolic-ref", "--quiet", "HEAD")
 	if branchErr != nil {
 		return ws, fmt.Errorf("verify fork branch %q: %w", name, branchErr)
@@ -156,9 +161,6 @@ func setupContext(ctx context.Context, repo, name, commit string, kind checkoutK
 		return ws, err
 	}
 	if kind == isolatedFork {
-		if checkoutErr != nil {
-			return ws, fmt.Errorf("isolated checkout: %w", checkoutErr)
-		}
 		if err := MaterializeIndependentTree(ctx, repo, ws, commit, commit); err != nil {
 			return ws, fmt.Errorf("isolated dependencies: %w", err)
 		}

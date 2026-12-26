@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // Every forkspace function that writes HEAD in the real Git directory, in the state GitDetach got
@@ -200,4 +201,52 @@ func projectFor(t *testing.T, repo string) string {
 		os.RemoveAll(Home(project))
 	})
 	return project
+}
+
+// A clock adjustment can date the cached HEAD after a later symbolic-ref.
+// A reset on the wrong branch would also move its tip.
+func TestBranchSelectionAcrossClockAdjustment(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name       string
+		selectMain func(*testing.T, string, string) error
+	}{
+		{"staged", stagedCheckoutOfMain},
+		{"switch", func(_ *testing.T, repo, _ string) error { return GitSwitchBranch(ctx, repo, "main") }},
+		{"independent", func(_ *testing.T, repo, start string) error { return CheckoutIndependent(ctx, repo, start, "main") }},
+	} {
+		for _, delta := range []time.Duration{-time.Minute, time.Minute} {
+			t.Run(tc.name+"/"+delta.String(), func(t *testing.T) {
+				repo, start, tip := repoWithWorkBranch(t)
+				if err := GitSwitchBranch(ctx, repo, "work"); err != nil {
+					t.Fatal(err)
+				}
+				other := filepath.Join(repo, "untracked")
+				if err := os.WriteFile(other, []byte("keep"), 0600); err != nil {
+					t.Fatal(err)
+				}
+				v, _, err := openGitView(ctx, repo, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				ts := time.Now().Add(delta)
+				if err := os.Chtimes(filepath.Join(v.dir, "HEAD"), ts, ts); err != nil {
+					t.Fatal(err)
+				}
+				if err := tc.selectMain(t, repo, start); err != nil {
+					t.Fatal(err)
+				}
+				if got, err := gitOutputContext(ctx, repo, "symbolic-ref", "HEAD"); err != nil || got != "refs/heads/main" {
+					t.Errorf("view HEAD = %q, %v", got, err)
+				}
+				if got, err := gitOutputContext(ctx, repo, "rev-parse", "HEAD"); err != nil || got != start {
+					t.Errorf("view commit = %q, %v", got, err)
+				}
+				headWriteLeft(t, repo, "main", start, tip)
+				if data, err := os.ReadFile(other); err != nil || string(data) != "keep" {
+					t.Errorf("unrelated file = %q, %v", data, err)
+				}
+			})
+		}
+	}
 }

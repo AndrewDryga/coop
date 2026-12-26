@@ -695,3 +695,31 @@ func TestDestroyClearsTheNameOnlyOfWhatHoldsNothing(t *testing.T) {
 		})
 	}
 }
+
+// A matching branch name does not mean that a pinned checkout completed.
+func TestPinnedSetupRefusesUnfinishedCheckoutOnMatchingBranch(t *testing.T) {
+	repo, err := filepath.EvalSymlinks(committedSetupRepo(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := strings.TrimSpace(string(readOut(t, repo, "rev-parse", "HEAD")))
+	ws := Workspace(repo, "main")
+	dir := filepath.Join(ws, ".git")
+	v, err := cachedGitView(dir, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(v.dir, "rebase-merge"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = removeGitView(dir) })
+	if err := os.WriteFile(filepath.Join(v.dir, "HEAD"), []byte("ref: refs/heads/main\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := SetupPinnedContext(context.Background(), repo, "main", base); err == nil || !strings.Contains(err.Error(), "during a Git operation") {
+		t.Fatalf("expected checkout refusal, got %v", err)
+	}
+	if _, err := os.Stat(ws); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("incomplete workspace remained: %v", err)
+	}
+}

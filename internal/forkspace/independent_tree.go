@@ -35,7 +35,6 @@ func CheckoutIndependent(ctx context.Context, repository, commit, branch string)
 	if err := settleGitViewHead(ctx, repository); err != nil {
 		return err
 	}
-	args := []string{"update-ref", "--no-deref", "HEAD", commit}
 	if branch != "" {
 		ref := "refs/heads/" + branch
 		command := GitRefCommand(ctx, repository, "update-ref", ref, commit)
@@ -43,12 +42,15 @@ func CheckoutIndependent(ctx context.Context, repository, commit, branch string)
 		if err := command.Run(); err != nil {
 			return err
 		}
-		args = []string{"symbolic-ref", "HEAD", ref}
-	}
-	command := GitRefCommand(ctx, repository, args...)
-	command.Env = IndependentGitEnv()
-	if err := command.Run(); err != nil {
-		return err
+		if err := selectBranch(ctx, repository, branch, IndependentGitEnv()); err != nil {
+			return err
+		}
+	} else {
+		command := GitRefCommand(ctx, repository, "update-ref", "--no-deref", "HEAD", commit)
+		command.Env = IndependentGitEnv()
+		if err := command.Run(); err != nil {
+			return err
+		}
 	}
 	checkout, err := GitCommandWithEnv(ctx, repository, IndependentGitEnv(),
 		"-c", "core.attributesFile="+os.DevNull, "reset", "--hard", "--quiet", commit)
