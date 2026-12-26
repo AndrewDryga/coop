@@ -813,7 +813,7 @@ func selectBranch(ctx context.Context, dir, branch string, env []string) error {
 	}
 	head := []byte("ref: " + ref + "\n")
 	if !viewFileHolds(filepath.Join(gitDir, "HEAD"), head) {
-		return fmt.Errorf("Git did not select %q", ref)
+		return fmt.Errorf("expected Git to select %q", ref)
 	}
 	path := filepath.Join(v.dir, "HEAD")
 	old, _, err := readGitMetadata(path, gitPointerLimit)
