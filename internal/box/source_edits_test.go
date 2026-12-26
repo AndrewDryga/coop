@@ -472,16 +472,18 @@ func TestSourceWatchSkipsOwnWritesOnly(t *testing.T) {
 }
 
 func TestSourceWatchImmediateReply(t *testing.T) {
-	for _, tc := range []string{"editor", "formatter", "alias", "symlink", "renamed"} {
+	for _, tc := range []string{"editor", "formatter", "alias", "symlink", "symlink in work", "renamed"} {
 		t.Run(tc, func(t *testing.T) {
 			host, work, stage, _ := sourcePair(t)
 			e := seedSourcePair(t, host, work, stage)
 			e.conflicts = make(map[string]bool)
 			w := sourceWatch{edits: e, last: e.first, pending: map[string]bool{}}
 			from, to := work, host
-			if tc == "formatter" {
+			if tc == "formatter" || tc == "symlink in work" {
 				from, to = host, work
 			}
+			outside := t.TempDir()
+			putHostFile(t, outside, "other", "original", 0644)
 			putHostFile(t, from, "source", "saved06", 0644)
 			replaced := false
 			hostFilePublishStep = func(step string, _ *os.File, name string) error {
@@ -501,8 +503,8 @@ func TestSourceWatchImmediateReply(t *testing.T) {
 					fallthrough
 				case "editor", "formatter":
 					putHostFile(t, to, "next", "reply07", 0644)
-				case "symlink":
-					if err := os.Symlink("other", next); err != nil {
+				case "symlink", "symlink in work":
+					if err := os.Symlink(filepath.Join(outside, "other"), next); err != nil {
 						return err
 					}
 				}
@@ -518,6 +520,7 @@ func TestSourceWatchImmediateReply(t *testing.T) {
 					t.Fatalf("unsafe replacement accepted: %v", err)
 				}
 				assertSource(t, from, "source", "saved06")
+				assertSource(t, outside, "other", "original")
 				return
 			}
 			if err != nil {
@@ -582,5 +585,53 @@ func TestSourceEditsStagingKeepsOtherSideSkipped(t *testing.T) {
 	ready, _ := e.independentSaves(t.Context(), []string{"source", "other", "fresh"})
 	if !slices.Equal(ready, []string{"fresh"}) {
 		t.Fatalf("ready %q", ready)
+	}
+}
+
+// One redirected path must not become a write to its target or stop
+// ordinary saves beside it, whichever checkout is receiving an edit.
+func TestSourceWatchKeepsLinksPrivate(t *testing.T) {
+	for _, direction := range []string{"to host", "to work"} {
+		t.Run(direction, func(t *testing.T) {
+			host, work, stage, _ := sourcePair(t)
+			if err := os.Symlink("draft", filepath.Join(host, "src", "tool")); err != nil {
+				t.Fatal(err)
+			}
+			e := seedSourcePair(t, host, work, stage)
+			e.conflicts = make(map[string]bool)
+			w := sourceWatch{edits: e, last: e.first, pending: map[string]bool{}}
+			from, to := work, host
+			if direction == "to work" {
+				from, to = host, work
+			}
+			other := t.TempDir()
+			putHostFile(t, other, "file", "untouched", 0644)
+			for name, target := range map[string]string{"src/leaf": filepath.Join(other, "file"), "src/dir": other} {
+				if err := os.Symlink(target, filepath.Join(to, name)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, name := range []string{"src/leaf", "src/dir/file", "src/neighbor"} {
+				putHostFile(t, from, name, "save", 0644)
+			}
+			if err := w.exchange(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			assertSource(t, other, "file", "untouched")
+			assertSource(t, to, "src/neighbor", "save")
+			for _, dir := range []string{host, work} {
+				if link, err := os.Readlink(filepath.Join(dir, "src/tool")); err != nil || link != "draft" {
+					t.Fatalf("lost relative link: %q %v", link, err)
+				}
+				assertSource(t, dir, "src/tool", "unstaged")
+			}
+			for _, name := range []string{"src/leaf", "src/dir"} {
+				if _, err := os.Readlink(filepath.Join(to, name)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			assertSource(t, from, "src/leaf", "save")
+			assertSource(t, from, "src/dir/file", "save")
+		})
 	}
 }

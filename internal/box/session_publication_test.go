@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -790,6 +791,69 @@ func TestSessionNested(t *testing.T) {
 				assertSource(t, host, helper, "changed")
 				assertSource(t, host, setting, data)
 			}
+		})
+	}
+}
+
+func TestSessionKeepsChangedLinksInTheDraft(t *testing.T) {
+	for _, state := range []string{"staged", "committed"} {
+		t.Run(state, func(t *testing.T) {
+			cfg, rt, spec := editorFixture(t)
+			ctx := t.Context()
+			host := spec.Repo
+			before := localFixtureGit(t, host, "rev-parse", "HEAD")
+			staged, err := forkspace.ObserveStaged(ctx, host, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			g, _, record, err := OpenSessionCheckout(cfg, rt, spec, SessionCheckpoint{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			work := g.Dir()
+			other := t.TempDir()
+			putHostFile(t, other, "file", "untouched", 0644)
+			target := filepath.Join(other, "file")
+			if err := os.Remove(filepath.Join(work, "source")); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(target, filepath.Join(work, "source")); err != nil {
+				t.Fatal(err)
+			}
+			localFixtureGit(t, work, "add", "source")
+			if state == "committed" {
+				localFixtureGit(t, work, "commit", "--only", "-qm", "link", "--", "source")
+			}
+			tip := localFixtureGit(t, work, "rev-parse", "HEAD")
+			index, err := forkspace.ObserveStaged(ctx, work, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			refusal := g.PublishSession(ctx)
+			if err := g.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if refusal == nil || !strings.Contains(refusal.Error(), "type change") {
+				t.Fatalf("published a link or failed for another reason: %v", refusal)
+			}
+			again, _, _, err := OpenSessionCheckout(cfg, rt, spec, record)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer again.Close()
+			if link, err := os.Readlink(filepath.Join(again.Dir(), "source")); err != nil || link != target {
+				t.Fatalf("lost private change: %q %v", link, err)
+			}
+			reopened, err := forkspace.ObserveStaged(ctx, again.Dir(), true)
+			if err != nil || tip != localFixtureGit(t, again.Dir(), "rev-parse", "HEAD") || index != reopened {
+				t.Fatalf("lost private Git state: %v", err)
+			}
+			after, err := forkspace.ObserveStaged(ctx, host, true)
+			if err != nil || before != localFixtureGit(t, host, "rev-parse", "HEAD") || staged != after {
+				t.Fatalf("changed host Git state: %v", err)
+			}
+			assertSource(t, host, "source", "start")
+			assertSource(t, other, "file", "untouched")
 		})
 	}
 }
