@@ -1201,11 +1201,13 @@ Ready to start: coop backlog promote &lt;id&gt;</code></pre></div></section><sec
   A parked task with an open decision comes back blocked, with its question.
 
 EXAMPLES
-  coop backlog promote account-permissions</code></pre></div></section><section class="doc-section reference-section" id="coop-backlog-rm-permanently-delete-a-saved-idea"><h2>coop backlog rm: permanently delete a saved idea</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop backlog rm: permanently delete a saved idea code example" tabindex="0"><code>Usage: coop backlog rm &lt;id&gt; [--tasks &lt;path&gt;]... [--if-unchanged &lt;sha256&gt;] [--yes]
+  coop backlog promote account-permissions</code></pre></div></section><section class="doc-section reference-section" id="coop-backlog-rm-permanently-delete-a-saved-idea"><h2>coop backlog rm: permanently delete a saved idea</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop backlog rm: permanently delete a saved idea code example" tabindex="0"><code>Usage: coop backlog rm &lt;id&gt; [&lt;options&gt;]
 
 OPTIONS
-  --if-unchanged &lt;sha256&gt;  require the full ID, one --tasks queue and this task.md digest
-  -y, --yes  skip confirmation
+  --tasks &lt;path&gt;           choose a task queue (repeat for more)
+  --if-unchanged &lt;sha256&gt;  delete only if task.md matches this digest
+                           requires the full ID and one --tasks path
+  -y, --yes                skip confirmation
 
   Deletes the idea&#39;s folder, including its notes and saved files.
 
