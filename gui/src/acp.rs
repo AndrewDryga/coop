@@ -509,6 +509,38 @@ impl Startup {
     }
 }
 
+/// Only the effect of a completed button travels with the transcript.
+/// Neither the window's thread key nor a command to replay belongs here.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum Outcome {
+    Taken,
+    Declined,
+    FollowUp { project: String, id: String },
+}
+
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+struct Receipt {
+    at: usize,
+    part: usize,
+    kind: String,
+    mark: String,
+    outcome: Outcome,
+}
+
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
+struct Offers {
+    /// Only messages saved by older versions may need title matching.
+    legacy: usize,
+    taken: Vec<Receipt>,
+}
+
+impl Offers {
+    fn truncate(&mut self, len: usize) {
+        self.legacy = self.legacy.min(len);
+        self.taken.retain(|r| r.at < len);
+    }
+}
+
 struct Turn {
     id: i64,
     child: Arc<Mutex<std::process::Child>>,
@@ -560,6 +592,7 @@ pub struct Thread {
     /// The question each `decide` offer was written for, by its message and its place in it, as
     /// `question_mark`. Kept in `spec.file`, which no box can write: see `decide`.
     decides: Mutex<std::collections::HashMap<(usize, usize), String>>,
+    offers: Mutex<Offers>,
     /// The messages read from a file that kept `decides`. An offer among them with no question
     /// kept was never seen while its message was the newest, and is bound to nothing now.
     sealed: std::sync::atomic::AtomicUsize,
@@ -876,6 +909,12 @@ impl Thread {
         });
         let usage = if session.is_empty() { Default::default() } else { usage };
         let items = items.unwrap_or_default();
+        let mut offers: Offers = kept
+            .get("offers")
+            .and_then(|v| serde_json::from_value(v.clone()).ok())
+            .unwrap_or_else(|| Offers { legacy: items.len(), taken: Vec::new() });
+        offers.truncate(items.len());
+        offers.taken.retain(|r| matches!(items.get(r.at), Some(Item::Agent(_))));
         let kept_decides = kept.get("decides").and_then(Value::as_array);
         let decides: std::collections::HashMap<(usize, usize), String> = kept_decides
             .into_iter()
@@ -905,6 +944,7 @@ impl Thread {
             follows: std::sync::atomic::AtomicUsize::new(usize::MAX),
             decision: Mutex::default(),
             decides: Mutex::new(decides),
+            offers: Mutex::new(offers),
             sealed: std::sync::atomic::AtomicUsize::new(sealed),
             state: Mutex::new(State::Off),
             session: Mutex::new(session),
@@ -1139,6 +1179,33 @@ impl Thread {
         }
         self.save();
         Some(true)
+    }
+
+    pub fn legacy_offer(&self, at: usize) -> bool {
+        at < locked(&self.offers).legacy
+    }
+
+    pub fn outcome(&self, at: usize, part: usize, kind: &str, about: &str) -> Option<Outcome> {
+        let offers = locked(&self.offers);
+        let receipt = offers.taken.iter().find(|r| r.at == at && r.part == part && r.kind == kind)?;
+        (receipt.mark == question_mark(about)).then(|| receipt.outcome.clone())
+    }
+
+    pub fn answered_through(&self, at: usize) -> bool {
+        locked(&self.offers).taken.iter().any(|r| r.kind == "answer" && r.at >= at)
+    }
+
+    pub fn remember_offer(self: &Arc<Self>, at: usize, part: usize, kind: &str, about: &str, outcome: Outcome) {
+        {
+            let items = locked(&self.items);
+            if !matches!(items.get(at), Some(Item::Agent(_))) {
+                return;
+            }
+            let mut offers = locked(&self.offers);
+            offers.taken.retain(|r| r.at != at || r.part != part);
+            offers.taken.push(Receipt { at, part, kind: kind.into(), mark: question_mark(about), outcome });
+        }
+        self.save();
     }
 
     /// What was said, as it is now. Cheap: the list is shared, not copied.
@@ -1386,6 +1453,7 @@ impl Thread {
         Arc::make_mut(&mut items).truncate(at);
         // An answer that is gone takes its offers' questions with it: another may take its place.
         locked(&self.decides).retain(|key, _| key.0 < at);
+        locked(&self.offers).truncate(at);
         *locked(&self.returned) = Some(Returned { text, why: why.to_string(), retry });
         true
     }
@@ -1476,6 +1544,7 @@ impl Thread {
         *locked(&fresh.steps) = locked(&old.steps).clone();
         fresh.end_tools();
         *locked(&fresh.decides) = locked(&old.decides).clone();
+        *locked(&fresh.offers) = locked(&old.offers).clone();
         fresh.sealed.store(old.sealed.load(Ordering::Relaxed), Ordering::Relaxed);
         locked(&fresh.session).clear();
         *locked(&fresh.usage) = Default::default();
@@ -1677,9 +1746,11 @@ impl Thread {
         let mut decides: Vec<((usize, usize), String)> = locked(&self.decides).iter().filter(|(key, _)| key.0 < items.len()).map(|(key, mark)| (*key, mark.clone())).collect();
         decides.sort();
         let decides: Vec<Value> = decides.into_iter().map(|((at, part), mark)| json!([at, part, mark])).collect();
+        let mut offers = locked(&self.offers).clone();
+        offers.truncate(items.len());
         let saved = crate::files::replace(
             path,
-            &json!({"session": session, "agent": agent_command(&locked(&self.command)),
+            &json!({"offers": offers, "session": session, "agent": agent_command(&locked(&self.command)),
                 "brief": self.told.load(Ordering::Relaxed), "usage": usage, "items": items, "decides": decides,
                 "partial": dispatch.is_none() && self.partial.load(Ordering::Acquire),
                 "dispatched": dispatch.unwrap_or_else(|| self.dispatched()), "unconfirmed": dispatch.is_some() || self.delivery_uncertain()
@@ -3305,6 +3376,41 @@ mod tests {
         assert_eq!(versions(&items, 4), rev);
         assert_eq!(t.version(4), 0);
         assert_ne!(Thread::shown(Vec::new(), State::Off).key(), t.key());
+    }
+
+    #[test]
+    fn used_buttons_belong_to_their_own_message_offer_and_conversation() {
+        let dir = std::env::temp_dir().join(format!("coop-gui-receipt-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let spec = || Spec { file: dir.join("thread.json").to_string_lossy().into_owned(), ..Default::default() };
+        let settled = |t: &Thread| {
+            while t.saves.load(Ordering::Acquire) > 0 {
+                std::thread::yield_now();
+            }
+        };
+        let old = json!({"items":[{"kind":"agent","text":"old"}]});
+        std::fs::write(spec().file, old.to_string()).unwrap();
+        let t = Thread::open(spec());
+        t.push(Item::Agent("new".into()));
+        t.remember_offer(0, 1000, "task", "Review export", Outcome::Taken);
+        t.remember_offer(1, 0, "answer", "Use CSV", Outcome::Taken);
+        settled(&t);
+        let check = |thread: &Thread| {
+            assert!(thread.legacy_offer(0) && !thread.legacy_offer(1));
+            assert_eq!(thread.outcome(0, 1000, "task", "Review export"), Some(Outcome::Taken));
+            assert_eq!(thread.outcome(0, 1001, "task", "Review export"), None);
+            assert_eq!(thread.outcome(0, 1000, "task", "Review import"), None);
+            assert_eq!(thread.outcome(0, 1000, "answer", "Review export"), None);
+            assert_eq!(thread.outcome(1, 1000, "task", "Review export"), None);
+            assert!(thread.answered_through(1) && !thread.answered_through(2));
+        };
+        let again = Thread::open(spec());
+        check(&again);
+        let handed = Thread::hand_over(&again, spec(), "Another agent");
+        check(&handed);
+        settled(&handed);
+        check(&Thread::open(spec()));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

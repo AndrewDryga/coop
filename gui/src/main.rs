@@ -2078,7 +2078,7 @@ fn main() {
                                             };
                                             if let Some(state) = reopening {
                                                 if state == model::Reopening::Running {
-                                                    shell.offers_taken.insert(key);
+                                                    shell.offers_taken.insert(key, ("reopen".into(), format!("{named}{id} {feedback}")));
                                                 }
                                                 shell.reopening.insert(key, state);
                                             }

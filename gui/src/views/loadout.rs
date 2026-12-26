@@ -162,9 +162,6 @@ pub struct McpForm {
     inline: bool,
 }
 
-/// An offer in a conversation: the thread, the message and its place there.
-type OfferKey = (usize, usize, usize);
-
 /// A sentence for a conversation's agent, held while the agent works.
 pub struct BoxTell {
     thread: usize,
@@ -1256,7 +1253,15 @@ impl McpForm {
 
 /// An MCP server an agent asked for in a conversation, as a card there. The name, the address and
 /// the reason are the agent's; whether the server is already there is co:op's. Only a press adds it.
-pub fn mcp_card(shell: &Shell, key: OfferKey, dir: &str, about: &str, (taken, whole): (bool, bool), uid: usize, cx: &mut Context<Shell>) -> Option<Div> {
+pub fn mcp_card(
+    shell: &Shell,
+    key: OfferKey,
+    dir: &str,
+    about: &str,
+    (taken, whole, declined): (bool, bool, bool),
+    uid: usize,
+    cx: &mut Context<Shell>,
+) -> Option<Div> {
     let asked = loadout::asked(about)?;
     let facts = shell.offer_facts.borrow();
     let l = facts.loadout.clone();
@@ -1274,7 +1279,7 @@ pub fn mcp_card(shell: &Shell, key: OfferKey, dir: &str, about: &str, (taken, wh
     let busy = shell.loadout.adding.is_some() || matches!(&shell.loadout.switching, Some((Kind::Mcp, name, _)) if *name == asked.name);
     let (title, color) = match () {
         _ if given => (format!("{} is added", asked.name), theme::success()),
-        _ if shell.loadout.declined.contains(&key) => (format!("You declined {}", asked.name), theme::muted()),
+        _ if declined || shell.loadout.declined.contains(&key) => (format!("You declined {}", asked.name), theme::muted()),
         _ if taken => (format!("The request for {} is closed", asked.name), theme::muted()),
         _ => (format!("Add the MCP server {}?", asked.name), theme::attention()),
     };
@@ -1962,7 +1967,7 @@ impl Shell {
                         }
                         crate::diagnostics::note("", "Save MCP server", 0., "Saved");
                         if let Some((key, project)) = asked {
-                            this.offers_taken.insert(key);
+                            this.finish_offer(key, true);
                             // Saved for other projects only, it is not there for this agent.
                             if l.servers.iter().any(|s| s.name == name && (s.all || s.projects.contains(&project))) {
                                 this.tell_mcp_added(key.0, &name);
@@ -2077,7 +2082,7 @@ impl Shell {
         if self.loadout.mcp.as_ref().is_some_and(|f| f.asked.as_ref().is_some_and(|(k, _)| *k == key)) {
             self.loadout.mcp = None;
         }
-        self.offers_taken.insert(key);
+        self.record_offer(key, crate::acp::Outcome::Declined);
         self.loadout.declined.insert(key);
         // text: written for an agent
         let text = format!("co:op: the person declined the MCP server {name}. Go on without it, and do not offer it again.");
@@ -2184,7 +2189,7 @@ impl Shell {
                 match saved {
                     Saved::Done => {
                         if let Some(key) = asked {
-                            this.offers_taken.insert(key);
+                            this.finish_offer(key, true);
                             this.tell_mcp_added(key.0, &server.name);
                         }
                     }

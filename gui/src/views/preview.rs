@@ -337,7 +337,7 @@ impl Shell {
     /// Super Agent's task offer files one.
     pub fn set_up_preview(&mut self, project: &str, cx: &mut Context<Self>) {
         let Some(dir) = self.project_path(project) else { return };
-        self.add_task(&dir, SET_UP_PROJECT, cx);
+        self.add_task(&dir, SET_UP_PROJECT, None, cx);
     }
 }
 

@@ -325,7 +325,7 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
             let stop = crate::controls::guarded_all().into_iter().find(|h| !before.contains(h));
             let state = |cx: &mut gpui::AsyncApp| {
                 window
-                    .update(cx, |s, _, _| (s.delete_armed.is_some(), s.offers_taken.iter().filter(|k| k.0 == thread.key()).count()))
+                    .update(cx, |s, _, _| (s.delete_armed.is_some(), s.offers_taken.keys().filter(|k| k.0 == thread.key()).count()))
                     .unwrap_or((true, usize::MAX))
             };
             let reached = stop.as_ref().is_some_and(|stop| {
@@ -404,13 +404,82 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
                 if let Some(old) = old {
                     s.project_threads.insert(project.into(), old);
                 }
-                s.offers_taken.retain(|k| k.0 != thread.key());
+                s.offers_taken.retain(|k, _| k.0 != thread.key());
                 s.delete_armed = None;
                 s.toast = None;
                 window.blur(cx);
             });
             send(cx, vec![]);
         }
+    }
+    // A restart gives the same conversation a new window key.
+    {
+        let project = "atlas-api";
+        let folder = std::env::temp_dir().join(format!("coop-gui-offers-{}", std::process::id()));
+        std::fs::create_dir(&folder).unwrap();
+        let dir = window.update(cx, |s, _, _| s.shared().world.lock().unwrap().project(project).unwrap().path.clone()).unwrap();
+        let spec = || acp::Spec { dir: dir.clone(), file: folder.join("chat.json").to_string_lossy().into_owned(), ..Default::default() };
+        let titles = ["Add a retry to the export", "Document the new option", "Review the output"];
+        let text = format!("Here are the next steps.\n\n```actions\ntask {}\n```", titles.join("\ntask "));
+        let saved = serde_json::json!({"items":[{"kind":"agent","text":text}]});
+        std::fs::write(&spec().file, saved.to_string()).unwrap();
+        let thread = acp::Thread::open(spec());
+        let (old, filed) = window
+            .update(cx, |s, _, cx| {
+                let old = s.project_threads.insert(project.into(), thread.clone());
+                s.show_agent(project, cx);
+                // The first was filed by an older version with no receipts.
+                {
+                    let mut facts = s.offer_facts.borrow_mut();
+                    let row = &mut facts.projects.get_mut(project).unwrap().tasks[0];
+                    row.title = titles[0].into();
+                    row.more.queue = ".agent/tasks".into();
+                }
+                s.toast = None;
+                s.take_offer((thread.key(), 0, 1000), &dir, "task", titles[0], cx);
+                let legacy = s.toast.is_none();
+                s.note_offers(&s.shared().world.lock().unwrap());
+                s.take_offer((thread.key(), 0, 1001), &dir, "task", titles[1], cx);
+                let filed = s.toast.is_some();
+                s.offers_taken.retain(|k, _| k.0 != thread.key());
+                (old, legacy && filed)
+            })
+            .unwrap();
+        acp::finish_saves(Duration::from_secs(5));
+        let again = acp::Thread::open(spec());
+        let _ = window.update(cx, |s, _, cx| {
+            s.project_threads.insert(project.into(), again.clone());
+            s.toast = None;
+            cx.notify();
+        });
+        send(cx, vec![]);
+        snap(cx, "chat-filed");
+        let once = window
+            .update(cx, |s, window, cx| {
+                let retry = (again.key(), 0, 1002);
+                s.offers_taken.insert(retry, ("task".into(), titles[2].into()));
+                s.finish_offer(retry, false);
+                let mut once = !s.offers_taken.contains_key(&retry);
+                for (i, title) in titles.iter().enumerate() {
+                    s.toast = None;
+                    s.take_offer((again.key(), 0, 1000 + i), &dir, "task", title, cx);
+                    once &= s.toast.is_some() == (i == 2);
+                }
+                s.switch_agent(None, cx);
+                s.project_threads.remove(project);
+                if let Some(old) = old {
+                    s.project_threads.insert(project.into(), old);
+                }
+                s.offers_taken.retain(|k, _| k.0 != again.key());
+                s.toast = None;
+                window.blur(cx);
+                once
+            })
+            .unwrap_or(false);
+        check("a reopened chat cannot file the same tasks twice and a third offer still works", filed && once);
+        acp::finish_saves(Duration::from_secs(5));
+        let _ = std::fs::remove_dir_all(folder);
+        send(cx, vec![]);
     }
     key(cx, "cmd-,");
     check("Command-comma opens Settings", window.update(cx, |s, _, _| s.sheet == Some(ui::Sheet::Settings)).unwrap_or(false));
@@ -1272,7 +1341,12 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
                     shell.take_offer(old, &dir, "decide", &about, cx);
                     let now = shell.offer_look(old.0, &dir, "decide", &about, false).question.unwrap_or_default();
                     let stale = shell.decide_bind(old, &now) == Decide::Earlier;
-                    (first, stale && !shell.offers_taken.contains(&old) && shell.toast.as_ref().is_some_and(|t| t.text.contains("earlier question")))
+                    (
+                        first,
+                        stale
+                            && !shell.offers_taken.contains_key(&old)
+                            && shell.toast.as_ref().is_some_and(|t| t.text.contains("earlier question")),
+                    )
                 })
                 .unwrap_or_default();
             check("a decide button is bound to the question open when its message arrived, also off screen", first);
@@ -1289,12 +1363,16 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
                     let now = shell.offer_look(later.0, &dir, "decide", &about, false).question.unwrap_or_default();
                     shell.toast = None;
                     shell.take_offer(later, &dir, "decide", &about, cx);
-                    let unbound = !shell.offers_taken.contains(&later) && shell.toast.as_ref().is_some_and(|t| t.text.contains("earlier message"));
+                    let unbound = !shell.offers_taken.contains_key(&later)
+                        && shell.toast.as_ref().is_some_and(|t| t.text.contains("earlier message"));
                     // Drawing it binds nothing either, so a second press does no more than the first.
                     let seen = shell.decide_bind(later, &now) == Decide::Old && shell.decide_bind(later, &now) == Decide::Old;
                     shell.toast = None;
                     shell.take_offer(later, &dir, "decide", &about, cx);
-                    unbound && seen && !shell.offers_taken.contains(&later) && shell.toast.as_ref().is_some_and(|t| t.text.contains("earlier message"))
+                    unbound
+                        && seen
+                        && !shell.offers_taken.contains_key(&later)
+                        && shell.toast.as_ref().is_some_and(|t| t.text.contains("earlier message"))
                 })
                 .unwrap_or(false);
             check("a decide button in a message that was not the newest when first seen answers nothing", old_message && blocked(cx, &project, &id));
@@ -1313,7 +1391,9 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
                     // The later question is open: the button of the first one still answers nothing.
                     shell.toast = None;
                     shell.take_offer(old, &dir, "decide", &about, cx);
-                    let stale = shell.decide_bind(old, &now) == Decide::Earlier && !shell.offers_taken.contains(&old) && shell.toast.as_ref().is_some_and(|t| t.text.contains("earlier question"));
+                    let stale = shell.decide_bind(old, &now) == Decide::Earlier
+                        && !shell.offers_taken.contains_key(&old)
+                        && shell.toast.as_ref().is_some_and(|t| t.text.contains("earlier question"));
                     let unknown = shell.decide_bind(later, &now) == Decide::Old;
                     stale && unknown && back.items().len() == 6 && shell.decide_bind((back.key(), 5, part), &now) == Decide::Current
                 })
@@ -1331,7 +1411,8 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
                     shell.take_offer(old, &dir, "decide", &about, cx);
                 }
             });
-            let answered = window.update(cx, |shell, _, _| shell.offers_taken.contains(&old)).unwrap_or(false) && !blocked(cx, &project, &id);
+            let answered =
+                window.update(cx, |shell, _, _| shell.offers_taken.contains_key(&old)).unwrap_or(false) && !blocked(cx, &project, &id);
             check("after a restart a decide button whose question is still the open one answers it", answered);
             // The task waits again, on a new question, and the agent offers an answer to it: the
             // button is bound when its message arrives, and a press answers the question.
@@ -1356,12 +1437,12 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
                     let look = shell.offer_look(new.0, &dir, "decide", &about, false);
                     let bound = look.why_not.is_none() && look.question.as_ref().is_some_and(|q| q.contains("Drop the legacy import?") && shell.decide_bind(new, q) == Decide::Current);
                     shell.take_offer(new, &dir, "decide", &about, cx);
-                    bound && shell.offers_taken.contains(&new) && shell.toast.as_ref().is_none_or(|t| !t.text.contains("earlier"))
+                    bound && shell.offers_taken.contains_key(&new) && shell.toast.as_ref().is_none_or(|t| !t.text.contains("earlier"))
                 })
                 .unwrap_or(false);
             let same_task = again.as_ref().is_some_and(|(_, p, i)| *p == project && *i == id);
             check("a decide button bound to the open question answers it when pressed", same_task && fresh && !blocked(cx, &project, &id));
-            let _ = window.update(cx, |shell, _, _| shell.offers_taken.retain(|key| key.0 != old.0));
+            let _ = window.update(cx, |shell, _, _| shell.offers_taken.retain(|key, _| key.0 != old.0));
             let _ = window.update(cx, |shell, _, _| shell.toast = None);
         } else {
             check("the simulated queue has a blocked task to answer", false);
@@ -1520,7 +1601,7 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
             .update(cx, |shell, _, _| {
                 shell.task_group == model::TaskGroup::Screens
                     && shell.screens_pick == Some(vec![(project.clone(), id.clone()), (project.clone(), "2026-01-01-missing".to_string())])
-                    && !shell.offers_taken.contains(&key)
+                    && !shell.offers_taken.contains_key(&key)
             })
             .unwrap_or(false);
         check("an agent's screens offer opens those tasks' screenshots and can be pressed again", opened);
@@ -8549,7 +8630,11 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
             s.send_handoff(cx);
         });
         send(cx, vec![]);
-        let sent = window.update(cx, |s, _, _| s.handoff.is_none() && s.offers_taken.contains(&(9, 9, 9)) && s.agent_open.as_deref() == Some("ledger")).unwrap_or(false)
+        let sent = window
+            .update(cx, |s, _, _| {
+                s.handoff.is_none() && s.offers_taken.contains_key(&(9, 9, 9)) && s.agent_open.as_deref() == Some("ledger")
+            })
+            .unwrap_or(false)
             && told(cx) == 1;
         println!("     handoff: previewed {previewed}, refused {refused}, sent {sent}");
         check("A handoff is sent only by Send, once, and not to a project that left the conversation", previewed && refused && sent);

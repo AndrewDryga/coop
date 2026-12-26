@@ -883,10 +883,21 @@ thread can reuse. They are refreshed by `Thread::version(ix)`, which is 0 once a
 change: only the newest item grows, and a step gets its title and result late only during its
 own answer.
 
+A chat action has a window key and a saved identity. `Shell::offers_taken` holds
+the request while a command runs. `Thread::remember_offer` stores the outcome in
+the conversation file under the message index, block position, action kind and
+a digest of the request. `hand_over` carries these records forward and `hand_back`
+drops the discarded rows. Both rendering and dispatch consult `offer_outcome`.
+
+An older file has no receipts. Only its original rows can match a unique,
+complete task title in the originating project's root queue. The lookup uses
+the task snapshot, so a later archive refresh can resolve a completed task.
+A match is saved once and survives renaming. A new suggestion is independent.
+
 Each second `Shell::forget_threads` lets go of a task's conversation that is not open, not held by
 an investigation and `Thread::idle`: its agent ended, its answer was read, it was not told to
 work here, and its file exists with no save on the way. A thread holding the person's unsent
-work (`Shell::unsent_in`: note replies, question picks and answers, pressed offers) stays, since
+work (`Shell::unsent_in`: note replies, question picks and answers, pending offers) stays, since
 that work is keyed by `Thread::key()` and a thread read back gets a new key. A run's last save
 lands before its state reads Off, and a quit waits for saves in progress (`acp::finish_saves`).
 Opening the task reads it back through `kept_thread`, and `talks_let_go` keeps the card's
@@ -1178,6 +1189,8 @@ marks resolved while the app was closed, removes the record. Read such an ID wit
 number.
 
 ## Changelog
+
+- 2026-12-25 — Documented chat action results, legacy task matching and retry after failure.
 
 - 2026-12-25 — Recorded the bounded search filters and freshness checks.
 

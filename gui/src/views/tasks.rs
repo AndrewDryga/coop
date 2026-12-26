@@ -4,6 +4,7 @@ use std::sync::Arc;
 use gpui::Focusable;
 use gpui::{Context, Div, FontWeight, IntoElement, SharedString, Window, div, prelude::*, px, relative};
 
+use crate::acp::Outcome;
 use crate::charts;
 use crate::markdown::Rich;
 use crate::model::*;
@@ -6441,13 +6442,20 @@ pub(super) fn rich_view(
                         row = row.child(views::secrets::chat_card(shell, offer_key, dir, about, uid + k, cx));
                         continue;
                     }
-                    let taken = shell.offers_taken.contains(&offer_key);
+                    let outcome = shell.offer_outcome(offer_key, dir, kind, about);
+                    let pressed = shell.offers_taken.get(&offer_key).is_some_and(|(action, text)| action == kind && text == about);
+                    let taken = pressed || outcome.is_some();
                     if kind == "mcp" {
-                        row = row.children(views::loadout::mcp_card(shell, offer_key, dir, about, (taken, reply), uid + k, cx));
+                        row = row.children(views::loadout::mcp_card(shell, offer_key, dir, about, (taken, reply, outcome == Some(Outcome::Declined)), uid + k, cx));
                         continue;
                     }
                     // What it names, by its title, and why it cannot be pressed when that is not there.
                     let mut look = shell.offer_look(key.0, dir, kind, about, taken);
+                    // Escalation belongs to the loop just stopped in this window.
+                    if (!pressed || (outcome.is_none() && shell.mode == Mode::Live))
+                        && matches!(look.now, Some((_, OfferPress::StopNow(_), _))) {
+                        look.now = None;
+                    }
                     // An answer offered for one question of a task does not answer its next one.
                     if kind == "decide" && !taken && look.why_not.is_none() && let Some(question) = &look.question {
                         look.why_not = shell.decide_bind(offer_key, question).why_not().map(String::from);
@@ -6459,7 +6467,11 @@ pub(super) fn rich_view(
                     // A reopen coop refused offers a follow-up task under it, and once that is filed
                     // the button opens it.
                     let followup = shell.followups.get(&offer_key);
-                    if let Some(FollowUp { project, state: FollowUpState::Made(id), .. }) = followup {
+                    let made = match (&outcome, followup) {
+                        (Some(Outcome::FollowUp { project, id }), _) | (_, Some(FollowUp { project, state: FollowUpState::Made(id), .. })) => Some((project, id)),
+                        _ => None,
+                    };
+                    if let Some((project, id)) = made {
                         let press = if id.is_empty() { OfferPress::None } else { OfferPress::OpenTask(project.clone(), id.clone()) };
                         look.now = Some(("Filed a follow-up task with your feedback".into(), press, "Opens the task."));
                     }
@@ -6473,7 +6485,7 @@ pub(super) fn rich_view(
                     // then are closed. Offers in a later message are for a later decision.
                     let closed = kind == "answer"
                         && !taken
-                        && shell.answers_taken.iter().any(|(thread, message)| *thread == key.0 && *message >= key.1);
+                        && shell.answer_taken(offer_key);
                     let armed = matches!(kind.as_str(), "stop" | "stop-queue" | "stop-box")
                         && shell.delete_waits(&look.stop_key(offer_key, dir, kind, about));
                     let label = match (kind.as_str(), taken) {
@@ -8138,6 +8150,12 @@ pub fn offered_task(text: &str) -> (String, Option<String>) {
     (format!("{}…", cut.trim_end()), Some(text.to_string()))
 }
 
+fn already_filed(tasks: &[Task], about: &str) -> bool {
+    about.len() <= TASK_TITLE_LIMIT
+        && !about.contains('\n')
+        && tasks.iter().filter(|t| t.more.queue == ".agent/tasks" && t.title == about).take(2).count() == 1
+}
+
 #[cfg(test)]
 mod offered_task_tests {
     use super::{TASK_TITLE_LIMIT, offered_task};
@@ -8832,6 +8850,7 @@ impl Shell {
                 let known = ProjectFacts {
                     tasks: p.tasks.clone(),
                     backlog: p.backlog.clone(),
+                    filed_titles: RefCell::default(),
                     forks: p.forks.iter().map(|f| (f.name.clone(), f.running)).collect(),
                     worktree: !p.worktree_of.is_empty(),
                     serves: p.dev_server,
@@ -9274,13 +9293,91 @@ impl Shell {
         self.open_thread().is_some_and(|thread| thread.answers(&self.answer_key, message))
     }
 
+    fn answer_taken(&self, key: OfferKey) -> bool {
+        self.offers_taken.iter().any(|(&(thread, message, _), (kind, _))| thread == key.0 && message >= key.1 && kind == "answer")
+            || self.thread_of_key(key.0).is_some_and(|t| t.answered_through(key.1))
+    }
+
+    /// Render and dispatch consult the same history, including a click queued before a redraw.
+    fn offer_outcome(&self, key: OfferKey, dir: &str, kind: &str, about: &str) -> Option<Outcome> {
+        let t = self.thread_of_key(key.0)?;
+        if let Some(done) = t.outcome(key.1, key.2, kind, about) {
+            return Some(done);
+        }
+        // Older windows left no receipt. Only infer a filing from an unambiguous,
+        // complete title in the queue where this button would actually file it.
+        if kind != "task"
+            || !t.legacy_offer(key.1)
+            || t.spec.dir != dir
+            || self.offers_taken.contains_key(&key)
+            || about.len() > TASK_TITLE_LIMIT
+        {
+            return None;
+        }
+        let facts = self.offer_facts.borrow();
+        let project = facts.projects.get(facts.paths.get(dir)?)?;
+        let mut titles = project.filed_titles.borrow_mut();
+        let filed = titles.get(about).copied().unwrap_or_else(|| {
+            let found = already_filed(&project.tasks, about);
+            titles.insert(about.to_owned(), found);
+            found
+        });
+        if !filed {
+            return None;
+        }
+        t.remember_offer(key.1, key.2, kind, about, Outcome::Taken);
+        Some(Outcome::Taken)
+    }
+
+    /// A command in flight blocks double presses. Only its successful result survives a restart.
+    pub(crate) fn finish_offer(&mut self, key: OfferKey, success: bool) {
+        if success {
+            self.record_offer(key, Outcome::Taken);
+        } else {
+            self.offers_taken.remove(&key);
+        }
+    }
+
+    pub(crate) fn record_offer(&mut self, key: OfferKey, outcome: Outcome) {
+        let Some(t) = self
+            .threads
+            .values()
+            .chain(self.fork_threads.values())
+            .chain(self.project_threads.values())
+            .find(|t| t.goes_on(key.0))
+            .cloned()
+        else {
+            return;
+        };
+        // Server and follow-up cards have their own confirmation, separate from take_offer.
+        if !self.offers_taken.contains_key(&key) {
+            let items = t.items();
+            let Some(crate::acp::Item::Agent(text)) = items.get(key.1) else { return };
+            let blocks = self.blocks((t.key(), key.1), t.version(key.1), text, &t.spec.dir);
+            let Some(crate::markdown::Block::Actions(offers)) = blocks.get(key.2 / 1000) else { return };
+            let Some(offer) = offers.get(key.2 % 1000) else { return };
+            self.offers_taken.insert(key, offer.clone());
+        }
+        let (kind, about) = &self.offers_taken[&key];
+        t.remember_offer(key.1, key.2, kind, about, outcome);
+        // A pending operation keeps its thread alive. Once saved it can be
+        // evicted, except for the option to escalate this window's loop stop.
+        if kind != "stop-queue" && self.mode == Mode::Live {
+            self.offers_taken.remove(&key);
+        }
+    }
+
     /// Does one thing an agent offered, on the person's press: runs a task in a fork, or
     /// files a task. Each offer is taken once.
     pub fn take_offer(&mut self, key: (usize, usize, usize), dir: &str, kind: &str, about: &str, cx: &mut Context<Self>) {
         // The All Projects conversation has no project of its own: each offer there names one.
         let project = if views::all_projects::is_workspace(dir) { Some(String::new()) } else { self.project_at(dir) };
         let Some(project) = project else { return };
-        if self.offers_taken.contains(&key) {
+        if self.offers_taken.contains_key(&key)
+            || self.followups.contains_key(&key)
+            || self.offer_outcome(key, dir, kind, about).is_some()
+            || (kind == "answer" && self.answer_taken(key))
+        {
             return;
         }
         let look = self.offer_look(key.0, dir, kind, about, false);
@@ -9310,7 +9407,7 @@ impl Shell {
             }
             self.delete_armed = None;
         }
-        self.offers_taken.insert(key);
+        self.offers_taken.insert(key, (kind.into(), about.into()));
         match kind {
             // The answer to the open task's decision, sent as if typed in its answer field.
             "answer" => {
@@ -9333,12 +9430,14 @@ impl Shell {
                     self.offers_taken.remove(&key);
                     return self.say("Check this suggestion against the current question before sending.", cx);
                 }
-                self.answers_taken.push((key.0, key.1));
-                self.send_answer(cx);
+                self.send_answer_from(Some(key), cx);
+                if !self.sending && self.mode != Mode::Demo {
+                    self.offers_taken.remove(&key);
+                }
             }
             "run" => {
                 let (project, id) = self.offer_about(&project, about);
-                self.run_task(&project, &id, true, cx)
+                self.run_task_from(&project, &id, true, Some(key), cx)
             }
             "promote" => {
                 let (project, name) = self.offer_about(&project, about);
@@ -9350,7 +9449,7 @@ impl Shell {
                     named.map(|t| t.id.clone())
                 };
                 match idea {
-                    Some(idea) => self.promote(&project, &idea, cx),
+                    Some(idea) => self.promote_from(&project, &idea, Some(key), cx),
                     // It is in the queue already, which the button says from now on.
                     None => {
                         self.offers_taken.remove(&key);
@@ -9414,17 +9513,18 @@ impl Shell {
                     self.say(format!("Simulated: stopped box {id}"), cx);
                 } else if let Some(thread) = self.project_threads.get(&project).filter(|_| own) {
                     thread.close();
+                    self.finish_offer(key, true);
                     self.say("Agent stopped", cx);
                 } else if let Some(dir) = self.project_path(&project) {
-                    self.run_quiet(dir, vec!["coop".into(), "stop".into(), id], "Box stopped".into(), cx);
+                    self.run_for_offer(Some(key), dir, vec!["coop".into(), "stop".into(), id], "Box stopped".into(), |_, _| {}, cx);
                 }
             }
             "queue" | "stop-queue" | "approve" | "review" | "merge" | "stop" | "decide" | "push" | "group" | "reopen" | "rework" => {
-                if !self.take_wide_offer(&project, kind, about, look.question.as_deref(), cx) {
+                if !self.take_wide_offer(key, &project, kind, about, look.question.as_deref(), cx) {
                     self.offers_taken.remove(&key);
                 }
             }
-            "task" => self.add_task(dir, about, cx),
+            "task" => self.add_task(dir, about, Some(key), cx),
             _ => {}
         }
         cx.notify();
@@ -9461,7 +9561,7 @@ impl Shell {
                 };
                 this.reopening.remove(&key);
                 match end {
-                    ReopenEnd::Reopened => {}
+                    ReopenEnd::Reopened => this.finish_offer(key, true),
                     // coop's own refusal for this case, by its exit code: the feedback goes to a new task.
                     ReopenEnd::SeveralCommits => {
                         this.offers_taken.remove(&key);
@@ -9544,6 +9644,9 @@ impl Shell {
                 if let Some(entry) = this.followups.get_mut(&key) {
                     entry.finish(made.clone());
                 }
+                if let Some(id) = &made {
+                    this.record_offer(key, Outcome::FollowUp { project: f.project.clone(), id: id.clone() });
+                }
                 match (made, result) {
                     (Some(id), _) if id.is_empty() => this.say(done, cx),
                     (Some(id), _) => this.say_made(done, Made::Task { project: f.project, id }, cx),
@@ -9585,15 +9688,23 @@ impl Shell {
     /// named task's decision, a box. Each calls what the window's own button for it calls,
     /// so nothing is approved or merged without the same presses as there. False when the
     /// offer stays open: it only went somewhere, or what it names is not there.
-    fn take_wide_offer(&mut self, own: &str, kind: &str, about: &str, question: Option<&str>, cx: &mut Context<Self>) -> bool {
+    fn take_wide_offer(
+        &mut self,
+        key: OfferKey,
+        own: &str,
+        kind: &str,
+        about: &str,
+        question: Option<&str>,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let (project, name) = self.offer_about(own, about);
         let fork = {
             let world = self.shared().world.lock().unwrap_or_else(|e| e.into_inner());
             world.project(&project).and_then(|p| p.forks.iter().find(|f| f.name == name).map(|f| f.ready()))
         };
         match kind {
-            "queue" => self.run_queue(&project, cx),
-            "stop-queue" => self.stop_queue(&project, cx),
+            "queue" => self.run_queue_from(&project, Some(key), cx),
+            "stop-queue" => self.stop_queue_from(&project, Some(key), cx),
             // coop's own review of the request opens; approving is the press there.
             "approve" => {
                 self.open_approval(&project, cx);
@@ -9618,21 +9729,21 @@ impl Shell {
                 self.confirm_merge = fork == Some(true);
                 return false;
             }
-            "stop" => self.stop_fork(&project, &name, cx),
+            "stop" => self.stop_fork_from(&project, &name, Some(key), cx),
             "decide" => {
                 let Some((id, answer)) = name.split_once(' ') else { return false };
                 if self.mode == Mode::Demo {
                     self.demo.update(|w| { demo::answer(w, &project, id, None, answer.trim()); });
                 } else if let Some(dir) = self.project_path(&project) {
                     let Some(question) = question else { return false };
-                    self.run_quiet(dir, bound_answer_command(id, answer.trim(), question), String::new(), cx);
+                    self.run_for_offer(Some(key), dir, bound_answer_command(id, answer.trim(), question), String::new(), |_, _| {}, cx);
                 }
             }
             "group" => {
                 let mut words = name.split_whitespace();
                 let fork = fork_name(words.next().unwrap_or_default());
                 let ids: Vec<String> = words.map(String::from).collect();
-                return self.run_group(&project, &fork, &ids, cx);
+                return self.run_group(&project, &fork, &ids, Some(key), cx);
             }
             "reopen" | "rework" => {
                 let Some((what, feedback)) = name.split_once(' ') else { return false };
@@ -9648,7 +9759,7 @@ impl Shell {
                     } else {
                         (vec!["coop".into(), "fork".into(), "rework".into(), task_text_arg(what), task_text_arg(feedback)], format!("Fork {what}’s loop started on the feedback."))
                     };
-                    self.run_quiet(dir, argv, done, cx);
+                    self.run_for_offer(Some(key), dir, argv, done, |_, _| {}, cx);
                 }
             }
             _ => return false,
@@ -9797,12 +9908,19 @@ impl Shell {
 
     /// Record the answer against the question the person actually saw.
     pub fn send_answer(&mut self, cx: &mut Context<Self>) {
+        self.send_answer_from(None, cx);
+    }
+
+    fn send_answer_from(&mut self, offer: Option<OfferKey>, cx: &mut Context<Self>) {
         let answer = self.answer_text(cx);
         let Some((project, id)) = self.task.clone() else { return };
         if answer.is_empty() || self.sending {
             return;
         }
         if self.mode == Mode::Demo {
+            if let Some(key) = offer {
+                self.finish_offer(key, true);
+            }
             let number = self.picked_question(&project, &id);
             let mut left = 0;
             self.demo.update(|w| left = demo::answer(w, &project, &id, number, &answer));
@@ -9857,6 +9975,9 @@ impl Shell {
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.sending = false;
+                if let Some(key) = offer {
+                    this.finish_offer(key, result.as_ref().is_ok_and(|out| out.status.success()));
+                }
                 match result {
                     Ok(out) if out.status.success() => {
                         if this.drafts.get(&key).is_some_and(|d| d.0 == submitted) {
@@ -10597,6 +10718,10 @@ impl Shell {
 
     /// Moves an idea from the backlog into the queue: `coop backlog promote <id>`.
     pub fn promote(&mut self, project: &str, id: &str, cx: &mut Context<Self>) {
+        self.promote_from(project, id, None, cx);
+    }
+
+    pub(crate) fn promote_from(&mut self, project: &str, id: &str, offer: Option<OfferKey>, cx: &mut Context<Self>) {
         if self.mode == Mode::Demo {
             self.demo.update(|w| demo::promote(w, project, id));
             return self.say("Moved to Todo.", cx);
@@ -10610,7 +10735,7 @@ impl Shell {
             }
         });
         cx.notify();
-        self.run_quiet(dir, task_command("promote", id), "Moved to Todo.".into(), cx);
+        self.run_for_offer(offer, dir, task_command("promote", id), "Moved to Todo.".into(), |_, _| {}, cx);
     }
 
     /// Moves every picked task that can go that way: ideas to todo, or todo and blocked tasks
@@ -10823,7 +10948,7 @@ impl Shell {
                     }
                     Ok(crate::setup::Committed::Stale) => {
                         let why = "The setup files changed since they were listed, so nothing was committed and no fork started.";
-                        this.fork_ask = None;
+                        this.drop_fork_ask();
                         this.warn(why, cx);
                     }
                     Err(why) => {
@@ -10856,8 +10981,14 @@ impl Shell {
     /// Closes the question. No commit is made and no fork starts.
     pub fn cancel_fork_ask(&mut self, cx: &mut Context<Self>) {
         if self.fork_ask.as_ref().is_some_and(|a| !a.busy) {
-            self.fork_ask = None;
+            self.drop_fork_ask();
             cx.notify();
+        }
+    }
+
+    fn drop_fork_ask(&mut self) {
+        if let Some(ForkStart::Task(_, Some(key)) | ForkStart::Group(_, _, Some(key))) = self.fork_ask.take().map(|ask| ask.start) {
+            self.finish_offer(key, false);
         }
     }
 
@@ -11256,6 +11387,23 @@ mod board_tests {
             subtasks: Vec::new(),
             more: TaskMore { labels: labels.iter().map(|l| l.to_string()).collect(), ..Default::default() },
         }
+    }
+
+    #[test]
+    fn old_task_buttons_need_one_full_title_in_the_original_root_queue() {
+        let mut root = task("old", TaskState::Done, &[]);
+        root.more.queue = ".agent/tasks".into();
+        let mut other = root.clone();
+        other.more.queue = "api/.agent/tasks".into();
+        let title = root.title.as_str();
+        assert!(!already_filed(&[], title));
+        assert!(!already_filed(&[other.clone()], title));
+        assert!(already_filed(&[other, root.clone()], title));
+        assert!(!already_filed(&[root.clone(), root.clone()], title));
+        assert!(!already_filed(std::slice::from_ref(&root), "Title of"));
+        let long = title.repeat(30);
+        root.title = offered_task(&long).0;
+        assert!(!already_filed(&[root], &long));
     }
 
     #[test]

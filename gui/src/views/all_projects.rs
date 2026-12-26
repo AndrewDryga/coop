@@ -160,6 +160,7 @@ pub fn handoff_message(excerpt: &str, message: &str) -> String {
 pub struct Handoff {
     /// The offer it came from, taken once it is sent.
     pub key: (usize, usize, usize),
+    request: String,
     pub project: String,
     /// The project's folder when the preview opened. The message goes only there.
     pub dir: String,
@@ -271,7 +272,7 @@ impl Shell {
             .and_then(|key| self.readers.borrow().get(&key).map(|(field, _)| field.clone()))
             .map(|field| field.read(cx).selected())
             .unwrap_or_default();
-        self.handoff = Some(Handoff { key, project, dir, excerpt: excerpt.trim().to_string(), message, error: None });
+        self.handoff = Some(Handoff { key, request: about.into(), project, dir, excerpt: excerpt.trim().to_string(), message, error: None });
         cx.notify();
     }
 
@@ -302,7 +303,8 @@ impl Shell {
         if !self.send_review_message(&h.project, &h.dir, text, cx) {
             return refuse(self, "The project’s agent could not take the message. Nothing was sent.", cx);
         }
-        self.offers_taken.insert(h.key);
+        self.offers_taken.insert(h.key, ("handoff".into(), h.request));
+        self.finish_offer(h.key, true);
         self.handoff = None;
         self.say(format!("Handed to {}’s Super Agent", h.project), cx);
     }

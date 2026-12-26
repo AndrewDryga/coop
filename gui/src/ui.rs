@@ -1598,8 +1598,9 @@ pub struct Shell {
     pub asks: HashMap<(usize, usize, usize), Vec<bool>>,
     /// The questions with choices whose "Write another answer" was pressed: their field shows.
     pub ask_writes: HashSet<(usize, usize, usize)>,
-    /// The offers of an agent the person has pressed.
-    pub offers_taken: std::collections::HashSet<(usize, usize, usize)>,
+    /// Capture what the person pressed before the command starts. A streaming
+    /// reply may change its last button before the command finishes.
+    pub offers_taken: HashMap<OfferKey, (String, String)>,
     /// What each conversation was when its `decide` offers were last looked for: what was said
     /// in it and the tasks, as revisions. See `bind_arrived_decides`.
     pub decides_read: RefCell<HashMap<usize, (u64, Option<u64>)>>,
@@ -1609,8 +1610,6 @@ pub struct Shell {
     pub reopening: HashMap<(usize, usize, usize), Reopening>,
     /// The projects whose agent was asked, from a fork's Checks, to set up the project's checks.
     pub checks_asked: HashSet<String>,
-    /// The conversation and message of each offered answer that was pressed.
-    pub answers_taken: Vec<(usize, usize)>,
     /// What a reply can name and open, by project folder: each task's id and each fork's name. Kept
     /// between snapshots until an identifier changes.
     pub(crate) names: RefCell<(u64, MentionTargets)>,
@@ -2312,12 +2311,11 @@ impl Shell {
             at_work: RefCell::new(Vec::new()),
             asks: HashMap::new(),
             ask_writes: HashSet::new(),
-            offers_taken: std::collections::HashSet::new(),
+            offers_taken: HashMap::new(),
             decides_read: RefCell::new(HashMap::new()),
             followups: HashMap::new(),
             reopening: HashMap::new(),
             checks_asked: HashSet::new(),
-            answers_taken: Vec::new(),
             names: RefCell::new((u64::MAX, HashMap::new())),
             offer_facts: RefCell::new(OfferFacts::default()),
             message_files: Vec::new(),
@@ -4769,6 +4767,18 @@ impl Shell {
         follows: bool,
         cx: &mut Context<Self>,
     ) -> Option<Arc<Console>> {
+        self.console_for_offer(label, dir, argv, follows, None, cx)
+    }
+
+    fn console_for_offer(
+        &mut self,
+        label: &str,
+        dir: &str,
+        argv: &[String],
+        follows: bool,
+        offer: Option<OfferKey>,
+        cx: &mut Context<Self>,
+    ) -> Option<Arc<Console>> {
         // A reviewed start's digest and answers are the review the person approved in the panel, not
         // part of what the tab shows: "coop up", "coop up --serve" or "coop up --serve --watch".
         let reviewed = argv.get(1).is_some_and(|a| a == "up") && argv.iter().any(|a| a == "--digest");
@@ -4785,6 +4795,9 @@ impl Shell {
         let (child, terminal, run) = match live::spawn_in_terminal(dir, argv) {
             Ok(started) => started,
             Err(err) => {
+                if let Some(key) = offer {
+                    self.finish_offer(key, false);
+                }
                 crate::diagnostics::note(dir, operation, 0., "Failed to launch");
                 self.warn(format!("Could not run {}: {err}", argv.first().map(String::as_str).unwrap_or("it")), cx);
                 return None;
@@ -4811,9 +4824,24 @@ impl Shell {
         }
         let project = dir.to_owned();
         let built_in = (argv.first().is_some_and(|a| a == "coop") && argv.get(1).is_some_and(|a| a == "build")).then(|| dir.to_string());
+        let completion = offer.map(|key| {
+            let (tx, rx) = async_channel::bounded(1);
+            cx.spawn(async move |this, cx| {
+                let success = rx.recv().await.unwrap_or(false);
+                let _ = this.update(cx, |this, cx| {
+                    this.finish_offer(key, success);
+                    cx.notify();
+                });
+            })
+            .detach();
+            tx
+        });
         std::thread::spawn(move || {
             live::read_terminal(child, terminal, &text);
             let code = text.lock().ok().and_then(|t| t.exit).unwrap_or(-1);
+            if let Some(tx) = completion {
+                let _ = tx.try_send(code == 0);
+            }
             if !follows {
                 let result = if code == 0 { "Finished".into() } else { format!("Failed · exit {code}") };
                 let source = crate::diagnostics::Source::Terminal(Arc::downgrade(&text));
@@ -6502,6 +6530,7 @@ impl Shell {
     /// does `then`.
     pub fn start_loop(
         &mut self,
+        offer: Option<OfferKey>,
         project: &str,
         dir: String,
         argv: Vec<String>,
@@ -6523,10 +6552,10 @@ impl Shell {
                     if this.mode == Mode::Demo {
                         this.console(&format!("Building · {project}"), &dir, &argv, false, cx);
                     } else {
-                        this.start_console(&format!("Building · {project}"), &dir, &argv, false, cx);
+                        this.console_for_offer(&format!("Building · {project}"), &dir, &argv, false, offer, cx);
                     }
                 } else {
-                    this.run_then(dir, argv, done, then, cx);
+                    this.run_for_offer(offer, dir, argv, done, then, cx);
                 }
             });
         })
@@ -6536,6 +6565,18 @@ impl Shell {
     /// `run_quiet`, with a step that runs only when the command succeeded.
     pub fn run_then(
         &mut self,
+        dir: String,
+        argv: Vec<String>,
+        done: String,
+        then: impl FnOnce(&mut Self, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        self.run_for_offer(None, dir, argv, done, then, cx);
+    }
+
+    pub(crate) fn run_for_offer(
+        &mut self,
+        offer: Option<OfferKey>,
         dir: String,
         argv: Vec<String>,
         done: String,
@@ -6554,28 +6595,33 @@ impl Shell {
                 .spawn(async move { live::output_for(&dir, &argv).ok() })
                 .await;
             shared.poke.store(true, Ordering::Relaxed);
-            let _ = this.update(cx, |this, cx| match result {
-                Some(out) if out.status.success() => {
-                    crate::diagnostics::note(&at, doing, began.elapsed().as_secs_f64(), "Finished");
-                    // Empty when what was pressed already shows the result.
-                    if !done.is_empty() {
-                        this.say(done, cx);
-                    }
-                    then(this, cx)
+            let _ = this.update(cx, |this, cx| {
+                if let Some(key) = offer {
+                    this.finish_offer(key, result.as_ref().is_some_and(|out| out.status.success()));
                 }
-                Some(out) => {
-                    let said = command_failure(&out.stdout, &out.stderr)
-                        .map(|l| plain_line(&l))
-                        .unwrap_or_else(|| "The command failed and printed nothing.".into());
-                    let all = format!("{}\n{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-                    this.say_failed(doing, said, &at, &all, cx);
-                    if let Some(id) = closing.filter(|id| close_retry(&all, id))
-                        && let Some(toast) = &mut this.toast
-                    {
-                        toast.fix = Some(Fix { label: "Close anyway", origin: at.clone(), dir: at, argv: Vec::new(), force: Some(id) });
+                match result {
+                    Some(out) if out.status.success() => {
+                        crate::diagnostics::note(&at, doing, began.elapsed().as_secs_f64(), "Finished");
+                        // Empty when what was pressed already shows the result.
+                        if !done.is_empty() {
+                            this.say(done, cx);
+                        }
+                        then(this, cx)
                     }
+                    Some(out) => {
+                        let said = command_failure(&out.stdout, &out.stderr)
+                            .map(|l| plain_line(&l))
+                            .unwrap_or_else(|| "The command failed and printed nothing.".into());
+                        let all = format!("{}\n{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+                        this.say_failed(doing, said, &at, &all, cx);
+                        if let Some(id) = closing.filter(|id| close_retry(&all, id))
+                            && let Some(toast) = &mut this.toast
+                        {
+                            toast.fix = Some(Fix { label: "Close anyway", origin: at.clone(), dir: at, argv: Vec::new(), force: Some(id) });
+                        }
+                    }
+                    None => this.say_failed(doing, "Could not run the command.", &at, "", cx),
                 }
-                None => this.say_failed(doing, "Could not run the command.", &at, "", cx),
             });
         })
         .detach();
@@ -6672,8 +6718,11 @@ impl Shell {
     }
 
     /// Files a task in the project at `dir`: `coop tasks add <text>`.
-    pub fn add_task(&mut self, dir: &str, text: &str, cx: &mut Context<Self>) {
+    pub fn add_task(&mut self, dir: &str, text: &str, offer: Option<OfferKey>, cx: &mut Context<Self>) {
         if self.mode == Mode::Demo {
+            if let Some(key) = offer {
+                self.finish_offer(key, true);
+            }
             return self.say(format!("Simulated: filed “{text}”"), cx);
         }
         let (title, whole) = views::tasks::offered_task(text);
@@ -6683,7 +6732,7 @@ impl Shell {
             argv.extend(["--context".into(), whole, "--acceptance".into(), "Everything the context asks for is done and checked.".into()]);
             argv.extend(["--approach".into(), "Start from the context: it is the whole text the agent offered.".into()]);
         }
-        self.run_quiet(dir.to_string(), argv, "Filed. It is in Todo.".into(), cx);
+        self.run_for_offer(offer, dir.to_string(), argv, "Filed. It is in Todo.".into(), |_, _| {}, cx);
     }
 
     /// What the window last read says: the dev server's box of `project`, or of its fork, waits
@@ -6828,17 +6877,16 @@ impl Shell {
     /// Stops a fork's background loop: `coop fork stop <name>`. The fork's
     /// work and its task stay, so it can be continued.
     pub fn stop_fork(&mut self, project: &str, name: &str, cx: &mut Context<Self>) {
+        self.stop_fork_from(project, name, None, cx);
+    }
+
+    pub(crate) fn stop_fork_from(&mut self, project: &str, name: &str, offer: Option<OfferKey>, cx: &mut Context<Self>) {
         if self.mode == Mode::Demo {
             self.demo.update(|w| demo::stop_fork(w, project, name));
             return self.say(format!("Stopped fork {name}. Its work is kept."), cx);
         }
         let Some(dir) = self.project_path(project) else { return };
-        self.run_quiet(
-            dir,
-            fork_stop_argv(name),
-            format!("Stopped fork {name}. Its work is kept."),
-            cx,
-        );
+        self.run_for_offer(offer, dir, fork_stop_argv(name), format!("Stopped fork {name}. Its work is kept."), |_, _| {}, cx);
     }
 
     pub fn main_log_button(&self, place: &str, b: &BoxStat, cx: &Context<Self>) -> Stateful<Div> {
@@ -7362,8 +7410,7 @@ impl Shell {
             .map(|d| d.0)
             .chain(self.note_replying.iter().map(|n| n.0))
             .chain(self.asks.keys().map(|k| k.0))
-            .chain(self.offers_taken.iter().map(|k| k.0))
-            .chain(self.answers_taken.iter().map(|k| k.0))
+            .chain(self.offers_taken.keys().map(|k| k.0))
             .chain(written)
             .collect()
     }
@@ -7655,6 +7702,10 @@ impl Shell {
     /// Starts the project's loop in the background on its whole queue: it takes the tasks one
     /// by one, including ones added while it runs, until none is left.
     pub fn run_queue(&mut self, project: &str, cx: &mut Context<Self>) {
+        self.run_queue_from(project, None, cx);
+    }
+
+    pub(crate) fn run_queue_from(&mut self, project: &str, offer: Option<OfferKey>, cx: &mut Context<Self>) {
         self.queue_with = None;
         self.use_picks_of(5, project);
         let target = self.run_spec();
@@ -7663,12 +7714,16 @@ impl Shell {
         }
         let Some(dir) = self.project_path(project) else { return };
         let argv = vec!["coop".into(), "loop".into(), target, "-d".into()];
-        self.start_loop(project, dir, argv, format!("The loop started on {project}’s queue"), |_, _| {}, cx);
+        self.start_loop(offer, project, dir, argv, format!("The loop started on {project}’s queue"), |_, _| {}, cx);
     }
 
     /// Asks the project's loop to stop once the task it is on is finished: the interrupt
     /// `coop loop` documents for that, sent to the loop `coop status` names.
     pub fn stop_queue(&mut self, project: &str, cx: &mut Context<Self>) {
+        self.stop_queue_from(project, None, cx);
+    }
+
+    pub(crate) fn stop_queue_from(&mut self, project: &str, offer: Option<OfferKey>, cx: &mut Context<Self>) {
         if self.mode == Mode::Demo {
             return self.say("Simulated: the loop stops after this task", cx);
         }
@@ -7693,9 +7748,14 @@ impl Shell {
                     std::process::Command::new("/bin/kill").args(["-INT", &pid.to_string()]).status().ok().filter(|s| s.success())
                 })
                 .await;
-            let _ = this.update(cx, |this, cx| match sent {
-                Some(_) => this.say("The loop stops after the task it is on", cx),
-                None => this.say_failed("Stop loop", "No loop is running in this project", "", "", cx),
+            let _ = this.update(cx, |this, cx| {
+                if let Some(key) = offer {
+                    this.finish_offer(key, sent.is_some());
+                }
+                match sent {
+                    Some(_) => this.say("The loop stops after the task it is on", cx),
+                    None => this.say_failed("Stop loop", "No loop is running in this project", "", "", cx),
+                }
             });
         })
         .detach();
@@ -9860,9 +9920,9 @@ impl Shell {
 
     /// Starts one new fork whose loop takes the named todo tasks one after another, with the
     /// agent picked for a project's task runs. False when it did not start.
-    pub fn run_group(&mut self, project: &str, fork: &str, ids: &[String], cx: &mut Context<Self>) -> bool {
+    pub fn run_group(&mut self, project: &str, fork: &str, ids: &[String], offer: Option<OfferKey>, cx: &mut Context<Self>) -> bool {
         // The question is the answer for now: the fork starts from the person's press.
-        if !self.fork_may_start(project, ForkStart::Group(fork.to_string(), ids.to_vec()), cx) {
+        if !self.fork_may_start(project, ForkStart::Group(fork.to_string(), ids.to_vec(), offer), cx) {
             return true;
         }
         self.use_picks_of(0, project);
@@ -9891,7 +9951,8 @@ impl Shell {
         let argv: Vec<String> = ["coop", "fork", fork, &target, "-d"].into_iter().map(String::from).chain(flags).collect();
         let (at, name, label) = (dir.clone(), fork.to_string(), format!("Fork loop · {count} tasks · {project}"));
         let made_in = project.to_string();
-        self.run_then(
+        self.run_for_offer(
+            offer,
             dir,
             argv,
             format!("Fork {fork} started on {count} tasks"),
@@ -11545,15 +11606,25 @@ impl Shell {
     pub(crate) fn start_fork(&mut self, project: &str, start: ForkStart, cx: &mut Context<Self>) {
         self.fork_checked = true;
         match start {
-            ForkStart::Task(id) => self.run_task(project, &id, true, cx),
-            ForkStart::Group(fork, ids) => drop(self.run_group(project, &fork, &ids, cx)),
+            ForkStart::Task(id, offer) => self.run_task_from(project, &id, true, offer, cx),
+            ForkStart::Group(fork, ids, offer) => {
+                if !self.run_group(project, &fork, &ids, offer, cx)
+                    && let Some(key) = offer
+                {
+                    self.finish_offer(key, false);
+                }
+            }
             ForkStart::Picked => self.run_picked(true, cx),
         }
         self.fork_checked = false;
     }
 
     pub fn run_task(&mut self, project: &str, id: &str, in_fork: bool, cx: &mut Context<Self>) {
-        if in_fork && !self.fork_may_start(project, ForkStart::Task(id.to_string()), cx) {
+        self.run_task_from(project, id, in_fork, None, cx);
+    }
+
+    pub(crate) fn run_task_from(&mut self, project: &str, id: &str, in_fork: bool, offer: Option<OfferKey>, cx: &mut Context<Self>) {
+        if in_fork && !self.fork_may_start(project, ForkStart::Task(id.to_string(), offer), cx) {
             return;
         }
         self.use_picks_of(0, project);
@@ -11568,6 +11639,7 @@ impl Shell {
             argv.extend(task_flags(id));
             let (at, label) = (dir.clone(), format!("Loop · {} · {project}", self.task_title(project, id)));
             return self.start_loop(
+                offer,
                 project,
                 dir,
                 argv,
@@ -11581,7 +11653,8 @@ impl Shell {
         argv.extend(task_flags(id));
         let (at, fork, label) = (dir.clone(), name.clone(), format!("Fork loop · {} · {project}", self.task_title(project, id)));
         let made_in = project.to_string();
-        self.run_then(
+        self.run_for_offer(
+            offer,
             dir,
             argv,
             format!("Fork {name} started on the task"),
@@ -12627,6 +12700,7 @@ impl Shell {
                 ["coop".to_string(), "loop".to_string(), target].into_iter().chain(tasks).chain(["-d".to_string()]).collect();
             let (at, label) = (dir.clone(), format!("Loop · {count} tasks · {project}"));
             return self.start_loop(
+                None,
                 &project,
                 dir,
                 argv,
@@ -14323,8 +14397,8 @@ mod toast_tests {
 /// The fork start a person asked for, kept while a question about it is open.
 #[derive(Clone)]
 pub enum ForkStart {
-    Task(String),
-    Group(String, Vec<String>),
+    Task(String, Option<OfferKey>),
+    Group(String, Vec<String>, Option<OfferKey>),
     Picked,
 }
 
@@ -15107,7 +15181,8 @@ fn link_left_its_root(file: &std::path::Path, roots: &[String]) -> bool {
     roots.iter().any(|root| !root.is_empty() && file.starts_with(root)) && !link_inside_a_root(file, roots)
 }
 
-/// A project row picked up from the list. It is also what follows the pointer.
+pub(crate) type OfferKey = (usize, usize, usize);
+
 /// What offers may name: see `Shell::note_offers`.
 #[derive(Default)]
 pub(crate) struct OfferFacts {
@@ -15121,6 +15196,7 @@ pub(crate) struct OfferFacts {
 pub(crate) struct ProjectFacts {
     pub(crate) tasks: TaskList,
     pub(crate) backlog: TaskList,
+    pub(crate) filed_titles: RefCell<HashMap<String, bool>>,
     /// By name: whether its loop runs.
     pub(crate) forks: HashMap<String, bool>,
     /// It is a worktree of another project.
