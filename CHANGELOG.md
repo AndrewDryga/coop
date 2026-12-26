@@ -3,6 +3,7 @@
 ## Unreleased
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
+- **Codex usage stays inside the session folder.** co:op skips linked folders, linked files and special files when counting tokens. If it cannot read a safe record, it keeps the usage the agent reported.
 - **Box startup checks the Git author for this checkout.** A repository that already sets the author starts quietly. If a name or email is missing, co:op shows the command to set it for this repository.
 - **Large source edits reach your checkout again.** co:op streams ordinary files over 1 MiB and verifies the new copy. Startup files still need a complete review.
 - **Projects with nested Git ignore files can start again.** co:op skips redundant checks under folders that already have their own protection. Individual file permissions still cover only the named file.

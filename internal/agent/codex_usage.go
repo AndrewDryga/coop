@@ -8,8 +8,9 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
+
+	"github.com/AndrewDryga/coop/internal/safefile"
 )
 
 // TurnTokens are a turn's token counts as a client recorded them. Input includes the cached input,
@@ -38,11 +39,19 @@ type TurnRecord interface {
 // rollout's last task: its last running total, less what the total already held before the task's
 // first call.
 func (codexAgent) LastTurnTokens(home, nativeID string) (TurnTokens, TurnTokens, bool) {
-	path := codexRollout(home, nativeID)
+	if !filepath.IsAbs(home) || !codexPathComponent(nativeID) {
+		return TurnTokens{}, TurnTokens{}, false
+	}
+	root, err := safefile.OpenRoot(home)
+	if err != nil {
+		return TurnTokens{}, TurnTokens{}, false
+	}
+	defer root.Close()
+	path := codexRollout(root, nativeID)
 	if path == "" {
 		return TurnTokens{}, TurnTokens{}, false
 	}
-	file, err := os.Open(path)
+	file, err := safefile.OpenRegular(root, path)
 	if err != nil {
 		return TurnTokens{}, TurnTokens{}, false
 	}
@@ -137,46 +146,34 @@ func codexRolloutEvent(line []byte) string {
 	return event.Payload.Type
 }
 
-// codexRollout is the newest rollout of one native session in its complete home, or
-// "" when there is none.
-func codexRollout(home, nativeID string) string {
-	if home == "" || !filepath.IsAbs(home) || !codexPathComponent(nativeID) {
-		return ""
-	}
-	// Listed, not globbed: a "[", "*" or "?" in the home path must not read as a pattern.
+// The provider can replace any part of a rollout path between listing and
+// opening it. Keep both operations relative to the same pinned home.
+func codexRollout(root *os.File, nativeID string) string {
 	suffix := "-" + nativeID + ".jsonl"
-	var matches []string
-	add := func(dir string) {
-		for _, name := range codexDirNames(dir) {
-			if len(name) >= len("rollout-")+len(suffix) && strings.HasPrefix(name, "rollout-") && strings.HasSuffix(name, suffix) {
-				matches = append(matches, filepath.Join(dir, name))
-			}
+	var newest string
+	var scan func(string, int)
+	scan = func(dir string, levels int) {
+		f, err := safefile.OpenDir(root, dir)
+		if err != nil {
+			return
 		}
-	}
-	sessions := filepath.Join(home, "sessions")
-	for _, year := range codexDirNames(sessions) {
-		for _, month := range codexDirNames(filepath.Join(sessions, year)) {
-			for _, day := range codexDirNames(filepath.Join(sessions, year, month)) {
-				add(filepath.Join(sessions, year, month, day))
+		defer f.Close()
+		scanSessionDir(f, func(entry os.DirEntry) bool {
+			name := entry.Name()
+			if levels > 0 {
+				if entry.IsDir() {
+					scan(filepath.Join(dir, name), levels-1)
+				}
+			} else if entry.Type().IsRegular() && strings.HasPrefix(name, "rollout-") &&
+				len(name) >= len("rollout-")+len(suffix) && strings.HasSuffix(name, suffix) {
+				newest = max(newest, filepath.Join(dir, name))
 			}
-		}
+			return false
+		})
 	}
-	add(filepath.Join(home, "archived_sessions"))
-	if len(matches) == 0 {
-		return ""
-	}
-	sort.Strings(matches)
-	return matches[len(matches)-1]
-}
-
-// codexDirNames lists a folder's entry names; a missing or unreadable folder has none.
-func codexDirNames(dir string) []string {
-	entries, _ := os.ReadDir(dir)
-	names := make([]string, 0, len(entries))
-	for _, entry := range entries {
-		names = append(names, entry.Name())
-	}
-	return names
+	scan("sessions", 3) // year/month/day
+	scan("archived_sessions", 0)
+	return newest
 }
 
 func codexPathComponent(value string) bool {

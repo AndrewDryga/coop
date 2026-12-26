@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -87,6 +88,11 @@ func TestCodexFindsASessionsRolloutInItsNativeHome(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "rollout-2026-09-28T06-31-05-"+native+".jsonl"), codexFixture(t), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	// A newer non-regular entry must neither block turn completion nor
+	// displace the newest real record.
+	if err := syscall.Mkfifo(filepath.Join(dir, "rollout-2026-09-28T06-31-06-"+native+".jsonl"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	record, ok := Agent(codexAgent{}).(TurnRecord)
 	if !ok {
 		t.Fatal("codex keeps no turn record")
@@ -105,5 +111,48 @@ func TestCodexFindsASessionsRolloutInItsNativeHome(t *testing.T) {
 		if _, _, ok := record.LastTurnTokens(missing[0], missing[1]); ok {
 			t.Errorf("read a record for %q", missing)
 		}
+	}
+}
+
+// Only a regular rollout reached through real directories may supply usage.
+func TestCodexTurnUsageStaysInItsHome(t *testing.T) {
+	const id = "01a0e6b5-bd79-73d0-a1a5-2ccb9618e573"
+	const name = "rollout-2026-09-28T06-31-05-" + id + ".jsonl"
+	const day = "sessions/2026/09/28"
+	const archive = "archived_sessions"
+	for _, tc := range []struct{ dir, link string }{
+		{day, ""}, {archive, ""},
+		{day, "sessions"}, {day, day}, {day, day + "/" + name},
+		{archive, archive}, {archive, archive + "/" + name},
+	} {
+		t.Run(tc.dir+"/"+tc.link, func(t *testing.T) {
+			home := t.TempDir()
+			base := home
+			if tc.link != "" {
+				base = t.TempDir()
+			}
+			if err := os.MkdirAll(filepath.Join(base, tc.dir), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(base, tc.dir, name), codexFixture(t), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if tc.link != "" {
+				dst := filepath.Join(home, tc.link)
+				if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(filepath.Join(base, tc.link), dst); err != nil {
+					t.Fatal(err)
+				}
+			}
+			whole, _, ok := (codexAgent{}).LastTurnTokens(home, id)
+			if tc.link != "" && ok {
+				t.Fatal("accepted usage from a symlink")
+			}
+			if tc.link == "" && (!ok || whole.Input != 1_020_300) {
+				t.Fatalf("lost normal usage: %+v, %v", whole, ok)
+			}
+		})
 	}
 }
