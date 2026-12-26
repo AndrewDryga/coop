@@ -1353,29 +1353,51 @@ fn checkout_watch_tracks_edits_and_the_linked_index() {
     s.ok(&primary, &["worktree", "add", "-q", "../linked"]);
     let work = s.dir.join("linked");
     let dir = work.to_str().unwrap();
-    let (tx, rx) = async_channel::bounded(1);
-    let _watch = checkout::watch(dir, tx).unwrap();
-    let changed = || {
-        let until = Instant::now() + Duration::from_secs(5);
-        while rx.try_recv().is_err() {
-            assert!(Instant::now() < until && !rx.is_closed(), "expected a native checkout notification");
-            std::thread::sleep(Duration::from_millis(20));
+    // FSEvents can deliver the worktree's creation after we start watching.
+    // The window reinstalls a closed stream. Require all three notifications
+    // on one intact subscription, even if we have to replace the first one.
+    for attempt in 0..2 {
+        if attempt != 0 {
+            s.ok(&work, &["restore", "--staged", "--worktree", "one"]);
         }
-    };
-    assert!(checkout::list(dir).unwrap().is_empty());
-    std::fs::write(work.join("one"), "modified\n").unwrap();
-    changed();
-    let before = checkout::inspect(dir).unwrap();
-    assert_eq!(before.files[0].status, " M");
-    assert!(checkout::preview(dir, &before.files[0]).unwrap().contains("+modified"));
-    while rx.try_recv().is_ok() {}
-    s.ok(&work, &["add", "one"]);
-    changed();
-    assert_eq!(checkout::list(dir).unwrap()[0].status, "M ");
-    s.ok(&work, &["restore", "--staged", "--worktree", "one"]);
-    changed();
-    assert!(checkout::list(dir).unwrap().is_empty());
-    assert!(checkout::list(primary.to_str().unwrap()).unwrap().is_empty());
+        let (tx, rx) = async_channel::bounded(1);
+        let _watch = checkout::watch(dir, tx).unwrap();
+        let changed = || {
+            let until = Instant::now() + Duration::from_secs(5);
+            while !rx.is_closed() {
+                if rx.try_recv().is_ok() {
+                    return !rx.is_closed();
+                }
+                assert!(Instant::now() < until, "expected a native checkout notification");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            false
+        };
+        assert!(checkout::list(dir).unwrap().is_empty());
+        while rx.try_recv().is_ok() {}
+        std::fs::write(work.join("one"), "modified\n").unwrap();
+        if !changed() {
+            continue;
+        }
+        let before = checkout::inspect(dir).unwrap();
+        assert_eq!(before.files[0].status, " M");
+        assert!(checkout::preview(dir, &before.files[0]).unwrap().contains("+modified"));
+        while rx.try_recv().is_ok() {}
+        s.ok(&work, &["add", "one"]);
+        if !changed() {
+            continue;
+        }
+        assert_eq!(checkout::list(dir).unwrap()[0].status, "M ");
+        while rx.try_recv().is_ok() {}
+        s.ok(&work, &["restore", "--staged", "--worktree", "one"]);
+        if !changed() {
+            continue;
+        }
+        assert!(checkout::list(dir).unwrap().is_empty());
+        assert!(checkout::list(primary.to_str().unwrap()).unwrap().is_empty());
+        return;
+    }
+    panic!("native checkout watch closed twice on the same worktree");
 }
 
 #[test]
