@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"golang.org/x/sys/unix"
@@ -410,7 +411,7 @@ func replacementDigest(ctx context.Context, repo string, env []string) (digest [
 // affect. Read HEAD and the requested index entries from the same private
 // snapshot. Never refresh the actual index or run a worktree filter.
 func ObserveReviewBase(ctx context.Context, repo string, paths []string, linkedConfig []byte, fold bool) (string, error) {
-	return observeBase(ctx, repo, paths, linkedConfig, fold, false, nil)
+	return observeBase(ctx, repo, paths, linkedConfig, fold, false, nil, "")
 }
 
 // ObserveSourceBase detects branch moves and changes to any staged entry,
@@ -420,7 +421,7 @@ func ObserveSourceBase(ctx context.Context, repo string) (string, error) {
 	if err := CheckGitPublication(repo); err != nil {
 		return "", err
 	}
-	return observeBase(ctx, repo, nil, nil, false, true, nil)
+	return observeBase(ctx, repo, nil, nil, false, true, nil, "")
 }
 
 // SourceIndex describes the non-index checkout identity (including HEAD)
@@ -433,11 +434,18 @@ type SourceIndex struct {
 }
 
 func ObserveSourceIndex(ctx context.Context, repo string) (string, SourceIndex, error) {
+	return ObserveSourceIndexChange(ctx, repo, "")
+}
+
+// ObserveSourceIndexChange always fingerprints a fresh view. If it differs
+// from previous, read staged and skipped names from that very same view.
+// An unchanged fingerprint returns a zero SourceIndex.
+func ObserveSourceIndexChange(ctx context.Context, repo, previous string) (string, SourceIndex, error) {
 	var index SourceIndex
 	if err := CheckGitPublication(repo); err != nil {
 		return "", index, err
 	}
-	full, err := observeBase(ctx, repo, nil, nil, false, true, &index)
+	full, err := observeBase(ctx, repo, nil, nil, false, true, &index, previous)
 	return full, index, err
 }
 
@@ -482,7 +490,7 @@ func (index *SourceIndex) capture(ctx context.Context, repo string, env []string
 	return nil
 }
 
-func observeBase(ctx context.Context, repo string, paths []string, linkedConfig []byte, fold, whole bool, index *SourceIndex) (string, error) {
+func observeBase(ctx context.Context, repo string, paths []string, linkedConfig []byte, fold, whole bool, index *SourceIndex, previous string) (string, error) {
 	view, err := snapshotGitView(ctx, repo, linkedConfig)
 	if err != nil {
 		return "", err
@@ -574,24 +582,6 @@ func observeBase(ctx context.Context, repo string, paths []string, linkedConfig 
 	if digest != sha256.Sum256(nil) {
 		_ = enc.Encode([]any{"replacements", digest[:]})
 	}
-	if index != nil {
-		identity := sha256.New()
-		_ = json.NewEncoder(identity).Encode([]any{stores, tip, digest})
-		index.Checkout = hex.EncodeToString(identity.Sum(nil))
-		// diff-index includes intent-to-add paths, which git diff --cached
-		// can silently omit. Keep that behavior on an unborn branch too.
-		base := "HEAD"
-		if len(tip) == 0 {
-			tree, err := TrustedGitCommand(ctx, repo, env, "hash-object", "-t", "tree", "--stdin").Output()
-			base = strings.TrimSuffix(string(tree), "\n")
-			if err != nil || !ValidObjectID(base) {
-				return "", errors.Join(err, errors.New("cannot identify unstaged paths on a new branch"))
-			}
-		}
-		if err := index.capture(ctx, repo, env, base); err != nil {
-			return "", err
-		}
-	}
 	prefix := ":(literal)"
 	if fold {
 		prefix = ":(literal,icase)"
@@ -615,14 +605,45 @@ func observeBase(ctx context.Context, repo string, paths []string, linkedConfig 
 			{"ls-files", "-v", "--stage", "-z", "--"},
 			{"diff", "--cached", "--ita-invisible-in-index", "--no-ext-diff", "--no-textconv", "--no-renames", "--raw", "--no-abbrev", "-z", "--"},
 		}
-		for _, args := range queries {
-			cmd := TrustedGitCommand(ctx, repo, env, append(args, names...)...)
-			hash := sha256.New()
-			cmd.Stdout = hash
-			if err := cmd.Run(); err != nil {
+		// Both readers use the same private index. Hash their streams
+		// independently, preserving the fingerprint's original order.
+		var readers sync.WaitGroup
+		var hashes [2][]byte
+		var failures [2]error
+		for i, args := range queries {
+			readers.Go(func() {
+				cmd := TrustedGitCommand(ctx, repo, env, append(args, names...)...)
+				hash := sha256.New()
+				cmd.Stdout = hash
+				failures[i] = cmd.Run()
+				hashes[i] = hash.Sum(nil)
+			})
+		}
+		readers.Wait()
+		for i, err := range failures {
+			if err != nil {
 				return "", err
 			}
-			_ = enc.Encode(hash.Sum(nil))
+			_ = enc.Encode(hashes[i])
+		}
+	}
+	full := hex.EncodeToString(sum.Sum(nil))
+	if index != nil && full != previous {
+		identity := sha256.New()
+		_ = json.NewEncoder(identity).Encode([]any{stores, tip, digest})
+		index.Checkout = hex.EncodeToString(identity.Sum(nil))
+		// diff-index includes intent-to-add paths, which git diff --cached
+		// can silently omit. Keep that behavior on an unborn branch too.
+		base := "HEAD"
+		if len(tip) == 0 {
+			tree, err := TrustedGitCommand(ctx, repo, env, "hash-object", "-t", "tree", "--stdin").Output()
+			base = strings.TrimSuffix(string(tree), "\n")
+			if err != nil || !ValidObjectID(base) {
+				return "", errors.Join(err, errors.New("cannot identify unstaged paths on a new branch"))
+			}
+		}
+		if err := index.capture(ctx, repo, env, base); err != nil {
+			return "", err
 		}
 	}
 	after, err := reviewOperation(view.gitDir)
@@ -635,7 +656,7 @@ func observeBase(ctx context.Context, repo string, paths []string, linkedConfig 
 	if _, err := root.Lstat(filepath.Join(rel, "index.lock")); !errors.Is(err, os.ErrNotExist) {
 		return "", errors.New("the Git index is busy")
 	}
-	return hex.EncodeToString(sum.Sum(nil)), ctx.Err()
+	return full, ctx.Err()
 }
 
 // A host-file approval can be part of resolving a conflict. Keep that

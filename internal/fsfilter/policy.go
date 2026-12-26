@@ -90,6 +90,21 @@ const (
 )
 
 func NormalizeName(name string, profile Profile) string {
+	if !profile.Normalize && !profile.Fold {
+		return name
+	}
+	for i := 0; i < len(name); i++ {
+		if name[i] >= utf8.RuneSelf {
+			return normalizeUnicode(name, profile)
+		}
+	}
+	if profile.Fold {
+		return strings.ToLower(name)
+	}
+	return name
+}
+
+func normalizeUnicode(name string, profile Profile) string {
 	if profile.Normalize {
 		name = canonicalDecomposition(name)
 	}

@@ -718,7 +718,13 @@ func (a *app) readStatus(repo string, queues []string, queueErr error) statusJSO
 	})
 	unapproved := statusInBackground(func() statusUnapprovedPart {
 		reviews, err := a.reviewProjectDependencies(context.Background(), repo)
-		return statusUnapprovedPart{reviews, err}
+		part := statusUnapprovedPart{approveProjectReviews: reviews, err: err}
+		if err == nil {
+			// Read paths alongside the queue. Only coop approve reads
+			// and presents the changes for a decision.
+			part.paths, part.pathsErr = box.PendingApprovalFilePaths(a.cfg, repo)
+		}
+		return part
 	})
 	boxBuild := statusInBackground(func() *statusBoxBuild {
 		if rtErr != nil {
@@ -809,11 +815,10 @@ func (a *app) readStatus(repo string, queues []string, queueErr error) statusJSO
 		problem("approvals", reviews.err)
 	} else {
 		doc.Unapproved = reviews.pending()
-		// The paths only: coop approve reads and shows the changes.
-		if paths, err := box.PendingApprovalFilePaths(a.cfg, repo); err != nil {
-			problem("host files", err)
+		if reviews.pathsErr != nil {
+			problem("host files", reviews.pathsErr)
 		} else {
-			doc.HostFiles = paths
+			doc.HostFiles = reviews.paths
 		}
 		doc.AutoServices = reviews.autoServices
 		doc.AutoServiceProjects = reviews.autoServiceProjects
@@ -872,7 +877,9 @@ type (
 	}
 	statusUnapprovedPart struct {
 		approveProjectReviews
-		err error
+		err      error
+		paths    []string
+		pathsErr error
 	}
 )
 

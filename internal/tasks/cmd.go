@@ -24,6 +24,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/processidentity"
 	"github.com/AndrewDryga/coop/internal/prose"
+	"github.com/AndrewDryga/coop/internal/safefile"
 	"github.com/AndrewDryga/coop/internal/scaffold"
 	"github.com/AndrewDryga/coop/internal/ui"
 )
@@ -3073,7 +3074,7 @@ func readTaskMetadataFileOnce(folder forkspace.RecordFolder, name string) ([]byt
 	if err := validateTaskMetadataFile(name, after); err != nil {
 		return nil, err
 	}
-	data, err := io.ReadAll(io.LimitReader(f, taskMetadataFileLimit+1))
+	data, err := safefile.ReadAtMost(f, taskMetadataFileLimit+1, after.Size())
 	if err != nil {
 		return nil, err
 	}

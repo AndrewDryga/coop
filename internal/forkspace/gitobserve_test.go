@@ -593,3 +593,28 @@ func TestPendingBranchRebase(t *testing.T) {
 		})
 	}
 }
+
+func TestSourceIndexChangeBeforeFirstCommit(t *testing.T) {
+	repo, git := viewTestRepo(t)
+	git("switch", "--orphan", "new")
+	if err := os.WriteFile(filepath.Join(repo, "empty"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	git("add", "-N", "empty")
+	ctx := t.Context()
+	before, initial, err := ObserveSourceIndex(ctx, repo)
+	if err != nil || initial.Checkout == "" || len(initial.Staged) != 1 {
+		t.Fatalf("intent: %+v, %v", initial, err)
+	}
+	if now, index, err := ObserveSourceIndexChange(ctx, repo, before); err != nil || now != before || index.Checkout != "" {
+		t.Fatalf("unchanged: %q %+v, %v", now, index, err)
+	}
+	git("add", "empty")
+	after, changed, err := ObserveSourceIndexChange(ctx, repo, before)
+	if err != nil || after == before || changed.Checkout != initial.Checkout || len(changed.Staged) != 1 || changed.Staged[0] != "empty" {
+		t.Fatalf("staged: %q %+v, %v", after, changed, err)
+	}
+	if got, err := ObserveSourceBase(ctx, repo); err != nil || got != after {
+		t.Fatalf("transfer fingerprint: %q, %v", got, err)
+	}
+}

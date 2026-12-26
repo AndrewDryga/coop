@@ -610,3 +610,15 @@ func ReadClaudeMCPCommands(list []byte) ClaudeCommands {
 func ReadCodexCommands(settings []byte) ClaudeCommands {
 	return readCodexCommands(settings, ".")
 }
+
+func TestKeyMatchesFullNormalization(t *testing.T) {
+	paths := []string{"", "dir... /A/.git.", ".CoDeX./rules ", "a/B/C./D", ".g\u200cit", "Straße/E\u0301"}
+	for i := range 256 {
+		paths = append(paths, "A/"+string([]byte{byte(i)})+"/.cLaUde")
+	}
+	for _, p := range paths {
+		if got, want := Key(p), normalizedKey(p); got != want {
+			t.Fatalf("Key(%q) = %q, want %q", p, got, want)
+		}
+	}
+}

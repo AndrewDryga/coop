@@ -1999,9 +1999,13 @@ func replaceFileAt(root, stage *os.File, staging *hostFileStaging, rel string, d
 }
 
 func sameNamedFile(dir *os.File, name string, fd int) bool {
-	var written, named unix.Stat_t
-	return unix.Fstat(fd, &written) == nil &&
-		unix.Fstatat(int(dir.Fd()), name, &named, unix.AT_SYMLINK_NOFOLLOW) == nil &&
+	var written unix.Stat_t
+	return unix.Fstat(fd, &written) == nil && matchesNamedFile(dir, name, &written)
+}
+
+func matchesNamedFile(dir *os.File, name string, written *unix.Stat_t) bool {
+	var named unix.Stat_t
+	return unix.Fstatat(int(dir.Fd()), name, &named, unix.AT_SYMLINK_NOFOLLOW) == nil &&
 		written.Dev == named.Dev && written.Ino == named.Ino
 }
 

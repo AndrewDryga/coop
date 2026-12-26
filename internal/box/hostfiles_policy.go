@@ -333,12 +333,12 @@ func readHostFileRules(t *hostFileTree) claudeRules {
 	if _, fork, err := forkspace.ResolveProjectBinding(root); err == nil && fork != nil {
 		return claudeRules{}
 	}
-	return activationRules(t, nil)
+	return activationRules(t, readGitTargets(t), nil)
 }
 
 // A fork's runtime has no host-file proposal folder. When a controller
 // is about to update the fork, examine its startup files as ordinary files.
-func activationRules(t *hostFileTree, reviewed *activationInputs) claudeRules {
+func activationRules(t *hostFileTree, named gitTargets, reviewed *activationInputs) claudeRules {
 	root, inventory := t.root, t.inventory
 	rules := claudeRules{applies: true, flags: map[string]uint32{}, reserved: map[string]uint32{}, privateFlags: map[string]uint32{}}
 	// file protects the file rel names and returns where it is, or "" when it does not exist.
@@ -443,7 +443,6 @@ func activationRules(t *hostFileTree, reviewed *activationInputs) claudeRules {
 		return path.Join(append([]string{at.final}, at.missing...)...), len(at.links) > 0, true
 	}
 
-	named := readGitTargets(t)
 	rules.gitUnread = named.unread
 	for _, target := range named.targets {
 		if gitFolderKind(target.Kind) {
@@ -462,12 +461,15 @@ func activationRules(t *hostFileTree, reviewed *activationInputs) claudeRules {
 		}
 	}
 	rules.git = named.resolve(t)
-	// Each existing path is labelled, as in any frozen folder: a hard link to a hook that already
-	// exists elsewhere in the project is then no way to write the host's file.
-	rules.hooks = generatedHookFolders(t, named, &rules.gitUnread)
-	for _, dir := range rules.hooks {
-		for _, name := range t.subtree(dir) {
-			rules.privateFlags[name] = fsfilter.Frozen
+	// Only mount planning needs Git history to distinguish generated
+	// hooks from tracked ones. Source sync and review protect both.
+	if reviewed == nil {
+		rules.hooks = generatedHookFolders(t, named, &rules.gitUnread)
+		for _, dir := range rules.hooks {
+			// Label each object so a hard link cannot bypass the freeze.
+			for _, name := range t.subtree(dir) {
+				rules.privateFlags[name] = fsfilter.Frozen
+			}
 		}
 	}
 

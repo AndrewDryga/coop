@@ -16,6 +16,7 @@ import (
 	"sort"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/AndrewDryga/coop/internal/gitdiff"
 
@@ -38,6 +39,17 @@ type Finding struct {
 // spelling-based safety check compares Keys, on every disk: .GITATTRIBUTES or .AGENT/compose.yml
 // in a commit lands on .gitattributes or .agent/compose.yml when a Mac checks it out.
 func Key(p string) string {
+	// ASCII case folding is lowercase. A trailing dot or space in any
+	// component still needs the same trimming as a Unicode path.
+	for i := 0; i < len(p); i++ {
+		if p[i] >= utf8.RuneSelf || (p[i] == '.' || p[i] == ' ') && (i+1 == len(p) || p[i+1] == '/') {
+			return normalizedKey(p)
+		}
+	}
+	return strings.ToLower(p)
+}
+
+func normalizedKey(p string) string {
 	parts := strings.Split(p, "/")
 	for i, part := range parts {
 		part = strings.Map(func(r rune) rune {

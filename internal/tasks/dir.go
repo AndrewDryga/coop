@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -857,43 +858,81 @@ func readStateFolder(folder *os.Root, stateDir, state string, skim, instances bo
 	if err != nil {
 		return nil, false, fmt.Errorf("read lifecycle state %s: %w", stateDir, err)
 	}
+	parse := parseTaskEntry
+	if skim {
+		parse = skimTaskEntry
+	} else if state == StateDone && keepArchived.Load() {
+		parse = parseArchivedEntry
+	} else if instances {
+		parse = parseTaskEntryWithInstance
+	}
+	// A cold archive can mean thousands of independent reads. Keep the
+	// work bounded and consume results in directory order, including
+	// failures and retries for a task that moved during the read.
+	type result struct {
+		item Item
+		ok   bool
+		err  error
+	}
 	var items []Item
-	for _, e := range entries {
-		if !e.IsDir() {
-			if e.Type().IsRegular() {
-				// A stray regular file (a Finder .DS_Store from browsing the queue, an editor swap
-				// file) cannot redirect lifecycle authority the way a symlink can, so it must not
-				// hide the whole queue; `coop tasks lint` names the non-dotfile ones as misplaced work.
+	const batchSize = 128
+	parallel := state == StateDone && !skim && len(entries) >= 64
+	var results []result
+	if parallel {
+		results = make([]result, min(len(entries), batchSize))
+	}
+	for batch := range slices.Chunk(entries, batchSize) {
+		if parallel {
+			var readers sync.WaitGroup
+			const workers = 4
+			for start := range workers {
+				readers.Go(func() {
+					for i := start; i < len(batch); i += workers {
+						if batch[i].IsDir() {
+							r := &results[i]
+							r.item, r.ok, r.err = parse(folder, stateDir, batch[i].Name(), state)
+						}
+					}
+				})
+			}
+			readers.Wait()
+		}
+		for i, e := range batch {
+			if !e.IsDir() {
+				if e.Type().IsRegular() {
+					// A stray regular file (a Finder .DS_Store from browsing the queue, an editor swap
+					// file) cannot redirect lifecycle authority the way a symlink can, so it must not
+					// hide the whole queue; `coop tasks lint` names the non-dotfile ones as misplaced work.
+					continue
+				}
+				return nil, false, fmt.Errorf("task entry %s is not a real directory", filepath.Join(stateDir, e.Name()))
+			}
+			var t Item
+			var ok bool
+			if results == nil {
+				t, ok, err = parse(folder, stateDir, e.Name(), state)
+			} else {
+				r := results[i]
+				t, ok, err = r.item, r.ok, r.err
+			}
+			if errors.Is(err, os.ErrNotExist) {
+				return nil, true, nil
+			}
+			if err != nil {
+				return nil, false, fmt.Errorf("read task %s/%s: %w", state, e.Name(), err)
+			}
+			if !ok {
 				continue
 			}
-			return nil, false, fmt.Errorf("task entry %s is not a real directory", filepath.Join(stateDir, e.Name()))
-		}
-		parse := parseTaskEntry
-		if skim {
-			parse = skimTaskEntry
-		} else if state == StateDone && keepArchived.Load() {
-			parse = parseArchivedEntry
-		} else if instances {
-			parse = parseTaskEntryWithInstance
-		}
-		t, ok, err := parse(folder, stateDir, e.Name(), state)
-		if errors.Is(err, os.ErrNotExist) {
-			return nil, true, nil
-		}
-		if err != nil {
-			return nil, false, fmt.Errorf("read task %s/%s: %w", state, e.Name(), err)
-		}
-		if !ok {
-			continue
-		}
-		if first, exists := seen[t.ID]; exists {
-			if len(duplicates[t.ID]) == 0 {
-				duplicates[t.ID] = append(duplicates[t.ID], first)
+			if first, exists := seen[t.ID]; exists {
+				if len(duplicates[t.ID]) == 0 {
+					duplicates[t.ID] = append(duplicates[t.ID], first)
+				}
+				duplicates[t.ID] = append(duplicates[t.ID], state)
+			} else {
+				seen[t.ID] = state
+				items = append(items, t)
 			}
-			duplicates[t.ID] = append(duplicates[t.ID], state)
-		} else {
-			seen[t.ID] = state
-			items = append(items, t)
 		}
 	}
 	return items, false, nil

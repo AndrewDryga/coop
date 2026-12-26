@@ -87,7 +87,8 @@ func reviewGitUpdate(ctx context.Context, ws, parent string, id forkspace.Identi
 	}
 	t := &hostFileTree{root: ws, inventory: inventory, profile: ignoredProfile(ws), children: map[string]map[string]string{}}
 	var inputs activationInputs
-	rules := activationRules(t, &inputs)
+	named := readGitTargets(t)
+	rules := activationRules(t, named, &inputs)
 	if inputs.err != nil {
 		return empty, inputs.err
 	}
@@ -100,7 +101,6 @@ func reviewGitUpdate(ctx context.Context, ws, parent string, id forkspace.Identi
 			}
 		}
 	}
-	named := readGitTargets(t)
 	for _, dir := range append(named.hooks, forkspace.HooksFolder(ws)) {
 		if dir != "" {
 			protected[hostsurface.Key(dir)] = true

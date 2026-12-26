@@ -202,3 +202,14 @@ func TestIgnorePolicyRejectsBrokenTransitions(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestNormalizeNameASCII(t *testing.T) {
+	for _, profile := range []Profile{{}, {Normalize: true}, {Fold: true}, {Normalize: true, Fold: true}} {
+		for i := range 256 {
+			s := "UPPER/x." + string([]byte{byte(i)}) + "e"
+			if got, want := NormalizeName(s, profile), normalizeUnicode(s, profile); got != want {
+				t.Fatalf("profile %+v, %q: got %q, want %q", profile, s, got, want)
+			}
+		}
+	}
+}

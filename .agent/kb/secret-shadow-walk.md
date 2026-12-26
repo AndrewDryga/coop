@@ -3,7 +3,7 @@ name: secret-shadow-walk
 description: every launch walks the whole checkout from a real-folder root (a linked root is refused, though a box that writes the root's parent can still swap it), gitignored task folders included, to hide secrets; its cost grows with local clutter, so the decider remembers directory verdicts, lstats for .coopignore and pre-filters its globs; the .coopignore files above the repository, short of home, apply too
 subsystem: box
 sources: [internal/box/ignored_hidden.go, internal/box/ignored_patterns.go, internal/box/ignored_share.go, internal/box/filesystem_walk.go, internal/box/filesystem_snapshot.go, internal/box/mounts.go, internal/box/hidden_files.go, internal/box/hidden_files_linux.go, internal/box/fork_approvals.go, internal/box/gone_checkout_sweep.go, internal/shadowpath/shadowpath.go, internal/shadowpath/homepath_darwin.go, internal/shadowpath/homepath_linux.go, internal/shadowpath/shadowpath_test.go, internal/box/run.go, internal/box/repo.go, internal/box/sourcecopies.go, internal/forkctl/merge.go, internal/sessionsvc/review_scan.go, internal/cli/desktop_commit.go, tools/lifecyclebench]
-updated: 2026-12-24
+updated: 2026-12-25
 ---
 
 The mount backend uses `box.ComputeMounts`; qualified eBPF launches capture the same semantic
@@ -199,6 +199,11 @@ builds alternated, load 8 to 10), a filtered start in this checkout took 2.62 s 
 and a clean clone 2.30 s; on 2026-10-04 the same checkout took 8.1 s.
 
 ## Changelog
+
+- 2026-12-25 — The ignore compiler numbers visits within one compilation.
+  Each transition still pays for each instruction it reaches once. Only the
+  saved states own their slices. Reusing transition buffers for saved states
+  would change the policy as the compiler builds later transitions.
 
 - 2026-12-24 — Compare the planned mount covers again before starting a workload. Keep
   the first record intact on refusal and use the same spelling order on both checks.

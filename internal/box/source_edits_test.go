@@ -572,3 +572,15 @@ func TestSourceWatchInterruptedReply(t *testing.T) {
 	assertSource(t, work, "source", "reply07")
 	assertSource(t, host, "source", "reply07")
 }
+
+func TestSourceEditsStagingKeepsOtherSideSkipped(t *testing.T) {
+	host, work, stage, git := sourcePair(t)
+	git("update-index", "--skip-worktree", "source")
+	e := seedSourcePair(t, host, work, stage)
+	putHostFile(t, work, "other", "staged", 0644)
+	git("-C", work, "add", "other")
+	ready, _ := e.independentSaves(t.Context(), []string{"source", "other", "fresh"})
+	if !slices.Equal(ready, []string{"fresh"}) {
+		t.Fatalf("ready %q", ready)
+	}
+}

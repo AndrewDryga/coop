@@ -7,6 +7,7 @@
 package safefile
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -149,7 +150,7 @@ func readBounded(f *os.File, rel string, limit int64) ([]byte, error) {
 	if info.Size() < 0 || info.Size() > limit {
 		return nil, tooLarge
 	}
-	data, err := io.ReadAll(io.LimitReader(f, limit+1))
+	data, err := ReadAtMost(f, limit+1, info.Size())
 	if err != nil {
 		return nil, &ReadFailure{Stage: "read", Err: err}
 	}
@@ -157,6 +158,17 @@ func readBounded(f *os.File, rel string, limit int64) ([]byte, error) {
 		return nil, tooLarge
 	}
 	return data, nil
+}
+
+// ReadAtMost reads up to n bytes. A file may grow or shrink since stat,
+// so its size is only an allocation hint. Callers read one byte past
+// their limit to distinguish oversized files from exact fits.
+func ReadAtMost(r io.Reader, n, size int64) ([]byte, error) {
+	var b bytes.Buffer
+	// Leave room for ReadFrom to check EOF without doubling the buffer.
+	b.Grow(int(max(0, min(n, size, 256<<10))) + bytes.MinRead)
+	_, err := b.ReadFrom(io.LimitReader(r, n))
+	return b.Bytes(), err
 }
 
 // ReadLink reads one literal child link relative to an already-pinned directory. It never follows

@@ -214,7 +214,7 @@ func (edits *sourceEdits) editorVersion(ctx context.Context) (string, bool) {
 		if err != nil || current.Branch != edits.Host.Branch || forkspace.CheckGitPublication(work) != nil {
 			return "", false
 		}
-		index, _, err = forkspace.ObserveSourceIndex(ctx, work)
+		index, err = forkspace.ObserveSourceBase(ctx, work)
 		if err != nil {
 			return "", false
 		}

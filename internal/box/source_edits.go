@@ -61,9 +61,10 @@ func sourceRules(s *filesystemSnapshot, private []string) (sourcePolicy, error) 
 	// Tracked hook folders are editable inside the private checkout.
 	// Include them here even when mount policy needs no generated copy.
 	inventory := &filesystemInventory{objects: s.objects, paths: slices.Sorted(maps.Keys(s.objects))}
-	tree := &hostFileTree{root: s.root, inventory: inventory, profile: p.profile, children: map[string]map[string]string{}}
+	tree := &hostFileTree{root: s.root, inventory: inventory, sorted: inventory.paths, profile: p.profile, children: map[string]map[string]string{}}
 	var inputs activationInputs
-	rules := activationRules(tree, &inputs)
+	named := readGitTargets(tree)
+	rules := activationRules(tree, named, &inputs)
 	if inputs.err != nil {
 		return p, inputs.err
 	}
@@ -108,7 +109,7 @@ func sourceRules(s *filesystemSnapshot, private []string) (sourcePolicy, error) 
 	for name := range rules.flags {
 		delete(p.defaults, fsfilter.NormalizeName(name, p.profile))
 	}
-	hooks := sourceHooks(tree, readGitTargets(tree))
+	hooks := sourceHooks(tree, named)
 	for _, hook := range hooks.targets {
 		key := fsfilter.NormalizeName(hook.Path, p.profile)
 		p.flags[key] |= fsfilter.Frozen
@@ -386,16 +387,8 @@ func openSourceBaseline(ctx context.Context, host, work, stage string, views, pr
 		}
 		e.Outside = map[string]bool{}
 	} else {
-		// Independent snapshots, each in its own disposable Git view.
-		var capture sync.WaitGroup
-		var failures [2]error
-		for i, root := range e.roots {
-			capture.Go(func() {
-				e.Git[i], e.Index[i], failures[i] = forkspace.ObserveSourceIndex(ctx, root.Name())
-			})
-		}
-		capture.Wait()
-		if err := errors.Join(failures[:]...); err != nil {
+		e.Git, e.Index, err = e.observeIndexes(ctx)
+		if err != nil {
 			return nil, err
 		}
 		e.Host, err = observeLocalBase(ctx, host)
@@ -533,7 +526,7 @@ func copySourceLimited(root *os.File, name string, out io.Writer, limit int64) (
 	}
 	verify := func() bool {
 		var opened unix.Stat_t
-		return unix.Fstat(int(file.Fd()), &opened) == nil && opened.Ino == st.Ino && opened.Dev == st.Dev && opened.Mode == st.Mode && opened.Nlink == 1 && opened.Size == st.Size && opened.Ctim == st.Ctim && (out != nil || opened.Size <= maxHostFileBytes) && sameNamedFile(dir, leaf, int(file.Fd()))
+		return unix.Fstat(int(file.Fd()), &opened) == nil && opened.Ino == st.Ino && opened.Dev == st.Dev && opened.Mode == st.Mode && opened.Nlink == 1 && opened.Size == st.Size && opened.Ctim == st.Ctim && (out != nil || opened.Size <= maxHostFileBytes) && matchesNamedFile(dir, leaf, &opened)
 	}
 	if !verify() {
 		return hostFileState{}, ErrHostFilesChanged
@@ -550,7 +543,7 @@ func copySourceLimited(root *os.File, name string, out io.Writer, limit int64) (
 		}
 		return hostFileState{stamp: stamp, exists: true, mode: fs.FileMode(st.Mode).Perm(), sha256: hex.EncodeToString(hash.Sum(nil))}, nil
 	}
-	data, err := io.ReadAll(io.LimitReader(file, maxHostFileBytes+1))
+	data, err := safefile.ReadAtMost(file, maxHostFileBytes+1, st.Size)
 	if err != nil || int64(len(data)) != st.Size || !verify() {
 		return hostFileState{}, ErrHostFilesChanged
 	}

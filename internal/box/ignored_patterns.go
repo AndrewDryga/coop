@@ -260,18 +260,28 @@ func compileIgnore(rules []ignoreRule) (ignoreMachine, error) {
 	}
 	states := [][]position{}
 	ids := map[string]uint32{}
+	// Each transition gets a fresh visit number. The work budget bounds
+	// the number of transitions well below uint32 overflow.
+	seen := make([][]uint32, len(programs))
+	for i, program := range programs {
+		seen[i] = make([]uint32, len(program.Inst))
+	}
+	var generation uint32
+	var active, next []position
+	var key []byte
 	// The epsilon closure contains only consuming instructions and matches.
 	// Visit rules in source order so directory and file precedence stay independent.
 	intern := func(input []position) uint32 {
-		seen := map[position]bool{}
-		var active []position
+		generation++
+		active = active[:0]
 		var flags uint32
 		var visit func(position)
 		visit = func(p position) {
-			if seen[p] {
+			if seen[p.rule][p.pc] == generation {
 				return
 			}
-			seen[p] = true
+			seen[p.rule][p.pc] = generation
+			budget--
 			inst := programs[p.rule].Inst[p.pc]
 			switch inst.Op {
 			case syntax.InstAlt, syntax.InstAltMatch:
@@ -300,26 +310,25 @@ func compileIgnore(rules []ignoreRule) (ignoreMachine, error) {
 		for _, p := range input {
 			visit(p)
 		}
-		budget -= len(seen)
 		// Keep the flags for this name. Once a whole subtree is exempt,
 		// every continuation has the same answer. Carrying all the other
 		// rules through it multiplies the state count on ordinary projects.
 		if flags&fsfilter.IgnoreException != 0 {
 			for _, p := range active {
 				if rules[p.rule].exception && matchesEverySuffix(programs[p.rule], p.pc) {
-					active = []position{p}
+					active = append(active[:0], p)
 					break
 				}
 			}
 		}
-		key := make([]byte, 0, len(active)*8)
+		key = key[:0]
 		for _, p := range active {
 			key = binary.LittleEndian.AppendUint32(key, uint32(p.rule))
 			key = binary.LittleEndian.AppendUint32(key, uint32(p.pc))
 		}
 		id := ids[string(key)]
 		if id == 0 {
-			states = append(states, active)
+			states = append(states, slices.Clone(active))
 			id = uint32(len(states))
 			ids[string(key)] = id
 		}
@@ -366,7 +375,7 @@ func compileIgnore(rules []ignoreRule) (ignoreMachine, error) {
 			if budget < 0 {
 				return m, tooLarge
 			}
-			var next []position
+			next = next[:0]
 			for _, p := range current {
 				inst := programs[p.rule].Inst[p.pc]
 				if inst.MatchRune(rune(ch)) {

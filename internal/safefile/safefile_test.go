@@ -5,6 +5,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -213,6 +214,15 @@ func TestRenameNewNeverReplacesAnEntry(t *testing.T) {
 	for name, want := range map[string]string{"out": "candidate", "present": "owner"} {
 		if got, err := ReadRegular(dir, name, 20); err != nil || string(got) != want {
 			t.Fatalf("%q: %q, %v", name, got, err)
+		}
+	}
+}
+
+func TestReadAtMostUsesSizeOnlyAsHint(t *testing.T) {
+	for _, size := range []int64{-1, 0, 1, 6, 1 << 40} {
+		data, err := ReadAtMost(strings.NewReader("abcdef"), 4, size)
+		if err != nil || string(data) != "abcd" {
+			t.Fatalf("size %d: %q, %v", size, data, err)
 		}
 	}
 }

@@ -2,6 +2,7 @@ package tasks
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -346,5 +347,39 @@ func TestATreeReadWithInstancesMatchesTheSeparateReads(t *testing.T) {
 	}
 	if gotErrs[1] == nil || gotErrs[0] != nil {
 		t.Fatalf("errors = %v, want only b's", gotErrs)
+	}
+}
+
+func TestReadLargeArchiveInOrder(t *testing.T) {
+	ids := make([]string, 137)
+	for i := range ids {
+		ids[i] = fmt.Sprintf("task-%03d", i)
+	}
+	root := archiveQueue(t, ids...)
+	done := filepath.Join(root, StateDone)
+	writeTaskFile(t, filepath.Join(done, ".DS_Store"), "")
+	check := func() {
+		t.Helper()
+		items, err := readTaskTreeWithInstances(root)
+		if err != nil || len(items) != len(ids) {
+			t.Fatalf("read %d tasks: %v", len(items), err)
+		}
+		for i, item := range items {
+			if item.ID != ids[i] || item.Title != "First "+ids[i] {
+				t.Fatalf("item %d: %q %q", i, item.ID, item.Title)
+			}
+		}
+	}
+	check()
+	keepArchiveForTest(t)
+	check()
+	check()
+	for _, name := range []string{"task-102a", "task-004a"} {
+		if err := os.Symlink(ids[0], filepath.Join(done, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := ReadTaskTree(root); err == nil || !strings.Contains(err.Error(), "task-004a is not a real directory") {
+		t.Fatalf("first bad entry: %v", err)
 	}
 }

@@ -31,7 +31,7 @@ type sourceStamp struct {
 type sourceCensus map[string][2]sourceStamp
 
 func (e *sourceEdits) census(ctx context.Context) (sourceCensus, error) {
-	files := sourceCensus{}
+	files := make(sourceCensus, len(e.Original))
 	for i, r := range e.roots {
 		// CloneDir may share the seek offset. Reopen for a fresh listing.
 		dir, err := safefile.OpenRoot(r.Name())
@@ -135,6 +135,26 @@ func hasNestedStore(root *os.File, name string) bool {
 	return false
 }
 
+// Each side has its own disposable Git view. Only reuse the names if
+// the entire fingerprint matches the baseline they came from.
+func (e *sourceEdits) observeIndexes(ctx context.Context) ([2]string, [2]forkspace.SourceIndex, error) {
+	var check sync.WaitGroup
+	var full [2]string
+	var failures [2]error
+	index := e.Index
+	for i, root := range e.roots {
+		check.Go(func() {
+			now, changed, err := forkspace.ObserveSourceIndexChange(ctx, root.Name(), e.Git[i])
+			full[i], failures[i] = now, err
+			if now != e.Git[i] {
+				index[i] = changed
+			}
+		})
+	}
+	check.Wait()
+	return full, index, errors.Join(failures[:]...)
+}
+
 func (e *sourceEdits) matchesGit(ctx context.Context, observed [2]string) bool {
 	if e.Host.Folder {
 		return e.Host.sameFolder(e.roots[0].Name())
@@ -159,7 +179,17 @@ func (e *sourceEdits) independentSaves(ctx context.Context, names []string) ([]s
 	if len(names) == 0 {
 		return names, observed
 	}
-	if e.matchesGit(ctx, observed) {
+	if e.Host.Folder {
+		if !e.Host.sameFolder(e.roots[0].Name()) {
+			return nil, observed
+		}
+		return names, observed
+	}
+	observed, indexes, err := e.observeIndexes(ctx)
+	if err != nil {
+		return nil, observed
+	}
+	if observed == e.Git {
 		// A resumed session can already have a sparse index. Do not
 		// mirror absences across an unchanged sparse boundary either.
 		var skipped map[string]bool
@@ -171,7 +201,7 @@ func (e *sourceEdits) independentSaves(ctx context.Context, names []string) ([]s
 			return nil
 		}
 		for i, index := range e.Index {
-			if !e.Host.Folder && index.Checkout == "" {
+			if index.Checkout == "" {
 				// The staged shortcut has a size limit. Keep ordinary
 				// transfers available even beyond it.
 				if err := forkspace.VisitSkipped(ctx, e.roots[i].Name(), hold); err != nil {
@@ -194,20 +224,18 @@ func (e *sourceEdits) independentSaves(ctx context.Context, names []string) ([]s
 		return names, observed
 	}
 	held, parents := map[string]bool{}, map[string]bool{}
-	for i, root := range e.roots {
+	for i, after := range indexes {
 		before := e.Index[i]
 		if e.Git[i] == "" || before.Checkout == "" {
 			return nil, observed
 		}
-		full, after, err := forkspace.ObserveSourceIndex(ctx, root.Name())
 		// A long-lived service may outlive any number of host commits.
 		// Both endpoints still have to match this scan at transfer time.
 		// A private commit is never a host save.
-		if err != nil || after.Checkout == "" || after.Checkout != before.Checkout && (e.service == nil || i != 0) {
+		if after.Checkout == "" || after.Checkout != before.Checkout && (e.service == nil || i != 0) {
 			return nil, observed
 		}
-		observed[i] = full
-		if e.service != nil && i == 0 && after.Checkout != before.Checkout {
+		if observed[i] == e.Git[i] || e.service != nil && i == 0 && after.Checkout != before.Checkout {
 			before.Staged = nil
 		}
 		for _, changes := range [][]string{before.Staged, after.Staged} {

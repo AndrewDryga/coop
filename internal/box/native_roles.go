@@ -206,7 +206,7 @@ func readPersonalFile(dir *os.File, name string, limit int) (personalFile, error
 	if err != nil {
 		return personalFile{}, err
 	}
-	data, err := io.ReadAll(io.LimitReader(f, int64(limit)+1))
+	data, err := safefile.ReadAtMost(f, int64(limit)+1, info.Size())
 	if err != nil {
 		return personalFile{}, err
 	}
