@@ -235,8 +235,10 @@ func TestOwnFrontierPresetLoads(t *testing.T) {
 		}
 	}
 	for _, r := range p.Roles {
-		if r.Name == "thinker" && r.Primary().Effort != "xhigh" {
-			t.Errorf("thinker effort = %q, want xhigh (a consult is one shot — spend the effort)", r.Primary().Effort)
+		if r.Name == "thinker" {
+			if got, want := r.Primary().String(), "codex:gpt-6.3-astra"; got != want {
+				t.Errorf("thinker target = %q, want %q with the model's default effort", got, want)
+			}
 		}
 	}
 }
