@@ -1,19 +1,20 @@
 //! Text search across what the app already shows a person: task files, saved conversations,
 //! review notes, commit messages and the text files of a checkout.
 //!
-//! Nothing is indexed and nothing is stored: every query reads the sources as they are now, off
-//! the main thread, so a task, a conversation or a file that is gone cannot be found, and there is
-//! no second copy of anyone's text to keep private. A task's files and a saved conversation are
-//! read only through real folders and real files, never through a link. Code is searched by Git,
-//! which leaves out what the project ignores; names that start with a dot and names that look like
-//! credentials are left out here.
+//! A bounded in-memory filter can skip unchanged files that cannot match. Every hit
+//! comes from a fresh read, and the filter never stores the text. Task files and
+//! conversations are opened relative to checked folders without following links.
+//! Git searches the checkout, excluding ignored, hidden and credential-like paths.
 
 use rustix::fs::{Mode, OFlags, open, openat};
 use std::borrow::Cow;
+use std::collections::HashMap;
 use std::fs::File;
 use std::ops::Range;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// The rows one source shows at most. Past them a line counts the rest.
 pub const PER_SOURCE: usize = 12;
@@ -28,7 +29,7 @@ const GIT_WAIT: std::time::Duration = std::time::Duration::from_secs(4);
 /// The longest text shown around a match.
 const SNIPPET: usize = 150;
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug, PartialOrd, Ord)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, PartialOrd, Ord, Hash)]
 pub enum Source {
     Tasks,
     Chats,
@@ -262,26 +263,102 @@ fn reorders(c: char) -> bool {
     matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{200E}' | '\u{200F}')
 }
 
-/// The bytes of a real file no larger than `most`. The file is opened without following a link
-/// and checked through its handle, so one swapped for a link or a device after it was listed is
-/// not read, and never more than `most` is.
-fn read_real(dir: &File, name: &str, most: u64) -> std::io::Result<Vec<u8>> {
-    use std::io::{ErrorKind, Read as _};
-    let flags = OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK;
-    let handle = File::from(openat(dir, name, flags, Mode::empty())?);
-    let meta = handle.metadata()?;
-    if !meta.is_file() {
-        return Err(ErrorKind::InvalidInput.into());
+#[derive(Hash, Eq, PartialEq)]
+struct Stamp {
+    source: Source,
+    file: (u64, u64),
+    size: u64,
+    modified: (i64, i64),
+    changed: (i64, i64),
+}
+
+impl Stamp {
+    fn of(source: Source, m: &std::fs::Metadata) -> Self {
+        Self {
+            source,
+            file: (m.dev(), m.ino()),
+            size: m.len(),
+            modified: (m.mtime(), m.mtime_nsec()),
+            changed: (m.ctime(), m.ctime_nsec()),
+        }
     }
-    if meta.len() > most {
-        return Err(ErrorKind::FileTooLarge.into());
+}
+
+// The bits describe three consecutive ASCII bytes, ignoring case. A collision
+// only costs a read. Short and Unicode terms always use the exact matcher.
+struct Filter([u64; 64]);
+
+impl Filter {
+    fn bits(text: &str) -> impl Iterator<Item = (usize, u64)> + '_ {
+        text.as_bytes().windows(3).map(|w| {
+            let key = u32::from_le_bytes([w[0], w[1], w[2], 0]) | 0x202020;
+            let bit = key.wrapping_mul(0x9e3779b1) >> 20;
+            ((bit / 64) as usize, 1 << (bit % 64))
+        })
     }
-    let mut data = Vec::with_capacity(meta.len() as usize + 1);
-    handle.take(most + 1).read_to_end(&mut data)?;
-    if data.len() as u64 > most {
-        return Err(ErrorKind::FileTooLarge.into());
+
+    fn add(&mut self, text: &str) {
+        for (i, bit) in Self::bits(text) {
+            self.0[i] |= bit;
+        }
     }
-    Ok(data)
+
+    fn excludes(&self, terms: &[String]) -> bool {
+        terms.iter().any(|term| term.is_ascii() && Self::bits(term).any(|(i, bit)| self.0[i] & bit == 0))
+    }
+}
+
+// At most 8 MiB of filters. A full table costs extra reads, never missing hits.
+const INDEX_FILES: usize = 16_384;
+
+#[derive(Default)]
+pub struct Index {
+    files: HashMap<Stamp, Box<Filter>>,
+    started: Option<Instant>,
+}
+
+impl Index {
+    fn begin(&mut self) {
+        let start = self.started.get_or_insert_with(Instant::now);
+        if start.elapsed() >= Duration::from_secs(300) {
+            self.files.clear();
+            *start = Instant::now();
+        }
+    }
+
+    /// Only a real file, bounded and checked through its open handle. Even
+    /// a warm search opens today's name. Cache only a stable, complete read.
+    fn read(&self, dir: &File, name: &str, source: Source, terms: &[String]) -> std::io::Result<Option<(Vec<u8>, Option<Stamp>)>> {
+        use std::io::{ErrorKind, Read as _};
+        let most = if source == Source::Chats { MOST_THREAD_FILE } else { MOST_TASK_FILE };
+        let flags = OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK;
+        let handle = File::from(openat(dir, name, flags, Mode::empty())?);
+        let meta = handle.metadata()?;
+        if !meta.is_file() {
+            return Err(ErrorKind::InvalidInput.into());
+        }
+        if meta.len() > most {
+            return Err(ErrorKind::FileTooLarge.into());
+        }
+        let stamp = Stamp::of(source, &meta);
+        let known = self.files.get(&stamp);
+        if known.is_some_and(|filter| filter.excludes(terms)) {
+            return Ok(None);
+        }
+        let mut data = Vec::with_capacity(meta.len() as usize + 1);
+        (&handle).take(most + 1).read_to_end(&mut data)?;
+        if data.len() as u64 > most {
+            return Err(ErrorKind::FileTooLarge.into());
+        }
+        // Two writes within one tick can share both times on a coarse filesystem.
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+        let remember = known.is_none()
+            && self.files.len() < INDEX_FILES
+            && now.as_secs() as i64 > meta.ctime().max(meta.mtime()).saturating_add(2)
+            && data.len() as u64 == meta.len()
+            && handle.metadata().is_ok_and(|after| Stamp::of(source, &after) == stamp);
+        Ok(Some((data, remember.then_some(stamp))))
+    }
 }
 
 fn open_dir(path: &Path) -> Option<File> {
@@ -353,7 +430,7 @@ impl Drop for Take<'_> {
 
 const TASK_FILES: [&str; 5] = ["task.md", "spec.md", "decision.md", "state.md", "log.md"];
 
-fn search_tasks(query: &Query, places: &[Where], stop: &AtomicBool, found: &mut Found) {
+fn search_tasks(index: &mut Index, query: &Query, places: &[Where], stop: &AtomicBool, found: &mut Found) {
     let mut take = Take::new(found, Source::Tasks);
     for place in places {
         let Some(root) = open_dir(Path::new(&place.dir)) else { continue };
@@ -366,8 +443,13 @@ fn search_tasks(query: &Query, places: &[Where], stop: &AtomicBool, found: &mut 
             let Ok(relative) = folder.strip_prefix(&place.dir) else { continue };
             let Some(dir) = task_folder(&root, relative) else { continue };
             for name in TASK_FILES {
-                let Ok(data) = read_real(&dir, name, MOST_TASK_FILE) else { continue };
+                let Ok(Some((data, stamp))) = index.read(&dir, name, Source::Tasks, &query.terms) else { continue };
                 let Ok(text) = std::str::from_utf8(&data) else { continue };
+                if let Some(stamp) = stamp {
+                    let mut filter = Box::new(Filter([0; 64]));
+                    filter.add(text);
+                    index.files.insert(stamp, filter);
+                }
                 if !has_all(text, &query.terms) {
                     continue;
                 }
@@ -437,10 +519,17 @@ fn messages(data: &[u8]) -> Option<Vec<Message<'_>>> {
     )
 }
 
-fn search_chats(query: &Query, places: &[Where], threads: &Path, stop: &AtomicBool, found: &mut Found) {
+fn search_chats(index: &mut Index, query: &Query, places: &[Where], threads: &Path, stop: &AtomicBool, found: &mut Found) {
+    if stop.load(Ordering::Relaxed) {
+        return;
+    }
     let Some(dir) = open_dir(threads) else { return };
     let Ok(listed) = std::fs::read_dir(threads) else { return };
-    let names: Vec<String> = listed.filter_map(|e| e.ok()?.file_name().into_string().ok()).filter(|n| n.ends_with(".json")).collect();
+    let names: Vec<String> = listed
+        .take_while(|_| !stop.load(Ordering::Relaxed))
+        .filter_map(|e| e.ok()?.file_name().into_string().ok())
+        .filter(|n| n.ends_with(".json"))
+        .collect();
     let mut skipped = 0;
     let mut take = Take::new(found, Source::Chats);
     for place in places {
@@ -461,8 +550,9 @@ fn search_chats(query: &Query, places: &[Where], threads: &Path, stop: &AtomicBo
             } else {
                 continue;
             };
-            let data = match read_real(&dir, name, MOST_THREAD_FILE) {
-                Ok(data) => data,
+            let (data, stamp) = match index.read(&dir, name, Source::Chats, &query.terms) {
+                Ok(Some(read)) => read,
+                Ok(None) => continue,
                 Err(error) => {
                     if error.kind() == std::io::ErrorKind::FileTooLarge {
                         skipped += 1;
@@ -471,7 +561,11 @@ fn search_chats(query: &Query, places: &[Where], threads: &Path, stop: &AtomicBo
                 }
             };
             let Some(items) = messages(&data) else { continue };
-            for (index, item) in items.iter().enumerate() {
+            let mut filter = stamp.map(|key| (key, Box::new(Filter([0; 64]))));
+            for (position, item) in items.iter().enumerate() {
+                if stop.load(Ordering::Relaxed) {
+                    return;
+                }
                 let said = item.text.as_ref();
                 let (who, text) = match item.kind.as_ref() {
                     "you" => ("You", Cow::Borrowed(said)),
@@ -480,11 +574,25 @@ fn search_chats(query: &Query, places: &[Where], threads: &Path, stop: &AtomicBo
                     // A notice from co:op is not something anyone said.
                     _ => continue,
                 };
+                if let Some((_, filter)) = &mut filter {
+                    filter.add(&text);
+                }
                 if !has_all(&text, &query.terms) {
                     continue;
                 }
                 let (snippet, mark) = snippet(&text, &query.terms);
-                take.push(Hit { source: Source::Chats, project: place.name.clone(), title: title.clone(), part: who.to_string(), snippet, mark, place: open.clone().at((index, text_mark(said))) });
+                take.push(Hit {
+                    source: Source::Chats,
+                    project: place.name.clone(),
+                    title: title.clone(),
+                    part: who.to_string(),
+                    snippet,
+                    mark,
+                    place: open.clone().at((position, text_mark(said))),
+                });
+            }
+            if let Some((stamp, filter)) = filter {
+                index.files.insert(stamp, filter);
             }
         }
     }
@@ -494,9 +602,12 @@ fn search_chats(query: &Query, places: &[Where], threads: &Path, stop: &AtomicBo
     }
 }
 
-fn search_notes(query: &Query, places: &[Where], notes: &[Note], found: &mut Found) {
+fn search_notes(query: &Query, places: &[Where], notes: &[Note], stop: &AtomicBool, found: &mut Found) {
     let mut take = Take::new(found, Source::Notes);
     for note in notes.iter().filter(|n| places.iter().any(|p| p.name == n.project && p.forks.iter().any(|f| *f == n.fork))) {
+        if stop.load(Ordering::Relaxed) {
+            return;
+        }
         if !has_all(&note.text, &query.terms) {
             continue;
         }
@@ -617,6 +728,8 @@ fn search_code(query: &Query, places: &[Where], stop: &AtomicBool, found: &mut F
         for term in &query.terms {
             args.extend(["-e", term.as_str()]);
         }
+        // Do not walk the hidden archive a second time as source code.
+        args.extend(["--", ".", ":(exclude,glob)**/.*", ":(exclude,glob)**/.*/**"]);
         let Some(out) = git(&place.dir, &args, stop) else {
             failed.push(place.name.clone());
             continue;
@@ -658,11 +771,12 @@ fn search_code(query: &Query, places: &[Where], stop: &AtomicBool, found: &mut F
 /// Everything that holds every term of `query`, in the projects of `places` that it names.
 /// `threads` is the folder of saved conversations. `stop` ends the work early: what was found
 /// until then is returned and should be dropped by the caller.
-pub fn run(query: &Query, places: &[Where], notes: &[Note], threads: &Path, stop: &AtomicBool) -> Found {
+pub fn run(index: &mut Index, query: &Query, places: &[Where], notes: &[Note], threads: &Path, stop: &AtomicBool) -> Found {
     let mut found = Found::default();
     if query.terms.is_empty() || stop.load(Ordering::Relaxed) {
         return found;
     }
+    index.begin();
     let selected: Vec<Where>;
     let places = if let Some(want) = &query.project {
         selected = places.iter().filter(|p| p.name.to_lowercase().contains(want.as_str())).cloned().collect();
@@ -685,13 +799,13 @@ pub fn run(query: &Query, places: &[Where], notes: &[Note], threads: &Path, stop
             });
         }
         if query.wants(Source::Tasks) {
-            search_tasks(query, places, stop, &mut found);
+            search_tasks(index, query, places, stop, &mut found);
         }
         if query.wants(Source::Chats) {
-            search_chats(query, places, threads, stop, &mut found);
+            search_chats(index, query, places, threads, stop, &mut found);
         }
         if query.wants(Source::Notes) {
-            search_notes(query, places, notes, &mut found);
+            search_notes(query, places, notes, stop, &mut found);
         }
     });
     found.hits.extend(git.hits);
@@ -856,9 +970,12 @@ mod tests {
             std::fs::write(threads.join(format!("{}task-{n}.json", thread_prefix(dir.to_str().unwrap()))), serde_json::json!({"items": items}).to_string()).unwrap();
         }
         let places = vec![Where { name: "big".into(), dir: dir.to_str().unwrap().into(), tasks, forks: Vec::new() }];
+        // Time the queries on settled files, as in an existing archive.
+        std::thread::sleep(Duration::from_secs(3));
+        let mut index = Index::default();
         for typed in ["webhook signature", "\"webhook signature\"", "nothing-like-this"] {
             let began = std::time::Instant::now();
-            let found = run(&parse(typed), &places, &[], &threads, &AtomicBool::new(false));
+            let found = run(&mut index, &parse(typed), &places, &[], &threads, &AtomicBool::new(false));
             println!("{typed:?}: {} rows in {:?}", found.hits.len(), began.elapsed());
         }
         let _ = std::fs::remove_dir_all(&root);
@@ -928,7 +1045,7 @@ mod tests {
         }
 
         fn run(&self, typed: &str, notes: &[Note]) -> Found {
-            run(&parse(typed), &self.places, notes, &self.root.join("threads"), &AtomicBool::new(false))
+            run(&mut Index::default(), &parse(typed), &self.places, notes, &self.root.join("threads"), &AtomicBool::new(false))
         }
     }
 
@@ -940,6 +1057,75 @@ mod tests {
 
     fn count(found: &Found, source: Source) -> usize {
         found.hits.iter().filter(|h| h.source == source).count()
+    }
+
+    #[test]
+    fn a_warm_search_only_skips_definite_misses() {
+        let mut fx = Fixture::new("filters");
+        fx.places.truncate(1);
+        let place = &fx.places[0];
+        let task = Path::new(&place.tasks[0].path).join("task.md");
+        let threads = fx.root.join("threads");
+        let chat = threads.join(format!("{}project.json", thread_prefix(&place.dir)));
+        std::fs::write(&task, "café blue 12").unwrap();
+        std::fs::write(&chat, r#"{"items":[{"kind":"tool","text":"doing","detail":"\u006dain\nline"}]}"#).unwrap();
+        let mut index = Index::default();
+        let search = |index: &mut Index, typed: &str| run(index, &parse(typed), &fx.places, &[], &threads, &AtomicBool::new(false));
+        // Exercise the actual quiet interval, including its immediate reread path.
+        let started = Instant::now();
+        assert!(search(&mut index, "in:chats in:tasks absent").hits.is_empty());
+        std::thread::sleep(Duration::from_secs(3).saturating_sub(started.elapsed()));
+        assert!(search(&mut index, "in:chats in:tasks absent").hits.is_empty());
+        let dir = open_dir(task.parent().unwrap()).unwrap();
+        assert!(index.read(&dir, "task.md", Source::Tasks, &terms(&["unrelated"])).unwrap().is_none());
+        for typed in
+            ["in:tasks caFÉ", "in:tasks 12", "in:chats MAIN", "in:chats \"doing\nmain\"", "in:tasks blue", "in:chats project:ONE webhook"]
+        {
+            let result = search(&mut index, typed);
+            assert!(!result.hits.is_empty(), "{typed}");
+            assert_eq!(result, fx.run(typed, &[]), "{typed}");
+        }
+        // An exhausted index still reads the file and cannot grow.
+        let mut full = Index::default();
+        let metadata = task.metadata().unwrap();
+        for i in 0..INDEX_FILES {
+            let mut stamp = Stamp::of(Source::Chats, &metadata);
+            stamp.file.1 = i as u64;
+            full.files.insert(stamp, Box::new(Filter([0; 64])));
+        }
+        assert_eq!(search(&mut full, "in:tasks blue").hits.len(), 1);
+        assert_eq!(full.files.len(), INDEX_FILES);
+        // Even restoring mtime after a same-size edit cannot hide a new match.
+        let mtime = task.metadata().unwrap().modified().unwrap();
+        std::fs::write(&task, "café pink 12").unwrap();
+        File::options().write(true).open(&task).unwrap().set_modified(mtime).unwrap();
+        assert_eq!(search(&mut index, "in:tasks pink").hits.len(), 1);
+        let other = chat.with_extension("new");
+        std::fs::write(&other, r#"{"items":[{"kind":"agent","text":"replaced"}]}"#).unwrap();
+        std::fs::rename(&other, &chat).unwrap();
+        assert_eq!(search(&mut index, "in:chats replaced").hits.len(), 1);
+        std::fs::remove_file(&chat).unwrap();
+        std::fs::remove_file(&task).unwrap();
+        std::os::unix::fs::symlink("decision.md", task).unwrap();
+        assert!(search(&mut index, "in:chats replaced").hits.is_empty());
+        assert!(search(&mut index, "in:tasks pink").hits.is_empty());
+        index.started = Some(Instant::now() - Duration::from_secs(301));
+        index.begin();
+        assert!(index.files.is_empty());
+    }
+
+    #[test]
+    fn source_search_keeps_visible_untracked_files_and_skips_hidden_subtrees() {
+        let fx = Fixture::new("hidden");
+        let dir = Path::new(&fx.places[0].dir);
+        for name in ["src/sub/new.file.rs", "src/.quiet/hide.rs", "src/sub/.hide", ".hidden/inside.rs"] {
+            let path = dir.join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "boundaryneedle").unwrap();
+        }
+        let found = fx.run("in:files boundaryneedle", &[]);
+        assert_eq!(found.hits.len(), 1);
+        assert_eq!(found.hits[0].title, "src/sub/new.file.rs");
     }
 
     #[test]
@@ -1028,7 +1214,9 @@ mod tests {
         assert_eq!(count(&chats, Source::Chats), 4);
         // A removed project's conversations are not searched once it is not listed.
         let none: Vec<Where> = Vec::new();
-        assert!(run(&parse("webhook"), &none, &[], &fx.root.join("threads"), &AtomicBool::new(false)).hits.is_empty());
+        assert!(
+            run(&mut Index::default(), &parse("webhook"), &none, &[], &fx.root.join("threads"), &AtomicBool::new(false)).hits.is_empty()
+        );
         // More hits than a source shows are counted.
         for n in 0..PER_SOURCE + 3 {
             std::fs::write(dir.join(format!("src/f{n}.rs")), "// webhook signature again\n").unwrap();
@@ -1059,7 +1247,7 @@ mod tests {
         let names: Vec<&str> = odd.hits.iter().map(|h| h.title.as_str()).collect();
         assert_eq!(names, ["src/zz.rs"]);
         // A stopped search returns early.
-        let stopped = run(&parse("webhook"), &fx.places, &[], &fx.root.join("threads"), &AtomicBool::new(true));
+        let stopped = run(&mut Index::default(), &parse("webhook"), &fx.places, &[], &fx.root.join("threads"), &AtomicBool::new(true));
         assert!(stopped.hits.is_empty());
     }
 }

@@ -43,6 +43,7 @@ pub enum Pick {
 #[derive(Default)]
 pub struct TextSearch {
     typed: String,
+    index: Arc<std::sync::Mutex<crate::search::Index>>,
     archives: Option<Vec<(String, bool)>>,
     stop: Arc<std::sync::atomic::AtomicBool>,
     pub running: bool,
@@ -53,7 +54,7 @@ impl TextSearch {
     /// Stops the search in flight and drops what was found.
     pub fn forget(&mut self) {
         self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
-        *self = Self::default();
+        *self = Self { index: self.index.clone(), ..Self::default() };
     }
 }
 
@@ -636,8 +637,7 @@ impl Shell {
         let words = (self.run_menu == Some(MENU)).then(|| text_query(&typed)).flatten().map(str::to_string);
         let Some(words) = words else {
             if !self.text_search.typed.is_empty() || self.text_search.found.is_some() {
-                self.text_search.stop.store(true, Ordering::Relaxed);
-                self.text_search = TextSearch::default();
+                self.text_search.forget();
             }
             return;
         };
@@ -661,7 +661,7 @@ impl Shell {
                 return;
             }
             // What the app lists now, in the projects in view: only that is searched.
-            let Ok((places, notes, simulated)) = this.update(cx, |this: &mut Shell, _| {
+            let Ok((places, notes, simulated, index)) = this.update(cx, |this: &mut Shell, _| {
                 let shared = this.shared().clone();
                 let world = shared.world.lock().unwrap_or_else(|e| e.into_inner());
                 if this.mode == crate::ui::Mode::Live
@@ -702,7 +702,7 @@ impl Shell {
                         })
                     })
                     .collect();
-                (places, notes, this.mode == crate::ui::Mode::Demo)
+                (places, notes, this.mode == crate::ui::Mode::Demo, this.text_search.index.clone())
             }) else {
                 return;
             };
@@ -713,7 +713,10 @@ impl Shell {
                     if simulated {
                         crate::search::simulated(&query, &places)
                     } else {
-                        crate::search::run(&query, &places, &notes, &crate::search::threads_dir(), &flag)
+                        // Only the worker takes this lock. Canceled searches leave
+                        // complete filters for the next query, never partial results.
+                        let mut index = index.lock().unwrap_or_else(|e| e.into_inner());
+                        crate::search::run(&mut index, &query, &places, &notes, &crate::search::threads_dir(), &flag)
                     }
                 })
                 .await;

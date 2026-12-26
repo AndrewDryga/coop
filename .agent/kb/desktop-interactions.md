@@ -967,8 +967,14 @@ name, folder and membership again and sends through `send_review_message`, and o
 offer taken. Its replies link `<project>/<task id>` and `<project>/<fork>`. Shot hook:
 `COOP_GUI_TASKS=all-agent`, `all-agent=handoff`, `all-agent=out`.
 
-A leading `?` in the switcher is a text search (`views::switcher::text_query`, `search.rs`). There
-is no index and nothing is stored: `Shell::text_search_typed` waits 180 ms after the last key, then
+A leading `?` in the switcher is a text search (`views::switcher::text_query`, `search.rs`). The
+in-memory index retains at most 16,384 filters (8 MiB plus map overhead) for five
+minutes. Each filter records hashed three-byte sequences in searchable text,
+including decoded tool details. Possible matches and short or Unicode-only
+queries read the file. Every lookup still opens the current file without
+following links and checks its identity, size and times. A recent change,
+unstable read or incomplete scan cannot populate the index. Git skips dot
+paths on the way in, and the result filter still checks names. `Shell::text_search_typed` waits 180 ms after the last key, then
 `search::run` reads on a background thread and gives up when `TextSearch::stop` is set by newer
 text or by the palette closing (`shut_run_menu` calls `TextSearch::forget`). It searches only the
 projects in scope and only what the app lists: the files of listed tasks, the saved conversations
@@ -978,9 +984,8 @@ checkouts with one folder name stay apart), review notes held in `Shell::comment
 `git::reader` with fixed strings. `private_name` drops dot paths and names that look like
 credentials; coop notices in a conversation are not searched. A hit is `search::Place`, opened by
 the `Pick::Hit` arm of `switcher::open`, which goes through the same `open_task`, `open_fork`,
-`open_commit` and `open_link` checks as a click. A conversation hit opens the conversation, not the
-message. One search over 3,000 tasks, 300 conversations of 200 KB and 2,000 files took 0.95 s in a
-debug build (`search::tests::timing_on_a_large_archive`, ignored). In demo mode `search::simulated`
+`open_commit` and `open_link` checks as a click. A conversation hit uses the saved position and text mark to find the message.
+Measure repeat queries over 3,000 tasks, 300 conversations and 2,000 files with the ignored test `search::tests::timing_on_a_large_archive`. In demo mode `search::simulated`
 answers. Shot hook: `COOP_GUI_TASKS="key=cmd-p,type=?words,wait=1"`.
 
 `menu_card` keeps a menu inside the window by margins it measured on the frame before: `ml`/`mr`
@@ -1173,6 +1178,8 @@ marks resolved while the app was closed, removes the record. Read such an ID wit
 number.
 
 ## Changelog
+
+- 2026-12-25 — Recorded the bounded search filters and freshness checks.
 
 - 2026-12-25 — Documented the first watch update for projects with large archives.
 
