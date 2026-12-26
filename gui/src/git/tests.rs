@@ -1342,8 +1342,6 @@ fn a_diff_names_a_file_with_special_characters_by_its_real_name() {
 
 #[test]
 fn checkout_watch_tracks_edits_and_the_linked_index() {
-    use std::time::{Duration, Instant};
-
     let s = Scratch::new("checkout-watch");
     s.ok(&s.dir, &["init", "-q", "primary"]);
     let primary = s.dir.join("primary");
@@ -1352,49 +1350,75 @@ fn checkout_watch_tracks_edits_and_the_linked_index() {
     s.ok(&primary, &["commit", "-qm", "base"]);
     s.ok(&primary, &["worktree", "add", "-q", "../linked"]);
     let work = s.dir.join("linked");
+    verify_checkout_watch(&s, &work, &primary);
+    verify_checkout_watch(&s, &primary, &work);
+}
+
+fn verify_checkout_watch(s: &Scratch, work: &Path, other: &Path) {
+    use std::time::{Duration, Instant};
+
     let dir = work.to_str().unwrap();
-    // FSEvents can deliver the worktree's creation after we start watching.
-    // The window reinstalls a closed stream. Require all three notifications
-    // on one intact subscription, even if we have to replace the first one.
+    let repo = locate(work, true).unwrap();
+    let file = repo.work.join("one");
+    let index = repo.git_dir.join("index");
+    // Match the window's recovery when a late worktree creation closes the stream.
     for attempt in 0..2 {
         if attempt != 0 {
-            s.ok(&work, &["restore", "--staged", "--worktree", "one"]);
+            s.ok(work, &["restore", "--staged", "--worktree", "one"]);
         }
-        let (tx, rx) = async_channel::bounded(1);
-        let _watch = checkout::watch(dir, tx).unwrap();
-        let changed = || {
-            let until = Instant::now() + Duration::from_secs(5);
+        let (tx, rx) = async_channel::unbounded();
+        let _watch = checkout::watch_changes(dir, tx, Path::to_owned).unwrap();
+        // FSEvents can miss writes immediately after registration. Wait for a
+        // marker on this stream before performing any of the three real actions.
+        let marker = repo.work.join(format!(".watch-ready-{attempt}"));
+        let changed = |action: &str, expected: &Path| {
+            let ready = expected == marker;
+            let start = Instant::now();
+            // Native delivery under load can take ten seconds. This guards a
+            // missing event, not the latency of the window's refresh.
+            let timeout = Duration::from_secs(30);
+            let mut next = start;
             while !rx.is_closed() {
-                if rx.try_recv().is_ok() {
-                    return !rx.is_closed();
+                while let Ok(path) = rx.try_recv() {
+                    if path == expected {
+                        return !rx.is_closed();
+                    }
                 }
-                assert!(Instant::now() < until, "expected a native checkout notification");
+                assert!(start.elapsed() < timeout, "missing native notification for {action} at {expected:?}");
+                if ready && Instant::now() >= next {
+                    std::fs::write(&marker, "ready").unwrap();
+                    std::fs::remove_file(&marker).unwrap();
+                    next = Instant::now() + Duration::from_millis(250);
+                }
                 std::thread::sleep(Duration::from_millis(20));
             }
             false
         };
+        if !changed("watch registration", &marker) {
+            continue;
+        }
         assert!(checkout::list(dir).unwrap().is_empty());
         while rx.try_recv().is_ok() {}
-        std::fs::write(work.join("one"), "modified\n").unwrap();
-        if !changed() {
+        std::fs::write(&file, "modified\n").unwrap();
+        if !changed("edit", &file) {
             continue;
         }
         let before = checkout::inspect(dir).unwrap();
         assert_eq!(before.files[0].status, " M");
         assert!(checkout::preview(dir, &before.files[0]).unwrap().contains("+modified"));
         while rx.try_recv().is_ok() {}
-        s.ok(&work, &["add", "one"]);
-        if !changed() {
+        s.ok(work, &["add", "one"]);
+        if !changed("stage", &index) {
             continue;
         }
         assert_eq!(checkout::list(dir).unwrap()[0].status, "M ");
         while rx.try_recv().is_ok() {}
-        s.ok(&work, &["restore", "--staged", "--worktree", "one"]);
-        if !changed() {
+        s.ok(work, &["restore", "--staged", "--worktree", "one"]);
+        if !changed("restore", &file) {
             continue;
         }
         assert!(checkout::list(dir).unwrap().is_empty());
-        assert!(checkout::list(primary.to_str().unwrap()).unwrap().is_empty());
+        assert!(checkout::list(other.to_str().unwrap()).unwrap().is_empty());
         return;
     }
     panic!("native checkout watch closed twice on the same worktree");

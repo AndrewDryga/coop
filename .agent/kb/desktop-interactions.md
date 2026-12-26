@@ -6,8 +6,13 @@ sources: [internal/cli/acp_box_wait.go, internal/tasks/dir.go, gui/src/charts.rs
 updated: 2026-12-26
 ---
 
-The desktop app has its own Rust build. From `gui/`, `cargo test --locked` exercises
-shared controls and readers. `cargo build --locked` followed by
+The desktop app has its own Rust build. From the root, `make desktop-unit` runs
+the native checkout notification test alone and the other unit tests in parallel.
+Under heavy filesystem load macOS can miss a write even on a live subscription.
+The test waits for a marker, then requires the edited path, the right index
+and the restored path on the same subscription. An unrelated notice cannot pass it.
+
+From `gui/`, `cargo build --locked` followed by
 `target/debug/coop-gui --selftest` drives the hidden macOS window. Set
 `COOP_GUI_SNAPS` to an existing directory to inspect the rendered checkpoints.
 
@@ -1217,6 +1222,7 @@ number.
 
 ## Changelog
 
+- 2026-12-26 — Checked delivery of native checkout events separately from concurrent Git writes.
 - 2026-12-26 — Checked the sign-in tab, code entry, terminal echo and retry.
 - 2026-12-26 — Checked restored and repeated box requests, idle builds and the action handlers.
 - 2026-12-25 — Documented the native box review, comparison fallback and keyboard isolation.

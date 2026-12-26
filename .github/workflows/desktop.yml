@@ -58,8 +58,7 @@ jobs:
       # that click and type at a place in the window fail, 49 of 161 on the first run, while the
       # same build passes them all on a Mac with a display. Run it on such a Mac before a tag.
       - name: unit tests
-        working-directory: gui
-        run: cargo test --locked
+        run: make desktop-unit
       # The packaged app checks its own version, signature and macOS floor before the image is made.
       - name: disk image, signed ad hoc
         run: make desktop-dmg

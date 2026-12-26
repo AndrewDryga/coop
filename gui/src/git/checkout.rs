@@ -264,6 +264,16 @@ fn checkout_root(dir: &str) -> Result<super::Repo> {
 // Linked worktrees keep their index and refs outside the working directory.
 // Ignore Git's object store and transient locks, including those from readers.
 pub fn watch(dir: &str, changes: async_channel::Sender<std::time::Instant>) -> Result<RecommendedWatcher> {
+    watch_changes(dir, changes, |_| std::time::Instant::now())
+}
+
+// The window coalesces changes by time. The integration test observes the
+// path instead, so a delayed event cannot stand in for the edit under test.
+pub(super) fn watch_changes<T: Send + 'static>(
+    dir: &str,
+    changes: async_channel::Sender<T>,
+    notice: impl Fn(&Path) -> T + Send + 'static,
+) -> Result<RecommendedWatcher> {
     let repo = checkout_root(dir)?;
     let work = repo.work.clone();
     let common = repo.common.clone();
@@ -284,8 +294,8 @@ pub fn watch(dir: &str, changes: async_channel::Sender<std::time::Instant>) -> R
             // Close even a full channel so the next pass reinstalls the stream.
             Ok(e) if e.kind.is_access() => {}
             Ok(e) if !e.need_rescan() && !e.paths.contains(&repo.work) => {
-                if e.paths.iter().any(|p| relevant(p)) {
-                    let _ = changes.try_send(std::time::Instant::now());
+                if let Some(path) = e.paths.iter().find(|p| relevant(p)) {
+                    let _ = changes.try_send(notice(path));
                 }
             }
             _ => {

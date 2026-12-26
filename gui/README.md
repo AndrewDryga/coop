@@ -1414,7 +1414,7 @@ From `gui/` with the same Rust toolchain as `run`, run the focused tests and the
 ```sh
 go test ./blocked
 go build -o target/debug/coop-network-history ./blocked
-cargo test --locked
+make -C .. desktop-unit
 cargo build --locked
 target/debug/coop-gui --selftest
 target/debug/coop-gui --demo --page network --shot /tmp/network.png
