@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+<!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
+
 ## 20.0.3
 
 - **Sign in with Apple Container.** Adding an account or signing in again now starts the provider with network filtering enabled. This works in the Mac app and with `coop login`.
