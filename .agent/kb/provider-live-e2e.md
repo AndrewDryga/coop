@@ -3,7 +3,7 @@ name: provider-live-e2e
 description: Probe installed upstream CLIs with isolated read-only, native-resume, and task-completion workflows
 subsystem: testing
 sources: [Makefile, internal/agent/agent.go, internal/agent/claude.go, internal/agent/codex.go, internal/agent/antigravity.go, internal/agent/antigravity_usage.go, internal/agent/antigravity_credentials.go, internal/agent/grok.go, internal/box/image.go, internal/box/run.go, internal/testutil/liveprovider/credentials.go, internal/testutil/liveprovider/contract.go, internal/testutil/liveprovider/copytree.go, internal/testutil/liveprovider/orchestration.go, internal/testutil/liveprovider/cleanup.go, internal/cli/provider_live_e2e_test.go, internal/cli/provider_consult_live_e2e_test.go, internal/cli/provider_resume_live_e2e_test.go, internal/cli/provider_loop_live_e2e_test.go, internal/cli/provider_network_live_e2e_test.go, internal/loop/live_stream_probe.go, internal/loop/provider_accounts_live_e2e_test.go, internal/loop/provider_accounts_live_credentials_test.go, internal/cli/provider_loop_task_channel_live_test.go, internal/cli/provider_loop_task_observation_live_test.go, internal/acpproxy/e2e_test.go, internal/acpproxy/rpcclient_test.go, live_selection_test.go, internal/box/provider_network_live.go, internal/box/apple_acp_live.go, internal/applevm/seed.go]
-updated: 2026-12-25
+updated: 2026-12-26
 ---
 
 `make provider-live-e2e COOP_LIVE_TARGETS='...'` is the permissive prerequisite probe;
@@ -51,6 +51,8 @@ apart from cross-mount stat fields, binding the visible changes and administrati
 Git object integrity is checked separately; valid loose scratch/checkpoint objects are allowed.
 This compatibility fixture is not a proof of zero retained data in Git objects. Hidden-eval
 material isolation remains a separate staging/admission contract.
+The disposable task specifies one UTC commit using the configured Git identity.
+Even an amendment with the same message adds a second reflog entry.
 Commit-message diagnostics distinguish a missing file, unsafe/unreadable file, and
 contents differing from `HEAD`, without printing either message. A no-follow bounded
 read precedes the administrative walk; both still precede any Git command. The content
@@ -191,6 +193,8 @@ raw output; reproduce behavior in the deterministic fixture.
 
 ## Changelog
 
+- 2026-12-26 — Gave the live loop the exact commit command and checked that
+  a matching message still fails when the history contains an amendment.
 - 2026-12-25 — A real Claude session could resume but could not start the test
   server in its fresh home. Use the provider's mapped folder for both files.
 - 2026-12-14 — Check broker receipts separately and seed isolated Apple editor tests.

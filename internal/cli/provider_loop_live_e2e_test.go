@@ -61,7 +61,15 @@ func providerLoopLiveTaskBody(provider, marker string) string {
 		"kind": proposal.Kind, "title": proposal.Title, "context": proposal.Context,
 		"acceptance": proposal.Acceptance, "approach": proposal.Approach, "subtasks": proposal.Subtasks,
 	})
-	return fmt.Sprintf("# Live %s loop task\n\n**Context:** Exercise one real provider against co:op's task-completion contract.\n\n**Acceptance criteria:** Create `%s` containing exactly `%s` followed by one newline. Make no other tracked repository change. Run `git diff --check`, commit the file with subject `test: complete live loop task` and an exact `Coop-Task: %s` trailer, update state.md through tasks_update_state and append log.md, check off the subtask without changing its text, then complete this task through tasks_complete as the final action. Before completion, call tasks_propose exactly once successfully with these exact arguments: %s. Leave that generated proposal untouched in todo; do not work it.\n\n**Approach:** Perform only the mechanical steps above.\n\n## Subtasks\n- [ ] Create the marker, pass git diff --check, and commit the exact task-bound change\n", provider, file, marker, taskID, args)
+	return fmt.Sprintf("# Live %s loop task\n\n"+
+		"**Context:** Exercise one real provider against co:op's task-completion contract.\n\n"+
+		"**Acceptance criteria:** Create `%s` containing exactly `%s` followed by one newline. Make no other tracked repository change. "+
+		"Run `git diff --check` and stage only that file. Use the configured Git identity and run this command exactly once, without amending or making another commit:\n\n"+
+		"`TZ=UTC git commit -m 'test: complete live loop task' -m 'Exercise the provider loop completion contract.' -m 'Coop-Task: %s'`\n\n"+
+		"Update state.md through tasks_update_state and append log.md, check off the subtask without changing its text, then complete this task through tasks_complete as the final action. "+
+		"Before completion, call tasks_propose exactly once successfully with these exact arguments: %s. Leave that generated proposal untouched in todo; do not work it.\n\n"+
+		"**Approach:** Perform only the mechanical steps above.\n\n## Subtasks\n- [ ] Create the marker, pass git diff --check, and commit the exact task-bound change\n",
+		provider, file, marker, taskID, args)
 }
 
 func prepareProviderLoopLiveRepository(layout procharness.Layout, target agents.Target, marker string) error {
@@ -710,6 +718,18 @@ func TestProviderLoopLiveContract(t *testing.T) {
 		layout, before, target, marker := newCompleted(t)
 		if err := verifyProviderLoopLiveRepository(layout, before, target, marker); err != nil {
 			t.Fatal(err)
+		}
+	})
+	t.Run("rejects an amendment even when the final message matches", func(t *testing.T) {
+		layout, before, target, marker := newCompleted(t)
+		// Force a distinct commit even if both commands run in the same second.
+		env := []string{"GIT_COMMITTER_DATE=1672531200 +0000"}
+		if _, err := runProviderLoopLiveGitEnv(layout, env, "commit", "--amend", "--no-edit", "-q"); err != nil {
+			t.Fatal(err)
+		}
+		err := verifyProviderLoopLiveRepository(layout, before, target, marker)
+		if err == nil || !strings.Contains(err.Error(), "contains unexpected history") {
+			t.Fatalf("expected raw reflog rejection after amend, got %v", err)
 		}
 	})
 	t.Run("accepts a valid Git snapshot without changing completed work", func(t *testing.T) {
