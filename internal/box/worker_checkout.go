@@ -14,6 +14,7 @@ import (
 // A worker's files are private. Its lease, task snapshots and proposal
 // authority stay on the generation's registered workspace.
 type workerAssignment struct {
+	editorBase    *localGitBase
 	session       *sessionBinding
 	reviewKey     string
 	subjects      []string

@@ -15,6 +15,14 @@ import (
 	"github.com/AndrewDryga/coop/internal/safefile"
 )
 
+// CheckoutMoved reports a successful read of a different tip. A failed
+// Git command is never a signal to try another revision.
+type CheckoutMoved struct{ Head string }
+
+func (CheckoutMoved) Error() string {
+	return "the project changed while preparing the checkout. Try again after the commit finishes"
+}
+
 // CopyCheckGit builds a new store for a check, without visiting loose files in
 // the live object directory, sharing writable objects or running a checkout.
 // Keep the exact index (including sparse paths), refs and shallow boundary.
@@ -128,6 +136,11 @@ func copyCheckGit(ctx context.Context, super, source, dst, head string, withheld
 		return err
 	}
 	if actual, err := ObserveGit(ctx, dst, "rev-parse", "--verify", "HEAD^{commit}"); err != nil || string(actual) != head+"\n" {
+		if super == "" && err == nil {
+			if tip := strings.TrimSuffix(string(actual), "\n"); ValidObjectID(tip) {
+				return CheckoutMoved{Head: tip}
+			}
+		}
 		if super == "" && err != nil {
 			if _, empty, confirm := UnbornBranch(ctx, dst); confirm == nil && empty == head {
 				return nil

@@ -133,8 +133,9 @@ func OpenSessionCheckout(cfg *config.Config, rt runtime.Runtime, spec RunSpec, c
 	if err != nil {
 		return nil, RunSpec{}, checkpoint, err
 	}
+	var base localGitBase
 	if checkpoint == (SessionCheckpoint{}) {
-		base, err := sessionBase(spec.Ctx, spec.Repo)
+		base, err = sessionBase(spec.Ctx, spec.Repo)
 		if err != nil {
 			return nil, RunSpec{}, checkpoint, err
 		}
@@ -154,8 +155,26 @@ func OpenSessionCheckout(cfg *config.Config, rt runtime.Runtime, spec RunSpec, c
 		queues = slices.Clone(original.Queues)
 		binding.Queues, binding.recovery = queues, true
 	}
-	worker := workerAssignment{session: binding, localQueues: queues}
-	g, run, err := newWorkerCheckout(cfg, spec, checkpoint.Base, "", &workerRequest{worker, rt, checkpoint.Name}, forkspace.Identity{}, false)
+	return openSessionDraft(cfg, rt, spec, checkpoint, binding, base)
+}
+
+func openSessionDraft(cfg *config.Config, rt runtime.Runtime, spec RunSpec, checkpoint SessionCheckpoint, binding *sessionBinding, base localGitBase) (*GateCheckout, RunSpec, SessionCheckpoint, error) {
+	worker := workerAssignment{session: binding, localQueues: binding.Queues}
+	if checkpoint.Name == "" && spec.ActivityKind == forkspace.ExecutionACP && !base.Folder {
+		worker.editorBase = &base
+	}
+	open := func() (*GateCheckout, RunSpec, error) {
+		return newWorkerCheckout(cfg, spec, checkpoint.Base, "", &workerRequest{worker, rt, checkpoint.Name}, forkspace.Identity{}, false)
+	}
+	g, run, err := open()
+	// Only a fresh editor session can follow a concurrent commit. Start
+	// the whole copy over, including policy, staging and file checks.
+	if err != nil && worker.editorBase != nil {
+		if tip := movedEditorTip(spec, base, err); tip != "" {
+			checkpoint.Base, base.Head = tip, tip
+			g, run, err = open()
+		}
+	}
 	if err != nil {
 		return nil, RunSpec{}, checkpoint, err
 	}
@@ -167,6 +186,28 @@ func OpenSessionCheckout(cfg *config.Config, rt runtime.Runtime, spec RunSpec, c
 	}
 	checkpoint.Name = g.draft.record.Name
 	return g, run, checkpoint, nil
+}
+
+func movedEditorTip(spec RunSpec, base localGitBase, err error) string {
+	// errors.Join also wraps a single error. Never retry through an
+	// additional file copy, lease release or cleanup failure.
+	for {
+		group, ok := err.(interface{ Unwrap() []error })
+		if !ok || len(group.Unwrap()) != 1 {
+			break
+		}
+		err = group.Unwrap()[0]
+	}
+	moved, ok := err.(forkspace.CheckoutMoved)
+	if !ok || base.Folder || base.Unborn || base.Branch == "HEAD" || moved.Head == base.Head || spec.Ctx.Err() != nil {
+		return ""
+	}
+	base.Head = moved.Head
+	now, err := sessionBase(spec.Ctx, spec.Repo)
+	if err != nil || now != base || forkspace.CheckGitPublication(spec.Repo) != nil {
+		return ""
+	}
+	return now.Head
 }
 
 var ErrDeclinedSession = errors.New("the declined changes remain in the private checkout")

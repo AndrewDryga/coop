@@ -146,6 +146,7 @@ func (d *workerDraft) open(ctx context.Context, parent string, id forkspace.Iden
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
+	var freshStage string
 	d.resumed = err == nil
 	if worker.expected != "" && !d.resumed {
 		return nil, errors.New("worker publication is missing its checkout")
@@ -164,7 +165,9 @@ func (d *workerDraft) open(ctx context.Context, parent string, id forkspace.Iden
 		}
 		*withheld, shares.paths = r.Withheld, r.Shares
 	} else {
-		name, err := forkspace.MkdirTempIn(d.state, "checkout-")
+		// The deferred cleanup must observe the named return error.
+		var name string
+		name, err = forkspace.MkdirTempIn(d.state, "checkout-")
 		if err != nil {
 			return nil, err
 		}
@@ -173,6 +176,11 @@ func (d *workerDraft) open(ctx context.Context, parent string, id forkspace.Iden
 			if err != nil {
 				if _, e := d.state.Lstat(workerDraftFile); errors.Is(e, os.ErrNotExist) {
 					err = errors.Join(err, d.state.RemoveAll(name))
+					if freshStage != "" {
+						err = errors.Join(err, d.state.RemoveAll(freshStage))
+					}
+				} else if e != nil {
+					err = errors.Join(err, e)
 				}
 			}
 		}()
@@ -240,10 +248,18 @@ func (d *workerDraft) open(ctx context.Context, parent string, id forkspace.Iden
 			if err := d.state.Mkdir(stage, 0700); err != nil {
 				return nil, err
 			}
+			freshStage = stage
 		}
 		d.edits, err = openSourceBaseline(ctx, parent, dir, filepath.Join(base, stage), worker.views(), private, d.resumed, nil, g.FolderSession(), nil)
 		if err != nil {
 			return nil, err
+		}
+	}
+	if base := worker.editorBase; base != nil {
+		host := d.edits.Host
+		host.Head = base.Head // A concurrent commit is handled separately below.
+		if host != *base {
+			return nil, ErrHostFilesChanged
 		}
 	}
 	if worker.session == nil && d.edits != nil && (d.edits.Host.Branch == "HEAD" || d.edits.Host.Unborn) {
@@ -290,6 +306,9 @@ func (d *workerDraft) open(ctx context.Context, parent string, id forkspace.Iden
 		}
 	}
 	if e := d.edits; e != nil && (e.Incoming != nil || e.Host.Head != d.record.Base) {
+		if !d.resumed && e.Incoming == nil && worker.editorBase != nil {
+			return nil, forkspace.CheckoutMoved{Head: e.Host.Head}
+		}
 		return nil, errors.New("host changed during a parked task update, preserving both checkouts")
 	}
 	if !d.resumed {

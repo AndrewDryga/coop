@@ -86,6 +86,9 @@ func (a *app) lendEditor(ctx context.Context, cmd *exec.Cmd, env *[]string, prov
 		} else {
 			spec.TaskTools = a.sessionTaskTools(s.project, provider, os.Getpid())
 		}
+		if os.Getenv("COOP_DESKTOP_ACP") == "1" {
+			desktopACPStep("mounts")
+		}
 		owner, err := box.OpenEditorCheckout(a.cfg, a.rt, spec, s.key)
 		if err != nil {
 			return nil, err

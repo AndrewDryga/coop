@@ -23,6 +23,9 @@
 # vulnerability database, so an agent can build coop and run the gate in the box (the toolchain
 # comes from .agent/Dockerfile).
 box:
+  # Cargo and rust-analyzer rewrite these files during editor startup.
+  # Keep the Linux build cache separate from the Mac's.
+  private: [gui/target]
   egress: filtered
   egress_rules:
     - to: {domain: "proxy.golang.org"}

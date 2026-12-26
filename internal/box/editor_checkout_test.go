@@ -321,3 +321,60 @@ func TestForkEditorCheckout(t *testing.T) {
 	assertSource(t, spec.Repo, "source", "from editor")
 	assertSource(t, spec.ActivityRepo, "source", "start")
 }
+
+// The host commits after sessionBase and before the private copy pins its refs.
+func TestEditorCheckoutConcurrentCommit(t *testing.T) {
+	for _, test := range []string{"same branch", "other branch", "same tip", "index locked", "pinned shell"} {
+		t.Run(test, func(t *testing.T) {
+			cfg, rt, spec := editorFixture(t)
+			base, err := sessionBase(spec.Ctx, spec.Repo)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if test == "other branch" || test == "same tip" {
+				localFixtureGit(t, spec.Repo, "checkout", "-qb", "different")
+			}
+			if test == "pinned shell" {
+				spec.ActivityKind = forkspace.ExecutionInteractive
+			}
+			putHostFile(t, spec.Repo, "source", "new host content", 0644)
+			if test != "same tip" {
+				localFixtureGit(t, spec.Repo, "commit", "-qm", "advance", "--only", "source")
+			}
+			tip := localFixtureGit(t, spec.Repo, "rev-parse", "HEAD")
+			if test == "index locked" {
+				putHostFile(t, spec.Repo, ".git/index.lock", "busy", 0600)
+			}
+			key := "0123456789abcdef0123456789abcdef"
+			binding := &sessionBinding{Key: key, Kind: spec.ActivityKind, Session: spec.ActivitySession, Queues: []string{}}
+			g, _, saved, err := openSessionDraft(cfg, rt, spec, SessionCheckpoint{Key: key, Base: base.Head}, binding, base)
+			if g != nil {
+				defer g.Close()
+			}
+			if test == "same branch" {
+				joined := errors.Join(forkspace.CheckoutMoved{Head: tip}, os.ErrPermission)
+				if movedEditorTip(spec, base, joined) != "" {
+					t.Fatal("a second error was ignored")
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				if saved.Base != tip || localFixtureGit(t, g.dir, "rev-parse", "HEAD") != tip {
+					t.Fatal("stale checkout")
+				}
+				assertSource(t, g.dir, "source", "new host content")
+			} else if err == nil {
+				t.Fatal("changed assignment accepted")
+			}
+			files, err := os.ReadDir(filepath.Join(forkspace.StateDir(spec.Repo), "local-sessions", key))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, f := range files {
+				if name := f.Name(); saved.Name == "" || name != saved.Name && name != saved.Name+"-edits" && name != workerDraftFile {
+					t.Fatalf("orphaned %s", name)
+				}
+			}
+		})
+	}
+}
