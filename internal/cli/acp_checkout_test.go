@@ -65,7 +65,14 @@ func TestEditorLeaseProcess(t *testing.T) {
 	t.Setenv("HOME", cfg.ConfigDir)
 	t.Setenv("XDG_STATE_HOME", cfg.LocalDir)
 	rt := runtime.Runtime{Name: filepath.Join(cfg.ConfigDir, "docker")}
-	if err := os.WriteFile(rt.Name, []byte("#!/bin/sh\ncase \" $* \" in *' ps '*|*' network ls '*|*' volume ls '*) exit 0;; *) exit 2;; esac\n"), 0700); err != nil {
+	const docker = `#!/bin/sh
+case " $* " in
+  *' ps '*|*' network ls '*|*' volume ls '*) exit 0;;
+  *' container ls --all --no-trunc --format {{.ID}} --filter label=coop.sup=second ') exit 0;;
+  *) exit 2;;
+esac
+`
+	if err := os.WriteFile(rt.Name, []byte(docker), 0700); err != nil {
 		t.Fatal(err)
 	}
 	dir, git := gitRepo(t)
