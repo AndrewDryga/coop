@@ -222,6 +222,13 @@ prints in the same project to finish it. For example, to continue a rebase
 after resolving conflicts, run `coop run --resume-checkout <key> -- git rebase --continue`.
 If co:op stopped before printing the key, use `coop shell --list-checkouts`
 in the same project or fork. The list shows available keys, newest first.
+
+On Docker Desktop for Mac, Git can pause a rebase because it sees a file
+as changed just after replacing it. Open `coop shell --resume-checkout <key>`
+and check `git status` and `git diff`. If the tree is clean and Git says
+the rebase is still in progress, review the remaining steps before
+running `git rebase --continue`. Keep any edits you find.
+
 After a successful fresh shell or command, co:op can remove its private
 copy if it verifies that nothing changed, including ignored files and Git
 data. If that check exceeds 512 MiB, 100,000 entries or 128 directory

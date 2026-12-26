@@ -344,8 +344,13 @@ on file change notifications, enable polling so it notices replacements.</p>
 prints in the same project to finish it. For example, to continue a rebase
 after resolving conflicts, run <code>coop run --resume-checkout &lt;key&gt; -- git rebase --continue</code>.
 If co:op stopped before printing the key, use <code>coop shell --list-checkouts</code>
-in the same project or fork. The list shows available keys, newest first.
-After a successful fresh shell or command, co:op can remove its private
+in the same project or fork. The list shows available keys, newest first.</p>
+<p>On Docker Desktop for Mac, Git can pause a rebase because it sees a file
+as changed just after replacing it. Open <code>coop shell --resume-checkout &lt;key&gt;</code>
+and check <code>git status</code> and <code>git diff</code>. If the tree is clean and Git says
+the rebase is still in progress, review the remaining steps before
+running <code>git rebase --continue</code>. Keep any edits you find.</p>
+<p>After a successful fresh shell or command, co:op can remove its private
 copy if it verifies that nothing changed, including ignored files and Git
 data. If that check exceeds 512 MiB, 100,000 entries or 128 directory
 levels, co:op keeps the checkout. Interrupted commands keep theirs too.

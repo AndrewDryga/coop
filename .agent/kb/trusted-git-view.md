@@ -605,6 +605,13 @@ permission checks. Do not retry writes or grant permission to the old
 inode. Run the Apple subtest of TestFilesystemBoxRunRuntime after
 changing this path. A final read alone misses the stale interval.
 
+On a Docker Desktop bind mount, Git can stop the second pick of a
+rebase with a local changes warning. In the generated hooks fixture,
+`box.Run` mounts the disposable repository directly. There is no live
+sync writer. A plain Docker control showed a different inode in the
+index and on disk despite matching content, mode and mtime. Preserve the
+paused checkout for inspection. Never assume the warning is spurious.
+
 ### Box author warning
 
 The system settings belong to the image. The private launcher also applies saved settings and
@@ -613,6 +620,7 @@ after relay selection and before launching the workload, with diagnostics on std
 
 ## Changelog
 
+- 2026-12-26 — Compared the Docker rebase refusal with plain bind mounts and a tmpfs control.
 - 2026-12-26 — Recorded the Apple read retry and the live regression test after rechecking both save modes.
 - 2026-12-26 — All five explicit branch selection paths use the verified write. Checked
   staged, independent and ordinary resets with both timestamp orders. Pinned setup now
