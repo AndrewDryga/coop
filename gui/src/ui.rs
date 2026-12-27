@@ -14970,7 +14970,7 @@ fn link_message(plain: &[crate::markdown::Block], names: &crate::markdown::LinkN
     };
     for block in &mut blocks {
         match block {
-            Block::Text(rich) | Block::Heading(_, rich) | Block::Quote(rich) => placed(rich),
+            Block::Text(rich) | Block::Heading(_, rich) | Block::Quote { body: rich, .. } => placed(rich),
             Block::Checks(items) => items.iter_mut().for_each(|(_, rich)| placed(rich)),
             Block::Table { head, rows, .. } => head.iter_mut().chain(rows.iter_mut().flatten()).for_each(placed),
             _ => {}

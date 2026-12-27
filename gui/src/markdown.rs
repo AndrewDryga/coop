@@ -135,7 +135,11 @@ pub enum Block {
         rows: Vec<Vec<Rich>>,
         right: Vec<bool>,
     },
-    Quote(Rich),
+    Quote {
+        body: Rich,
+        depth: usize,
+        alert: Option<&'static str>,
+    },
     Checks(Vec<(bool, Rich)>),
     Rule,
     /// Pictures in a row, each with its caption and its file on this Mac. Two or more can be
@@ -278,7 +282,7 @@ pub fn link_names(blocks: &mut [Block], names: &LinkNames) {
     };
     for block in blocks {
         match block {
-            Block::Text(rich) | Block::Heading(_, rich) | Block::Quote(rich) => mark(rich),
+            Block::Text(rich) | Block::Heading(_, rich) | Block::Quote { body: rich, .. } => mark(rich),
             Block::Checks(items) => items.iter_mut().for_each(|(_, rich)| mark(rich)),
             Block::Table { head, rows, .. } => head.iter_mut().chain(rows.iter_mut().flatten()).for_each(&mark),
             _ => {}
@@ -552,7 +556,7 @@ fn parse_blocks(text: &str, base: Option<&Path>) -> Vec<Block> {
         let indent = line.len() - trimmed.len();
         i += 1;
 
-        if let Some(fence) = ["```", "~~~"].into_iter().find(|f| trimmed.starts_with(f)) {
+        if let Some(fence) = code_fence_start(trimmed) {
             flush(&mut blocks, &mut run);
             open = false;
             let lang = trimmed.trim_start_matches(['`', '~']).split_whitespace().next().unwrap_or("").to_lowercase();
@@ -687,16 +691,32 @@ fn parse_blocks(text: &str, base: Option<&Path>) -> Vec<Block> {
         if trimmed.starts_with('>') {
             flush(&mut blocks, &mut run);
             open = false;
-            let mut inner = vec![quoted(trimmed)];
+            let (depth, first) = quoted(trimmed, usize::MAX);
+            let (alert, first) = callout(first);
+            let mut inner = vec![first];
+            let mut fence = code_fence_start(first);
             while i < lines.len() && lines[i].trim_start().starts_with('>') {
-                inner.push(quoted(lines[i].trim_start()));
+                let (level, next) = quoted(lines[i].trim_start(), depth);
+                if level != depth {
+                    break;
+                }
+                if let Some(end) = fence {
+                    if next.trim_start().starts_with(end) {
+                        fence = None;
+                    }
+                } else if next.trim_start().starts_with('>') || callout(next).0.is_some() {
+                    break;
+                } else {
+                    fence = code_fence_start(next);
+                }
+                inner.push(next);
                 i += 1;
             }
             let mut rich = Rich::default();
             for block in parse_blocks(&inner.join("\n"), base) {
-                // A quote reads as one piece of writing: what is inside it is flattened.
+                // Keep each level selectable as one piece.
                 let piece = match block {
-                    Block::Text(r) | Block::Heading(_, r) | Block::Quote(r) => r,
+                    Block::Text(r) | Block::Heading(_, r) | Block::Quote { body: r, .. } => r,
                     Block::Code { body, .. } => Rich { spans: vec![(0..body.len(), MONO)], text: body, links: Vec::new() },
                     Block::Checks(items) => {
                         let mut all = Rich::default();
@@ -730,8 +750,8 @@ fn parse_blocks(text: &str, base: Option<&Path>) -> Vec<Block> {
                 }
                 append(&mut rich, &piece);
             }
-            if !rich.is_blank() {
-                blocks.push(Block::Quote(rich));
+            if alert.is_some() || !rich.is_blank() {
+                blocks.push(Block::Quote { body: rich, depth, alert });
             }
             continue;
         }
@@ -869,9 +889,29 @@ fn is_rule(line: &str) -> bool {
     packed.len() >= 3 && ["-", "*", "_"].iter().any(|c| packed.chars().all(|p| c.starts_with(p)))
 }
 
-fn quoted(line: &str) -> &str {
-    let rest = line.strip_prefix('>').unwrap_or(line);
-    rest.strip_prefix(' ').unwrap_or(rest)
+fn code_fence_start(line: &str) -> Option<&'static str> {
+    ["```", "~~~"].into_iter().find(|f| line.trim_start().starts_with(f))
+}
+
+fn quoted(mut line: &str, limit: usize) -> (usize, &str) {
+    let mut depth = 0;
+    while depth < limit
+        && let Some(rest) = line.trim_start().strip_prefix('>')
+    {
+        depth += 1;
+        line = rest.strip_prefix(' ').unwrap_or(rest);
+    }
+    (depth, line)
+}
+
+fn callout(line: &str) -> (Option<&'static str>, &str) {
+    if let Some((kind, body)) = line.trim_start().strip_prefix("[!").and_then(|s| s.split_once(']'))
+        && (body.is_empty() || body.starts_with(char::is_whitespace))
+        && let Some(name) = ["Note", "Tip", "Warning", "Important", "Caution"].into_iter().find(|name| kind.eq_ignore_ascii_case(name))
+    {
+        return (Some(name), body.trim_start());
+    }
+    (None, line)
 }
 
 pub fn is_table_rule(line: &str) -> bool {
@@ -1380,7 +1420,7 @@ pub fn selftest() -> Vec<String> {
         }
     };
     let text = |b: &Block| match b {
-        Block::Text(r) | Block::Heading(_, r) | Block::Quote(r) => r.text.clone(),
+        Block::Text(r) | Block::Heading(_, r) | Block::Quote { body: r, .. } => r.text.clone(),
         _ => String::new(),
     };
     let flags = |r: &Rich, word: &str| {
@@ -1405,9 +1445,12 @@ pub fn selftest() -> Vec<String> {
     expect("no spans in escapes", matches!(b.first(), Some(Block::Text(r)) if r.spans.is_empty()));
 
     let b = parse("# One\n## Two\ntext\n\n---\n\n> quoted\n> more\n", None);
-    expect("headings", matches!(&b[..], [Block::Heading(1, _), Block::Heading(2, _), Block::Text(_), Block::Rule, Block::Quote(_)]));
+    expect("headings", matches!(&b[..], [Block::Heading(1, _), Block::Heading(2, _), Block::Text(_), Block::Rule, Block::Quote { .. }]));
     let table = parse("> Item | Result\n> --- | ---\n> Check A | Passed\n> Check B | Pending", None);
-    expect("a quoted table keeps its rows", matches!(&table[..], [Block::Quote(r)] if r.text == "Item  ·  Result\nCheck A  ·  Passed\nCheck B  ·  Pending"));
+    expect(
+        "a quoted table keeps its rows",
+        matches!(&table[..], [Block::Quote { body: r, .. }] if r.text == "Item  ·  Result\nCheck A  ·  Passed\nCheck B  ·  Pending"),
+    );
     expect("quote joins", b.last().map(text).as_deref() == Some("quoted more"));
 
     let b = parse("- one\n- two\n  - nested\n\n1. First\n2. Second\n", None);
@@ -1627,6 +1670,24 @@ fn a_mention_inside_a_file_target_is_not_a_second_tag() {
     assert_eq!(message.spans.len(), 3);
 }
 
+#[test]
+fn callouts_preserve_inline_markup_and_quote_depth() {
+    for name in ["Note", "Tip", "Warning", "Important", "Caution"] {
+        for join in [" ", "\n> "] {
+            let input = format!("> [!{}]{join}**Read** `this`", name.to_uppercase());
+            assert!(matches!(&parse(&input, None)[..], [Block::Quote { alert: Some(kind), body, depth: 1 }]
+                if *kind == name && body.text == "Read this" && body.spans == [(0..4, BOLD), (5..9, MONO)]));
+        }
+    }
+    let fenced = parse("> ~~~\n> > literal\n> [!NOTE] code\n> ~~~", None);
+    assert!(matches!(&fenced[..], [Block::Quote { body, .. }] if body.text == "> literal\n[!NOTE] code"));
+    let b = parse("> [!OTHER] keep\n> > nested\n> back\n> [!TIP] hello\n> [!NOTE] next", None);
+    assert!(matches!(&b[..], [
+        Block::Quote { alert: None, body, depth: 1 }, Block::Quote { depth: 2, .. }, Block::Quote { depth: 1, .. },
+        Block::Quote { alert: Some("Tip"), .. }, Block::Quote { alert: Some("Note"), .. }
+    ] if body.text == "[!OTHER] keep"));
+}
+
 #[cfg(test)]
 mod link_tests {
     use super::*;
@@ -1687,7 +1748,7 @@ mod link_tests {
         };
         for block in blocks {
             match block {
-                Block::Text(rich) | Block::Heading(_, rich) | Block::Quote(rich) => mark(rich),
+                Block::Text(rich) | Block::Heading(_, rich) | Block::Quote { body: rich, .. } => mark(rich),
                 Block::Checks(items) => items.iter_mut().for_each(|(_, rich)| mark(rich)),
                 Block::Table { head, rows, .. } => head.iter_mut().chain(rows.iter_mut().flatten()).for_each(&mut mark),
                 _ => {}

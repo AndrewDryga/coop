@@ -6068,6 +6068,10 @@ fn guard_offer(
     }
 }
 
+fn quote_bar(color: gpui::Hsla) -> Div {
+    div().w(px(3.)).flex_none().rounded(px(theme::RADIUS_2)).bg(color)
+}
+
 /// Markdown blocks as they are read: writing that can be selected, headings by size, framed
 /// code with a copy button, tables as a grid, quotes behind a bar, check lists and rules.
 pub(super) fn rich_view(
@@ -6193,12 +6197,30 @@ pub(super) fn rich_view(
                 let frame = (gpui::ElementId::from(("md-table", uid)), shell.scroll(&format!("md-table-{}-{uid}", key.0)));
                 div().child(table_view(head, rows, right, frame, Some((uid, &mut *cx))))
             }
-            Block::Quote(rich) => div()
-                .max_w(px(theme::MEASURE))
-                .flex()
-                .gap(px(theme::SPACE_12))
-                .child(div().w(px(3.)).flex_none().rounded(px(theme::RADIUS_2)).bg(theme::white(0.16))) // wash: a quote's bar
-                .child(div().flex_1().min_w_0().text_color(theme::muted()).child(reader(part, rich, cx))),
+            Block::Quote { body, depth, alert } => {
+                let mut quote = div().max_w(px(theme::MEASURE)).flex().gap(px(theme::SPACE_12));
+                for _ in 1..(*depth).min(6) {
+                    quote = quote.child(quote_bar(theme::ring()));
+                }
+                if let Some(title) = *alert {
+                    let (glyph, color) = match title {
+                        "Tip" => (Glyph::Told, theme::success()),
+                        "Important" => (Glyph::Info, theme::ansi_magenta()),
+                        "Warning" => (Glyph::Warning, theme::warning()),
+                        "Caution" => (Glyph::Warning, theme::danger()),
+                        _ => (Glyph::Info, theme::ansi_blue()),
+                    };
+                    let heading = div().flex().items_center().gap(px(theme::SPACE_6)).type_base()
+                        .font_weight(FontWeight::SEMIBOLD).text_color(color).child(icon(glyph, theme::ICON_SM, color)).child(title);
+                    quote.child(quote_bar(color)).child(
+                        div().flex_1().min_w_0().flex().flex_col().gap(px(theme::SPACE_4))
+                            .child(heading).when(!body.text.is_empty(), |d| d.child(reader(part, body, cx))),
+                    )
+                } else {
+                    quote.child(quote_bar(theme::white(0.16)))
+                        .child(div().flex_1().min_w_0().text_color(theme::body()).child(reader(part, body, cx)))
+                }
+            }
             Block::Checks(items) => {
                 let mut list = div().max_w(px(theme::MEASURE)).flex().flex_col().gap(px(theme::SPACE_6));
                 for (k, (done, rich)) in items.iter().enumerate() {
