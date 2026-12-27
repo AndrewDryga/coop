@@ -1,7 +1,6 @@
 package tasks
 
 import (
-	"fmt"
 	"os"
 	"strings"
 	"unicode/utf8"
@@ -65,17 +64,6 @@ func shellJoin(argv []string) string {
 	return strings.Join(quoted, " ")
 }
 
-// hasYes reports whether args carry the -y/--yes confirmation-skip flag that destructive commands
-// accept to run unattended (distinct from --force, which overrides a safety guard, not the prompt).
-func hasYes(args []string) bool {
-	for _, a := range args {
-		if a == "-y" || a == "--yes" {
-			return true
-		}
-	}
-	return false
-}
-
 // lastLines returns the last n lines of s (trailing blank lines trimmed first).
 func lastLines(s string, n int) string {
 	lines := strings.Split(strings.TrimRight(s, "\n"), "\n")
@@ -117,34 +105,6 @@ func unknownSubcommandErr(family, verb string, valid []string) error {
 	return ui.UnknownCommandPath([]string{family, verb}, guess, false)
 }
 
-// unknownOptionErr refuses an option its command does not accept, suggesting the whole corrected
-// command when the typo has an obvious fix. command is the full owning path ("coop tasks claim");
-// valid is that command's real option list, so a suggestion can never name one it would refuse.
 func unknownOptionErr(option, command string, valid []string) error {
-	option, _, _ = strings.Cut(option, "=") // a value is not part of the name, and may be secret
-	if guess, _ := ui.Nearest(option, valid); guess != "" {
-		return ui.UnknownOptionNear(option, command, guess)
-	}
-	return ui.UnknownOption(option, command, "")
-}
-
-// flagValue parses one `--flag value` or `--flag=value` occurrence at args[i]. ok reports whether
-// args[i] names flag at all; ok can be true with a non-nil err (e.g. a bare trailing --flag with no
-// value). consumed is how many args[i:] elements the flag+value occupy (1 for `--flag=value`, 2 for
-// `--flag value`) — internal/cli/commands.go keeps its own copy, used across many
-// non-task flags.
-func flagValue(args []string, i int, flag string) (val string, consumed int, ok bool, err error) {
-	switch a := args[i]; {
-	case a == flag:
-		if i+1 >= len(args) || strings.HasPrefix(args[i+1], "-") {
-			return "", 0, true, fmt.Errorf("%s needs a value", flag)
-		}
-		return args[i+1], 2, true, nil
-	case strings.HasPrefix(a, flag+"="):
-		if v := strings.TrimPrefix(a, flag+"="); v != "" {
-			return v, 1, true, nil
-		}
-		return "", 0, true, fmt.Errorf("%s needs a value", flag)
-	}
-	return "", 0, false, nil
+	return ui.UnknownOptionAmong(option, command, valid)
 }

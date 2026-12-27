@@ -164,7 +164,7 @@ func actionableCause(actionable []taskLine) string {
 		if t.needsHost != "" {
 			hostCount++
 			if hostCount <= maxReportedTasks {
-				lines = append(lines, wrapDisplay(fmt.Sprintf("%s needs a host session: %s.", cleanDiagnosticLine(t.title), cleanDiagnosticLine(t.needsHost)), width)...)
+				lines = append(lines, ui.WrapLines(fmt.Sprintf("%s needs a host session: %s.", cleanDiagnosticLine(t.title), cleanDiagnosticLine(t.needsHost)), width)...)
 			}
 			continue
 		}
@@ -184,7 +184,7 @@ func actionableCause(actionable []taskLine) string {
 		if strings.HasPrefix(t.state, "in ") {
 			where = t.state
 		}
-		lines = append(lines, wrapDisplay(fmt.Sprintf("%s is back %s.", cleanDiagnosticLine(t.title), cleanDiagnosticLine(where)), width)...)
+		lines = append(lines, ui.WrapLines(fmt.Sprintf("%s is back %s.", cleanDiagnosticLine(t.title), cleanDiagnosticLine(where)), width)...)
 	}
 	ordinary := len(actionable)
 	for _, t := range actionable {
@@ -245,7 +245,7 @@ func printTaskList(items []taskLine) {
 			return
 		}
 		ui.Note("")
-		for _, line := range wrapDisplay(cleanDiagnosticLine(t.title), width) {
+		for _, line := range ui.WrapLines(cleanDiagnosticLine(t.title), width) {
 			ui.Note("  %s", line)
 		}
 		ui.Note("    %s", taskIdentity(t.id, t.scope))

@@ -342,11 +342,11 @@ pub fn open(shell: &mut Shell, pick: Pick, cx: &mut Context<Shell>) {
 /// The palette over the page: a large field, the rows found with what each is on the right, a
 /// heading where the other projects' rows begin, and a line of the keys that narrow the list.
 pub fn render(shell: &Shell, w: &World, window: &Window, cx: &mut Context<Shell>) -> AnyElement {
-    let index = index_for(shell, w);
     let typed = shell.menu_filter.read(cx).text();
     if let Some(words) = text_query(&typed) {
         return render_text_search(shell, words, window, cx);
     }
+    let index = index_for(shell, w);
     // Return in the filter opens the first row, so that row shows the highlight while it has focus.
     let filter_focused = shell.menu_filter.read(cx).focus_handle(cx).is_focused(window);
     let rows = found(&index, &typed, &shell.scope);
@@ -664,9 +664,10 @@ impl Shell {
             let Ok((places, notes, simulated, index)) = this.update(cx, |this: &mut Shell, _| {
                 let shared = this.shared().clone();
                 let world = shared.world.lock().unwrap_or_else(|e| e.into_inner());
-                if this.mode == crate::ui::Mode::Live
-                    && (query.wants(crate::search::Source::Tasks) || query.wants(crate::search::Source::Chats))
-                {
+                use crate::search::Source;
+                let tasks = query.wants(Source::Tasks) || query.wants(Source::Chats);
+                let notes = query.wants(Source::Notes);
+                if this.mode == crate::ui::Mode::Live && tasks {
                     this.text_search.archives = Some(this.search_archives(&world, &query));
                 }
                 let places: Vec<crate::search::Where> = world
@@ -676,32 +677,50 @@ impl Shell {
                     .map(|p| crate::search::Where {
                         name: p.name.clone(),
                         dir: p.path.clone(),
-                        tasks: p
-                            .tasks
-                            .iter()
-                            .map(|t| (t, t.state.label()))
-                            .chain(p.backlog.iter().map(|t| (t, "Backlog")))
-                            .map(|(t, state)| crate::search::TaskAt { id: t.id.clone(), title: t.title.clone(), state: state.to_string(), path: t.path.clone() })
-                            .collect(),
-                        forks: p.forks.iter().map(|f| f.name.clone()).collect(),
+                        tasks: if tasks {
+                            p.tasks
+                                .iter()
+                                .map(|t| (t, t.state.label()))
+                                .chain(p.backlog.iter().map(|t| (t, "Backlog")))
+                                .map(|(t, state)| crate::search::TaskAt {
+                                    id: t.id.clone(),
+                                    title: t.title.clone(),
+                                    state: state.to_string(),
+                                    path: t.path.clone(),
+                                })
+                                .collect()
+                        } else {
+                            Vec::new()
+                        },
+                        forks: if notes || query.wants(Source::Chats) {
+                            p.forks.iter().map(|f| f.name.clone()).collect()
+                        } else {
+                            Vec::new()
+                        },
                     })
                     .collect();
-                let notes: Vec<crate::search::Note> = this
-                    .comments
-                    .iter()
-                    .filter_map(|(landing, list)| match landing {
-                        crate::ui::Landing::Fork { project, name } => Some((project, name, list)),
-                        _ => None,
-                    })
-                    .flat_map(|(project, fork, list)| {
-                        list.iter().map(move |c| crate::search::Note {
-                            project: project.clone(),
-                            fork: fork.clone(),
-                            at: format!("{}:{}", c.file, c.line),
-                            text: std::iter::once(c.text.as_str()).chain(c.replies.iter().map(|r| r.text.as_str())).collect::<Vec<_>>().join("\n"),
+                let notes = if notes && this.mode == crate::ui::Mode::Live {
+                    this.comments
+                        .iter()
+                        .filter_map(|(landing, list)| match landing {
+                            crate::ui::Landing::Fork { project, name } => Some((project, name, list)),
+                            _ => None,
                         })
-                    })
-                    .collect();
+                        .flat_map(|(project, fork, list)| {
+                            list.iter().map(move |c| crate::search::Note {
+                                project: project.clone(),
+                                fork: fork.clone(),
+                                at: format!("{}:{}", c.file, c.line),
+                                text: std::iter::once(c.text.as_str())
+                                    .chain(c.replies.iter().map(|r| r.text.as_str()))
+                                    .collect::<Vec<_>>()
+                                    .join("\n"),
+                            })
+                        })
+                        .collect()
+                } else {
+                    Vec::new()
+                };
                 (places, notes, this.mode == crate::ui::Mode::Demo, this.text_search.index.clone())
             }) else {
                 return;

@@ -180,7 +180,7 @@ func (a *app) cmdInit(args []string) (int, error) {
 			preview.commit, preview.commitDigest = true, v
 			continue
 		}
-		if v, n, ok, e := flagValue(args, i, "--apply"); ok {
+		if v, n, ok, e := ui.FlagValue(args, i, "--apply"); ok {
 			if e != nil {
 				return 2, ui.MissingOptionValue("--apply", "coop init", "coop init --apply <digest> --json")
 			}
@@ -194,7 +194,7 @@ func (a *app) cmdInit(args []string) (int, error) {
 			servicesSet, servicesChooser = true, true
 			continue
 		}
-		if v, n, ok, e := flagValue(args, i, "--stack"); ok {
+		if v, n, ok, e := ui.FlagValue(args, i, "--stack"); ok {
 			if e != nil {
 				return 2, ui.MissingOptionValue("--stack", "coop init", "coop init --stack asdf")
 			}
@@ -207,7 +207,7 @@ func (a *app) cmdInit(args []string) (int, error) {
 			i += n - 1
 			continue
 		}
-		if v, n, ok, e := flagValue(args, i, "--services"); ok {
+		if v, n, ok, e := ui.FlagValue(args, i, "--services"); ok {
 			if e != nil {
 				return 2, ui.MissingOptionValue("--services", "coop init", "coop init --services postgres")
 			}
@@ -219,7 +219,7 @@ func (a *app) cmdInit(args []string) (int, error) {
 			i += n - 1
 			continue
 		}
-		if v, n, ok, e := flagValue(args, i, "--agents"); ok {
+		if v, n, ok, e := ui.FlagValue(args, i, "--agents"); ok {
 			initAgents := initAgentsOption()
 			if e != nil { // the list is required: say so with a valid example, not a bare "needs a value"
 				return 2, ui.MissingOptionValue(initAgents.flag, initAgents.command, initAgents.example)

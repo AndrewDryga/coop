@@ -78,14 +78,3 @@ func approve(prompt string, yes bool) bool {
 	}
 	return ui.Confirm(prompt, true)
 }
-
-// hasYes reports whether args carry the -y/--yes confirmation-skip flag that destructive commands
-// accept to run unattended (distinct from --force, which overrides a safety guard, not the prompt).
-func hasYes(args []string) bool {
-	for _, a := range args {
-		if a == "-y" || a == "--yes" {
-			return true
-		}
-	}
-	return false
-}

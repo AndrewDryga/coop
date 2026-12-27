@@ -342,7 +342,7 @@ func runCommandStart(args []string) int {
 	for i < len(args) && args[i] != "--" && strings.HasPrefix(args[i], "-") {
 		count := 1
 		for _, name := range runOptions {
-			if _, n, match, err := flagValue(args, i, name); match && err == nil {
+			if _, n, match, err := ui.FlagValue(args, i, name); match && err == nil {
 				count = n
 			}
 		}
@@ -672,7 +672,7 @@ func extractRepeatable(command string, args []string, flag, usage, example strin
 			return vals, append(rest, args[i:]...), nil
 		}
 		if args[i] == flag || strings.HasPrefix(args[i], flag+"=") {
-			v, n, _, e := flagValue(args, i, flag)
+			v, n, _, e := ui.FlagValue(args, i, flag)
 			if e != nil {
 				return nil, nil, ui.MissingRepeatableOptionValue(flag, command, usage, example)
 			}
@@ -824,28 +824,6 @@ func (a *app) cmdLogin(args []string) (int, error) {
 		return 2, err
 	}
 	return a.loginTo(t.Provider, acct)
-}
-
-// flagValue extracts the value of a value-bearing flag at args[i], handling both
-// `--flag value` and `--flag=value`. ok reports whether args[i] is this flag at all;
-// consumed is how many tokens it spans (1 or 2). It errors when the value is missing — the
-// flag is the last token, its value is another flag (a leading '-'), or `--flag=` is empty —
-// so a typo'd flag fails loudly instead of silently falling back to a default. Values for
-// coop's own flags never start with '-', so treating a '-' next token as "missing" is safe.
-func flagValue(args []string, i int, flag string) (val string, consumed int, ok bool, err error) {
-	switch a := args[i]; {
-	case a == flag:
-		if i+1 >= len(args) || strings.HasPrefix(args[i+1], "-") {
-			return "", 0, true, fmt.Errorf("%s needs a value", flag)
-		}
-		return args[i+1], 2, true, nil
-	case strings.HasPrefix(a, flag+"="):
-		if v := strings.TrimPrefix(a, flag+"="); v != "" {
-			return v, 1, true, nil
-		}
-		return "", 0, true, fmt.Errorf("%s needs a value", flag)
-	}
-	return "", 0, false, nil
 }
 
 // splitEqualsOptions rewrites --name=value into the two-argument form for the named options, so a

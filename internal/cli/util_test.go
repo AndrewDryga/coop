@@ -9,14 +9,15 @@ import (
 	"testing"
 
 	"github.com/AndrewDryga/coop/internal/forkspace"
+	"github.com/AndrewDryga/coop/internal/ui"
 )
 
 func TestHasYes(t *testing.T) {
-	if !hasYes([]string{"x", "--yes"}) || !hasYes([]string{"-y"}) {
-		t.Error("hasYes should detect --yes and -y")
+	if !ui.HasYes([]string{"x", "--yes"}) || !ui.HasYes([]string{"-y"}) {
+		t.Error("HasYes should detect --yes and -y")
 	}
-	if hasYes([]string{"x", "--yesss", "yes"}) {
-		t.Error("hasYes must match only the exact -y/--yes flags")
+	if ui.HasYes([]string{"x", "--yesss", "yes"}) {
+		t.Error("HasYes must match only the exact -y/--yes flags")
 	}
 }
 

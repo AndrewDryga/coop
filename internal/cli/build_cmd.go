@@ -233,7 +233,7 @@ func (a *app) buildPlanned(repo string, plan box.BuildPlan, fresh bool) ([]box.I
 func parseBuildMode(args []string) (*egress.Mode, error) {
 	var mode *egress.Mode
 	for i := 0; i < len(args); {
-		value, count, match, err := flagValue(args, i, "--egress")
+		value, count, match, err := ui.FlagValue(args, i, "--egress")
 		if !match {
 			return nil, extraArgErr(args[i], "coop build", "coop build [--egress <mode>]", []string{"--egress"})
 		}

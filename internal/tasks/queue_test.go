@@ -191,19 +191,19 @@ func TestExtractTasksFlags(t *testing.T) {
 func TestFlagValue(t *testing.T) {
 	ok := func(args []string, wantVal string, wantN int) {
 		t.Helper()
-		v, n, found, err := flagValue(args, 0, "--f")
+		v, n, found, err := ui.FlagValue(args, 0, "--f")
 		if !found || err != nil || v != wantVal || n != wantN {
-			t.Errorf("flagValue(%v) = (%q,%d,%v,%v), want (%q,%d,true,nil)", args, v, n, found, err, wantVal, wantN)
+			t.Errorf("ui.FlagValue(%v) = (%q,%d,%v,%v), want (%q,%d,true,nil)", args, v, n, found, err, wantVal, wantN)
 		}
 	}
 	ok([]string{"--f", "x"}, "x", 2)
 	ok([]string{"--f=x"}, "x", 1)
 	for _, bad := range [][]string{{"--f"}, {"--f", "-g"}, {"--f="}} {
-		if _, _, found, err := flagValue(bad, 0, "--f"); !found || err == nil {
-			t.Errorf("flagValue(%v) should be found with an error", bad)
+		if _, _, found, err := ui.FlagValue(bad, 0, "--f"); !found || err == nil {
+			t.Errorf("ui.FlagValue(%v) should be found with an error", bad)
 		}
 	}
-	if _, _, found, _ := flagValue([]string{"other"}, 0, "--f"); found {
+	if _, _, found, _ := ui.FlagValue([]string{"other"}, 0, "--f"); found {
 		t.Error("flagValue should not match an unrelated token")
 	}
 }

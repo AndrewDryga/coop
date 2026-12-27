@@ -100,14 +100,3 @@ func gitSignOut(ctx context.Context, stderr io.Writer, dir string, env []string,
 	}
 	return strings.TrimSpace(string(out)), err
 }
-
-// hasYes reports whether args carry the -y/--yes confirmation-skip flag that destructive commands
-// accept to run unattended (distinct from --force, which overrides a safety guard, not the prompt).
-func hasYes(args []string) bool {
-	for _, a := range args {
-		if a == "-y" || a == "--yes" {
-			return true
-		}
-	}
-	return false
-}

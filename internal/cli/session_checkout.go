@@ -28,7 +28,7 @@ func takeSessionResume(args []string) (string, []string, error) {
 			rest = append(rest, args[i:]...)
 			break
 		}
-		value, n, match, err := flagValue(args, i, "--resume-checkout")
+		value, n, match, err := ui.FlagValue(args, i, "--resume-checkout")
 		if !match {
 			rest = append(rest, args[i])
 			i++

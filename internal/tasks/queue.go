@@ -27,7 +27,7 @@ func ExtractTasksFlags(command string, args []string) (tasks []string, rest []st
 		if args[i] == "--" {
 			return tasks, append(rest, args[i:]...), nil
 		}
-		if v, n, ok, e := flagValue(args, i, "--tasks"); ok {
+		if v, n, ok, e := ui.FlagValue(args, i, "--tasks"); ok {
 			if e != nil {
 				return nil, nil, ui.MissingOptionValue("--tasks", command, command+" --tasks .agent/tasks")
 			}
@@ -46,7 +46,7 @@ func ExtractTasksFlags(command string, args []string) (tasks []string, rest []st
 // the friendly umbrella-project selector for the commands that create or list.
 func extractProjectFlag(args []string, command string) (projectName string, rest []string, err error) {
 	for i := 0; i < len(args); i++ {
-		if v, n, ok, e := flagValue(args, i, "--project"); ok {
+		if v, n, ok, e := ui.FlagValue(args, i, "--project"); ok {
 			if e != nil {
 				return "", nil, ui.MissingOptionValue("--project", command, command+" --project web"+projectExampleTail(command))
 			}

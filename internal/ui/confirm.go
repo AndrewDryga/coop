@@ -16,6 +16,16 @@ import (
 // come back from the same terminal. It lives here so the destructive verbs in every package — task
 // rm, profile rm, fork rm — ask the identical question with the identical default.
 
+// HasYes recognizes only the explicit confirmation flags, independently of --force.
+func HasYes(args []string) bool {
+	for _, a := range args {
+		if a == "-y" || a == "--yes" {
+			return true
+		}
+	}
+	return false
+}
+
 // ErrCancelled is a gate the human answered No to — an answer, not a failure, so a caller reports
 // what did not happen instead of a red error. ErrNeedsConfirmation is a gate nothing could answer
 // (piped, no --yes); a caller renders it as ConfirmationRequired with its own help route.

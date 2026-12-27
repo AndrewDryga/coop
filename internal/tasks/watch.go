@@ -88,10 +88,8 @@ type forkMerge struct {
 	ins, del int
 }
 
-// taskMerge is every task of a snapshot as the board reads it, in the snapshot's order, with the
-// forks whose finished work stands as one merge row.
+// taskMerge groups the forks whose finished work stands as one merge row.
 type taskMerge struct {
-	merged      []mergedTask
 	merges      []*forkMerge
 	folded      map[*forkMerge]int
 	mergeQueues map[*forkMerge][]string
@@ -99,10 +97,10 @@ type taskMerge struct {
 
 // mergeTasks reads who holds each task of snapshot and whether that holder is alive. The board and
 // each task's standing in JSON both come from it, so they cannot disagree.
-func mergeTasks(snapshot ProjectSnapshot) taskMerge {
+// With no board to populate, write standings directly and skip archived rows.
+func mergeTasks(snapshot ProjectSnapshot, board []mergedTask) taskMerge {
 	repo, now := snapshot.Repository, time.Now()
-	merged := make([]mergedTask, 0, len(snapshot.Tasks))
-	showQueues := len(snapshot.Queues) > 1
+	showQueues := board != nil && len(snapshot.Queues) > 1
 	project := filepath.Base(snapshot.Repository)
 	liveForks := liveForkGenerations(snapshot.Forks)
 	forkSystems := map[forkspace.Identity]string{}
@@ -127,7 +125,8 @@ func mergeTasks(snapshot ProjectSnapshot) taskMerge {
 		}
 	}
 	blockedForks := map[forkspace.Identity]bool{}
-	for _, task := range snapshot.Tasks {
+	for i := range snapshot.Tasks {
+		task := &snapshot.Tasks[i]
 		if task.Fork != nil && task.Phase == ForkAssignmentBlocked {
 			blockedForks[*task.Fork] = true
 		}
@@ -135,7 +134,11 @@ func mergeTasks(snapshot ProjectSnapshot) taskMerge {
 	folded := map[*forkMerge]int{}
 	mergeQueues := map[*forkMerge][]string{}
 	forkTargets := readForkTargets(snapshot)
-	for _, task := range snapshot.Tasks {
+	for i := range snapshot.Tasks {
+		task := &snapshot.Tasks[i]
+		if board == nil && task.Item.State == StateDone {
+			continue
+		}
 		m := mergedTask{Item: task.Item, phase: task.Phase}
 		if task.Item.State != StateTodo && task.ownerRecord != nil && task.ownerRecord.Kind != TaskOwnerFork {
 			record := *task.ownerRecord
@@ -204,9 +207,13 @@ func mergeTasks(snapshot ProjectSnapshot) taskMerge {
 			}
 			m.answered = answeredDecision(task.Item)
 		}
-		merged = append(merged, m)
+		if board != nil {
+			board[i] = m
+		} else {
+			task.Standing = m.standing(snapshot.GeneratedAt)
+		}
 	}
-	return taskMerge{merged: merged, merges: merges, folded: folded, mergeQueues: mergeQueues}
+	return taskMerge{merges: merges, folded: folded, mergeQueues: mergeQueues}
 }
 
 // TasksWatch is the live `coop tasks watch` board: every task across the configured queue(s) AND
@@ -226,8 +233,9 @@ func TasksWatch(host Host, repo string, rels []string, jsonOutput ...bool) (int,
 	read := func() boardRead {
 		snapshot := ReadProjectSnapshot(repo, roots)
 		project := filepath.Base(snapshot.Repository)
-		tm := mergeTasks(snapshot)
-		merged, merges, folded, mergeQueues := tm.merged, tm.merges, tm.folded, tm.mergeQueues
+		merged := make([]mergedTask, len(snapshot.Tasks))
+		tm := mergeTasks(snapshot, merged)
+		merges, folded, mergeQueues := tm.merges, tm.folded, tm.mergeQueues
 		// Only the terminal board needs queue order, wait notes and today's counts.
 		claims, waiting := claimRanks(snapshot.Tasks, roots)
 		doneToday := map[string]int{}
@@ -474,7 +482,8 @@ type forkTarget struct {
 
 func readForkTargets(snapshot ProjectSnapshot) forkTargetSet {
 	set := forkTargetSet{}
-	for _, task := range snapshot.Tasks {
+	for i := range snapshot.Tasks {
+		task := &snapshot.Tasks[i]
 		if task.Fork == nil || task.ownerRecord == nil || task.ownerRecord.Fork == nil || task.ownerRecord.Fork.Projection == "" {
 			continue
 		}
@@ -1132,29 +1141,24 @@ type TaskStanding struct {
 
 // FillStandings gives each task that is not done its standing on the board.
 func (s *ProjectSnapshot) FillStandings() {
-	merged := mergeTasks(*s).merged
-	sections := map[boardSection]string{sectionNow: "now", sectionStopped: "stopped", sectionNeedsYou: "needs_you", sectionUpNext: "up_next", sectionHidden: "merge"}
-	for i, m := range merged {
-		if m.State == StateDone {
-			continue
+	mergeTasks(*s, nil)
+}
+
+func (m mergedTask) standing(at time.Time) *TaskStanding {
+	sections := [...]string{sectionNow: "now", sectionStopped: "stopped", sectionNeedsYou: "needs_you", sectionUpNext: "up_next", sectionHidden: "merge"}
+	row := classifyTask(m)
+	standing := &TaskStanding{Section: sections[row.section], Reason: row.reason, Agent: m.agent, System: m.system,
+		Since: m.since.UTC(), Fix: nonNil(row.fix), Failure: row.failure}
+	switch m.lease.State {
+	case leaseBusy:
+		standing.Since = at.Add(-m.lease.Held)
+		if agent := knownTarget(m.lease.Target, m.lease.Provider); agent != "" {
+			standing.Agent = agent
 		}
-		row := classifyTask(m)
-		standing := &TaskStanding{Section: sections[row.section], Reason: row.reason, Agent: m.agent, System: m.system,
-			Since: m.since.UTC(), Fix: nonNil(row.fix), Failure: row.failure}
-		switch m.lease.State {
-		case leaseBusy:
-			standing.Since = s.GeneratedAt.Add(-m.lease.Held)
-			if agent := knownTarget(m.lease.Target, m.lease.Provider); agent != "" {
-				standing.Agent = agent
-			}
-		case leaseStalled:
-			standing.Since = s.GeneratedAt.Add(-m.lease.Quiet)
-		}
-		if m.since.IsZero() && m.lease.State != leaseBusy && m.lease.State != leaseStalled {
-			standing.Since = time.Time{}
-		}
-		s.Tasks[i].Standing = standing
+	case leaseStalled:
+		standing.Since = at.Add(-m.lease.Quiet)
 	}
+	return standing
 }
 
 func workingFor(d time.Duration) string {

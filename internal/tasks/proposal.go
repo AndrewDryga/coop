@@ -160,54 +160,56 @@ func realSubroot(base *os.Root, rel string, create bool, mode os.FileMode) (*os.
 	if filepath.IsAbs(rel) || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		return nil, errors.New("rooted task path escapes its workspace")
 	}
-	root, err := base.OpenRoot(".")
-	if err != nil {
-		return nil, err
-	}
 	if rel == "." {
-		return root, nil
+		return base.OpenRoot(".")
 	}
-	for _, component := range strings.Split(rel, string(filepath.Separator)) {
-		if component == "" || component == "." || component == ".." {
+	root := base
+	for component := range strings.SplitSeq(rel, string(filepath.Separator)) {
+		next, err := realChild(root, component, create, mode)
+		if root != base {
 			root.Close()
-			return nil, errors.New("invalid rooted task path component")
 		}
-		before, err := root.Lstat(component)
-		if create && errors.Is(err, os.ErrNotExist) {
-			if err := root.Mkdir(component, mode); err != nil && !errors.Is(err, os.ErrExist) {
-				root.Close()
-				return nil, err
-			}
-			before, err = root.Lstat(component)
-		}
-		if err != nil || !before.IsDir() || before.Mode()&os.ModeSymlink != 0 {
-			root.Close()
-			if err != nil {
-				return nil, err
-			}
-			return nil, fmt.Errorf("%q is a link or not a real directory", component)
-		}
-		next, err := openSubrootNoWait(root, component)
 		if err != nil {
-			root.Close()
 			return nil, err
 		}
-		after, err := next.Stat(".")
-		if err != nil || !os.SameFile(before, after) {
-			next.Close()
-			root.Close()
-			if err != nil {
-				return nil, err
-			}
-			if create {
-				return nil, errors.New("rooted task path changed while creating")
-			}
-			return nil, errors.New("rooted task path changed while opening")
-		}
-		root.Close()
 		root = next
 	}
 	return root, nil
+}
+
+func realChild(root *os.Root, component string, create bool, mode os.FileMode) (*os.Root, error) {
+	if component == "" || component == "." || component == ".." {
+		return nil, errors.New("invalid rooted task path component")
+	}
+	before, err := root.Lstat(component)
+	if create && errors.Is(err, os.ErrNotExist) {
+		if err := root.Mkdir(component, mode); err != nil && !errors.Is(err, os.ErrExist) {
+			return nil, err
+		}
+		before, err = root.Lstat(component)
+	}
+	if err != nil || !before.IsDir() || before.Mode()&os.ModeSymlink != 0 {
+		if err != nil {
+			return nil, err
+		}
+		return nil, fmt.Errorf("%q is a link or not a real directory", component)
+	}
+	next, err := openSubrootNoWait(root, component)
+	if err != nil {
+		return nil, err
+	}
+	after, err := next.Stat(".")
+	if err != nil || !os.SameFile(before, after) {
+		next.Close()
+		if err != nil {
+			return nil, err
+		}
+		if create {
+			return nil, errors.New("rooted task path changed while creating")
+		}
+		return nil, errors.New("rooted task path changed while opening")
+	}
+	return next, nil
 }
 
 func ensureForkProposalOutbox(authorityRepo string, owner ForkTaskOwner) error {

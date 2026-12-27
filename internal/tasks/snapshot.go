@@ -485,11 +485,11 @@ func readProjectSnapshot(repo string, roots []string, readQueue func(string) ([]
 		forks := forksOf[root]
 		slices.Sort(forks)
 		snapshot.Queues = append(snapshot.Queues, ProjectQueueSnapshot{Root: root, Label: label, ID: queueID, Counts: counts, Error: queueError, Forks: forks})
-		// A cold snapshot reads a log for every archived task. Overlap that
-		// work with the registry reads, keeping each result in queue order.
+		// Overlap screenshot and log reads with the registry reads, keeping queue order.
 		type history struct {
-			states []StatePeriod
-			blocks []BlockedPeriod
+			screenshots []string
+			states      []StatePeriod
+			blocks      []BlockedPeriod
 		}
 		histories := make([]history, len(items))
 		var logs sync.WaitGroup
@@ -497,7 +497,8 @@ func readProjectSnapshot(repo string, roots []string, readQueue func(string) ([]
 		for start := range readers {
 			logs.Go(func() {
 				for i := start; i < len(items); i += readers {
-					if read := items[i].periods; read != nil {
+					histories[i].screenshots = taskScreenshotsOf(items[i])
+					if read := items[i].instance; read != nil {
 						histories[i].states, histories[i].blocks = read.states, read.blocks
 						continue
 					}
@@ -525,7 +526,7 @@ func readProjectSnapshot(repo string, roots []string, readQueue func(string) ([]
 				Queue: root, QueueLabel: label, QueueID: queueID,
 				ID: item.ID, Title: item.Title, State: StateLabel(item.State), Path: item.Dir, Item: item,
 				WaitsOn: item.WaitsOn, NotBefore: item.NotBefore, NeedsHost: item.NeedsHost,
-				Screenshots: taskScreenshotsOf(item),
+				Screenshots: histories[i].screenshots,
 				Priority:    taskPriority(item), Rank: item.Rank, Labels: nonNil(item.Labels), Subtasks: taskSubtasks(item),
 				UpdatedAt: item.Updated.UTC(), Decisions: taskDecisions(root, item),
 			}
@@ -535,13 +536,9 @@ func readProjectSnapshot(repo string, roots []string, readQueue func(string) ([]
 			// queue identity read above (ReadTaskInstance fails the same way without one). A claim made
 			// on an earlier folder of the task shows as its claim, as the loop and claim judge it.
 			owner, owned, _, ownerErr := claimOf(ownerOf(item))
-			instance, err := TaskInstance{}, identityErr
-			if err == nil {
-				instance, err = instances[i], instanceErrs[i]
-			}
-			if err == nil {
-				view.Task = &instance
-				view.QueueID = instance.Ref.QueueID
+			if identityErr == nil && instanceErrs[i] == nil {
+				view.Task = &instances[i]
+				view.QueueID = view.Task.Ref.QueueID
 			}
 			if item.State == StateInProgress {
 				// Only a HELD lock is a lease (busy or stalled); an unleased task carries no field.
@@ -584,7 +581,7 @@ func readProjectSnapshot(repo string, roots []string, readQueue func(string) ([]
 			snapshot.Tasks = append(snapshot.Tasks, view)
 			if len(observations) != 0 {
 				if view.Task != nil {
-					key := durableKey{instance.Ref.QueueID, instance.Ref.TaskID}
+					key := durableKey{view.Task.Ref.QueueID, view.Task.Ref.TaskID}
 					taskIndexesByDurableKey[key] = append(taskIndexesByDurableKey[key], position)
 				}
 				taskIndexesByReadableID[item.ID] = append(taskIndexesByReadableID[item.ID], position)

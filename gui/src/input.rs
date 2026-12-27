@@ -832,13 +832,18 @@ impl TextInput {
         self.content.to_string()
     }
 
+    pub fn drawn_bounds(&self) -> Option<Bounds<Pixels>> {
+        self.last_bounds
+    }
+
     /// Where the last frame drew the field and the text it drew there, placeholder included.
     pub fn drawn(&self) -> Option<(Bounds<Pixels>, String)> {
+        let bounds = self.last_bounds?;
         let text = match &self.last_layout {
             Some(line) if !self.area => line.text.to_string(),
             _ => self.last_area.iter().map(|(_, line, _)| line.text.as_ref()).collect::<Vec<_>>().join("\n"),
         };
-        self.last_bounds.map(|bounds| (bounds, text))
+        Some((bounds, text))
     }
 
     fn tab_next(&mut self, _: &TabNext, window: &mut Window, cx: &mut Context<Self>) {
@@ -1699,11 +1704,11 @@ fn shape_area(
     Some(out)
 }
 
-fn kept<T: PartialEq, K: PartialEq, V: Clone>(slot: &Kept<T, K, V>, key: (T, K), make: impl FnOnce() -> Option<V>) -> Option<V> {
+fn kept<T: PartialEq, K: PartialEq, V: Clone>(slot: &Kept<T, K, V>, key: (T, K), make: impl FnOnce(&K) -> Option<V>) -> Option<V> {
     if let Some((_, value)) = slot.borrow().iter().find(|(was, _)| *was == key) {
         return Some(value.clone());
     }
-    let value = make()?;
+    let value = make(&key.1)?;
     let mut slot = slot.borrow_mut();
     slot.retain(|((text, _), _)| *text == key.0);
     if slot.len() == 3 {
@@ -1781,9 +1786,9 @@ impl Element for TextElement {
                     strikethrough: None,
                 };
                 let runs = styled_runs(text.len(), &run, &spans);
-                let key = (Same(text.clone()), (runs.clone(), font_size, width, line_height, least, snug));
-                kept(&measured, key, || {
-                    let lines = shape_area(window, &text, &runs, font_size, width, &shaped)?;
+                let key = (Same(text.clone()), (runs, font_size, width, line_height, least, snug));
+                kept(&measured, key, |(runs, ..)| {
+                    let lines = shape_area(window, &text, runs, font_size, width, &shaped)?;
                     // A snug reader is only as wide as its longest line, when no line wraps.
                     let width = if snug && lines.iter().all(|l| l.wrap_boundaries.is_empty()) {
                         lines.iter().map(|l| l.unwrapped_layout.width).fold(px(0.), |a, b| a.max(b)) + px(2.)
@@ -1889,9 +1894,9 @@ impl Element for TextElement {
                     input.columns.set((width / cell) as usize);
                 }
             }
-            let key = (Same(display_text.clone()), (runs.clone(), font_size, width, line_height));
-            let area = kept(&input.wrapped, key, || {
-                let shaped = shape_area(window, &display_text, &runs, font_size, width, &input.shaped)?;
+            let key = (Same(display_text.clone()), (runs, font_size, width, line_height));
+            let area = kept(&input.wrapped, key, |(runs, ..)| {
+                let shaped = shape_area(window, &display_text, runs, font_size, width, &input.shaped)?;
                 let mut area = Vec::new();
                 let (mut start, mut top) = (0usize, px(0.));
                 for line in shaped {
@@ -2631,20 +2636,20 @@ mod tests {
         let long = "a long document ".repeat(40);
         let (text, other) = (SharedString::from(long.clone()), SharedString::from(long));
         let at = |t: &SharedString, width: u32| (Same(t.clone()), width);
-        assert_eq!(kept(&slot, at(&text, 800), || make(1)), Some(1));
-        assert_eq!(kept(&slot, at(&text, 800), || make(2)), Some(1));
+        assert_eq!(kept(&slot, at(&text, 800), |_| make(1)), Some(1));
+        assert_eq!(kept(&slot, at(&text, 800), |_| make(2)), Some(1));
         // Layout asks at a second width in the same frame; both stay kept.
-        assert_eq!(kept(&slot, at(&text, 320), || make(3)), Some(3));
-        assert_eq!(kept(&slot, at(&text, 800), || make(4)), Some(1));
+        assert_eq!(kept(&slot, at(&text, 320), |_| make(3)), Some(3));
+        assert_eq!(kept(&slot, at(&text, 800), |_| make(4)), Some(1));
         assert_eq!(made.get(), 2);
         // Another copy of a long text is another text, even with the same letters, and the first
         // text's values are let go. A short text is the same by its letters.
         assert!(Same("short".into()) == Same(SharedString::from("short".to_string())));
-        assert_eq!(kept(&slot, at(&other, 800), || make(5)), Some(5));
+        assert_eq!(kept(&slot, at(&other, 800), |_| make(5)), Some(5));
         assert_eq!((made.get(), slot.borrow().len()), (3, 1));
         // A value that could not be made is not kept.
-        assert_eq!(kept(&slot, at(&other, 500), || None), None);
-        assert_eq!(kept(&slot, at(&other, 500), || make(6)), Some(6));
+        assert_eq!(kept(&slot, at(&other, 500), |_| None), None);
+        assert_eq!(kept(&slot, at(&other, 500), |_| make(6)), Some(6));
     }
 
     #[test]
@@ -2824,10 +2829,17 @@ pub fn link_spans(spans: Vec<(Range<usize>, u16)>, links: &[(Range<usize>, Strin
     cuts.sort_unstable();
     cuts.dedup();
     let mut out: Vec<(Range<usize>, u16)> = Vec::new();
+    // The ranges and cuts are in text order. Retire each finished span once.
+    let mut spans = spans.into_iter().peekable();
+    let mut links = links.iter().peekable();
     for pair in cuts.windows(2) {
         let (a, b) = (pair[0], pair[1]);
-        let style = spans.iter().find(|(r, _)| r.start <= a && b <= r.end).map(|(_, s)| *s).unwrap_or(0);
-        let style = if links.iter().any(|(r, _)| r.start <= a && b <= r.end) { style | crate::markdown::LINK } else { style };
+        while spans.next_if(|(r, _)| r.end <= a).is_some() {}
+        while links.next_if(|(r, _)| r.end <= a).is_some() {}
+        let mut style = spans.peek().filter(|(r, _)| r.start <= a).map_or(0, |(_, s)| *s);
+        if links.peek().is_some_and(|(r, _)| r.start <= a) {
+            style |= crate::markdown::LINK;
+        }
         match out.last_mut() {
             Some((last, kept)) if last.end == a && *kept == style => last.end = b,
             _ if style != 0 => out.push((a..b, style)),
@@ -2882,5 +2894,7 @@ mod web_link_tests {
         assert_eq!(link_spans(vec![], &links), [(4..10, link)]);
         assert_eq!(link_spans(vec![(0..6, 1), (8..12, 2)], &links), [(0..4, 1), (4..6, 1 | link), (6..8, link), (8..10, 2 | link), (10..12, 2)]);
         assert_eq!(link_spans(vec![(0..3, 1)], &[]), [(0..3, 1)]);
+        let links = [(0..2, "a".into()), (5..8, "b".into())];
+        assert_eq!(link_spans(vec![(3..6, 1)], &links), [(0..2, link), (3..5, 1), (5..6, 1 | link), (6..8, link)]);
     }
 }

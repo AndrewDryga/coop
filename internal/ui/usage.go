@@ -270,6 +270,21 @@ func ConfirmationRequired(command string) *UsageError {
 	}
 }
 
+// FlagValue reads --flag value or --flag=value. A match consumes one or two arguments.
+// A missing value, empty assignment or another flag in the value's place is an error.
+func FlagValue(args []string, i int, flag string) (val string, consumed int, ok bool, err error) {
+	if args[i] == flag {
+		if i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") {
+			return args[i+1], 2, true, nil
+		}
+	} else if v, found := strings.CutPrefix(args[i], flag+"="); !found {
+		return "", 0, false, nil
+	} else if v != "" {
+		return v, 1, true, nil
+	}
+	return "", 0, true, fmt.Errorf("%s needs a value", flag)
+}
+
 // MissingOptionValue refuses a recognized option whose REQUIRED value is absent. It says Example,
 // not "did you mean": nothing here proves which value was intended.
 func MissingOptionValue(option, command, example string) *UsageError {

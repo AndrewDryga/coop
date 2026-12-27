@@ -84,7 +84,7 @@ fn row_squares(added: u32, removed: u32) -> bool {
 pub fn show_row(shell: &mut Shell, row: usize) {
     shell.show_committed_files();
     let files = shell.open_files();
-    if let Some(file) = files.iter().find(|f| row >= f.row && row < f.end) {
+    if let Some(file) = file_of(&files, row).filter(|f| row < f.end) {
         shell.folded.insert(file.path.clone(), false);
         // The fold changes the virtual list. Scroll only after it has been reset.
         shell.diff_jump.set(Some(row));
@@ -117,8 +117,9 @@ fn next_step(shell: &Shell, files: &[FileSpan], current: usize, back: bool) -> O
     if shell.composing.is_some() || shell.replying.is_some() || shell.note_replying.is_some() {
         return None;
     }
-    let read: Vec<(bool, bool)> = files.iter().map(|f| (shell.is_viewed(f), shell.is_folded(f))).collect();
-    if let Some(i) = nearest_unviewed(&read, current, back) {
+    if let Some(i) =
+        nearest_unviewed(files.len(), current, back, |i| (shell.is_viewed(&files[i]), i == current && shell.is_folded(&files[i])))
+    {
         return Some((if back { "Previous unviewed" } else { "Next unviewed" }, files[i].row));
     }
     let at = shell.thread_at.get();
@@ -126,9 +127,7 @@ fn next_step(shell: &Shell, files: &[FileSpan], current: usize, back: bool) -> O
         .open_comments()
         .iter()
         .filter(|c| c.open() || c.state() == ThreadState::Draft || crate::model::stands(c))
-        .filter_map(|c| c.row)
-        .collect::<Vec<_>>()
-        .into_iter();
+        .filter_map(|c| c.row);
     match back {
         false => rows.min_by_key(|row| (*row <= at, *row)).map(|row| ("Next comment", row)),
         true => rows.max_by_key(|row| (*row < at, *row)).map(|row| ("Previous comment", row)),
@@ -136,13 +135,12 @@ fn next_step(shell: &Shell, files: &[FileSpan], current: usize, back: bool) -> O
 }
 
 /// The nearest file to read from the one at `current`, after it or with `back` before it, round
-/// the ends: one not viewed, and the one in view itself only while it is folded. `read` holds
-/// each file's (viewed, folded).
-fn nearest_unviewed(read: &[(bool, bool)], current: usize, back: bool) -> Option<usize> {
-    let n = read.len();
-    (1..=n)
-        .map(|offset| if back { (current + n - offset) % n } else { (current + offset) % n })
-        .find(|&i| !read[i].0 && (i != current || read[i].1))
+/// the ends. The current file is eligible only when folded.
+fn nearest_unviewed(n: usize, current: usize, back: bool, read: impl Fn(usize) -> (bool, bool)) -> Option<usize> {
+    (1..=n).map(|offset| if back { (current + n - offset) % n } else { (current + offset) % n }).find(|&i| {
+        let (viewed, folded) = read(i);
+        !viewed && (i != current || folded)
+    })
 }
 
 fn current_file(shell: &Shell, files: &[FileSpan]) -> usize {
@@ -173,7 +171,7 @@ pub fn advance(shell: &mut Shell, back: bool, cx: &mut Context<Shell>) {
     }
     let files = shell.open_files();
     if let Some((_, row)) = next_step(shell, &files, current_file(shell, &files), back) {
-        if files.iter().all(|f| f.row != row) {
+        if files.binary_search_by_key(&row, |f| f.row).is_err() {
             shell.thread_at.set(row);
         }
         show_row(shell, row);
@@ -1533,7 +1531,6 @@ fn diff_list(shell: &Shell, rows: Arc<Vec<DiffRow>>, project: &str, editor: Opti
             }
         });
     }
-    shell.diff_folds.set(folds);
     if let Some(row) = shell.diff_jump.take()
         && let Some(item_ix) = items.iter().position(|item| matches!(item, Item::Row(r) if *r == row))
     {
@@ -1941,42 +1938,13 @@ fn auto_review_failed(shell: &Shell, cx: &mut Context<Shell>) -> Option<Div> {
 /// The line above a diff: how many files are viewed, where the last review
 /// went, and the button that sends this one.
 fn review_bar(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
-    let fork = matches!(shell.landing, Some(Landing::Fork { .. }));
     let files = shell.open_files();
     let viewed = files.iter().filter(|f| shell.is_viewed(f)).count();
-    let note = &shell.review_note.read(cx).content;
+    let has_note = !shell.review_note.read(cx).content.trim().is_empty();
     let open = shell.run_menu == Some("review");
-    let draft = open.then(|| shell.review_draft(w, note)).flatten();
     let pending = shell.open_comments().iter().filter(|c| c.unsent()).count();
-    let count = pending + usize::from(!note.trim().is_empty());
-    // What Discard would drop: each unsent comment and reply, and the note.
-    let drops = (shell.open_comments().iter().map(Comment::unsent_parts).sum::<usize>(), !note.trim().is_empty());
-    let sent = shell.landing.as_ref().and_then(|l| shell.review_sent.get(l)).cloned().filter(|_| count == 0);
-    // What the review about to go out holds. It asks for changes only when a comment does.
-    let (changes, asks, replies) = review_counts(shell.open_comments());
-    // Comments on a commit that closed a task reopen that task.
-    let reopens = matches!(&draft, Some(ReviewDraft::Task { argv, .. }) if argv.get(2).is_some_and(|verb| verb == "reopen"));
-    let closed_task = matches!(&shell.landing, Some(Landing::Commit { project, sha }) if w.commit(project, sha).is_some_and(|c| !c.task.is_empty()));
-    let label = if reopens {
-        "Reopen the task"
-    } else if !fork {
-        "Send as a task"
-    } else if changes > 0 || !note.trim().is_empty() {
-        "Request changes"
-    } else {
-        "Send"
-    };
-    // On a fork, changes go to its loop as the task's next round; questions alone go to its agent.
-    let reworks = fork && (changes > 0 || !note.trim().is_empty());
-    let holds = review_summary(&[(changes, "code comment", "code comments"), (asks, "question", "questions"), (replies, "reply", "replies")], !note.trim().is_empty());
-    // An agent takes one message at a time: not while its loop runs or it is on the last comments.
-    let fork_busy = match &shell.landing {
-        Some(Landing::Fork { project, name }) => {
-            w.project(project).and_then(|p| p.forks.iter().find(|f| &f.name == name)).is_some_and(|f| shell.fork_loop_runs(project, f))
-                || shell.fork_thread(project, name).is_some_and(|t| t.busy())
-        }
-        _ => false,
-    };
+    let count = pending + usize::from(has_note);
+    let sent = shell.landing.as_ref().filter(|_| count == 0).and_then(|l| shell.review_sent.get(l)).cloned();
     let went = sent.map(|to| match &shell.landing {
         Some(Landing::Commit { project, .. }) => {
             let (project, id) = (project.clone(), to.clone());
@@ -2131,6 +2099,34 @@ fn review_bar(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
                         })),
                 )
                 .when(open, |d| {
+                    let fork = matches!(shell.landing, Some(Landing::Fork { .. }));
+                    let draft = shell.review_draft(w, &shell.review_note.read(cx).content);
+                    let drops = (shell.open_comments().iter().map(Comment::unsent_parts).sum::<usize>(), has_note);
+                    // What the review about to go out holds. It asks for changes only when a comment does.
+                    let (changes, asks, replies) = review_counts(shell.open_comments());
+                    // Comments on a commit that closed a task reopen that task.
+                    let reopens = matches!(&draft, Some(ReviewDraft::Task { argv, .. }) if argv.get(2).is_some_and(|verb| verb == "reopen"));
+                    let closed_task = matches!(&shell.landing, Some(Landing::Commit { project, sha }) if w.commit(project, sha).is_some_and(|c| !c.task.is_empty()));
+                    let label = if reopens {
+                        "Reopen the task"
+                    } else if !fork {
+                        "Send as a task"
+                    } else if changes > 0 || has_note {
+                        "Request changes"
+                    } else {
+                        "Send"
+                    };
+                    // On a fork, changes go to its loop as the task's next round; questions alone go to its agent.
+                    let reworks = fork && (changes > 0 || has_note);
+                    let holds = review_summary(&[(changes, "code comment", "code comments"), (asks, "question", "questions"), (replies, "reply", "replies")], has_note);
+                    // An agent takes one message at a time: not while its loop runs or it is on the last comments.
+                    let fork_busy = match &shell.landing {
+                        Some(Landing::Fork { project, name }) => {
+                            w.project(project).and_then(|p| p.forks.iter().find(|f| &f.name == name)).is_some_and(|f| shell.fork_loop_runs(project, f))
+                                || shell.fork_thread(project, name).is_some_and(|t| t.busy())
+                        }
+                        _ => false,
+                    };
                     d.child(
                         gpui::deferred(
                             review_menu(&shell.review_note, holds, (count > 0 && !shell.sending).then_some(drops), shell.discard_asked, Shell::discard_review, crate::voice::tools(shell, 4, cx), div()
@@ -9034,6 +9030,9 @@ mod shipped_tests {
 
     #[test]
     fn the_file_arrows_go_to_the_nearest_unviewed_file_either_way_round_the_ends() {
+        fn nearest_unviewed(read: &[(bool, bool)], current: usize, back: bool) -> Option<usize> {
+            super::nearest_unviewed(read.len(), current, back, |i| read[i])
+        }
         // (viewed, folded) for five files; files 1 and 3 are not viewed.
         let read = [(true, true), (false, false), (true, true), (false, false), (true, true)];
         assert_eq!(nearest_unviewed(&read, 2, false), Some(3));
@@ -9769,6 +9768,11 @@ mod layout_tests {
         reanchor(&mut found, &both);
         reanchor(&mut found, &[]);
         assert!(crate::model::stands(&found[0]));
+        // Repeated paths contribute to one checksum. A tied quote keeps its first row.
+        both.extend(diff("a.txt", &["one"]));
+        reanchor(&mut found, &both);
+        assert!(found[0].outdated);
+        assert_eq!(found[0].row, Some(1));
         // Its own file's change does not, even where its line is the same.
         reanchor(&mut found, &diff("a.txt", &["one", "two"]));
         assert!(!crate::model::stands(&found[0]) && found[0].row.is_some());

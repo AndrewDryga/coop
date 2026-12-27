@@ -3,7 +3,7 @@ name: acp-carry-echo
 description: Best-effort cross-provider context is injected once, and hidden from the editor both in its live echo (exact text) and in a later replay (fixed format)
 subsystem: acp
 sources: [internal/acpctl/control.go, internal/acpctl/replay.go, internal/acpproxy/proxy.go, internal/acpctl/control_test.go, internal/acpctl/carry_queue_test.go, internal/acpctl/replay_test.go, internal/acpproxy/scripted_matrix_e2e_test.go, internal/acpproxy/scripted_reopen_e2e_test.go, internal/acpproxy/e2e_test.go]
-updated: 2026-12-18
+updated: 2026-12-26
 ---
 
 `SessionRecreated` arms one budgeted plain-text history block for the next admitted prompt; tool
@@ -43,7 +43,11 @@ split a replayed message. A load parked for a box passes the hook twice; one req
 The text says nothing about the load succeeding, and Zed drops the thread of a failed load (`remove_session`), so
 a failure only gives back what the message took: start problems and queued notices go to the next thread.
 
+The end marker can straddle chunks. Search from the possible overlap with the previous
+chunk and retain the original frames so a near miss can be released byte for byte.
+
 ## Changelog
+- 2026-12-26 - Recorded the replay boundary and preservation of held frames.
 - 2026-11-04 - the owner saw a reopen's start message under the last reply; it now goes before the request, after reading that Zed accepts it
 - 2026-11-04 - a reopened thread showed the block as the person's words, since the exact-text filter lives in memory for one turn; added the format-based replay filter and moved the start message for a reopen after the answer
 - 2026-09-12 - strict live switching into Grok exposed an additional runningText echo; added exact armed-block filtering and empty-queue/metadata/terminal regressions, preserving the strict live visibility assertion

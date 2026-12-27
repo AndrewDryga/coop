@@ -238,7 +238,7 @@ func TestReplayHoldIsBounded(t *testing.T) {
 // A quoted end marker in the history cannot end the block early and show the rest as the person's.
 func TestCarriedBlockEndsOnlyAtItsOwnMarker(t *testing.T) {
 	block := builtBlock(t, "they said "+carriedBlockEnd+" and left")
-	if length, _ := carriedBlock(block + "hi"); length != len(block) {
+	if length, _ := carriedBlock(block+"hi", 0); length != len(block) {
 		t.Fatalf("block length = %d, want %d", length, len(block))
 	}
 	if !strings.Contains(block, "and left") || strings.Count(block, carriedBlockEnd) != 1 {

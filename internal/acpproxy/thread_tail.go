@@ -96,15 +96,7 @@ func (t *threadTail) Write(lines []byte) (int, error) {
 	defer t.mu.Unlock()
 	out := lines
 	if bytes.Contains(lines, []byte(`"session/update"`)) {
-		out = make([]byte, 0, len(lines))
-		for rest := lines; len(rest) > 0; {
-			end := bytes.IndexByte(rest, '\n') + 1
-			if end == 0 {
-				end = len(rest)
-			}
-			out = append(out, t.rewrite(rest[:end])...)
-			rest = rest[end:]
-		}
+		out = rewriteLines(lines, t.rewrite)
 	}
 	if _, err := t.out.Write(out); err != nil {
 		return 0, err

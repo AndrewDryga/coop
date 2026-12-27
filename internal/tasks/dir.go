@@ -72,11 +72,9 @@ type Item struct {
 	// noScreenshots says a kept done task's folder held no screenshots folder when it was read,
 	// and the folder has not changed since (see archive_cache.go).
 	noScreenshots bool
-	// instance is the task's identity as its folder held it when the item was read, kept only by a
+	// instance holds the task's identity and log as its folder held it when the item was read, kept only by a
 	// read that asked for it (readTaskTreeWithInstances), so a snapshot opens each folder once.
 	instance *readInstance
-	// periods is the task's log read the same way, for the snapshot's state and blocked periods.
-	periods *readPeriods
 	// NotBefore is frontmatter `not_before:`, the time this task must not start before (wait.go).
 	// Zero without one, and for a value that is not an RFC 3339 time: a typo must not hide a task
 	// for good, so such a task does not wait, and coop tasks lint names the value.
@@ -604,14 +602,10 @@ func parseTaskEntry(folder *os.Root, stateDir, name, state string) (Item, bool, 
 	return parseTaskFolderIn(root, filepath.Join(stateDir, name), state)
 }
 
-// readPeriods is what taskPeriods reads of a task's log.
-type readPeriods struct {
-	states []StatePeriod
-	blocks []BlockedPeriod
-}
-
-// readInstance is what taskInstanceAt reads of a task folder, or why it could not.
+// readInstance keeps the identity and periods read through one open task folder.
 type readInstance struct {
+	states     []StatePeriod
+	blocks     []BlockedPeriod
 	taskID     string
 	generation TaskGeneration
 	err        error
@@ -641,8 +635,7 @@ func parseTaskEntryWithInstance(folder *os.Root, stateDir, name, state string) (
 		read.generation, read.err = folderGeneration(item.Dir, info)
 	}
 	item.instance = read
-	item.periods = &readPeriods{}
-	item.periods.states, item.periods.blocks = taskPeriodsIn(root, item)
+	read.states, read.blocks = taskPeriodsIn(root, item)
 	return item, ok, nil
 }
 

@@ -220,7 +220,7 @@ func approveIgnoredFile(ctx context.Context, repo, value string, share bool, con
 // approveValueFlag reads one of coop approve's options that take a value.
 func approveValueFlag(args []string, i int) (name, value string, consumed int, ok bool, err error) {
 	for _, name := range approveValueOptions {
-		if value, consumed, ok, err := flagValue(args, i, name); ok {
+		if value, consumed, ok, err := ui.FlagValue(args, i, name); ok {
 			return name, value, consumed, ok, err
 		}
 	}

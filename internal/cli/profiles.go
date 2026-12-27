@@ -275,7 +275,7 @@ func (a *app) profilePath(agent, profile string, rest []string) (int, error) {
 				return 2, extraArgErr(x, "coop credentials", fmt.Sprintf("coop credentials %s %s rm [--yes]", agent, profile), []string{"--yes", "-y"})
 			}
 		}
-		return a.removeProfile(agent, profile, hasYes(rest))
+		return a.removeProfile(agent, profile, ui.HasYes(rest))
 	default:
 		suggestion := ""
 		if guess, ok := nearestCommand(rest[0], []string{"default", "rm", "export", "import"}); ok {

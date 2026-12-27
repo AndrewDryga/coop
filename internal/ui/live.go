@@ -249,10 +249,9 @@ func clip(s string, n int) string {
 	if n <= 0 {
 		return ""
 	}
-	var b strings.Builder
 	vis, styled, linked := 0, false, false
 	for i := 0; i < len(s); {
-		if s[i] == '\033' { // copy a whole escape without counting it as width
+		if s[i] == '\033' { // skip a whole escape without counting it as width
 			j := i + 1
 			switch {
 			case j < len(s) && s[j] == '[': // CSI: ESC [ <params 0x20-0x3f> <final 0x40-0x7e>
@@ -277,22 +276,21 @@ func clip(s string, n int) string {
 				j++ // another escape; skip the next byte
 				styled = true
 			}
-			b.WriteString(s[i:j])
 			i = j
 			continue
 		}
 		r, size := utf8.DecodeRuneInString(s[i:])
 		w := RuneWidth(r)
 		if vis+w > n {
+			s = s[:i]
 			if linked {
-				b.WriteString("\033]8;;\033\\")
+				s += "\033]8;;\033\\"
 			}
 			if styled {
-				b.WriteString("\033[0m")
+				s += "\033[0m"
 			}
-			return b.String()
+			return s
 		}
-		b.WriteString(s[i : i+size])
 		vis += w
 		i += size
 	}

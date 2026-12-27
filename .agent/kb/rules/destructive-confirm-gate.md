@@ -4,7 +4,7 @@ description: "every unrecoverable delete routes through the one shared `ui.Destr
 scope: security
 sources: [internal/ui/confirm.go, internal/box/reclaim.go, internal/box/derived_image.go, internal/box/sweep.go, internal/box/network_recover.go, internal/networkstate/execution_retention.go, internal/networkstate/snapshot_retention.go, internal/box/image.go, internal/box/network_setup.go]
 check: "none"
-updated: 2026-12-18
+updated: 2026-12-26
 ---
 
 # Every unrecoverable delete goes through the one shared confirmation gate
@@ -26,7 +26,7 @@ human action" with nothing mechanical enforcing it, and `fork merge` had already
 `approve()` precedent. Divergent per-command prompts are how one of them ends up with no prompt at all.
 
 **How to apply:**
-- A new destructive verb → gate it with `ui.DestroyGate(<blast-radius phrase>, hasYes(args))` immediately
+- A new destructive verb → gate it with `ui.DestroyGate(<blast-radius phrase>, ui.HasYes(args))` immediately
   before the delete; return `ui.DeclineExit(err)` with its error: 1 when the person answered no
   (nothing changed, and the command itself was fine), 2 only when nothing could answer and the run
   needs `--yes`. Print what was kept ("Cancelled. The fork was kept."). Add `--yes`/`-y` to the
@@ -95,6 +95,7 @@ human action" with nothing mechanical enforcing it, and `fork merge` had already
 See also [[destructive-verb-rm]] (the verb is named `rm`) and [[bare-subcommand-shows-help]].
 
 ## Changelog
+- 2026-12-26 - Pointed the confirmation example at the shared exact-flag helper. Fork removal reads the same two flags in its option parser.
 - 2026-11-06 — a declined gate exits 1, not 2 (`ui.DeclineExit`): exit 2 is a usage error, and a
   person's no is not one. Swept every gate: coop tasks rm (one task, --all-done, across queues),
   coop backlog rm, coop credentials rm, coop down --delete-volumes, coop fork --fresh, coop fork rm

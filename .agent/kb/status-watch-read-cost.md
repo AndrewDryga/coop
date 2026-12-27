@@ -2,8 +2,8 @@
 name: status-watch-read-cost
 description: what one coop status read costs, what the watch stamps, and where the project record lives
 subsystem: cli
-sources: [internal/tasks/archive_cache.go, internal/cli/status.go, internal/cli/status_containers.go, internal/cli/status_git.go, internal/runtime/container_use.go, internal/runtime/docker.go, internal/forkctl/status.go, internal/loop/telemetry.go, internal/box/known_projects.go, internal/tasks/dtos.go, internal/tasks/snapshot.go]
-updated: 2026-12-20
+sources: [internal/tasks/archive_cache.go, internal/cli/status.go, internal/cli/status_containers.go, internal/cli/status_git.go, internal/runtime/container_use.go, internal/runtime/docker.go, internal/forkctl/status.go, internal/loop/telemetry.go, internal/box/known_projects.go, internal/tasks/dtos.go, internal/tasks/snapshot.go, internal/tasks/watch.go, internal/tasks/dir.go]
+updated: 2026-12-26
 ---
 
 `statusDocument` reads its parts side by side: the task snapshot on the calling goroutine, and
@@ -19,9 +19,11 @@ run records on the host) one read is about 0.8 seconds on a loaded machine. The 
 network part (the old-record barrier in `networkstate` reads the head of every run record on the
 host for each project), the forks (a few Git calls per fork, read side by side), and the
 containers.
-The task snapshot also reads the log.md of each task that has a decision.md, for its
-`blocked_periods`: about 190 of the 2,300 here, 1.5 MB. A move into or out of blocked changes a
-state folder, which the stamps cover.
+A snapshot reads a task's log through the same open folder as its identity when possible.
+The two readers that collect screenshots also pick up any periods still needed, including
+logs on a warm archive read. The archive stamps do not cover log.md. Keep those periods
+fresh. JSON needs standings only for open tasks, but fork blocking and target selection
+still consult the entire queue. The terminal board needs completed rows for today's counts.
 
 A watch keeps what it read of each done task (`tasks.KeepArchivedTasks`, `archive_cache.go`):
 the parsed task.md and the identity from `.coop-task.json`. A kept reading is used only while
@@ -82,6 +84,7 @@ The watch reads the list again before it reads a project whose stamp moved. With
 removed folder moves its stamps and gets one broken line before it leaves.
 
 ## Changelog
+- 2026-12-26 - Documented log freshness, screenshot reads and the two consumers of standings.
 - 2026-12-20 - a watch keeps its reading of done tasks by file stamps; one queue path lookup per read for owner records and pending reviews (task 2026-12-20-cli-make-one-status-read-of-a-project-with-a-lar)
 - 2026-12-14 - a fork's cost is kept per run file in `.agent/runs/cost-cache.json`; past the file cap it is a stated problem (task 2026-12-14-stop-coop-fork-ls-re-reading-every-fork-s-whole)
 - 2026-12-12 - the task snapshot reads the log.md of each task with a decision.md for `blocked_periods` (task 2026-12-12-record-when-a-task-was-blocked-and-when-it-was-a)

@@ -32,7 +32,7 @@ func extractNetworkFlags(command string, args []string) (networkFlags, []string,
 		}
 		consumed := false
 		for _, name := range []string{"--egress", "--allow-domain", "--egress-rules"} {
-			value, count, match, err := flagValue(args, i, name)
+			value, count, match, err := ui.FlagValue(args, i, name)
 			if !match {
 				continue
 			}

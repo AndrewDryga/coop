@@ -111,25 +111,28 @@ func OpenTaskStamps(hosts []string) string {
 		slices.Sort(found)
 		return found
 	}
+	stamp := func(path string) {
+		if info, err := os.Stat(path); err == nil {
+			fmt.Fprintf(&b, "%s %d %d\n", path, info.ModTime().UnixNano(), info.Size())
+		}
+	}
 	for _, root := range hosts {
-		stampPath(&b, filepath.Join(root, StateBacklog))
+		backlog := filepath.Join(root, StateBacklog)
+		stampPath(&b, backlog)
 		// An idea's retitled or relabeled task.md changes no folder.
-		for _, name := range names(filepath.Join(root, StateBacklog)) {
-			if info, err := os.Stat(filepath.Join(root, StateBacklog, name, "task.md")); err == nil {
-				fmt.Fprintf(&b, "%s %d %d\n", filepath.Join(root, StateBacklog, name, "task.md"), info.ModTime().UnixNano(), info.Size())
-			}
+		for _, name := range names(backlog) {
+			stamp(filepath.Join(backlog, name, "task.md"))
 		}
 		for _, state := range []string{StateTodo, StateInProgress, StateBlocked} {
-			for _, name := range names(filepath.Join(root, state)) {
-				task := filepath.Join(root, state, name)
-				paths := []string{filepath.Join(task, "task.md"), filepath.Join(task, "decision.md"), filepath.Join(task, "screenshots")}
-				for _, view := range names(filepath.Join(task, "screenshots")) {
-					paths = append(paths, filepath.Join(task, "screenshots", view))
-				}
-				for _, path := range paths {
-					if info, err := os.Stat(path); err == nil {
-						fmt.Fprintf(&b, "%s %d %d\n", path, info.ModTime().UnixNano(), info.Size())
-					}
+			dir := filepath.Join(root, state)
+			for _, name := range names(dir) {
+				task := filepath.Join(dir, name)
+				stamp(filepath.Join(task, "task.md"))
+				stamp(filepath.Join(task, "decision.md"))
+				screens := filepath.Join(task, "screenshots")
+				stamp(screens)
+				for _, view := range names(screens) {
+					stamp(filepath.Join(screens, view))
 				}
 			}
 		}

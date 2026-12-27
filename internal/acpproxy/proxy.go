@@ -3800,12 +3800,26 @@ func trimQuotes(raw json.RawMessage) []byte {
 
 func clone(b []byte) []byte { return append([]byte(nil), b...) }
 
+// Most writes carry one complete frame. Only a batch needs a new buffer.
+func rewriteLines(lines []byte, rewrite func([]byte) []byte) []byte {
+	if i := bytes.IndexByte(lines, '\n'); i < 0 || i == len(lines)-1 {
+		return rewrite(lines)
+	}
+	out := make([]byte, 0, len(lines))
+	for line := range bytes.SplitAfterSeq(lines, []byte{'\n'}) {
+		if len(line) != 0 {
+			out = append(out, rewrite(line)...)
+		}
+	}
+	return out
+}
+
 // readLines calls fn for each newline-terminated message read from br.
 func readLines(br *bufio.Reader, fn func([]byte) error) error {
 	for {
 		line, err := br.ReadBytes('\n')
 		if len(line) > 0 {
-			if e := fn(clone(line)); e != nil {
+			if e := fn(line); e != nil {
 				return e
 			}
 		}

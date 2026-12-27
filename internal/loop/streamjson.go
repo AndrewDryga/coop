@@ -262,9 +262,13 @@ func (d *ndjsonDecoder) Write(p []byte) (int, error) {
 			d.appendFragment(p)
 			break
 		}
-		d.appendFragment(p[:i])
-		if !d.dropping {
-			d.line(d.buf)
+		if len(d.buf) == 0 && i <= d.maxEventBytes {
+			d.line(p[:i])
+		} else {
+			d.appendFragment(p[:i])
+			if !d.dropping {
+				d.line(d.buf)
+			}
 		}
 		d.buf = nil
 		d.dropping = false
@@ -314,14 +318,16 @@ func (d *ndjsonDecoder) setRender(p ui.Palette, plainCopy io.Writer) {
 func (d *ndjsonDecoder) emitAssistant(text string) {
 	text = strings.ReplaceAll(text, "\r\n", "\n")
 	d.final = text
-	for _, raw := range strings.Split(text, "\n") {
+	for raw := range strings.SplitSeq(text, "\n") {
 		clean := cleanDiagnosticLine(raw)
 		if clean == "" {
 			continue
 		}
 		width := 80
-		if d.displayWidth != nil && d.displayWidth() > 1 {
-			width = d.displayWidth() - 1
+		if d.displayWidth != nil {
+			if n := d.displayWidth(); n > 1 {
+				width = n - 1
+			}
 		}
 		for i, line := range ui.PrefixedLines(llmIcon+" ", clean, width) {
 			if i == 0 {
@@ -741,15 +747,16 @@ func (d *streamDecoder) toolResult(msg json.RawMessage) {
 			continue
 		}
 		output := rawText(b.Content)
-		diagnostic := ""
-		if lines := diagnosticLines(output); len(lines) > 0 {
-			diagnostic = lines[0]
-			// Keep useful first-line errors (including MCP); only generic summaries yield
-			// to a later cause. Native tool names may have been rewritten for display.
-			if isWeakDiagnostic(diagnostic) {
-				if cause := commandFailureDiagnostic(output); !isWeakDiagnostic(cause) && (diagnosticLocation(cause) || toolFailurePhrase.MatchString(cause)) {
-					diagnostic = cause
-				}
+		var diagnostic string
+		for line := range strings.SplitSeq(output, "\n") {
+			if diagnostic = cleanDiagnosticLine(line); diagnostic != "" {
+				break
+			}
+		}
+		// Only a generic summary yields to a later cause.
+		if isWeakDiagnostic(diagnostic) {
+			if cause := commandFailureDiagnostic(output); !isWeakDiagnostic(cause) && (diagnosticLocation(cause) || toolFailurePhrase.MatchString(cause)) {
+				diagnostic = cause
 			}
 		}
 		d.emit(d.streamFailureLine(label, "", diagnostic, 0))
@@ -1164,26 +1171,31 @@ const diagnosticTailMax = 24
 // prefers failure-shaped lines over generic summaries, and falls back to the last informative
 // line. Empty input yields "". Callers truncate for display width.
 func commandFailureDiagnostic(output string) string {
-	lines := diagnosticLines(output)
-	if len(lines) == 0 {
-		return ""
-	}
-	if len(lines) > diagnosticTailMax {
-		lines = lines[len(lines)-diagnosticTailMax:]
-	}
-	// Prefer a failure-shaped line that is not just a weak summary (bare FAIL, make Error N).
-	for i := len(lines) - 1; i >= 0; i-- {
-		if looksLikeFailure(lines[i]) && !isWeakDiagnostic(lines[i]) {
-			return lines[i]
+	var last, weak string
+	for n := 0; n < diagnosticTailMax && output != ""; {
+		i := strings.LastIndexByte(output, '\n')
+		line := cleanDiagnosticLine(output[i+1:])
+		output = output[:max(i, 0)]
+		if line == "" {
+			continue
+		}
+		n++
+		if last == "" {
+			last = line
+		}
+		if looksLikeFailure(line) {
+			if !isWeakDiagnostic(line) {
+				return line
+			}
+			if weak == "" {
+				weak = line
+			}
 		}
 	}
-	// Any failure-shaped line, including weak ones.
-	for i := len(lines) - 1; i >= 0; i-- {
-		if looksLikeFailure(lines[i]) {
-			return lines[i]
-		}
+	if weak != "" {
+		return weak
 	}
-	return lines[len(lines)-1]
+	return last
 }
 
 // diagnosticLines splits output into cleaned, non-empty lines (ANSI stripped, controls dropped).

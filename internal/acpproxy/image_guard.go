@@ -49,15 +49,7 @@ func newImageGuard(editor io.Writer) *imageGuard {
 func (g *imageGuard) Write(lines []byte) (int, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	var out []byte
-	for rest := lines; len(rest) > 0; {
-		end := bytes.IndexByte(rest, '\n') + 1
-		if end == 0 {
-			end = len(rest)
-		}
-		out = append(out, g.rewrite(rest[:end])...)
-		rest = rest[end:]
-	}
+	out := rewriteLines(lines, g.rewrite)
 	if len(out) > 0 {
 		if _, err := g.editor.Write(out); err != nil {
 			return 0, err

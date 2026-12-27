@@ -2891,22 +2891,16 @@ pub fn stands(c: &Comment) -> bool {
 }
 
 /// A sum of one file's changed lines, the same in every run of the app: it is saved with a finding.
-fn change_sum(rows: &[DiffRow], file: &str) -> u64 {
-    let mut inside = false;
+fn change_sum<'a>(rows: impl Iterator<Item = &'a DiffRow>) -> u64 {
     let mut sum = 0xcbf2_9ce4_8422_2325u64;
     for row in rows {
-        if row.kind == RowKind::File {
-            inside = row.text == file;
-        }
         let sign = match row.kind {
             RowKind::Add => b'+',
             RowKind::Del => b'-',
             _ => continue,
         };
-        if inside {
-            for b in std::iter::once(sign).chain(row.text.bytes()).chain(std::iter::once(b'\n')) {
-                sum = (sum ^ b as u64).wrapping_mul(0x100_0000_01b3);
-            }
+        for b in std::iter::once(sign).chain(row.text.bytes()).chain(std::iter::once(b'\n')) {
+            sum = (sum ^ b as u64).wrapping_mul(0x100_0000_01b3);
         }
     }
     sum
@@ -3115,20 +3109,29 @@ pub fn viewed_key(project: &str, path: &str) -> u64 {
 /// in the same file with the same text, nearest to where it was. A comment
 /// whose line is gone keeps its words and loses its row.
 pub fn reanchor(comments: &mut [Comment], rows: &[DiffRow]) {
-    for c in comments.iter_mut() {
+    if comments.is_empty() {
+        return;
+    }
+    // A path can appear more than once. Keep its ranges in diff order for tied matches.
+    let mut files = std::collections::HashMap::<_, Vec<_>>::new();
+    let mut start = 0;
+    for group in rows.chunk_by(|_, next| next.kind != RowKind::File) {
+        let file = if group[0].kind == RowKind::File { group[0].text.as_str() } else { "" };
+        files.entry(file).or_default().push(start..start + group.len());
+        start += group.len();
+    }
+    for c in comments {
+        let indices = files.get(c.file.as_str()).into_iter().flatten().cloned().flatten();
         if c.suggested && !rows.is_empty() {
-            let sum = change_sum(rows, &c.file);
+            let sum = change_sum(indices.clone().map(|i| &rows[i]).skip_while(|r| r.kind != RowKind::File));
             if c.seen == 0 {
                 c.seen = sum;
             }
             c.outdated = c.seen != sum;
         }
         let mut best: Option<(u32, usize)> = None;
-        let mut file = "";
-        for (ix, row) in rows.iter().enumerate() {
-            if row.kind == RowKind::File {
-                file = &row.text;
-            }
+        for ix in indices {
+            let row = &rows[ix];
             let line = match row.kind {
                 RowKind::Del if c.removed => row.old,
                 RowKind::Add | RowKind::Context if !c.removed => row.new,
@@ -3136,18 +3139,21 @@ pub fn reanchor(comments: &mut [Comment], rows: &[DiffRow]) {
             };
             let Some(line) = line else { continue };
             // An agent's note names a line and quotes nothing: it sits on that very line.
-            if file == c.file && (row.text == c.code || (c.noted && c.code.is_empty() && line == c.line)) {
+            if row.text == c.code || (c.noted && c.code.is_empty() && line == c.line) {
                 let far = line.abs_diff(c.line);
                 if best.is_none_or(|b| far < b.0) {
                     best = Some((far, ix));
+                    if far == 0 {
+                        break;
+                    }
                 }
             }
         }
         c.row = best.map(|b| b.1);
-        if let (true, Some((_, ix))) = (c.noted && c.code.is_empty(), best) {
-            c.code = rows[ix].text.clone();
-        }
         if let Some((_, ix)) = best {
+            if c.noted && c.code.is_empty() {
+                c.code = rows[ix].text.clone();
+            }
             let line = if c.removed { rows[ix].old } else { rows[ix].new }.unwrap_or(c.line);
             c.first = (c.first + line).saturating_sub(c.line).max(1);
             c.line = line;
@@ -3157,8 +3163,16 @@ pub fn reanchor(comments: &mut [Comment], rows: &[DiffRow]) {
 
 /// One line of at most `max` characters, for a title or a checklist item.
 pub fn short(text: &str, max: usize) -> String {
-    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    if text.chars().count() <= max { text } else { format!("{}…", text.chars().take(max - 1).collect::<String>().trim_end()) }
+    let mut chars = text.split_whitespace().enumerate().flat_map(|(i, word)| (i > 0).then_some(' ').into_iter().chain(word.chars()));
+    let mut title: String = chars.by_ref().take(max).collect();
+    if max > 0 && chars.next().is_some() {
+        title.pop();
+        if title.ends_with(' ') {
+            title.pop();
+        }
+        title.push('…');
+    }
+    title
 }
 
 /// A folder name never contains a slash. Only collisions across queues use a
@@ -3820,9 +3834,9 @@ pub fn review_shown(comments: &[Comment], note: &str) -> String {
 /// What a review about to be sent holds: comments that ask for a change, questions, replies.
 pub fn review_counts(comments: &[Comment]) -> (usize, usize, usize) {
     let fresh = comments.iter().filter(|c| c.sent.is_none() && !c.noted && !c.suggested);
-    let (asks, changes): (Vec<&Comment>, Vec<&Comment>) = fresh.partition(|c| c.question);
+    let (asks, changes) = fresh.fold((0, 0), |(a, b), c| if c.question { (a + 1, b) } else { (a, b + 1) });
     let replies = comments.iter().filter(|c| !c.suggested).flat_map(|c| c.replies.iter()).filter(|r| r.mine && !r.sent).count();
-    (changes.len(), asks.len(), replies)
+    (changes, asks, replies)
 }
 
 #[derive(Default)]
@@ -7860,6 +7874,14 @@ mod world_index_tests {
 
     /// One task id done in two queues of a project: a commit belongs to the task that was done
     /// first at or after it, and neither task shows the other's commit.
+    #[test]
+    fn short_counts_normalized_characters_and_keeps_whole_words_at_the_cut() {
+        assert_eq!(short("  é\t ab\n", 4), "é ab");
+        assert_eq!(short("  é\t ab\n", 3), "é…");
+        assert_eq!(short("  é\t ab\n", 1), "…");
+        assert_eq!(short("abc", 0), "");
+    }
+
     #[test]
     fn one_id_done_in_two_queues_keeps_each_tasks_own_commit() {
         let at = |secs: u64| UNIX_EPOCH + Duration::from_secs(secs);

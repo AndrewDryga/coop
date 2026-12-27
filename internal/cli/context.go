@@ -28,7 +28,7 @@ func (a *app) cmdContext(args []string) (int, error) {
 	// Validate original token boundaries before queue-flag extraction can turn
 	// `--task --tasks queue id` into the different, apparently valid `--task id`.
 	for i := 0; i < len(args); i++ {
-		if v, n, ok, err := flagValue(args, i, "--task"); ok {
+		if v, n, ok, err := ui.FlagValue(args, i, "--task"); ok {
 			if err != nil || v == "" || strings.HasPrefix(v, "-") {
 				return 2, ui.MissingOptionValue("--task", "coop context", "coop context --task 2026-09-11-fix-login-retries")
 			}

@@ -351,13 +351,14 @@ fn opened(dir: &str, folder: &str) -> bool {
 /// never reads this list: it reads every file (`status`).
 fn collapsed(dir: &str) -> Result<(Vec<u8>, Vec<Change>)> {
     let normal = output(reader(dir, &["status", "--porcelain=v1", "-z", "--untracked-files=normal", "--no-renames"])?)?;
-    let folders: Vec<&[u8]> =
-        normal.split(|&b| b == 0).filter(|row| row.starts_with(b"?? ") && row.ends_with(b"/")).map(|row| &row[3..]).collect();
-    if folders.is_empty() {
+    let names =
+        normal.split(|&b| b == 0).filter(|row| row.starts_with(b"?? ") && row.ends_with(b"/")).map(|row| std::str::from_utf8(&row[3..]));
+    // Not UTF-8: Git takes a path as bytes, and `paths` marks the name unsafe afterwards.
+    let Ok(mut names) = names.collect::<Result<Vec<_>, _>>() else { return Ok((status(dir)?, Vec::new())) };
+    if names.is_empty() {
         return Ok((normal, Vec::new()));
     }
-    // Not UTF-8: Git takes a path as bytes, and `paths` marks the name unsafe afterwards.
-    let Ok(names) = folders.iter().map(|f| std::str::from_utf8(f)).collect::<Result<Vec<_>, _>>() else { return Ok((status(dir)?, Vec::new())) };
+    names.sort_unstable();
     let mut args = vec!["ls-files", "-z", "--others", "--exclude-standard", "--"];
     args.extend(&names);
     let mut list = reader(dir, &args)?;
@@ -366,8 +367,9 @@ fn collapsed(dir: &str) -> Result<(Vec<u8>, Vec<Change>)> {
     let Ok(listed) = output(list) else { return Ok((status(dir)?, Vec::new())) };
     let mut inside: HashMap<&str, Vec<&[u8]>> = HashMap::new();
     for file in listed.split(|&b| b == 0).filter(|f| !f.is_empty()) {
-        // Folders Git names are disjoint, so a file is under at most one.
-        if let Some(folder) = names.iter().find(|folder| file.starts_with(folder.as_bytes())) {
+        // Git names disjoint folders with trailing slashes. Only the predecessor can match.
+        let end = names.partition_point(|name| name.as_bytes() <= file);
+        if let Some(folder) = names[..end].last().filter(|name| file.starts_with(name.as_bytes())) {
             inside.entry(folder).or_default().push(file);
         }
     }

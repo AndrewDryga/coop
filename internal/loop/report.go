@@ -180,33 +180,25 @@ func taskBannerLines(p ui.Palette, width, ordinal, attempt int, task taskLine, r
 	}
 	rule := p.Dim(strings.Repeat("━", width))
 	lines := []string{rule, p.Dim(fmt.Sprintf(" Task %d - Attempt %d", ordinal, attempt)), ""}
-	for _, line := range wrapDisplay(cleanDiagnosticLine(task.title), width-1) {
+	for _, line := range ui.WrapLines(cleanDiagnosticLine(task.title), width-1) {
 		lines = append(lines, " "+line)
 	}
 	lines = append(lines, "")
 	if task.scope != "" {
-		for _, line := range prefixedDisplayLines("Project  ", cleanDiagnosticLine(task.scope), width-1) {
+		for _, line := range ui.PrefixedLines("Project  ", cleanDiagnosticLine(task.scope), width-1) {
 			lines = append(lines, p.Dim(" "+line))
 		}
 	}
 	if runner != "" {
-		for _, line := range prefixedDisplayLines(label, cleanDiagnosticLine(runner), width-1) {
+		for _, line := range ui.PrefixedLines(label, cleanDiagnosticLine(runner), width-1) {
 			lines = append(lines, p.Dim(" "+line))
 		}
 	}
 	queue := fmt.Sprintf("%d completed · %d active · %d pending · %d blocked", counts.Done, counts.Doing, counts.Todo, counts.Blocked)
-	for _, line := range prefixedDisplayLines("Queue  ", queue, width-1) {
+	for _, line := range ui.PrefixedLines("Queue  ", queue, width-1) {
 		lines = append(lines, p.Dim(" "+line))
 	}
 	return append(lines, rule)
-}
-
-func prefixedDisplayLines(prefix, value string, width int) []string {
-	return ui.PrefixedLines(prefix, value, width)
-}
-
-func wrapDisplay(text string, width int) []string {
-	return ui.WrapLines(text, width)
 }
 
 func wrappedLoopText(text string, indent int) string {
@@ -238,7 +230,7 @@ func extraBindingsCause(e *tasks.ExtraBindingsError, state string) string {
 // the final review — that verdict is the run's, at the end.
 func printTaskCompleted(task taskLine) {
 	ui.Note("")
-	lines := prefixedDisplayLines("Task completed: ", taskTitleWithProgress(task), loopOutputWidth(nil)-2)
+	lines := ui.PrefixedLines("Task completed: ", taskTitleWithProgress(task), loopOutputWidth(nil)-2)
 	ui.OK("%s", lines[0])
 	for _, line := range lines[1:] {
 		ui.Note("  %s", line)
@@ -264,21 +256,21 @@ func printReviewBanner(title, target string, fields ...reviewField) {
 	rule := p.Dim(strings.Repeat("─", width))
 	ui.Note("")
 	ui.Note("%s", rule)
-	for _, line := range wrapDisplay(cleanDiagnosticLine(title), width-1) {
+	for _, line := range ui.WrapLines(cleanDiagnosticLine(title), width-1) {
 		ui.Note(" %s", line)
 	}
 	if target != "" || len(fields) > 0 {
 		ui.Note("")
 	}
 	if target != "" {
-		for _, line := range prefixedDisplayLines("Agent  ", cleanDiagnosticLine(target), width-1) {
+		for _, line := range ui.PrefixedLines("Agent  ", cleanDiagnosticLine(target), width-1) {
 			ui.Note("%s", p.Dim(" "+line))
 		}
 	}
 	for _, field := range fields {
 		prefix := field.label + "  "
 		for _, value := range field.values {
-			for _, line := range prefixedDisplayLines(prefix, cleanDiagnosticLine(value), width-1) {
+			for _, line := range ui.PrefixedLines(prefix, cleanDiagnosticLine(value), width-1) {
 				ui.Note("%s", p.Dim(" "+line))
 			}
 			prefix = strings.Repeat(" ", len([]rune(prefix)))
@@ -549,7 +541,7 @@ func printReopened(stage string, ids []string, titles []string) {
 			ui.Note("  … and %d more", len(titles)-maxReportedTasks)
 			break
 		}
-		for _, line := range wrapDisplay(cleanDiagnosticLine(title), width-2) {
+		for _, line := range ui.WrapLines(cleanDiagnosticLine(title), width-2) {
 			ui.Note("  %s", line)
 		}
 	}
@@ -578,7 +570,7 @@ func printReviewLimit(titles []string, rounds int) {
 			ui.Note("  … and %d more", len(titles)-maxReportedTasks)
 			break
 		}
-		for _, line := range wrapDisplay(cleanDiagnosticLine(title), width-1) {
+		for _, line := range ui.WrapLines(cleanDiagnosticLine(title), width-1) {
 			ui.Note(" %s", line)
 		}
 	}

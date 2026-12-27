@@ -2225,7 +2225,7 @@ fn forks_from(workspaces: &[Value], approvals: &Value) -> Vec<Fork> {
 /// The task commits of the last 15 days in `head`, which may be a range.
 fn load_commits(path: &str, head: &str) -> Option<Vec<Commit>> {
     let mut commits = task_headers(path, head)?;
-    count_changes(path, &mut commits, &mut Changed::new()).then_some(commits)
+    count_changes(path, &mut commits, &mut Changed::new(), true).then_some(commits)
 }
 
 /// The task commits of the last 15 days in `head`, without what they changed.
@@ -2247,7 +2247,7 @@ type Changed = HashMap<String, Changes>;
 
 /// Fills in each commit's files and line counts from `known`, after one numstat read of the
 /// commits it lacks, which it then keeps. False when that read failed.
-fn count_changes(path: &str, commits: &mut [Commit], known: &mut Changed) -> bool {
+fn count_changes(path: &str, commits: &mut [Commit], known: &mut Changed, include_top: bool) -> bool {
     let mut missing: Vec<&str> = commits.iter().map(|c| c.sha.as_str()).filter(|sha| !known.contains_key(*sha)).collect();
     if !missing.is_empty() {
         missing.sort_unstable();
@@ -2280,7 +2280,10 @@ fn count_changes(path: &str, commits: &mut [Commit], known: &mut Changed) -> boo
     }
     for c in commits.iter_mut() {
         let Some(k) = known.get(&c.sha) else { return false };
-        (c.files, c.added, c.removed, c.top) = (k.files, k.added, k.removed, k.list.clone());
+        (c.files, c.added, c.removed) = (k.files, k.added, k.removed);
+        if include_top {
+            c.top = k.list.clone();
+        }
     }
     true
 }
@@ -2293,14 +2296,8 @@ const LOG_PAGE: usize = 60;
 fn load_log(path: &str, head: &str, skip: usize, count: usize, known: &mut Changed) -> Option<Vec<Commit>> {
     let (skip, count) = (format!("--skip={skip}"), format!("--max-count={count}"));
     let mut commits = read_log(path, &[&skip, &count], head, false)?;
-    if !count_changes(path, &mut commits, known) {
-        return None;
-    }
-    // The list shows each commit's totals only, and the world copies this list on every change.
-    for c in &mut commits {
-        c.top = Vec::new();
-    }
-    Some(commits)
+    // The Review list shows totals only.
+    count_changes(path, &mut commits, known, false).then_some(commits)
 }
 
 /// How many commits on top of `page`, the first page read after HEAD moved, are new, when the rest
@@ -2799,7 +2796,14 @@ impl ForkCommits {
             let Some(commits) = load_commits(dir, &format!("{base}..{head}")) else { continue };
             let shas: Vec<&str> = commits.iter().map(|c| c.sha.as_str()).collect();
             let ids = patch_ids(dir, &shas);
-            let commits = commits.iter().map(|c| (Commit { fork: Some(name.clone()), ..c.clone() }, ids.get(&c.sha).cloned())).collect();
+            let commits = commits
+                .into_iter()
+                .map(|mut c| {
+                    c.fork = Some(name.clone());
+                    let id = ids.get(&c.sha).cloned();
+                    (c, id)
+                })
+                .collect();
             self.forks.insert(dir.clone(), (refs, commits));
         }
         for (commit, id) in self.forks.values().flat_map(|f| &f.1) {
@@ -6306,7 +6310,7 @@ impl HistoryReader {
         let reload = !self.last.as_ref().is_some_and(|(sha, at)| Some(sha) == head.as_ref() && at.elapsed() < Duration::from_secs(300));
         let mut commits = if reload { head.as_ref().and_then(|sha| task_headers(path, sha)) } else { None };
         let mut counted = match (&mut commits, &branch) {
-            (Some(list), Some(branch)) => self.count(live, path, active, branch, list, COUNTED_FIRST),
+            (Some(list), Some(branch)) => self.count(live, path, active, branch, list, 0..COUNTED_FIRST),
             _ => true,
         };
         // The Review list's commits, read again when HEAD moves. Most were just counted.
@@ -6337,8 +6341,8 @@ impl HistoryReader {
         if let (Some(list), Some(branch)) = (&mut commits, &branch) {
             let mut upto = COUNTED_FIRST;
             while counted && upto < list.len() && active.load(Ordering::Acquire) {
+                counted = self.count(live, path, active, branch, list, upto..upto + COUNTED_NEXT);
                 upto += COUNTED_NEXT;
-                counted = self.count(live, path, active, branch, list, upto);
             }
         }
         if !counted {
@@ -6418,17 +6422,24 @@ impl HistoryReader {
         self.read_once = true;
     }
 
-    /// Counts what the newest `upto` of `list` changed, diffing only the commits not counted
-    /// before, then shows every counted commit of the list at once, ahead of the slower reads
-    /// of the pass. False when the diff failed.
-    fn count(&mut self, live: &Live, path: &str, active: &AtomicBool, branch: &str, list: &mut [Commit], upto: usize) -> bool {
-        let n = upto.min(list.len());
-        let newest = &mut list[..n];
-        if newest.iter().all(|c| self.changed.contains_key(&c.sha)) {
-            return count_changes(path, newest, &mut self.changed);
-        }
-        if !count_changes(path, newest, &mut self.changed) {
+    /// Count just this batch. After a new diff, publish all counted commits together.
+    fn count(
+        &mut self,
+        live: &Live,
+        path: &str,
+        active: &AtomicBool,
+        branch: &str,
+        list: &mut [Commit],
+        batch: std::ops::Range<usize>,
+    ) -> bool {
+        let end = batch.end.min(list.len());
+        let commits = &mut list[batch.start..end];
+        let known = self.changed.len();
+        if !count_changes(path, commits, &mut self.changed, true) {
             return false;
+        }
+        if self.changed.len() == known {
+            return true;
         }
         let shown: Vec<&Commit> = list.iter().filter(|c| self.changed.contains_key(&c.sha)).collect();
         // A commit shown before keeps where it went until the pass reads that again. A new one is

@@ -93,14 +93,17 @@ func statusClosingLog(repo string) closingAt {
 func statusClosingCommits(repo string, log closingAt, list []tasks.ProjectTaskSnapshot) {
 	done := map[string][]int{} // one id can be done in two queues of a project
 	for i := range list {
-		if list[i].State == "done" {
+		if list[i].State == "done" && len(log.byTask[list[i].ID]) != 0 {
 			done[list[i].ID] = append(done[list[i].ID], i)
 		}
 	}
 	var picked []string
 	for _, id := range log.order {
-		if _, ok := done[id]; ok && len(picked) < closingTasks {
+		if _, ok := done[id]; ok {
 			picked = append(picked, id)
+			if len(picked) == closingTasks {
+				break
+			}
 		}
 	}
 	countClosingLines(repo, log, picked)
@@ -187,7 +190,7 @@ func readClosingLog(repo, head string) closingAt {
 	out := forkspace.GitOut(repo, "log", "-n", strconv.Itoa(closingCommitScan), "--grep=^Coop-Task: ",
 		"--format=%H%x1f%s%x1f%(trailers:key=Coop-Task,valueonly,separator=%x1d)%x1f%at%x1e", head)
 	log := closingAt{head: head, byTask: map[string][]tasks.ClosingCommit{}, written: map[string]time.Time{}}
-	for _, record := range strings.Split(out, "\x1e") {
+	for record := range strings.SplitSeq(out, "\x1e") {
 		fields := strings.Split(strings.TrimSpace(record), "\x1f")
 		if len(fields) != 4 {
 			continue
@@ -195,7 +198,7 @@ func readClosingLog(repo, head string) closingAt {
 		if seconds, err := strconv.ParseInt(fields[3], 10, 64); err == nil {
 			log.written[fields[0]] = time.Unix(seconds, 0)
 		}
-		for _, id := range strings.Split(fields[2], "\x1d") {
+		for id := range strings.SplitSeq(fields[2], "\x1d") {
 			if id = strings.TrimSpace(id); id == "" {
 				continue
 			}
@@ -235,20 +238,21 @@ func readNumstats(repo string, shas []string) map[string][2]int {
 // a binary file counting none.
 func parseNumstatLog(out string) map[string][2]int {
 	stats := map[string][2]int{}
-	for _, record := range strings.Split(out, "\x1e") {
-		lines := strings.Split(strings.TrimSpace(record), "\n")
-		sha := strings.TrimSpace(lines[0])
+	for record := range strings.SplitSeq(out, "\x1e") {
+		sha, lines, _ := strings.Cut(strings.TrimSpace(record), "\n")
+		sha = strings.TrimSpace(sha)
 		if sha == "" {
 			continue
 		}
 		var counts [2]int
-		for _, line := range lines[1:] {
-			fields := strings.SplitN(line, "\t", 3)
-			if len(fields) != 3 {
+		for line := range strings.SplitSeq(lines, "\n") {
+			add, rest, _ := strings.Cut(line, "\t")
+			remove, _, ok := strings.Cut(rest, "\t")
+			if !ok {
 				continue
 			}
-			added, _ := strconv.Atoi(fields[0])
-			removed, _ := strconv.Atoi(fields[1])
+			added, _ := strconv.Atoi(add)
+			removed, _ := strconv.Atoi(remove)
 			counts[0] += added
 			counts[1] += removed
 		}

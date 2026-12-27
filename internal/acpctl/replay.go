@@ -15,7 +15,7 @@ const (
 
 // carriedBlock reads text against that format. It returns the length of the whole block text starts
 // with, or 0 and whether more text could still make it one.
-func carriedBlock(text string) (length int, undecided bool) {
+func carriedBlock(text string, previous int) (length int, undecided bool) {
 	if !strings.HasPrefix(text, carriedBlockStart) {
 		return 0, strings.HasPrefix(carriedBlockStart, text)
 	}
@@ -31,6 +31,8 @@ func carriedBlock(text string) (length int, undecided bool) {
 		return 0, false
 	}
 	bodyAt := len(carriedBlockStart) + intro + len(carriedBlockIntro)
+	// A marker crossing the chunk boundary can start just before it.
+	bodyAt = max(bodyAt, previous-len(carriedBlockEnd)+1)
 	end := strings.Index(text[bodyAt:], carriedBlockEnd)
 	if end < 0 {
 		return 0, true
@@ -51,8 +53,8 @@ const (
 type threadReplay struct {
 	requestID string // the editor's session/load or session/resume
 	position  replayPosition
-	held      []byte // chunks that may still turn out to be a carried block, as the adapter sent them
-	text      string // their text
+	held      []byte          // chunks that may still turn out to be a carried block, as the adapter sent them
+	text      strings.Builder // their text
 
 	toldProblems bool     // its opening message took the session's start problems
 	toldNotices  []string // and these queued notices
@@ -60,7 +62,7 @@ type threadReplay struct {
 
 // restart forgets what a retired child sent. The request is still open.
 func (r *threadReplay) restart() {
-	r.position, r.held, r.text = replayAtStart, nil, ""
+	r.release(replayAtStart)
 }
 
 // beginReplay arms the filter for the editor's request to reopen a thread and returns what the thread
@@ -159,14 +161,15 @@ func (c *Control) filterReplay(line []byte) (released, rest []byte, reopenAnswer
 	case replayAfterBlock:
 		return nil, replay.afterBlock(line, text), false
 	}
-	replay.text += text
-	length, undecided := carriedBlock(replay.text)
+	previous := replay.text.Len()
+	replay.text.WriteString(text)
+	length, undecided := carriedBlock(replay.text.String(), previous)
 	switch {
 	case length > 0:
-		after := replay.text[length:]
-		replay.held, replay.text = nil, ""
+		after := replay.text.String()[length:]
+		replay.release(replayAfterBlock)
 		return nil, replay.afterBlock(line, after), false
-	case undecided && len(replay.text) <= 2*c.carryBytes+64<<10:
+	case undecided && replay.text.Len() <= 2*c.carryBytes+64<<10:
 		replay.held = append(replay.held, line...)
 		return nil, nil, false
 	}
@@ -176,7 +179,8 @@ func (c *Control) filterReplay(line []byte) (released, rest []byte, reopenAnswer
 // release returns the held chunks, which were not a block after all.
 func (r *threadReplay) release(position replayPosition) []byte {
 	held := r.held
-	r.held, r.text, r.position = nil, "", position
+	r.held, r.position = nil, position
+	r.text.Reset()
 	return held
 }
 

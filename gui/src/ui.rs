@@ -3668,7 +3668,7 @@ impl Shell {
         let thread = self.run_thread(w, r)?;
         Some(match thread.state() {
             crate::acp::State::Starting => "Starting".to_string(),
-            crate::acp::State::Working => match thread.last_item() {
+            crate::acp::State::Working => match thread.items().last() {
                 Some(crate::acp::Item::Tool(title)) => {
                     // An agent's words: drawn as plain text, on one line, cut to fit the row.
                     let title: String = title.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
@@ -5696,11 +5696,10 @@ impl Shell {
                 Some(t) if t.busy() && !open => (
                     format!(
                         "{name_of} · {}",
-                        match t.last_item().as_ref() {
-                            Some(crate::acp::Item::Tool(title)) => title.clone(),
-                            Some(crate::acp::Item::Coop(said)) if views::tasks::thread_command(w, &t.spec, said).is_some() =>
-                                "waiting for you".to_string(),
-                            _ => "answering".to_string(),
+                        match t.items().last() {
+                            Some(crate::acp::Item::Tool(title)) => title.as_str(),
+                            Some(crate::acp::Item::Coop(said)) if views::tasks::thread_command(w, &t.spec, said).is_some() => "waiting for you",
+                            _ => "answering",
                         }
                     ),
                     true,
@@ -9516,7 +9515,7 @@ impl Shell {
     /// order they are drawn: whole ones on the way, and the one under the pointer up to it.
     fn span_drag(&mut self, from: (usize, usize, usize), at: gpui::Point<gpui::Pixels>, cx: &mut Context<Self>) {
         let readers: Vec<_> = self.readers.borrow().iter().filter(|(k, _)| k.0 == from.0).map(|(k, (field, _))| (*k, field.clone())).collect();
-        let Some(home) = readers.iter().find(|(k, _)| *k == from).and_then(|(_, f)| f.read(cx).drawn()).map(|(b, _)| b) else { return };
+        let Some(home) = readers.iter().find(|(k, _)| *k == from).and_then(|(_, f)| f.read(cx).drawn_bounds()) else { return };
         let down = at.y > home.bottom();
         let up = at.y < home.top();
         let mut held = Vec::new();
@@ -9525,7 +9524,7 @@ impl Shell {
                 if *key == from {
                     continue;
                 }
-                let Some((bounds, _)) = field.read(cx).drawn() else { continue };
+                let Some(bounds) = field.read(cx).drawn_bounds() else { continue };
                 // Only a reader on the pointer's side of the first, and reached by the pointer.
                 let reached = if down { bounds.top() >= home.bottom() - gpui::px(1.) && bounds.top() <= at.y } else { bounds.bottom() <= home.top() + gpui::px(1.) && bounds.bottom() >= at.y };
                 if !reached {
@@ -9575,7 +9574,7 @@ impl Shell {
             .filter(|(k, _)| **k == from || held.contains(k))
             .filter_map(|(_, (field, _))| {
                 let field = field.read(cx);
-                let top = field.drawn().map(|(b, _)| f32::from(b.top()))?;
+                let top = f32::from(field.drawn_bounds()?.top());
                 Some((top, field.selected())).filter(|(_, text)| !text.is_empty())
             })
             .collect();
@@ -11914,10 +11913,14 @@ impl Shell {
             if list == List::Main && self.board_step(by, false, window, cx) {
                 return;
             }
-            let steps: Vec<_> = self.steps.borrow().iter().filter(|(s, ..)| s.list() == list).cloned().collect();
-            let at = steps.iter().position(|(s, ..)| self.step_at(s));
-            let Some(to) = crate::panels::row_step(at, by, steps.len()).filter(|to| at != Some(*to)) else { return };
-            let (step, scrolls, row) = steps[to].clone();
+            let (step, scrolls, row) = {
+                let steps = self.steps.borrow();
+                let mut matching = steps.iter().filter(|(s, ..)| s.list() == list);
+                let at = matching.clone().position(|(s, ..)| self.step_at(s));
+                let Some(to) = crate::panels::row_step(at, by, matching.clone().count()).filter(|to| at != Some(*to)) else { return };
+                let Some(step) = matching.nth(to) else { return };
+                step.clone()
+            };
             if scrolls.is_empty() {
                 self.step_reveal.set(true);
             } else {
@@ -11959,9 +11962,12 @@ impl Shell {
     /// False when the page shows no board, so the arrows act as in any list.
     fn board_step(&mut self, by: isize, sideways: bool, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let held = !sideways && by == -1 && std::mem::replace(&mut self.up_down, true);
-        let cards: Vec<(ListStep, String, usize)> =
-            self.steps.borrow().iter().filter(|(s, list, _)| matches!(s, ListStep::Task(..)) && list.starts_with("column-")).cloned().collect();
-        if cards.is_empty() || self.page != Page::Tasks {
+        if self.page != Page::Tasks {
+            return false;
+        }
+        let steps = self.steps.borrow();
+        let cards: Vec<_> = steps.iter().filter(|(s, list, _)| matches!(s, ListStep::Task(..)) && list.starts_with("column-")).collect();
+        if cards.is_empty() {
             return false;
         }
         let mut columns: Vec<&str> = Vec::new();
@@ -11970,17 +11976,20 @@ impl Shell {
                 columns.push(list);
             }
         }
-        let of = |column: &str| cards.iter().filter(|(_, list, _)| list == column).collect::<Vec<_>>();
+        let of = |col: usize| {
+            let column = columns[col];
+            cards.iter().copied().filter(move |(_, list, _)| list == column)
+        };
         // A cursor on a card the board no longer lists is dropped: the open task is the place.
         if self.board_cursor.as_ref().is_some_and(|c| !cards.iter().any(|(s, ..)| s == c)) {
             self.board_cursor = None;
         }
-        let to = match cards.iter().find(|(s, ..)| self.step_at(s)) {
-            None => &cards[0],
+        let to = match cards.iter().copied().find(|(s, ..)| self.step_at(s)) {
+            None => cards[0],
             Some((step, list, _)) => {
                 let col = columns.iter().position(|c| c == list).unwrap_or(0);
-                let row = of(list).iter().position(|(s, ..)| s == step).unwrap_or(0);
-                let lens: Vec<usize> = columns.iter().map(|c| of(c).len()).collect();
+                let row = of(col).position(|(s, ..)| s == step).unwrap_or(0);
+                let lens: Vec<usize> = (0..columns.len()).map(|i| of(i).count()).collect();
                 let todo = format!("column-s{}", TaskState::Todo.index());
                 if !sideways && by == -1 && row == 0 && !held && *list == todo && self.column_button.get() {
                     window.focus(&self.column_focus.clone(), cx);
@@ -11992,10 +12001,12 @@ impl Shell {
                     return true;
                 }
                 let (col, row) = crate::panels::board_step(&lens, (col, row), by, sideways);
-                of(columns[col])[row]
+                let Some(card) = of(col).nth(row) else { return false };
+                card
             }
         };
         let (step, list, row) = to.clone();
+        drop(steps);
         self.scroll(&list).handle.scroll_to_item(row);
         self.board_cursor = Some(step);
         // The board takes the keyboard, so the ring shows where the arrows are.
@@ -12350,8 +12361,14 @@ impl Shell {
         let search = match self.page {
             Page::Tasks if over_list => self.task_search.clone(),
             Page::Review if over_list && !self.wide_diff => self.review_search.clone(),
-            Page::Tasks if in_detail && self.task.is_some() && self.thread_input.read(cx).drawn().is_some() => self.thread_input.clone(),
-            Page::Review if in_detail && matches!(self.landing, Some(Landing::Fork { .. })) && self.fork_input.read(cx).drawn().is_some() => self.fork_input.clone(),
+            Page::Tasks if in_detail && self.task.is_some() && self.thread_input.read(cx).drawn_bounds().is_some() => {
+                self.thread_input.clone()
+            }
+            Page::Review
+                if in_detail && matches!(self.landing, Some(Landing::Fork { .. })) && self.fork_input.read(cx).drawn_bounds().is_some() =>
+            {
+                self.fork_input.clone()
+            }
             _ => return false,
         };
         let text = search.read(cx).text() + typed;

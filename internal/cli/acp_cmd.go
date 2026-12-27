@@ -101,7 +101,7 @@ func extractACPLabel(command string, args []string) (label string, rest []string
 	example := command + ` --label "Zed, coop"`
 	seen := false
 	for i := 0; i < len(args); i++ {
-		v, n, ok, verr := flagValue(args, i, "--label")
+		v, n, ok, verr := ui.FlagValue(args, i, "--label")
 		if !ok {
 			rest = append(rest, args[i])
 			continue

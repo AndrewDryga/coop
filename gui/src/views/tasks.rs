@@ -842,7 +842,7 @@ fn talk_keys(area: gpui::Stateful<Div>, shell: &Shell, cx: &mut Context<Shell>) 
                 .values()
                 .filter_map(|(field, _)| {
                     let field = field.read(cx);
-                    let (at, _) = field.drawn()?;
+                    let at = field.drawn_bounds()?;
                     Some((f32::from(at.top()), f32::from(at.bottom()), field.focus_handle(cx)))
                 })
                 .collect();
@@ -6137,8 +6137,6 @@ pub(super) fn rich_view(
                 })))
                 .child(reader_with(part, rich, Replies::No, cx)),
             Block::Code { lang, body } => {
-                let rich = Rich { text: body.clone(), spans: md::code_spans(lang, body), links: Vec::new() };
-                let copy = code_copy(shell, ("code-copy", key.1 * 1000 + bi), (key.0, key.1, bi), body.clone(), cx);
                 let named = !lang.is_empty() && lang != "text";
                 let drawing = (lang == "mermaid").then(|| super::diagram::draw(body)).flatten().map(|drawing| {
                     let scroll = shell.scroll(&format!("diagram-{}-{uid}", key.0));
@@ -6166,12 +6164,15 @@ pub(super) fn rich_view(
                                 .border_b_1()
                                 .border_color(theme::rule())
                                 .child(div().type_xs().text_color(theme::muted()).child(lang.clone()))
-                                .child(copy),
+                                .child(code_copy(shell, ("code-copy", key.1 * 1000 + bi), (key.0, key.1, bi), body.clone(), cx)),
                         )
                     })
                     .map(|d| match drawing {
                         Some(drawing) => d.child(drawing),
-                        None => d.child(div().pl(px(theme::SPACE_12)).pr(px(if named { 12. } else { 34. })).py(px(theme::SPACE_8)).child(reader_with(part, &rich, Replies::Whole, cx))),
+                        None => {
+                            let rich = Rich { text: body.clone(), spans: md::code_spans(lang, body), links: Vec::new() };
+                            d.child(div().pl(px(theme::SPACE_12)).pr(px(if named { 12. } else { 34. })).py(px(theme::SPACE_8)).child(reader_with(part, &rich, Replies::Whole, cx)))
+                        }
                     })
                     .when(!named, |d| {
                         d.child(
@@ -7244,11 +7245,6 @@ fn startup_link(id: &'static str, key: usize, label: &'static str) -> gpui::Stat
     crate::controls::quiet_link((id, key), label, ButtonSize::LARGE)
 }
 
-/// The way to a startup's log, beside its step: a quiet link, lighter than the line it belongs to.
-fn startup_log_link(id: &'static str, key: usize, label: &'static str) -> gpui::Stateful<Div> {
-    crate::controls::quiet_link((id, key), label, ButtonSize::LARGE)
-}
-
 /// `picked` as a Markdown quote above `draft`: every line quoted, blank ones too, so the quote
 /// stays one block; the words are exactly the ones selected. The draft keeps its text, which
 /// holds its attachments.
@@ -7653,9 +7649,7 @@ pub fn said(
                     *shell.passage_box.borrow_mut() = Some(composer.clone());
                 }
                 shell.composers.borrow_mut().insert(key, composer.clone());
-                // A message still being written gets no reply marks: its paragraphs are not final.
-                let settled = !(last && busy);
-                rich_view(shell, ((key, ix), version), &blocks, &thread.spec.dir, asking, answered.get(&ix).map(|a| a.as_slice()), settled, cx)
+                rich_view(shell, ((key, ix), version), &blocks, &thread.spec.dir, asking, answered.get(&ix).map(|a| a.as_slice()), true, cx)
                     // A message that offers its own answer already has the button for it.
                     .when(blocked && !busy && !blocks.iter().any(|b| matches!(b, crate::markdown::Block::Actions(o) if o.iter().any(|(kind, _)| kind == "answer"))), |d| d.child(as_answer(ix, text, cx)))
                     .into_any_element()
@@ -7664,35 +7658,31 @@ pub fn said(
                 let run_key = (key, ix);
                 // A finished run of steps is one line; a press shows them all.
                 let steps = end - ix;
-                let hidden = if opened { 0 } else { steps };
-                let mut run = div().flex().flex_col().gap(px(theme::SPACE_2));
-                if steps > 0 {
-                    let failed = (ix..end).filter(|at| thread.step_failed(*at)).count();
-                    let label = match (opened, steps) {
-                        (true, _) => "Hide the steps".to_string(),
-                        (false, 1) => "1 step".to_string(),
-                        (false, n) => format!("{n} steps"),
-                    };
-                    let label = if failed > 0 && !opened { format!("{label} · {failed} failed") } else { label };
-                    run = run.child(
-                        action(("steps-fold", ix))
-                            .flex()
-                            .items_center()
-                            .gap(px(theme::SPACE_4))
-                            .type_sm()
-                            .text_color(theme::muted())
-                            .hover(|s| s.text_color(theme::body()))
-                            .child(label)
-                            .child(icon(if opened { Glyph::OpensBelow } else { Glyph::Right }, theme::ICON_XS, theme::muted()))
-                            .on_click(cx.listener(move |this, _, _, cx| this.toggle_steps(run_key, cx))),
-                    );
-                }
-                for (at, item) in items.iter().enumerate().take(end).skip(ix + hidden) {
+                let failed = if opened { 0 } else { thread.failed_steps(ix..end) };
+                let label = match (opened, steps) {
+                    (true, _) => "Hide the steps".to_string(),
+                    (false, 1) => "1 step".to_string(),
+                    (false, n) => format!("{n} steps"),
+                };
+                let label = if failed > 0 { format!("{label} · {failed} failed") } else { label };
+                let mut run = div().flex().flex_col().gap(px(theme::SPACE_2)).child(
+                    action(("steps-fold", ix))
+                        .flex()
+                        .items_center()
+                        .gap(px(theme::SPACE_4))
+                        .type_sm()
+                        .text_color(theme::muted())
+                        .hover(|s| s.text_color(theme::body()))
+                        .child(label)
+                        .child(icon(if opened { Glyph::OpensBelow } else { Glyph::Right }, theme::ICON_XS, theme::muted()))
+                        .on_click(cx.listener(move |this, _, _, cx| this.toggle_steps(run_key, cx))),
+                );
+                for (at, item) in items.iter().enumerate().take(end).skip(if opened { ix } else { end }) {
                     if let Item::Tool(title) = item {
                         // A step that came with more (a command, an edit, output) opens on a click.
                         let more = thread.has_detail(at);
                         let dkey = (key, at + (1 << 40));
-                        let shown = more && (crate::steps_unfolded() || shell.steps_open.borrow().contains(&dkey));
+                        let shown = more && (unfold || shell.steps_open.borrow().contains(&dkey));
                         run = run.child(
                             action_if(("step", at), more)
                                 .flex()
@@ -7718,7 +7708,7 @@ pub fn said(
                                         .font_family(MONO)
                                         .type_sm()
                                         .text_color(if shown { theme::body() } else { theme::muted() })
-                                        .clipped_when(!opened || shown, title.clone()),
+                                        .clipped_when(shown, title.clone()),
                                 )
                                 .when(more, |d| {
                                     d.hover(|s| s.text_color(theme::body()))
@@ -8081,15 +8071,15 @@ pub fn said(
                 if let Some(tab) = shell.box_console(p)
                     && shell.startup_fork(thread).is_none()
                 {
-                    line = line.child(startup_log_link("startup-build-log", thread.key(), "Build log").on_click(cx.listener(
+                    line = line.child(startup_link("startup-build-log", thread.key(), "Build log").on_click(cx.listener(
                         move |this, _, _, cx| {
                             this.show_console(tab.clone(), cx);
                         },
                     )));
                 } else if thread.startup_output.lock().is_ok_and(|log| !log.lines.is_empty()) {
                     let (agent, project) = (thread.clone(), p.name.clone());
-                    line =
-                        line.child(startup_log_link("startup-logs", thread.key(), "Show the logs").on_click(cx.listener(move |this, _, _, cx| {
+                    line = line.child(startup_link("startup-logs", thread.key(), "Show the logs").on_click(cx.listener(
+                        move |this, _, _, cx| {
                             this.show_startup_log(&agent, &project, cx);
                         })));
                 }

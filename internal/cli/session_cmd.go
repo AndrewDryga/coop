@@ -22,7 +22,6 @@ import (
 	"strings"
 	"syscall"
 	"time"
-	"unicode/utf8"
 
 	"github.com/AndrewDryga/coop/internal/box"
 	"github.com/AndrewDryga/coop/internal/config"
@@ -315,23 +314,18 @@ func runSessionCompact(state, backup string) (int, error) {
 		[2]string{"Database", byteChange(result.DatabaseBytesBefore, result.DatabaseBytesAfter)},
 		[2]string{"Backup", result.BackupPath + " · " + ui.Bytes(uint64(result.BackupBytes))})
 	ui.Note("")
-	for _, row := range rows {
-		ui.Note("  %s  %s", padRight(row[0], sessionLabelWidth(rows)), row[1])
-	}
+	printSessionRows(rows)
 	ui.Note("")
 	ui.Warn("The backup contains private session data")
 	ui.Note("  Keep it protected until you no longer need it for recovery.")
 	return 0, nil
 }
 
-func sessionLabelWidth(rows [][2]string) int {
-	w := 0
+func printSessionRows(rows [][2]string) {
+	width := labelWidth(rows)
 	for _, row := range rows {
-		if n := utf8.RuneCountInString(row[0]); n > w {
-			w = n
-		}
+		ui.Note("  %s  %s", padRight(row[0], width), row[1])
 	}
-	return w
 }
 
 func byteChange(before, after int64) string {
@@ -498,9 +492,7 @@ func reportSessionCheck(state string, store session.StoreCheck, records []worker
 		rows = append(rows, [2]string{"Worker records", strconv.Itoa(current)})
 	}
 	ui.OK("This build can use the session data as it is")
-	for _, row := range rows {
-		ui.Note("  %s  %s", padRight(row[0], sessionLabelWidth(rows)), row[1])
-	}
+	printSessionRows(rows)
 	return 0, nil
 }
 

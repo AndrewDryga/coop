@@ -328,8 +328,8 @@ func TestATreeReadWithInstancesMatchesTheSeparateReads(t *testing.T) {
 	}
 	gotInstances, gotErrs := taskInstancesOf(root, queue, together)
 	for i, item := range together {
-		if item.instance == nil || item.periods == nil || plain[i].instance != nil {
-			t.Fatalf("%s: instance %v, periods %v, plain instance %v", item.ID, item.instance, item.periods, plain[i].instance)
+		if item.instance == nil || plain[i].instance != nil {
+			t.Fatalf("%s: instance %v, plain instance %v", item.ID, item.instance, plain[i].instance)
 		}
 		if gotInstances[i] != wantInstances[i] || (gotErrs[i] == nil) != (wantErrs[i] == nil) {
 			t.Fatalf("%s: instance %+v (%v), want %+v (%v)", item.ID, gotInstances[i], gotErrs[i], wantInstances[i], wantErrs[i])
@@ -338,8 +338,8 @@ func TestATreeReadWithInstancesMatchesTheSeparateReads(t *testing.T) {
 			t.Fatalf("%s: a missing identity read as %v", item.ID, gotErrs[i])
 		}
 		states, blocks := taskPeriods(plain[i])
-		if !reflect.DeepEqual(item.periods.states, states) || !reflect.DeepEqual(item.periods.blocks, blocks) {
-			t.Fatalf("%s: periods %+v %+v, want %+v %+v", item.ID, item.periods.states, item.periods.blocks, states, blocks)
+		if !reflect.DeepEqual(item.instance.states, states) || !reflect.DeepEqual(item.instance.blocks, blocks) {
+			t.Fatalf("%s: periods %+v %+v, want %+v %+v", item.ID, item.instance.states, item.instance.blocks, states, blocks)
 		}
 	}
 	if gotErrs[1] == nil || gotErrs[0] != nil {

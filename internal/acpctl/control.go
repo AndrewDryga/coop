@@ -588,12 +588,14 @@ func (c *Control) toEditor(line []byte) (out []byte, restart bool) {
 	if rest != nil {
 		out, restart = c.lineToEditor(rest)
 	}
-	out = append(released, out...)
+	if len(released) != 0 {
+		out = append(released, out...)
+	}
 	// A new thread hears where to open the box, how its network is limited and what needs fixing. A
 	// reopened one heard it before its request went out, and that answer's sessionId, when it has one,
 	// can be the native id.
 	if rest != nil && !reopenAnswer {
-		out = append(out, c.startNoticeFor(rest)...)
+		out = append(slices.Clip(out), c.startNoticeFor(rest)...)
 	}
 	return out, restart
 }
@@ -1801,6 +1803,10 @@ func (c *Control) appendTurn(session, text string) {
 	if !c.turnActive[session] {
 		return // startup/auth/status output outside an admitted prompt is not conversation history
 	}
+	if len(text) >= historyEntryBytes {
+		c.turnText[session] = []byte(text[len(text)-historyEntryBytes:])
+		return
+	}
 	buf := append(c.turnText[session], text...)
 	if len(buf) > historyEntryBytes {
 		buf = buf[len(buf)-historyEntryBytes:]
@@ -1874,7 +1880,7 @@ func (c *Control) toolNarration(line []byte) (session, narration string, ok bool
 // the turn, and evicts the oldest entries past the session budget. Called with c.mu held.
 func (c *Control) appendHistoryLocked(session, provider, role, text string) {
 	if len(text) > historyEntryBytes {
-		text = text[:historyEntryBytes] // the HEAD — a long user prompt leads with the ask
+		text = strings.Clone(text[:historyEntryBytes]) // the HEAD — a long user prompt leads with the ask
 	}
 	h := c.history[session]
 	if h == nil {
@@ -1885,6 +1891,7 @@ func (c *Control) appendHistoryLocked(session, provider, role, text string) {
 	h.size += len(text)
 	for h.size > c.carryBytes && len(h.entries) > 1 {
 		h.size -= len(h.entries[0].text)
+		h.entries[0] = histEntry{}
 		h.entries = h.entries[1:]
 		h.evicted = true
 	}

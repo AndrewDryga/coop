@@ -291,13 +291,11 @@ pub fn chip_ranges(text: &str) -> Vec<Range<usize>> {
     let mut from = 0;
     while let Some(at) = text[from..].find("[@") {
         let start = from + at;
-        match text[start..].find([']', '\n']) {
-            Some(end) if text[start + end..].starts_with(']') && end > 2 => {
-                found.push(start..start + end + 1);
-                from = start + end + 1;
-            }
-            _ => from = start + 2,
+        let Some(end) = text[start..].find([']', '\n']) else { break };
+        if end > 2 && text[start + end..].starts_with(']') {
+            found.push(start..start + end + 1);
         }
+        from = start + end + 1;
     }
     found
 }

@@ -76,7 +76,7 @@ func parseListArgs(args []string) (listRequest, error) {
 	var r listRequest
 	var states []string
 	for i := 0; i < len(args); i++ {
-		if v, n, ok, err := flagValue(args, i, "--label"); ok {
+		if v, n, ok, err := ui.FlagValue(args, i, "--label"); ok {
 			if err != nil {
 				return r, ui.MissingOptionValue("--label", command, command+" --label cli")
 			}

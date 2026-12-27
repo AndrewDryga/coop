@@ -435,37 +435,28 @@ func agentHelp(name string) string {
 	return b.String()
 }
 
-// helpRows renders a two-column block: every description starts past the widest command cell,
-// measured on plain text (see .agent/kb/rules/no-color-in-width-fields.md). gap is that block's
-// own column gap, two spaces wherever the approved pages align a column of commands or flags
-// against their descriptions.
-func helpRows(rows [][2]string, gap int) string {
+func labelWidth(rows [][2]string) int {
 	w := 0
-	for _, r := range rows {
-		if n := utf8.RuneCountInString(r[0]); n > w {
-			w = n
-		}
+	for _, row := range rows {
+		w = max(w, utf8.RuneCountInString(row[0]))
 	}
-	var b strings.Builder
-	for _, r := range rows {
-		fmt.Fprintf(&b, "  %s%s%s\n", padRight(r[0], w), strings.Repeat(" ", gap), r[1])
-	}
-	return b.String()
+	return w
 }
 
-// helpRowsAt is helpRows with a MINIMUM description column, for a page whose rows are generated
-// from a value (a fork's name) but whose approved bytes were set with a fixed column: a short name
-// keeps the approved alignment, a long one pushes the column out rather than colliding with it.
+// helpRows aligns descriptions after the widest plain label and the chosen gap.
+func helpRows(rows [][2]string, gap int) string {
+	return alignedRows(rows, labelWidth(rows), strings.Repeat(" ", gap))
+}
+
+// Keep the approved minimum column even if the generated labels are short.
 func helpRowsAt(rows [][2]string, column int) string {
-	w := column - 4 // the 2-space indent plus helpRows' own 2-space gap
-	for _, r := range rows {
-		if n := utf8.RuneCountInString(r[0]); n > w {
-			w = n
-		}
-	}
+	return alignedRows(rows, max(column-4, labelWidth(rows)), "  ")
+}
+
+func alignedRows(rows [][2]string, width int, gap string) string {
 	var b strings.Builder
 	for _, r := range rows {
-		fmt.Fprintf(&b, "  %s  %s\n", padRight(r[0], w), r[1])
+		fmt.Fprintf(&b, "  %s%s%s\n", padRight(r[0], width), gap, r[1])
 	}
 	return b.String()
 }

@@ -1060,8 +1060,8 @@ impl Thread {
         locked(&self.steps).get(&at).copied()
     }
 
-    pub fn step_failed(&self, at: usize) -> bool {
-        matches!(self.step_state(at), Some(StepState::Failed))
+    pub fn failed_steps(&self, range: std::ops::Range<usize>) -> usize {
+        locked(&self.steps).range(range).filter(|(_, state)| matches!(state, StepState::Failed)).count()
     }
 
     pub fn note_status(&self, at: usize, update: &Value) {
@@ -1231,11 +1231,6 @@ impl Thread {
     /// What was said, as it is now. Cheap: the list is shared, not copied.
     pub fn items(&self) -> Arc<Vec<Item>> {
         locked(&self.items).clone()
-    }
-
-    /// The newest thing said.
-    pub fn last_item(&self) -> Option<Item> {
-        locked(&self.items).last().cloned()
     }
 
     /// Whether the person said anything here yet.
@@ -1734,7 +1729,7 @@ impl Thread {
         }
         let items = locked(&self.items).clone();
         let steps = locked(&self.steps).clone();
-        let details = {
+        let mut details = {
             let all = locked(&self.details);
             let mut kept = std::collections::HashMap::new();
             let mut size = 0;
@@ -1760,8 +1755,8 @@ impl Thread {
                 Item::Agent(t) => json!({"kind": "agent", "text": t}),
                 Item::Tool(t) => {
                     let mut step = json!({"kind": "tool", "text": t});
-                    if let Some(detail) = details.get(&at) {
-                        step["detail"] = json!(detail);
+                    if let Some(detail) = details.remove(&at) {
+                        step["detail"] = Value::String(detail);
                     }
                     match steps.get(&at) {
                         Some(StepState::Failed) => step["failed"] = json!(true),
@@ -1780,7 +1775,7 @@ impl Thread {
         }
         let usage = {
             let u = locked(&self.usage);
-            json!([u.0, u.1, u.2, u.3.clone()])
+            json!([u.0, u.1, u.2, u.3])
         };
         // A crash midway through a selector exchange must not resume the changed
         // session under the old launch command.
@@ -1790,16 +1785,15 @@ impl Thread {
         let decides: Vec<Value> = decides.into_iter().map(|((at, part), mark)| json!([at, part, mark])).collect();
         let mut offers = locked(&self.offers).clone();
         offers.truncate(items.len());
-        let saved = crate::files::replace(
-            path,
-            &json!({"offers": offers, "session": session, "agent": agent_command(&locked(&self.command)),
-                "brief": self.told.load(Ordering::Relaxed), "usage": usage, "items": items, "decides": decides,
-                "partial": dispatch.is_none() && self.partial.load(Ordering::Acquire),
-                "dispatched": dispatch.unwrap_or_else(|| self.dispatched()), "unconfirmed": dispatch.is_some() || self.delivery_uncertain()
-            })
-            .to_string(),
-        )
-        .is_ok();
+        let mut body = json!({
+            "offers": offers, "session": session, "agent": agent_command(&locked(&self.command)),
+            "brief": self.told.load(Ordering::Relaxed), "usage": usage, "items": null, "decides": null,
+            "partial": dispatch.is_none() && self.partial.load(Ordering::Acquire),
+            "dispatched": dispatch.unwrap_or_else(|| self.dispatched()), "unconfirmed": dispatch.is_some() || self.delivery_uncertain()
+        });
+        body["items"] = Value::Array(items);
+        body["decides"] = Value::Array(decides);
+        let saved = crate::files::replace(path, &body.to_string()).is_ok();
         if saved && let Some(id) = dispatch {
             self.unsent.store(false, Ordering::Release);
             self.unconfirmed.store(true, Ordering::Release);
@@ -3374,12 +3368,12 @@ mod tests {
         let (a, b) = (t.items(), t.items());
         assert!(Arc::ptr_eq(&a, &b), "two looks share one list");
         assert!(t.has_you());
-        assert!(matches!(t.last_item(), Some(Item::Agent(_))));
+        assert!(matches!(t.items().last(), Some(Item::Agent(_))));
         // What was taken stays as it was when more is said.
         t.push(Item::Tool("ls".into()));
         assert_eq!(a.len(), 2_000);
         assert_eq!(t.items().len(), 2_001);
-        assert!(matches!(t.last_item(), Some(Item::Tool(_))));
+        assert!(matches!(t.items().last(), Some(Item::Tool(_))));
         assert!(!Thread::shown(vec![Item::Agent("hi".into())], State::Waiting).has_you());
     }
 
@@ -3574,9 +3568,10 @@ mod tests {
         t.note_status(0, &json!({"status": "failed"}));
         t.note_status(1, &json!({"status": "in_progress"}));
         t.note_status(1, &json!({"title": "ls -la"}));
-        assert!(t.step_failed(0) && !t.step_failed(1));
+        assert_eq!(t.failed_steps(0..2), 1);
+        assert_eq!(t.failed_steps(1..2), 0);
         t.note_status(0, &json!({"status": "completed"}));
-        assert!(!t.step_failed(0));
+        assert_eq!(t.failed_steps(0..1), 0);
     }
 
     #[test]

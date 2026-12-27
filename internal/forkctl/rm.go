@@ -555,7 +555,7 @@ func ForkUnmerged(repo, ws string) bool {
 
 func (c *Control) ForkRm(args []string) (int, error) {
 	const usage = "coop fork rm <name> [<options>]"
-	force, gone := false, false
+	force, gone, yes := false, false, false
 	var pos []string
 	for _, x := range args {
 		switch x {
@@ -563,7 +563,8 @@ func (c *Control) ForkRm(args []string) (int, error) {
 			force = true
 		case "--gone":
 			gone = true
-		case "--yes", "-y": // accepted so `--yes` skips the confirm below (read via hasYes)
+		case "--yes", "-y":
+			yes = true
 		default:
 			if strings.HasPrefix(x, "-") {
 				return 2, ui.UnknownOptionAmong(x, "coop fork rm", []string{"--force", "-f", "--gone", "--yes", "-y"})
@@ -578,7 +579,7 @@ func (c *Control) ForkRm(args []string) (int, error) {
 		if len(pos) > 0 {
 			return 2, ui.UnexpectedArgument(pos[0], "coop fork rm", "coop fork rm --gone [--yes]")
 		}
-		return c.removeGoneRecords(hasYes(args))
+		return c.removeGoneRecords(yes)
 	}
 	name, err := oneForkName("rm", usage, pos)
 	if err != nil {
@@ -602,7 +603,7 @@ func (c *Control) ForkRm(args []string) (int, error) {
 		return 1, err
 	}
 	if forkspace.WorkspaceGone(repo, name) {
-		return c.removeForkRemains(repo, name, force, hasYes(args))
+		return c.removeForkRemains(repo, name, force, yes)
 	}
 	handle, originalWS, err := forkspace.Pin(ws)
 	if err != nil {
@@ -647,13 +648,13 @@ func (c *Control) ForkRm(args []string) (int, error) {
 	// from --force above, which overrides the unmerged/dirty guard, not this prompt.
 	PrintForkDestroyPreview(fmt.Sprintf("Delete fork %q", name), ws,
 		ForkDestroyDescription(needsStop, initialDirty, initialUnmerged, initialTaskState))
-	if err := c.destroyGate("Delete this fork", hasYes(args)); err != nil {
+	if err := c.destroyGate("Delete this fork", yes); err != nil {
 		return ui.DeclineExit(err), ForkCancelled(err, "coop fork rm", "The fork was kept.")
 	}
 	// One blank line closes every section, so the result below needs none of its own: the preview
 	// closed with one, an answered question gets one here (--yes asked nothing), and a forced stop's
 	// lines get one after them.
-	if !hasYes(args) {
+	if !yes {
 		ui.Note("")
 	}
 	if needsStop {

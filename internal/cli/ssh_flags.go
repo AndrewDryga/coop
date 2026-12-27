@@ -37,7 +37,7 @@ func extractSSHFlags(command string, args []string) ([]project.SSHHost, []string
 			rest = append(rest, args[i:]...)
 			break
 		}
-		value, count, match, err := flagValue(args, i, "--ssh")
+		value, count, match, err := ui.FlagValue(args, i, "--ssh")
 		if !match {
 			rest = append(rest, args[i])
 			i++

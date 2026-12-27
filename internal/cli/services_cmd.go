@@ -36,7 +36,7 @@ func (a *app) cmdUp(args []string) (int, error) {
 	var serve, watch, asJSON, yes, secretFiles, restartUses bool
 	var digest *string
 	for i := 0; i < len(args); i++ {
-		if value, n, ok, err := flagValue(args, i, "--digest"); ok {
+		if value, n, ok, err := ui.FlagValue(args, i, "--digest"); ok {
 			switch {
 			case err != nil:
 				return 2, ui.MissingOptionValue("--digest", "coop up", "coop up --digest <digest> --yes")

@@ -113,3 +113,24 @@ func TestOpeningAFolderSwappedForAFIFOFailsAtOnce(t *testing.T) {
 		t.Fatal("opening a FIFO as a folder waited")
 	}
 }
+
+func TestRealSubrootKeepsParentOpen(t *testing.T) {
+	base, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer base.Close()
+	for _, path := range []string{".", "nested/path"} {
+		child, err := ensureRealSubroot(base, path, 0700)
+		if err != nil {
+			t.Fatal(err)
+		}
+		child.Close()
+	}
+	if _, err := openRealSubroot(base, "nested/missing"); !os.IsNotExist(err) {
+		t.Fatalf("missing child: %v", err)
+	}
+	if _, err := base.Stat("nested/path"); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -22,6 +22,9 @@ import (
 // only at the start or after an ASCII character other than a digit, '#' or '*' (the keycap emoji),
 // where no emoji or ideograph puts one and they draw as nothing.
 func Hidden(previous, r rune) bool {
+	if r >= ' ' && r <= '~' {
+		return false
+	}
 	return unicode.IsControl(r) ||
 		unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp, unicode.Other_Default_Ignorable_Code_Point) ||
 		unicode.Is(unicode.Variation_Selector, r) && (previous < 0 || previous < utf8.RuneSelf && !keycapBase(previous))

@@ -249,7 +249,7 @@ func backlogFolderRemove(root string, args []string) (int, error) {
 }
 
 func removeBacklogIdea(root string, args []string, expected string) (int, error) {
-	yes := hasYes(args)
+	yes := ui.HasYes(args)
 	var pos []string
 	for _, a := range args {
 		if !strings.HasPrefix(a, "-") {
