@@ -3791,8 +3791,15 @@ fn queue_button(shell: &Shell, w: &World, project: &str, todo: bool, roomy: bool
             let state = shell.task_group == TaskGroup::State;
             let face = start()
                 .button("queue-run", "Start", false)
-                .tipped(format!("{who} works the Todo tasks of {project} one after another."))
-                .on_click(cx.listener(move |this, _, _, cx| this.run_queue(&name, cx)));
+                .tipped(format!("{who} works the Todo tasks of {project} one after another."));
+            let face = if state {
+                shell.column_button.set(true);
+                crate::controls::guard_mark(&shell.column_focus);
+                probe(face.track_focus(&shell.column_focus), || "queue start")
+            } else {
+                crate::controls::guarded_offer(face, format!("queue-start-{project}"), cx)
+            };
+            let face = face.on_click(cx.listener(move |this, _, _, cx| this.run_queue(&name, cx)));
             let arrow = ButtonSize::SMALL
                 .arrow("queue-with", false, open)
                 .when(!open, |d| d.tipped(format!("Choose the agent that works the Todo tasks. Now: {who}.")))
@@ -3818,13 +3825,6 @@ fn queue_button(shell: &Shell, w: &World, project: &str, todo: bool, roomy: bool
                 )
                 .with_priority(1)
             });
-            let face = if state {
-                shell.column_button.set(true);
-                crate::controls::guard_mark(&shell.column_focus);
-                probe(face.track_focus(&shell.column_focus), || "queue start")
-            } else {
-                crate::controls::guarded_offer(face, format!("queue-start-{project}"), cx)
-            };
             return div().relative().flex().flex_none().child(crate::controls::split_button(face, arrow)).children(card);
         }
         _ => return div(),
