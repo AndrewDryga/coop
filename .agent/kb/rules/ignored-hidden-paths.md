@@ -2,9 +2,9 @@
 name: ignored-hidden-paths
 description: keep tracked editor settings writable for Git review and isolate ignored hidden paths without opening their siblings
 scope: security
-sources: [internal/box/ignored_hidden.go, internal/box/ignored_share.go, internal/box/ignored_hidden_test.go, internal/box/filesystem_live_test.go, internal/fsfilter/assets/filter.c, internal/cli/net_approve.go]
-check: "go test ./internal/box -run 'TestIgnoredHiddenCheckout|TestIgnoredHiddenExactShares|TestIgnoredHiddenMatchesGit'"
-updated: 2026-12-24
+sources: [internal/box/ignored_patterns.go, internal/box/ignore_budget_test.go, internal/box/ignored_hidden.go, internal/box/ignored_share.go, internal/box/ignored_hidden_test.go, internal/box/filesystem_live_test.go, internal/fsfilter/assets/filter.c, internal/cli/net_approve.go]
+check: "go test ./internal/box -run 'TestIgnoredHidden|TestIgnoreBudgetLocation'"
+updated: 2026-12-27
 ---
 
 # Keep tracked edits in Git review
@@ -18,7 +18,14 @@ returned success. The owner revised the task on December 24 to preserve tracked 
 Check the file bytes and clean status after each switch in `TestFilesystemIgnoredHiddenRuntime`.
 Include names that did not exist when the box started.
 
+Test the combined rules of real projects, including nested ignore files and global excludes.
+Keep the existing work and map limits. Compare new names against Git and verify the same
+decisions in a live box. Never require a project to rewrite its rules to fit a new compiler.
+
 ## Changelog
+
+- 2026-12-27 — Checked 21 registered checkouts. Combined Phoenix and Terraform patterns
+  stopped four from compiling. All now fit and the other 17 kept their transition tables.
 
 - 2026-12-24 — Compared the kernel policy, mount planner, Compose bind covers, approval
   records and fork snapshots. Mount-only covers still depend on names present at launch.

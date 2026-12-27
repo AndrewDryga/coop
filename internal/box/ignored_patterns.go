@@ -17,7 +17,8 @@ import (
 // within a directory, but a negation cannot reopen an excluded parent.
 // Compile at admission so the same rules apply to names created later.
 type ignoreRule struct {
-	expr                   string
+	expr, file             string
+	line                   int
 	negate, dir, exception bool
 }
 
@@ -31,13 +32,15 @@ func ignoreBytes(s string) string {
 	return b.String()
 }
 
-func ignoreLines(base, data string, profile fsfilter.Profile) ([]ignoreRule, error) {
+func ignoreLines(file, base, data string, profile fsfilter.Profile) ([]ignoreRule, error) {
 	var rules []ignoreRule
 	prefix := ""
 	if base != "." {
 		prefix = regexp.QuoteMeta(ignoreBytes(fsfilter.NormalizeName(base, profile))) + "/"
 	}
+	lineNo := 0
 	for line := range strings.SplitSeq(strings.TrimPrefix(data, "\ufeff"), "\n") {
+		lineNo++
 		line = strings.TrimSuffix(line, "\r")
 		for strings.HasSuffix(line, " ") {
 			trimmed := strings.TrimSuffix(line, " ")
@@ -60,10 +63,10 @@ func ignoreLines(base, data string, profile fsfilter.Profile) ([]ignoreRule, err
 		}
 		body, err := ignoreGlob(fsfilter.NormalizeName(strings.TrimPrefix(pat, "/"), profile))
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("%s:%d: %w", file, lineNo, err)
 		}
 		if body != "" {
-			rules = append(rules, ignoreRule{expr: start + body, negate: negated, dir: dir})
+			rules = append(rules, ignoreRule{expr: start + body, file: file, line: lineNo, negate: negated, dir: dir})
 		}
 	}
 	return rules, nil
@@ -185,6 +188,7 @@ func (m ignoreMachine) private(rel string, dir bool, profile fsfilter.Profile) b
 	}
 	rel = fsfilter.NormalizeName(rel, profile)
 	state := uint32(1)
+	component := 0
 	parent := false
 	hidden := false
 	for i := 0; i < len(rel); i++ {
@@ -204,6 +208,13 @@ func (m ignoreMachine) private(rel string, dir bool, profile fsfilter.Profile) b
 		state = m.edges[[2]uint32{from, uint32(c)}]
 		if state == 0 {
 			state = m.edges[[2]uint32{from, 0}]
+		} else if back := int(state >> fsfilter.IgnoreDistance); back != 0 && i-component >= back {
+			if step := m.edges[[2]uint32{from, uint32(rel[i-back])<<8 | uint32(c)}]; step != 0 {
+				state = step
+			}
+		}
+		if c == '/' {
+			component = i + 1
 		}
 	}
 	flag := fsfilter.IgnoreFile
@@ -213,16 +224,49 @@ func (m ignoreMachine) private(rel string, dir bool, profile fsfilter.Profile) b
 	return state&fsfilter.IgnoreException == 0 && (parent || state&flag != 0)
 }
 
-// An exception ending in /.* covers every suffix once the slash
-// matches. Require the actual loop over every byte with an unconditional
-// exit to Match. A wildcard waiting for a literal is not sufficient.
-func matchesEverySuffix(prog *syntax.Prog, pc int) bool {
-	inst := prog.Inst[pc]
-	if inst.Op != syntax.InstRuneAny {
-		return false
-	}
-	loop := prog.Inst[inst.Out]
+// Only an unconditional exit to Match makes a wildcard final.
+func terminalLoop(prog *syntax.Prog, pc int) bool {
+	loop := prog.Inst[prog.Inst[pc].Out]
 	return loop.Op == syntax.InstAlt && loop.Out == uint32(pc) && prog.Inst[loop.Arg].Op == syntax.InstMatch
+}
+
+var nonSeparator = []rune{0, '/' - 1, '/' + 1, utf8.MaxRune}
+
+// A component like *-????????...?.* would need a state for every subset
+// of recent hyphens. At the dot, inspect the one preceding byte that can
+// matter. A two-byte symbol is distinct from every ordinary input byte.
+// Only a leading star can absorb any prefix up to that earlier byte.
+func compactIgnoreGap(expr *syntax.Regexp) uint32 {
+	if expr.Op != syntax.OpConcat {
+		return 0
+	}
+	parts := expr.Sub
+	n := len(parts)
+	star := func(p *syntax.Regexp) bool { return p.Op == syntax.OpStar && slices.Equal(p.Sub[0].Rune, nonSeparator) }
+	literal := func(p *syntax.Regexp) bool { return p.Op == syntax.OpLiteral && len(p.Rune) == 1 && p.Rune[0] != '/' }
+	if n < 6 || !star(parts[n-1]) || !literal(parts[n-2]) {
+		return 0
+	}
+	i := n - 3
+	for i >= 0 && slices.Equal(parts[i].Rune, nonSeparator) {
+		i--
+	}
+	distance := n - 2 - i
+	// Small gaps fit in the regular table and may overlap longer gaps
+	// that end on the same byte.
+	if distance < 16 || distance > 255 || i < 1 || !literal(parts[i]) || !star(parts[i-1]) {
+		return 0
+	}
+	if i > 1 {
+		prev := parts[i-2]
+		// The only optional prefix in a translated glob is (?:.*/)?.
+		if prev.Op != syntax.OpQuest && !(prev.Op == syntax.OpLiteral && prev.Rune[len(prev.Rune)-1] == '/') {
+			return 0
+		}
+	}
+	parts[i].Rune = []rune{parts[i].Rune[0]<<8 | parts[n-2].Rune[0]}
+	expr.Sub = append(parts[:i+1], parts[n-1])
+	return uint32(distance)
 }
 
 // Build a sparse deterministic table. Each state only needs entries for
@@ -234,29 +278,59 @@ func compileIgnore(rules []ignoreRule) (ignoreMachine, error) {
 		return m, nil
 	}
 	type position struct{ rule, pc int }
-	programs := make([]*syntax.Prog, len(rules))
-	var start []position
+	type pattern struct {
+		*syntax.Prog
+		distance        uint32
+		lastSlash, tail int
+	}
+	programs := make([]pattern, len(rules))
+	var saved int64
+	var start, restart []position
 	size := 0
 	budget := 20_000_000
-	tooLarge := errors.New("the Git ignore rules exceed the filesystem policy budget")
+	limit := func(rule ignoreRule) error {
+		err := errors.New("the Git ignore rules exceed the filesystem policy budget")
+		if rule.file != "" {
+			return fmt.Errorf("%s:%d: %w", rule.file, rule.line, err)
+		}
+		return err
+	}
 	for i, rule := range rules {
 		if len(rule.expr) > 8192 || len(rules) > 10000 {
-			return m, tooLarge
+			return m, limit(rule)
 		}
-		expr, err := syntax.Parse(rule.expr, syntax.Perl|syntax.DotNL)
+		// Unanchored rules start over at every component. Share that
+		// restart instead of carrying two instructions per rule on every byte.
+		body, repeat := strings.CutPrefix(rule.expr, "(?:.*/)?")
+		expr, err := syntax.Parse(body, syntax.Perl|syntax.DotNL)
 		if err != nil {
 			return m, fmt.Errorf("invalid Git ignore pattern: %w", err)
+		}
+		pat := &programs[i]
+		if !rule.exception {
+			pat.distance = compactIgnoreGap(expr)
 		}
 		program, err := syntax.Compile(expr)
 		if err != nil {
 			return m, err
 		}
-		programs[i] = program
+		pat.Prog = program
+		for pc, inst := range program.Inst {
+			if inst.MatchRune('/') {
+				pat.lastSlash = pc
+			}
+			if !rule.exception && !rule.dir && slices.Equal(inst.Rune, nonSeparator) && terminalLoop(program, pc) {
+				pat.tail = pc
+			}
+		}
 		size += len(program.Inst)
 		if size > 200000 {
-			return m, tooLarge
+			return m, limit(rule)
 		}
 		start = append(start, position{i, program.Start})
+		if repeat {
+			restart = append(restart, position{i, program.Start})
+		}
 	}
 	states := [][]position{}
 	ids := map[string]uint32{}
@@ -269,6 +343,10 @@ func compileIgnore(rules []ignoreRule) (ignoreMachine, error) {
 	var generation uint32
 	var active, next []position
 	var key []byte
+	wholeSubtree := func(p position) bool {
+		prog := programs[p.rule].Prog
+		return rules[p.rule].exception && prog.Inst[p.pc].Op == syntax.InstRuneAny && terminalLoop(prog, p.pc)
+	}
 	// The epsilon closure contains only consuming instructions and matches.
 	// Visit rules in source order so directory and file precedence stay independent.
 	intern := func(input []position) uint32 {
@@ -315,11 +393,30 @@ func compileIgnore(rules []ignoreRule) (ignoreMachine, error) {
 		// rules through it multiplies the state count on ordinary projects.
 		if flags&fsfilter.IgnoreException != 0 {
 			for _, p := range active {
-				if rules[p.rule].exception && matchesEverySuffix(programs[p.rule], p.pc) {
+				if wholeSubtree(p) {
 					active = append(active[:0], p)
 					break
 				}
 			}
+		}
+		// Multiple patterns like *.tfstate.* multiply each other's states.
+		// Keep the original table (part of checkout identity) for simpler
+		// sets. A final * supersedes earlier matches through this component
+		// only. Keep exceptions and anything that can cross a slash.
+		for i := len(active) - 1; saved > int64(budget) && i >= 0; i-- {
+			win := active[i]
+			if win.pc != programs[win.rule].tail {
+				continue
+			}
+			n := 0
+			for _, p := range active[:i] {
+				if rules[p.rule].exception || p.pc <= programs[p.rule].lastSlash {
+					active[n] = p
+					n++
+				}
+			}
+			active = append(active[:n], active[i:]...)
+			break
 		}
 		key = key[:0]
 		for _, p := range active {
@@ -337,11 +434,38 @@ func compileIgnore(rules []ignoreRule) (ignoreMachine, error) {
 	intern(start)
 	for i := 0; i < len(states); i++ {
 		current := states[i]
+		reseed := restart
+		if len(current) == 1 && wholeSubtree(current[0]) {
+			reseed = nil
+		}
+		full := func() error {
+			for k := len(current) - 1; k >= 0; k-- {
+				if rule := rules[current[k].rule]; rule.file != "" {
+					return limit(rule)
+				}
+			}
+			for i := len(rules) - 1; i >= 0; i-- {
+				if rules[i].file != "" {
+					return limit(rules[i])
+				}
+			}
+			return limit(ignoreRule{})
+		}
 		chars := map[uint32]bool{'/': true}
+		var distancesByChar [256]uint32
 		for _, p := range current {
 			r := programs[p.rule].Inst[p.pc].Rune
 			if len(r) == 1 {
-				chars[uint32(r[0])] = true
+				symbol := uint32(r[0])
+				if symbol > 255 {
+					ch := symbol & 255
+					if d := distancesByChar[ch]; d != 0 && d != programs[p.rule].distance {
+						return m, limit(rules[p.rule])
+					}
+					distancesByChar[ch] = programs[p.rule].distance
+					chars[ch] = true
+				}
+				chars[symbol] = true
 				continue
 			}
 			// Expand small positive ranges or the gaps in a negated class.
@@ -355,7 +479,7 @@ func compileIgnore(rules []ignoreRule) (ignoreMachine, error) {
 					lo, hi = hi+1, r[j+2]-1
 				}
 				if hi-lo > 1024 {
-					return m, tooLarge
+					return m, full()
 				}
 				for ch := lo; ch <= hi; ch++ {
 					chars[uint32(ch)] = true
@@ -371,28 +495,45 @@ func compileIgnore(rules []ignoreRule) (ignoreMachine, error) {
 		slices.Sort(symbols)
 		var fallback uint32
 		for _, ch := range symbols {
+			// Preserve draft identities until the old compiler would have
+			// exceeded its budget. Each shared .*/ saved two active
+			// instructions and three closure visits (Alt, Any, slash)
+			// on every byte outside a terminal subtree exception.
+			saved += 5 * int64(len(reseed))
 			budget -= len(current)
 			if budget < 0 {
-				return m, tooLarge
+				return m, full()
 			}
 			next = next[:0]
+			if ch == '/' {
+				next = append(next, reseed...)
+			}
 			for _, p := range current {
 				inst := programs[p.rule].Inst[p.pc]
-				if inst.MatchRune(rune(ch)) {
+				if inst.MatchRune(rune(ch&255)) || ch > 255 && len(inst.Rune) == 1 && uint32(inst.Rune[0]) == ch {
 					next = append(next, position{p.rule, int(inst.Out)})
 				}
 			}
+			if ch == '/' && len(reseed) > 0 {
+				slices.SortStableFunc(next, func(a, b position) int { return a.rule - b.rule })
+			}
 			to := intern(next)
+			if budget < 0 {
+				return m, full()
+			}
+			if ch <= 255 {
+				to |= distancesByChar[ch] << fsfilter.IgnoreDistance
+			}
 			if ch == 0 {
 				fallback = to
-			} else if to == fallback {
+			} else if ch <= 255 && to == fallback {
 				continue
 			}
 			from := uint32(i + 1)
 			m.edges[[2]uint32{from, ch}] = to
 			m.steps = append(m.steps, fsfilter.IgnoreStep{From: from, Char: ch, To: to})
 			if len(m.steps) > fsfilter.MaxPaths {
-				return m, tooLarge
+				return m, full()
 			}
 		}
 	}

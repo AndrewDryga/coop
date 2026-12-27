@@ -1,6 +1,7 @@
 package box
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -57,19 +58,22 @@ func ignoredHidden(root string, inventory *filesystemInventory, profile fsfilter
 	}
 	var rules []ignoreRule
 	budget := 4 << 20
-	add := func(base string, data []byte) error {
-		budget -= len(data) + len(base)
-		if budget < 0 {
-			return errors.New("the Git ignore files exceed the filesystem policy budget")
+	add := func(file, base string, data []byte) error {
+		budget -= len(base)
+		if len(data) > budget {
+			line := 1 + bytes.Count(data[:max(0, budget)], []byte{'\n'})
+			return fmt.Errorf("%s:%d: the Git ignore files exceed the filesystem policy budget", file, line)
 		}
-		lines, err := ignoreLines(base, string(data), profile)
-		if err == nil {
-			if len(rules)+len(lines) > 10000 {
-				return errors.New("too many Git ignore patterns")
-			}
-			rules = append(rules, lines...)
+		budget -= len(data)
+		lines, err := ignoreLines(file, base, string(data), profile)
+		if err != nil {
+			return err
 		}
-		return err
+		if len(rules)+len(lines) > 10000 {
+			return fmt.Errorf("%s:%d: too many Git ignore patterns", file, lines[10000-len(rules)].line)
+		}
+		rules = append(rules, lines...)
+		return nil
 	}
 	if global := forkspace.GlobalGitignorePath(); filepath.IsAbs(global) {
 		if st, err := os.Stat(global); err == nil && st.Mode().IsRegular() {
@@ -82,14 +86,14 @@ func ignoredHidden(root string, inventory *filesystemInventory, profile fsfilter
 			if !ok {
 				return empty, errors.New("cannot read global Git ignore rules")
 			}
-			if err := add(".", data); err != nil {
+			if err := add(global, ".", data); err != nil {
 				return empty, err
 			}
 		} else if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return empty, err
 		}
 	}
-	if err := add(".", exclude); err != nil {
+	if err := add(".git/info/exclude", ".", exclude); err != nil {
 		return empty, err
 	}
 	ignoreName := func(name string) bool {
@@ -177,8 +181,8 @@ func ignoredHidden(root string, inventory *filesystemInventory, profile fsfilter
 		if err != nil {
 			return empty, err
 		}
-		if err := add(path.Dir(name), data); err != nil {
-			return empty, fmt.Errorf("%s: %w", name, err)
+		if err := add(name, path.Dir(name), data); err != nil {
+			return empty, err
 		}
 	}
 	if len(rules) == 0 {

@@ -459,6 +459,7 @@ static long walk_step(u32 i, void *data) {
 #define IGNORE_FILE (1U << 20)
 #define IGNORE_DIR (1U << 21)
 #define IGNORE_EXCEPTION (1U << 22)
+#define IGNORE_DISTANCE 24
 struct ignore_context {
     void *paths; struct path_text *text; u32 used, root, state, parent, error, hidden, component, ordinary;
 };
@@ -468,8 +469,7 @@ static long ignore_step(u32 i, void *data) {
     u32 at = c->used - i - 1;
     if (at >= MAX_TEXT) { c->error = 1; return 1; }
     u32 ch = c->text->bytes[at];
-    if (c->component && ch == '.') c->hidden = 1;
-    c->component = ch == '/';
+    if (!c->component && ch == '.') c->hidden = 1;
     if (ch == '/' && (c->state & IGNORE_DIR)) {
         if (!c->hidden) { c->ordinary = 1; return 1; }
         c->parent = 1;
@@ -482,6 +482,15 @@ static long ignore_step(u32 i, void *data) {
     }
     if (!next) { c->error = 1; return 1; }
     c->state = *next;
+    /* The spelling buffer is reversed. Never look into a previous component. */
+    u32 back = c->state >> IGNORE_DISTANCE;
+    if (back && back <= c->component) {
+        if (at + back >= MAX_TEXT) { c->error = 1; return 1; }
+        k.b = ((u32)c->text->bytes[at + back] << 8) | ch;
+        next = lookup(c->paths, &k);
+        if (next) c->state = *next;
+    }
+    c->component = ch == '/' ? 0 : c->component + 1;
     return 0;
 }
 
@@ -489,7 +498,7 @@ NOINLINE int ignored_path(void *paths, struct scratch *s, u32 root, int director
     if (!s->hidden) return 0;
     struct path_text *text = task_storage(&spelling, current_task(), 0, 0);
     if (!text) return 1;
-    struct ignore_context c = {paths, text, s->used, root, 1, 0, 0, 0, 1, 0};
+    struct ignore_context c = {paths, text, s->used, root, 1, 0, 0, 0, 0, 0};
     if (loop(MAX_TEXT, ignore_step, &c, 0) < 0 || c.error) return 1;
     return !c.ordinary && !(c.state & IGNORE_EXCEPTION) && (c.parent || (c.state & (directory ? IGNORE_DIR : IGNORE_FILE)));
 }

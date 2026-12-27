@@ -1040,12 +1040,15 @@ usable. The task queue and runtime inputs keep their own policy. A person's exac
 exceptions are stored under the service identity and copied only when creating a fork.
 An exception only removes this layer. Keep other restrictions and identity checks.
 
-The ignore compiler charges the whole match before dropping redundant positions.
-Only an exception with an accepting loop over every remaining byte can do this.
-Exact shares, names like `.gitignore` and a wildcard waiting for another literal
-must keep matching. Otherwise ordinary projects with several nested ignore files
-can spend the 20 million operation limit representing combinations under paths
-whose final answer is already known. The table is part of session identity.
+Unanchored patterns restart on each slash. A subtree exception with an unconditional
+loop covers every continuation. A final component star can supersede earlier matches
+only until the next slash. Keep exceptions, later overrides and slash-capable positions.
+The compiler charges the match before trimming positions. A long fixed-width wildcard
+between literals in a component like Phoenix’s digested filenames uses a byte distance
+on the closing literal. Both evaluators look back in the same normalized component.
+Older loaders reject this encoding. Budget errors name the input line or an active
+contributor when several patterns together exhaust the limit. The table is part of
+session identity.
 Drafts from earlier development builds can require the original build to finish.
 
 `Policy.Ignored` carries the transitions in a separate key space of the frozen path map.
@@ -1489,6 +1492,8 @@ driver options to rewrite and no changed volume definition to prompt about.
 Check the exact target inside a real service, including a second session.
 
 ## Changelog
+
+- 2026-12-27 — Matched mixed ignore rules within the existing kernel and compiler budgets.
 
 - 2026-12-27 — Measured individual Apple guard costs and checked VM admission after parallel loading.
 - 2026-12-27 — Removed the per-run Unicode copy and overlapped Apple tag release with guard loading.
