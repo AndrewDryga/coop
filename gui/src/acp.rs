@@ -1384,6 +1384,7 @@ impl Thread {
                         | "Building the box"
                         | "Preparing the box"
                         | "Starting box helpers"
+                        | "Opening the private checkout"
                         | "Preparing project files"
                         | "Creating the agent container"
                 )
@@ -2348,6 +2349,7 @@ impl Thread {
                             "build" => "Building the box",
                             "box" => "Preparing the box",
                             "helpers" => "Starting box helpers",
+                            "checkout" => "Opening the private checkout",
                             "mounts" => "Preparing project files",
                             "container" => "Creating the agent container",
                             "agent" => "Starting the agent",
@@ -2941,6 +2943,7 @@ mod tests {
             echo '  ✓ approved TLS access works' >&2
             echo 'coop-desktop-start image' >&2
             echo 'coop-desktop-start cleanup' >&2
+            echo 'coop-desktop-start checkout' >&2
             echo 'coop-desktop-start slot' >&2
             echo 'coop-desktop-start box' >&2
             echo 'coop-desktop-start helpers' >&2
@@ -2978,6 +2981,7 @@ mod tests {
                 "Checking the project",
                 "Checking the box image",
                 "Checking for abandoned boxes",
+                "Opening the private checkout",
                 "Waiting for a startup slot",
                 "Preparing the box",
                 "Starting box helpers",

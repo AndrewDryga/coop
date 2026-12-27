@@ -8119,7 +8119,13 @@ pub fn said(
     let live = thread.live_tool().filter(|(at, _, _)| matches!(items.get(*at), Some(Item::Tool(_))));
     let (secs, total) = if startup { thread.startup_times() } else { (live.map_or_else(|| thread.busy_for(), |(_, secs, _)| secs), 0.0) };
     let timer = || {
-        num(fmt_dur(if startup { total } else { secs } as u64)).flex_none().type_sm().text_color(theme::muted())
+        let elapsed = fmt_dur(secs as u64);
+        let text = if startup && total as u64 > secs as u64 {
+            format!("{elapsed} here · {} total", fmt_dur(total as u64))
+        } else {
+            elapsed
+        };
+        num(text).flex_none().type_sm().text_color(theme::muted())
     };
     let doing = |color: gpui::Hsla, text: String| {
         div()
