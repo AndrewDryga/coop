@@ -592,7 +592,7 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         s.diagnostics.open = false;
         s.go(Page::Overview, cx);
     });
-    // Overview lists what waits in a panel, and draws no panel when nothing waits.
+    // Clearing the last request keeps the two Overview columns aligned.
     check("Overview shows the Needs you panel while something waits", drawn_at(any, cx, "overview needs").await.is_some());
     // An agent's unread answer is listed again each frame, so the check looks at a project with no
     // conversation, where nothing comes back.
@@ -609,10 +609,14 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         })
         .unwrap_or_default();
     let _ = crate::controls::take_place("overview needs");
+    let _ = crate::controls::take_place("overview running");
     for _ in 0..3 {
         let _ = cx.update_window(any, |_, window, cx| window.draw(cx).clear(cx));
     }
-    check("Overview draws no Needs you panel when nothing waits", crate::controls::take_place("overview needs").is_none());
+    let pair = crate::controls::take_place("overview needs").zip(crate::controls::take_place("overview running"));
+    check("Overview keeps Needs you and Running equally wide when nothing waits", pair.is_some_and(|(needs, running)| {
+        needs.size.width > px(0.) && (f32::from(needs.size.width) - f32::from(running.size.width)).abs() <= 1.
+    }));
     // An empty list shows its title and no sentence under it: Needs you with nothing waiting, and
     // Blocked activity under a search that finds nothing.
     let _ = window.update(cx, |s, _, cx| s.go(Page::Needs, cx));

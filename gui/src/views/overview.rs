@@ -634,7 +634,7 @@ pub fn input_seen(shell: &mut Shell, now: std::time::SystemTime) {
 pub fn render(shell: &Shell, w: &World, window: &Window, cx: &mut Context<Shell>) -> impl IntoElement {
     let scope = &shell.scope;
     let runs: Vec<&Run> = w.runs_in(scope).collect();
-    let needs: Vec<&Need> = w.needs_in(scope).collect();
+    let needs = super::needs::in_order(w, scope);
     // Counted in the rows Needs you lists: two questions on one task are one row.
     let need_rows = super::needs::row_count(&needs);
 
@@ -745,23 +745,26 @@ pub fn render(shell: &Shell, w: &World, window: &Window, cx: &mut Context<Shell>
     };
     let panels = |left: Div, right: Div| if stacked { div().flex().flex_col().flex_none().gap(px(theme::SPACE_16)) } else { row() }.child(left).child(right);
 
-    // With nothing waiting there is no panel: Running takes the row.
-    let needs_panel = (!needs.is_empty()).then(|| {
-        crate::controls::probe(panel(), || "overview needs")
-            .flex_1()
-            .min_w_0()
-            .flex()
-            .flex_col()
-            .child(panel_head("Needs you", page_link("all-needs", all_of(need_rows, "Needs you"), Page::Needs, cx)))
-            // The first five of the list Needs you shows, in its order and grouping.
-            .children(super::needs::rows(shell, w, &super::needs::in_order(w, scope), 5, cx))
-    });
+    // Keep Running in the same column as the last request clears.
+    let needs_panel = crate::controls::probe(panel(), || "overview needs")
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .child(panel_head("Needs you", div().when(need_rows > 0, |d| {
+            d.child(page_link("all-needs", format!("All {need_rows}"), Page::Needs, cx))
+        })))
+        .when(needs.is_empty(), |d| d.child(
+            div().flex_1().min_h(px(theme::SPACE_32)).pb(px(theme::SPACE_12)).flex().items_center().justify_center()
+                .child(icon(Glyph::NeedsYou.at(State::Empty), theme::ICON_LG, theme::faint()))
+        ))
+        .children(super::needs::rows(shell, w, &needs, 5, cx));
 
     // What stalled, failed or sat idle comes first, so it is never past the fifth row.
     let mut runs: Vec<(&Run, Option<String>)> = runs.iter().map(|r| (*r, run_trouble(w, r))).collect();
     runs.sort_by_key(|(_, trouble)| matches!(trouble.as_deref(), None | Some(WAITING_FOR_NETWORK)));
     let projects: Vec<&Project> = w.projects.iter().filter(|p| scope.has_project(&p.name)).collect();
-    let running = panel()
+    let running = crate::controls::probe(panel(), || "overview running")
         .flex_1()
         .min_w_0()
         .flex()
@@ -867,10 +870,7 @@ pub fn render(shell: &Shell, w: &World, window: &Window, cx: &mut Context<Shell>
         .children(notes(w, cx))
         .children(projects.iter().filter_map(|p| super::preview::failed_notice(shell, w, p, None, cx)))
         .children(scope.project.is_none().then(|| super::preview::running_list(shell, w, cx)).flatten())
-        .child(match needs_panel {
-            Some(needs_panel) => panels(needs_panel, running),
-            None => row().child(running),
-        })
+        .child(panels(needs_panel, running))
         .child(panels(network, limits))
         .scrolled(&shell.scroll("overview"))
 }

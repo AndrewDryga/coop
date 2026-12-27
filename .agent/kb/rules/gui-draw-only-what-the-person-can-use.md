@@ -4,7 +4,7 @@ description: the desktop app draws no line that only says nothing is wrong and n
 scope: architecture
 sources: [gui/src/views/overview.rs, gui/src/views/network.rs, gui/src/views/activity.rs, gui/src/views/needs.rs, gui/src/views/timeline.rs, gui/src/live.rs, gui/src/diagnostics.rs, gui/src/ui.rs]
 check: none
-updated: 2026-12-18
+updated: 2026-12-27
 ---
 
 # Draw only what the person can use
@@ -35,7 +35,13 @@ answer is nothing, do not draw it. A problem the person can fix uses the notice
 whose words say all is well, and for a muted side note beside a figure or a search field. No test
 catches a new line of this kind; review does.
 
+Keep the Needs you panel in Overview even at zero so Running keeps its width.
+Use just the empty inbox mark. The counter already says how many items wait.
+
 ## Changelog
+- 2026-12-27 — The owner asked for a stable empty column. Checked the Overview
+  pair, its narrow layout, the Network and Account limits pair, and the separate
+  Needs you page. The window test checks both panel widths after the last row clears.
 - 2026-12-18 — written from the owner's notes (tasks 2026-12-18-remove-lines-that-only-say-nothing-is-wrong-all
   and 2026-12-18-drop-two-side-notes-queue-empties-on-overview-s, commits 323d04fa4 and
   a818e04c3). Swept `gui/src` for normally, healthy, up to date, no … need, nothing needs,
@@ -51,7 +57,7 @@ catches a new line of this kind; review does.
     empty states of Needs you, Blocked activity, Uncommitted changes, Diagnostics filters and the
     background work menu (a list's own content); the timeline's queue empties figure (the
     timeline is about the queue).
-  - Open: Overview's Needs you panel that says only "Nothing waits for you", in
+  - Previously removed the empty Overview panel in
     2026-12-18-overview-remove-the-panel-that-only-says-nothing (its tile caption is fixed there;
     the hint sentences under the empty states of Needs you and Blocked activity are reported to
     the lead in the same task). Review's GitHub checks "· Partial results" is left for the
