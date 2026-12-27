@@ -3252,26 +3252,109 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     }
     check("Release fits after Backlog without a label row", atlas.as_ref().is_some_and(|p| !p.releases.is_empty()) && board_top(cx) < top_open);
     if let Some(atlas) = atlas {
-        let planned = window.update(cx, |s, _, cx| {
-            let Some(task) = atlas.tasks.iter().find(|t| t.state == model::TaskState::Todo && t.worker.is_none() && t.fork.is_none()) else { return false };
+        let _ = window.update(cx, |s, _, cx| {
             s.task_group = model::TaskGroup::Forks;
-            s.plan_tasks(&atlas.name, None, Some(&task.id), cx);
+            s.clear_picked(cx);
+            cx.notify();
+        });
+        draw(cx);
+        let press = press_drawn(cx, "new fork").await;
+        let naming = window.update(cx, |s, _, cx| {
+            let open = s.run_menu == Some("plan-name") && s.fork_plans.is_empty();
+            s.menu_filter.update(cx, |i, cx| i.set_text("quota", cx));
+            open
+        }).unwrap_or_default();
+        key(cx, "enter");
+        let duplicate = window.update(cx, |s, _, cx| {
+            let stayed = s.run_menu == Some("plan-name") && s.fork_plans.is_empty();
+            s.menu_filter.update(cx, |i, cx| i.set_text("upload-fixes", cx));
+            stayed
+        }).unwrap_or_default();
+        key(cx, "enter");
+        let created = window.update(cx, |s, _, _| {
+            s.run_menu.is_none() && s.fork_plans.first().is_some_and(|a| a.name == "upload-fixes" && a.ids.is_empty())
+        }).unwrap_or_default();
+        check("New fork asks for a unique name before adding a lane with Return", press && naming && duplicate && created);
+
+        let rename = press_drawn(cx, "fork actions 1").await && press_drawn(cx, "rename fork").await;
+        let _ = window.update(cx, |s, _, cx| s.menu_filter.update(cx, |i, cx| i.set_text("uploads", cx)));
+        key(cx, "enter");
+        let renamed = window.update(cx, |s, _, _| s.fork_plans.len() == 1 && s.fork_plans[0].name == "uploads").unwrap_or_default();
+        check("Rename edits a planned fork in place", rename && renamed);
+        let drag = async |cx: &mut gpui::AsyncApp, title: &str, destination: &str| {
+            let Some(from) = drawn_at(any, cx, &format!("task card {title}")).await else { return false };
+            let Some(to) = drawn_at(any, cx, destination).await else { return false };
+            let (button, modifiers) = (MouseButton::Left, Modifiers::default());
+            send(cx, vec![
+                PlatformInput::MouseMove(MouseMoveEvent { position: from, pressed_button: None, modifiers }),
+                PlatformInput::MouseDown(MouseDownEvent { button, position: from, modifiers, click_count: 1, first_mouse: false }),
+            ]);
+            for position in [point(from.x + px(12.), from.y), to] {
+                send(cx, vec![PlatformInput::MouseMove(MouseMoveEvent { position, pressed_button: Some(button), modifiers })]);
+            }
+            send(cx, vec![PlatformInput::MouseUp(MouseUpEvent { button, position: to, modifiers, click_count: 1 })]);
+            draw(cx);
+            true
+        };
+        let mut available = atlas.tasks.iter().filter(|t| t.state == model::TaskState::Todo && t.worker.is_none() && t.fork.is_none());
+        let (task, second) = (available.next().unwrap(), available.next().unwrap());
+        let empty = drag(cx, &task.title, "task column 1").await;
+        let occupied = drag(cx, &second.title, &format!("task card {}", task.title)).await;
+        let staged = |cx: &mut gpui::AsyncApp, count| window.update(cx, |s, _, _| {
+            s.task.is_none() && s.fork_plans.len() == 1 && s.fork_plans[0].ids.len() == count
+        }).unwrap_or_default();
+        check("Todo drops reach empty lanes and occupied cards", empty && occupied && staged(cx, 2));
+        let returned = drag(cx, &second.title, "task column 0").await;
+        check("dragging back to Unassigned removes just that task", returned && staged(cx, 1));
+        let reviewed = drag(cx, &second.title, "task column 2").await;
+        let offered = window.update(cx, |s, _, _| s.run_menu == Some("plan-name")).unwrap_or_default();
+        key(cx, "escape");
+        let cancelled = window.update(cx, |s, _, _| s.run_menu.is_none()).unwrap_or_default();
+        check("a drop on review offers a new fork and Escape leaves the plan alone", reviewed && offered && cancelled && staged(cx, 1));
+
+        let planned = window.update(cx, |s, window, cx| {
             let saved = s.drafts_text(cx);
             s.fork_plans.clear();
             s.read_drafts(&saved);
             let Some(first) = s.fork_plans.first().cloned() else { return false };
-            s.plan_tasks(&atlas.name, None, Some(&task.id), cx);
+            s.plan_tasks(&atlas.name, None, Some(&task.id), window, cx);
+            s.save_fork_name(cx);
             let moved = first.ids.len() == 1 && s.fork_plans.len() == 2 && s.fork_plans[0].ids.is_empty() && s.fork_plans[1].ids == first.ids;
-            s.plan_tasks(&atlas.name, Some(""), Some(&task.id), cx);
+            s.plan_tasks(&atlas.name, Some(""), Some(&task.id), window, cx);
             let returned = s.fork_plans.iter().all(|plan| plan.ids.is_empty());
-            s.plan_tasks(&atlas.name, Some(&first.name), Some(&task.id), cx);
-            let started = s.run_group(&atlas.name, &first.name, &first.ids, None, cx);
+            s.plan_tasks(&atlas.name, Some(&first.name), Some(&task.id), window, cx);
+            let started = s.run_group(&atlas.name, &first, None, cx);
             let world = s.shared().world.lock().unwrap_or_else(|e| e.into_inner());
             let running = world.project(&atlas.name).and_then(|p| p.find_task(&task.id)).is_some_and(|t| t.state == model::TaskState::InProgress);
             moved && returned && started && running && !s.fork_plans.iter().any(|p| p.name == first.name)
         }).unwrap_or_default();
         draw(cx);
         check("a Todo card moves between saved fork plans and runs only after Start", planned);
+        let _ = window.update(cx, |s, _, cx| {
+            s.fork_plans.clear();
+            s.set_scope(None, None, cx);
+            s.task_group = model::TaskGroup::Forks;
+            s.shared().update(|w| {
+                if let Some(p) = w.projects.iter_mut().find(|p| p.name == atlas.name) {
+                    *p = atlas.clone();
+                    p.forks.insert(0, model::Fork { name: "idle".into(), task_generation: "existing".into(), ..Default::default() });
+                }
+            });
+            cx.notify();
+        });
+        draw(cx);
+        let chose = press_drawn(cx, "new fork").await && press_drawn(cx, "plan in ledger").await;
+        let _ = window.update(cx, |s, _, cx| s.menu_filter.update(cx, |i, cx| i.set_text("billing", cx)));
+        key(cx, "enter");
+        let foreign = drag(cx, &task.title, "task column 1").await;
+        let refused = window.update(cx, |s, _, _| s.toast.as_ref().is_some_and(|t| t.text.contains("belongs to ledger"))).unwrap_or_default();
+        check("All projects asks where to create and explains a cross-project drop", chose && foreign && refused && staged(cx, 0));
+        let idle = drag(cx, &task.title, "task column 2").await;
+        let continued = window.update(cx, |s, _, _| {
+            s.fork_plans.get(1).is_some_and(|a| a.name == "idle" && a.generation == "existing" && a.ids.len() == 1)
+        }).unwrap_or_default();
+        let back = drag(cx, &task.title, "task column 0").await;
+        check("an idle fork stages an unassigned task until Start and allows moving it back", idle && continued && back && staged(cx, 0));
         let _ = window.update(cx, |s, _, cx| {
             s.fork_plans.clear();
             s.task_group = model::TaskGroup::State;

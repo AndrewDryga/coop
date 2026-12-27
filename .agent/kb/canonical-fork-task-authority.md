@@ -283,13 +283,19 @@ lease, the close and the final review take their existing path. A box cannot rea
 `coop`, its shell has no terminal, and its `tasks_unblock` (`unblockOrdinaryTask`) refuses a
 fork's task and any task not blocked.
 
-The desktop Forks board stores plans in the window's drafts. Moving a card
-changes an ordered list of task keys for a project directory. It reserves
-nothing. Starting a plan rechecks each task, then sends the regular fork
-command. Only the host can assign work. Open a live fork in Review for
-its actual progress and merge decision.
+Desktop Forks plans live in the window's drafts, keyed by project path, fork
+name and ordered queue-qualified task keys. A drop reserves nothing. The host
+offers a task_generation only on an idle or failed checkout with a verified
+workspace and no candidate record. A review in transition can have candidate
+false and still freeze assignments. When starting a plan the desktop passes
+--_task-generation=new with a target or the listed generation without a target.
+Under the lifecycle lock the CLI checks the name is unused or validates the
+existing workspace and review state before recovery or creation. Only the host
+assigns tasks. The existing loop may resume paused work first.
 
 ## Changelog
+- 2026-12-27 — Traced the Forks board and Timeline through the detached launch.
+  Bound desktop plans to the observed checkout and rechecked new names at Start.
 - 2026-12-27 — Automatic merge binds the new foreground loop to the selected task
   instances and parent branch. Only its published review receipt can trigger
   a checked landing. A saved continuation carries no permission to land.

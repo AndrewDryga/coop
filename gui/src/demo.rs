@@ -384,6 +384,7 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
             in_progress: (running || failed) as u32,
             done,
             candidate,
+            task_generation: if running || candidate { String::new() } else { format!("demo-{project}-{name}") },
             agent: agent.into(),
             branch: name.into(),
             added: diff.added,

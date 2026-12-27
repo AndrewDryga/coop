@@ -1,5 +1,5 @@
 mod forks;
-pub(crate) use forks::{ForkPlan, group_flags};
+pub(crate) use forks::{ForkEdit, ForkPlan, group_flags};
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -2105,7 +2105,7 @@ fn card(
         // An idea can be dragged to Todo, and a todo or blocked task to the backlog. A task an
         // agent is describing for the queue is dragged as the Todo card it looks like: dropped
         // on the backlog it stays there.
-        .when_some(shell.filter(|_| t.more.backlog || matches!(t.state, TaskState::Todo | TaskState::Blocked)), |d, shell| {
+        .when_some(shell.filter(|s| if s.task_group == TaskGroup::Forks { forks::available(t) } else { t.more.backlog || matches!(t.state, TaskState::Todo | TaskState::Blocked) }), |d, shell| {
             let (shared, held, width) = (shell.shared().clone(), shell.drag_task.clone(), shell.card_w.clone());
             let count = if picked { shell.picked.len() } else { 1 };
             let measured = width.clone();
@@ -2517,7 +2517,7 @@ fn board(key: BoardKey, projects: &[&Project]) -> Board {
             }
             columns
         }
-        TaskGroup::Project | TaskGroup::Forks => {
+        TaskGroup::Project => {
             let mut columns = vec![Vec::new(); projects.len()];
             for a in open {
                 columns[a.project as usize].push(a);
@@ -2547,7 +2547,7 @@ fn board(key: BoardKey, projects: &[&Project]) -> Board {
             }
             columns
         }
-        TaskGroup::Timeline | TaskGroup::Screens => Vec::new(),
+        TaskGroup::Forks | TaskGroup::Timeline | TaskGroup::Screens => Vec::new(),
     };
     let mut pictured: Vec<At> =
         all.iter().copied().filter(|a| task(a).state == TaskState::Done && !task(a).more.shots.is_empty()).collect();
@@ -3113,8 +3113,7 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
 
     // The columns: a state each, or with another grouping a project or a label each.
     let planning = shell.task_group == TaskGroup::Forks;
-    let owner = projects.first().copied().filter(|_| planning && projects.len() == 1);
-    let lanes = owner.map(|p| forks::lanes(shell, p, &lists.shown)).unwrap_or_default();
+    let lanes = if planning { forks::lanes(&shell.fork_plans, &projects, &lists.shown) } else { Vec::new() };
     let mut columns: Vec<Column> = Vec::new();
     match shell.task_group {
         TaskGroup::State => {
@@ -3150,10 +3149,10 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
                 });
             }
         }
-        TaskGroup::Forks if owner.is_some() => {
+        TaskGroup::Forks => {
             columns.extend(lanes.iter().map(|lane| lane.column()));
         }
-        TaskGroup::Project | TaskGroup::Forks => {
+        TaskGroup::Project => {
             let any = lists.columns.iter().any(|tasks| !tasks.is_empty());
             for (i, (p, tasks)) in projects.iter().zip(&lists.columns).enumerate() {
                 // A project with nothing open has no column, unless none has.
@@ -3311,8 +3310,8 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
             })
             .collect();
         let column = div().rounded(px(theme::RADIUS_12)).border_1().border_color(gpui::transparent_black());
-        let column = match (owner, zone) {
-            (Some(p), _) => lanes[ci].drop_zone(column, p, cx),
+        let column = match (lanes.get(ci), zone) {
+            (Some(lane), _) => lane.drop_zone(column, cx),
             (_, Some(to_backlog)) => drop_zone(column, to_backlog, cx),
             _ => column,
         };
@@ -3328,7 +3327,7 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
             // button ends at their right border, before the scrollbar's gutter.
             .child(
                 div()
-                    .h(px(36.))
+                    .h(px(if planning && !one { 50. } else { 36. }))
                     .flex_none()
                     .pl(px(theme::SPACE_12 + 1.))
                     .pr(px(theme::SPACE_12))
@@ -3336,22 +3335,16 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
                     .items_center()
                     .gap(px(theme::SPACE_8))
                     .child(div().flex_none().size(px(6.)).rounded_full().bg(col.color))
-                    .child({
-                        let label = div().min_w_0().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).clipped(col.title.clone());
-                        if planning && owner.is_none() {
-                            let name = col.title.clone();
-                            interactive(label.id(("plan-forks", ci)))
-                                .hover(|d| d.text_color(theme::cyan()))
-                                .tipped(format!("Open {name} to plan forks and assign tasks"))
-                                .on_click(cx.listener(move |this, _, _, cx| this.set_scope(Some(name.clone()), None, cx)))
-                                .into_any_element()
-                        } else {
-                            label.into_any_element()
-                        }
-                    })
+                    .child(
+                        div().min_w_0().flex().flex_col()
+                            .child(div().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).clipped(col.title.clone()))
+                            .when_some(lanes.get(ci).and_then(|l| l.project).filter(|_| !one), |d, p| {
+                                d.child(div().type_sm().text_color(theme::muted()).clipped(p.name.clone()))
+                            }),
+                    )
                     .child(count_num(fmt_count(col.count as u64)))
-                    .when_some(owner, |d, p| d.child(div().flex_1()).child(lanes[ci].controls(shell, p, ci, cx)))
-                    .when(shell.task_group == TaskGroup::Project || (planning && owner.is_none()), |d| {
+                    .when_some(lanes.get(ci), |d, lane| d.child(div().flex_1()).child(lane.controls(shell, &projects, ci, cx)))
+                    .when(shell.task_group == TaskGroup::Project, |d| {
                         let name = col.title.clone();
                         let todo = col.tasks.iter().any(|a| {
                             let (_, task) = a.of(&projects);
@@ -3377,8 +3370,7 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
             )
             .when(in_view(ci), |d| {
                 let scroll_key = format!("column-{}", col.key);
-                d.child(div()
-                    .id(("column", ci))
+                d.child(crate::controls::probe(div().id(("column", ci)), || format!("task column {ci}"))
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
@@ -3404,7 +3396,7 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
                         let ring = shell.step_row(ListStep::Task(p.name.clone(), t.id.clone()), &scroll_key, col_drafts.len() + i);
                         let picked = shell.picked.iter().any(|(project, id)| *project == p.name && *id == t.id);
                         let on = picked || selected.as_ref().is_some_and(|(project, id)| *project == p.name && *id == t.id);
-                        let it = card(Some(shell), w, p, t, CardStyle { labeled: shell.task_group != TaskGroup::Project && names_project(w, &shell.scope, &p.name, one), show_state: !by_state, on, picked, column: &col.key }, Some(cx));
+                        let it = card(Some(shell), w, p, t, CardStyle { labeled: shell.task_group != TaskGroup::Project && (!planning || ci == 0) && names_project(w, &shell.scope, &p.name, one), show_state: !by_state, on, picked, column: &col.key }, Some(cx));
                         // While it is dragged, the card's place is an outline of the same size.
                         if held.as_ref().is_some_and(|(project, id)| (*project == p.name && *id == t.id) || (picked && shell.picked.iter().any(|(pp, pi)| pp == project && pi == id))) {
                             div().relative().flex_none().child(it.opacity(0.)).child(div().absolute().top_0().left_0().right_0().bottom_0().rounded(px(theme::RADIUS_10)).border_1().border_dashed().border_color(theme::border_outline()).bg(theme::white(0.02))).into_any_element() // wash: the faint ground of a dragged card's place
@@ -9965,7 +9957,8 @@ impl Shell {
                 let mut words = name.split_whitespace();
                 let fork = fork_name(words.next().unwrap_or_default());
                 let ids: Vec<String> = words.map(String::from).collect();
-                return self.run_group(&project, &fork, &ids, Some(key), cx);
+                let Some(dir) = self.project_path(&project) else { return false };
+                return self.run_group(&project, &ForkPlan::new(dir, fork, ids), Some(key), cx);
             }
             "reopen" | "rework" => {
                 let Some((what, feedback)) = name.split_once(' ') else { return false };
@@ -11241,7 +11234,7 @@ impl Shell {
     }
 
     fn drop_fork_ask(&mut self) {
-        if let Some(ForkStart::Task(_, Some(key)) | ForkStart::Group(_, _, Some(key))) = self.fork_ask.take().map(|ask| ask.start) {
+        if let Some(ForkStart::Task(_, Some(key)) | ForkStart::Group(_, Some(key))) = self.fork_ask.take().map(|ask| ask.start) {
             self.finish_offer(key, false);
         }
     }
@@ -11784,6 +11777,38 @@ mod board_tests {
         assert!(group_flags(&p, "fix", &order).is_err());
         assert!(group_flags(&p, "fix", &[format!("three/{a}")]).is_err());
         assert_eq!(group_flags(&p, "fix", &[format!("two/{a}")]).unwrap(), ["--task", &a, "--tasks", "two"]);
+    }
+
+    #[test]
+    fn fork_columns_share_only_unassigned_tasks_across_projects() {
+        let mut left = projects().remove(0);
+        left.path = "/left".into();
+        left.forks.push(Fork { name: "same".into(), task_generation: "original".into(), ..Default::default() });
+        left.tasks[2].fork = Some("same".into());
+        let mut right = left.clone();
+        right.path = "/right".into();
+        right.name = "another".into();
+        let stages = [ForkPlan {
+            generation: "original".into(),
+            ..ForkPlan::new(left.path.clone(), "same".into(), vec![left.tasks[1].id.clone()])
+        }];
+        let shown = [0, 1].into_iter().flat_map(|project| (0..3).map(move |task| At { project, task, backlog: false })).collect::<Vec<_>>();
+        let lanes = forks::lanes(&stages, &[&left, &right], &shown);
+        assert_eq!(lanes.len(), 3);
+        assert_eq!(lanes[0].column().tasks, &[shown[4]]);
+        assert_eq!(lanes[1].column().tasks, &[shown[2], shown[1]]);
+        assert_eq!(lanes[2].column().tasks, &[shown[5]]);
+        assert_ne!(lanes[1].column().key, lanes[2].column().key);
+        let plan = &stages[0];
+        assert_eq!(plan.flags(&left).unwrap(), ["--task", &left.tasks[1].id, "--_task-generation=original"]);
+        assert!(plan.flags(&right).is_err());
+        left.forks[0].candidate = true;
+        assert!(plan.flags(&left).is_err());
+        left.forks[0].candidate = false;
+        left.forks[0].task_generation = "replacement".into();
+        assert!(plan.flags(&left).is_err());
+        left.forks.clear();
+        assert!(plan.flags(&left).is_err());
     }
 
     fn key(projects: &[&Project], search: &str, group: TaskGroup) -> BoardKey {

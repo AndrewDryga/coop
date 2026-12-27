@@ -410,13 +410,26 @@ If every queue fails to load, Tasks keeps the last readable board with a warning
 first read it shows that tasks are unavailable. If only some queues are readable, the
 counts include those queues alone. The window retries a disconnected watcher automatically.
 
-**Release**, first on the label row, shows the tasks a release shipped: those named by the
+**Release**, beside Backlog when there is room, shows the tasks a release shipped: those named by the
 `Coop-Task` trailers of the commits after the tag before it, up to its tag. **Unreleased** shows
 those on HEAD since each project's newest tag, and every task a project without a release tag has
 closed. The menu lists the releases of the last 180 days,
 newest first, each with the task count its label's tooltip on the timeline gives. A release works
 with the search and the labels in every view, and the label chips then count its tasks. A click on
 a release label on the timeline picks that release. Without a release tag there is no Release chip.
+
+In **Tasks → Forks**, **Unassigned** holds available Todo tasks. Each other column
+is a fork or a draft. **All projects** shows the project under each fork name.
+Use **New fork** to choose a project and name the draft. With a project or tasks
+already selected, the name field opens directly. Press Return or **Create**.
+The arrow beside **Start** lets you rename or discard a draft.
+
+Drag a Todo card onto a fork in the same project, including onto another card.
+Move it back to **Unassigned** to take it out of the plan. Planning reserves
+nothing. **Start** checks the tasks again and launches the loop. An idle fork
+keeps its saved agent or preset and resumes any paused work first. A running
+fork or one under review has a fixed task list. Dropping there offers a
+separate named draft. Escape cancels without moving the tasks.
 
 On the Tasks timeline, gray marks time in the queue, green marks time in progress
 and yellow marks time blocked. Hover a segment for its dates and duration. The

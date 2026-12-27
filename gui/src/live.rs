@@ -2211,6 +2211,7 @@ fn forks_from(workspaces: &[Value], approvals: &Value) -> Vec<Fork> {
             done: number(counts, if phases.is_some() { "ready" } else { "done" }) as u32,
             blocked: number(counts, "blocked") as u32,
             candidate: flag(status, "candidate"),
+            task_generation: text(status, "task_generation"),
             dev_server: ws.get("dev_server").and_then(Value::as_bool),
             error: if state == "idle" { text(status, "start_error") } else { text(status, "loop_error") },
             state,
@@ -8302,6 +8303,7 @@ mod tests {
                 json!({"name":"conflict","status":{"state":"conflict","candidate":true}}),
                 json!({"name":"ready","status":{"state":"ready","candidate":true,"tasks":{"done":3}}}),
                 json!({"name":"broken","status":{"state":"idle","start_error":"not configured"}}),
+                json!({"name":"waiting-for-work","status":{"state":"idle","task_generation":"current"}}),
             ],
             &Value::Null,
         );
@@ -8315,6 +8317,8 @@ mod tests {
         assert!(!forks[0].needs_review() && forks[2].needs_review());
         assert!(forks[3].ready() && forks[3].progress() == (3, 3));
         assert_eq!(forks[4].standing(), "Failed");
+        assert!(forks[4].task_generation.is_empty());
+        assert_eq!(forks[5].task_generation, "current");
         assert!(forks[4].needs_review());
     }
 

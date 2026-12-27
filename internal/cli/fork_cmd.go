@@ -260,6 +260,8 @@ func forkVerbTypoErr(word, verb string) *ui.UsageError {
 
 // forkArgs is the parsed form of `coop fork <name> [<target|preset>] [flags]`.
 type forkArgs struct {
+	taskGeneration forkspace.Generation // desktop: “new” or the checkout a task was dropped on
+
 	name       string
 	agent      string
 	agentSet   bool // an agent was given explicitly (vs defaulted / remembered from the fork)
@@ -387,6 +389,12 @@ func parseForkCreate(args []string) (forkArgs, error) {
 			} else {
 				fa.peers = append(fa.peers, v)
 			}
+		case strings.HasPrefix(x, "--_task-generation="):
+			g := forkspace.Generation(strings.TrimPrefix(x, "--_task-generation="))
+			if g != "new" && !forkspace.ValidGeneration(g) || fa.taskGeneration != "" {
+				return fa, errors.New("invalid fork generation")
+			}
+			fa.taskGeneration = g
 		case x == "--_detached": // hidden: the re-exec target of a detached loop (forkctl.DetachForkLoop)
 			fa.worker = true
 			fa.loop = true
@@ -396,6 +404,9 @@ func parseForkCreate(args []string) (forkArgs, error) {
 	}
 	if !forkspace.ValidName(fa.name) {
 		return fa, forkctl.InvalidForkName(fa.name, "coop fork")
+	}
+	if fa.taskGeneration != "" && (!fa.detach || len(fa.only) == 0 || fa.fresh || (fa.taskGeneration == "new") != (fa.agentSet || fa.preset != "")) {
+		return fa, errors.New("a fork plan requires selected tasks and a target only for a new fork")
 	}
 	if fa.autoMerge && (len(fa.only) == 0 || (!fa.agentSet && fa.preset == "") ||
 		fa.detach || fa.worker || fa.fresh || fa.force || fa.isolated || fa.stopAfterReview || fa.newSession || fa.cont ||
@@ -898,14 +909,18 @@ func (a *app) forkCreate(args []string) (code int, err error) {
 		if err != nil {
 			return -1, fmt.Errorf("lock fork %s generation: %w", fa.name, err)
 		}
-		if fa.autoMerge {
-			_, found, readErr := forkspace.ReadGeneration(repo, fa.name)
-			if readErr != nil || found || !forkspace.WorkspaceGone(repo, fa.name) {
+		if fa.autoMerge || fa.taskGeneration == "new" {
+			if err := checkUnusedForkName(repo, fa.name); err != nil {
 				unlock()
-				return 1, errors.Join(errors.New("automatic merge cannot reuse a fork"), readErr)
+				return 1, err
 			}
 		}
-		if forkspace.WorkspaceGone(repo, fa.name) {
+		if fa.taskGeneration != "" && fa.taskGeneration != "new" {
+			if err := checkTaskGeneration(repo, forkspace.Identity{Name: fa.name, Generation: fa.taskGeneration}); err != nil {
+				unlock()
+				return 1, err
+			}
+		} else if forkspace.WorkspaceGone(repo, fa.name) {
 			if _, recoverErr := forkctl.RecoverOrphanedGenerationLocked(repo, fa.name, fa.force); recoverErr != nil {
 				unlock()
 				return 1, fmt.Errorf("recover missing fork %q before creation: %w", fa.name, recoverErr)
@@ -972,7 +987,7 @@ func (a *app) forkCreate(args []string) (code int, err error) {
 			if err != nil {
 				return 1, err
 			}
-			if fa.autoMerge && len(skipped) > 0 {
+			if (fa.autoMerge || fa.taskGeneration != "") && len(skipped) > 0 {
 				return 1, errors.New("selected tasks changed before the fork started")
 			}
 			for _, id := range skipped {
@@ -2596,4 +2611,26 @@ func (a *app) preflightForkLoop(spec box.RunSpec, network networkFlags) error {
 		return err
 	}
 	return capture.Close()
+}
+
+func checkUnusedForkName(repo, name string) error {
+	_, found, err := forkspace.ReadGeneration(repo, name)
+	if err != nil || found || !forkspace.WorkspaceGone(repo, name) {
+		return errors.Join(fmt.Errorf("fork %q already exists or is unavailable. Choose another name", name), err)
+	}
+	return nil
+}
+
+// Under the lifecycle lock, before any recovery or creation. A name may now belong
+// to a replacement, or review may have frozen the original fork's assignments.
+func checkTaskGeneration(repo string, identity forkspace.Identity) error {
+	if err := forkspace.ValidateGenerationWorkspace(repo, identity); err != nil {
+		return fmt.Errorf("fork %q changed since planning: %w", identity.Name, err)
+	}
+	if _, found, err := tasks.ReadForkCandidateRoundStatus(repo, identity); err != nil {
+		return err
+	} else if found {
+		return fmt.Errorf("fork %q can no longer take tasks. Choose a new fork", identity.Name)
+	}
+	return nil
 }

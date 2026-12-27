@@ -1699,7 +1699,8 @@ fn main() {
                                 shell.set_scope(Some(project.into()), None, cx);
                                 let id = shell.shared().world.lock().ok().and_then(|w| w.project(project)?.tasks.iter()
                                     .find(|t| t.state == model::TaskState::Todo && t.worker.is_none() && t.fork.is_none()).map(|t| t.id.clone()));
-                                shell.plan_tasks(project, None, id.as_deref(), cx);
+                                shell.plan_tasks(project, None, id.as_deref(), window, cx);
+                                shell.save_fork_name(cx);
                             }
                             ("group", "label") => shell.task_group = model::TaskGroup::Label,
                             ("group", "timeline") => shell.task_group = model::TaskGroup::Timeline,

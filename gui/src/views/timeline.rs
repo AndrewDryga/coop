@@ -14,7 +14,7 @@ use gpui::{
     linear_color_stop, linear_gradient, point, prelude::*, px,
 };
 
-use super::tasks::{proof, state_color};
+use super::tasks::{ForkPlan, proof, state_color};
 use crate::charts;
 use crate::model::*;
 use crate::theme::{self, alpha};
@@ -354,11 +354,11 @@ fn row_menu(p: &Project, t: &Task, row: usize, queued: bool, cx: &mut Context<Sh
     if queued {
         card = card.child(crate::pieces::menu_head("Run in"));
         for (k, f) in p.forks.iter().enumerate() {
-            let (drag, name, running) = (drag.clone(), f.name.clone(), f.running);
-            let note = running.then(|| "Its loop is running".to_string());
+            let (drag, dir, name, generation) = (drag.clone(), p.path.clone(), f.name.clone(), f.task_generation.clone());
+            let note = generation.is_empty().then(|| if f.running { "Its loop is running" } else { "Unavailable" }.to_string());
             card = card.child(crate::controls::menu_row(("timeline-menu-fork", k), None, f.name.clone(), note, false).on_click(cx.listener(move |this, _, _, cx| {
                 this.run_menu = None;
-                this.drop_on_fork(&drag, &name, running, cx);
+                this.drop_on_fork(&drag, &dir, &name, &generation, cx);
             })));
         }
         let (project, id) = key;
@@ -457,23 +457,27 @@ impl Shell {
         on_row
     }
 
-    /// A queued task dropped on a fork's row: that fork's loop takes it.
-    fn drop_on_fork(&mut self, dragged: &DragRow, fork: &str, running: bool, cx: &mut Context<Self>) {
-        if running {
-            return self.warn(format!("Fork {fork}’s loop is running. It can take another task once it stops."), cx);
+    /// Timeline starts the loop immediately. Bind the drop to the same checkout as the Forks board.
+    fn drop_on_fork(&mut self, dragged: &DragRow, dir: &str, fork: &str, generation: &str, cx: &mut Context<Self>) {
+        if generation.is_empty() {
+            return self.warn(format!("Fork {fork} can’t take more tasks right now. Choose another fork."), cx);
         }
+        let plan = ForkPlan { dir: dir.into(), name: fork.into(), generation: generation.into(), ids: vec![dragged.id.clone()] };
+        let flags = {
+            let world = self.shared().world.lock().unwrap_or_else(|e| e.into_inner());
+            let Some(p) = world.project(&dragged.project) else { return };
+            plan.flags(p)
+        };
+        let flags = match flags {
+            Ok(flags) => flags,
+            Err(why) => return self.warn(why, cx),
+        };
         if self.mode == Mode::Demo {
             return self.say(format!("Simulated: fork {fork} took “{}”", dragged.title), cx);
         }
-        let Some(dir) = self.project_path(&dragged.project) else { return };
-        let flags = {
-            let world = self.live.world.lock().unwrap_or_else(|e| e.into_inner());
-            world.project(&dragged.project).map(|p| p.pick_flags(&[(dragged.project.clone(), dragged.id.clone())]))
-        };
-        let Some(Ok(flags)) = flags else { return self.warn("That task changed. It has to be in this project’s Todo column.", cx) };
         let argv: Vec<String> = ["coop", "fork", fork, "-d"].into_iter().map(String::from).chain(flags).collect();
-        let (at, name, label) = (dir.clone(), fork.to_string(), format!("Fork loop · {} · {}", dragged.title, dragged.project));
-        self.run_then(dir, argv, format!("Fork {fork} took “{}”", dragged.title), move |this, cx| this.console(&label, &at, &["coop".into(), "fork".into(), "logs".into(), name, "--follow".into()], true, cx), cx);
+        let (at, name, label) = (plan.dir, plan.name, format!("Fork loop · {} · {}", dragged.title, dragged.project));
+        self.run_then(dir.into(), argv, format!("Started the loop in {fork}"), move |this, cx| this.console(&label, &at, &["coop".into(), "fork".into(), "logs".into(), name, "--follow".into()], true, cx), cx);
     }
 
     /// A sideways scroll moves through time and an up-down one moves through the rows, wherever
@@ -1122,12 +1126,18 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                 let chip = |id: (&'static str, usize), label: String| {
                     div().id(id).ml(px(theme::SPACE_6)).h(px(22.)).px(px(theme::SPACE_8)).flex().flex_none().items_center().gap(px(theme::SPACE_6)).rounded(px(theme::RADIUS_6)).border_1().border_dashed().border_color(alpha(theme::cyan(), 0.5)).type_sm().text_color(theme::body()).drag_over::<DragRow>(|s, _, _, _| s.bg(alpha(theme::cyan(), 0.18)).text_color(theme::text())).child(icon(Glyph::Fork, theme::ICON_SM, theme::cyan())).child(label)
                 };
+                let owner = p.name.clone();
                 d.child(div().ml(px(theme::SPACE_8)).type_sm().text_color(theme::muted()).child("Drop on"))
                     .children(p.forks.iter().enumerate().map(|(k, f)| {
-                        let (name, running) = (f.name.clone(), f.running);
-                        chip(("fork-drop", i * 64 + k), f.name.clone()).on_drop(cx.listener(move |this, d: &DragRow, _, cx| this.drop_on_fork(d, &name, running, cx)))
+                        let (dir, name, generation) = (p.path.clone(), f.name.clone(), f.task_generation.clone());
+                        chip(("fork-drop", i * 64 + k), f.name.clone()).on_drop(cx.listener(move |this, d: &DragRow, _, cx| this.drop_on_fork(d, &dir, &name, &generation, cx)))
                     }))
-                    .child(chip(("fork-drop-new", i), "a new fork".to_string()).on_drop(cx.listener(|this, d: &DragRow, _, cx| this.run_task(&d.project, &d.id, true, cx))))
+                    .child(chip(("fork-drop-new", i), "a new fork".to_string()).on_drop(cx.listener(move |this, d: &DragRow, _, cx| {
+                        if d.project != owner {
+                            return this.warn(format!("Choose a fork in {}.", d.project), cx);
+                        }
+                        this.run_task(&d.project, &d.id, true, cx);
+                    })))
             }),
         Line::Run(r, count) => {
             let name = match r.kind {
@@ -1353,8 +1363,14 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                 }))
                 // A queued task takes another dropped on it: the dropped one moves toward it.
                 .when(matches!(it.kind, Kind::Plan { .. }), |d| {
-                    let target = t.id.clone();
-                    d.drag_over::<DragRow>(|s, _, _, _| s.bg(alpha(theme::cyan(), 0.10))).on_drop(cx.listener(move |this, dragged: &DragRow, _, cx| this.drop_on_row(dragged, &target, i, cx)))
+                    let (owner, target) = (p.name.clone(), t.id.clone());
+                    d.drag_over::<DragRow>(|s, _, _, _| s.bg(alpha(theme::cyan(), 0.10)))
+                        .on_drop(cx.listener(move |this, dragged: &DragRow, _, cx| {
+                            if owner != dragged.project {
+                                return this.warn("Reorder tasks within the same project.", cx);
+                            }
+                            this.drop_on_row(dragged, &target, i, cx);
+                        }))
                 })
                 .child(
                     div()

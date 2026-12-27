@@ -26,6 +26,7 @@ type forkStatus struct {
 	UnverifiedSandboxes          int
 	Reserved                     bool
 	Ready                        bool
+	TaskGeneration               forkspace.Generation
 	Drift                        candidateDrift // how the branch moved off its reviewed candidate, when Ready
 	RebaseBranch                 string         // the parent branch an open rebase request names
 	RebaseCause                  string         // why that request was made, a tasks.RebaseCause value
@@ -126,6 +127,7 @@ func (c *Control) gatherForkStatus(repo, name string, projectSnapshot tasks.Proj
 	cleanup := !running && elsewhere == "" && pathExists(forkspace.PidPath(repo, name))
 	active, parked, cleanupSandboxes, unverifiedSandboxes := 0, 0, 0, 0
 	reserved, ready, landing := false, false, false
+	var taskGeneration forkspace.Generation
 	for _, observed := range projectSnapshot.Forks {
 		if observed.Name != name || observed.Identity != nil && hasIdentity && *observed.Identity != identity {
 			continue
@@ -142,6 +144,11 @@ func (c *Control) gatherForkStatus(repo, name string, projectSnapshot tasks.Proj
 		problems = append(problems, executionProblems...)
 		reserved = reserved || observed.Reservation != nil
 		ready = ready || observed.Candidate
+		// Even an unpublished review freezes assignments for this generation.
+		if hasIdentity && observed.Identity != nil && *observed.Identity == identity && observed.WorkspaceValid && !gone &&
+			observed.CandidatePhase == "" && !observed.Candidate && !observed.CandidateUnknown {
+			taskGeneration = identity.Generation
+		}
 		landing = landing || observed.PendingLand
 		cleanup = cleanup || observed.CleanupPending || executionCleanup > 0
 	}
@@ -212,6 +219,7 @@ func (c *Control) gatherForkStatus(repo, name string, projectSnapshot tasks.Proj
 		UnverifiedSandboxes: unverifiedSandboxes,
 		Reserved:            reserved,
 		Ready:               ready,
+		TaskGeneration:      taskGeneration,
 		Drift:               drift,
 		RebaseBranch:        rebaseBranch,
 		RebaseCause:         rebaseCause,

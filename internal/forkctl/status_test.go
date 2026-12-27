@@ -592,3 +592,25 @@ func TestSandboxWarningNamesTheSystemThatStartedIt(t *testing.T) {
 		t.Errorf("summarizeForkExecutions = %d, %q; want 2, %q", unverified, problems, want)
 	}
 }
+
+func TestForkListsTaskGenerationForIdleWork(t *testing.T) {
+	repo, _, identity, c := forkLoopFixture(t)
+	_, _, status := listForkStatus(t, c, identity.Name)
+	if !strings.Contains(status, fmt.Sprintf(`"task_generation":%q`, identity.Generation)) {
+		t.Fatalf("missing idle fork identity in %s", status)
+	}
+	snapshot := tasks.ReadProjectSnapshot(repo, nil)
+	snapshot.Problems = []string{"other fork unreadable"}
+	if s := c.gatherForkStatus(repo, identity.Name, snapshot); s.TaskGeneration != identity.Generation {
+		t.Fatal("another fork should not block this checkout")
+	}
+	snapshot.Forks[0].CandidateUnknown = true
+	if s := c.gatherForkStatus(repo, identity.Name, snapshot); s.TaskGeneration != "" {
+		t.Fatal("unknown review state must keep assignments closed")
+	}
+	snapshot.Forks[0].CandidateUnknown = false
+	snapshot.Forks[0].CandidatePhase = "reworking"
+	if s := c.gatherForkStatus(repo, identity.Name, snapshot); s.TaskGeneration != "" {
+		t.Fatal("a candidate in rework cannot take more tasks")
+	}
+}

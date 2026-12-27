@@ -2345,3 +2345,45 @@ func bindTestFork(t *testing.T, repo, name string) forkspace.Identity {
 	}
 	return identity
 }
+
+func TestPlannedForkContinuation(t *testing.T) {
+	repo, name := initRepo(t), "planning"
+	if _, err := forkspace.Setup(repo, name); err != nil {
+		t.Fatal(err)
+	}
+	unlock, err := forkspace.LockState(repo, name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+	id, err := forkspace.EnsureGenerationLocked(repo, name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := parseForkCreate([]string{name, "codex", "-d", "--task", "selected", "--_task-generation=new"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkUnusedForkName(repo, name); err == nil {
+		t.Fatal("a plan for a new fork must never overwrite the target of an existing fork")
+	}
+	if err := checkUnusedForkName(repo, "unused"); err != nil {
+		t.Fatal(err)
+	}
+	args := []string{name, "-d", "--task", "selected", "--_task-generation=" + string(id.Generation)}
+	fa, err := parseForkCreate(args)
+	if err != nil || fa.taskGeneration != id.Generation {
+		t.Fatalf("parse continuation: %v, %v", fa, err)
+	}
+	for _, extra := range []string{"--fresh", "codex", "--_task-generation=bad"} {
+		if _, err := parseForkCreate(append(args, extra)); err == nil {
+			t.Fatalf("accepted %s", extra)
+		}
+	}
+	if err := checkTaskGeneration(repo, id); err != nil {
+		t.Fatal(err)
+	}
+	id.Generation = forkspace.Generation(strings.Repeat("1", len(id.Generation)))
+	if err := checkTaskGeneration(repo, id); err == nil {
+		t.Fatal("accepted a replacement")
+	}
+}

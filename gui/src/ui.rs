@@ -1252,6 +1252,7 @@ pub struct Shell {
     pub new_project: Option<crate::onboard::NewProject>,
     pub task_group: TaskGroup,
     pub(crate) fork_plans: Vec<views::tasks::ForkPlan>,
+    pub(crate) fork_edit: Option<views::tasks::ForkEdit>,
     /// The fork column which owns the open actions menu, even if the board reorders.
     pub(crate) fork_actions: Option<(String, String, bool)>,
     /// What each project's loops did, stage by stage, for the timeline: read from the stage
@@ -2192,6 +2193,9 @@ impl Shell {
         .detach();
         // Return in the quick switcher's filter opens the best row.
         cx.subscribe(&menu_filter, |this: &mut Shell, field, _: &crate::input::Submitted, cx| {
+            if this.run_menu == Some("plan-name") {
+                return this.save_fork_name(cx);
+            }
             if this.run_menu != Some(views::switcher::MENU) {
                 return;
             }
@@ -2521,6 +2525,7 @@ impl Shell {
             new_project: None,
             task_group: TaskGroup::State,
             fork_plans: Vec::new(),
+            fork_edit: None,
             fork_actions: None,
             histories: HashMap::new(),
             history_at: -1e9,
@@ -10046,18 +10051,27 @@ impl Shell {
 
     /// Starts one new fork whose loop takes the named todo tasks one after another, with the
     /// agent picked for a project's task runs. False when it did not start.
-    pub fn run_group(&mut self, project: &str, fork: &str, ids: &[String], offer: Option<OfferKey>, cx: &mut Context<Self>) -> bool {
-        // The question is the answer for now: the fork starts from the person's press.
-        if !self.fork_may_start(project, ForkStart::Group(fork.to_string(), ids.to_vec(), offer), cx) {
+    pub fn run_group(&mut self, project: &str, plan: &views::tasks::ForkPlan, offer: Option<OfferKey>, cx: &mut Context<Self>) -> bool {
+        if offer.is_none() && !self.fork_plans.contains(plan) {
+            self.warn("The fork plan changed. Check the tasks and press Start again.", cx);
+            return false;
+        }
+        if plan.generation.is_empty() && !self.fork_may_start(project, ForkStart::Group(plan.clone(), offer), cx) {
             return true;
         }
-        let picker = if offer.is_some() { 0 } else { 3 };
-        let Some(target) = self.loop_target(picker, project, cx) else { return false };
+        let (fork, ids, dir) = (&plan.name, &plan.ids, plan.dir.clone());
+        // A bare name continues the existing checkout with its saved agent or preset.
+        let target = if plan.generation.is_empty() {
+            let Some(target) = self.loop_target(if offer.is_some() { 0 } else { 3 }, project, cx) else { return false };
+            Some(target)
+        } else {
+            None
+        };
         let count = ids.len();
-        let (dir, flags) = {
+        let flags = {
             let w = self.shared().world.lock().unwrap_or_else(|e| e.into_inner());
             let Some(p) = w.project(project) else { return false };
-            (p.path.clone(), views::tasks::group_flags(p, fork, ids))
+            plan.flags(p)
         };
         if self.mode != Mode::Demo && !std::path::Path::new(&dir).is_dir() {
             return false;
@@ -10070,22 +10084,23 @@ impl Shell {
             }
         };
         if self.mode == Mode::Demo {
-            self.demo.update(|w| ids.iter().for_each(|id| demo::run_task(w, project, id, &target)));
-            self.fork_plans.retain(|plan| plan.dir != dir || plan.name != fork || plan.ids != ids);
+            self.demo.update(|w| ids.iter().for_each(|id| demo::run_task(w, project, id, target.as_deref().unwrap_or("codex"))));
+            self.fork_plans.retain(|a| a != plan);
             self.say(format!("Simulated: fork {fork} took {count} tasks"), cx);
             return true;
         }
-        let argv: Vec<String> = ["coop", "fork", fork, &target, "-d"].into_iter().map(String::from).chain(flags).collect();
+        let argv = ["coop", "fork", fork.as_str()].into_iter().map(String::from)
+            .chain(target).chain(["-d".into()]).chain(flags).collect();
         let (at, name, label) = (dir.clone(), fork.to_string(), format!("Fork loop · {count} tasks · {project}"));
         let made_in = project.to_string();
-        let launched = ids.to_vec();
+        let launched = plan.clone();
         self.run_for_offer(
             offer,
             dir,
             argv,
-            format!("Fork {fork} started on {count} tasks"),
+            format!("Started the loop in {fork}"),
             move |this, cx| {
-                this.fork_plans.retain(|plan| plan.dir != at || plan.name != name || plan.ids != launched);
+                this.fork_plans.retain(|plan| plan != &launched);
                 this.toast_opens(Made::Fork { project: made_in, name: name.clone() });
                 this.console(&label, &at, &["coop".into(), "fork".into(), "logs".into(), name, "--follow".into()], true, cx)
             },
@@ -11762,8 +11777,8 @@ impl Shell {
         self.fork_checked = true;
         match start {
             ForkStart::Task(id, offer) => self.run_task_from(project, &id, true, offer, cx),
-            ForkStart::Group(fork, ids, offer) => {
-                if !self.run_group(project, &fork, &ids, offer, cx)
+            ForkStart::Group(plan, offer) => {
+                if !self.run_group(project, &plan, offer, cx)
                     && let Some(key) = offer
                 {
                     self.finish_offer(key, false);
@@ -11804,7 +11819,7 @@ impl Shell {
             );
         }
         let name = fork_name_from_task(task_target(id).1);
-        let mut argv = vec!["coop".into(), "fork".into(), name.clone(), target, "-d".into(), "--stop-after-review".into()];
+        let mut argv = vec!["coop".into(), "fork".into(), name.clone(), target, "-d".into(), "--stop-after-review".into(), "--_task-generation=new".into()];
         argv.extend(task_flags(id));
         let (at, fork, label) = (dir.clone(), name.clone(), format!("Fork loop · {} · {project}", self.task_title(project, id)));
         let made_in = project.to_string();
@@ -12647,6 +12662,9 @@ impl Shell {
             self.delete_armed = None;
             self.discard_asked = false;
             self.run_menu_shut = (menu, now());
+            if menu == "plan-name" {
+                self.fork_edit = None;
+            }
             if menu == views::switcher::MENU {
                 // A closed palette keeps no search running and none of what it found.
                 self.text_search.forget();
@@ -12894,7 +12912,7 @@ impl Shell {
             );
         }
         let name = fork_name_from_task(task_target(&first).1);
-        let argv: Vec<String> = ["coop", "fork", &name, &target, "-d"].into_iter().map(String::from).chain(tasks).collect();
+        let argv: Vec<String> = ["coop", "fork", &name, &target, "-d", "--_task-generation=new"].into_iter().map(String::from).chain(tasks).collect();
         let (at, fork, label) = (dir.clone(), name.clone(), format!("Fork loop · {count} tasks · {project}"));
         let made_in = project.to_string();
         self.run_then(
@@ -14597,7 +14615,7 @@ mod toast_tests {
 #[derive(Clone)]
 pub enum ForkStart {
     Task(String, Option<OfferKey>),
-    Group(String, Vec<String>, Option<OfferKey>),
+    Group(views::tasks::ForkPlan, Option<OfferKey>),
     Picked,
 }
 

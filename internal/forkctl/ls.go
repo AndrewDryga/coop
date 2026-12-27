@@ -290,6 +290,8 @@ func (c *Control) ForkStatuses(repo string, services bool) (map[string]any, erro
 		LaunchWait          []string         `json:"launch_wait,omitempty"` // what a "launch-wait" fork's box waits for
 		Drift               string           `json:"drift,omitempty"`       // what moved a "changed" or "conflict" fork off its review
 		DriftLine           string           `json:"drift_line,omitempty"`  // the listing's line for it, with the next step
+		// Offered only when the desktop can plan more work in this exact checkout.
+		TaskGeneration forkspace.Generation `json:"task_generation,omitempty"`
 		// The facts the text listing prints, as values, so a tool never parses the listing.
 		Agent       string         `json:"agent,omitempty"` // the saved target, agent[:model][@account]
 		Branch      string         `json:"branch,omitempty"`
@@ -362,6 +364,9 @@ func (c *Control) ForkStatuses(repo string, services bool) (map[string]any, erro
 			Branch: s.Branch, Insertions: s.Ins, Deletions: s.Del, Uncommitted: s.Dirty,
 			Phases:     forkJSONPhases{InProgress: s.Doing, Reviewing: s.Reviewing, Ready: s.ReadyTasks, Blocked: s.Blocked},
 			StartError: s.StartError, Cost: s.Cost,
+		}
+		if status.State == "idle" || status.State == "failed" {
+			status.TaskGeneration = s.TaskGeneration
 		}
 		if s.Agent != "?" {
 			status.Agent = s.Agent

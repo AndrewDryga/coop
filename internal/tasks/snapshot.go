@@ -266,6 +266,7 @@ type ProjectForkSnapshot struct {
 	CleanupPending   bool                             `json:"cleanup_pending"`
 	Assignments      int                              `json:"assignments"`
 	Candidate        bool                             `json:"candidate"`
+	CandidateUnknown bool                             `json:"-"`
 	CandidatePhase   string                           `json:"candidate_phase,omitempty"`
 	CandidateRound   uint64                           `json:"candidate_round,omitempty"`
 	PendingLand      bool                             `json:"pending_land"`
@@ -680,6 +681,7 @@ func readProjectSnapshot(repo string, roots []string, readQueue func(string) ([]
 			}
 		}
 		if status, ok, err := ReadForkCandidateRoundStatus(repo, identity); err != nil {
+			fork.CandidateUnknown = true
 			appendSnapshotProblem(&snapshot, "fork "+identity.Name+" candidate", err)
 		} else if ok {
 			fork.CandidatePhase = status.Phase
