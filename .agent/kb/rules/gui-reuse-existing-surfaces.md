@@ -174,7 +174,14 @@ Show each native provider once in the preset picker. Use its options for
 account selection. A custom model server has its own models and stays in the
 provider list. Keep conversation settings beside the drawer size control.
 
+On mixed task boards, show decisions and active work first. Keep ready work
+in queue order ahead of stopped sessions and future tasks. Keep fork drop
+targets stable and preserve the order of tasks the user staged.
+
 ## Changelog
+- 2026-12-27 — Checked Project, Label, Forks, State, Timeline and Screens.
+  Only the three mixed boards need the action order. A stopped claim used
+  to outrank questions because both live and abandoned tasks were In progress.
 - 2026-12-27 — Checked lead, helper and fallback menus and both Super Agent
   headers. A login had become a second provider and a conversation toggle
   occupied the title row.

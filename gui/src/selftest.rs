@@ -3346,6 +3346,8 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
             s.fork_plans.clear();
             s.set_scope(None, None, cx);
             s.task_group = model::TaskGroup::Forks;
+            // This card waits on another task and may be below other projects’ ready work.
+            s.task_search.update(cx, |i, cx| i.set_text(&task.title, cx));
             s.shared().update(|w| {
                 if let Some(p) = w.projects.iter_mut().find(|p| p.name == atlas.name) {
                     *p = atlas.clone();
@@ -3369,6 +3371,7 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         check("an idle fork stages an unassigned task until Start and allows moving it back", idle && continued && back && staged(cx, 0));
         let _ = window.update(cx, |s, _, cx| {
             s.fork_plans.clear();
+            s.task_search.update(cx, |i, cx| i.set_text("", cx));
             s.task_group = model::TaskGroup::State;
             cx.notify();
         });

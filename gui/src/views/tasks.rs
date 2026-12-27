@@ -2444,6 +2444,8 @@ pub struct Board {
     counts: Vec<usize>,
     /// Each column's cards in order: one per state, per project, or per label and then "No label".
     columns: Vec<Vec<At>>,
+    /// Display order only. The indexes still identify the project or label.
+    order: Vec<usize>,
     /// The finished tasks with screenshots, newest first: every one, and the ones that pass.
     pictured: Vec<Pictures>,
     unread: std::cell::Cell<Option<(usize, usize)>>,
@@ -2453,6 +2455,44 @@ struct Pictures {
     at: At,
     shots: Arc<[Shot]>,
     matches: bool,
+}
+
+// Mixed columns put actual decisions ahead of work that only looks busy.
+// Use the task snapshot, not the clock or a separately refreshed run list.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum CardRank {
+    NeedsYou,
+    Active,
+    Ready,
+    Inactive,
+    Waiting,
+    Scheduled,
+    Finished,
+}
+
+fn card_rank(t: &Task) -> CardRank {
+    if t.state == TaskState::Done {
+        return CardRank::Finished;
+    }
+    if t.needs_answer || t.more.needs_host.is_some() {
+        return CardRank::NeedsYou;
+    }
+    if let Some(s) = &t.more.standing {
+        match s.section.as_str() {
+            "needs_you" if matches!(s.reason.as_str(), "decision_pending" | "host_session") => return CardRank::NeedsYou,
+            "now" => return CardRank::Active,
+            "stopped" => return CardRank::Inactive,
+            "needs_you" | "merge" => return CardRank::Waiting,
+            _ => {}
+        }
+    }
+    match t.state {
+        TaskState::Todo if t.more.not_before.is_some() => CardRank::Scheduled,
+        TaskState::Todo if !t.more.backlog && t.waits.is_none() && t.more.waits_on.is_none() => CardRank::Ready,
+        TaskState::InProgress if t.worker.is_some() && !t.more.stopped => CardRank::Active,
+        TaskState::InProgress => CardRank::Inactive,
+        _ => CardRank::Waiting,
+    }
 }
 
 fn board(key: BoardKey, projects: &[&Project]) -> Board {
@@ -2476,9 +2516,27 @@ fn board(key: BoardKey, projects: &[&Project]) -> Board {
         }
     }
     ideas.retain(pass);
-    let shown: Vec<At> = all.iter().copied().filter(pass).collect();
-    // The Project and Label views list open work, or a picked release's tasks, which are finished.
-    let open = shown.iter().copied().filter(|a| key.shipped.is_some() || task(a).state != TaskState::Done);
+    let mut shown: Vec<At> = all.iter().copied().filter(pass).collect();
+    if matches!(key.group, TaskGroup::Project | TaskGroup::Label | TaskGroup::Forks) {
+        // Sort once before distributing cards, even for tasks with several labels.
+        // A release with no remaining forks still has shipped tasks.
+        if key.shipped.is_none() {
+            shown.retain(|a| {
+                let t = task(a);
+                if key.group == TaskGroup::Forks { t.fork.is_some() || forks::available(t) } else { t.state != TaskState::Done }
+            });
+        }
+        shown.sort_by(|a, b| {
+            let (a, b) = (task(a), task(b));
+            let kind = card_rank(a);
+            kind.cmp(&card_rank(b)).then_with(|| match kind {
+                CardRank::Ready => a.queue_order().cmp(&b.queue_order()),
+                CardRank::Scheduled => a.more.not_before.cmp(&b.more.not_before),
+                CardRank::Finished => b.closed_at().cmp(&a.closed_at()),
+                _ => a.priority_order().cmp(&b.priority_order()).then_with(|| b.more.changed.cmp(&a.more.changed)),
+            }).then_with(|| task_target(&a.id).1.cmp(task_target(&b.id).1))
+        });
+    }
     // The tasks of each label, counted in one pass.
     let mut used: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
     for a in &all {
@@ -2519,20 +2577,14 @@ fn board(key: BoardKey, projects: &[&Project]) -> Board {
         }
         TaskGroup::Project => {
             let mut columns = vec![Vec::new(); projects.len()];
-            for a in open {
+            for &a in &shown {
                 columns[a.project as usize].push(a);
-            }
-            for tasks in &mut columns {
-                tasks.sort_by_key(|a| {
-                    let t = task(a);
-                    (t.state != TaskState::InProgress, t.state != TaskState::Blocked, &t.id)
-                });
             }
             columns
         }
         TaskGroup::Label => {
             let mut columns = vec![Vec::new(); labels.len() + 1];
-            for a in open {
+            for &a in &shown {
                 let tags = &task(&a).more.labels;
                 if tags.is_empty() {
                     columns[labels.len()].push(a);
@@ -2549,11 +2601,18 @@ fn board(key: BoardKey, projects: &[&Project]) -> Board {
         }
         TaskGroup::Forks | TaskGroup::Timeline | TaskGroup::Screens => Vec::new(),
     };
+    // Use the first visible card to bring actionable columns forward. Ties
+    // keep their original order. Fork drop targets stay where the user put them.
+    let mut order = Vec::new();
+    if matches!(key.group, TaskGroup::Project | TaskGroup::Label) {
+        order.extend(0..columns.len());
+        order.sort_by_key(|&i| (columns[i].is_empty(), columns[i].first().map(|a| card_rank(task(a)))));
+    }
     let mut pictured: Vec<At> =
         all.iter().copied().filter(|a| task(a).state == TaskState::Done && !task(a).more.shots.is_empty()).collect();
     pictured.sort_by(|a, b| task_target(&task(b).id).1.cmp(task_target(&task(a).id).1));
     let pictured = pictured.into_iter().map(|at| Pictures { at, shots: panel_shots(task(&at)), matches: pass(&at) }).collect();
-    Board { key, shown, ideas, labels, counts, columns, pictured, unread: Default::default() }
+    Board { key, shown, ideas, labels, counts, columns, order, pictured, unread: Default::default() }
 }
 
 /// What a state's column counts: the cards it shows, a task that waits for its time included.
@@ -3154,7 +3213,8 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
         }
         TaskGroup::Project => {
             let any = lists.columns.iter().any(|tasks| !tasks.is_empty());
-            for (i, (p, tasks)) in projects.iter().zip(&lists.columns).enumerate() {
+            for &i in &lists.order {
+                let (p, tasks) = (projects[i], &lists.columns[i]);
                 // A project with nothing open has no column, unless none has.
                 if any && tasks.is_empty() {
                     continue;
@@ -3171,34 +3231,37 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
         }
         TaskGroup::Timeline | TaskGroup::Screens => {}
         TaskGroup::Label => {
-            for (i, (l, tasks)) in labels.iter().zip(&lists.columns).enumerate() {
-                if !tasks.is_empty() {
+            let none_open = lists.columns.iter().all(Vec::is_empty);
+            for &i in &lists.order {
+                let tasks = &lists.columns[i];
+                if let Some(l) = labels.get(i) {
+                    if !tasks.is_empty() {
+                        columns.push(Column {
+                            key: format!("l{i}"),
+                            title: l.clone(),
+                            color: theme::cyan(),
+                            count: tasks.len(),
+                            tasks,
+                            empty: "",
+                        });
+                    }
+                } else {
                     columns.push(Column {
-                        key: format!("l{i}"),
-                        title: l.clone(),
-                        color: theme::cyan(),
+                        key: "l-none".into(),
+                        title: "No label".into(),
+                        color: theme::muted(),
                         count: tasks.len(),
                         tasks,
-                        empty: "",
+                        empty: if !none_open {
+                            "Every open task has a label"
+                        } else if projects.iter().all(|p| p.tasks.is_empty()) {
+                            "No tasks yet"
+                        } else {
+                            "No open task"
+                        },
                     });
                 }
             }
-            let bare = &lists.columns[labels.len()];
-            // With no open task at all, the column says so rather than that each has a label.
-            let none_open = columns.is_empty() && bare.is_empty();
-            let none = projects.iter().all(|p| p.tasks.is_empty());
-            columns.push(Column {
-                key: "l-none".into(),
-                title: "No label".into(),
-                color: theme::muted(),
-                count: bare.len(),
-                tasks: bare,
-                empty: match (none_open, none) {
-                    (true, true) => "No tasks yet",
-                    (true, false) => "No open task",
-                    _ => "Every open task has a label",
-                },
-            });
         }
     }
     // A picked release that lets no task through says so in place of the board or the chart.
@@ -11930,6 +11993,9 @@ mod board_tests {
         assert_eq!(by_label.columns.iter().map(Vec::len).collect::<Vec<_>>(), [1, 1, 0]);
         let by_project = board(BoardKey { shipped: release.clone(), ..key(&view, "", TaskGroup::Project) }, &view);
         assert_eq!(by_project.columns.iter().map(Vec::len).collect::<Vec<_>>(), [2, 0]);
+        // An ordinary release still has matches when its fork checkouts are gone.
+        let by_fork = board(BoardKey { shipped: release.clone(), ..key(&view, "", TaskGroup::Forks) }, &view);
+        assert_eq!(by_fork.shown.len(), 2);
         // The search and the labels narrow it further.
         let searched = board(BoardKey { shipped: release.clone(), ..key(&view, "also", TaskGroup::State) }, &view);
         assert_eq!(shown(&searched), [pair("atlas", "2026-12-02-also")]);
@@ -12041,6 +12107,59 @@ mod board_tests {
         let found: Vec<(usize, &str, &str)> = found.iter().map(|(n, p, t)| (*n, p.name.as_str(), t.id.as_str())).collect();
         assert_eq!(found, [(1, "atlas", "2026-12-04-open"), (3, "ledger", "2026-12-06-l"), (4, "atlas", "ideas/2026-12-05-idea")]);
         assert_eq!(unknown, ["gone"]);
+    }
+
+    #[test]
+    fn grouped_boards_surface_decisions_and_live_work_before_stale_sessions() {
+        use TaskState::*;
+        let mut cards = vec![
+            task("ended", InProgress, &["one"]), task("later", Todo, &["one"]), task("wait", Todo, &["one"]),
+            task("normal", Todo, &["one"]), task("urgent", Todo, &["one"]), task("now", InProgress, &["one"]),
+            task("question", InProgress, &["one"]), task("first", Todo, &["one"]), task("resolved", Blocked, &["one"]),
+        ];
+        let standing = |section: &str, reason: &str| Some(Standing { section: section.into(), reason: reason.into(), ..Default::default() });
+        cards[0].more.standing = standing("stopped", "claim_ended");
+        cards[0].worker = Some("old".into());
+        cards[1].more.not_before = Some(std::time::UNIX_EPOCH);
+        cards[2].more.waits_on = Some("now".into());
+        cards[4].more.priority = "high".into();
+        cards[5].more.standing = standing("now", "working");
+        cards[6].more.standing = standing("needs_you", "decision_pending");
+        cards[7].more.rank = 1;
+        cards[8].more.standing = standing("needs_you", "answered");
+        for i in [0, 5, 6] {
+            cards[i].fork = Some("live".into());
+        }
+        let p = Project { tasks: cards.into(), forks: vec![Fork { name: "live".into(), ..Default::default() }], ..Default::default() };
+        let view = [&p];
+        let ids = |cards: &[At]| cards.iter().map(|a| a.of(&view).1.id.as_str()).collect::<Vec<_>>();
+        for group in [TaskGroup::Project, TaskGroup::Label] {
+            let made = board(key(&view, "", group), &view);
+            assert_eq!(ids(&made.columns[0]), ["question", "now", "urgent", "first", "normal", "ended", "resolved", "wait", "later"]);
+        }
+        let made = board(key(&view, "", TaskGroup::Forks), &view);
+        let lanes = forks::lanes(&[], &view, &made.shown);
+        assert_eq!(ids(lanes[0].column().tasks), ["urgent", "first", "normal", "wait", "later"]);
+        assert_eq!(ids(lanes[1].column().tasks), ["question", "now", "ended"]);
+        let plans = [ForkPlan::new(p.path.clone(), "plan".into(), vec!["normal".into(), "urgent".into()])];
+        let lanes = forks::lanes(&plans, &view, &made.shown);
+        assert_eq!(ids(lanes[1].column().tasks), ["normal", "urgent"]);
+    }
+
+    #[test]
+    fn grouped_column_order_uses_visible_cards_and_preserves_ties() {
+        let mut ask = task("ask", TaskState::Blocked, &[]);
+        ask.needs_answer = true;
+        let project = |t| Project { tasks: vec![t].into(), ..Default::default() };
+        let world = [project(task("a", TaskState::Todo, &["a"])), project(task("b", TaskState::Todo, &["b"])), project(ask)];
+        let view: Vec<_> = world.iter().collect();
+        for group in [TaskGroup::Project, TaskGroup::Label] {
+            let made = board(key(&view, "", group), &view);
+            assert_eq!(made.order, [2, 0, 1]);
+            assert_eq!(made.columns[2][0].project, 2);
+            let filtered = board(key(&view, "of b", group), &view);
+            assert_eq!(filtered.order, [1, 0, 2]);
+        }
     }
 
     #[test]

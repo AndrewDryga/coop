@@ -930,6 +930,12 @@ counts anywhere and the first that counts only as code. A parse looks at each pa
 and a message keeps the file links of its parse: a path that becomes a file later links only when
 that message changes.
 
+The mixed task boards rank the filtered cards once per snapshot. Use the
+recorded standing to distinguish an actual fork decision from work waiting
+on that decision. Project and Label keep their column indexes for identity.
+Forks receives the same sorted cards before applying draft assignments in
+the person's chosen order. Keep the live lanes paired with their drop targets.
+
 The Tasks board filters and sorts once per change: `views::tasks::board_for` keeps a `Board` in
 `Shell::board` while each project's `TaskList` is the same snapshot (`TaskList::same`, an `Arc`
 compare), and the search, picked labels, grouping and ideas held for Todo are unchanged. The lists
@@ -1247,6 +1253,8 @@ Loadout selects a native provider or a model server. Account and effort
 live together in the options menu for leads and Codex helpers.
 
 ## Changelog
+- 2026-12-27 — Checked task ordering, label filters, saved plans and the
+  drag targets in all three mixed views.
 - 2026-12-27 — Traced the restored selection, build slot, waiting editor,
   console and account choices through native desktop events.
 
