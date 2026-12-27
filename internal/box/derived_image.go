@@ -181,7 +181,7 @@ func buildFilteredProjectWith(ctx context.Context, rt runtime.Runtime, cfg *conf
 		fmt.Fprintln(errOut, "Waiting for another build of this project to finish…")
 	}, func() error {
 		qualification, err := ensureNetworkQualification(ctx, func() (*networkstate.Qualification, error) {
-			return currentQualification(ctx, docker, store, egress.Snapshot{Mode: egress.Filtered}, cfg.ImageOverride)
+			return projectBuildQualification(ctx, docker, store)
 		}, func(ctx context.Context) error {
 			_, err := SetupNetwork(ctx, cfg, rt, out, errOut)
 			return err
@@ -193,6 +193,24 @@ func buildFilteredProjectWith(ctx context.Context, rt runtime.Runtime, cfg *conf
 		return err
 	})
 	return change, err
+}
+
+// A build uses FROM by tag. An older image can still exist by ID after the
+// tag moves, so only a qualification for the current tag can skip setup.
+func projectBuildQualification(ctx context.Context, docker *runtime.Docker, store *networkstate.Store) (*networkstate.Qualification, error) {
+	binding := networkRuntimeBinding(docker.Info(), docker.Endpoint())
+	definition, _, _, err := lockedImageDefinition(agents.ClientPlatform{OS: binding.OS, Architecture: binding.Architecture, Libc: "glibc"})
+	if err != nil {
+		return nil, err
+	}
+	id, _, err := docker.Image(ctx, definition.Tag)
+	if errors.Is(err, runtime.ErrDockerImageMissing) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return currentQualification(ctx, docker, store, egress.Snapshot{Mode: egress.Filtered}, id)
 }
 
 func buildFilteredProject(ctx context.Context, rt runtime.Runtime, cfg *config.Config, docker filteredDocker, store *networkstate.Store, repo string, candidate networkstate.CandidateSpec, errOut io.Writer) (ImageChange, error) {
@@ -226,8 +244,12 @@ func buildPreparedFilteredProject(ctx context.Context, rt runtime.Runtime, cfg *
 	if err != nil {
 		return ImageChange{}, err
 	}
-	if id, _, err := docker.Image(ctx, definition.Tag); err != nil || id != candidate.ClientImage {
-		return ImageChange{}, errors.New("the locked client image changed — run 'coop net setup', then 'coop build --egress filtered' again")
+	id, _, err := docker.Image(ctx, definition.Tag)
+	if err != nil && !errors.Is(err, runtime.ErrDockerImageMissing) {
+		return ImageChange{}, fmt.Errorf("check the client image before building: %w", err)
+	}
+	if err != nil || id != candidate.ClientImage {
+		return ImageChange{}, errors.New("the client image changed during the build check — retry the build")
 	}
 	tag := filteredProjectTag(prepared.repo, candidate.ClientImage)
 	inputs := projectBuildInputs(prepared.digest, candidate, closure, definition.Tag, tag, dfRel)

@@ -2,8 +2,8 @@
 name: acp-box-wait
 description: how an editor session stays connected while its project box cannot start, and why no turn runs meanwhile
 subsystem: acp
-sources: [internal/box/session_checkout.go, internal/box/rebase_checkout.go, internal/box/filesystem_snapshot.go, internal/box/service_launch_wait.go, internal/box/service_start_locks.go, internal/box/filtered_services.go, internal/box/service_observation.go, internal/runtime/service_observation.go, internal/cli/acp_box_wait.go, internal/cli/acp_build_command.go, internal/cli/acp_cmd.go, internal/cli/fork_cmd.go, internal/cli/acp_box_wait_test.go, internal/cli/acp_refresh.go, internal/cli/fork_acp.go, internal/acpproxy/proxy.go, internal/acpproxy/first_answer.go, internal/acpproxy/restarter.go, internal/acpproxy/holding_handoff.go, internal/acpproxy/holding_handoff_test.go, internal/acpctl/start_notice.go, internal/box/project_preparation.go, internal/box/run.go, internal/box/network_admission.go, internal/box/filtered.go, internal/box/filtered_launch.go, internal/box/authority_mounts.go, internal/cli/acp_serve.go, internal/cli/acp_serve_watch.go, internal/acpctl/control.go, internal/box/editor_box_wait_live_test.go, internal/cli/cli.go, internal/forkspace/execution.go, internal/forkspace/launch_wait.go, internal/forkctl/status.go, internal/cli/net_approve.go, internal/box/network_approval.go, internal/box/services.go, internal/cli/services_cmd.go]
-updated: 2026-12-25
+sources: [internal/box/derived_image.go, internal/box/session_checkout.go, internal/box/rebase_checkout.go, internal/box/filesystem_snapshot.go, internal/box/service_launch_wait.go, internal/box/service_start_locks.go, internal/box/filtered_services.go, internal/box/service_observation.go, internal/runtime/service_observation.go, internal/cli/acp_box_wait.go, internal/cli/acp_build_command.go, internal/cli/acp_cmd.go, internal/cli/fork_cmd.go, internal/cli/acp_box_wait_test.go, internal/cli/acp_refresh.go, internal/cli/fork_acp.go, internal/acpproxy/proxy.go, internal/acpproxy/first_answer.go, internal/acpproxy/restarter.go, internal/acpproxy/holding_handoff.go, internal/acpproxy/holding_handoff_test.go, internal/acpctl/start_notice.go, internal/box/project_preparation.go, internal/box/run.go, internal/box/network_admission.go, internal/box/filtered.go, internal/box/filtered_launch.go, internal/box/authority_mounts.go, internal/cli/acp_serve.go, internal/cli/acp_serve_watch.go, internal/acpctl/control.go, internal/box/editor_box_wait_live_test.go, internal/cli/cli.go, internal/forkspace/execution.go, internal/forkspace/launch_wait.go, internal/forkctl/status.go, internal/cli/net_approve.go, internal/box/network_approval.go, internal/box/services.go, internal/cli/services_cmd.go]
+updated: 2026-12-27
 ---
 
 A filtered `coop acp` no longer exits when its project box cannot start. Admission runs with
@@ -49,6 +49,10 @@ The file's text reaches the thread only through `brokenFileReason`: `safeErrorTe
 characters, in a `CodeBlock`. yaml quotes unknown keys as written, so an edit can put a fence, a link or
 an escape sequence in the error, and the whole file can be a megabyte. The agent log gets the whole
 reason through `safeErrorText`.
+
+For a project build the Dockerfile names the client by tag. The old client can still exist by
+ID after another setup moves the tag. Select a qualification for the current tag inside the setup
+retry, then check the tag again immediately before building. A running session retains its pinned ID.
 
 A build miss is one of three. Files a person approved before rebuild by themselves. Others wait for a review,
 which a filtered thread offers as `/build` (`acp_build_command.go`). The third, `Refused`, is files co:op will
@@ -301,6 +305,7 @@ A failed replacement can precede child creation. Its safe reason must reach open
 the proxy even when the editor is idle and no child can write a refusal.
 
 ## Changelog
+- 2026-12-27 — checked the project build against a retagged client and existing qualifications.
 - 2026-12-25 — traced a status refresh through private checkout and the replacement factory.
 - 2026-12-14 — Apple reports the runtime launch separately from the Docker cidfile.
 - 2026-12-14 — checked the stable port and queued recovery notice on Apple Container and Docker.

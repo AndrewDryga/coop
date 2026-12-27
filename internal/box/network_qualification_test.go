@@ -159,7 +159,7 @@ func qualificationInventoryFixture(t *testing.T) (runtime.Runtime, *runtime.Dock
 			_ = json.NewEncoder(w).Encode(dockersock.Info{ID: "fixture-daemon", ServerVersion: "29.4.0", KernelVersion: "fixture", OSType: "linux", Architecture: "aarch64"})
 			return
 		}
-		name := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/images/sha256:"), "/json")
+		name := strings.TrimPrefix(strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/images/"), "/json"), "sha256:")
 		if strings.Contains(name, "/") {
 			http.NotFound(w, r)
 			return
@@ -223,6 +223,50 @@ func writeQualificationFixture(t *testing.T, store *networkstate.Store, candidat
 		t.Fatal("invalid synthetic qualification fixture", err)
 	}
 	return got
+}
+
+func TestProjectBuildRequiresQualifiedTaggedClient(t *testing.T) {
+	_, docker, base, images := qualificationInventoryFixture(t)
+	store, err := networkstate.Open(filepath.Join(t.TempDir(), "network"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	tag := clientImageTag(base.ClientDefinition)
+	stamp := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	for _, id := range []string{base.ClientImage, base.GatewayImage} {
+		writeQualificationImageFixture(t, images, id, id)
+	}
+	first := writeQualificationFixture(t, store, base, egress.ClientACP, stamp)
+	current := func() (*networkstate.Qualification, error) {
+		return projectBuildQualification(t.Context(), docker, store)
+	}
+	if got, err := current(); err != nil || got != nil {
+		t.Fatal("missing build tag must trigger setup", got, err)
+	}
+	newer := base
+	newer.ClientImage = "sha256:" + strings.Repeat("c", 64)
+	writeQualificationImageFixture(t, images, newer.ClientImage, newer.ClientImage)
+	writeQualificationImageFixture(t, images, tag, newer.ClientImage)
+	setups := 0
+	got, err := ensureNetworkQualification(t.Context(), current, func(context.Context) error {
+		setups++
+		writeQualificationFixture(t, store, newer, egress.ClientACP, stamp.Add(time.Hour))
+		return nil
+	})
+	if err != nil || setups != 1 || got == nil || got.Candidate.ClientImage != newer.ClientImage {
+		t.Fatal("stale pair despite setup", got, err, setups)
+	}
+	writeQualificationImageFixture(t, images, tag, base.ClientImage)
+	if got, err := current(); err != nil || got == nil || got.ID != first.ID {
+		t.Fatal("expected the matching older pair", got, err)
+	}
+	if err := os.WriteFile(filepath.Join(images, tag), []byte("bad response"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := current(); err == nil {
+		t.Fatal("an inspection error must not trigger a rebuild")
+	}
 }
 
 func TestCurrentQualificationSelectsNewestCompatiblePresentImagePair(t *testing.T) {
