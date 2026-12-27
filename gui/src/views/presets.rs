@@ -239,6 +239,14 @@ pub fn owner(w: &World, folder: &str) -> String {
     if folder.is_empty() { "All projects".into() } else { project_label(w, folder) }
 }
 
+fn scope_hint(folder: &str) -> &'static str {
+    if folder.is_empty() {
+        "Available in every project unless the repository has its own preset with this name. Duplicate makes a separate copy for one project."
+    } else {
+        "Saved in this project’s repository. Duplicate makes a separate copy for another project or for all projects."
+    }
+}
+
 fn capital(text: &str) -> String {
     let mut chars = text.chars();
     chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or_default()
@@ -658,11 +666,11 @@ fn card(shell: &Shell, w: &World, preset: &Preset, cx: &mut Context<Shell>) -> D
         .when(draft.is_some(), |d| {
             d.child(IconSize::SMALL.button_if("preset-rename", Glyph::Edit, "Renames this preset", able, FIRST).when(able, |d| d.on_click(name(Naming::Rename))))
         })
-        .child(project_tags(&[owner(w, &preset.folder)], true))
+        .child(project_tags(&[owner(w, &preset.folder)], true).id("preset-scope").tipped(scope_hint(&preset.folder)))
         .child(div().flex_1())
         .child(show)
         .when(draft.is_some(), |d| {
-            d.child(act("preset-copy", "Duplicate").when(able, |d| d.on_click(name(Naming::Copy)))).map(|d| match armed && able {
+            d.child(act("preset-copy", "Duplicate").when(able, |d| d.tipped("Choose a project for the copy. The original keeps its access.").on_click(name(Naming::Copy)))).map(|d| match armed && able {
                 true => d
                     .child(crate::controls::destroys(ButtonSize::REGULAR.button("preset-delete", "Delete it", false), "preset-delete").text_color(theme::danger()).on_click(cx.listener(
                         |this, _, _, cx| {
@@ -812,6 +820,7 @@ pub fn table(shell: &Shell, w: &World, beside: bool, cx: &mut Context<Shell>) ->
             });
             let helpers = if p.roles.is_empty() { "None".to_string() } else { p.roles.iter().map(|r| r.name.as_str()).collect::<Vec<_>>().join(", ") };
             let row = row_frame(action(("preset-row", i)))
+                .tipped(format!("{}\n{}", owner(w, &p.folder), scope_hint(&p.folder)))
                 .hover(|d| d.bg(theme::wash_hover()))
                 .on_click(cx.listener(move |this, _, _, cx| this.pick_preset(key.clone(), cx)))
                 .child(name_cell(p.name.clone(), mark, Some(p.error.clone()).filter(|e| !e.is_empty())))

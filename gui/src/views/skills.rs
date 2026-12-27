@@ -174,7 +174,21 @@ pub fn table(shell: &Shell, w: &World, beside: bool, cx: &mut Context<Shell>) ->
                 })
             });
             let (open, of) = (s.name.clone(), s.own.then(|| s.projects.first().cloned().unwrap_or_default()));
+            let projects = super::loadout::access(&others, on && !s.all, shell);
+            let (name, when, own) = (s.name.clone(), crate::model::short(&s.when, 150), s.own);
             row_frame(crate::controls::action(("skill-row", i)))
+                .map(|d| super::loadout::row_hint(d, move || {
+                    let mut card = Facts::titled(&name).pair("Projects", vec![FactText::Text(projects.clone())]);
+                    if !when.is_empty() {
+                        card = card.pair("When", vec![FactText::Text(when.clone())]);
+                    }
+                    let how = if own {
+                        "This repository always includes the skill. Open it to share a copy with other projects."
+                    } else {
+                        "Open the skill and choose Projects to change access. Agents get changes at their next start."
+                    };
+                    card.line(vec![FactText::Quiet(how.into())])
+                }))
                 .when(open_now == Some(s), |d| d.bg(theme::wash_selected()))
                 .hover(|d| d.bg(theme::wash_hover()))
                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -480,6 +494,15 @@ pub fn panel(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<S
         .children(origin)
         .children(newer)
         .when(form.was.is_none(), |d| d.child(part("Name", field(&form.name, name_says.is_some())).children(name_says.map(fault_line))));
+    let body = body
+        .map(|d| match own {
+            true => d.child(share_copy(shell, w, form, open, cx)),
+            false => {
+                // One copy serves them all, so an edit here is an edit everywhere.
+                let many = form.was.is_some() && (form.all || form.projects.len() > 1);
+                d.child(sharing_part(shell, w, "Projects", (form.all, &form.projects), "", open, cx).when(many, |d| d.child(hint("Edits apply to every project that shares this skill."))))
+            }
+        });
     let body = match &form.lost {
         // A project's own file that co:op cannot make sense of still shows as it is.
         Some(why) => body.child(notice(Tone::Warn, "This skill could not be read", why.clone())).when_some(form.shown.as_ref().filter(|_| own), |d, shown| {
@@ -531,14 +554,6 @@ pub fn panel(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<S
         }
     };
     let body = body
-        .map(|d| match own {
-            true => d.child(share_copy(shell, w, form, open, cx)),
-            false => {
-                // One copy serves them all, so an edit here is an edit everywhere.
-                let many = form.was.is_some() && (form.all || form.projects.len() > 1);
-                d.child(sharing_part(shell, w, "Projects", (form.all, &form.projects), "", open, cx).when(many, |d| d.child(hint("They share one copy: what you change here changes for all of them."))))
-            }
-        })
         .when_some(form.error.clone(), |d, error| d.child(notice(Tone::Warn, "Not saved", error)));
     let delete = form.was.as_ref().filter(|_| !own).map(|_| (form.armed, "Takes this skill off this Mac. Agents stop getting it at their next start.".to_string()));
     let state = if form.was.is_none() { ("New", theme::muted()) } else { ("Ready", theme::success()) };

@@ -623,23 +623,25 @@ fn text_width(window: &mut Window, text: &str, size: f32, weight: FontWeight, fa
 /// One line of runs, each in its own color. It wraps only in a card given its whole width: at
 /// its smallest, where GPUI measures a tooltip, it would break after every run.
 fn fact_runs(runs: &[FactText], wrap: bool) -> Div {
-    let piece = |t: String, color: Hsla| div().text_color(color).child(t);
+    let piece = |t: String, color: Hsla| div().when(wrap, |d| d.min_w_0().max_w_full()).text_color(color).child(t);
     // Set at the top: the mono run's line height puts it on the words' baseline (`theme::line_beside`).
-    div().flex().when(wrap, |d| d.flex_wrap()).items_start().gap_x(px(theme::SPACE_4)).children(runs.iter().map(|r| match r {
-        FactText::Text(t) => piece(t.clone(), theme::body()),
-        FactText::Quiet(t) => piece(t.clone(), theme::muted()),
-        FactText::Mono(t) => {
-            piece(t.clone(), theme::body()).font_family(MONO).type_xs().line_height(px(theme::line_beside(MONO, theme::TEXT_XS, (SANS, theme::TEXT_BASE, theme::LINE_BASE)))) // shares the words' baseline
-        }
-        FactText::Added(n) => piece(format!("+{n}"), theme::success()).font_features(tnum()),
-        FactText::Removed(n) => piece(format!("−{n}"), theme::danger()).font_features(tnum()),
-        FactText::Ago(at) => div()
-            .flex()
-            .gap(px(theme::SPACE_4))
-            .child(piece(fmt_ago(*at), theme::body()))
-            .child(piece(weekday_time(*at), theme::muted())),
-        FactText::Dot => piece("·".into(), theme::faint()),
-    }))
+    // A single sentence wraps as text. Flex wrap alone only breaks between runs.
+    div().when(runs.len() > 1, |d| d.flex().when(wrap, |d| d.flex_wrap()).items_start().gap_x(px(theme::SPACE_4)))
+        .children(runs.iter().map(|r| match r {
+            FactText::Text(t) => piece(t.clone(), theme::body()),
+            FactText::Quiet(t) => piece(t.clone(), theme::muted()),
+            FactText::Mono(t) => {
+                piece(t.clone(), theme::body()).font_family(MONO).type_xs().line_height(px(theme::line_beside(MONO, theme::TEXT_XS, (SANS, theme::TEXT_BASE, theme::LINE_BASE)))) // shares the words' baseline
+            }
+            FactText::Added(n) => piece(format!("+{n}"), theme::success()).font_features(tnum()),
+            FactText::Removed(n) => piece(format!("−{n}"), theme::danger()).font_features(tnum()),
+            FactText::Ago(at) => div()
+                .flex()
+                .gap(px(theme::SPACE_4))
+                .child(piece(fmt_ago(*at), theme::body()))
+                .child(piece(weekday_time(*at), theme::muted())),
+            FactText::Dot => piece("·".into(), theme::faint()),
+        }))
 }
 
 /// The card of a fact tooltip, without the gap to the pointer: also drawn beside a control the
