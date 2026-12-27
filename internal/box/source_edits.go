@@ -169,10 +169,7 @@ func (p sourcePolicy) eligible(name string, review bool) bool {
 		return false
 	}
 	key := hostsurface.Key(name)
-	input := hostsurface.AutomaticOnSave(name)
-	if _, ok := gitPathNamed(p.git, name); ok {
-		input = true
-	}
+	input := false
 	for rel := key; rel != "."; rel = path.Dir(rel) {
 		if rel == "" || rel == "/" || rel == ".." {
 			return false
@@ -207,7 +204,8 @@ func (p sourcePolicy) eligible(name string, review bool) bool {
 	if p.hidden.private(name, false, p.profile) {
 		return false
 	}
-	if review != input {
+	_, named := gitPathNamed(p.git, name)
+	if review != (input || named || hostsurface.AutomaticOnSave(name)) {
 		return false
 	}
 	hidden, err := p.excludes(name)

@@ -368,6 +368,26 @@ func TestSourceSettingsAuthority(t *testing.T) {
 	}
 }
 
+func TestSourceCensusSkipsOnlyPrivateHostTrees(t *testing.T) {
+	host, work, stage, _ := sourcePair(t)
+	e := seedSourcePair(t, host, work, stage)
+	e.authority.private["gui/target"] = true
+	putHostFile(t, host, "gui/target/cache", "host", 0644)
+	putHostFile(t, host, "gui/target-src/input", "shared", 0644)
+	putHostFile(t, work, "gui/target/local", "draft", 0644)
+	putHostFile(t, work, "gui/target/repo/.git", "nested", 0644)
+	files, err := e.census(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, seen := files["gui/target/cache"]; seen {
+		t.Fatal("scanned private host output")
+	}
+	if files["gui/target-src/input"][0].size == 0 || files["gui/target/local"][1].size == 0 || !e.nested.Load() {
+		t.Fatal("lost a sibling, draft entry or nested store")
+	}
+}
+
 func TestSourceFirstCensus(t *testing.T) {
 	host, work, stage, _ := sourcePair(t)
 	e := seedSourcePair(t, host, work, stage)

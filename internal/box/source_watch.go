@@ -10,11 +10,11 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/forkspace"
+	"github.com/AndrewDryga/coop/internal/fsfilter"
 	"github.com/AndrewDryga/coop/internal/hostsurface"
 	"github.com/AndrewDryga/coop/internal/safefile"
 	"golang.org/x/sys/unix"
@@ -46,7 +46,7 @@ func (e *sourceEdits) watchedCensus(ctx context.Context, subscribe func(*os.File
 			dir.Close()
 			return nil, ErrHostFilesChanged
 		}
-		err = files.walk(ctx, dir, ".", i, 0, &e.nested, subscribe)
+		err = files.walk(ctx, dir, ".", i, 0, e, subscribe)
 		dir.Close()
 		if err != nil {
 			return nil, err
@@ -55,7 +55,7 @@ func (e *sourceEdits) watchedCensus(ctx context.Context, subscribe func(*os.File
 	return files, nil
 }
 
-func (files sourceCensus) walk(ctx context.Context, dir *os.File, base string, side, depth int, nested *atomic.Bool, subscribe func(*os.File)) error {
+func (files sourceCensus) walk(ctx context.Context, dir *os.File, base string, side, depth int, e *sourceEdits, subscribe func(*os.File)) error {
 	if depth > 256 || len(files) > 1000000 {
 		return errors.New("working copy exceeds live source limits")
 	}
@@ -94,6 +94,11 @@ func (files sourceCensus) walk(ctx context.Context, dir *os.File, base string, s
 				stamp[side] = sourceStamp{fileIdentity{uint64(st.Dev), st.Ino}, st.Size, st.Ctim}
 				files[name] = stamp
 			case unix.S_IFDIR:
+				// A private host tree cannot supply a save. Still inspect the
+				// draft side for nested Git stores with independent baselines.
+				if side == 0 && e.authority.private[fsfilter.NormalizeName(name, e.authority.profile)] {
+					continue
+				}
 				if leaf == "tasks" || leaf == "tmp" {
 					if path.Base(base) == ".agent" {
 						continue
@@ -109,12 +114,12 @@ func (files sourceCensus) walk(ctx context.Context, dir *os.File, base string, s
 				// A nested store has its own Git baseline.
 				if _, err := safefile.LstatMode(child, ".git"); !errors.Is(err, os.ErrNotExist) {
 					if side == 1 {
-						nested.Store(true)
+						e.nested.Store(true)
 					}
 					child.Close()
 					continue
 				}
-				err = files.walk(ctx, child, name, side, depth+1, nested, subscribe)
+				err = files.walk(ctx, child, name, side, depth+1, e, subscribe)
 				child.Close()
 				if err != nil {
 					return err
