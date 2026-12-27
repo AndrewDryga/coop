@@ -6982,9 +6982,6 @@ pub fn coop_command(text: &str, dir: &str) -> Option<Vec<String>> {
 /// (`internal/cli/acp_box_wait.go`).
 const APPROVAL_WAITS: &str = "network access needs your approval";
 
-/// One short thing co:op itself said in a conversation, with no card around it.
-/// coop's notice that the agent refused a session setting, as the app's one line and the
-/// adapter's own words for the tooltip.
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum TroubleNext {
     /// The box can be started again from here.
@@ -7058,6 +7055,12 @@ fn failure_only(raw: &str) -> String {
     raw.split("\n\n").map(str::trim).take_while(|p| !ends.iter().any(|e| p.starts_with(e))).collect::<Vec<_>>().join("\n\n")
 }
 
+fn saved_checkout(text: &str) -> Option<&str> {
+    let key = text.strip_prefix("File sharing changed. The previous private checkout is saved as ")?
+        .strip_suffix(". New work uses the current file permissions.")?;
+    (key.len() == 32 && key.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))).then_some(key)
+}
+
 fn setting_refused(text: &str) -> Option<(String, String)> {
     if !text.contains("could not apply an ACP target setting") { // text: coop's own title, matched
         return None;
@@ -7097,18 +7100,35 @@ fn build_notice(text: &str) -> bool {
     matches!(title, Some(("This project's box needs a build." | "Review this project's box build.", _))) && text.contains("/build") // text: coop's own titles
 }
 
+fn rebuild_failed(text: &str) -> bool {
+    text.starts_with("⚠ **co:op could not rebuild this project's box.**") && !text.contains("\n\n⚠ ")
+}
+
 fn build_card(
     shell: &Shell,
     w: &World,
     thread: &Arc<crate::acp::Thread>,
     ix: usize,
     newest: bool,
+    failure: Option<&str>,
     cx: &mut Context<Shell>,
 ) -> gpui::AnyElement {
     let dir = thread_checkout(w, &thread.spec).unwrap_or_default();
     let project = action_project(w, &thread.spec.dir, dir);
-    let Some(p) = project.filter(|_| newest && thread.current_notice(ix)) else {
-        return quiet_line(Glyph::Boxes, "Box build requested".into()).into_any_element();
+    let warn = |text: &str| {
+        let details = format!("{}\n\n{}", failure_only(text), thread.log_tail(40).join("\n"));
+        crate::pieces::notice_over(Tone::Warn, "Box build failed".into(), String::new(), details).items_center()
+    };
+    let current = thread.current_notice(ix) || thread.spec.argv.is_empty();
+    let Some(p) = project.filter(|_| newest && current) else {
+        return if let Some(text) = failure {
+            if newest && matches!(thread.state(), crate::acp::State::Off | crate::acp::State::Failed(_)) {
+                return warn(text).into_any_element();
+            }
+            quiet_line(Glyph::Warning, "Box build failed".into()).into_any_element()
+        } else {
+            quiet_line(Glyph::Boxes, "Box build requested".into()).into_any_element()
+        };
     };
     let name = p.forks.iter().find(|f| f.path == dir).map(|f| format!("{} · {}", p.name, f.name)).unwrap_or_else(|| p.name.clone());
     let action = if let Some(console) = shell.active_console(&crate::ui::box_label(&name), dir) {
@@ -7116,7 +7136,7 @@ fn build_card(
     } else if let Some(build) = p.box_build.as_ref().filter(|b| dir == p.path && b.automatic()) {
         let command = build.command.clone();
         let thread = thread.clone();
-        crate::controls::grants(button(("build-run", ix), "Build", true), "build-run").on_click(cx.listener(move |this, _, _, cx| {
+        crate::controls::grants(button(("build-run", ix), if failure.is_some() { "Retry build" } else { "Build" }, true), "build-run").on_click(cx.listener(move |this, _, _, cx| {
             if thread.current_notice(ix) {
                 this.build_box(&name, &command, cx);
             }
@@ -7124,7 +7144,7 @@ fn build_card(
     } else {
         let (origin, dir) = (thread.spec.dir.clone(), dir.to_owned());
         let thread = thread.clone();
-        button(("build-review", ix), "Review changes", true).on_click(cx.listener(move |this, _, _, cx| {
+        button(("build-review", ix), if failure.is_some() { "Review build" } else { "Review changes" }, true).on_click(cx.listener(move |this, _, _, cx| {
             if !thread.current_notice(ix) {
                 return;
             }
@@ -7135,6 +7155,9 @@ fn build_card(
             }
         }))
     };
+    if let Some(text) = failure {
+        return warn(text).child(action).into_any_element();
+    }
     talk_card()
         .flex_row()
         .items_center()
@@ -7752,8 +7775,10 @@ pub fn said(
                 // What coop asks to be run on this Mac gets a button that runs it, while it is the
                 // newest thing said: an older one may be settled already.
                 let newest = ix + 2 >= items.len();
-                if build_notice(text) {
-                    build_card(shell, w, thread, ix, ix + 1 == items.len() || (newest && held == Some(ix + 1)), cx)
+                let failure = rebuild_failed(text);
+                if build_notice(text) || failure {
+                    let active = if failure { newest } else { ix + 1 == items.len() || (newest && held == Some(ix + 1)) };
+                    build_card(shell, w, thread, ix, active, failure.then_some(text), cx)
                 } else if text.contains(APPROVAL_WAITS) {
                     // coop's own words list a command for a terminal and what is allowed, for
                     // other editors. Here the request has its panel, so the card is a title, one
@@ -7786,6 +7811,16 @@ pub fn said(
                         }
                         None => quiet_line(Glyph::ApprovalWaits, "Network access waited for your approval".to_string()).into_any_element(),
                     }
+                } else if let Some(key) = saved_checkout(text) {
+                    let key = key.to_string();
+                    quiet_line(Glyph::Ticked, "File access updated. Previous checkout saved.".into())
+                        .id(("saved-checkout", ix))
+                        .cursor_pointer()
+                        .tipped(format!("Copy checkout ID {key}"))
+                        .on_click(cx.listener(move |this, _, _, cx| this.copy(&key, cx)))
+                        .into_any_element()
+                } else if text == "**Rebuilding this project's box.**\n\nYour approved build files did not change, so this needs nothing from you. Your messages go out once it is ready." {
+                    quiet_line(Glyph::Boxes, "Rebuilding the box…".into()).into_any_element()
                 } else if text.starts_with("**Starting this project's box.**") { // text: coop's own title, matched
                     // coop's two paragraphs say one thing: one quiet line.
                     quiet_line(Glyph::Boxes, "Starting the box…".to_string()).into_any_element()
@@ -12185,6 +12220,18 @@ mod own_box_tests {
 #[cfg(test)]
 mod trouble_tests {
     use super::*;
+
+    #[test]
+    fn only_standalone_box_notices_are_shortened() {
+        let key = "0123456789abcdef0123456789abcdef";
+        let saved = format!("File sharing changed. The previous private checkout is saved as {key}. New work uses the current file permissions.");
+        assert_eq!(saved_checkout(&saved), Some(key));
+        assert_eq!(saved_checkout(&saved.replace(key, "other")), None);
+        assert_eq!(saved_checkout(&format!("{saved}\n\nCheck the log.")), None);
+        let failed = "⚠ **co:op could not rebuild this project's box.**\n\nThe reason is in the agent log.";
+        assert!(rebuild_failed(failed));
+        assert!(!rebuild_failed(&format!("{failed}\n\n⚠ **Another warning**")));
+    }
 
     #[test]
     fn a_coop_problem_is_a_title_and_one_sentence() {
