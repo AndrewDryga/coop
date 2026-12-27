@@ -519,12 +519,14 @@ fn syntax(lang: &str, body: &str) -> Vec<(Range<usize>, u16)> {
 
 #[test]
 fn fenced_syntax_preserves_source_and_utf8_ranges() {
+    // text: Go string delimiters are part of the highlighted source
     let src = "func main() { fmt.Println(\"hi 👋 //\") } // café\n  ";
     let blocks = parse(&format!("```go\n{src}\n```"), None);
     let [Block::Code { body, .. }] = &blocks[..] else { panic!() };
     assert_eq!(body.text, src);
     assert_eq!(body.spans.iter().map(|(range, ink)| (&src[range.clone()], ink >> INK_SHIFT)).collect::<Vec<_>>(),
-        [("func",5),("main",6),("Println",6),("\"hi 👋 //\"",2),("// café",8)]);
+        // text: expected verbatim Go tokens, including the quoted string
+        [("func", 5), ("main", 6), ("Println", 6), ("\"hi 👋 //\"", 2), ("// café", 8)]);
     assert!(syntax("text", src).is_empty());
     assert!(syntax("py", &"1 ".repeat(100_000)).is_empty());
     assert_eq!(syntax("python", "def f(): # g").len(), 3);
