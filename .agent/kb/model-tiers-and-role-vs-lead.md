@@ -55,7 +55,8 @@ A helper that selects a configured model server carries one Codex account and an
 explicit model alias. Check the account with project selections, including when
 the lead has no account pin. Supervisor admission can include multiple possible
 accounts. Separate Codex helper processes can select a named account. The host
-tags each resolved Codex rung with its account slot, including inherited targets.
+tags an explicit Codex pin with its account slot. An unpinned target keeps the
+primary login for the life of its box.
 A consult can resume only on the same target. Native helpers share every
 possible lead’s client and login. Remote controller jobs retain a single binding
 per provider.

@@ -152,13 +152,22 @@ printf '%s\n' \
 	if !strings.HasPrefix(string(args), "aabb\n") || strings.Contains(string(args), "@aabb") {
 		t.Fatalf("slot not separated: %s", args)
 	}
-	for _, slot := range []string{"aabb", "ccdd"} {
-		next := exec.Command(wrapper, role, "--continue", "next")
+	for _, tc := range []struct {
+		mode, target string
+		changed      bool
+	}{
+		{"--continue", "codex@aabb", false},
+		{"--continue", "codex@ccdd", true},
+		{"--continue", "codex", true},
+		{"--fresh", "codex", false},
+		{"--continue", "codex@aabb", true},
+	} {
+		next := exec.Command(wrapper, role, tc.mode, "next")
 		next.Dir = dir
-		next.Env = append(cmd.Env, "COOP_CONSULT_"+key+"_TARGETS=codex@"+slot)
+		next.Env = append(cmd.Env, "COOP_CONSULT_"+key+"_TARGETS="+tc.target)
 		out, err := next.CombinedOutput()
-		if slot == "aabb" && err != nil || slot == "ccdd" && (err == nil || !strings.Contains(string(out), "target changed")) {
-			t.Fatalf("slot %s: %v %s", slot, err, out)
+		if (err != nil) != tc.changed || tc.changed && !strings.Contains(string(out), "target changed") {
+			t.Fatalf("%s %s: %v %s", tc.mode, tc.target, err, out)
 		}
 	}
 	if strings.Contains(string(args), "raw-peer-model") {

@@ -4166,14 +4166,10 @@ func resolvedRoleTargetList(cfg *config.Config, role *preset.Role) string {
 	targets := resolvedRoleTargets(cfg, role)
 	parts := make([]string, len(targets))
 	for i, target := range targets {
-		// Raw profile names can contain whitespace. Continuation and
-		// quarantine must still distinguish otherwise identical rungs.
-		if target.Provider == agents.ServerProvider {
-			account := target.Account()
-			if account == "" {
-				account = cfg.ActiveProfile(target.Provider)
-			}
-			target.Accounts = []string{codexSlot(account)}
+		// Only explicit pins need a selector. An unpinned role always
+		// uses this box's primary account and keeps its usual target.
+		if target.Provider == agents.ServerProvider && target.Account() != "" {
+			target.Accounts = []string{codexSlot(target.Account())}
 		} else {
 			target.Accounts = nil
 		}

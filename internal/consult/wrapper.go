@@ -684,11 +684,9 @@ start=1
 dispatch=fresh
 if [ "$mode" = --continue ] && [ -n "$saved_rung" ]; then
 	start=$saved_rung
-	case "$saved_target" in
-		*@*) case " $targets " in
-			*" $saved_target "*) ;;
-			*) die "saved Codex target changed; retry with: $fresh_retry" ;;
-		esac ;;
+	case "$saved_target $targets" in
+		*@*) load_rung "$start" && [ "$target" = "$saved_target" ] ||
+			die "saved target changed; retry with: $fresh_retry" ;;
 	esac
 fi
 if [ "$start" -lt 1 ] || [ "$start" -gt "$total" ] || [ -z "$saved_target" ]; then

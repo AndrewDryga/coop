@@ -3069,7 +3069,7 @@ func TestRunPresetRoleMountsConsultWrapperAndRoleEnv(t *testing.T) {
 	}
 	for _, want := range []string{
 		":" + consult.ConsultWrapperPath + ":ro",
-		"COOP_CONSULT_CRITIC_TARGETS=codex:gpt-role@" + codexSlot(config.DefaultProfile),
+		"COOP_CONSULT_CRITIC_TARGETS=codex:gpt-role",
 		"target=/home/node/.codex",
 	} {
 		if !strings.Contains(string(args), want) {
@@ -3577,7 +3577,7 @@ func TestPresetRoleTargetDefaultsDoNotInheritRawPeerOverride(t *testing.T) {
 			_ = os.RemoveAll(path)
 		}
 	}()
-	if !containsSeq(args, []string{"-e", "COOP_CONSULT_THINKER_TARGETS=codex:configured-default@" + codexSlot(config.DefaultProfile)}) {
+	if !containsSeq(args, []string{"-e", "COOP_CONSULT_THINKER_TARGETS=codex:configured-default"}) {
 		t.Errorf("role target must materialize its provider default, got %v", args)
 	}
 }
@@ -4284,8 +4284,8 @@ func TestPresetRoleMountsExportsFallbackTargets(t *testing.T) {
 		}
 	}()
 	for _, want := range [][]string{
-		{"-e", "COOP_CONSULT_CRITIC_TARGETS=codex:gpt-5.6-sol/xhigh@" + codexSlot(config.DefaultProfile) + " grok:grok-4.5/high"},
-		{"-e", "COOP_DELEGATE_FAST_TARGETS=antigravity:gemini-3.8-flash codex:gpt-5.4-mini@" + codexSlot(config.DefaultProfile)},
+		{"-e", "COOP_CONSULT_CRITIC_TARGETS=codex:gpt-5.6-sol/xhigh grok:grok-4.5/high"},
+		{"-e", "COOP_DELEGATE_FAST_TARGETS=antigravity:gemini-3.8-flash codex:gpt-5.4-mini"},
 	} {
 		if !containsSeq(args, want) {
 			t.Errorf("role mount args missing %v: %v", want, args)
