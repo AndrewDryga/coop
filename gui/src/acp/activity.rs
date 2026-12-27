@@ -10,6 +10,7 @@ pub enum Phase {
     Running,
     Invoking,
     Launched,
+    Finished,
     Done,
     Stopped,
     Failed,
@@ -69,9 +70,12 @@ impl Thread {
         } else if let Some(report) = named(title) {
             reports.push(report);
         } else if matches!(tool, "Agent" | "Task") && raw.is_object() {
-            let name = raw["name"].as_str().or_else(|| raw["subagent_type"].as_str()).unwrap_or_default();
-            let desc = raw["description"].as_str().unwrap_or(title);
-            let label = if name.is_empty() { short(desc) } else { format!("{} · {}", short(name), short(desc)) };
+            let name = raw["name"].as_str().filter(|s| !s.trim().is_empty());
+            let desc = raw["description"].as_str().filter(|s| !s.trim().is_empty()).unwrap_or(title);
+            let label = match name {
+                Some(name) if name != desc => format!("{} · {}", short(name), short(desc)),
+                _ => short(desc),
+            };
             reports.push(Report {
                 alias: String::new(),
                 id: short(update["toolCallId"].as_str().unwrap_or(title)),
@@ -128,6 +132,8 @@ impl Thread {
             match response["status"].as_str() {
                 Some("async_launched") => r.phase = Phase::Launched,
                 Some("completed") => r.phase = Phase::Done,
+                Some("failed" | "error") => r.phase = Phase::Failed,
+                Some("cancelled" | "stopped") => r.phase = Phase::Stopped,
                 _ => {}
             }
         }
@@ -138,7 +144,16 @@ impl Thread {
 }
 
 pub(super) fn restore(saved: Option<&Value>, title: &str) -> Option<Vec<Report>> {
-    saved.and_then(|v| serde_json::from_value(v.clone()).ok()).or_else(|| named(title).map(|event| vec![event]))
+    let mut reports: Vec<Report> =
+        saved.and_then(|v| serde_json::from_value(v.clone()).ok()).or_else(|| named(title).map(|event| vec![event]))?;
+    for report in &mut reports {
+        if report.phase != Phase::Message
+            && let Some(("general-purpose" | "fork", desc)) = report.label.split_once(" · ")
+        {
+            report.label = desc.into();
+        }
+    }
+    Some(reports)
 }
 
 #[derive(Default)]
@@ -158,7 +173,7 @@ impl Team {
             };
             let from = name(&report.label);
             let to = name(&report.id).unwrap_or(&report.id);
-            let target = if to.len() >= 32 && !to.contains(' ') { "subagent" } else { to };
+            let target = if to == report.id && to.len() >= 32 && !to.contains(' ') { "subagent" } else { to };
             let route = from.map_or_else(|| format!("Message to {target}"), |s| format!("{s} → {target}"));
             self.messages.push(match step {
                 Some(StepState::Failed) => format!("{route} · Failed"),
@@ -169,7 +184,7 @@ impl Team {
             return;
         }
         let mut next = report.clone();
-        if !next.label.is_empty() && next.phase.active() {
+        if !next.label.is_empty() && (next.phase.active() || next.phase == Phase::Launched) {
             next.phase = match step {
                 Some(StepState::Failed) => Phase::Failed,
                 Some(StepState::Interrupted) => Phase::Stopped,
@@ -199,6 +214,26 @@ impl Team {
 }
 
 impl Thread {
+    /// With child sessions disabled, Claude drains background agents before a
+    /// normal end_turn. This confirms their lifetime, not a successful result.
+    pub(super) fn finish_launches(&self, completed: bool) {
+        let from = self.settled.load(super::Ordering::Relaxed);
+        let mut reports = locked(&self.activity);
+        let steps = locked(&self.steps);
+        for (i, entries) in reports.range_mut(from..) {
+            for r in entries {
+                if matches!(r.phase, Phase::Launched | Phase::Invoking) {
+                    r.phase = match steps.get(i) {
+                        Some(StepState::Interrupted) => Phase::Stopped,
+                        Some(StepState::Failed) => Phase::Failed,
+                        None if completed && r.phase == Phase::Launched => Phase::Finished,
+                        _ => Phase::Unknown,
+                    };
+                }
+            }
+        }
+    }
+
     /// One summary per turn, attached to its last relevant step even when text interleaves.
     pub fn teams(&self, items: &[Item], working: bool) -> BTreeMap<usize, Team> {
         let reports = locked(&self.activity);
@@ -231,7 +266,7 @@ impl Thread {
         for (at, team) in &mut teams {
             if !working || *at < boundary || Some(*at) != latest {
                 for r in &mut team.children {
-                    if r.phase.active() {
+                    if r.phase.active() || r.phase == Phase::Launched {
                         r.phase = Phase::Unknown;
                     }
                 }
@@ -295,6 +330,37 @@ mod tests {
         t.push(Item::Coop("next".into()));
         assert_eq!(t.teams(&t.items(), true)[&5].children[1].phase, Phase::Unknown);
         let _ = std::fs::remove_file(file);
+    }
+
+    #[test]
+    fn background_agents_settle_only_at_a_clean_end_and_keep_distinct_routes() {
+        for completed in [true, false] {
+            let t = Thread::shown(vec![], State::Working);
+            for (i, name) in ["Count files", "Check names", "Failed"].iter().enumerate() {
+                t.push(Item::Tool(name.to_string()));
+                t.note_detail(
+                    i,
+                    &json!({"toolCallId":name,"_meta":{"claudeCode":{"toolName":"Agent"}},
+                    "rawInput":{"subagent_type":"general-purpose","description":name}}),
+                );
+                t.note_detail(
+                    i,
+                    &json!({"_meta":{"claudeCode":{"toolResponse":{"agentId":format!("agent-{i}"),"status":"async_launched"}}}}),
+                );
+                t.note_status(i, &json!({"status":if i==2 {"failed"} else {"completed"}}));
+            }
+            t.push(Item::Tool("SendMessage".into()));
+            t.note_detail(
+                3,
+                &json!({"title":"SendMessage","rawInput":{"to":"agent-0"},"_meta":{"claudeCode":{"parentToolUseId":"Check names"}}}),
+            );
+            t.finish_launches(completed);
+            let teams = t.teams(&t.items(), false);
+            let team = &teams[&3];
+            assert_eq!(team.messages, ["Check names → Count files"]);
+            assert_eq!(team.children[0].phase, if completed { Phase::Finished } else { Phase::Unknown });
+            assert_eq!(team.children[2].phase, Phase::Failed);
+        }
     }
 
     #[test]

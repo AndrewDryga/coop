@@ -7337,7 +7337,8 @@ fn team_view(team: &crate::acp::activity::Team) -> Div {
         let (text,glyph,color) = match child.phase {
             Phase::Starting => ("Starting", Glyph::Agent, theme::cyan()),
             Phase::Running | Phase::Invoking => ("Running", Glyph::Agent, theme::working()),
-            Phase::Launched => ("Launched", Glyph::Agent, theme::muted()),
+            Phase::Launched => ("Background", Glyph::Agent, theme::muted()),
+            Phase::Finished => ("Finished", Glyph::Ticked, theme::body()),
             Phase::Done => ("Done", Glyph::Ticked, theme::success()),
             Phase::Stopped => ("Stopped", Glyph::Pause, theme::muted()),
             Phase::Failed => ("Failed", Glyph::Failed, theme::danger()),
@@ -7869,7 +7870,7 @@ pub fn said(
                     }
                 }
                 if let Some((_, team)) = talk.teams.range(ix..end).next() {
-                    run = div().flex().flex_col().child(team_view(team)).child(run);
+                    run = div().flex().flex_col().gap(px(theme::SPACE_6)).child(run).child(team_view(team));
                 }
                 run.into_any_element()
             }

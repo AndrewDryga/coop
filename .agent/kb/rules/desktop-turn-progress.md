@@ -26,7 +26,16 @@ about that child. An agent launch or wait can finish while work continues.
 Keep the last line visible when queued messages resize the composer if the
 person was at the end. Preserve a reader's position further up.
 
+Place the steps above their team summary. Preserve explicit failures and stops.
+Only a provider event that guarantees child work has drained can settle
+a background launch without a child result. Say “Finished” in that case.
+Reopening a conversation without that evidence must show the uncertainty.
+Keep consecutive agent messages separate when the adapter identifies them.
+
 ## Changelog
+
+- 2026-12-27 — Checked Claude background launches, interrupted sessions,
+  message routes and Codex child updates in the shared transcript renderer.
 
 - 2026-12-27 — Checked Super Agent, task and Review conversations, saved
   partial turns, overlapping children and the running box description.

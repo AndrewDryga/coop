@@ -2419,6 +2419,7 @@ impl Thread {
         // While an earlier session loads, the agent repeats what was said in it. That is
         // already here.
         let mut loading = false;
+        let mut message_id: Option<String> = None;
         let mut tools = std::collections::HashMap::<String, usize>::new();
         for line in BufReader::new(stdout).lines().map_while(Result::ok) {
             let Ok(v) = serde_json::from_str::<Value>(&line) else { continue };
@@ -2528,6 +2529,8 @@ impl Thread {
                     self.end_tools();
                     let reason = v.pointer("/result/stopReason").and_then(Value::as_str);
                     let cancelled = reason == Some("cancelled");
+                    self.finish_launches(error.is_none() && reason == Some("end_turn") && !self.stopping.load(Ordering::Acquire));
+                    message_id = None;
                     *locked(&self.cut) = error.clone().or_else(|| cancelled.then(|| "The agent was stopped".to_string()));
                     if error.is_none()
                         && let Some(line) = reason.and_then(stop_line)
@@ -2606,8 +2609,13 @@ impl Thread {
                                 *locked(&self.box_problem) = None;
                                 let mut kept = locked(&self.items);
                                 let items = Arc::make_mut(&mut kept);
+                                let id = update.get("messageId").and_then(Value::as_str);
+                                let separate = message_id.as_deref() != id;
+                                if separate {
+                                    message_id = id.map(str::to_owned);
+                                }
                                 match items.last_mut() {
-                                    Some(Item::Agent(said)) => said.push_str(text),
+                                    Some(Item::Agent(said)) if !separate => said.push_str(text),
                                     _ => items.push(Item::Agent(text.to_string())),
                                 }
                                 drop(kept);
@@ -3024,6 +3032,9 @@ mod tests {
             echo '{"method":"session/update","params":{"update":{"sessionUpdate":"tool_call","toolCallId":"a","title":"Check","status":"in_progress"}}}'
             echo '{"method":"session/update","params":{"update":{"sessionUpdate":"tool_call_update","toolCallId":"a","status":"completed"}}}'
             echo '{"method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk","content":{"text":"Last part"}}}}'
+            echo '{"method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk","messageId":"x","content":{"text":"New"}}}}'
+            echo '{"method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk","messageId":"x","content":{"text":" message"}}}}'
+            echo '{"method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk","messageId":"y","content":{"text":"Final"}}}}'
             while read -r line; do printf '%s\n' "$line" >> said; done
         "#).unwrap();
         let t = Thread::open(Spec {
@@ -3040,8 +3051,8 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(10));
             }
         };
-        wait(&|| t.items().len() == 4);
-        assert_eq!(t.items().len(), 4);
+        wait(&|| t.items().len() == 6);
+        assert_eq!(t.items().len(), 6);
         finish_saves(Duration::from_secs(5));
         let restored = Thread::open(t.current_spec());
         t.cancel();
@@ -3056,7 +3067,9 @@ mod tests {
         assert!(restored.live_tool().is_none());
         assert_eq!(restored.dispatched(), 17);
         assert!(!restored.delivery_uncertain());
-        assert!(matches!(&restored.items()[..], [Item::You(_), Item::Agent(_), Item::Tool(_), Item::Agent(s)] if s == "Last part"));
+        assert!(matches!(&restored.items()[..],
+            [Item::You(_), Item::Agent(_), Item::Tool(_), Item::Agent(s), Item::Agent(x), Item::Agent(y)]
+            if s == "Last part" && x == "New message" && y == "Final"));
         assert!(!restored.send_queued(&restored.current_spec(), 17, "Check something".into()));
         std::fs::remove_dir_all(dir).unwrap();
     }
