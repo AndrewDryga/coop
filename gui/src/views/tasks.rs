@@ -8258,7 +8258,7 @@ pub fn said(
     let timer = || {
         let elapsed = fmt_dur(secs as u64);
         let text = if startup && total as u64 > secs as u64 {
-            format!("{elapsed} here · {} total", fmt_dur(total as u64))
+            format!("{elapsed} · {} total", fmt_dur(total as u64))
         } else {
             elapsed
         };

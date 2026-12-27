@@ -32,8 +32,9 @@ a background launch without a child result. Say “Finished” in that case.
 Reopening a conversation without that evidence must show the uncertainty.
 Keep consecutive agent messages separate when the adapter identifies them.
 
-Keep startup stage, elapsed times and the log link on one line. Shorten
-the stage label first and make its full text available on hover.
+Keep startup stage, elapsed times and the log link on one line. Show
+the stage duration bare and label only the total, as in `7s · 9s total`.
+Shorten the stage label first and make its full text available on hover.
 
 A restored project's first live read and approved build go ahead of idle
 work. Give a later selection the same priority. Leave a running build alone.
@@ -42,6 +43,8 @@ build slot, setup step, failure or approval and its log until the box serves.
 Keep separate warnings when folding repeated progress lines.
 
 ## Changelog
+- 2026-12-27 — Removed “here” from the shared startup timer. Checked the task,
+  fork, project and box wait paths. They all use the same formatter.
 - 2026-12-27 — Checked selected and idle builds, Super Agent, task and fork chats,
   the work list and combined startup notices. A holding session used to show
   an agent response wait before the message could reach the agent.
