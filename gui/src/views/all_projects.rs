@@ -189,16 +189,19 @@ impl Shell {
         if self.mode == Mode::Live
             && let Some(dir) = workspace_if_made()
         {
-            let (shared, left_out) = (self.shared().clone(), self.all_left_out.clone());
-            cx.background_executor()
-                .spawn(async move {
-                    let overview = {
-                        let world = shared.world.lock().unwrap_or_else(|e| e.into_inner());
-                        crate::brief::overview(&world, &|path| !left_out.contains(path), &clock(std::time::SystemTime::now()))
-                    };
-                    crate::brief::write_overview(&dir, &overview);
-                })
-                .detach();
+            if !self.all_includes(path) {
+                // The provider has already seen the earlier overview. Keep its
+                // transcript in the window, but end its access on exclusion.
+                let previous = self.project_threads.get(KEY).cloned().or_else(|| {
+                    let spec = spec(dir.clone(), self.run_spec());
+                    std::path::Path::new(&spec.file).exists().then(|| crate::acp::Thread::open(spec))
+                });
+                if let Some(old) = previous {
+                    self.project_threads.insert(KEY.into(), crate::acp::Thread::start_fresh(&old));
+                }
+            }
+            let write = self.overview_writer(dir);
+            cx.background_executor().spawn(async move { write() }).detach();
         }
         cx.notify();
     }
@@ -227,14 +230,31 @@ impl Shell {
     /// Writes the summaries just before the next message goes out.
     pub(crate) fn write_all_brief(&mut self, thread: &crate::acp::Thread) {
         let Some(dir) = workspace() else { return };
+        thread.before_next(self.overview_writer(dir));
+    }
+
+    fn overview_writer(&self, dir: String) -> impl FnOnce() + Send + 'static + use<> {
+        // A queued refresh from before an exclusion may finish after it.
+        use std::sync::{
+            Mutex,
+            atomic::{AtomicU64, Ordering},
+        };
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        static WRITTEN: Mutex<u64> = Mutex::new(0);
+        let generation = NEXT.fetch_add(1, Ordering::Relaxed);
         let (shared, left_out) = (self.shared().clone(), self.all_left_out.clone());
-        thread.before_next(move || {
+        move || {
+            let mut written = WRITTEN.lock().unwrap_or_else(|e| e.into_inner());
+            if *written >= generation {
+                return;
+            }
+            *written = generation;
             let overview = {
                 let world = shared.world.lock().unwrap_or_else(|e| e.into_inner());
                 crate::brief::overview(&world, &|path| !left_out.contains(path), &clock(std::time::SystemTime::now()))
             };
             crate::brief::write_overview(&dir, &overview);
-        });
+        }
     }
 
     /// The conversation as a picture and the self-test show it: a question about every project,

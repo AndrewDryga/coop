@@ -1,7 +1,7 @@
 //! What the project agent is given to read about the app's live state.
 //!
 //! The agent runs in a box that holds one project's folder, so the window writes what it
-//! knows into `.agent/tmp/app/` there before each message: the state of every project, what
+//! knows into `.agent/tmp/app/` there before each message: the state of this project, what
 //! was said in this project's other conversations, and the end of the loop's output. git
 //! ignores that folder.
 
@@ -182,43 +182,6 @@ pub fn status(w: &World, project: &str, copies: &[(String, &'static str)]) -> St
                 n.title,
                 if n.detail.is_empty() { String::new() } else { format!(" — {:?}", n.detail) }
             );
-        }
-    }
-    let others: Vec<_> = w.projects.iter().filter(|o| o.name != p.name && o.worktree_of.is_empty()).collect();
-    if !others.is_empty() {
-        // text: written for an agent
-        out.push_str("\n## The person's other projects\n\nYou cannot read their files. Offers may name them: write `<project>/<task id or fork name>`.\n\n");
-        for o in others {
-            let [todo, doing, blocked, _] = o.counts;
-            let looping = w.runs.iter().any(|r| r.project == o.name && r.kind == RunKind::Loop);
-            let _ = writeln!(
-                out,
-                "### {}\n\nQueue: {todo} todo, {doing} in progress, {blocked} blocked. Loop: {}.",
-                o.name,
-                if looping { "running" } else { "not running" }
-            );
-            // Work under way and waiting comes before the cut, so a long Todo cannot hide it.
-            let mut open: Vec<_> = o.tasks.iter().filter(|t| t.state != TaskState::Done).collect();
-            open.sort_by_key(|t| match t.state {
-                TaskState::InProgress => 0,
-                TaskState::Blocked => 1,
-                _ => 2,
-            });
-            capped(&mut out, &open, |t| {
-                let state = match t.state {
-                    TaskState::Blocked => "blocked",
-                    TaskState::InProgress => "in progress",
-                    _ => "todo",
-                };
-                format!("{state}: {} — {:?}", t.id, t.title)
-            });
-            for f in &o.forks {
-                let _ = writeln!(out, "- fork `{}`: {}{}", f.name, f.state, if f.ready() { ", ready to merge" } else { "" });
-            }
-            for n in w.needs.iter().filter(|n| n.project == o.name && told(n)) {
-                let _ = writeln!(out, "- waiting for the person, {}: {:?}", need_word(n.kind), n.title);
-            }
-            out.push('\n');
         }
     }
     out
@@ -861,23 +824,14 @@ mod tests {
     }
 
     #[test]
-    fn other_projects_list_work_in_progress_and_blocked_first_and_count_the_rest() {
-        // 50 todos come first in the files, then a blocked and an in-progress task.
-        let mut tasks: Vec<Task> = (0..50).map(|n| task(n, TaskState::Todo)).collect();
-        tasks.push(task(50, TaskState::Blocked));
-        tasks.push(task(51, TaskState::InProgress));
-        tasks.push(task(52, TaskState::Done));
+    fn a_project_brief_keeps_other_projects_out() {
         let mut w = World::default();
-        w.projects.push(Project { name: "here".into(), ..Default::default() });
-        w.projects.push(Project { name: "there".into(), tasks: tasks.into(), ..Default::default() });
-        let out = status(&w, "here", &[]);
-        let lines: Vec<_> = out.lines().skip_while(|l| *l != "### there").filter(|l| l.starts_with("- ")).collect();
-        assert_eq!(lines[0], "- in progress: t51 — \"task 51\"");
-        assert_eq!(lines[1], "- blocked: t50 — \"task 50\"");
-        assert_eq!(lines[2], "- todo: t0 — \"task 0\"");
-        assert_eq!(lines.len(), LISTED + 1);
-        assert_eq!(lines[LISTED], "- and 12 more");
-        assert!(!out.contains("t52"));
+        w.projects.push(Project { name: "here".into(), tasks: vec![task(0, TaskState::Todo)].into(), ..Default::default() });
+        let own = status(&w, "here", &[]);
+        assert!(own.contains("task 0"));
+        w.projects.push(Project { name: "there".into(), tasks: vec![task(1, TaskState::Blocked)].into(), ..Default::default() });
+        assert_eq!(status(&w, "here", &[]), own);
+        assert!(!status(&w, "there", &[]).contains("task 0"));
     }
 
     // A project's own file chooses which secret names and sites are asked about, so a brief that
@@ -986,13 +940,12 @@ mod tests {
 
     #[test]
     fn a_short_list_has_no_count() {
+        let tasks: Vec<_> = (0..LISTED).map(|n| task(n, TaskState::Todo)).collect();
         let mut w = World::default();
-        w.projects.push(Project { name: "here".into(), ..Default::default() });
-        let tasks: Vec<Task> = (0..LISTED).map(|n| task(n, TaskState::Todo)).collect();
-        w.projects.push(Project { name: "there".into(), tasks: tasks.into(), ..Default::default() });
+        w.projects.push(Project { name: "here".into(), tasks: tasks.into(), ..Default::default() });
         let out = status(&w, "here", &[]);
-        assert!(out.contains("- todo: t39 — \"task 39\""));
-        assert!(!out.contains("more"));
+        assert!(out.contains("task 39"));
+        assert!(!out.contains("and 0 more"));
     }
 
     #[test]

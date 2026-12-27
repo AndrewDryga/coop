@@ -6129,7 +6129,15 @@ fn code_copy(
         }))
 }
 
-// A bare ID can refer to any running box. A project name narrows that choice.
+// Task titles, answers and local fork names are literals, even if they start with a project's name.
+fn local_offer<'a>(own: &str, kind: &str, about: &str, projects: impl Iterator<Item = &'a str> + Clone) -> bool {
+    match kind {
+        "task" | "answer" | "preview" | "mcp" | "secret" => true,
+        "screens" => Shell::screens_named(own, about, |p| projects.clone().any(|name| p == name)).iter().all(|(p, _)| p == own),
+        _ => views::all_projects::named_project(about, false, projects).is_none_or(|(p, _)| p == own),
+    }
+}
+
 fn box_offer_matches(scope: Option<&str>, prefix: &str, project: &str, id: &str) -> bool {
     scope.is_none_or(|named| named == project) && prefix.len() >= 4 && id.starts_with(prefix)
 }
@@ -6591,7 +6599,7 @@ pub(super) fn rich_view(
                 // gets when it is clicked, made on every frame because a box can change the file.
                 // Together they stay under the message's budget: each is small on disk and large decoded.
                 // What is drawn is what was checked: the bytes read for the check, not the path again.
-                let read: Vec<Result<crate::picture::Picture, crate::picture::Refused>> = shots.iter().map(|s| shell.agent_picture(&s.1)).collect();
+                let read: Vec<Result<crate::picture::Picture, crate::picture::Refused>> = shots.iter().map(|s| shell.agent_picture(dir,&s.1)).collect();
                 let held: Vec<Option<crate::picture::Refused>> =
                     read.iter().map(|p| crate::picture::within(&mut pixels_left, p.as_ref().map(|p| p.measured).map_err(|why| *why))).collect();
                 // The viewer gets the ones that are shown, and no other.
@@ -6630,9 +6638,10 @@ pub(super) fn rich_view(
             Block::Actions(offers) => {
                 let mut row = div().flex().flex_wrap().items_start().gap(px(theme::SPACE_8));
                 // A secret's card carries the approval's button itself, when it has one to show.
-                let carded = offers.iter().any(|(kind, about)| kind == "secret" && views::secrets::chat_card_reviews(shell, dir, about));
+                let all = views::all_projects::is_workspace(dir);
+                let carded = !all && offers.iter().any(|(kind, about)| kind == "secret" && views::secrets::chat_card_reviews(shell, dir, about));
                 for (k, (kind, about)) in offers.iter().enumerate() {
-                    if kind == "approve" && carded {
+                    if (kind == "approve" && carded) || (all && !views::all_projects::OFFERS.contains(&kind.as_str())) {
                         continue;
                     }
                     // A preview of a fork this project does not have is no button at all.
@@ -6675,6 +6684,7 @@ pub(super) fn rich_view(
                         _ => None,
                     };
                     if let Some((project, id)) = made {
+                        if !shell.offer_facts.borrow().paths.iter().any(|(path,name)| name == project && if all { shell.all_includes(path) } else { path == dir }) { continue; }
                         let press = if id.is_empty() { OfferPress::None } else { OfferPress::OpenTask(project.clone(), id.clone()) };
                         look.now = Some(("Filed a follow-up task with your feedback".into(), press, "Opens the task."));
                     }
@@ -6756,6 +6766,7 @@ pub(super) fn rich_view(
                     // shows: wrapped, and past a few lines cut with "…" and whole on hover.
                     let titled = kind == "task";
                     let undo_tip = (kind == "undo").then(|| shell.undo_tip(dir, about)).flatten();
+                    let origin = dir.to_string();
                     let (dir, kind, about) = (dir.to_string(), kind.clone(), about.clone());
                     // Every offer keeps its frame and its place, so none moves under the pointer:
                     // pressed, it has a tick; off, it is dim and says why on hover.
@@ -6870,7 +6881,7 @@ pub(super) fn rich_view(
                                 .when(pressed, |d| {
                                     d.hover(|s| s.bg(theme::wash_hover()))
                                         .tipped(tells)
-                                        .on_click(cx.listener(move |this, _, _, cx| this.offer_press(&press, cx)))
+                                        .on_click(cx.listener(move |this, _, _, cx| this.offer_press(&origin, &press, cx)))
                                 })
                         }
                         None => button,
@@ -8715,6 +8726,7 @@ impl Shell {
             None => {
                 let text = std::fs::metadata(&path)
                     .ok()
+                    .filter(|_| crate::files::available(dir, std::path::Path::new(&path)))
                     .filter(|m| m.is_file() && m.len() < 2_000_000)
                     .and_then(|_| std::fs::read_to_string(&path).ok())
                     .map(|t| t.lines().map(str::to_string).collect());
@@ -8739,7 +8751,10 @@ impl Shell {
                 views::review::show_row(self, row);
                 cx.notify();
             }
-            None => self.open_link(&format!("file:{dir}/{place}"), cx),
+            None if place.rsplit_once(':').is_some_and(|(file, _)| crate::files::available(dir, &std::path::Path::new(dir).join(file))) => {
+                self.open_link(&format!("file:{dir}/{place}"), cx)
+            }
+            None => self.warn("This file is unavailable in this project.", cx),
         }
     }
 
@@ -9194,11 +9209,19 @@ impl Shell {
     /// button shows only the id, and the words around it are the agent's.
     fn undo_tip(&self, dir: &str, about: &str) -> Option<String> {
         let facts = self.offer_facts.borrow();
-        let own = facts.paths.get(dir).cloned().or_else(|| self.task.as_ref().map(|t| t.0.clone())).unwrap_or_default();
+        let own = facts
+            .paths
+            .get(dir)
+            .cloned()
+            .or_else(|| self.task.as_ref().filter(|_| dir.is_empty()).map(|t| t.0.clone()))
+            .unwrap_or_default();
         let (project, id) = match views::all_projects::named_project(about, false, facts.projects.keys().map(String::as_str)) {
             Some((project, rest)) => (project.to_string(), rest.to_string()),
-            None => (own, about.to_string()),
+            None => (own.clone(), about.to_string()),
         };
+        if project != own || views::all_projects::is_workspace(dir) {
+            return None;
+        }
         let subject = facts.projects.get(&project)?.subject(id.trim())?;
         Some(crate::controls::action_name(format!("Opens this commit with its changes and the undo: {subject}")))
     }
@@ -9209,7 +9232,11 @@ impl Shell {
         let facts = self.offer_facts.borrow();
         // The All Projects conversation has no project of its own, whatever task is open.
         let all = views::all_projects::is_workspace(dir);
-        let own = if all { String::new() } else { facts.paths.get(dir).cloned().or_else(|| self.task.as_ref().map(|t| t.0.clone())).unwrap_or_default() };
+        let own = if all {
+            String::new()
+        } else {
+            facts.paths.get(dir).cloned().or_else(|| self.task.as_ref().filter(|_| dir.is_empty()).map(|t| t.0.clone())).unwrap_or_default()
+        };
         let listed = || facts.projects.keys().map(String::as_str);
         if all || kind == "handoff" {
             let named = views::all_projects::named_project(about.trim(), kind == "handoff", listed()).map(|(project, _)| project);
@@ -9241,6 +9268,19 @@ impl Shell {
                 let gone = why_not.is_some() && !(all && named.is_some_and(|p| !takes_part(p)));
                 return OfferLook { stop_box: None, shown, other: None, why_not, gone, now: None, followup: false, question: None };
             }
+        }
+        // Rechecked by take_offer, including buttons restored from older conversations.
+        if !all && !local_offer(&own, kind, about, listed()) {
+            return OfferLook {
+                stop_box: None,
+                shown: String::new(),
+                other: None,
+                why_not: Some("This action belongs to another project.".into()),
+                gone: true,
+                now: None,
+                followup: false,
+                question: None,
+            };
         }
         // As `offer_about`: `<project>/<name>`, or a project alone.
         let named = views::all_projects::named_project(about, false, listed());
@@ -9465,7 +9505,7 @@ impl Shell {
                     .projects
                     .iter()
                     .flat_map(|(p, k)| k.boxes.iter().map(move |b| (p, b)))
-                    .filter(|(p, (id, _, _))| box_offer_matches(named.map(|(project, _)| project), &name, p, id))
+                    .filter(|(p, (id, _, _))| box_offer_matches(Some(&project), &name, p, id))
                     .collect();
                 match found.as_slice() {
                     [(of, (id, agent, label))] => {
@@ -9568,12 +9608,28 @@ impl Shell {
     /// names none draws no button.
     pub fn offer_names_fork(&self, dir: &str, name: &str) -> bool {
         let facts = self.offer_facts.borrow();
-        let own = facts.paths.get(dir).cloned().or_else(|| self.task.as_ref().map(|t| t.0.clone())).unwrap_or_default();
+        let own = facts
+            .paths
+            .get(dir)
+            .cloned()
+            .or_else(|| self.task.as_ref().filter(|_| dir.is_empty()).map(|t| t.0.clone()))
+            .unwrap_or_default();
         facts.projects.get(&own).is_some_and(|k| k.forks.contains_key(name))
     }
 
     /// What an offer that shows something at work does when it is pressed.
-    pub fn offer_press(&mut self, press: &OfferPress, cx: &mut Context<Self>) {
+    pub(crate) fn receipt_allowed(&self, dir: &str, project: &str) -> bool {
+        let world = self.shared().world.lock().unwrap_or_else(|e| e.into_inner());
+        world.project(project).is_some_and(|p| {
+            if views::all_projects::is_workspace(dir) { p.worktree_of.is_empty() && self.all_includes(&p.path) } else { p.path == dir }
+        })
+    }
+
+    fn offer_press(&mut self, dir: &str, press: &OfferPress, cx: &mut Context<Self>) {
+        let (OfferPress::OpenTask(p, _) | OfferPress::LoopOutput(p) | OfferPress::StopNow(p)) = press else { return };
+        if !self.receipt_allowed(dir, p) {
+            return;
+        }
         match press {
             OfferPress::None => {}
             OfferPress::OpenTask(project, id) => self.open_task(project, id, cx),
@@ -9676,6 +9732,25 @@ impl Shell {
         // The All Projects conversation has no project of its own: each offer there names one.
         let project = if views::all_projects::is_workspace(dir) { Some(String::new()) } else { self.project_at(dir) };
         let Some(project) = project else { return };
+        // Rendered facts can be one refresh behind a rename or exclusion.
+        {
+            let world = self.shared().world.lock().unwrap_or_else(|e| e.into_inner());
+            let names = world.projects.iter().map(|p| p.name.as_str());
+            if project.is_empty() {
+                let included = |name: &str| world.project(name).is_some_and(|p| p.worktree_of.is_empty() && self.all_includes(&p.path));
+                let valid = if kind == "screens" {
+                    Self::screens_named("", about, |p| world.project(p).is_some()).iter().all(|(p, _)| included(p))
+                } else {
+                    views::all_projects::OFFERS.contains(&kind)
+                        && views::all_projects::named_project(about, kind == "handoff", names).is_some_and(|(p, _)| included(p))
+                };
+                if !valid {
+                    return;
+                }
+            } else if !local_offer(&project, kind, about, names) {
+                return;
+            }
+        }
         if self.offers_taken.contains_key(&key)
             || self.followups.contains_key(&key)
             || self.offer_outcome(key, dir, kind, about).is_some()
@@ -9691,7 +9766,7 @@ impl Shell {
         if kind == "decide" && let Some(why) = look.question.as_ref().and_then(|q| self.decide_bound(key, q).why_not()) {
             return self.warn(why, cx);
         }
-        if kind == "approve" {
+        if kind == "approve" && !project.is_empty() {
             // The agent hears of the approval without a message from the person.
             let of = if about.is_empty() { project.as_str() } else { about };
             if !of.is_empty() {
@@ -11496,6 +11571,21 @@ impl Shell {
 mod offer_guard_tests {
     use super::*;
     use crate::controls::{guarded_all, strips_frame};
+
+    #[test]
+    fn local_conversations_never_delegate_actions_to_another_project() {
+        let local = |kind, about| local_offer("alpha", kind, about, ["alpha", "beta", "beta/api"].into_iter());
+        assert!(local("review", "alpha/one"));
+        assert!(local("review", "one"));
+        assert!(local("screens", "one alpha/two"));
+        assert!(local("answer", "beta"));
+        assert!(!local("screens", "one beta/api/two"));
+        assert!(!local("queue", "beta"));
+        assert!(!local("group", "beta/work t1"));
+        for kind in ["merge", "review", "stop-box", "stop", "undo", "run", "decide"] {
+            assert!(!local(kind, "beta/one"));
+        }
+    }
 
     #[test]
     fn a_box_prefix_is_resolved_in_the_named_project() {

@@ -230,6 +230,7 @@ updated: <YYYY-MM-DD>                # last edit
 - [gui-placeholders-are-the-apps-words](gui-placeholders-are-the-apps-words.md) — a field's placeholder is the app's own fixed words, never text read from a file, an agent or a command
 - [desktop-package-build](desktop-package-build.md) — verify the packaged desktop build when changing feature-gated GUI code
 - [desktop-selection-scope](desktop-selection-scope.md) — keep Git actions and commit drafts within the reviewed selection
+- [project-conversation-scope](project-conversation-scope.md) — keep a project conversation and its actions inside that project
 - [desktop-starts-selected-project](desktop-starts-selected-project.md) — start the selected dev server even when a dependency is already running, and group published ports by owner
 - [desktop-approvals-are-native](desktop-approvals-are-native.md) — the desktop app answers every approval in its own panel from coop's JSON review and digest, never in its console
 - [gui-destinations-read-as-addresses](gui-destinations-read-as-addresses.md) — the desktop app writes a network destination as protocol, host and port (tls://example.com:443, TLS, TCP), never in softened words such as "secure web"

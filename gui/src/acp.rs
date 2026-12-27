@@ -916,7 +916,15 @@ impl Thread {
             items
         });
         let mut session = kept.get("session").and_then(Value::as_str).unwrap_or_default().to_string();
-        let told = kept.get("brief").and_then(Value::as_u64).unwrap_or(0);
+        let mut told = kept.get("brief").and_then(Value::as_u64).unwrap_or(0);
+        let mut items = items.unwrap_or_default();
+        // Older sessions may have seen projects now outside their scope. Keep
+        // their transcript on screen only, even after a provider change.
+        if spec.project_agent && kept["scoped"] != true && (!session.is_empty() || !items.is_empty()) {
+            session.clear();
+            told = 0;
+            items.push(Item::Coop(FRESH.into()));
+        }
         // How full the context was when the window last saw it, shown until the agent says again.
         let usage = (
             kept.pointer("/usage/0").and_then(Value::as_u64).unwrap_or(0),
@@ -932,7 +940,6 @@ impl Thread {
             spec.argv.iter().skip(2).filter(|a| *a != "--label").nth(1).cloned().unwrap_or_else(|| "The default agent".into())
         });
         let usage = if session.is_empty() { Default::default() } else { usage };
-        let items = items.unwrap_or_default();
         let mut offers: Offers = kept
             .get("offers")
             .and_then(|v| serde_json::from_value(v.clone()).ok())
@@ -1963,7 +1970,7 @@ impl Thread {
         let mut offers = locked(&self.offers).clone();
         offers.truncate(items.len());
         let mut body = json!({
-            "offers": offers, "session": session, "agent": agent_command(&locked(&self.command)),
+            "scoped": self.spec.project_agent, "offers": offers, "session": session, "agent": agent_command(&locked(&self.command)),
             "brief": self.told.load(Ordering::Relaxed), "usage": usage, "items": null, "decides": null,
             "partial": dispatch.is_none() && self.partial.load(Ordering::Acquire),
             "dispatched": dispatch.unwrap_or_else(|| self.dispatched()), "unconfirmed": dispatch.is_some() || self.delivery_uncertain()
@@ -3784,6 +3791,23 @@ mod tests {
         assert_eq!(versions(&items, 4), rev);
         assert_eq!(t.version(4), 0);
         assert_ne!(Thread::shown(Vec::new(), State::Off).key(), t.key());
+    }
+
+    #[test]
+    fn old_project_sessions_are_display_only() {
+        let path = std::env::temp_dir().join(format!("coop-old-{}-project.json", std::process::id()));
+        let spec = || Spec { file: path.to_string_lossy().into_owned(), project_agent: true, ..Default::default() };
+        let mut state = json!({"agent":"","session":"old","items":[{"kind":"agent","text":"other project"}]});
+        std::fs::write(&path, state.to_string()).unwrap();
+        let t = Thread::open(spec());
+        assert!(locked(&t.session).is_empty());
+        assert_eq!(t.items().len(), 2);
+        t.push(Item::You("hello".into()));
+        assert!(t.earlier().is_empty());
+        state["scoped"] = true.into();
+        std::fs::write(&path, state.to_string()).unwrap();
+        assert_eq!(*locked(&Thread::open(spec()).session), "old");
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]

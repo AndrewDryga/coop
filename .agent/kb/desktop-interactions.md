@@ -980,6 +980,13 @@ field's `Up`/`Down` first. Any other field in a menu, such as the review's note,
 0.3 s guard against a click outside reopening a menu would otherwise swallow a quick second cmd-k.
 Shot hook: `COOP_GUI_TASKS=switch=<typed>`.
 
+Only the originating project's summary belongs in its Super Agent brief.
+Old sessions without a scope marker keep their visible transcript behind a fresh
+boundary. Offers, including groups, box prefixes, screenshot lists and saved
+receipts, must resolve within the originating project at display and dispatch.
+Excluding a project retires the previous All Projects session and rewrites its
+overview. Ordered writers keep an older refresh from restoring excluded data.
+
 The All Projects Super Agent (`views::all_projects`) is one more entry in `Shell::project_threads`,
 kept under `KEY` (`"//all"`): no project name starts with two slashes, so no project shares its history
 file (`threads/all-projects.json`), its draft or its queue line (`agent\t//all`). With no project in
@@ -1253,6 +1260,7 @@ Loadout selects a native provider or a model server. Account and effort
 live together in the options menu for leads and Codex helpers.
 
 ## Changelog
+- 2026-12-27 — Scoped project conversations and checked All Projects exclusions, old replies and automatic fork ownership.
 - 2026-12-27 — Checked task ordering, label filters, saved plans and the
   drag targets in all three mixed views.
 - 2026-12-27 — Traced the restored selection, build slot, waiting editor,
