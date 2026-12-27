@@ -113,7 +113,8 @@ approvals and keeps your project's.
 
 ## Automatic forks
 
-Turn on **Auto forks** in a project's Super Agent conversation to let it start
+In a project's Super Agent conversation, open **Quick settings** beside Full size.
+Turn on **Auto forks** to let the agent start
 independent groups of Todo tasks in parallel. Ask it to split the work into
 forks. Each group gets a console where you can follow the loop or stop it.
 The setting starts off and lasts for this conversation in the running app.
@@ -121,8 +122,10 @@ Turning it off leaves existing loops running.
 
 A loop sends review findings back for fixes. It merges locally onto the
 original branch only when the whole group passes review and the project's
-checks pass on the rebased work. Groups merge one at a time. A conflict,
-a failed check or a request for permission leaves the fork for you.
+checks pass on the rebased work. Groups merge one at a time. If files
+conflict, the fork's agent gets one attempt to resolve them in its own checkout.
+The result goes through review and project checks again. An unresolved or
+second conflict, a failed check or a request for permission leaves the fork for you.
 The command keeps the fork and never pushes. Use the same mode in a terminal
 with a new fork name and one or more selected tasks.
 

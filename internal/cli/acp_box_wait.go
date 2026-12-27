@@ -278,12 +278,12 @@ func (a *app) newACPBoxWait(ctrl *acpctl.Control, restarter *acpproxy.Restarter,
 		},
 		lockBusy: func() error { return box.EditorServiceLaunchBusy(a.editorRuntime(), a.editor.serviceSpec(spec)) },
 		rebuild: func(ctx context.Context, dfRel string) error {
-			release, err := a.desktopBudget().build(ctx, true)
+			release, err := a.desktopBudget().build(ctx, false)
 			if err != nil {
 				return err
 			}
 			defer release()
-			desktopACPBuildStep()
+			desktopBoxStep("build")
 			build := spec
 			build.Ctx, build.Quiet, build.Stderr = ctx, true, os.Stderr // stdout is the editor's wire
 			return box.RebuildApprovedProject(a.cfg, a.rt, build, dfRel)
@@ -312,7 +312,7 @@ func (a *app) newACPBoxWait(ctrl *acpctl.Control, restarter *acpproxy.Restarter,
 			if err != nil {
 				return err
 			}
-			desktopACPBuildStep()
+			desktopBoxStep("build")
 			return build.Build(ctx, rt, a.cfg, os.Stderr, os.Stderr) // stdout is the editor's wire
 		},
 		recordRefusal: func(ctx context.Context, err error) string {
@@ -324,7 +324,9 @@ func (a *app) newACPBoxWait(ctrl *acpctl.Control, restarter *acpproxy.Restarter,
 		force:   restarter.ForceOffHolding,
 		publish: func(text string) {
 			ctrl.SetBoxWait(text)
-			if text != "" {
+			if text == "" {
+				desktopBoxStep("ready")
+			} else {
 				restarter.TellHeld()
 			}
 		},
@@ -394,6 +396,7 @@ func (w *acpBoxWait) childFailed(how acpproxy.ChildFailure) {
 		w.log(acpBoxFailedLog(how))
 	}
 	if !repeat {
+		desktopBoxStep("failed")
 		w.publish(text)
 	}
 }
@@ -650,6 +653,7 @@ func (w *acpBoxWait) settle(blocked error, required *box.ProjectBuildRequired, s
 	if !buildable {
 		stale, w.offer, w.reviewFailed = w.offer, nil, false
 	}
+	failed := required != nil && (required.Refused || required.Approved && w.failed || buildable && w.reviewFailed)
 	repeat := text == w.said
 	w.said = text
 	w.mu.Unlock()
@@ -664,6 +668,20 @@ func (w *acpBoxWait) settle(blocked error, required *box.ProjectBuildRequired, s
 		}
 	}
 	var busy *box.ServiceLaunchBusy
+	if !repeat {
+		switch {
+		case text == acpRebuildingText || text == acpReviewedBuildText:
+			// The build itself signals whether it has the desktop slot.
+		case text == acpBoxStartingText:
+			desktopBoxStep("start")
+		case errors.As(blocked, &busy):
+			desktopBoxStep("service")
+		case failed:
+			desktopBoxStep("failed")
+		case text != "":
+			desktopBoxStep("action")
+		}
+	}
 	switch {
 	case repeat:
 	case wasBuild && text != "" || errors.As(blocked, &busy):

@@ -122,6 +122,29 @@ func TestDesktopStartupLeases(t *testing.T) {
 	}
 }
 
+func TestDesktopFocusedBuildHasPriority(t *testing.T) {
+	t.Setenv("COOP_DESKTOP_STARTUP", "1")
+	a := &app{cfg: &config.Config{ConfigDir: t.TempDir()}}
+	b := a.desktopBudget()
+	launch, err := b.start(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer launch()
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Millisecond)
+	defer cancel()
+	if _, err := b.build(ctx, true); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("idle build passed a launch: %v", err)
+	}
+	ctx, cancel = context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	release, err := b.build(ctx, false)
+	if err != nil {
+		t.Fatalf("selected build waited behind a launch: %v", err)
+	}
+	release()
+}
+
 func TestDesktopSparePrefersRecentProvider(t *testing.T) {
 	b := desktopBudget{dir: t.TempDir()}
 	b.remember("codex")

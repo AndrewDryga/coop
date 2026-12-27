@@ -2,7 +2,7 @@
 name: desktop-interactions
 description: GPUI input dispatch, overlay isolation and checks for the desktop app
 subsystem: gui
-sources: [internal/cli/acp_checkout.go, gui/src/acp/activity.rs, internal/cli/acp_box_wait.go, internal/tasks/dir.go, gui/src/charts.rs, gui/src/git/pull_request/worktree.rs, gui/src/git/pull_request/actions.rs, gui/src/views/review/actions.rs, gui/src/views/draft.rs, gui/src/views/checkout/history.rs, internal/cli/status.go, gui/src/views/checkout/comments.rs, gui/src/views/checkout/feed.rs, gui/src/git/checkout/hunks.rs, gui/src/views/checkout/selection.rs, gui/src/views/checkout/composer.rs, internal/cli/desktop_commit.go, gui/src/approve/settings.rs, gui/src/approve.rs, internal/cli/fork_acp.go, gui/src/views/pull_request.rs, gui/src/git/pull_request.rs, gui/src/git/pull_request/publish.rs, gui/src/git/pull_request/evidence.rs, internal/forkctl/review_json.go, gui/src/ui/settings.rs, gui/src/updater.rs, gui/package.sh, gui/src/shelltool.rs, internal/cli/status_containers.go, internal/runtime/runtime.go, gui/src/changes.rs, gui/src/diagnostics.rs, gui/src/diagnostics/view.rs, gui/src/acp/switch.rs, gui/src/git/checkout/undo.rs, gui/src/git/checkout/undo/preview.rs, gui/src/views/needs.rs, gui/src/views/boxes.rs, gui/src/acp.rs, gui/src/git.rs, gui/src/git/checkout.rs, gui/src/views/checkout.rs, internal/tasks/snapshot.go, internal/tasks/reopen.go, internal/tasks/state_periods.go, gui/src/brief.rs, gui/src/queue.rs, gui/src/controls.rs, gui/src/housekeeping.rs, gui/src/input.rs, gui/src/main.rs, gui/src/selftest.rs, gui/src/probes.rs, gui/src/live.rs, internal/cli/cli.go, gui/src/ui.rs, gui/src/scroll.rs, gui/src/pieces.rs, gui/src/ui/blocked.rs, gui/src/views/lightbox.rs, gui/src/demo.rs, gui/src/model.rs, gui/src/views/review.rs, gui/src/views/review/uncommit.rs, gui/src/views/activity.rs, gui/src/views/network.rs, gui/src/views/tasks.rs, gui/src/links.rs, gui/src/views/timeline.rs, gui/src/markdown.rs, gui/blocked/main.go, gui/run, internal/loop/telemetry.go, internal/networkstate/execution.go, gui/src/views/switcher.rs, gui/src/views/all_projects.rs, gui/src/voice.rs, gui/src/search.rs, gui/src/setup.rs, internal/cli/init_plan.go, gui/src/ui/box_review.rs, internal/box/build_review.go, internal/cli/build_review.go, internal/networkstate/project_builds.go]
+sources: [internal/cli/acp_checkout.go, gui/src/acp/activity.rs, internal/cli/acp_box_wait.go, internal/tasks/dir.go, gui/src/charts.rs, gui/src/git/pull_request/worktree.rs, gui/src/git/pull_request/actions.rs, gui/src/views/review/actions.rs, gui/src/views/draft.rs, gui/src/views/checkout/history.rs, internal/cli/status.go, gui/src/views/checkout/comments.rs, gui/src/views/checkout/feed.rs, gui/src/git/checkout/hunks.rs, gui/src/views/checkout/selection.rs, gui/src/views/checkout/composer.rs, internal/cli/desktop_commit.go, gui/src/approve/settings.rs, gui/src/approve.rs, internal/cli/fork_acp.go, gui/src/views/pull_request.rs, gui/src/git/pull_request.rs, gui/src/git/pull_request/publish.rs, gui/src/git/pull_request/evidence.rs, internal/forkctl/review_json.go, gui/src/ui/settings.rs, gui/src/updater.rs, gui/package.sh, gui/src/shelltool.rs, internal/cli/status_containers.go, internal/runtime/runtime.go, gui/src/changes.rs, gui/src/diagnostics.rs, gui/src/diagnostics/view.rs, gui/src/acp/switch.rs, gui/src/git/checkout/undo.rs, gui/src/git/checkout/undo/preview.rs, gui/src/views/needs.rs, gui/src/views/boxes.rs, gui/src/acp.rs, gui/src/git.rs, gui/src/git/checkout.rs, gui/src/views/checkout.rs, internal/tasks/snapshot.go, internal/tasks/reopen.go, internal/tasks/state_periods.go, gui/src/brief.rs, gui/src/queue.rs, gui/src/controls.rs, gui/src/housekeeping.rs, gui/src/input.rs, gui/src/main.rs, gui/src/selftest.rs, gui/src/probes.rs, gui/src/live.rs, internal/cli/cli.go, gui/src/ui.rs, gui/src/scroll.rs, gui/src/pieces.rs, gui/src/ui/blocked.rs, gui/src/views/lightbox.rs, gui/src/demo.rs, gui/src/model.rs, gui/src/views/review.rs, gui/src/views/review/uncommit.rs, gui/src/views/activity.rs, gui/src/views/network.rs, gui/src/views/tasks.rs, gui/src/links.rs, gui/src/views/timeline.rs, gui/src/markdown.rs, gui/blocked/main.go, gui/run, internal/loop/telemetry.go, internal/networkstate/execution.go, gui/src/views/switcher.rs, gui/src/views/all_projects.rs, gui/src/voice.rs, gui/src/search.rs, gui/src/setup.rs, internal/cli/init_plan.go, gui/src/ui/box_review.rs, internal/box/build_review.go, internal/cli/build_review.go, internal/networkstate/project_builds.go, gui/src/views/presets.rs, internal/cli/desktop_budget.go, gui/src/ui/automatic.rs]
 updated: 2026-12-27
 ---
 
@@ -1235,7 +1235,21 @@ attempts count only toward tries. Before the archive arrives, use the same
 retained records as the tiles. Keep the map's blocked connections separate
 because a refused request can reach a site the project already allows.
 
+A selected project without fresh status gets a priority reread. An idle
+build alone sets COOP_DESKTOP_IDLE_BUILD=1. The desktop lock budget treats
+all foreground builds equally, including supervised rebuilds. Approval
+still comes from the launch checks. The editor can connect to a holding
+session before an agent starts. Its hold-* steps update the same Startup
+log and clock even after the handshake. A new transport resets the wait.
+
+The conversation's Quick settings menu owns Auto forks. An Agent row in
+Loadout selects a native provider or a model server. Account and effort
+live together in the options menu for leads and Codex helpers.
+
 ## Changelog
+- 2026-12-27 — Traced the restored selection, build slot, waiting editor,
+  console and account choices through native desktop events.
+
 - 2026-12-27 — Matched the Network tiles and initial activity list for
   current and retained runs.
 

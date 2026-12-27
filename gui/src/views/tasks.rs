@@ -7343,6 +7343,12 @@ fn talk_rows(
     let mut rows = Vec::new();
     let mut ix = 0;
     while ix < live_from {
+        // Temporary setup phases belong to the live status line. Keep actual
+        // refusals and review requests in the transcript.
+        if matches!(&items[ix], Item::Coop(t) if crate::acp::box_progress_notice(t)) {
+            ix += 1;
+            continue;
+        }
         // Older editors printed the request, /build, and a second request.
         // Keep the final card without removing the person's ordinary messages.
         if matches!(&items[ix],Item::Coop(t) if build_notice(t)) {
@@ -7969,11 +7975,6 @@ pub fn said(
                         .tipped(format!("Copy checkout ID {key}"))
                         .on_click(cx.listener(move |this, _, _, cx| this.copy(&key, cx)))
                         .into_any_element()
-                } else if text == "**Rebuilding this project's box.**\n\nYour approved build files did not change, so this needs nothing from you. Your messages go out once it is ready." { // text: exact ACP rebuild message
-                    quiet_line(Glyph::Boxes, "Rebuilding the box…".into()).into_any_element()
-                } else if text.starts_with("**Starting this project's box.**") { // text: coop's own title, matched
-                    // coop's two paragraphs say one thing: one quiet line.
-                    quiet_line(Glyph::Boxes, "Starting the box…".to_string()).into_any_element()
                 } else if text.contains("moved this session to a new box") {
                     // coop's own sentence is three lines long: the app says the same in one.
                     quiet_line(Glyph::Ticked, "Moved to a new box with the access you approved".to_string()).into_any_element()
@@ -8169,9 +8170,17 @@ pub fn said(
     shell.talk_drawn.set(drawn);
     // The clock refreshes twice a second. Keep the label steady and let
     // GPUI animate the ring independently between window updates.
-    let startup = matches!(&state, State::Starting | State::Preparing);
+    let opening = matches!(&state, State::Starting | State::Preparing);
+    let wait = thread.box_wait().filter(|_| !thread.stopping() && !matches!(state, State::Off | State::Failed(_)));
+    let startup = opening || wait.is_some();
     let live = thread.live_tool().filter(|(at, _, _)| matches!(items.get(*at), Some(Item::Tool(_))));
-    let (secs, total) = if startup { thread.startup_times() } else { (live.map_or_else(|| thread.busy_for(), |(_, secs, _)| secs), 0.0) };
+    let (secs, total) = if let Some(wait) = wait {
+        (wait.changed.elapsed().as_secs_f64(), wait.since.elapsed().as_secs_f64())
+    } else if opening {
+        thread.startup_times()
+    } else {
+        (live.map_or_else(|| thread.busy_for(), |(_, secs, _)| secs), 0.0)
+    };
     let timer = || {
         let elapsed = fmt_dur(secs as u64);
         let text = if startup && total as u64 > secs as u64 {
@@ -8248,39 +8257,56 @@ pub fn said(
     if unsent && !matches!(state, State::Failed(_)) {
         out = out.child(notice(Tone::Warn, UNSENT_TITLE, "The agent may not have it. Read its last reply before you send the message again."));
     }
-    match state {
-        State::Preparing | State::Starting => {
-            let slow = secs >= 20.0;
-            // A build takes minutes by its nature, so its line is not marked as slow.
-            let building = thread.startup_label() == "Building the box";
-            let mut line = doing(if slow && !building { theme::warning() } else { theme::cyan() }, thread.startup_label().into());
-            if slow {
-                let agent = thread.clone();
-                line =
-                    line.child(startup_link("cancel-stalled-start", thread.key(), "Cancel").on_click(cx.listener(move |_, _, _, cx| {
-                        agent.cancel_startup();
-                        cx.notify();
+    if startup {
+        let slow = opening && secs >= 20.0;
+        let mut label = wait.map_or_else(|| thread.startup_label(), |w| w.label).to_string();
+        let mut progress = wait.map_or((0, 0), |w| w.progress);
+        let project = w.projects.iter().find(|p| p.path == thread.spec.dir);
+        let tab = project.filter(|_| shell.startup_fork(thread).is_none()).and_then(|p| shell.box_console(p));
+        if label == "Waiting for the current build to finish"
+            && let Some(tab) = &tab
+            && let Ok(log) = tab.text.try_lock()
+        {
+            // When this project's console owns the slot, show its progress
+            // instead of making the user guess which build is ahead of them.
+            let lines = &log.lines[log.lines.len().saturating_sub(100)..];
+            if !lines.last().is_some_and(|s| s.starts_with("Waiting for ")) && !lines.is_empty() {
+                label = "Building the box".into();
+                progress = crate::setup::build_step(lines, (0, 0));
+            }
+        }
+        let building = label == "Building the box";
+        if building && progress.1 > 0 {
+            label = format!("{label} · step {} of {}", progress.0, progress.1);
+        }
+        let attention = wait.is_some_and(|w| w.blocked) || (slow && !building);
+        let mut line = doing(if attention { theme::warning() } else { theme::cyan() }, label);
+        if slow {
+            let agent = thread.clone();
+            line =
+                line.child(startup_link("cancel-stalled-start", thread.key(), "Cancel").on_click(cx.listener(move |_, _, _, cx| {
+                    agent.cancel_startup();
+                    cx.notify();
+                })));
+        }
+        if let Some(p) = project {
+            if let Some(tab) = tab {
+                line = line.child(startup_link("startup-build-log", thread.key(), "Build log").on_click(cx.listener(
+                    move |this, _, _, cx| {
+                        this.show_console(tab.clone(), cx);
+                    },
+                )));
+            } else if thread.startup_output.lock().is_ok_and(|log| !log.lines.is_empty()) {
+                let (agent, project) = (thread.clone(), p.name.clone());
+                line = line.child(startup_link("startup-logs", thread.key(), "Logs").tipped("Show the startup log").on_click(cx.listener(
+                    move |this, _, _, cx| {
+                        this.show_startup_log(&agent, &project, cx);
                     })));
             }
-            if let Some(p) = w.projects.iter().find(|p| p.path == thread.spec.dir) {
-                if let Some(tab) = shell.box_console(p)
-                    && shell.startup_fork(thread).is_none()
-                {
-                    line = line.child(startup_link("startup-build-log", thread.key(), "Build log").on_click(cx.listener(
-                        move |this, _, _, cx| {
-                            this.show_console(tab.clone(), cx);
-                        },
-                    )));
-                } else if thread.startup_output.lock().is_ok_and(|log| !log.lines.is_empty()) {
-                    let (agent, project) = (thread.clone(), p.name.clone());
-                    line = line.child(startup_link("startup-logs", thread.key(), "Logs").tipped("Show the startup log").on_click(cx.listener(
-                        move |this, _, _, cx| {
-                            this.show_startup_log(&agent, &project, cx);
-                        })));
-                }
-            }
-            out.child(line)
         }
+        return out.child(line);
+    }
+    match state {
         State::Working if thread.stopping() => out.child(doing(theme::muted(), "Stopping…".into())),
         State::Working if thread.switching() => out.child(doing(theme::cyan(), "Switching agent settings".into())),
         State::Working if matches!(items.last(), Some(Item::Coop(text)) if thread_command(w, &thread.spec, text).is_some()) => {
@@ -8328,7 +8354,7 @@ pub fn said(
         State::Off | State::Waiting if thread.interrupted_reply() => {
             out.child(div().type_sm().text_color(theme::muted()).child("Reply interrupted"))
         }
-        State::Off | State::Waiting => out,
+        State::Off | State::Waiting | State::Preparing | State::Starting => out,
     }
 }
 

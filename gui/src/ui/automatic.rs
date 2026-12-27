@@ -58,7 +58,7 @@ impl Shell {
                 Ok(plan) => for (name, key, offer, argv) in plan {
                     self.offers_taken.insert(key, offer);
                     let label = format!("Fork loop · {name} · {project}");
-                    if self.console_for_offer(&label, &dir, &argv, false, Some(key), cx).is_none() { break }
+                    if self.launch_console(&label, &dir, &argv, ConsoleRun::Command(Some(key)), cx).is_none() { break }
                 },
             }
         }

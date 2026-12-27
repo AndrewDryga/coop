@@ -2,7 +2,7 @@
 name: desktop-turn-progress
 description: Save visible replies during a turn, time each active tool and bound Stop to the intended turn.
 scope: architecture
-sources: [gui/src/acp.rs, gui/src/acp/activity.rs, gui/src/scroll.rs, gui/src/acp/switch.rs, gui/src/ui.rs, gui/src/views/tasks.rs, gui/src/queue.rs]
+sources: [gui/src/acp.rs, gui/src/acp/activity.rs, gui/src/scroll.rs, gui/src/acp/switch.rs, gui/src/ui.rs, gui/src/views/tasks.rs, gui/src/queue.rs, internal/cli/acp_box_wait.go, internal/cli/desktop_budget.go]
 check: make desktop-test
 updated: 2026-12-27
 ---
@@ -35,7 +35,17 @@ Keep consecutive agent messages separate when the adapter identifies them.
 Keep startup stage, elapsed times and the log link on one line. Shorten
 the stage label first and make its full text available on hover.
 
+A restored project's first live read and approved build go ahead of idle
+work. Give a later selection the same priority. Leave a running build alone.
+An open editor session can still be holding the prompt. Show the current
+build slot, setup step, failure or approval and its log until the box serves.
+Keep separate warnings when folding repeated progress lines.
+
 ## Changelog
+- 2026-12-27 — Checked selected and idle builds, Super Agent, task and fork chats,
+  the work list and combined startup notices. A holding session used to show
+  an agent response wait before the message could reach the agent.
+
 - 2026-12-27 — Checked the shared startup row for task, review and project
   chats. The narrow task drawer used a second line for timing.
 

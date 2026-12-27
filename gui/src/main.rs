@@ -975,7 +975,7 @@ const TASK_STEPS: &[&str] = &[
     "labels-menu", "needs", "projects", "switch", "review-search", "long-project", "big-commits",
     "project-menu", "queue-menu", "missing", "worktree-wait", "long-queues", "fork-queue", "net-loading",
     "unread-destination", "service-rules", "approval", "blocked", "approval-files", "approval-wait", "approval-saving",
-    "approval-personal", "approval-refused", "approval-unread", "approval-range", "approval-rules", "box-pending", "box-review", "box-history", "box-approval", "unapproved", "signing", "host-files", "approval-host-files",
+    "approval-personal", "approval-refused", "approval-unread", "approval-range", "approval-rules", "box-pending", "box-building", "box-review", "box-history", "box-approval", "unapproved", "signing", "host-files", "approval-host-files",
     "approval-mcp", "approval-skills", "approval-worker", "approval-local", "approval-session", "approval-setup", "approval-all", "approval-roles", "approval-accounts", "approval-folders", "approval-fork", "approval-ssh", "approval-ssh-keys", "services", "services-files",
     "services-started", "serve", "serve-restart", "serve-started", "serve-uses", "serve-downloading",
     "preview", "preview-starting", "preview-running", "preview-failed", "services-refused", "services-in",
@@ -1986,7 +1986,7 @@ fn main() {
                                     shell.toggle_picker(5, "agent", &dir, cx);
                                 }
                             }
-                            ("box-pending" | "box-review" | "box-history", _) => {
+                            ("box-pending" | "box-building" | "box-review" | "box-history", _) => {
                                 shell.show_agent("atlas-api", cx);
                                 #[cfg(feature = "shots")]
                                 if let Some(t)=shell.project_threads.get("atlas-api") {

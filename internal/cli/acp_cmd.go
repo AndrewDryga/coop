@@ -583,11 +583,11 @@ func desktopACPStep(step string) {
 	fmt.Fprintln(os.Stderr, "coop-desktop-start", step)
 }
 
-// desktopACPBuildStep tells the desktop app that this session now builds its box image, so the
-// app names the minutes of build output that follow. An editor's agent log needs no such line.
-func desktopACPBuildStep() {
+// Opening the holding session completes the editor handshake. Its box can
+// still be queued or building, so report that wait separately until serving.
+func desktopBoxStep(step string) {
 	if os.Getenv("COOP_DESKTOP_ACP") == "1" {
-		desktopACPStep("build")
+		desktopACPStep("hold-" + step)
 	}
 }
 
@@ -664,10 +664,12 @@ func (a *app) ensureACPImage() error {
 		return err
 	}
 	defer release()
+	desktopBoxStep("build")
 	if err := box.BuildWith(a.rt, a.cfg, repo, false, resolveVersion(), strings.NewReader(""), os.Stderr); err != nil {
 		return ui.CommandFailed("Could not prepare the co:op box", err.Error(),
 			[2]string{"", "Fix what the build reported above, then reconnect your editor."})
 	}
+	desktopBoxStep("ready")
 	ui.Pass("Box ready")
 	return nil
 }

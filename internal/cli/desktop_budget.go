@@ -133,13 +133,13 @@ func (a *app) desktopLaunch(spec *box.RunSpec) (func(), error) {
 	return release, nil
 }
 
-// Build the current inputs only after waiting. A manual request prevents
-// automatic rebuilds and spare starts from racing it for the next slot.
-func (b *desktopBudget) build(ctx context.Context, automatic bool) (func(), error) {
+// Approval and scheduling are independent. Only speculative builds yield
+// to foreground work. A selected project's approved rebuild needs the next slot.
+func (b *desktopBudget) build(ctx context.Context, idle bool) (func(), error) {
 	if b == nil {
 		return noLease, nil
 	}
-	if !automatic {
+	if !idle {
 		if done, err := b.foreground(syscall.LOCK_SH); err == nil {
 			defer done()
 		}
@@ -149,7 +149,7 @@ func (b *desktopBudget) build(ctx context.Context, automatic bool) (func(), erro
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		if !automatic || !b.busy() {
+		if !idle || !b.busy() {
 			release, _, err := b.cfg.TryLock("desktop-build", "build")
 			if err == nil {
 				return release, nil
@@ -159,7 +159,12 @@ func (b *desktopBudget) build(ctx context.Context, automatic bool) (func(), erro
 			}
 		}
 		if !reported {
-			ui.Note("Waiting for another project to finish starting or building…")
+			desktopBoxStep("slot")
+			if idle {
+				ui.Note("Waiting for another project to finish starting or building…")
+			} else {
+				ui.Note("Waiting for the current box build to finish…")
+			}
 			reported = true
 		}
 		select {

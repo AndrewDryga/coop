@@ -226,15 +226,18 @@ invalid. A network approval you withdrew at a fork&#39;s path stays withdrawn, e
 fork. Run <code>coop approve</code> in the fork to grant access again. Removing a fork removes the fork&#39;s
 approvals and keeps your project&#39;s.</p>
 </section><section class="doc-section reference-section" id="automatic-forks"><h2>Automatic forks</h2>
-<p>Turn on <strong>Auto forks</strong> in a project&#39;s Super Agent conversation to let it start
+<p>In a project&#39;s Super Agent conversation, open <strong>Quick settings</strong> beside Full size.
+Turn on <strong>Auto forks</strong> to let the agent start
 independent groups of Todo tasks in parallel. Ask it to split the work into
 forks. Each group gets a console where you can follow the loop or stop it.
 The setting starts off and lasts for this conversation in the running app.
 Turning it off leaves existing loops running.</p>
 <p>A loop sends review findings back for fixes. It merges locally onto the
 original branch only when the whole group passes review and the project&#39;s
-checks pass on the rebased work. Groups merge one at a time. A conflict,
-a failed check or a request for permission leaves the fork for you.
+checks pass on the rebased work. Groups merge one at a time. If files
+conflict, the fork&#39;s agent gets one attempt to resolve them in its own checkout.
+The result goes through review and project checks again. An unresolved or
+second conflict, a failed check or a request for permission leaves the fork for you.
 The command keeps the fork and never pushes. Use the same mode in a terminal
 with a new fork name and one or more selected tasks.</p>
 <div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Automatic forks code example" tabindex="0"><code class="language-sh">coop fork cleanup codex --auto-merge --task 2026-12-27-cleanup

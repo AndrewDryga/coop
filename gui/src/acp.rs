@@ -502,14 +502,25 @@ struct Startup {
     changed: std::time::Instant,
     active: bool,
     retry: bool,
+    /// The editor handshake can finish while the supervisor still holds prompts.
+    held: Option<BoxWait>,
     /// When the startup ended.
     ended: Option<std::time::Instant>,
+}
+
+#[derive(Clone, Copy)]
+pub struct BoxWait {
+    pub label: &'static str,
+    pub since: Instant,
+    pub changed: Instant,
+    pub blocked: bool,
+    pub progress: (u32, u32),
 }
 
 impl Startup {
     fn new() -> Self {
         let now = std::time::Instant::now();
-        Self { label: "Checking the project", started: now, changed: now, active: true, retry: false, ended: None }
+        Self { label: "Checking the project", started: now, changed: now, active: true, retry: false, held: None, ended: None }
     }
 }
 
@@ -1147,7 +1158,18 @@ impl Thread {
 
     #[cfg(feature = "shots")]
     pub fn show_box_wait(&self, kind: &str) {
-        if kind != "box-pending" {
+        if kind == "box-building" {
+            self.push(Item::You("Check the test results and summarize any failures.".into()));
+            self.set(State::Working);
+            let step = self.begin_startup();
+            self.finish_startup("Ready");
+            self.box_step("build", step.started);
+            if let Some(wait) = locked(&self.startup).held.as_mut() {
+                wait.since -= Duration::from_secs(51);
+                wait.changed -= Duration::from_secs(37);
+                wait.progress = (8, 21);
+            }
+        } else if kind != "box-pending" {
             let text = "**This project's box needs a build.** Send /build to review.".into(); // text: coop notice fixture
             if kind == "box-review" {
                 self.receive_notice(text);
@@ -1377,8 +1399,67 @@ impl Thread {
         list
     }
 
+    pub fn box_wait(&self) -> Option<BoxWait> {
+        locked(&self.startup).held
+    }
+
+    pub fn preparing_box(&self) -> bool {
+        self.box_wait().is_some_and(|hold| !hold.blocked)
+    }
+
+    // Follow only this transport. Historical notices are transcript entries,
+    // never evidence that a newly opened session is waiting for a box.
+    fn box_step(&self, phase: &str, started: Instant) {
+        let mut step = locked(&self.startup);
+        if step.started != started || matches!(self.state(), State::Off | State::Failed(_)) {
+            return;
+        }
+        let label = match phase {
+            "slot" => "Waiting for the current build to finish",
+            "build" => "Building the box",
+            "service" => "Waiting for this project’s other boxes",
+            "start" => "Starting the box",
+            "action" => "Waiting for your review",
+            "failed" => "Box setup failed",
+            "ready" if step.held.is_some() => "Box ready",
+            _ => return,
+        };
+        if matches!(phase, "slot" | "build" | "start" | "ready") {
+            self.live_notice.store(usize::MAX, Ordering::Release);
+        }
+        if step.held.is_some_and(|wait| wait.label == label) {
+            return;
+        }
+        let changed = Instant::now();
+        let since = step.held.map_or(if step.active { started } else { changed }, |wait| wait.since);
+        step.held = (phase != "ready").then_some(BoxWait {
+            label, since, changed, blocked: matches!(phase, "failed" | "action"), progress: (0, 0),
+        });
+        let mut log = locked(&self.startup_output);
+        log.startup_line(label, SystemTime::now(), started.elapsed());
+        if step.held.is_some_and(|wait| !wait.blocked) || step.active && step.held.is_none() {
+            log.exit = None;
+        } else {
+            log.exit = Some(i32::from(phase == "failed"));
+            step.ended = Some(changed);
+        }
+        drop(log);
+        drop(step);
+        self.touch();
+    }
+
     fn startup_step(&self, label: &'static str, transport: Option<Instant>) {
         let mut step = locked(&self.startup);
+        if transport == Some(step.started) && let Some(wait) = step.held.as_mut().filter(|w| !w.blocked) {
+            if wait.label != label {
+                wait.label = label;
+                wait.changed = Instant::now();
+                locked(&self.startup_output).startup_line(label, SystemTime::now(), step.started.elapsed());
+                drop(step);
+                self.touch();
+            }
+            return;
+        }
         if !step.active
             || step.label == label
             || transport.is_some_and(|started| started != step.started)
@@ -1413,6 +1494,8 @@ impl Thread {
     fn receive_notice(&self, text: String) {
         *locked(&self.box_problem) = box_problem_of(&text);
         if text.is_empty() {
+            self.live_notice.store(usize::MAX, Ordering::Release);
+            self.touch();
             return;
         }
         let mut kept = locked(&self.items);
@@ -1440,11 +1523,13 @@ impl Thread {
     /// This conversation's startup as background work: when it began, when it ended, and
     /// whether it failed. None before any startup has written a line.
     pub fn startup_work(&self) -> Option<(std::time::Instant, Option<std::time::Instant>, bool)> {
-        if locked(&self.startup_output).lines.is_empty() {
+        let step = locked(&self.startup);
+        let log = locked(&self.startup_output);
+        if log.lines.is_empty() {
             return None;
         }
-        let step = *locked(&self.startup);
-        Some((step.started, if step.active { None } else { step.ended.or(Some(step.changed)) }, step.retry))
+        let ended = log.exit.map(|_| step.ended.unwrap_or(step.changed));
+        Some((step.started, ended, step.retry || log.exit == Some(1)))
     }
 
     fn finish_startup(&self, detail: &'static str) {
@@ -1461,9 +1546,13 @@ impl Thread {
         let total = end - finished.started;
         locked(&self.timings).push((finished.label, seconds));
         let mut log = locked(&self.startup_output);
-        log.startup_line(detail, SystemTime::now(), total);
-        // This tab follows a log. The last line reports the outcome, there is no process exit code.
-        log.exit = Some(0);
+        // The holding notification can arrive just after this handshake.
+        let connected = detail == "Ready";
+        log.startup_line(if connected { "Conversation connected" } else { detail }, SystemTime::now(), total);
+        if !connected || step.held.is_none() {
+            step.held = None;
+            log.exit = Some(0);
+        }
         drop(log);
         drop(step);
         if !self.spec.argv.is_empty() {
@@ -1623,7 +1712,16 @@ impl Thread {
     }
 
     fn set(&self, state: State) {
-        *locked(&self.state) = state;
+        if matches!(state, State::Off | State::Failed(_)) {
+            let mut step = locked(&self.startup);
+            if step.held.take().is_some() {
+                step.ended = Some(Instant::now());
+                locked(&self.startup_output).exit = Some(i32::from(matches!(state, State::Failed(_))));
+            }
+            *locked(&self.state) = state;
+        } else {
+            *locked(&self.state) = state;
+        }
         self.touch();
     }
 
@@ -2178,7 +2276,7 @@ impl Thread {
         let mut said = self.prompt_text(text);
         if self.active_consent().is_some() && !self.plans() {
             // text: written for an agent
-            said.push_str("\n\nAutomatic forks are on for this project. When asked to do work, choose disjoint groups of ready Todo tasks. End your answer with a single closed ```actions block containing only group <new-fork-name> <task-id> [more ids] lines, even for a single task. These groups start immediately in parallel. Each loop reviews and requests fixes, then merges locally only after project checks pass. Report conflicts or permission needs to the person. Never output a group example as an action.");
+            said.push_str("\n\nAutomatic forks are on for this project. When asked to do work, choose disjoint groups of ready Todo tasks. End your answer with a single closed ```actions block containing only group <new-fork-name> <task-id> [more ids] lines, even for a single task. These groups start immediately in parallel. Each loop reviews and requests fixes, then merges locally only after project checks pass. Each fork attempts one private conflict resolution and repeats review and checks. Report unresolved conflicts or permission needs to the person. Never output a group example as an action.");
         }
         let id = self.ids.fetch_add(1, Ordering::Relaxed);
         *locked(&self.turn) = Some(Turn { id, child: child.clone() });
@@ -2386,6 +2484,10 @@ impl Thread {
             std::thread::spawn(move || {
                 for line in BufReader::new(err).lines().map_while(Result::ok) {
                     if let Some(step) = line.strip_prefix("coop-desktop-start ") {
+                        if let Some(phase) = step.strip_prefix("hold-") {
+                            me.box_step(phase, started);
+                            continue;
+                        }
                         let label = match step {
                             "slot" => "Waiting for a startup slot",
                             "cleanup" => "Checking for abandoned boxes",
@@ -2403,11 +2505,14 @@ impl Thread {
                         continue;
                     }
                     if !line.trim().is_empty() {
-                        let step = locked(&me.startup);
+                        let mut step = locked(&me.startup);
                         if step.started != started {
                             break;
                         }
-                        if step.active {
+                        if let Some(wait) = step.held.as_mut().filter(|w| w.label == "Building the box") {
+                            wait.progress = crate::setup::build_step(std::slice::from_ref(&line), wait.progress);
+                        }
+                        if step.active || step.held.is_some_and(|wait| !wait.blocked) {
                             locked(&me.startup_output).startup_line(&line, SystemTime::now(), started.elapsed());
                         }
                     }
@@ -2662,6 +2767,7 @@ impl Thread {
                                     continue;
                                 }
                                 // The agent answers, so its box runs.
+                                self.box_step("ready", started);
                                 self.live_notice.store(usize::MAX, Ordering::Release);
                                 *locked(&self.box_problem) = None;
                                 let mut kept = locked(&self.items);
@@ -2727,6 +2833,7 @@ impl Thread {
                             self.touch();
                         }
                         "tool_call" => {
+                            self.box_step("ready", started);
                             let title = update
                                 .get("title")
                                 .and_then(Value::as_str)
@@ -2838,7 +2945,7 @@ impl Thread {
 fn box_problem_of(notice: &str) -> Option<String> {
     let mut parts = notice.split("\n\n").map(str::trim).filter(|p| !p.is_empty());
     let title = parts.next()?;
-    let failed = title.starts_with('⚠') && title.contains("box") && ["could not start", "did not answer", "took too long"].iter().any(|how| title.contains(how));
+    let failed = title.starts_with('⚠') && title.contains("box") && ["could not start", "could not rebuild", "did not answer", "took too long"].iter().any(|how| title.contains(how));
     if !failed {
         return None;
     }
@@ -2856,9 +2963,21 @@ fn coop_notice(v: &Value) -> bool {
 /// What a coop notice shows. coop joins its sections with a rule; that a session's network is
 /// filtered is on the Network page, so that section is left out and the others stay.
 fn notice_shown(text: &str) -> String {
-    let kept: Vec<&str> =
-        text.split("\n\n---\n\n").map(str::trim).filter(|s| !s.is_empty() && *s != "---" && !s.starts_with("**Network access is filtered.**") && !s.starts_with("Nothing is published and no project rules apply yet.")).collect();
-    kept.join("\n\n")
+    text.split("\n\n---\n\n")
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && *s != "---" && !box_progress_notice(s))
+        .filter(|s| !s.starts_with("**Network access is filtered.**") && !s.starts_with("Nothing is published and no project rules apply yet."))
+        .collect::<Vec<_>>()
+        .join("\n\n")
+}
+
+// Match the entire section so combined notices and saved warnings survive.
+pub fn box_progress_notice(text: &str) -> bool {
+    matches!(text,
+        "**Rebuilding this project's box.**\n\nYour approved build files did not change, so this needs nothing from you. Your messages go out once it is ready." // text: exact ACP notice
+        | "**Starting this project's box.**\n\nYour messages go out once it is ready." // text: exact ACP notice
+        | "**Building this project's box from the files you reviewed.**\n\nYour messages go out once it is ready." // text: exact ACP notice
+    )
 }
 
 // A persisted Coop item marks the first line of the new context, including
@@ -2969,6 +3088,10 @@ mod tests {
         assert_eq!(notice_shown(&format!("{filtered}\n\n---\n\nThe box is being rebuilt.")), "The box is being rebuilt.");
         assert_eq!(notice_shown(&format!("The box needs Docker.\n\n---\n\n{filtered}")), "The box needs Docker.");
         assert_eq!(notice_shown("One.\n\n---\n\nTwo."), "One.\n\nTwo.");
+        let building = "**Starting this project's box.**\n\nYour messages go out once it is ready.";
+        assert_eq!(notice_shown(building), "");
+        assert_eq!(notice_shown(&format!("{building}\n\n---\n\nCheck the files.")), "Check the files.");
+        assert!(!box_progress_notice(&format!("{building}\n\nReview required.")));
         let early = format!("Nothing is published and no project rules apply yet. Once the box is running:\n\n{filtered}");
         assert_eq!(notice_shown(&format!("⚠ **It stopped.**\n\n---\n\n{early}")), "⚠ **It stopped.**");
         let said = |id: &str| json!({"params": {"update": {"sessionUpdate": "agent_message_chunk", "messageId": id}}});
@@ -3241,6 +3364,44 @@ mod tests {
     }
 
     #[test]
+    fn box_progress_survives_the_holding_handshake_and_clears_on_ready_or_failure() {
+        let t = Thread::open(Spec::default());
+        for early in [true, false] {
+            t.set(State::Starting);
+            let attempt = t.begin_startup().started;
+            if early {
+                t.box_step("slot", attempt);
+            }
+            t.finish_startup("Ready");
+            assert!(locked(&t.startup_output).lines.last().unwrap().ends_with("Conversation connected"));
+            if !early {
+                t.box_step("slot", attempt);
+            }
+            t.set(State::Working);
+            assert!(t.box_wait().unwrap().label.contains("current build"));
+            t.box_step("build", attempt);
+            assert!(t.preparing_box());
+            assert!(t.startup_work().unwrap().1.is_none());
+            t.box_step("start", attempt);
+            t.startup_step("Preparing project files", Some(attempt));
+            assert_eq!(t.box_wait().unwrap().label, "Preparing project files");
+            t.box_step("ready", attempt);
+            assert!(t.box_wait().is_none());
+            assert!(t.startup_work().unwrap().1.is_some());
+            let next = t.begin_startup().started;
+            t.box_step("build", attempt);
+            assert!(t.box_wait().is_none());
+            t.box_step("failed", next);
+            t.finish_startup("Ready");
+            assert!(t.box_wait().unwrap().blocked && t.startup_work().unwrap().2);
+            t.box_step("build", next);
+            t.set(State::Failed("Disconnected".into()));
+            t.box_step("build", next);
+            assert!(t.box_wait().is_none() && t.startup_work().unwrap().2);
+        }
+    }
+
+    #[test]
     fn startup_log_is_tied_to_one_attempt() {
         let t = Thread::open(Spec { project_agent: true, ..Default::default() });
         let first = t.begin_startup().started;
@@ -3268,6 +3429,7 @@ mod tests {
             changed: now - std::time::Duration::from_secs(25),
             active: true,
             retry: false,
+            held: None,
             ended: None,
         };
         t.startup_step("Opening the conversation", None);
@@ -3563,6 +3725,8 @@ mod tests {
         thread.receive_notice(wait.into());
         assert_eq!(thread.items().len(), 1);
         assert!(thread.current_notice(0));
+        thread.receive_notice(notice_shown("**Starting this project's box.**\n\nYour messages go out once it is ready."));
+        assert!(!thread.current_notice(0));
         thread.receive_notice(format!("{wait} More."));
         assert!(thread.current_notice(0));
         thread.receive_notice("**Starting this project's box.**".into());

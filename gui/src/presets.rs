@@ -12,12 +12,12 @@ pub struct Rung {
     pub model: String,
     pub effort: String,
     pub fast: bool,
-    /// Lead account selection, or the single server account of a helper.
+    /// Lead account selection, or one native Codex login or model server for a helper.
     pub accounts: Vec<String>,
 }
 
 impl Rung {
-    /// What the menus do not show: an account, or the fast mode.
+    /// Settings kept visible while the options menu is closed.
     pub fn held(&self) -> Option<String> {
         let mut parts = Vec::new();
         if !self.accounts.is_empty() {

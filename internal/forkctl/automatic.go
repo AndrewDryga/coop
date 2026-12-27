@@ -3,6 +3,7 @@ package forkctl
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"reflect"
 
 	"github.com/AndrewDryga/coop/internal/forkspace"
@@ -17,6 +18,7 @@ type AutoMerge struct {
 	checks    []gateCheck
 	selected  map[string]tasks.TaskInstance
 	Candidate tasks.ForkCandidate
+	conflict  *autoConflict
 }
 
 func (c *Control) PlanAutoMerge(repo string, queues, ids []string) (*AutoMerge, error) {
@@ -78,18 +80,59 @@ func autoClean(repo string) error {
 	return nil
 }
 
+// Only our own aborted merge can grant one pass through the private rebase
+// loop. A pending request left by another command is never consent.
+type autoConflict struct {
+	error
+	request tasks.ForkCandidateRebase
+}
+
+func (e *autoConflict) Unwrap() error { return e.error }
+
+func (a *AutoMerge) RetryConflict(err error) bool {
+	conflict, ok := err.(*autoConflict)
+	if !ok || a.conflict != nil {
+		return false
+	}
+	a.conflict = conflict
+	return true
+}
+
+// CheckResolution runs after the loop has reclaimed its controller. A fresh
+// publication must replace the previous candidate before Land can succeed.
+func (a *AutoMerge) CheckResolution(repo, ws string, identity forkspace.Identity) error {
+	if a == nil || a.conflict == nil {
+		return nil
+	}
+	if err := checkParentOperation(repo, a.parent, false); err != nil {
+		return err
+	}
+	if err := autoClean(repo); err != nil {
+		return err
+	}
+	if err := checkAutoCandidate(repo, identity.Name, &a.Candidate, a.conflict); err != nil {
+		return err
+	}
+	if identity != a.Candidate.Fork || !candidateWorkspaceIntact(ws, identity.Name, a.Candidate) {
+		return errors.New("fork changed before automatic conflict resolution")
+	}
+	a.Candidate = tasks.ForkCandidate{}
+	return nil
+}
+
 func (a *AutoMerge) Land(repo string, identity forkspace.Identity) error {
 	candidate := a.Candidate
 	if candidate.ID == "" || candidate.Fork != identity || len(candidate.Assignments) != len(a.selected) {
 		return errors.New("the whole group did not finish review, leaving the fork for you")
 	}
+	selected := maps.Clone(a.selected)
 	for _, assignment := range candidate.Assignments {
 		task := assignment.Index.Task
-		want, ok := a.selected[task.Ref.ID]
+		want, ok := selected[task.Ref.ID]
 		if !ok || want.Ref != task.Ref || !want.Generation.SameInstanceAs(task.Generation) {
 			return errors.New("reviewed tasks differ from the original selection")
 		}
-		delete(a.selected, task.Ref.ID)
+		delete(selected, task.Ref.ID)
 	}
 	// Groups execute in parallel, but each checked rebase needs the previous
 	// group's final parent. Ordinary merges still have their normal ref checks.
@@ -123,8 +166,8 @@ func (a *AutoMerge) Land(repo string, identity forkspace.Identity) error {
 	return nil
 }
 
-// Called under the fork lifecycle lock before fetching or recovering a land journal.
-func checkAutoCandidate(repo, name string, expected *tasks.ForkCandidate) error {
+// Called under the fork lifecycle lock or with the loop controller reserved.
+func checkAutoCandidate(repo, name string, expected *tasks.ForkCandidate, retry *autoConflict) error {
 	identity, ok, err := forkspace.ReadGeneration(repo, name)
 	if err != nil || !ok || identity != expected.Fork {
 		return errors.Join(errors.New("fork changed since review"), err)
@@ -132,8 +175,8 @@ func checkAutoCandidate(repo, name string, expected *tasks.ForkCandidate) error 
 	if _, pending, err := readLandIntent(repo, identity); err != nil || pending {
 		return errors.Join(errors.New("cannot resume a previous merge automatically"), err)
 	}
-	if _, pending, err := tasks.ReadForkCandidateRebase(repo, identity); err != nil || pending {
-		return errors.Join(errors.New("the fork needs a rebase before automatic merge"), err)
+	if current, pending, err := tasks.ReadForkCandidateRebase(repo, identity); err != nil || pending != (retry != nil) || pending && current != retry.request {
+		return errors.Join(errors.New("fork rebase request changed before automatic merge"), err)
 	}
 	current, ok, err := tasks.ReadForkCandidate(repo, identity)
 	if err != nil || !ok || !reflect.DeepEqual(current, *expected) {

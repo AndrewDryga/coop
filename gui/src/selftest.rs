@@ -562,6 +562,18 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         waits && s.presets.editing(cx).0
     });
     check("a restart keeps a preset's unsaved change", kept.unwrap_or(false));
+    let _ = window.update(cx, |s, window, cx| s.stage_presets("effort", window, cx));
+    let pinned = press_drawn(cx, "preset account work").await;
+    let _ = window.update(cx, |s, window, cx| s.stage_presets("helper", window, cx));
+    let native = press_drawn(cx, "preset provider codex").await;
+    check("Codex has its own account picker and keeps the helper effort", pinned && native && window.update(cx, |s, _, _| {
+        s.presets.edited_target(1).is_some_and(|r| r.agent == "codex" && r.accounts == ["work"] && r.effort == "xhigh")
+    }).unwrap_or(false));
+    let _ = window.update(cx, |s, window, cx| s.stage_presets("helper", window, cx));
+    let custom = press_drawn(cx, "preset provider openrouter").await;
+    check("OpenRouter is a helper provider with its own models", custom && window.update(cx, |s, _, _| {
+        s.presets.edited_target(1).is_some_and(|r| r.accounts == ["openrouter"] && !r.model.is_empty())
+    }).unwrap_or(false));
     let gone = window.update(cx, |s, _, cx| s.presets.lose_picked(cx));
     check("an edited preset whose files are gone stays in view", gone.unwrap_or(false));
     let _ = window.update(cx, |s, _, cx| {
@@ -6544,6 +6556,14 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         "a click on the first row of a merged release label's list shows the tasks of its newest tag",
         picked == Some(model::ReleasePick::Tag("atlas-api".into(), "v2.3.0".into())),
     );
+    let _ = window.update(cx, |shell, _, cx| shell.show_agent("atlas-api", cx));
+    let automatic = |cx: &mut gpui::AsyncApp| window.update(cx, |s, _, _| s.project_threads.get("atlas-api").map(|t| t.automatic())).ok().flatten();
+    let off = automatic(cx) == Some(false);
+    let opened = press_drawn(cx, "agent quick settings").await;
+    let enabled = press_drawn(cx, "agent auto forks").await && automatic(cx) == Some(true);
+    let disabled = press_drawn(cx, "agent auto forks").await && automatic(cx) == Some(false);
+    check("Quick settings opts this conversation in and out of automatic forks", off && opened && enabled && disabled);
+    key(cx, "escape");
     // Escape lets go of the agent drawer's field; a second Escape closes the drawer.
     let _ = window.update(cx, |shell, window, cx| {
         shell.show_agent("atlas-api", cx);
@@ -7444,7 +7464,7 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
             "test -t 0 && test -t 1 && echo terminal; printf '\\033[1mAnswer?\\033[0m [y/N] '; read x; echo \"got $x\"; exit 3".to_string(),
         ];
         let text = std::sync::Arc::new(std::sync::Mutex::new(live::ConsoleText::default()));
-        let ok = match live::spawn_in_terminal("/tmp", &ask) {
+        let ok = match live::spawn_in_terminal("/tmp", &ask, false) {
             Ok((child, terminal, _run)) => {
                 let mut keys = terminal.try_clone().ok();
                 let reader = {

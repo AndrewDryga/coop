@@ -2,8 +2,8 @@
 name: fork-candidate-review-rounds
 description: immutable reviewed fork snapshots, the replayable current manifest, fresh candidate-wide signoff, and zero-ahead merge bookkeeping
 subsystem: fork
-sources: [internal/forkctl/candidate_drift.go, internal/tasks/candidate.go, internal/tasks/fork_feedback.go, internal/tasks/candidate_rounds.go, internal/tasks/candidate_rework.go, internal/tasks/projection.go, internal/cli/fork_cmd.go, internal/forkctl/merge.go, internal/forkctl/land.go, internal/loop/prompts.go, internal/loop/rebase.go, internal/box/rebase_checkout.go, internal/forkspace/check_copy.go, internal/tasks/candidate_rebase.go, internal/tasks/candidate_merges.go, internal/forkctl/candidate_merges.go, internal/forkctl/land_check.go, internal/loop/headcause.go, internal/forkctl/status.go, internal/forkctl/isolated_candidate.go, internal/forkctl/isolated_commands.go, internal/cli/fork_loop_report.go, internal/forkspace/gitcommand.go, internal/forkctl/review.go, internal/forkctl/host_rebase.go, internal/tasks/fork_own_base.go, internal/forkctl/own_range.go]
-updated: 2026-12-24
+sources: [internal/forkctl/candidate_drift.go, internal/tasks/candidate.go, internal/tasks/fork_feedback.go, internal/tasks/candidate_rounds.go, internal/tasks/candidate_rework.go, internal/tasks/projection.go, internal/cli/fork_cmd.go, internal/forkctl/merge.go, internal/forkctl/land.go, internal/loop/prompts.go, internal/loop/rebase.go, internal/box/rebase_checkout.go, internal/forkspace/check_copy.go, internal/tasks/candidate_rebase.go, internal/tasks/candidate_merges.go, internal/forkctl/candidate_merges.go, internal/forkctl/land_check.go, internal/loop/headcause.go, internal/forkctl/status.go, internal/forkctl/isolated_candidate.go, internal/forkctl/isolated_commands.go, internal/cli/fork_loop_report.go, internal/forkspace/gitcommand.go, internal/forkctl/review.go, internal/forkctl/host_rebase.go, internal/tasks/fork_own_base.go, internal/forkctl/own_range.go, internal/forkctl/automatic.go, internal/cli/fork_merge_conflict_test.go]
+updated: 2026-12-27
 ---
 
 A task fork's land authority is one exact candidate ID, HEAD, tree, assignment set and projection
@@ -303,7 +303,18 @@ known. Rounds published before 2026-12-14 have no `rebase` and show no rebase ro
 converts them. The field is optional at version 1, but a co:op build older than it refuses a round
 that carries it (strict decoding).
 
+With --auto-merge, a successful abort of a conflicting rebase can return
+an autoConflict containing the exact durable request. The foreground command
+releases both locks, checks the fork again with its controller reserved,
+and runs the same private rebase and review path once. Each attempt takes
+fresh configuration from the original inputs. The second Land needs a newly
+published candidate with the original task instances. No resume restores
+this consent.
+
 ## Changelog
+- 2026-12-27 — Followed a conflict through private resolution, repeat review,
+  changed checkout, interruption and second conflict.
+
 
 - 2026-12-24 — Give each check-only attempt a disposable checkout and keep writable rebases on the fork.
 - 2026-12-24 — Keep rebase checks and skipped-commit reports with the exact request their pass read.

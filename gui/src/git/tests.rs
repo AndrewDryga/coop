@@ -226,7 +226,7 @@ fn asks_for_a_password() -> u16 {
 /// waits for it to end.
 fn in_console(dir: &Path, argv: &[&str]) -> Option<i32> {
     let argv: Vec<String> = argv.iter().map(|a| a.to_string()).collect();
-    let (child, terminal, run) = crate::live::spawn_in_terminal(&dir.to_string_lossy(), &argv).unwrap();
+    let (child, terminal, run) = crate::live::spawn_in_terminal(&dir.to_string_lossy(), &argv, false).unwrap();
     let text = Mutex::new(crate::live::ConsoleText::default());
     crate::live::read_terminal(child, terminal, &text);
     drop(run);

@@ -1040,15 +1040,7 @@ func (a *app) forkCreate(args []string) (code int, err error) {
 			}
 			return fc.DetachForkLoop(repo, fa.name, fa.agent, fa.tasks, fa.credential, fa.model, fa.effort, fa.preset, fa.peers, flags, continueCmd, forkIdentity)
 		default:
-			code, err := a.runForkLoop(repo, ws, forkIdentity, fa.agent, fa.tasks, fa.credential, fa.model, fa.effort, peers, fa.network, fa.stopAfterReview, fa.only, false, landing)
-			if code != 0 || err != nil || landing == nil {
-				return code, err
-			}
-			if err := landing.Land(repo, forkIdentity); err != nil {
-				return 1, err
-			}
-			ui.OK("Merged fork %s after review and project checks", fa.name)
-			return 0, nil
+			return a.foregroundForkLoop(repo, ws, forkIdentity, fa, peers, landing)
 		}
 	}
 	// Until an agent runs in a fork, a start that stops short (an account that cannot be used, an image
@@ -1715,6 +1707,33 @@ func (a *app) forkLoopContinue(name, agent, model, effort, credential string, qu
 	return forkLoopContinueCommand(name, presetName, forkTarget(agent, model, effort, credential), queues, peers, stopAfterReview, only, detached, network)
 }
 
+func (a *app) foregroundForkLoop(repo, ws string, identity forkspace.Identity, fa forkArgs, peers []agents.Target, landing *forkctl.AutoMerge) (int, error) {
+	// Admission mutates the resolved network configuration. Each pass must
+	// see the original inputs, including after another group has merged.
+	original := a.cfg
+	defer func() { a.cfg = original }()
+	for {
+		if landing != nil {
+			a.cfg = original.Clone()
+		}
+		code, err := a.runForkLoop(repo, ws, identity, fa.agent, fa.tasks, fa.credential, fa.model, fa.effort, peers, fa.network, fa.stopAfterReview, fa.only, false, landing)
+		if code != 0 || err != nil || landing == nil {
+			return code, err
+		}
+		// Land returns after releasing both locks, so other groups can
+		// merge while this agent resolves and reviews the conflict.
+		if err := landing.Land(repo, identity); err != nil {
+			if landing.RetryConflict(err) {
+				ui.Note("Resolving conflicts in fork %s, then reviewing again", identity.Name)
+				continue
+			}
+			return 1, err
+		}
+		ui.OK("Merged fork %s after review and project checks", identity.Name)
+		return 0, nil
+	}
+}
+
 // runForkLoop schedules against the parent project's canonical queue and materializes only its one
 // assigned task inside the fork. The projection runs through the ordinary loop lifecycle, while
 // canonical completion remains host-owned until an exact reviewed generation candidate lands.
@@ -1754,6 +1773,9 @@ func (a *app) runForkLoop(repo, ws string, identity forkspace.Identity, agent st
 	}
 	if err := a.forkctl().PublishWorker(context.Background(), repo, identity, controller, nil); err != nil {
 		return 1, fmt.Errorf("fork %s: resume private work: %w", name, err)
+	}
+	if err := landing.CheckResolution(repo, ws, identity); err != nil {
+		return 1, err
 	}
 	authorityQueues, err := forkCanonicalQueues(repo, queues)
 	if err != nil {

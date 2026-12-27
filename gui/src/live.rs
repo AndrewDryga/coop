@@ -7272,7 +7272,7 @@ fn desktop_lifetime() -> std::io::Result<std::os::fd::RawFd> {
 /// as it does at a terminal. Returns the process and the terminal's other end: what the command
 /// prints is read from it, and what is written to it is typed at the command. The `Run` is kept
 /// until the process has ended.
-pub fn spawn_in_terminal(dir: &str, argv: &[String]) -> std::io::Result<(std::process::Child, std::fs::File, crate::git::Run)> {
+pub fn spawn_in_terminal(dir: &str, argv: &[String], idle_build: bool) -> std::io::Result<(std::process::Child, std::fs::File, crate::git::Run)> {
     use std::os::fd::{AsRawFd, FromRawFd};
     use std::os::unix::process::CommandExt;
     let (mut ours, mut theirs) = (0, 0);
@@ -7294,7 +7294,7 @@ pub fn spawn_in_terminal(dir: &str, argv: &[String]) -> std::io::Result<(std::pr
     let mut run = command_for(dir, argv)?;
     let command = &mut run.command;
     if argv.first().is_some_and(|program| program == "coop") {
-        command.env("COOP_DESKTOP_STARTUP", "1");
+        command.env("COOP_DESKTOP_STARTUP", "1").env("COOP_DESKTOP_IDLE_BUILD", if idle_build { "1" } else { "0" });
     }
     // Keep a copy of the terminal with the cleanup helper. Otherwise the kernel
     // hangs up even a shared server before co:op can check its other consumers.

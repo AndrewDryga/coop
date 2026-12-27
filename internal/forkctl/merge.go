@@ -865,7 +865,7 @@ func (c *Control) mergeOneMode(repo string, plan gatePlan, name string, force, s
 		return mergeOutcome{}, refusal
 	}
 	if plan.expected != nil {
-		if err := checkAutoCandidate(repo, name, plan.expected); err != nil {
+		if err := checkAutoCandidate(repo, name, plan.expected, nil); err != nil {
 			return mergeOutcome{}, err
 		}
 	}

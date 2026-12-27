@@ -81,7 +81,8 @@ func (a *app) cmdBuild(args []string) (int, error) {
 	if preview {
 		return a.desktopBuildReview(repo, waiting, os.Stdin, os.Stdout)
 	}
-	release, err := a.desktopBudget().build(context.Background(), rebuild)
+	idle := rebuild && os.Getenv("COOP_DESKTOP_IDLE_BUILD") == "1"
+	release, err := a.desktopBudget().build(context.Background(), idle)
 	if err != nil {
 		return 1, err
 	}

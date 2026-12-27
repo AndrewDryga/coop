@@ -214,6 +214,10 @@ impl State {
         Some((role.prompt.clone(), format!("preset-{}-{}-{}", key.0, key.1, role.role.name)))
     }
 
+    pub fn edited_target(&self, row: usize) -> Option<&Rung> {
+        self.draft()?.roles.get(row)?.role.targets.first()
+    }
+
     /// For the self-test: the open row's field for one more reason to call it.
     pub fn reason_field(&self) -> Option<Entity<TextInput>> {
         Some(self.draft()?.roles.get(self.open?)?.when.clone())
@@ -271,11 +275,8 @@ fn rung_controls(shell: &Shell, w: &World, at: (usize, usize), rung: &Rung, cx: 
     let empty = ModelList::default();
     let own = server_now.map(|s| s.list());
     let models = own.as_ref().or_else(|| shell.models.get(&rung.agent)).unwrap_or(&empty);
-    let who = match (server_now, rung.accounts.as_slice()) {
-        (Some(s), _) => s.label(),
-        (None, [account]) => format!("{}@{account}", rung.agent),
-        _ => rung.agent.clone(),
-    };
+    let who = server_now.map_or_else(|| rung.agent.clone(), |s| s.label());
+    let account_picker = server_now.is_none() && (row == 0 || rung.agent == "codex");
     let who_icon = |agent: &str| agent_icon(agent, RunKind::Run, theme::ICON_SM, theme::text());
     let chevron = || icon(Glyph::OpensBelow, theme::ICON_SM, theme::muted());
     let agent = div()
@@ -299,18 +300,14 @@ fn rung_controls(shell: &Shell, w: &World, at: (usize, usize), rung: &Rung, cx: 
             let servers: Vec<(String, String, String)> = agents.iter()
                 .flat_map(|a| shell.models.get(a).into_iter().flat_map(move |m| m.servers.iter().map(move |s| (a.clone(), s.account.clone(), s.label()))))
                 .collect();
-            let native = w.providers.iter().filter(|p| p.name.eq_ignore_ascii_case("codex"))
-                .flat_map(|p| p.accounts.iter()).filter(|a| a.ok && a.server.is_none())
-                .map(|a| ("codex".to_string(), vec![a.name.clone()], format!("codex@{}", a.name)));
             let choices = agents.into_iter().map(|a| (a.clone(), Vec::new(), a))
-                .chain(native)
                 .chain(servers.into_iter().map(|(a, account, name)| (a, vec![account], name)));
             let rows = choices.enumerate().map(|(i, (agent, accounts, name))| {
-                let same = agent == rung.agent && rung.accounts == accounts;
+                let same = agent == rung.agent && (rung.accounts == accounts || account_picker && accounts.is_empty());
                 let server = shell.models.get(&agent).and_then(|m| m.server(accounts.first().map(String::as_str)));
                 let mark = if server.is_some() { icon(Glyph::Network, theme::ICON_SM, theme::text()) } else { who_icon(&agent) };
                 let model = server.and_then(ModelServer::first);
-                menu_row(("preset-agent-choice", i), Some(mark.into_any_element()), name, None, same).on_click(cx.listener(move |this, _, _, cx| {
+                probe(menu_row(("preset-agent-choice", i), Some(mark.into_any_element()), name.clone(), None, same), || format!("preset provider {name}")).on_click(cx.listener(move |this, _, _, cx| {
                     let next = Rung { agent: agent.clone(), accounts: accounts.clone(), model: model.clone().unwrap_or_default(), ..Default::default() };
                     this.set_rung(at, cx, |rung| {
                         if !same {
@@ -349,8 +346,10 @@ fn rung_controls(shell: &Shell, w: &World, at: (usize, usize), rung: &Rung, cx: 
         .child(
             picker(("preset-effort", id), on(EFFORT_MENU))
                 .px(px(theme::SPACE_6))
-                .child(icon(Glyph::Options, theme::ICON_SM, theme::body()))
-                .when(!on(EFFORT_MENU), |d| d.tipped(format!("Effort: {effort_now}")))
+                .child(icon(Glyph::Options, theme::ICON_SM, if account_picker && !rung.accounts.is_empty() { theme::cyan() } else { theme::body() }))
+                .when(!on(EFFORT_MENU), |d| {
+                    if account_picker { d.tipped("Account and effort") } else { d.tipped(format!("Effort: {effort_now}")) }
+                })
                 .on_click(cx.listener(move |this, _, window, cx| this.preset_menu(EFFORT_MENU, at, window, cx))),
         )
         .when(on(EFFORT_MENU), |d| {
@@ -363,7 +362,23 @@ fn rung_controls(shell: &Shell, w: &World, at: (usize, usize), rung: &Rung, cx: 
                         .on_click(cx.listener(move |this, _, _, cx| this.set_rung(at, cx, |rung| rung.effort = level.into())))
                 })
                 .collect();
-            d.child(gpui::deferred(below("menu-preset-effort", 160., cx).child(menu_head("Effort")).children(rows)).with_priority(OVER))
+            let mut menu = below("menu-preset-effort", if account_picker { theme::MENU_PICKER } else { 160. }, cx);
+            if account_picker {
+                // A native login is a choice within Codex. Changing it keeps the
+                // role's model, effort and speed. Custom servers own their models.
+                let accounts = w.providers.iter().filter(|p| p.name.eq_ignore_ascii_case(&rung.agent))
+                    .flat_map(|p| p.accounts.iter()).filter(|a| a.ok && a.server.is_none());
+                let choices = std::iter::once(None).chain(accounts.map(|a| Some(a.name.clone())));
+                menu = menu.child(menu_head("Account")).children(choices.enumerate().map(|(i, account)| {
+                    let name = account.clone().unwrap_or_else(|| "Automatic".into());
+                    let selected = rung.accounts.as_slice() == account.as_slice();
+                    probe(menu_row(("preset-account", i), None, name.clone(), None, selected), || format!("preset account {name}"))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.set_rung(at, cx, |rung| rung.accounts = account.clone().into_iter().collect())
+                        }))
+                }).collect::<Vec<_>>());
+            }
+            d.child(gpui::deferred(menu.child(menu_head("Effort")).children(rows)).with_priority(OVER))
         });
     div().flex().flex_none().w(px(RUNS)).items_center().gap(px(theme::SPACE_2)).child(agent).child(model).child(effort)
 }

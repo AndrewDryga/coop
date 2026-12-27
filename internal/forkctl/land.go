@@ -464,7 +464,15 @@ func (c *Control) advanceTaskLand(repo, ws, name string, plan gatePlan, intent l
 			if err := tasks.RequestForkCandidateRebaseLocked(repo, intent.Candidate, failed.onto, failed.branch, tasks.RebaseCauseConflict); err != nil {
 				return intent, false, errors.Join(err, failed)
 			}
-			return intent, false, candidateConflictError(name, failed)
+			conflict := candidateConflictError(name, failed)
+			if plan.expected != nil {
+				request, ok, err := tasks.ReadForkCandidateRebase(repo, intent.Candidate.Fork)
+				if err != nil || !ok || request.Cause != tasks.RebaseCauseConflict || request.Onto != failed.onto || request.Branch != failed.branch {
+					return intent, false, errors.Join(conflict, err)
+				}
+				return intent, false, &autoConflict{conflict, request}
+			}
+			return intent, false, conflict
 		}
 		intent.RebasedHead = forkspace.GitOut(ws, "rev-parse", "HEAD")
 		intent.RebasedTree = forkspace.GitOut(ws, "rev-parse", "HEAD^{tree}")

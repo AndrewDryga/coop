@@ -1372,3 +1372,65 @@ func TestForkRebaseCheckPassReplacedRequest(t *testing.T) {
 		})
 	}
 }
+
+func TestAutoMergeResolvesOneConflictAndReviewsAgain(t *testing.T) {
+	for _, scenario := range []string{"resolved", "unresolved", "stopped", "second conflict", "fork changed"} {
+		t.Run(scenario, func(t *testing.T) {
+			// Gate checkouts require canonical paths, including macOS /var.
+			repo, err := filepath.EvalSymlinks(initRepo(t))
+			if err != nil {
+				t.Fatal(err)
+			}
+			ignoreTheQueue(t, repo)
+			commitOnMain(t, repo, "shared.txt", "base\n")
+			const id, other = "2026-12-27-fork-auto", "2026-12-27-fork-manual"
+			seedForkDecisionTask(t, repo, id)
+			seedForkDecisionTask(t, repo, other)
+			a := forkNetworkPreflightApp(t, repo)
+			a.cfg.SetEgress("none")
+			a.cfg.Gate = []string{"true"}
+			ws, identity := setUpForkForDecision(t, repo, "auto")
+			fa := forkArgs{agent: "claude", only: []string{id}}
+			root := filepath.Join(repo, tasks.TasksRoot)
+			plan, err := a.forkctl().PlanAutoMerge(repo, []string{root}, fa.only)
+			if err != nil {
+				t.Fatal(err)
+			}
+			p := sharedFilePasses{t: t, attempts: []rebaseAttempt{rebaseAndResolve}, reportChecks: true, reviewWantsRebaseChecks: true}
+			parent := commitOnMain(t, repo, "shared.txt", "parent\n")
+			switch scenario {
+			case "unresolved":
+				p.attempts[0] = rebaseNothing
+			case "stopped":
+				p.ctrlCIn = "rebase"
+			case "second conflict":
+				p.afterRebase = func(string) { parent = commitOnMain(t, repo, "shared.txt", "next\n") }
+			}
+			a.forkLoopRun = p.run
+			if scenario == "fork changed" {
+				code, err := a.runForkLoop(repo, ws, identity, fa.agent, nil, "", "", "", nil, networkFlags{}, false, fa.only, false, plan)
+				if code != 0 || err != nil || !plan.RetryConflict(plan.Land(repo, identity)) {
+					t.Fatalf("expected retry after conflict: %v", err)
+				}
+				git(t, ws, "commit", "--allow-empty", "-qm", "Unrelated edit")
+				if code, err := a.foregroundForkLoop(repo, ws, identity, fa, nil, plan); code == 0 || err == nil || len(p.rebases) != 0 || !strings.Contains(err.Error(), "fork changed") {
+					t.Fatalf("retry on changed workspace: %d, %v, rebases %d", code, err, len(p.rebases))
+				}
+				return
+			}
+			code, err := a.foregroundForkLoop(repo, ws, identity, fa, nil, plan)
+			landed := scenario == "resolved"
+			item, found, readErr := tasks.CurrentTask(root, id)
+			if (code == 0) != landed || (err == nil) != landed || (forkspace.GitOut(repo, "rev-parse", "HEAD") != parent) != landed ||
+				readErr != nil || !found || (item.State == tasks.StateDone) != landed || p.works != 1 || len(p.rebases) != 1 {
+				t.Fatalf("exit %d: %v, task %v (%v), work %d, rebases %d", code, err, item.State, readErr, p.works, len(p.rebases))
+			}
+			if landed || scenario == "second conflict" {
+				if len(p.reviews) != 2 || p.reviews[0].Head == p.reviews[1].Head || p.reviews[1].RebaseVerification == "" {
+					t.Fatalf("missing fresh checked review: %+v", p.reviews)
+				}
+			}
+			assertForkNetworkTaskUnassigned(t, repo, other)
+		})
+	}
+}

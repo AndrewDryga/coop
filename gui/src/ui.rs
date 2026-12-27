@@ -273,6 +273,12 @@ const CONSOLE_FRESH: Duration = Duration::from_millis(300);
 /// a label of whole seconds never skips one.
 const WORK_TICK: Duration = Duration::from_millis(500);
 
+enum ConsoleRun {
+    Command(Option<OfferKey>),
+    Follow,
+    IdleBuild,
+}
+
 pub struct Console {
     /// What it is for, as its tab says: "Loop · Say hi", "Push · coop".
     pub label: String,
@@ -1814,6 +1820,8 @@ pub struct Shell {
     pub consoles: Vec<Arc<Console>>,
     /// One background attempt while this project reports the same missing build.
     box_attempt: Option<String>,
+    /// Grace for the selected project's first live status, even after a later switch.
+    selected_at: f64,
     /// The boxes a background build was started for, by folder and coop's reason: one that
     /// failed is not built again until that reason changes or a person builds it.
     box_tried: std::collections::HashSet<(String, String)>,
@@ -2000,6 +2008,7 @@ impl Shell {
                             crate::diagnostics::check_memory(&mut pressure);
                             next_memory = std::time::Instant::now() + Duration::from_secs(10);
                         }
+                        this.prepare_focused_box(cx);
                         this.warm_restored_agent(cx);
                         for t in this.project_threads.values() {
                             t.check_switch();
@@ -2007,7 +2016,6 @@ impl Shell {
                         this.forget_threads(cx);
                         this.sweep_queues(cx);
                         this.forget_old_review_results();
-                        this.prepare_focused_box(cx);
                         this.build_waiting_boxes(cx);
                         this.notify_new_needs(cx);
                         let visible = this.focused && !this.dock_full && !this.diagnostics.open && this.setup.is_none();
@@ -2741,6 +2749,7 @@ impl Shell {
             console: None,
             consoles: Vec::new(),
             box_attempt: None,
+            selected_at: now(),
             box_tried: Default::default(),
             console_input,
             sign_in_code: Default::default(),
@@ -2828,8 +2837,8 @@ impl Shell {
                     .agent_open
                     .as_ref()
                     .and_then(|p| self.project_threads.get(p))
-                    .is_some_and(|t| t.busy() || t.state() == crate::acp::State::Preparing)
-                || self.open_thread().is_some_and(|t| t.state() == crate::acp::State::Preparing)
+                    .is_some_and(|t| t.busy() || t.state() == crate::acp::State::Preparing || t.box_wait().is_some())
+                || self.open_thread().is_some_and(|t| t.state() == crate::acp::State::Preparing || t.box_wait().is_some())
                 || self.threads.values().chain(self.fork_threads.values()).any(|t| t.busy())
                 || self.console.as_ref().is_some_and(|c| c.text.lock().is_ok_and(|t| t.exit.is_none())))
     }
@@ -3834,7 +3843,16 @@ impl Shell {
         if self.page == Page::Accounts || (run.is_some() && !per_agent) {
             self.page = Page::Overview;
         }
+        self.selected_at = now();
         live::open_project(project.clone());
+        // The all-project watch can still be processing earlier folders.
+        // Request only the selected folder while its status is missing.
+        if self.mode == Mode::Live && let Some(name) = &project {
+            let world = self.live.world.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(p) = world.project(name).filter(|p| !p.live_status) {
+                live::reread(&p.path);
+            }
+        }
         // Bring the selected reader forward without polling every pending approval and runtime.
         self.live.relist.store(true, Ordering::Relaxed);
         let also = project.as_deref().map(|p| self.worktrees_of(p)).unwrap_or_default();
@@ -4069,6 +4087,9 @@ impl Shell {
             return;
         }
         self.stash_drafts(cx);
+        if self.run_menu == Some("agent-settings") {
+            self.run_menu = None;
+        }
         self.agent_open = project;
         let draft =
             self.agent_open.as_ref().and_then(|p| self.drafts.get(&self.queues.draft_key(&crate::queue::To::Agent(p.clone())))).cloned();
@@ -4805,18 +4826,19 @@ impl Shell {
         follows: bool,
         cx: &mut Context<Self>,
     ) -> Option<Arc<Console>> {
-        self.console_for_offer(label, dir, argv, follows, None, cx)
+        self.launch_console(label, dir, argv, if follows { ConsoleRun::Follow } else { ConsoleRun::Command(None) }, cx)
     }
 
-    fn console_for_offer(
+    fn launch_console(
         &mut self,
         label: &str,
         dir: &str,
         argv: &[String],
-        follows: bool,
-        offer: Option<OfferKey>,
+        kind: ConsoleRun,
         cx: &mut Context<Self>,
     ) -> Option<Arc<Console>> {
+        let follows = matches!(kind, ConsoleRun::Follow);
+        let offer = if let ConsoleRun::Command(key) = kind { key } else { None };
         // A reviewed start's digest and answers are the review the person approved in the panel, not
         // part of what the tab shows: "coop up", "coop up --serve" or "coop up --serve --watch".
         let reviewed = argv.get(1).is_some_and(|a| a == "up") && argv.iter().any(|a| a == "--digest");
@@ -4830,7 +4852,7 @@ impl Shell {
         if follows && let Some(old) = self.consoles.iter().find(|c| c.follows && c.label == label).cloned() {
             self.remove_console(&old);
         }
-        let (child, terminal, run) = match live::spawn_in_terminal(dir, argv) {
+        let (child, terminal, run) = match live::spawn_in_terminal(dir, argv, matches!(kind, ConsoleRun::IdleBuild)) {
             Ok(started) => started,
             Err(err) => {
                 if let Some(key) = offer {
@@ -5140,7 +5162,7 @@ impl Shell {
         let mut rows = Vec::new();
         for p in &w.projects {
             let Some(build) = p.box_build.as_ref() else { continue };
-            if self.active_console(&box_label(&p.name), &p.path).is_some() {
+            if self.box_console(p).is_some() || self.project_threads.get(&p.name).is_some_and(|t| t.spec.dir == p.path && t.preparing_box()) {
                 continue;
             }
             let (why, goes) = if build.automatic() {
@@ -5688,6 +5710,7 @@ impl Shell {
             // where the agent is not the page's own. While the agent works, what it is at follows.
             let name_of = if scoped.is_some() && self.setup.is_none() { "Super Agent".to_string() } else { format!("Super Agent · {}", Self::agent_name(project)) };
             let (says, lit) = match thread {
+                Some(t) if !open && !t.stopping() && let Some(wait) = t.box_wait() => (format!("{name_of} · {}", wait.label), true),
                 Some(t) if t.busy() && !open => (
                     format!(
                         "{name_of} · {}",
@@ -5813,7 +5836,9 @@ impl Shell {
                             .chain(w.projects.iter().filter(|p| p.worktree_of.is_empty()).enumerate().map(|(i, p)| {
                                 let pick = p.name.clone();
                                 let note = self.project_threads.get(&p.name).filter(|t| !t.is_empty()).map(|t| {
-                                    if t.busy() {
+                                    if !t.stopping() && let Some(wait) = t.box_wait() {
+                                        wait.label
+                                    } else if t.busy() {
                                         "answering"
                                     } else if t.unread() {
                                         "replied"
@@ -6648,7 +6673,7 @@ impl Shell {
                     if this.mode == Mode::Demo {
                         this.console(&format!("Building · {project}"), &dir, &argv, false, cx);
                     } else {
-                        this.console_for_offer(&format!("Building · {project}"), &dir, &argv, false, offer, cx);
+                        this.launch_console(&format!("Building · {project}"), &dir, &argv, ConsoleRun::Command(offer), cx);
                     }
                 } else {
                     this.run_for_offer(offer, dir, argv, done, then, cx);
@@ -8013,6 +8038,11 @@ impl Shell {
             return;
         }
         let Some(dir) = self.project_path(&project) else { return };
+        // Don't launch a second rebuild through the holding session.
+        if self.active_console(&box_label(&project), &dir).is_some() {
+            self.warm_project = Some((project, loading_presets));
+            return;
+        }
         // A saved name without a matching account may be a project preset. Resolve
         // that before pick_of falls back to the first signed-in provider.
         let saved = &self.picks.get(&format!("1\t{dir}")).unwrap_or(&self.pick_default).0;
@@ -8935,25 +8965,6 @@ impl Shell {
                                 .text_color(theme::text())
                                 .child(format!("Super Agent · {}", Self::agent_name(&project))),
                         )
-                        .children((!all).then(|| {
-                            let t = thread.clone();
-                            let on = t.automatic();
-                            let tip = if on {
-                                "Turn off automatic forks for future messages. Loops already started continue until you stop them."
-                            } else {
-                                "Let this conversation start parallel task forks and merge them locally after review and project checks. Stops for conflicts or approvals."
-                            };
-                            crate::controls::header_toggle("auto-forks", div().child(icon(Glyph::Fork, theme::ICON_SM, if on { theme::cyan() } else { theme::muted() })),
-                                if on { "Auto forks on" } else { "Auto forks" }, on, true, tip)
-                                .tipped(tip)
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    if !on && (t.busy() || t.sending() != 0 || this.waits_for(&t)) {
-                                        return this.warn("Wait for this conversation’s queued work to finish first.", cx);
-                                    }
-                                    t.set_automatic(!on);
-                                    cx.notify();
-                                }))
-                        }))
                         .children((all && side.is_none()).then(|| {
                             let taking = w.projects.iter().filter(|p| p.worktree_of.is_empty() && self.all_includes(&p.path)).count();
                             let label = if self.all_picking { "Back to the conversation".to_string() } else { format!("{taking} {}", if taking == 1 { "project" } else { "projects" }) };
@@ -8965,6 +8976,7 @@ impl Shell {
                                 }))
                         }))
                         .child(div().flex_1())
+                        .children((!all).then(|| self.agent_settings(thread.clone(), cx)))
                         .child(self.dock_toggle(cx))
                         .child(
                             icon_button("agent-fold", Glyph::Dock, "Collapse")
@@ -9040,6 +9052,40 @@ impl Shell {
                         .children(side),
                 ),
         )
+    }
+
+    fn agent_settings(&self, thread: Arc<crate::acp::Thread>, cx: &mut Context<Self>) -> Div {
+        let on = thread.automatic();
+        let open = self.run_menu == Some("agent-settings");
+        let label = if on { "Quick settings · Auto forks on" } else { "Quick settings" };
+        let button = icon_button("agent-settings", Glyph::Options.at(if on { State::Changed } else { State::Rest }), label)
+            .when(open, |d| d.bg(theme::wash_control_hover()))
+            .on_click(cx.listener(|this, _, _, cx| this.toggle_run_menu("agent-settings", "", cx)));
+        div().relative().flex_none().child(probe(button, || "agent quick settings")).when(open, |d| {
+            let toggle = switch("auto-forks", on, None).on_click(cx.listener(move |this, _, _, cx| {
+                if !on && (thread.busy() || thread.sending() != 0 || this.waits_for(&thread)) {
+                    return this.warn("Wait for this conversation’s queued work to finish first.", cx);
+                }
+                thread.set_automatic(!on);
+                cx.notify();
+            }));
+            let card = crate::pieces::menu_card("menu-agent-settings", theme::MENU_LIST, cx)
+                .top(relative(1.)).right_0().below_gap(theme::SPACE_6)
+                .child(crate::pieces::menu_head("This conversation"))
+                .child(div().px(px(theme::SPACE_8)).py(px(theme::SPACE_8)).flex().flex_col().gap(px(theme::SPACE_6))
+                    .child(div().flex().items_center().gap(px(theme::SPACE_8))
+                        .child(icon(Glyph::Fork, theme::ICON_SM, if on { theme::cyan() } else { theme::muted() }))
+                        .child(div().flex_1().type_md().font_weight(FontWeight::MEDIUM).text_color(theme::text()).child("Auto forks"))
+                        .child(probe(toggle, || "agent auto forks")))
+                    .child(div().type_base().text_color(theme::muted())
+                        .child("Run tasks in parallel forks. Try to resolve conflicts once. Merge locally after review and project checks."))
+                    .child(div().type_sm().text_color(theme::muted()).child(if on {
+                        "Turning this off keeps existing loops running."
+                    } else {
+                        "You still approve new permissions."
+                    })));
+            d.child(gpui::deferred(card).with_priority(3))
+        })
     }
 
     /// The All projects conversation before its first message: what it is for, and questions to
@@ -9364,7 +9410,9 @@ impl Shell {
             );
         }
         // What waits for the person in this project, as on the Needs you page, which has the rest.
-        let needs: Vec<&Need> = w.needs.iter().filter(|n| n.project == project).collect();
+        let building = w.project(project).is_some_and(|p| self.box_console(p).is_some())
+            || self.project_threads.get(project).is_some_and(|t| t.preparing_box());
+        let needs: Vec<&Need> = w.needs.iter().filter(|n| n.project == project && !(building && n.kind == NeedKind::Build)).collect();
         if !needs.is_empty() {
             col = col.child(title("Waiting for you"));
             // One row past the limit is shown, not folded: "+1 more" would take its line anyway.
@@ -11640,21 +11688,29 @@ impl Shell {
         }
         let target = {
             let world = self.live.world.lock().unwrap_or_else(|e| e.into_inner());
-            self.scope.project.as_deref().and_then(|name| world.project(name)).and_then(|p| {
-                let build = p.box_build.as_ref()?;
-                build.automatic().then(|| (p.name.clone(), p.path.clone()))
-            })
+            self.scope.project.as_deref().and_then(|name| world.project(name)).and_then(approved_build)
         };
-        let Some((project, dir)) = target else {
+        let Some((project, dir, reason)) = target else {
             self.box_attempt = None;
             return;
         };
-        if self.box_attempt.as_ref() != Some(&dir) {
-            self.box_attempt = Some(dir.clone());
-            if self.active_console(&box_label(&project), &dir).is_none() {
-                let argv = ["coop", "build", "--approved-only"].map(String::from);
-                self.start_box_build(&project, &dir, &argv, cx);
+        if self.box_attempt.as_ref() == Some(&dir) {
+            return;
+        }
+        if let Some(thread) = self.project_threads.get(&project).filter(|t| t.spec.dir == dir) {
+            if matches!(thread.state(), crate::acp::State::Preparing | crate::acp::State::Starting) && thread.box_wait().is_none() {
+                return;
             }
+            if thread.box_wait().is_some() {
+                self.box_tried.insert((dir.clone(), reason));
+                self.box_attempt = Some(dir);
+                return;
+            }
+        }
+        self.box_attempt = Some(dir.clone());
+        self.box_tried.insert((dir.clone(), reason));
+        if self.active_console(&box_label(&project), &dir).is_none() {
+            self.start_box_build(&project, &dir, ConsoleRun::Command(None), cx);
         }
     }
 
@@ -11678,19 +11734,27 @@ impl Shell {
         if self.mode != Mode::Live || self.setup.is_some() || crate::HIDDEN_WINDOW.load(Ordering::Relaxed) {
             return;
         }
-        let at_rest = !self.focused && self.preferences.build_idle && !self.box_building();
+        if self.focused || !self.preferences.build_idle || self.restore_project.is_some() || self.box_building() {
+            return;
+        }
+        let selected = self.scope.project.as_deref();
+        if selected.and_then(|p| self.project_threads.get(p)).is_some_and(|t| matches!(t.state(), crate::acp::State::Preparing | crate::acp::State::Starting) || t.preparing_box()) {
+            return;
+        }
         let next = {
             let Ok(world) = self.live.world.try_lock() else { return };
-            background_build(&world, at_rest, &self.box_tried)
+            // Give an uncached selection the first turn, even with the window behind another app.
+            let ready = selection_ready(&world, selected, now() - self.selected_at);
+            background_build(&world, ready, &self.box_tried)
         };
         let Some((project, dir, reason)) = next else { return };
         self.box_tried.insert((dir.clone(), reason));
-        let argv = ["coop", "build", "--approved-only"].map(String::from);
-        self.start_box_build(&project, &dir, &argv, cx);
+        self.start_box_build(&project, &dir, ConsoleRun::IdleBuild, cx);
     }
 
-    fn start_box_build(&mut self, project: &str, dir: &str, argv: &[String], cx: &mut Context<Self>) {
-        if let Some(console) = self.start_console(&box_label(project), dir, argv, false, cx) {
+    fn start_box_build(&mut self, project: &str, dir: &str, kind: ConsoleRun, cx: &mut Context<Self>) {
+        let argv = ["coop", "build", "--approved-only"].map(String::from);
+        if let Some(console) = self.launch_console(&box_label(project), dir, &argv, kind, cx) {
             console.asks_nothing.store(true, Ordering::Relaxed);
             cx.notify();
         }
@@ -11725,7 +11789,7 @@ impl Shell {
             return self.say(format!("Simulated data. On this Mac it would run  {}", shell_line(expected)), cx);
         }
         self.box_attempt = Some(dir.clone());
-        self.start_box_build(project, &dir, expected, cx);
+        self.start_box_build(project, &dir, ConsoleRun::Command(None), cx);
     }
 
     pub fn release(&mut self, project: &str, id: &str, cx: &mut Context<Self>) {
@@ -15355,13 +15419,22 @@ fn running_segment(width: f32, color: Hsla, moves: bool) -> Svg {
     })
 }
 
+fn selection_ready(w: &World, selected: Option<&str>, elapsed: f64) -> bool {
+    selected.is_none_or(|name| w.project(name).is_some_and(|p| p.live_status)) || elapsed >= 20.
+}
+
+fn approved_build(p: &Project) -> Option<(String, String, String)> {
+    let build = p.box_build.as_ref()?;
+    build.automatic().then(|| (p.name.clone(), p.path.clone(), build.reason.clone()))
+}
+
 /// The projects whose box coop builds with no review, in list order, as (name, folder, coop's
 /// reason). Not a project an agent or loop runs in, and not one already tried for that reason.
 fn boxes_to_build(w: &World, tried: &std::collections::HashSet<(String, String)>) -> Vec<(String, String, String)> {
     w.projects
         .iter()
         .filter(|p| !w.runs.iter().any(|r| r.project == p.name))
-        .filter_map(|p| p.box_build.as_ref().filter(|b| b.automatic()).map(|b| (p.name.clone(), p.path.clone(), b.reason.clone())))
+        .filter_map(approved_build)
         .filter(|(_, dir, reason)| !tried.contains(&(dir.clone(), reason.clone())))
         .collect()
 }
@@ -16574,6 +16647,14 @@ mod rail_tests {
         let name = |next: Option<(String, String, String)>| next.map(|n| n.0);
         // The window is active, the setting is off or a build runs: nothing starts.
         assert_eq!(name(background_build(&w, false, &tried)), None);
+        // A restored project lower in the list gets first use of the slot.
+        assert!(!selection_ready(&w, Some("second"), 1.));
+        assert!(selection_ready(&w, None, 1.));
+        assert!(selection_ready(&w, Some("unavailable"), 20.));
+        w.projects[5].live_status = true;
+        assert!(selection_ready(&w, Some("second"), 1.));
+        assert_eq!(name(w.project("second").and_then(approved_build)).as_deref(), Some("second"));
+        assert!(w.project("unreviewed").and_then(approved_build).is_none());
         // At rest: one box, the first approved one in list order.
         assert_eq!(name(background_build(&w, true, &tried)).as_deref(), Some("first"));
         // Tried for this reason: the next one, then none. A failed build is not started again.
