@@ -3361,6 +3361,7 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     check("cmd-7 opens Boxes", state(cx).0 == Page::Boxes);
     // Boxes: coop's helpers are folded, a click opens a log, and a project's
     // services stop and start.
+    let loop_box = "atlas-api-loop-a41c";
     let boxes = |cx: &mut gpui::AsyncApp| {
         window
             .update(cx, |shell, _, _| {
@@ -3370,13 +3371,12 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
                     w.boxes.iter().filter(|b| b.group == "atlas-api" && b.is_service()).count(),
                     shell.show_helpers,
                     shell.tail.as_ref().map(|t| t.lines.lock().map(|l| l.len()).unwrap_or(0)),
-                    w.boxes.len(),
+                    w.boxes.iter().any(|b| b.container == loop_box && b.run.as_deref() == Some("a41c")),
                 )
             })
-            .unwrap_or((0, 0, true, None, 0))
+            .unwrap_or((0, 0, true, None, false))
     };
     check("coop's own helper containers start folded away", boxes(cx).0 > 0 && !boxes(cx).2);
-    let before_stop = boxes(cx).4;
     let diagnostics = |cx: &mut gpui::AsyncApp| window.update(cx, |s, _, _| s.diagnostics.open).unwrap_or(false);
     // Show Diagnostics is the last row of the background work list.
     press_drawn(cx, "strip-work").await;
@@ -3436,18 +3436,18 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         send(cx, vec![]);
         crate::controls::take_place(key)
     };
-    let loop_box = "atlas-api-loop-a41c";
-    if let Some(at) = place(cx, &format!("box-stop {loop_box}")).map(|b| b.center()) {
-        click(cx, f32::from(at.x), f32::from(at.y));
-    }
-    let armed = window.update(cx, |shell, _, _| shell.delete_armed.is_some()).unwrap_or(false);
+    press_drawn(cx, &format!("box-stop {loop_box}")).await;
+    let armed = |cx: &mut gpui::AsyncApp| window.update(cx, |s, _, _| s.delete_waits(&format!("box:{loop_box}"))).unwrap_or(false);
+    check("Stop opens the selected loop’s confirmation", armed(cx));
     key(cx, "tab");
+    let focused = window.update(cx, |_, w, _| crate::controls::focused_tip(w).map(|t| t.0)).ok().flatten();
+    check("Tab focuses the loop’s Stop choice", focused.as_deref() == Some("Stops the loop now. Its task stays in progress."));
     key(cx, "escape");
+    let dismissed = |cx: &mut gpui::AsyncApp| window.update(cx, |s, _, _| s.delete_armed.is_none()).unwrap_or(false);
+    check("Escape dismisses the Stop confirmation", dismissed(cx));
     key(cx, "enter");
-    check(
-        "Escape cancels a focused Stop choice even if Return follows",
-        armed && boxes(cx).4 == before_stop && window.update(cx, |shell, _, _| shell.delete_armed.is_none()).unwrap_or(false),
-    );
+    // Other simulated runs can finish while Diagnostics is open.
+    check("Return after Escape keeps the selected loop running", dismissed(cx) && boxes(cx).4);
     // The row's name, left of its figures and its stop button.
     if let Some(row) = place(cx, &format!("box-false-{loop_box}")) {
         click(cx, f32::from(row.left()) + 120., f32::from(row.center().y));
@@ -6491,10 +6491,11 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     let _ = window.update(cx, |shell, window, cx| {
         shell.task = None;
         shell.demo.update(|w| {
-            // A kind no group gathers: each is a row of its own.
-            if let Some(base) = w.needs.iter().find(|n| n.kind == model::NeedKind::Review).cloned() {
-                w.needs.extend((1..=30).map(|n| model::Need { title: format!("Self-test need {n}"), ..base.clone() }));
-            }
+            // Give the rows their own identity so a simulated fork finishing cannot remove them.
+            w.needs.extend((1..=30).map(|n| model::Need {
+                kind: model::NeedKind::Review, title: format!("Self-test need {n}"), project: "atlas-api".into(),
+                detail: String::new(), since: None, action: "Review", argv: Vec::new(), task: None, fork: None,
+            }));
         });
         shell.go(Page::Needs, cx);
         shell.need_cursor = None;
@@ -6502,14 +6503,13 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     });
     send(cx, Vec::new());
     let in_view = async |cx: &mut gpui::AsyncApp| {
-        let row = drawn_at(any, cx, "chosen need").await;
-        send(cx, Vec::new());
-        let row = crate::controls::take_place("chosen need").or(row.map(|at| gpui::Bounds::new(at, gpui::size(px(0.), px(0.)))));
-        let view = window.update(cx, |s, _, _| s.scroll("needs").handle.bounds()).ok();
-        match (row, view) {
-            (Some(row), Some(view)) => row.top() >= view.top() - px(1.) && row.bottom() <= view.bottom() + px(1.),
-            _ => false,
-        }
+        let _ = crate::controls::take_place("chosen need");
+        draw_until(any, cx, "the chosen need is fully in view", |cx| {
+            let row = crate::controls::take_place("chosen need");
+            let view = window.update(cx, |s, _, _| s.scroll("needs").handle.bounds()).ok();
+            matches!((row, view), (Some(row), Some(view)) if row.size.height > px(0.)
+                && row.top() >= view.top() - px(1.) && row.bottom() <= view.bottom() + px(1.))
+        }).await
     };
     key(cx, "up");
     let bottom = in_view(cx).await;
