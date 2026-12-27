@@ -9,7 +9,6 @@ Run Claude Code, Codex, Antigravity CLI and Grok in a sandbox where they can't r
 
 [![CI](https://github.com/AndrewDryga/coop/actions/workflows/ci.yml/badge.svg)](https://github.com/AndrewDryga/coop/actions/workflows/ci.yml)
 [![Release](https://badgen.net/github/release/AndrewDryga/coop/latest)](https://github.com/AndrewDryga/coop/releases/latest)
-[![Go Report Card](https://goreportcard.com/badge/github.com/AndrewDryga/coop)](https://goreportcard.com/report/github.com/AndrewDryga/coop)
 [![License](https://img.shields.io/github/license/AndrewDryga/coop)](LICENSE)
 
 </div>
