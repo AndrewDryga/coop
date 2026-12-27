@@ -3546,7 +3546,12 @@ func TestFilesystemIgnoredHiddenServiceRuntime(t *testing.T) {
 	liveServiceState(t)
 	root, git := gitrepo.New(t)
 	repo := realPath(t, root)
-	putHostFile(t, repo, ".gitignore", ".vscode/*.json\n", 0644)
+	putHostFile(t, repo, ".gitignore", ".vscode/*.json\n.expert/\n", 0644)
+	putHostFile(t, repo, ".expert/build/marker", "private", 0644)
+	putHostFile(t, repo, "apps/web/priv/asset", "visible", 0644)
+	if err := os.Symlink("../../apps/web/priv", filepath.Join(repo, ".expert/build/priv")); err != nil {
+		t.Fatal(err)
+	}
 	putHostFile(t, repo, ".vscode/settings.json", "tracked", 0644)
 	const tasks = ".vscode/tasks.json"
 	putHostFile(t, repo, tasks, "host", 0644)
@@ -3579,6 +3584,11 @@ func TestFilesystemIgnoredHiddenServiceRuntime(t *testing.T) {
 		}
 		got := composeExec(t, rt, repo, file, "", `python3 - <<'PY'
 from pathlib import Path
+assert Path('/workspace/apps/web/priv/asset').read_text() == 'visible'
+try:
+    Path('/workspace/.expert/build/priv/asset').read_text()
+except (PermissionError, FileNotFoundError): pass
+else: raise AssertionError('generated alias visible')
 def read(name):
     try: return (Path('/workspace/.vscode') / name).read_text() or 'hidden'
     except PermissionError: return 'hidden'

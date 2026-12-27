@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -416,5 +417,65 @@ func TestIgnoredHiddenShareRechecksEligibility(t *testing.T) {
 	})
 	if err == nil || len(SharedHiddenFiles(repo)) != 0 {
 		t.Fatalf("stale exception saved: %v", err)
+	}
+}
+
+func TestIgnoredHiddenServiceGeneratedLinks(t *testing.T) {
+	pinHome(t)
+	repo, _ := gitrepo.New(t)
+	host := t.TempDir()
+	writeRepoFile(t, filepath.Join(repo, ".gitignore"), ".terraform/\n.expert/\n.responder/\n")
+	writeRepoFile(t, filepath.Join(repo, "apps/web/priv/asset"), "public")
+	writeRepoFile(t, filepath.Join(host, "file"), "private")
+	link := func(rel, to string) {
+		t.Helper()
+		name := filepath.Join(repo, rel)
+		if err := os.MkdirAll(filepath.Dir(name), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(to, name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link(".terraform/providers/pkg", host)
+	link(".expert/build/priv", "../../apps/web/priv")
+	link(".responder/tmp/apply_patch", filepath.Join(host, "missing", "codex"))
+	capture := func() (*filesystemSnapshot, error) {
+		return snapshotScope{service: true}.capture(repo, ignoredProfile(repo), nil, nil)
+	}
+	s, err := capture()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.revalidateFull(); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"apps", "apps/web", "apps/web/priv"} {
+		if !slices.Contains(s.policy.Entries, fsfilter.Entry{Path: name, Flags: fsfilter.Folder}) {
+			t.Errorf("unprotected directory %s", name)
+		}
+	}
+	for _, rel := range []string{".terraform/providers/pkg", ".expert/build/priv", ".responder/tmp/apply_patch"} {
+		if !s.secretPaths()[rel] {
+			t.Errorf("%s not hidden", rel)
+		}
+	}
+	if err := os.Rename(filepath.Join(repo, "apps/web/priv"), filepath.Join(repo, "apps/web/old")); err != nil {
+		t.Fatal(err)
+	}
+	writeRepoFile(t, filepath.Join(repo, "apps/web/priv"), "visible")
+	if err := s.revalidateFull(); err == nil {
+		t.Fatal("target changed to file")
+	}
+	link(".terraform/providers/file", filepath.Join(host, "file"))
+	link(".expert/build/other", "../../apps/web/old/asset")
+	link(".expert/build/unclean", "../../apps/web/../web/old")
+	link(".expert/build/missing", "../../apps/web/absent")
+	link(".responder/.env", host)
+	_, err = capture()
+	for _, rel := range []string{".expert/build/priv", ".terraform/providers/file", ".expert/build/other", ".expert/build/unclean", ".expert/build/missing", ".responder/.env"} {
+		if err == nil || !strings.Contains(err.Error(), rel) {
+			t.Errorf("missing refusal for %s: %v", rel, err)
+		}
 	}
 }

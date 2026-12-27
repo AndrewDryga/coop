@@ -167,14 +167,14 @@ func reuseLockedServiceFilesystem(ctx context.Context, rt runtime.Runtime, dir s
 	}
 	// The repository walk comes after the two cheap container checks: after a Docker restart every
 	// stale service record fails those, and should not pay for a full walk first.
-	snapshot, err := captureFilesystemSnapshot(r.Workspace, r.Profile, grants, nil)
+	snapshot, err := snapshotScope{service: true}.capture(r.Workspace, r.Profile, grants, nil)
 	if err != nil {
 		return nil, err
 	}
 	snapshots := []*filesystemSnapshot{snapshot}
 	if plans := shadowPlansFrom(ctx); plans != nil && plans.view != nil {
 		root := plans.view.workspace()
-		extra, err := snapshotScope{shares: &plans.view.shares}.capture(root, ignoredProfile(root), nil, nil)
+		extra, err := snapshotScope{service: true, shares: &plans.view.shares}.capture(root, ignoredProfile(root), nil, nil)
 		if err != nil {
 			return nil, err
 		}

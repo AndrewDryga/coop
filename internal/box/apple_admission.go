@@ -92,7 +92,7 @@ func prepareAppleGuest(ctx context.Context, rt runtime.Runtime, cfg *config.Conf
 		if service && targets[i] == runtime.AppleServiceSource {
 			allowed = nil
 		}
-		snapshot, err := captureRememberedFilesystemSnapshot(ctx, root, profile, allowed, taskViews...)
+		snapshot, err := snapshotScope{service: service}.remembered(ctx, root, profile, allowed, taskViews...)
 		if err != nil {
 			return nil, err
 		}

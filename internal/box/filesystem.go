@@ -113,12 +113,12 @@ func prepareFilesystemAdmission(ctx context.Context, rt runtime.Runtime, roots [
 	if err != nil {
 		return nil, errors.Join(errFilesystemUnsupported, err)
 	}
-	return prepareBoundFilesystemAdmission(ctx, roots, grants, docker, nil)
+	return prepareBoundFilesystemAdmission(ctx, roots, grants, docker, snapshotScope{service: true}, nil)
 }
 
 // Takes ownership of this binding, including on preparation failure. Services
 // retain their independent bindings; only agent selection transfers its own.
-func prepareBoundFilesystemAdmission(ctx context.Context, roots []string, grants [][]string, docker *runtime.Docker, progress func(string), taskViews ...string) (_ *filesystemAdmission, result error) {
+func prepareBoundFilesystemAdmission(ctx context.Context, roots []string, grants [][]string, docker *runtime.Docker, scope snapshotScope, progress func(string), taskViews ...string) (_ *filesystemAdmission, result error) {
 	if len(roots) == 0 || len(roots) > 32 || len(grants) != len(roots) {
 		docker.Close()
 		return nil, errFilesystemUnsupported
@@ -233,7 +233,7 @@ func prepareBoundFilesystemAdmission(ctx context.Context, roots []string, grants
 		for i, root := range roots {
 			// Remember captured identities before publication so a rejected admission
 			// retains old aliases across an ordinary host atomic save and fresh retry.
-			snapshot, err := captureRememberedFilesystemSnapshot(ctx, root, profiles[i], grants[i], taskViews...)
+			snapshot, err := scope.remembered(ctx, root, profiles[i], grants[i], taskViews...)
 			if err != nil {
 				return err
 			}

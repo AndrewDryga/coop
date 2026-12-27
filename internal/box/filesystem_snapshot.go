@@ -148,6 +148,7 @@ type snapshotScope struct {
 	shares       *checkShares
 	gateCheckout *GateCheckout
 	sourceOnly   bool
+	service      bool
 }
 
 type filesystemSnapshot struct {
@@ -400,9 +401,14 @@ func (s *filesystemSnapshot) hiddenLinksStayHidden(inventory *filesystemInventor
 		}
 	}
 	var source *sourceLinks
-	if s.sourceOnly && len(links) > 0 {
-		s.linkTargets = map[string]bool{}
-		source = &sourceLinks{hostFileTree{root: root, inventory: inventory, profile: profile, children: map[string]map[string]string{}}, s.linkTargets}
+	if (s.sourceOnly || s.service) && len(links) > 0 {
+		source = &sourceLinks{hostFileTree: hostFileTree{root: root, inventory: inventory, profile: profile, children: map[string]map[string]string{}}}
+		if s.service {
+			source.folders = flags
+		} else {
+			s.linkTargets = map[string]bool{}
+			source.targets = s.linkTargets
+		}
 	}
 	links = inventory.ignored.linksToCheck(root, links, profile, func(name string) bool { return flags[name]&fsfilter.Secret != 0 }, source)
 	return refuseExposedLinks(root, links, func(rel string) (linkObject, error) {

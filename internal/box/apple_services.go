@@ -499,7 +499,7 @@ volumes:
 		if err != nil {
 			return "", err
 		}
-		snapshot, err := snapshotScope{shares: shares}.capture(root, profile, grants, nil)
+		snapshot, err := snapshotScope{service: true, shares: shares}.capture(root, profile, grants, nil)
 		if err != nil {
 			return "", err
 		}

@@ -36,3 +36,13 @@ An ignored build directory must not prevent an independent checkout from opening
 
 - 2026-12-24 — Compared the kernel policy, mount planner, Compose bind covers, approval
   records and fork snapshots. Mount-only covers still depend on names present at launch.
+
+Service launches must work with ignored tool caches present. Only under a fully
+hidden ignored parent may a generated service link name an existing directory
+or a missing absolute tool tree outside the workspace. Keep the link hidden and
+reserve each in-tree directory component. Reject visible files and implicit
+shares. Check real service startup and reuse as well as the approval preview.
+
+- 2026-12-27 — Checked Docker creation, retained services, Apple guest capture,
+  ordinary mounted boxes and private copies. Keep every refused example in the
+  CLI's capped list, including through Compose errors.

@@ -3,10 +3,10 @@ package cli
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strings"
 	"testing"
 
+	"github.com/AndrewDryga/coop/internal/box"
 	"github.com/AndrewDryga/coop/internal/ui"
 )
 
@@ -18,7 +18,7 @@ func TestLaunchRefusalKeepsEveryLine(t *testing.T) {
 		[2]string{"", "Replace each link with the file it leads to."})
 	lines := []string{"A hidden link leads to a path that is not hidden", ".env is a link to notes.txt.", "id_rsa is a link to docs/notes.txt.",
 		"A file the host saves as .env would be written to notes.txt.", "Replace each link with the file it leads to."}
-	wrapped := fmt.Errorf("prepare services: %w", refusal)
+	wrapped := &box.ComposeRefused{Verb: "run", File: "compose.yaml", Err: refusal}
 	for name, run := range map[string]func() int{
 		"coop up":  func() int { return reportExit(1, upFailed("compose.yaml", wrapped)) },
 		"coop acp": func() int { return reportExit(stoppedQuietly(context.Background(), 1, wrapped)) },

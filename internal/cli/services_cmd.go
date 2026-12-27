@@ -352,13 +352,14 @@ func (a *app) lockServicesStart(ctx context.Context, repo string, p *project.Pro
 // line alone named one link and no fix. Joined with another failure, the whole text of both is kept.
 func upFailed(rel string, err error) error {
 	var refused *box.ComposeRefused
+	var detail *ui.UsageError
 	var notStarted *box.ServicesNotStarted
 	switch {
 	case errors.Is(err, box.ErrNoComposeServices):
 		return reported("Could not start services",
 			fmt.Sprintf("%s defines no services.", rel),
 			"Add services with coop init --services.")
-	case errors.As(err, &refused):
+	case errors.As(err, &refused) && !errors.As(err, &detail):
 		return composeRefusal("Could not start services from "+rel, rel, refused.Err, "coop up")
 	case errors.As(err, &notStarted) && len(notStarted.Failed) > 0:
 		return reported("Could not start services", failedServicesReason(notStarted.Failed),

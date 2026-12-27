@@ -275,6 +275,7 @@ func ignoredHidden(root string, inventory *filesystemInventory, profile fsfilter
 type sourceLinks struct {
 	hostFileTree
 	targets map[string]bool
+	folders map[string]uint32
 }
 
 // Ignored virtual environments often link to the computer's interpreter.
@@ -288,7 +289,7 @@ func (m ignoreMachine) linksToCheck(root string, links []string, profile fsfilte
 	return slices.DeleteFunc(links, func(rel string) bool {
 		parent := path.Dir(rel)
 		underIgnored := m.private(parent, true, profile) && covered(parent)
-		if !underIgnored && (source == nil || !m.private(rel, false, profile)) {
+		if !underIgnored && (source == nil || source.targets == nil || !m.private(rel, false, profile)) {
 			return false
 		}
 		if hidden, err := shadowed(rel); hidden || err != nil {
@@ -305,6 +306,20 @@ func (m ignoreMachine) linksToCheck(root string, links []string, profile fsfilte
 		// including when it appears later, before syncing host edits.
 		if source != nil {
 			if dest := source.resolve(rel); dest.ok {
+				if source.folders != nil {
+					// A service sees the mounted tree. Keep the entire path to a generated
+					// directory a directory, so no writer can replace it with a file.
+					target, err := os.Readlink(filepath.Join(root, rel))
+					if err != nil || target != filepath.Clean(target) || len(dest.links) != 1 || len(dest.missing) != 0 || !source.mode(dest.final).IsDir() {
+						return false
+					}
+					for dir := dest.final; dir != "."; dir = path.Dir(dir) {
+						if source.folders[dir] == 0 {
+							source.folders[dir] = fsfilter.Folder
+						}
+					}
+					return true
+				}
 				if covered(dest.final) {
 					return true
 				}
@@ -335,8 +350,23 @@ func (m ignoreMachine) linksToCheck(root string, links []string, profile fsfilte
 			if source == nil || !errors.Is(err, fs.ErrNotExist) || target != filepath.Clean(target) {
 				return false
 			}
-			_, err = os.Stat(filepath.Dir(target))
-			return errors.Is(err, fs.ErrNotExist)
+			dir := filepath.Dir(target)
+			if _, err = os.Stat(dir); !errors.Is(err, fs.ErrNotExist) {
+				return false
+			}
+			// An outside spelling can point back into the repo via an ancestor.
+			for errors.Is(err, fs.ErrNotExist) && dir != filepath.Dir(dir) {
+				dir = filepath.Dir(dir)
+				resolved, err = filepath.EvalSymlinks(dir)
+			}
+			if err != nil {
+				return false
+			}
+		} else if source != nil && source.folders != nil {
+			info, err := os.Stat(resolved)
+			if err != nil || !info.IsDir() {
+				return false
+			}
 		}
 		_, resolvesInside := checkoutSuffix(base, fsfilter.NormalizeName(resolved, profile))
 		return !resolvesInside
