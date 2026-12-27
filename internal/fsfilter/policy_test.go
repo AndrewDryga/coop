@@ -6,7 +6,6 @@ import (
 	"errors"
 	"io"
 	"math/rand/v2"
-	"slices"
 	"strings"
 	"testing"
 
@@ -167,20 +166,23 @@ func TestCanonicalDecompositionDoesNotInsertStreamSafetyCharacters(t *testing.T)
 func TestKernelPolicyIsVersionedAndPropagatesWriteFailure(t *testing.T) {
 	var out bytes.Buffer
 	policy := Policy{Entries: []Entry{{"key", Secret}}}
-	if err := WriteKernelPolicies(&out, []Policy{policy}, testUnicodeData(t)); err != nil {
+	if err := WriteKernelPolicies(&out, []Policy{policy}); err != nil {
 		t.Fatal(err)
 	}
-	if string(out.Bytes()[:8]) != "COOPFS03" {
+	if out.Len() != 24+8+28+12+len("key") {
+		t.Fatalf("single-path admission = %d bytes, want only the header, profile, path and pin", out.Len())
+	}
+	if string(out.Bytes()[:8]) != "COOPFS04" {
 		t.Fatal("missing version")
 	}
-	var counts [5]uint32
+	var counts [4]uint32
 	if err := binary.Read(bytes.NewReader(out.Bytes()[8:]), binary.LittleEndian, &counts); err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(counts[:2], []uint32{1, 1}) || counts[2] == 0 || counts[3] != 1 || counts[4] != 0 {
+	if counts != [4]uint32{1, 1, 1, 0} {
 		t.Fatalf("invalid section counts %v", counts)
 	}
-	if err := WriteKernelPolicies(failingWriter{}, []Policy{policy}, testUnicodeData(t)); !errors.Is(err, io.ErrClosedPipe) {
+	if err := WriteKernelPolicies(failingWriter{}, []Policy{policy}); !errors.Is(err, io.ErrClosedPipe) {
 		t.Fatalf("lost write failure: %v", err)
 	}
 }

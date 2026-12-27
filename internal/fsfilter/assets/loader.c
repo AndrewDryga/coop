@@ -217,11 +217,6 @@ static int seed_policy(FILE *in, const uint32_t *header, const char *root_path) 
             (key.reserved && (!key.a || key.a > 100000 || key.b > 255 || flags >= (1U << 23)))) { errno = EINVAL; return -1; }
         if (bpf_map_update_elem(paths, &key, &flags, BPF_NOEXIST)) return -1;
     }
-    for (uint32_t i = 0; i < header[2]; i++) {
-        uint32_t key; struct rune_mapping value;
-        if (read_exact(in, &key, sizeof(key)) || read_exact(in, &value, sizeof(value))) return -1;
-        if (key > 0x10ffff || value.ndecomposition > 4 || value.nfold > 4 || value.ccc > 255) { errno = EINVAL; return -1; }
-    }
     for (uint32_t i = 0; i < header[0]; i++) {
         char source[PATH_MAX];
         if (snprintf(source, sizeof(source), "%s/%u", root_path, i+1) >= (int)sizeof(source)) { errno = ENAMETOOLONG; return -1; }
@@ -233,12 +228,12 @@ static int seed_policy(FILE *in, const uint32_t *header, const char *root_path) 
         roots[i] = root;
         if (seed(root, ROOT|CUSTODY, i+1)) return -1;
     }
-    for (uint32_t i = 0; i < header[3]+header[4]; i++) {
+    for (uint32_t i = 0; i < header[2]+header[3]; i++) {
         uint32_t entry[3]; char path[PATH_MAX];
         if (read_exact(in, entry, sizeof(entry))) return -1;
         if (!entry[0] || entry[0] > header[0] || !entry[1] || entry[1] >= sizeof(path) || !entry[2]) { errno = EINVAL; return -1; }
         uint32_t flags = entry[2];
-        if ((i < header[3] && flags & ~(SECRET|READONLY|CUSTODY|FROZEN|LOCAL_FOLDER)) || (i >= header[3] && flags != (GRANTED|READONLY))) { errno = EINVAL; return -1; }
+        if ((i < header[2] && flags & ~(SECRET|READONLY|CUSTODY|FROZEN|LOCAL_FOLDER)) || (i >= header[2] && flags != (GRANTED|READONLY))) { errno = EINVAL; return -1; }
         if (read_exact(in, path, entry[1])) return -1;
         if (memchr(path, 0, entry[1])) { errno = EINVAL; return -1; }
         path[entry[1]] = 0;

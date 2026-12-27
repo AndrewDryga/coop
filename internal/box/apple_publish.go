@@ -75,9 +75,7 @@ func (a *appleAdmission) publisher(mappings []applePort) (*applePublisher, error
 		}
 		a.options = append(a.options, "--label", applePortLabel+strconv.Itoa(m.host)+"="+strconv.Itoa(m.guest))
 	}
-	if err = a.update("Ports", ports); err != nil {
-		return nil, err
-	}
+	a.policy.Ports = ports
 	ready = true
 	return p, nil
 }

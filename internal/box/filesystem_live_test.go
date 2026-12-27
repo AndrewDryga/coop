@@ -2736,7 +2736,11 @@ func TestFilesystemWarmedPublicAliasesRuntime(t *testing.T) {
 		}()
 		launch = func(script string, output io.Writer) (int, error) {
 			args := []string{"run", "--rm", "--network", "none", "--workdir", "/workspace", "-v", repo + ":/workspace"}
-			args = append(args, guard.options...)
+			options, err := guard.launchOptions()
+			if err != nil {
+				return -1, err
+			}
+			args = append(args, options...)
 			args = append(args, image, "python3", "-c", script)
 			return guard.run(ctx, func(child context.Context) (int, error) {
 				return rt.RunInterruptible(child, nil, output, output, args...)

@@ -67,7 +67,7 @@ func Ensure(ctx context.Context, rt runtime.Runtime, local string, out io.Writer
 	}
 	kernel := filepath.Join(dir, "Image-"+kernelHash[:32])
 	image := initImage()
-	if !kernelReady(kernel) {
+	if verifyKernel(kernel) != nil {
 		fmt.Fprintln(out, "Building the Apple Container kernel with filesystem protection (first run)")
 		if err := buildKernel(ctx, rt, dir, kernel, out); err != nil {
 			return Boot{}, err
@@ -93,9 +93,20 @@ func Ensure(ctx context.Context, rt runtime.Runtime, local string, out io.Writer
 
 const kernelHash = "a3ae32034e9b92c95253417197b541eb6499faa75fda3f8087883c1936ab6f99"
 
-func kernelReady(name string) bool {
-	data, err := os.ReadFile(name)
-	return err == nil && digest(data) == kernelHash
+func verifyKernel(name string) error {
+	f, err := os.Open(name)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return err
+	}
+	if fmt.Sprintf("%x", h.Sum(nil)) != kernelHash {
+		return errors.New("invalid arm64 Linux kernel")
+	}
+	return nil
 }
 
 func buildKernel(ctx context.Context, rt runtime.Runtime, state, name string, out io.Writer) error {
@@ -114,17 +125,10 @@ func buildKernel(ctx context.Context, rt runtime.Runtime, state, name string, ou
 		return err
 	}
 	src := filepath.Join(dir, "Image")
-	b, err := os.ReadFile(src)
-	if err != nil {
+	if err = verifyKernel(src); err != nil {
 		return err
 	}
-	if digest(b) != kernelHash {
-		return errors.New("invalid arm64 Linux kernel")
-	}
-	if err = os.Rename(src, name); err != nil {
-		return err
-	}
-	return nil
+	return os.Rename(src, name)
 }
 
 const suffix = `

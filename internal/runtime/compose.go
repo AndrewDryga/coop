@@ -19,8 +19,11 @@ import (
 // operator changes Docker contexts while a terminal approval is open.
 func (r Runtime) FreezeCompose(ctx context.Context) (Runtime, error) {
 	if r.AppleReady() {
-		if err := r.checkAppleBinding(ctx); err != nil {
-			return Runtime{}, err
+		if r.composeDaemon != "" {
+			if err := r.checkAppleBinding(ctx); err != nil {
+				return Runtime{}, err
+			}
+			return r, nil
 		}
 		id, _, err := r.AppleIdentity(ctx)
 		r.composeDaemon = id

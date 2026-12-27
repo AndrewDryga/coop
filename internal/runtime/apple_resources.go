@@ -104,18 +104,20 @@ func (r Runtime) AppleResources(ctx context.Context, kind string, all bool, labe
 			return nil, errors.New("invalid Apple Container resource identity")
 		}
 		seen[id] = true
-		keep := true
-		for k, v := range labels {
-			if actual, ok := row.Configuration.Labels[k]; !ok || v != "" && actual != v {
-				keep = false
-				break
-			}
-		}
-		if keep {
+		if row.matches(labels) {
 			matched = append(matched, row)
 		}
 	}
 	return matched, nil
+}
+
+func (row *AppleResource) matches(labels map[string]string) bool {
+	for k, v := range labels {
+		if actual, ok := row.Configuration.Labels[k]; !ok || v != "" && actual != v {
+			return false
+		}
+	}
+	return true
 }
 
 func (r Runtime) appleBindings(ctx context.Context, labels map[string]string, all, writable bool) ([]BindMount, map[string]MountHolder, error) {
@@ -172,29 +174,38 @@ func appleMountInventory(rows []AppleResource, writable bool) ([]BindMount, map[
 	return binds, holders, nil
 }
 
-func (r Runtime) observeApple(ctx context.Context, labels map[string]string) (ServiceContainerObservation, bool, error) {
+func observeApple(rows []AppleResource, labels map[string]string) (ServiceContainerObservation, bool, error) {
 	var c ServiceContainerObservation
-	rows, err := r.AppleResources(ctx, "container", true, labels)
-	if err != nil || len(rows) == 0 {
-		return c, false, err
+	if len(labels) == 0 {
+		return c, false, errors.New("invalid Apple service ownership")
 	}
-	if len(rows) > 1 {
-		return c, false, errors.New("ambiguous Apple service ownership")
+	var row *AppleResource
+	for i := range rows {
+		if rows[i].matches(labels) {
+			if row != nil {
+				return c, false, errors.New("ambiguous Apple service ownership")
+			}
+			row = &rows[i]
+		}
 	}
-	row := rows[0]
+	if row == nil {
+		return c, false, nil
+	}
 	c.ID, c.Status, c.Running = row.ID, row.Status.State, row.Status.State == "running"
 	if value := row.Configuration.Labels[AppleInstance]; value != "" {
 		if !dockerHexID(value) {
 			return c, false, errors.New("invalid Apple service identity")
 		}
 		c.ID = value
-		if c.Status == "stopped" && labels["com.docker.compose.project"] != "" {
-			witnesses, e := r.AppleResources(ctx, "container", false, map[string]string{
-				"com.docker.compose.project": labels["com.docker.compose.project"], AppleCompleted + value: "true"})
-			if e != nil {
-				return c, false, e
+		if project := labels["com.docker.compose.project"]; c.Status == "stopped" && project != "" {
+			for i := range rows {
+				peer := &rows[i]
+				l := peer.Configuration.Labels
+				if peer.Status.State == "running" && l["com.docker.compose.project"] == project && l[AppleCompleted+value] == "true" {
+					c.Completed = true
+					break
+				}
 			}
-			c.Completed = len(witnesses) > 0
 		}
 	}
 	c.Networks = map[string]bool{}

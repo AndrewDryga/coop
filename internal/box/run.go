@@ -1879,22 +1879,13 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 	if appleGuard != nil {
 		// A private directory already shadows everything below it. Require
 		// the guest to verify exactly the covers in the final mount plan.
-		var covers, private []string
 		for _, m := range mounts {
 			switch m.Kind {
 			case Decoy:
-				covers = append(covers, m.Target)
+				appleGuard.policy.Covers = append(appleGuard.policy.Covers, m.Target)
 			case Private:
-				private = append(private, m.Target)
+				appleGuard.policy.PrivateFolders = append(appleGuard.policy.PrivateFolders, m.Target)
 			}
-		}
-		if len(private) > 0 {
-			if err := appleGuard.update("PrivateFolders", private); err != nil {
-				return -1, err
-			}
-		}
-		if err := appleGuard.update("Covers", covers); err != nil {
-			return -1, err
 		}
 	}
 	if spec.Cache {
@@ -3206,9 +3197,7 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 			if appleGuard == nil {
 				return finish(-1, errors.New("SSH needs Apple VM admission"))
 			}
-			if err := appleGuard.update("SSH", true); err != nil {
-				return finish(-1, err)
-			}
+			appleGuard.policy.SSH = true
 		}
 		if appleGuard != nil {
 			if appleNetwork != nil {
@@ -3220,20 +3209,16 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 					if e != nil {
 						return finish(-1, e)
 					}
-					if e = appleGuard.update("Rules", rules); e != nil {
-						return finish(-1, e)
-					}
+					appleGuard.policy.Rules = rules
 				}
-				if e := appleGuard.update("Direct", true); e != nil {
-					return finish(-1, e)
-				}
+				appleGuard.policy.Direct = true
+				appleGuard.policy.Observe = !spec.CapturedEgress.appleSmoke && !spec.HandshakeOnly
 			}
-			if appleNetwork != nil && !spec.CapturedEgress.appleSmoke && !spec.HandshakeOnly {
-				if e := appleGuard.update("Observe", true); e != nil {
-					return finish(-1, e)
-				}
+			options, err := appleGuard.launchOptions()
+			if err != nil {
+				return finish(-1, err)
 			}
-			spec.ExtraArgs = append(spec.ExtraArgs, appleGuard.options...)
+			spec.ExtraArgs = append(spec.ExtraArgs, options...)
 			tmpDirs = append(tmpDirs, appleGuard.dir)
 		}
 		if appleNetwork != nil {

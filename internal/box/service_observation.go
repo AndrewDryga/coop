@@ -57,8 +57,9 @@ func observedServicePorts(ctx context.Context, rt runtime.Runtime, workspace, co
 		observed []ServicePort
 		problems []error
 	)
+	observe := rt.ServiceObserver(ctx)
 	for _, service := range order {
-		container, found, err := rt.ObserveServiceContainer(ctx, map[string]string{
+		container, found, err := observe(map[string]string{
 			composeProjectLabel:    projectName,
 			composeWorkingDirLabel: workingDir,
 			composeServiceLabel:    service,
@@ -353,27 +354,29 @@ func stackRunning(ctx context.Context, rt runtime.Runtime, repo, file, owner str
 			}
 		}
 	}
+	apple := appleStack{workspace: repo, file: file}
 	var protections map[string]string
 	if bound.AppleReady() {
-		protections, err = appleJoinProtections(ctx, repo, file, data, services, exposedRoots)
+		protections, err = apple.joinProtections(ctx, data, services, exposedRoots)
 		if err != nil {
 			return startedServices{}, false
 		}
 	}
+	observe := bound.ServiceObserver(ctx)
 	for i, service := range services {
 		delete(labels, appleProtectionLabel)
 		if protection := protections[service]; protection != "" {
 			labels[appleProtectionLabel] = protection
 		}
 		labels[composeServiceLabel] = service
-		container, found, err := bound.ObserveServiceContainer(ctx, labels)
+		container, found, err := observe(labels)
 		if i == 0 && !found && err == nil && owner != "" && bound.IsDocker() {
 			alternate, err := privateGitDefinition(ctx, labels[serviceDefinitionLabel], repo, file, data, services)
 			if err != nil || alternate == "" {
 				return startedServices{}, false
 			}
 			labels[serviceDefinitionLabel] = alternate
-			container, found, err = bound.ObserveServiceContainer(ctx, labels)
+			container, found, err = observe(labels)
 			if err != nil {
 				return startedServices{}, false
 			}
@@ -382,11 +385,25 @@ func stackRunning(ctx context.Context, rt runtime.Runtime, repo, file, owner str
 			return startedServices{}, false
 		}
 		published := slices.DeleteFunc(slices.Clone(ports), func(port ServicePort) bool { return port.Service != service })
-		switch {
-		case container.Completed && oneShots[service] && len(published) == 0: // a one-shot step that did its work: `up` would only run it again
-		case bound.AppleReady() && !appleServiceHealthy(ctx, bound, labels, container.ID, data):
-			return startedServices{}, false
-		case !serviceContainerUp(container) || len(eligibleObservedServicePorts(container, "", published)) != len(published):
+		if container.Completed && oneShots[service] && len(published) == 0 {
+			continue // A one-shot step already did its work.
+		}
+		if bound.AppleReady() {
+			var step appleStep
+			if step.health(apple.doc.Services[service].Healthcheck) != nil {
+				return startedServices{}, false
+			}
+			if len(step.check) > 0 {
+				if !step.healthy(ctx, bound, labels, container.ID) {
+					return startedServices{}, false
+				}
+				// A slow probe may have outlived another service.
+				if i+1 < len(services) {
+					observe = bound.ServiceObserver(ctx)
+				}
+			}
+		}
+		if !serviceContainerUp(container) || len(eligibleObservedServicePorts(container, "", published)) != len(published) {
 			return startedServices{}, false
 		}
 	}

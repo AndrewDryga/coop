@@ -90,9 +90,5 @@ func publishPolicy(pipe *os.File, path string, childDone <-chan struct{}) error 
 	if err := decode(path, &policy); err != nil {
 		return err
 	}
-	unicodeData, err := os.ReadFile("/usr/share/coop-fs/unicode.bin")
-	if err != nil {
-		return err
-	}
-	return fsfilter.WriteKernelPolicies(pipe, policy.Roots, unicodeData)
+	return fsfilter.WriteKernelPolicies(pipe, policy.Roots)
 }

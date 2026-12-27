@@ -47,6 +47,12 @@ func normalizerFilesystemImage(t *testing.T, docker *runtime.Docker) string {
     if(argc>1&&(!strcmp(argv[1],"test-gone")||!strcmp(argv[1],"test-signal")))return test_control(argc,argv);`)
 			replace("if(!object||!matching_guards()||bpf_object__load(object))return -1;", `if(!object||!matching_guards()||bpf_object__load(object))return -1;
     if(test_fault("load-exit")){test_snapshot();_exit(42);}`)
+			replace(`FILE *in=fopen("/usr/share/coop-fs/unicode.bin","rb");`, `unsigned char damaged[49]={0};
+    int size=test_fault("table-empty")?0:test_fault("table-tail")?49:test_fault("table-row")?48:-1;
+    if(size==48)damaged[0]=damaged[1]=damaged[2]=255;
+    FILE *in=size<0?fopen("/usr/share/coop-fs/unicode.bin","rb"):fmemopen(damaged,size,"rb");`)
+			replace("if(result){fprintf(stderr,", `if(result && !strncmp(getenv("COOP_TEST_NORMALIZER")?:"","table-",6))test_snapshot();
+    if(result){fprintf(stderr,`)
 			replace("        nattached++;", `        nattached++;
         if(nattached==13&&test_fault("partial")){test_snapshot();_exit(43);}`)
 			replace(`    puts("]}");if(fflush(stdout))return -1;`, `    puts("]}");if(fflush(stdout))return -1;
@@ -66,7 +72,7 @@ func normalizerFilesystemImage(t *testing.T, docker *runtime.Docker) string {
 
 func filesystemNormalizerController(t *testing.T, docker *runtime.Docker, image, fault string) (*filesystemController, []filesystemKernelIdentity) {
 	t.Helper()
-	c := fixtureFilesystemController(t, docker, image, []string{"COOP_TEST_NORMALIZER=" + fault}, "normalizer-ids", fault != "partial" && fault != "load-exit")
+	c := fixtureFilesystemController(t, docker, image, []string{"COOP_TEST_NORMALIZER=" + fault}, "normalizer-ids", fault == "normal" || fault == "controller-death")
 	data := fixtureFilesystemMarker(t, docker, c.record.Container, c.dir, "normalizer-ids")
 	var ids []filesystemKernelIdentity
 	for _, line := range bytes.Split(bytes.TrimSpace(data), []byte{'\n'}) {
@@ -185,16 +191,16 @@ func TestFilesystemNormalizerLifetimeRuntime(t *testing.T) {
 	}
 	defer docker.Close()
 	image := normalizerFilesystemImage(t, docker)
-	for _, fault := range []string{"normal", "partial", "load-exit", "controller-death"} {
+	for _, fault := range []string{"normal", "partial", "load-exit", "controller-death", "table-empty", "table-tail", "table-row"} {
 		t.Run(fault, func(t *testing.T) {
 			c, ids := filesystemNormalizerController(t, docker, image, fault)
 			filesystemNormalizerIdentities(t, ids, fault)
-			if fault == "partial" || fault == "load-exit" {
+			if fault == "partial" || fault == "load-exit" || strings.HasPrefix(fault, "table-") {
 				if c.record.Ready != nil {
 					t.Fatal("partial controller reached READY")
 				}
 				_, err := os.Stat(filepath.Join(c.dir, "birth.json"))
-				if (fault == "load-exit" && !os.IsNotExist(err)) || (fault == "partial" && err != nil) {
+				if (fault != "partial" && !os.IsNotExist(err)) || (fault == "partial" && err != nil) {
 					t.Fatal("unexpected controller birth record", err)
 				}
 			} else {
@@ -371,7 +377,7 @@ func filesystemNormalizerIdentities(t *testing.T, ids []filesystemKernelIdentity
 	switch fault {
 	case "partial":
 		want = 13
-	case "load-exit":
+	case "load-exit", "table-empty", "table-tail", "table-row":
 		want = 0
 	}
 	if len(links) != want {

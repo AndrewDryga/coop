@@ -38,17 +38,34 @@ const serviceContainerFormat = `{"ID":{{json .Id}},"Labels":{{json .Config.Label
 	`"Health":{{with index .State "Health"}}{{json .Status}}{{else}}""{{end}},` +
 	`"Ports":{{json .NetworkSettings.Ports}},"Networks":{{json .NetworkSettings.Networks}}}`
 
+// ServiceObserver is for one read-only pass. Apple lists the whole installation
+// even for one service. Take a new observation after any lifecycle change.
+func (r Runtime) ServiceObserver(ctx context.Context) func(map[string]string) (ServiceContainerObservation, bool, error) {
+	if !r.IsApple() {
+		return func(labels map[string]string) (ServiceContainerObservation, bool, error) {
+			return r.ObserveServiceContainer(ctx, labels)
+		}
+	}
+	rows, err := r.AppleResources(ctx, "container", true, nil)
+	return func(labels map[string]string) (ServiceContainerObservation, bool, error) {
+		if err != nil {
+			return ServiceContainerObservation{}, false, err
+		}
+		if err := ctx.Err(); err != nil {
+			return ServiceContainerObservation{}, false, err
+		}
+		return observeApple(rows, labels)
+	}
+}
+
 // ObserveServiceContainer returns the one container carrying every exact ownership label. No
 // match is a normal false result; duplicate, malformed or unavailable observations fail closed.
 // Both runtime calls are time-bounded and retain at most the declared output cap. A runtime frozen by
 // FreezeCompose asks that daemon through its socket, never the current Docker context, and fails
 // unless the same daemon still answers there once both calls are done.
 func (r Runtime) ObserveServiceContainer(ctx context.Context, labels map[string]string) (ServiceContainerObservation, bool, error) {
-	if r.kind() == runtimeAppleContainer {
-		if len(labels) == 0 {
-			return ServiceContainerObservation{}, false, errors.New("invalid Apple service ownership")
-		}
-		return r.observeApple(ctx, labels)
+	if r.IsApple() {
+		return r.ServiceObserver(ctx)(labels)
 	}
 	if ctx == nil || len(labels) == 0 || len(labels) > 8 {
 		return ServiceContainerObservation{}, false, errors.New("invalid Compose service observation")

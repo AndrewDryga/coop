@@ -242,12 +242,12 @@ func preloadFilesystemImage(t *testing.T, docker *runtime.Docker) string {
 		switch name {
 		case "internal/fsfilter/assets/shared.h":
 			changed++
-			replace("    char magic[8];uint32_t header[5];FILE *in=stdin;", `    const char *fault = getenv("COOP_TEST_FS_FAULT");
+			replace("    char magic[8];uint32_t header[4];FILE *in=stdin;", `    const char *fault = getenv("COOP_TEST_FS_FAULT");
     if (!fault) fault = "";
     int loaded = open("/state/policy-maps-created", O_CREAT|O_EXCL|O_WRONLY|O_CLOEXEC, 0600);
     if (loaded < 0 || close(loaded)) return -1;
     if (!strcmp(fault, "load-exit")) _exit(42);
-    char magic[8];uint32_t header[5];FILE *in=stdin;`)
+    char magic[8];uint32_t header[4];FILE *in=stdin;`)
 			// Publication happens in own_admission, after load_policy has returned.
 			replace(`    custody_phase="publish policy tables";`, `    custody_phase="publish policy tables";
     const char *fault = getenv("COOP_TEST_FS_FAULT");
@@ -286,18 +286,18 @@ func preloadFilesystemImage(t *testing.T, docker *runtime.Docker) string {
             _ = os.WriteFile("/state/child-reaped", nil, 0600)
             for { time.Sleep(time.Hour) }
         }`)
-			replace("return fsfilter.WriteKernelPolicies(pipe, policy.Roots, unicodeData)", `var wire bytes.Buffer
-    if err := fsfilter.WriteKernelPolicies(&wire, policy.Roots, unicodeData); err != nil { return err }
+			replace("return fsfilter.WriteKernelPolicies(pipe, policy.Roots)", `var wire bytes.Buffer
+    if err := fsfilter.WriteKernelPolicies(&wire, policy.Roots); err != nil { return err }
     data := wire.Bytes()
     switch os.Getenv("COOP_TEST_FS_FAULT") {
     case "truncated": data = data[:len(data)-1]
     case "trailing": data = append(data, 1)
     case "stream-pause":
-        if _, err := pipe.Write(data[:28]); err != nil { return err }
+        if _, err := pipe.Write(data[:24]); err != nil { return err }
         if err := os.WriteFile("/state/stream-started", nil, 0600); err != nil { return err }
         for { time.Sleep(time.Hour) }
     }
-    _, err = pipe.Write(data)
+    _, err := pipe.Write(data)
     return err`)
 		}
 		return data

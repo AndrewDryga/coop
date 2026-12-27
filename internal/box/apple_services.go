@@ -368,16 +368,8 @@ func (a *appleStack) launchStep(ctx context.Context, p appleStep, id string) (re
 				return a.review.verify(ctx, a.rt, a.workspace, a.file, a.review.data)
 			}
 		}
-		if p.service.Restart != "" {
-			if err = guard.update("Restart", p.service.Restart); err != nil {
-				return err
-			}
-		}
-		if len(entries) > 0 {
-			if err = guard.update("Subpaths", entries); err != nil {
-				return err
-			}
-		}
+		guard.policy.Restart = p.service.Restart
+		guard.policy.Subpaths = entries
 		return a.startContainer(ctx, p, id, append(args, volumes...), guard)
 	}
 	return a.startContainer(ctx, p, id, append(args, volumes...), nil)
@@ -522,8 +514,7 @@ volumes:
 
 // Compute expectations separately from observation. A shared-lock join
 // may decline a stale VM but only an exclusive start may replace it.
-func appleJoinProtections(ctx context.Context, workspace, file string, data []byte, services, exposed []string) (map[string]string, error) {
-	a := appleStack{workspace: workspace, file: file}
+func (a *appleStack) joinProtections(ctx context.Context, data []byte, services, exposed []string) (map[string]string, error) {
 	if err := yaml.Unmarshal(data, &a.doc); err != nil {
 		return nil, err
 	}
@@ -537,7 +528,7 @@ func appleJoinProtections(ctx context.Context, workspace, file string, data []by
 			continue
 		}
 		if a.dir == "" {
-			dir, err := privateWorkspaceTempDir(workspace, "coop-apple-join-", exposed...)
+			dir, err := privateWorkspaceTempDir(a.workspace, "coop-apple-join-", exposed...)
 			if err != nil {
 				return nil, err
 			}
@@ -620,7 +611,11 @@ func (a *appleStack) startContainer(ctx context.Context, p appleStep, id string,
 		}
 	}
 	if guard != nil {
-		args = append(args, guard.options...)
+		options, err := guard.launchOptions()
+		if err != nil {
+			return err
+		}
+		args = append(args, options...)
 	}
 	args = append(args, p.args...)
 	args = append(args, p.service.Image)
@@ -976,19 +971,7 @@ func (p appleStep) checkDigest() string {
 
 // Only run a check the VM was created with. A modified checkout must
 // never get to inject a command into an already running service.
-func appleServiceHealthy(ctx context.Context, rt runtime.Runtime, labels map[string]string, instance string, data []byte) bool {
-	var doc composeDoc
-	if yaml.Unmarshal(data, &doc) != nil {
-		return false
-	}
-	service, ok := doc.Services[labels[composeServiceLabel]]
-	var p appleStep
-	if !ok || p.health(service.Healthcheck) != nil {
-		return false
-	}
-	if len(p.check) == 0 {
-		return true
-	}
+func (p appleStep) healthy(ctx context.Context, rt runtime.Runtime, labels map[string]string, instance string) bool {
 	match := maps.Clone(labels)
 	match[runtime.AppleInstance] = instance
 	match[appleCheckLabel] = p.checkDigest()

@@ -5,14 +5,19 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"net"
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/egress"
@@ -241,5 +246,72 @@ func TestAppleGuardPlan(t *testing.T) {
 				t.Fatalf("guard %v with %d folders, want %v with %d", guard, len(folders), tc.guard, tc.folders)
 			}
 		})
+	}
+}
+
+func TestAppleBootReleasesTagsBeforeAdmission(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "booted"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	synctest.Test(t, func(t *testing.T) {
+		released := make(chan struct{}, 2)
+		release := func() error { released <- struct{}{}; return nil }
+		var reviewed atomic.Bool
+		a := &appleAdmission{dir: dir, releaseInit: release, releaseClient: release,
+			reviewVolumes: func(context.Context) error { reviewed.Store(true); return nil }}
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		done := make(chan error, 1)
+		go func() { done <- a.admit(ctx, cancel) }()
+		for range 2 {
+			select {
+			case <-released:
+			case <-ctx.Done():
+				t.Fatal("did not release both tags at boot")
+			}
+		}
+		synctest.Wait()
+		if _, err := os.Stat(filepath.Join(dir, "admit")); !os.IsNotExist(err) || reviewed.Load() {
+			t.Fatal("booted alone authorized the guest")
+		}
+		if err := os.WriteFile(filepath.Join(dir, "ready"), nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := <-done; err != nil || !reviewed.Load() || len(released) != 0 {
+			t.Fatal("expected admission after review without a second unpin", err)
+		}
+		if _, err := os.Stat(filepath.Join(dir, "admit")); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+func TestApplePolicyDigestCoversFinalPlan(t *testing.T) {
+	dir := t.TempDir()
+	plan := appleGuestPolicy{Targets: []string{"/workspace"}, Filter: []byte("filter"), Rules: "rules", SSH: true, Observe: true, Direct: true, Ports: []int{8080}}
+	a := &appleAdmission{dir: dir, policy: &plan}
+	opts, err := a.launchOptions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(dir, "policy")
+	body, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got appleGuestPolicy
+	if json.Unmarshal(body, &got) != nil || !reflect.DeepEqual(got, plan) || !slices.Contains(opts, fmt.Sprintf("coop.policy=%x", sha256.Sum256(body))) {
+		t.Fatal("guest plan and launch digest differ")
+	}
+	if opts, err := a.launchOptions(); err == nil || opts != nil {
+		t.Fatal("sealed policy can be replaced")
+	}
+	if current, err := os.ReadFile(file); err != nil || !bytes.Equal(current, body) {
+		t.Fatal("second launch changed the policy", err)
+	}
+	a = &appleAdmission{dir: file, policy: &plan}
+	if opts, err := a.launchOptions(); err == nil || opts != nil {
+		t.Fatal("failed policy write still returned launch options")
 	}
 }

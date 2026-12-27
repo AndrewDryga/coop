@@ -5,20 +5,8 @@ import (
 	"encoding/binary"
 	"io"
 	"reflect"
-	"sync"
 	"testing"
 )
-
-var testUnicode = sync.OnceValues(UnicodeData)
-
-func testUnicodeData(t *testing.T) []byte {
-	t.Helper()
-	data, err := testUnicode()
-	if err != nil {
-		t.Fatal(err)
-	}
-	return data
-}
 
 func TestKernelPolicySeparatesRootsAndIdentityGrants(t *testing.T) {
 	policies := []Policy{
@@ -26,7 +14,7 @@ func TestKernelPolicySeparatesRootsAndIdentityGrants(t *testing.T) {
 		{Profile: Profile{Normalize: true}, Entries: []Entry{{".coopignore", ReadOnly}}},
 	}
 	var out bytes.Buffer
-	if err := WriteKernelPolicies(&out, policies, testUnicodeData(t)); err != nil {
+	if err := WriteKernelPolicies(&out, policies); err != nil {
 		t.Fatal(err)
 	}
 	r := bytes.NewReader(out.Bytes()[8:])
@@ -36,9 +24,9 @@ func TestKernelPolicySeparatesRootsAndIdentityGrants(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	var counts [5]uint32
+	var counts [4]uint32
 	read(&counts)
-	if counts[0] != 2 || counts[3] != 3 || counts[4] != 1 {
+	if counts[0] != 2 || counts[2] != 3 || counts[3] != 1 {
 		t.Fatal(counts)
 	}
 	for i, want := range []uint32{2, 1} {
@@ -72,9 +60,6 @@ func TestKernelPolicySeparatesRootsAndIdentityGrants(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Fatal("denials crossed roots or lost flags")
 	}
-	if _, err := r.Seek(int64(counts[2])*48, io.SeekCurrent); err != nil {
-		t.Fatal(err)
-	}
 	for _, want := range []struct {
 		root  uint32
 		entry Entry
@@ -96,7 +81,7 @@ func TestKernelPolicySeparatesRootsAndIdentityGrants(t *testing.T) {
 
 func TestKernelPolicyRejectsInvalidRootsAndGrants(t *testing.T) {
 	for _, policies := range [][]Policy{nil, make([]Policy, 33), {{Grants: []string{"../outside"}}}, {{Grants: []string{"/absolute"}}}, {{Entries: []Entry{{"key", 16}}}}} {
-		if err := WriteKernelPolicies(io.Discard, policies, testUnicodeData(t)); err == nil {
+		if err := WriteKernelPolicies(io.Discard, policies); err == nil {
 			t.Fatal("accepted invalid policy", policies)
 		}
 	}
@@ -108,18 +93,18 @@ func TestKernelPinPlanDeduplicatesAncestorsAndKeepsEveryGrantLast(t *testing.T) 
 		{Entries: []Entry{{"a", Secret}}, Grants: []string{"a/grant"}},
 	}
 	var out bytes.Buffer
-	if err := WriteKernelPolicies(&out, policies, testUnicodeData(t)); err != nil {
+	if err := WriteKernelPolicies(&out, policies); err != nil {
 		t.Fatal(err)
 	}
 	r := bytes.NewReader(out.Bytes()[8:])
-	var counts [5]uint32
+	var counts [4]uint32
 	if err := binary.Read(r, binary.LittleEndian, &counts); err != nil {
 		t.Fatal(err)
 	}
-	if counts[3] != 6 || counts[4] != 2 {
+	if counts[2] != 6 || counts[3] != 2 {
 		t.Fatal(counts)
 	}
-	if _, err := r.Seek(int64(counts[0])*8+int64(counts[1])*28+int64(counts[2])*48, io.SeekCurrent); err != nil {
+	if _, err := r.Seek(int64(counts[0])*8+int64(counts[1])*28, io.SeekCurrent); err != nil {
 		t.Fatal(err)
 	}
 	want := []struct {
@@ -148,20 +133,13 @@ func TestKernelPinPlanDeduplicatesAncestorsAndKeepsEveryGrantLast(t *testing.T) 
 	}
 }
 
-func TestKernelPolicyRejectsBrokenUnicodeData(t *testing.T) {
-	for _, data := range [][]byte{nil, make([]byte, 47), make([]byte, 20001*48)} {
-		if err := WriteKernelPolicies(io.Discard, []Policy{{}}, data); err == nil {
-			t.Fatal("accepted malformed table")
-		}
-	}
-}
-
 func TestGeneratedUnicodeDataIsDeterministic(t *testing.T) {
 	data, err := UnicodeData()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Equal(data, testUnicodeData(t)) {
+	again, err := UnicodeData()
+	if err != nil || !bytes.Equal(data, again) {
 		t.Fatal("Unicode table generation is nondeterministic")
 	}
 	table, err := UnicodeTable()
@@ -219,15 +197,15 @@ func TestKernelPolicyReservesPathsWithoutPinningThem(t *testing.T) {
 		t.Errorf(".git = %d, want custody only", compiled[key(".git")])
 	}
 	var out bytes.Buffer
-	if err := WriteKernelPolicies(&out, []Policy{policy}, testUnicodeData(t)); err != nil {
+	if err := WriteKernelPolicies(&out, []Policy{policy}); err != nil {
 		t.Fatal(err)
 	}
-	var counts [5]uint32
+	var counts [4]uint32
 	if err := binary.Read(bytes.NewReader(out.Bytes()[8:]), binary.LittleEndian, &counts); err != nil {
 		t.Fatal(err)
 	}
-	if counts[1] != 5 || counts[3] != 3 {
-		t.Fatalf("paths, pins = %d, %d; want 5 paths and pins for .git, config and hooks only", counts[1], counts[3])
+	if counts[1] != 5 || counts[2] != 3 {
+		t.Fatalf("paths, pins = %d, %d; want 5 paths and pins for .git, config and hooks only", counts[1], counts[2])
 	}
 	for _, name := range []string{".git/commondir", ".git/info"} {
 		if bytes.Contains(out.Bytes(), []byte(name)) {
@@ -240,7 +218,7 @@ func TestKernelPolicyReservesPathsWithoutPinningThem(t *testing.T) {
 		{Entries: []Entry{{".git/config", ReadOnly}}, Reserved: []Entry{{".git/config", ReadOnly}}},
 		{Entries: []Entry{{".git/hooks/pre-commit", ReadOnly}}, Reserved: []Entry{{".git/hooks", Frozen}}},
 	} {
-		if err := WriteKernelPolicies(io.Discard, []Policy{bad}, testUnicodeData(t)); err == nil {
+		if err := WriteKernelPolicies(io.Discard, []Policy{bad}); err == nil {
 			t.Errorf("accepted %+v", bad)
 		}
 	}
@@ -272,15 +250,15 @@ func TestKernelPolicyReservesAnAbsentFolder(t *testing.T) {
 		t.Errorf(".claude/hooks = %d, want frozen", got)
 	}
 	var out bytes.Buffer
-	if err := WriteKernelPolicies(&out, []Policy{policy}, testUnicodeData(t)); err != nil {
+	if err := WriteKernelPolicies(&out, []Policy{policy}); err != nil {
 		t.Fatal(err)
 	}
-	var counts [5]uint32
+	var counts [4]uint32
 	if err := binary.Read(bytes.NewReader(out.Bytes()[8:]), binary.LittleEndian, &counts); err != nil {
 		t.Fatal(err)
 	}
-	if counts[3] != 2 {
-		t.Fatalf("pins = %d, want src and src/hook.sh only", counts[3])
+	if counts[2] != 2 {
+		t.Fatalf("pins = %d, want src and src/hook.sh only", counts[2])
 	}
 	if bytes.Contains(out.Bytes(), []byte(".claude")) {
 		t.Error("the absent folder is in the pin plan")
@@ -291,7 +269,7 @@ func TestKernelPolicyReservesAnAbsentFolder(t *testing.T) {
 		{Reserved: []Entry{{".claude", Folder}, {".claude/hooks/pre", ReadOnly}}},
 		{Entries: []Entry{{".claude/skills", ReadOnly}}, Reserved: []Entry{{".claude", Folder}}},
 	} {
-		if err := WriteKernelPolicies(io.Discard, []Policy{bad}, testUnicodeData(t)); err == nil {
+		if err := WriteKernelPolicies(io.Discard, []Policy{bad}); err == nil {
 			t.Errorf("accepted %+v", bad)
 		}
 	}
@@ -304,7 +282,7 @@ func TestKernelPolicyKeepsFolderNameButPinsOnlyCustody(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
-	if err := WriteKernelPolicies(&out, []Policy{p}, testUnicodeData(t)); err != nil {
+	if err := WriteKernelPolicies(&out, []Policy{p}); err != nil {
 		t.Fatal(err)
 	}
 	var pin bytes.Buffer

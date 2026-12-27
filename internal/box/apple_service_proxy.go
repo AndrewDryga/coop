@@ -66,9 +66,7 @@ func removeAppleStack(ctx context.Context, rt runtime.Runtime, project, launch s
 }
 
 func (scope *appleServiceScope) attach(ctx context.Context, name string, guard *appleAdmission, env []string, peers []string) ([]string, error) {
-	if err := guard.update("ProxyPort", 41443); err != nil {
-		return nil, err
-	}
+	guard.policy.ProxyPort = 41443
 	dir, err := os.MkdirTemp("/private/tmp", "coop-tls-")
 	if err != nil {
 		return nil, err
@@ -77,11 +75,7 @@ func (scope *appleServiceScope) attach(ctx context.Context, name string, guard *
 	life, cancel := context.WithCancel(ctx)
 	l := &appleBridge{ctx: life, cancel: cancel, addr: &net.UnixAddr{Net: "unix", Name: socket}, proxy: true, proxySlots: make(chan struct{}, 128)}
 	if len(scope.policy.TLSPorts()) > 0 {
-		if err := guard.update("Direct", true); err != nil {
-			cancel()
-			os.RemoveAll(dir)
-			return nil, err
-		}
+		guard.policy.Direct = true
 		guard.options = append(guard.options, l.direct(dir, scope.meter, name)...)
 	}
 	stop := scope.meter.ServiceProxy(ctx, l, name, scope.policy)

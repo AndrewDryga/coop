@@ -168,10 +168,19 @@ static int load_guards(const char *root) {
     if(bpf_map_update_elem(map_fd("dispatch"),&zero,&depth,BPF_ANY)||bpf_map_freeze(map_fd("dispatch")))return -1;
     if(bpf_map_update_elem(map_fd("scope"),&zero,&group,BPF_ANY)||bpf_map_freeze(map_fd("scope")))return -1;
     for(int i=0;i<4;i++)if(bpf_map_delete_elem(map_fd(policy_names[i]),&controller)&&errno!=ENOENT)return -1;
+    int runes=map_fd("runes");if(runes<0)return -1;
     FILE *in=fopen("/usr/share/coop-fs/unicode.bin","rb");if(!in)return -1;
-    uint32_t key;struct rune_mapping value;
-    while(fread(&key,sizeof(key),1,in)==1)if(read_exact(in,&value,sizeof(value))||bpf_map_update_elem(map_fd("runes"),&key,&value,BPF_NOEXIST)){fclose(in);return -1;}
-    int bad=!feof(in)||ferror(in);fclose(in);if(bad||bpf_map_freeze(map_fd("runes")))return -1;
+    uint32_t key,rows=0;struct rune_mapping value;size_t n;
+    while((n=fread(&key,1,sizeof(key),in))!=0){
+        if(n!=sizeof(key)||++rows>20000||key>0x10ffff||read_exact(in,&value,sizeof(value))||
+           value.ndecomposition>4||value.nfold>4||value.ccc>255){
+            fclose(in);errno=EINVAL;return -1;
+        }
+        if(bpf_map_update_elem(runes,&key,&value,BPF_NOEXIST)){fclose(in);return -1;}
+    }
+    int bad=!feof(in)||ferror(in);fclose(in);
+    if(!rows||bad){errno=EINVAL;return -1;}
+    if(bpf_map_freeze(runes))return -1;
     struct owner_value owner={0};
     if(bpf_map_update_elem(map_fd("owners"),&controller,&owner,BPF_NOEXIST))return -1;
     struct bpf_program *admit=bpf_object__find_program_by_name(object,"admit_owner");
@@ -314,10 +323,10 @@ static void map_json(FILE *out) {
 }
 static int load_policy(const char *sources) {
     custody_phase="read policy";
-    char magic[8];uint32_t header[5];FILE *in=stdin;
-    if(read_exact(in,magic,sizeof(magic))||memcmp(magic,"COOPFS03",8)||read_exact(in,header,sizeof(header))||!header[0]||header[0]>32||header[1]>LIMIT||!header[2]||header[2]>20000||header[3]>LIMIT-header[0]||header[4]>LIMIT-header[0]-header[3]){errno=EINVAL;return -1;}
+    char magic[8];uint32_t header[4];FILE *in=stdin;
+    if(read_exact(in,magic,sizeof(magic))||memcmp(magic,"COOPFS04",8)||read_exact(in,header,sizeof(header))||!header[0]||header[0]>32||header[1]>LIMIT||header[2]>LIMIT-header[0]||header[3]>LIMIT-header[0]-header[2]){errno=EINVAL;return -1;}
     custody_phase="seed policy";
-    pins=calloc(header[0]+header[3]+header[4],sizeof(*pins));if(!pins||seed_policy(in,header,sources))return -1;
+    pins=calloc(header[0]+header[2]+header[3],sizeof(*pins));if(!pins||seed_policy(in,header,sources))return -1;
     fclose(in);
     return 0;
 }

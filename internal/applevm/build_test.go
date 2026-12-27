@@ -21,7 +21,7 @@ func TestAppleBootAssets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !kernelReady(boot.Kernel) || rt.ImageID(boot.Image) == "" {
+	if verifyKernel(boot.Kernel) != nil || rt.ImageID(boot.Image) == "" {
 		t.Fatal("missing boot assets")
 	}
 	t.Log(boot)
@@ -34,7 +34,7 @@ func TestRejectChangedKernel(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if kernelReady(path) {
+	if verifyKernel(path) == nil {
 		t.Fatal("accepted replaced kernel")
 	}
 }

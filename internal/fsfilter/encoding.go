@@ -12,7 +12,7 @@ import (
 
 // WriteKernelPolicies is the private, versioned wire format consumed by the bundled
 // libbpf helper. It contains policy metadata only, never protected file contents.
-func WriteKernelPolicies(w io.Writer, policies []Policy, unicodeData []byte) error {
+func WriteKernelPolicies(w io.Writer, policies []Policy) error {
 	if len(policies) == 0 || len(policies) > 32 {
 		return errors.New("invalid filesystem policy roots")
 	}
@@ -80,18 +80,13 @@ func WriteKernelPolicies(w io.Writer, policies []Policy, unicodeData []byte) err
 	if len(paths) > MaxPaths || len(policies)+entries+grants > MaxPaths {
 		return errors.New("filesystem policy exceeds admission bounds")
 	}
-	// The bundled image owns this table. Reject truncated or unbounded input
-	// before emitting a header. The owner range-checks each row and discards it:
-	// the controller seeds its frozen runes map from unicode.bin itself.
-	if len(unicodeData) == 0 || len(unicodeData)%48 != 0 || len(unicodeData)/48 > 20000 {
-		return errors.New("invalid filesystem Unicode table")
-	}
+	// The controller and VM load their frozen Unicode map from the image.
 	out := bufio.NewWriter(w)
-	if _, err := out.WriteString("COOPFS03"); err != nil {
+	if _, err := out.WriteString("COOPFS04"); err != nil {
 		return err
 	}
 	write := func(v any) error { return binary.Write(out, binary.LittleEndian, v) }
-	if err := write([5]uint32{uint32(len(policies)), uint32(len(paths)), uint32(len(unicodeData) / 48), uint32(entries), uint32(grants)}); err != nil {
+	if err := write([4]uint32{uint32(len(policies)), uint32(len(paths)), uint32(entries), uint32(grants)}); err != nil {
 		return err
 	}
 	for i, policy := range policies {
@@ -138,9 +133,6 @@ func WriteKernelPolicies(w io.Writer, policies []Policy, unicodeData []byte) err
 		if err := write(paths[key]); err != nil {
 			return err
 		}
-	}
-	if _, err := out.Write(unicodeData); err != nil {
-		return err
 	}
 	for i, plan := range plans {
 		names := make([]string, 0, len(plan))

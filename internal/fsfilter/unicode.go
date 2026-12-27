@@ -12,7 +12,7 @@ import (
 )
 
 // UnicodeData is generated once when building the release-owned helper image.
-// Admission copies these immutable wire rows instead of scanning all scalars.
+// Both the shared controller and the Apple VM read it directly from the image.
 func UnicodeData() ([]byte, error) {
 	table, err := UnicodeTable()
 	if err != nil {

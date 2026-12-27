@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	goruntime "runtime"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -99,5 +100,71 @@ esac
 	ids, err := rt.RunningContainerIDsByLabel(t.Context(), "tag", "alpha")
 	if err != nil || !slices.Equal(ids, []string{"first"}) {
 		t.Fatal(ids, err)
+	}
+}
+
+func TestAppleServiceObservationPass(t *testing.T) {
+	dir := t.TempDir()
+	exe := filepath.Join(dir, "container")
+	script := `#!/bin/sh
+cd "$(dirname "$0")"
+echo "$1" >> calls
+case "$1" in
+system) echo '{"paths":{"appRoot":"/store","installRoot":"/usr/local"},"server":{"version":"1.8.0","commit":"test"}}';;
+list) cat rows;;
+*) exit 1;;
+esac
+`
+	if err := os.WriteFile(exe, []byte(script), 0755); err != nil {
+		t.Fatal(err)
+	}
+	write := func(data string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, "rows"), []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	rt, err := (Runtime{Name: exe, appleReady: true}).FreezeCompose(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rt, err = rt.FreezeCompose(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const project = "com.docker.compose.project"
+	instance := strings.Repeat("a", 64)
+	write(fmt.Sprintf(`[{"id":"one","configuration":{"labels":{"%s":"p","service":"job","%s":"%s"}},"status":{"state":"stopped"}},
+{"id":"two","configuration":{"labels":{"%s":"p","service":"web","%s%s":"true"}},"status":{"state":"running"}}]`, project, AppleInstance, instance, project, AppleCompleted, instance))
+	observe := rt.ServiceObserver(ctx)
+	job := map[string]string{project: "p", "service": "job"}
+	c, ok, err := observe(job)
+	if err != nil || !ok || !c.Completed || c.Running || c.ID != instance {
+		t.Fatal(c, ok, err)
+	}
+	if _, ok, err := observe(map[string]string{project: "p"}); err == nil || ok {
+		t.Fatal("ambiguous service accepted")
+	}
+	c, ok, err = observe(map[string]string{project: "p", "service": "web"})
+	if err != nil || !ok || !c.Running {
+		t.Fatal(c, ok, err)
+	}
+	calls, err := os.ReadFile(filepath.Join(dir, "calls"))
+	if err != nil || string(calls) != "system\nsystem\nsystem\nlist\n" {
+		t.Fatalf("expected one status per bind or observation and one list, got %q, %v", calls, err)
+	}
+	write("[]")
+	if _, ok, err := rt.ObserveServiceContainer(ctx, job); err != nil || ok {
+		t.Fatal("reused previous inventory", err)
+	}
+	write("broken")
+	if _, ok, err := rt.ServiceObserver(ctx)(job); err == nil || ok {
+		t.Fatal("accepted broken inventory")
+	}
+	cancel()
+	if _, ok, err := observe(job); !errors.Is(err, context.Canceled) || ok {
+		t.Fatal("used cancelled observation", err)
 	}
 }

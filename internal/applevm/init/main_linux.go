@@ -194,6 +194,11 @@ func admit(config string) error {
 		}
 	}
 	if len(request.Targets) > 0 {
+		// The runtime has opened both images. The host can drop their temporary
+		// tags while the kernel loads the guards. Only "ready" permits admission.
+		if err = os.WriteFile(dir+"/booted", nil, 0600); err != nil {
+			return err
+		}
 		if err = guard(name, request.Filter); err != nil {
 			return err
 		}

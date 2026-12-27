@@ -25,6 +25,7 @@ import (
 // Apple boots a dedicated kernel. The owner, pinned hooks and admission
 // disappear together when that VM stops, including on client cancellation.
 type appleAdmission struct {
+	policy *appleGuestPolicy
 	filesystemAdmission
 	appleBoundary
 	execution                  *appleExecution
@@ -34,8 +35,6 @@ type appleAdmission struct {
 	initID                     string
 	releaseInit, releaseClient func() error
 }
-
-var appleUnicode = sync.OnceValues(fsfilter.UnicodeData)
 
 // Sign-ins, commit message drafts and review repairs have no project folder.
 // They still need the guest guard to enforce a restricted network policy.
@@ -100,13 +99,9 @@ func prepareAppleGuest(ctx context.Context, rt runtime.Runtime, cfg *config.Conf
 		a.snapshots = append(a.snapshots, snapshot)
 		policies = append(policies, snapshot.policy)
 	}
-	table, err := appleUnicode()
-	if err != nil {
-		return nil, err
-	}
 	var filter bytes.Buffer
 	if len(policies) > 0 {
-		if err = fsfilter.WriteKernelPolicies(&filter, policies, table); err != nil {
+		if err = fsfilter.WriteKernelPolicies(&filter, policies); err != nil {
 			return nil, err
 		}
 	}
@@ -126,28 +121,43 @@ func prepareAppleGuest(ctx context.Context, rt runtime.Runtime, cfg *config.Conf
 	if err != nil {
 		return nil, err
 	}
-	body, err := json.Marshal(struct {
-		Targets     []string
-		Filter      []byte
-		Pids        string
-		Rules       string
-		Memory, CPU string
-	}{targets, filter.Bytes(), pids, rules, memory, cpu})
-	if err != nil {
-		return nil, err
-	}
-	if err = os.WriteFile(filepath.Join(dir, "policy"), body, 0600); err != nil {
-		return nil, err
-	}
+	a.policy = &appleGuestPolicy{Targets: targets, Filter: filter.Bytes(), Pids: pids, Rules: rules, Memory: memory, CPU: cpu}
 	alias := "coop-apple-init:" + newAppleLaunchID()
 	a.releaseInit, err = pinAppleTag(ctx, rt, boot.Image, alias, boot.ImageID)
 	if err != nil {
 		return nil, err
 	}
 	a.initID = boot.ImageID
-	a.options = []string{"--kernel", boot.Kernel, "--kernel-arg", "lsm=lockdown,capability,landlock,yama,apparmor,bpf", "--kernel-arg", fmt.Sprintf("coop.policy=%x", sha256.Sum256(body)), "--init-image", alias, "-v", dir + ":/run/coop-admission"}
+	a.options = []string{"--kernel", boot.Kernel, "--kernel-arg", "lsm=lockdown,capability,landlock,yama,apparmor,bpf", "--init-image", alias, "-v", dir + ":/run/coop-admission"}
 	ok = true
 	return a, nil
+}
+
+// The guest verifies the digest of this full request before applying any of it.
+type appleGuestPolicy struct {
+	Targets, Covers, PrivateFolders   []string
+	Filter                            []byte
+	Pids, Rules, Memory, CPU, Restart string
+	Subpaths                          []runtime.AppleSubpath
+	Ports                             []int
+	ProxyPort                         int
+	SSH, Direct, Observe              bool
+}
+
+// Finalize only after the service, network and mount plans have settled.
+func (a *appleAdmission) launchOptions() ([]string, error) {
+	if a.policy == nil {
+		return nil, errors.New("missing or already sealed Apple guest policy")
+	}
+	body, err := json.Marshal(a.policy)
+	if err != nil {
+		return nil, err
+	}
+	if err := os.WriteFile(filepath.Join(a.dir, "policy"), body, 0600); err != nil {
+		return nil, err
+	}
+	a.policy = nil
+	return append(a.options, "--kernel-arg", fmt.Sprintf("coop.policy=%x", sha256.Sum256(body))), nil
 }
 
 // The VM needs a whole number of CPUs, but its workload keeps the
@@ -204,16 +214,29 @@ func (a *appleAdmission) admit(ctx context.Context, stopWorkload context.CancelF
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-poll.C:
-			if _, err := os.Stat(filepath.Join(a.dir, "ready")); err != nil {
-				if os.IsNotExist(err) {
-					continue
-				}
+			_, err := os.Stat(filepath.Join(a.dir, "ready"))
+			if err != nil && !os.IsNotExist(err) {
 				return err
 			}
-			// Both images are open. No temporary image tag should outlive
-			// the supervisor if it dies during an admitted workload.
+			// A protected VM can drop its tags during guard loading. Other
+			// launches send only ready. Neither may admit with live tags.
+			ready := err == nil
+			if !ready {
+				if a.releaseInit == nil {
+					continue
+				}
+				if _, err := os.Stat(filepath.Join(a.dir, "booted")); err != nil {
+					if os.IsNotExist(err) {
+						continue
+					}
+					return err
+				}
+			}
 			if err := a.release(); err != nil {
 				return err
+			}
+			if !ready {
+				continue
 			}
 			for _, s := range a.snapshots {
 				if err := s.revalidateFull(); err != nil {

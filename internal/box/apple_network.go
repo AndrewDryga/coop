@@ -2,13 +2,10 @@ package box
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
 	"net/netip"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -113,41 +110,8 @@ func (a *appleAdmission) firewall(ctx context.Context, rt runtime.Runtime, polic
 	for _, b := range bindings {
 		a.services = append(a.services, networkstate.ServiceAddress{Name: b.Name, RuleID: b.RuleID, Address: b.Address})
 	}
-	rules, err := networkgateway.AppleRules(policy, bindings, extra)
-	if err != nil {
-		return err
-	}
-	return a.update("Rules", rules)
-}
-
-func (a *appleAdmission) update(key string, value any) error {
-	path := filepath.Join(a.dir, "policy")
-	body, err := os.ReadFile(path)
-	if err != nil {
-		return err
-	}
-	var request map[string]json.RawMessage
-	if err = json.Unmarshal(body, &request); err != nil {
-		return err
-	}
-	request[key], err = json.Marshal(value)
-	if err != nil {
-		return err
-	}
-	body, err = json.Marshal(request)
-	if err != nil {
-		return err
-	}
-	if err = os.WriteFile(path, body, 0600); err != nil {
-		return err
-	}
-	for i, arg := range a.options {
-		if strings.HasPrefix(arg, "coop.policy=") {
-			a.options[i] = fmt.Sprintf("coop.policy=%x", sha256.Sum256(body))
-			return nil
-		}
-	}
-	return errors.New("missing VM admission digest")
+	a.policy.Rules, err = networkgateway.AppleRules(policy, bindings, extra)
+	return err
 }
 
 func needsAppleIP(policy *egress.Snapshot) bool {

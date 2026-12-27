@@ -40,23 +40,28 @@ func TrackServiceStarts(ctx context.Context, report func(StartedService)) contex
 // daemon. Even a partially failed up can have left running services behind.
 func trackServiceStarts(ctx context.Context, rt runtime.Runtime, repo, file string, names []string) func() {
 	report, _ := ctx.Value(trackServiceStartsKey{}).(func(StartedService))
-	if report == nil {
+	if report == nil || len(names) == 0 {
 		return func() {}
 	}
 	endpoint, daemon := rt.ComposeBinding()
+	beforeStart := rt.ServiceObserver(ctx)
 	var candidates []StartedService
 	for _, name := range names {
 		service := StartedService{Repo: repo, Directory: filepath.Dir(file), Name: name, Endpoint: endpoint, Daemon: daemon}
-		before, found, err := rt.ObserveServiceContainer(ctx, service.labels())
+		before, found, err := beforeStart(service.labels())
 		if err == nil && (!found || before.Status == "exited" || before.Status == "stopped" || before.Status == "created") {
 			candidates = append(candidates, service)
 		}
 	}
+	if len(candidates) == 0 {
+		return func() {}
+	}
 	return func() {
 		observe, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 		defer cancel()
+		afterStart := rt.ServiceObserver(observe)
 		for _, service := range candidates {
-			after, found, err := rt.ObserveServiceContainer(observe, service.labels())
+			after, found, err := afterStart(service.labels())
 			if err == nil && found && after.Running {
 				service.ID, service.StartedAt = after.ID, after.StartedAt
 				report(service)
