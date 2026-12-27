@@ -1087,7 +1087,7 @@ fn inline(src: &str, flags: u16, link: Option<&str>, out: &mut Rich, base: Optio
                     && !src.contains('`')
                     && !(src.starts_with(|c: char| c.is_ascii_digit()) && src.contains(char::is_whitespace)
                         && !src.contains(['+', '-', '=', '*', '/', '^', '_']))
-                    && !tail.starts_with(|c: char| c.is_ascii_digit() || c == '$')
+                    && !tail.starts_with(|c: char| c.is_alphanumeric() || matches!(c, '$' | '{' | '_'))
                     && !src.ends_with('\\')
                 {
                     settle!();
@@ -1786,6 +1786,9 @@ $$
 \frac{1}{2}
 $$", None);
     assert!(matches!(&example[..], [Block::Text(r), Block::Math { .. }, Block::Math { .. }] if r.text == "Energy E = mc² and xᵢ."));
+    for cmd in ["PATH=$HOME/bin:$PATH", "echo $A:${B}", "echo $A/$_B"] {
+        assert!(matches!(&parse(cmd, None)[..], [Block::Text(r)] if r.text == cmd));
+    }
     let text = r"Pay $5 or $10. Kept `$x^2$` and \$4, $\unknown{x_y}$.";
     let [Block::Text(r)] = &parse(text, None)[..] else { panic!() };
     assert_eq!(r.text, r"Pay $5 or $10. Kept $x^2$ and $4, $\unknown{x_y}$.");
