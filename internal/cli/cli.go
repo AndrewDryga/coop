@@ -563,7 +563,10 @@ func (a *app) dispatch(argv []string) (int, error) {
 	}
 	if sub == "shell" && len(rest) > 0 && rest[0] == "--discard-checkout" {
 		if len(rest) != 2 && (len(rest) != 3 || !ui.HasYes(rest[2:])) {
-			return 2, errors.New("usage: coop shell --discard-checkout ID [--yes]")
+			return 2, &ui.UsageError{
+				Headline: "Choose one saved checkout to discard",
+				Rows:     [][2]string{{"Usage:", "coop shell --discard-checkout ID [--yes]"}, {"List checkouts:", "coop shell --list-checkouts"}},
+			}
 		}
 		repo, err := box.ResolveRepo(a.cfg.RepoOverride)
 		if err != nil {

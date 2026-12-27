@@ -313,6 +313,12 @@ func TestDiscardCheckoutRequiresConfirmation(t *testing.T) {
 	}
 	t.Setenv("PATH", t.TempDir())
 	args := []string{"shell", "--discard-checkout", saved.Key}
+	for _, invalid := range [][]string{args[:2], append(args, "--force")} {
+		var usage *ui.UsageError
+		if code, err := a.dispatch(invalid); code != 2 || !errors.As(err, &usage) {
+			t.Fatalf("bad discard arguments: %d %v", code, err)
+		}
+	}
 	defer ui.AnswerConfirmationsFrom(strings.NewReader("\n"))()
 	if code, err := a.dispatch(args); code != 1 || err == nil {
 		t.Fatalf("bare enter: %d %v", code, err)
