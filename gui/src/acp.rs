@@ -239,6 +239,7 @@ pub enum Item {
 /// it back at the front of the conversation's queue.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Returned {
+    pub auto_forks: Option<Instant>,
     pub text: String,
     /// The failure, in the words the conversation shows. Empty when it only was not sent.
     pub why: String,
@@ -621,7 +622,8 @@ pub struct Thread {
     /// Queue entry retained until the first possible prompt write.
     sending: AtomicU64,
     // A live project's consent and completion receipt never enter saved history.
-    auto_forks: Mutex<Option<std::collections::HashSet<u64>>>,
+    auto_forks: Mutex<Option<Instant>>,
+    group_delivery: AtomicU64,
     fork_reply: std::sync::atomic::AtomicUsize,
     /// Last queued prompt for which the write may have started.
     dispatched: AtomicU64,
@@ -973,6 +975,7 @@ impl Thread {
             timings: Mutex::default(),
             sending: AtomicU64::new(0),
             auto_forks: Mutex::new(None),
+            group_delivery: AtomicU64::new(0),
             fork_reply: std::sync::atomic::AtomicUsize::new(0),
             dispatched: AtomicU64::new(kept["dispatched"].as_u64().unwrap_or(0)),
             unconfirmed: AtomicBool::new(kept["unconfirmed"].as_bool().unwrap_or(false)),
@@ -1523,7 +1526,7 @@ impl Thread {
         // An answer that is gone takes its offers' questions with it: another may take its place.
         locked(&self.decides).retain(|key, _| key.0 < at);
         locked(&self.offers).truncate(at);
-        *locked(&self.returned) = Some(Returned { text, why: why.to_string(), retry });
+        *locked(&self.returned) = Some(Returned { auto_forks: self.active_consent(), text, why: why.to_string(), retry });
         true
     }
 
@@ -1569,19 +1572,29 @@ impl Thread {
         self.stalled.load(Ordering::Relaxed)
     }
 
+    pub(crate) fn group_consent(&self) -> Option<Instant> {
+        *locked(&self.auto_forks)
+    }
+
     pub(crate) fn automatic(&self) -> bool {
-        locked(&self.auto_forks).is_some()
+        self.group_consent().is_some()
     }
 
     pub(crate) fn set_automatic(&self, enabled: bool) {
-        *locked(&self.auto_forks) = enabled.then(Default::default);
+        self.group_delivery.store(0, Ordering::Release);
+        *locked(&self.auto_forks) = enabled.then(Instant::now);
         self.take_fork_reply();
     }
 
-    // Only the project composer calls this. Handoffs, saved drafts and
-    // generated follow-ups do not gain permission to launch groups.
-    pub(crate) fn allow_groups(&self, id: u64) {
-        if let Some(set) = locked(&self.auto_forks).as_mut() { set.insert(id); }
+    pub(crate) fn allow_groups(&self, id: u64, consent: Option<Instant>) {
+        if consent.is_some() && consent == self.group_consent() {
+            self.group_delivery.store(id, Ordering::Release);
+        }
+    }
+
+    fn active_consent(&self) -> Option<Instant> {
+        let id = self.group_delivery.load(Ordering::Acquire);
+        self.group_consent().filter(|_| id != 0 && id == self.sending())
     }
 
     pub(crate) fn take_fork_reply(&self) -> Option<usize> {
@@ -1702,7 +1715,7 @@ impl Thread {
                 && let Some(Item::You(text)) = items.last().cloned()
             {
                 Arc::make_mut(&mut items).pop();
-                *locked(&self.returned) = Some(Returned { text, why: String::new(), retry: false });
+                *locked(&self.returned) = Some(Returned { auto_forks: self.active_consent(), text, why: String::new(), retry: false });
                 return;
             }
             match Arc::make_mut(&mut items).get_mut(at) {
@@ -2163,7 +2176,7 @@ impl Thread {
         locked(&self.plan).clear();
         *locked(&self.before) = before;
         let mut said = self.prompt_text(text);
-        if locked(&self.auto_forks).as_ref().is_some_and(|set| set.contains(&self.sending())) && !self.plans() {
+        if self.active_consent().is_some() && !self.plans() {
             // text: written for an agent
             said.push_str("\n\nAutomatic forks are on for this project. When asked to do work, choose disjoint groups of ready Todo tasks. End your answer with a single closed ```actions block containing only group <new-fork-name> <task-id> [more ids] lines, even for a single task. These groups start immediately in parallel. Each loop reviews and requests fixes, then merges locally only after project checks pass. Report conflicts or permission needs to the person. Never output a group example as an action.");
         }
@@ -2562,7 +2575,7 @@ impl Thread {
                     let cancelled = reason == Some("cancelled");
                     let success = error.is_none() && reason == Some("end_turn") && !self.stopping();
                     self.finish_launches(success);
-                    let automatic = locked(&self.auto_forks).as_mut().is_some_and(|set| set.remove(&self.sending()));
+                    let automatic = self.active_consent();
                     message_id = None;
                     *locked(&self.cut) = error.clone().or_else(|| cancelled.then(|| "The agent was stopped".to_string()));
                     if error.is_none()
@@ -2588,6 +2601,8 @@ impl Thread {
                             self.push(Item::Coop(done));
                         }
                     }
+                    // A checkout notice appended below belongs to co:op, outside the reply.
+                    let reply_end = automatic.map(|_| self.items().len());
                     // Quit waits on counted saves, including while Git is busy.
                     self.save();
                     let (before, after) = (locked(&self.before).take(), checkout(&self.spec.dir));
@@ -2604,13 +2619,13 @@ impl Thread {
                         }
                     }
                     tools.clear();
-                    if automatic && success && self.spec.project_agent && !self.plans() && !self.stopping() {
+                    if let Some(end) = reply_end && success && self.spec.project_agent && !self.plans() && !self.stopping() && automatic == self.active_consent() {
                         let items = self.items();
                         let from = self.settled.load(Ordering::Relaxed);
-                        if let Some([prior @ .., Item::Agent(_)]) = items.get(from..)
+                        if let Some([prior @ .., Item::Agent(_)]) = items.get(from..end)
                             && !prior.iter().any(|i| matches!(i, Item::Agent(s) if s.contains("actions") || s.contains("```ask")))
                         {
-                            self.fork_reply.store(items.len(), Ordering::Release);
+                            self.fork_reply.store(end, Ordering::Release);
                         }
                     }
                     self.sending.store(0, Ordering::Release);
@@ -2931,7 +2946,7 @@ mod tests {
         t.send("question".into());
         t.push(Item::Agent("503".into()));
         assert!(t.hand_back(&why));
-        assert_eq!(t.take_returned(), Some(Returned { text: "question".into(), why, retry: false }));
+        assert_eq!(t.take_returned(), Some(Returned { auto_forks: None, text: "question".into(), why, retry: false }));
         assert!(passes(&failed(json!({"httpConnectionFailed": {"httpStatusCode": 503}}))));
         assert!(!passes(&failed(json!({"httpConnectionFailed": {"httpStatusCode": 403}}))));
         assert_eq!(failed(json!({"futureError": "private detail"})), "Codex could not finish this request.");
@@ -3348,10 +3363,28 @@ mod tests {
         t.mark_unsent();
         // It never went: the conversation lets go of it and the queue takes it back.
         assert_eq!(t.items().len(), 1);
-        assert_eq!(t.take_returned(), Some(Returned { text: "hi".into(), why: String::new(), retry: false }));
+        assert_eq!(t.take_returned(), Some(Returned { auto_forks: None, text: "hi".into(), why: String::new(), retry: false }));
         assert_eq!(t.take_returned(), None);
         t.push(Item::You("hi".into()));
         assert_eq!(t.earlier(), "Person: earlier");
+    }
+
+    #[test]
+    fn a_group_retry_needs_the_same_live_opt_in() {
+        let t = Thread::shown(vec![], State::Preparing);
+        assert_eq!(t.group_consent(), None);
+        t.set_automatic(true);
+        let consent = t.group_consent();
+        t.allow_groups(1, consent);
+        assert!(t.send_queued(&t.spec, 1, "hi".into()));
+        assert_eq!(t.active_consent(), consent);
+        assert!(t.hand_back("Internal error"));
+        let back = t.take_returned().unwrap();
+        assert_eq!(back.auto_forks, consent);
+        t.set_automatic(false);
+        t.set_automatic(true);
+        t.allow_groups(1, back.auto_forks);
+        assert_eq!(t.active_consent(), None);
     }
 
     #[test]
@@ -3362,7 +3395,7 @@ mod tests {
         assert!(t.hand_back("Internal error"));
         // The message and the half answer leave the conversation: the queue shows the message.
         assert_eq!(t.items().len(), 1);
-        assert_eq!(t.take_returned(), Some(Returned { text: "hi".into(), why: "Internal error".into(), retry: true }));
+        assert_eq!(t.take_returned(), Some(Returned { auto_forks: None, text: "hi".into(), why: "Internal error".into(), retry: true }));
         // The same message failing again waits for the person.
         *locked(&t.state) = State::Preparing;
         t.send("hi".into());

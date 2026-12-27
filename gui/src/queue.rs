@@ -51,6 +51,9 @@ impl To {
 /// checkout the files are named from. `id` names it while it waits, whatever its place.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Queued {
+    /// Only live composer messages share the current Auto forks opt-in.
+    /// Delivery IDs can change on a retry or Send now. Drafts omit this.
+    pub auto_forks: Option<std::time::Instant>,
     pub id: u64,
     pub text: String,
     pub files: Vec<(String, String)>,
@@ -331,12 +334,29 @@ pub fn together(messages: &[Queued]) -> Result<Queued, String> {
         }
     }
     let text = messages.iter().map(|m| m.text.as_str()).collect::<Vec<_>>().join(BETWEEN);
-    Ok(Queued { id: last.id, text, files, dir: last.dir.clone() })
+    let auto_forks = last.auto_forks.filter(|_| messages.iter().all(|m| m.auto_forks == last.auto_forks));
+    Ok(Queued { auto_forks, id: last.id, text, files, dir: last.dir.clone() })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn renumbering_preserves_consent_and_combining_never_extends_it() {
+        let mut q = Queues::default();
+        let to = To::Agent("p".into());
+        let now = Some(std::time::Instant::now());
+        let direct = Queued { auto_forks: now, ..msg("start") };
+        q.add(to.clone(), msg("handoff"));
+        let id = q.add(to.clone(), direct.clone());
+        q.send_now(&to, &[id]).unwrap();
+        assert_eq!(together(&q.now(&to)).unwrap().auto_forks, now);
+        q.put_back(to.clone(), direct, "retry");
+        let items = &q.line(&to).unwrap().items;
+        assert_eq!(together(&items[..2]).unwrap().auto_forks, now);
+        assert_eq!(together(items).unwrap().auto_forks, None);
+    }
 
     #[test]
     fn a_returned_message_goes_first_and_holds_its_line() {
@@ -359,7 +379,7 @@ mod tests {
     }
 
     fn msg(text: &str) -> Queued {
-        Queued { id: 0, text: text.into(), files: Vec::new(), dir: String::new() }
+        Queued { auto_forks: None, id: 0, text: text.into(), files: Vec::new(), dir: String::new() }
     }
 
     /// Plays the window's part: sends what is due and records it, as the frame loop does.
@@ -476,7 +496,7 @@ mod tests {
         let mut q = Queues::default();
         let to = To::Task("p".into(), "t".into());
         let files = vec![("a.png".into(), "/p/a.png".into()), ("b.txt".into(), "/p/b.txt".into())];
-        q.add(to.clone(), Queued { id: 0, text: "see [@a.png] and [@b.txt]".into(), files, dir: "/p".into() });
+        q.add(to.clone(), Queued { auto_forks: None, id: 0, text: "see [@a.png] and [@b.txt]".into(), files, dir: "/p".into() });
         q.add(to.clone(), msg("two"));
         q.add(to.clone(), msg("three"));
         let [first, second, third] = ids(&q, &to)[..] else { panic!("three messages") };

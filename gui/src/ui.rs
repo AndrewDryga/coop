@@ -4236,7 +4236,7 @@ impl Shell {
                 let dir = m["dir"].as_str().unwrap_or_default().to_string();
                 let id = self
                     .queues
-                    .restore(to.clone(), crate::queue::Queued { id: m["id"].as_u64().unwrap_or(0), text: text.to_string(), files, dir });
+                    .restore(to.clone(), crate::queue::Queued { auto_forks: None, id: m["id"].as_u64().unwrap_or(0), text: text.to_string(), files, dir });
                 if m["editing"] == true {
                     self.queues.begin_edit(&to, id);
                 }
@@ -8115,9 +8115,9 @@ impl Shell {
             return self.warn("The file or its folder changed. Reattach the files before sending.", cx);
         }
         let to = crate::queue::To::Agent(project.clone());
-        let message = crate::queue::Queued { id: 0, text: written, files: self.agent_files.clone(), dir: thread.spec.dir.clone() };
+        let message = crate::queue::Queued { auto_forks: thread.group_consent(), id: 0, text: written, files: self.agent_files.clone(), dir: thread.spec.dir.clone() };
         self.queues.after(thread.dispatched());
-        thread.allow_groups(self.queues.add(to.clone(), message));
+        self.queues.add(to.clone(), message);
         self.clear_asks(&asked, cx);
         self.agent_files.clear();
         self.agent_input.update(cx, |i, cx| i.set_text("", cx));
@@ -8144,7 +8144,7 @@ impl Shell {
         let to = crate::queue::To::Agent(project.to_owned());
         let waiting = self.queues.waits(&to) || thread.busy();
         self.queues.after(thread.dispatched());
-        self.queues.add(to.clone(), crate::queue::Queued { id: 0, text, files: Vec::new(), dir: thread.spec.dir.clone() });
+        self.queues.add(to.clone(), crate::queue::Queued { auto_forks: None, id: 0, text, files: Vec::new(), dir: thread.spec.dir.clone() });
         if !waiting {
             self.resume_queue(to, cx);
         } else if self.mode == Mode::Live && !self.keep_drafts(cx) {
@@ -8161,7 +8161,7 @@ impl Shell {
     }
 
     /// Sends `text` in the project conversation, with the brief written just before it goes out.
-    fn say_to_agent(&mut self, project: &str, thread: Arc<crate::acp::Thread>, id: u64, text: String) -> bool {
+    fn say_to_agent(&mut self, project: &str, thread: Arc<crate::acp::Thread>, id: u64, text: String, consent: Option<std::time::Instant>) -> bool {
         if self.mode == Mode::Demo {
             thread.push(crate::acp::Item::You(text));
             thread.push(crate::acp::Item::Agent(
@@ -8181,6 +8181,7 @@ impl Shell {
             None => thread,
         };
         self.write_brief(project, &thread);
+        thread.allow_groups(id, consent);
         thread.send_queued(&target, id, text)
     }
 
@@ -8227,13 +8228,12 @@ impl Shell {
             self.warn(format!("{name} is not available. Reattach it before queuing."), cx);
             return true;
         }
-        let message = crate::queue::Queued { id: 0, text: typed.to_string(), files, dir };
+        let message = crate::queue::Queued { auto_forks: thread.as_ref().and_then(|t| t.group_consent()), id: 0, text: typed.to_string(), files, dir };
         let project = matches!(&to, crate::queue::To::Agent(_)) && self.mode == Mode::Live;
         if editing {
             self.finish_queue_edit(&to, Some(message), cx);
         } else {
-            let id = self.queues.add(to.clone(), message);
-            if project && let Some(thread) = thread { thread.allow_groups(id); }
+            self.queues.add(to.clone(), message);
             if offline {
                 self.queues.pause(&to, OFFLINE);
             }
@@ -8463,7 +8463,7 @@ impl Shell {
                     _ => "Not sent. Send it again when you are ready.".to_string(),
                 }
             };
-            let message = crate::queue::Queued { id: 0, text: back.text, files: Vec::new(), dir: thread.spec.dir.clone() };
+            let message = crate::queue::Queued { auto_forks: back.auto_forks, id: 0, text: back.text, files: Vec::new(), dir: thread.spec.dir.clone() };
             self.queues.put_back(to.clone(), message, why);
             if back.retry {
                 self.queue_retry.push((to.clone(), std::time::Instant::now() + RETRY_AFTER));
@@ -8545,7 +8545,7 @@ impl Shell {
             (Some(id), true) => self.edit_queued(to, id, window, cx),
             (Some(id), false) => self.remove_queued(&to, id, cx),
             (None, true) => {
-                let message = crate::queue::Queued { id: 0, text, files: Vec::new(), dir: thread.spec.dir.clone() };
+                let message = crate::queue::Queued { auto_forks: None, id: 0, text, files: Vec::new(), dir: thread.spec.dir.clone() };
                 let id = self.queues.put_back(to.clone(), message, "");
                 self.queues.resume(&to);
                 self.edit_queued(to, id, window, cx);
@@ -8565,7 +8565,7 @@ impl Shell {
         if matches!(to, crate::queue::To::Agent(_)) {
             self.queues.after(thread.dispatched().max(thread.sending()));
         }
-        let message = crate::queue::Queued { id: 0, text: "Continue.".into(), files: Vec::new(), dir: thread.spec.dir.clone() };
+        let message = crate::queue::Queued { auto_forks: None, id: 0, text: "Continue.".into(), files: Vec::new(), dir: thread.spec.dir.clone() };
         self.queues.put_back(to.clone(), message, "");
         self.resume_queue(to, cx);
     }
@@ -8633,7 +8633,7 @@ impl Shell {
             To::Agent(project) => match self.project_threads.get(project).cloned() {
                 Some(thread) if self.agent_available(project, &thread) => {
                     self.use_picks_of(1, project);
-                    self.say_to_agent(project, thread, message.id, text)
+                    self.say_to_agent(project, thread, message.id, text, message.auto_forks)
                 }
                 _ => false,
             },

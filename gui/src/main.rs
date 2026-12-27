@@ -2012,7 +2012,7 @@ fn main() {
                                     if how == "held" {
                                         let to = queue::To::Agent("atlas-api".into());
                                         for text in ["How are you?", "hi", "And the changelog?"] {
-                                            shell.queues.add(to.clone(), queue::Queued { id: 0, text: text.into(), files: Vec::new(), dir: String::new() });
+                                            shell.queues.add(to.clone(), queue::Queued { auto_forks: None, id: 0, text: text.into(), files: Vec::new(), dir: String::new() });
                                         }
                                         shell.queues.pause(&to, "The agent restarted — send your message again.");
                                     }

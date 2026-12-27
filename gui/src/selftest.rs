@@ -6722,7 +6722,7 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     let interrupts = window
         .update(cx, |shell, _, cx| {
             use crate::queue::{BETWEEN, Queued, To};
-            let msg = |text: &str| Queued { id: 0, text: text.into(), files: Vec::new(), dir: String::new() };
+            let msg = |text: &str| Queued { auto_forks: None, id: 0, text: text.into(), files: Vec::new(), dir: String::new() };
             let said = |t: &acp::Thread| -> Vec<String> {
                 t.items().iter().filter_map(|i| match i { acp::Item::You(t) => Some(t.clone()), _ => None }).collect()
             };
@@ -8758,7 +8758,7 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
             .update(cx, |s, _, cx| {
                 let to = crate::queue::To::Agent(KEY.into());
                 let dir = s.project_threads.get(KEY).map(|t| t.spec.dir.clone()).unwrap_or_default();
-                let id = s.queues.add(to.clone(), crate::queue::Queued { id: 0, text: "queued for all projects".into(), files: Vec::new(), dir: dir.clone() });
+                let id = s.queues.add(to.clone(), crate::queue::Queued { auto_forks: None, id: 0, text: "queued for all projects".into(), files: Vec::new(), dir: dir.clone() });
                 // Closing the drawer puts the draft with the others, as closing the window does.
                 s.switch_agent(None, cx);
                 let text = s.drafts_text(cx);
