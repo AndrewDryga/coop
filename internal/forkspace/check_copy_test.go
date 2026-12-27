@@ -18,6 +18,14 @@ func TestCopyCheckGit(t *testing.T) {
 			base := commitFile(t, repo, "hello", []byte("hello"))
 			gitIn(t, repo, "tag", "old")
 			head := commitFile(t, repo, "world", []byte("world"))
+			if err := os.WriteFile(filepath.Join(repo, "world"), []byte("indexed"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			gitIn(t, repo, "add", "world")
+			if err := os.WriteFile(filepath.Join(repo, "world"), []byte("unreferenced"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			unused := strings.TrimSpace(string(readOut(t, repo, "hash-object", "-w", "world")))
 			gitIn(t, repo, "update-index", "--split-index")
 			gitIn(t, repo, "config", "core.hooksPath", "unsafe")
 			gitIn(t, repo, "pack-refs", "--all")
@@ -40,7 +48,10 @@ func TestCopyCheckGit(t *testing.T) {
 				t.Fatal(err)
 			}
 			gitIn(t, dst, "fsck", "--full")
-			if GitOut(dst, "rev-parse", "old") != base || GitOut(dst, "symbolic-ref", "HEAD") != "refs/heads/check" || GitOut(dst, "show", ":world") != "world" {
+			if GitOut(dst, "cat-file", "-t", unused) != "" {
+				t.Fatal("exported an unreachable loose object")
+			}
+			if GitOut(dst, "rev-parse", "old") != base || GitOut(dst, "symbolic-ref", "HEAD") != "refs/heads/check" || GitOut(dst, "show", ":world") != "indexed" {
 				t.Fatal("missing tag, branch or index object")
 			}
 			if data, err := os.ReadFile(filepath.Join(dst, ".git", "config")); err != nil || string(data) == "" || strings.Contains(string(data), "unsafe") {

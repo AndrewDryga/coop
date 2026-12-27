@@ -54,7 +54,7 @@ func (s *editorSession) policyChanged(ctx context.Context) (bool, error) {
 	return s.owner.PolicyChanged(ctx)
 }
 
-func (s *editorSession) idleWork(ctx context.Context) (checkpoint, pack bool) {
+func (s *editorSession) idleWork(ctx context.Context, afterTurn bool) (checkpoint, pack bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed || s.owner == nil {
@@ -63,6 +63,10 @@ func (s *editorSession) idleWork(ctx context.Context) (checkpoint, pack bool) {
 	changed, err := s.owner.PolicyChanged(ctx)
 	if err != nil {
 		return false, false
+	}
+	// Only a completed turn warrants scanning the checkout for publication.
+	if !afterTurn {
+		return false, !changed && s.fork == nil
 	}
 	checkpoint = changed || s.owner.CheckpointDue(ctx)
 	return checkpoint, !checkpoint && s.fork == nil
@@ -89,26 +93,32 @@ func (a *app) watchEditor(ctx context.Context, ctrl *acpctl.Control, r *acpproxy
 		defer close(done)
 		var maintenance sync.WaitGroup
 		defer maintenance.Wait()
-		pack := sync.OnceFunc(func() {
-			if a.cfg == nil {
+		packed := false
+		pack := func() {
+			if packed || a.cfg == nil {
 				return
 			}
+			release, _, err := a.cfg.TryLock("editor-pack", "host")
+			if err != nil {
+				return // Another project can be packing. Try again after a turn.
+			}
+			packed = true
 			maintenance.Go(func() {
-				release, _, err := a.cfg.TryLock("editor-pack", "host")
-				if err != nil || release == nil {
-					return
-				}
 				defer release()
 				ctx, cancel := context.WithTimeout(ctx, time.Minute)
 				defer cancel()
 				_ = forkspace.PackEditorHistory(ctx, s.project)
 			})
-		})
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-kicks:
+		}
+		// A restored desktop session may sit idle without ever receiving a prompt.
+		// Its first idle window is for maintenance only, never a checkpoint.
+		for initial := ctrl.DesktopOptions && s.fork == nil; ; initial = false {
+			if !initial {
+				select {
+				case <-ctx.Done():
+					return
+				case <-kicks:
+				}
 			}
 			for {
 				select {
@@ -119,10 +129,10 @@ func (a *app) watchEditor(ctx context.Context, ctrl *acpctl.Control, r *acpproxy
 				// Another prompt can arrive while we wait. Recompute the
 				// checkpoint hint only after it finishes, then let the proxy
 				// make the final atomic decision under its control lock.
-				if !r.Idle() {
+				if !r.Idle() || (initial && !r.Serving()) {
 					continue
 				}
-				checkpoint, eligible := s.idleWork(ctx)
+				checkpoint, eligible := s.idleWork(ctx, !initial)
 				if !checkpoint {
 					if eligible {
 						pack()

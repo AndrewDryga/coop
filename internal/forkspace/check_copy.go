@@ -168,7 +168,9 @@ func copyGitStore(ctx context.Context, source, metadata string, view *gitView, e
 		return err
 	}
 	env = privatePackEnv(view, env, packs)
-	pack := TrustedGitCommand(ctx, source, env, "pack-objects", "--quiet", "--revs", "--all", "--indexed-objects", "--window=0", "--delta-base-offset", filepath.Join(packs, "pack"))
+	// Reuse existing deltas. Compress loose objects quickly on the first
+	// checkout, before idle maintenance has had a chance to pack them.
+	pack := TrustedGitCommand(ctx, source, env, "pack-objects", "--quiet", "--revs", "--all", "--indexed-objects", "--window=0", "--compression=1", "--delta-base-offset", filepath.Join(packs, "pack"))
 	if requested != "" {
 		pack.Stdin = strings.NewReader(requested + "\n")
 	}
