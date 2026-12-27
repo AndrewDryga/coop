@@ -240,7 +240,7 @@ func TestInterruptedForkCompletionClosesOverItsAcceptedCommit(t *testing.T) {
 	if missing, _ := CompletionUnbindableTasks(f.workspace, f.accepted, f.accepted, []string{f.id}, lease.Reopen, nil); len(missing) != 0 {
 		t.Fatalf("a close with no new commit was refused: %v", missing)
 	}
-	resume := ResumePrefixFor(f.workspace, f.id, StateInProgress, lease.Reopen)
+	resume := ResumePrefixFor(f.workspace, f.id, StateInProgress, lease.Reopen, nil)
 	for _, want := range []string{
 		"co:op accepted this task's commit " + shortCommit(f.accepted) + " and was interrupted before handing it back.",
 		"Verify it, then call tasks_complete without outcome and with no new commit; never amend it.",

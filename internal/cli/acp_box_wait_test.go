@@ -1803,6 +1803,27 @@ func TestACPChildEnvNeverInheritsAParentsWord(t *testing.T) {
 	}
 }
 
+func TestDesktopACPStopDuringRecoveryPreventsUntargetedSpawn(t *testing.T) {
+	t.Setenv("COOP_DESKTOP_ACP", "1")
+	rt, _ := sweepRuntime(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	saved := recoverNetworkRuns
+	defer func() { recoverNetworkRuns = saved }()
+	recoverNetworkRuns = func(context.Context, runtime.Runtime, string) ([]box.NetworkRecovery, error) {
+		cancel()
+		return nil, nil
+	}
+	a := &app{cfg: &config.Config{Egress: "filtered"}, acpCapture: &box.CapturedEgress{}, rt: rt, rtSet: true}
+	if !a.sweepDesktopACP(t.TempDir()) {
+		t.Fatal("desktop recovery skipped")
+	}
+	child, err := a.spawnBox(ctx, "unused", nil, "session", nil, agents.Target{}, "", false, io.Discard)
+	if child != nil || !errors.Is(err, context.Canceled) {
+		t.Fatalf("child %v, error %v, want cancellation", child, err)
+	}
+}
+
 func TestDesktopACPRecoversOnceAcrossChildren(t *testing.T) {
 	t.Setenv("COOP_DESKTOP_ACP", "1")
 	rt, _ := sweepRuntime(t)

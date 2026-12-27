@@ -167,8 +167,9 @@ execution record). It is a key of its own on purpose: `RemoveByLabel` and `Agent
 act on `coop.execution` and `coop.network.run`, and would then match the helper as the box. No
 cleanup reads `coop.serves`.
 
-On filtered ACP runs with the stock client image and no SSH channel, co:op registers the
-execution before starting the task socket alongside the filesystem and gateway helpers.
+Filtered local ACP and loop boxes with task tools, a stock client image and no SSH channel
+register the execution before starting the task socket alongside the filesystem and gateway
+helpers. Handshake-only sessions skip early startup.
 The socket uses the bound Docker endpoint. The host rejects task connections until setup
 reaches the ordinary channel start and checks that the helper and serving loop are alive.
 Project images, forks and other launches keep the later start.
@@ -380,6 +381,8 @@ The worker must retain its changed files in a recovery draft, including writes
 through files opened before the move. The archived folder keeps its prior bytes.
 
 ## Changelog
+
+- 2026-12-26 — Local loop workers and reviewers can prepare the socket early. Dispatch still waits for admission.
 
 - 2026-12-26. Clarified which editor children stop immediately and which get a grace period.
 

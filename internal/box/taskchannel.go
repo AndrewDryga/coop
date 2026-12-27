@@ -24,7 +24,8 @@ type TaskToolServer interface {
 }
 
 func canPrepareTaskChannel(spec RunSpec, clientImage string) bool {
-	return spec.ActivityKind == forkspace.ExecutionACP && spec.TaskTools != nil && !spec.HandshakeOnly &&
+	local := spec.ActivityKind == forkspace.ExecutionACP || spec.ActivityKind == forkspace.ExecutionLocalLoop
+	return local && spec.ForkName == "" && spec.TaskTools != nil && !spec.HandshakeOnly &&
 		!spec.ssh.active() && clientImage != "" && spec.Image == clientImage
 }
 

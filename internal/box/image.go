@@ -847,6 +847,8 @@ func contextDigestFiles(ctx context.Context, repo string, entries []contextEntry
 	}
 	defer root.Close()
 	sum := sha256.New()
+	content := sha256.New()
+	buf := make([]byte, 32<<10)
 	files := make(map[string]string, len(entries))
 	record := func(rel, line string) {
 		fmt.Fprint(sum, line)
@@ -888,11 +890,12 @@ func contextDigestFiles(ctx context.Context, repo string, entries []contextEntry
 			}
 			continue
 		}
-		content := sha256.New()
+		content.Reset()
 		if write != nil {
 			err = write(entry, io.TeeReader(file, content))
 		} else {
-			_, err = io.Copy(content, file)
+			// File.WriteTo would allocate a fresh buffer for each file.
+			_, err = io.CopyBuffer(content, struct{ io.Reader }{file}, buf)
 		}
 		file.Close()
 		if err != nil {

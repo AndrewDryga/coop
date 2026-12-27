@@ -78,7 +78,10 @@ func run() error {
 		return networkgateway.ProbeRuntime(ctx, config)
 	case "live":
 		return networkgateway.ProbeRuntimeLiveness(ctx, config)
-	case "snapshot":
+	case "ready":
+		if err := networkgateway.ProbeRuntime(ctx, config); err != nil {
+			return err
+		}
 		value, err := networkgateway.ObserveRuntime(ctx, config)
 		if err != nil {
 			return err

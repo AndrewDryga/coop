@@ -1504,8 +1504,9 @@ func (a *app) forkACPRun(name string, rest []string) (int, error) {
 		spec.OnServiceLaunchWait, spec.OnOwnBoxesHoldLaunch = acpLaunchWaitReporter()
 		acpReportLaunch(&spec)
 	}
-	if capture != nil {
-		spec.CapturedEgress = capture
+	spec.CapturedEgress = capture
+	if supervised || capture != nil {
+		// A stop during supervisor cleanup must also cancel the first spawn.
 		// This child is the exact owner of the gateway it starts: nothing else may
 		// seal its receipt or remove its containers. The daemon ends a turn's child
 		// with a signal, so that signal has to arrive as a cancellation this run can
@@ -1518,9 +1519,12 @@ func (a *app) forkACPRun(name string, rest []string) (int, error) {
 		if err := validateACPAccountBindings(a.cfg, spec, a.acpAccountBindings); err != nil {
 			return 1, err
 		}
+		if !spec.ControllerJob {
+			a.inheritACPSweep(spec.SupervisorID)
+		}
 	}
 	if supervised {
-		return a.superviseForkACP(repo, ws, identity, t, presetName, peers, scope, capture)
+		return a.superviseForkACP(spec.Ctx, repo, ws, identity, t, presetName, peers, scope, capture)
 	}
 	code, err := a.runBox(spec)
 	if code >= 0 { // the box ran, so an agent has now worked in this fork (see forkctl.NoteForkStart)

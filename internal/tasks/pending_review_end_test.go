@@ -257,6 +257,22 @@ func TestPendingReviewEndResolvesOnlyCommonReachableEndpoints(t *testing.T) {
 		return forkspace.GitOut(repo, append(args, "-m", message)...)
 	}
 
+	t.Run("review excludes both sides of the base merge", func(t *testing.T) {
+		left := commit("left", root)
+		right := commit("old\n\nCoop-Task: fix", root)
+		base := commit("merge", left, right)
+		head := commit("new\n\nCoop-Task: fix", base)
+		subject := PendingReviewRecord{Base: base}
+		subject.Task.Ref.ID = "fix"
+		for _, floor := range []string{base, commit("rewritten away", right)} {
+			subject.Base = floor
+			got, err := PendingReviewCommits(repo, head, []PendingReviewRecord{subject})
+			if err != nil || len(got["fix"]) != 1 || got["fix"][0] != head {
+				t.Fatalf("review from %s = %v, %v; want only %s", floor, got, err, head)
+			}
+		}
+	})
+
 	t.Run("latest reachable endpoint", func(t *testing.T) {
 		first := commit("first", root)
 		latest := commit("latest", first)

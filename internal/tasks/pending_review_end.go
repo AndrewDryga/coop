@@ -28,32 +28,22 @@ func resolvePendingReviewEnd(repo, head string, subjects []PendingReviewRecord) 
 		}
 		ends[subject.EndHead] = true
 	}
-	commits, err := rawReachableAuditCommits(repo, head)
+	history, err := readRawTaskHistory(repo, head)
 	if err != nil {
 		return "", false, err
 	}
-	parents := make(map[string][]string, len(commits))
-	for _, commit := range commits {
-		parents[commit.sha] = commit.parentIDs
-	}
 	for end := range ends {
-		if _, reachable := parents[end]; !reachable {
+		if _, reachable := history.parents[end]; !reachable {
 			return head, false, nil
+		}
+		if len(ends) == 1 {
+			return end, true, nil
 		}
 	}
 	// Endpoints from the same run normally agree. Concurrent enrollments can leave an older one;
 	// take the descendant covering all of them, never an arbitrary map or history ordering.
 	for end := range ends {
-		seen := map[string]bool{}
-		pending := []string{end}
-		for len(pending) > 0 {
-			commit := pending[len(pending)-1]
-			pending = pending[:len(pending)-1]
-			if !seen[commit] {
-				seen[commit] = true
-				pending = append(pending, parents[commit]...)
-			}
-		}
+		seen := history.reachableFrom(end)
 		covers := true
 		for other := range ends {
 			covers = covers && seen[other]

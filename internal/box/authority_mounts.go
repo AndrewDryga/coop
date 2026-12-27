@@ -370,11 +370,11 @@ func validateAuthorityMounts(ctx context.Context, spec RunSpec, options []string
 			}
 		}
 		for _, isolatedParent := range isolatedParents {
-			canonical, err := resolveAuthorityPath(source)
+			canonical, err := seen.resolve(source)
 			if err != nil {
 				return err
 			}
-			overlap, err := authorityPathsOverlap(canonical, isolatedParent)
+			overlap, err := seen.overlaps(canonical, isolatedParent)
 			if err != nil {
 				return err
 			}
@@ -933,7 +933,7 @@ func (seen *mountObservations) checkAuthoritySource(source string, writable bool
 		}
 	}
 	for _, project := range projects {
-		inside, exact, err := authorityContains(project, canonical)
+		inside, exact, err := seen.contains(project, canonical)
 		if err != nil {
 			return err
 		}
@@ -941,7 +941,7 @@ func (seen *mountObservations) checkAuthoritySource(source string, writable bool
 		// inside a writable project can be swapped to an authority path after this check and before
 		// the runtime opens it. Check the raw parent as well as the currently resolved source so a
 		// symlink that is safe at validation time gets no race window.
-		parentInside, err := fsidentity.AliasesAncestor(project, filepath.Dir(filepath.Clean(source)))
+		parentInside, err := fsidentity.AliasesAncestorWithStat(project, filepath.Dir(filepath.Clean(source)), seen.stat)
 		if err != nil {
 			return err
 		}
@@ -951,7 +951,7 @@ func (seen *mountObservations) checkAuthoritySource(source string, writable bool
 		if !writable {
 			continue
 		}
-		contains, exact, err := authorityContains(canonical, project)
+		contains, exact, err := seen.contains(canonical, project)
 		if err != nil {
 			return err
 		}
@@ -963,7 +963,7 @@ func (seen *mountObservations) checkAuthoritySource(source string, writable bool
 		return nil
 	}
 	for _, home := range forkHomes {
-		contains, _, err := authorityContains(canonical, home)
+		contains, _, err := seen.contains(canonical, home)
 		if err != nil {
 			return err
 		}

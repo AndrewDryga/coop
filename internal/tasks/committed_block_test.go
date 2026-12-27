@@ -180,7 +180,7 @@ func TestAnsweredCommittedBlockClosesWithoutANewCommit(t *testing.T) {
 	if missing, _ := CompletionUnbindableTasks(f.repo, head, head, []string{f.id}, next.Reopen, nil); len(missing) != 0 {
 		t.Fatalf("a re-close with no new commit was refused: %v", missing)
 	}
-	resume := ResumePrefixFor(f.repo, f.id, StateInProgress, next.Reopen)
+	resume := ResumePrefixFor(f.repo, f.id, StateInProgress, next.Reopen, nil)
 	for _, want := range []string{"answered in its decision.md", "NOT crash recovery", "ZERO new commits", "WITHOUT a Coop-Task or Coop-Recovery trailer"} {
 		if !strings.Contains(resume, want) {
 			t.Errorf("resume line lacks %q:\n%s", want, resume)
@@ -221,7 +221,7 @@ func TestCommittedBlockNeedsTheAnswerOnUnblock(t *testing.T) {
 			if !f.noted(t) {
 				t.Fatal("a plain unblock spent the note")
 			}
-			if resume := ResumePrefixFor(f.repo, f.id, StateInProgress, nil); !strings.Contains(resume, "STOP") {
+			if resume := ResumePrefixFor(f.repo, f.id, StateInProgress, nil, CommitsForTask(f.repo, "", f.id)); !strings.Contains(resume, "STOP") {
 				t.Fatalf("the next worker lost the rule for a bound task:\n%s", resume)
 			}
 			// That worker blocks again with nothing new, and the person answers this time.
@@ -269,7 +269,7 @@ func TestCommittedBlockGrantsNothingForAnotherCommit(t *testing.T) {
 		if _, ok, err := ReadAuditReopenRecord(f.root, f.id); err != nil || ok {
 			t.Fatalf("the unblock granted authority: ok=%v err=%v", ok, err)
 		}
-		if resume := ResumePrefixFor(f.repo, f.id, StateInProgress, nil); !strings.Contains(resume, "STOP") {
+		if resume := ResumePrefixFor(f.repo, f.id, StateInProgress, nil, CommitsForTask(f.repo, "", f.id)); !strings.Contains(resume, "STOP") {
 			t.Fatalf("crash recovery lost its rule:\n%s", resume)
 		}
 	})

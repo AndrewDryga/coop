@@ -3029,10 +3029,10 @@ func TestAuditResumeLine(t *testing.T) {
 	}
 	// The lease's host audit authority — not commit presence — selects the audit preamble.
 	record := AuditReopenRecord{TaskID: "my-task"}
-	if got := ResumePrefixFor(t.TempDir(), "my-task", StateInProgress, &record); got != l {
+	if got := ResumePrefixFor(t.TempDir(), "my-task", StateInProgress, &record, nil); got != l {
 		t.Errorf("resumePrefixFor with audit authority = %q, want the audit resume line", got)
 	}
-	if got := ResumePrefixFor(t.TempDir(), "my-task", StateInProgress, nil); got != "" {
+	if got := ResumePrefixFor(t.TempDir(), "my-task", StateInProgress, nil, nil); got != "" {
 		t.Errorf("resumePrefixFor without commits or authority = %q, want empty", got)
 	}
 }
@@ -6346,7 +6346,10 @@ func TestAlreadyCommittedInProgress(t *testing.T) {
 		t.Fatalf("no bound commits yet, want no report, got %+v", got)
 	}
 
+	git("commit", "-q", "--allow-empty", "-m", "older\n\nCoop-Task: "+committed)
 	git("commit", "-q", "--allow-empty", "-m", "impl\n\nCoop-Task: "+committed)
+	want := forkspace.GitOut(repo, "rev-parse", "--short", "HEAD")
+	git("commit", "-q", "--allow-empty", "-m", "shared\n\nCoop-Task: "+committed+"\nCoop-Task: "+fresh)
 	git("commit", "-q", "--allow-empty", "-m", "done work\n\nCoop-Task: "+finished)
 	git("commit", "-q", "--allow-empty", "-m", "an unrelated later commit")
 
@@ -6357,13 +6360,8 @@ func TestAlreadyCommittedInProgress(t *testing.T) {
 	if got[0].ID != committed {
 		t.Errorf("reported %q, want %q (a done task's binding is not a landmine)", got[0].ID, committed)
 	}
-	// Depth is what tells a human whether the resume recipe is still safe: at 0 the commit is HEAD
-	// and amendable, deeper it is not.
-	if got[0].Depth != 2 {
-		t.Errorf("depth = %d, want 2 commits on top of the binding", got[0].Depth)
-	}
-	if got[0].Commit == "" {
-		t.Error("report must name the commit so a human can verify it")
+	if got[0].Commit == "" || got[0].Commit != want {
+		t.Errorf("got binding %q, want newest sole binding %q", got[0].Commit, want)
 	}
 }
 
@@ -6482,11 +6480,11 @@ func TestResumePrefixOnlyFlagsStrandedWorkForAResumedTask(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	resumed := ResumePrefixFor(repo, "t", StateInProgress, nil)
+	resumed := ResumePrefixFor(repo, "t", StateInProgress, nil, CommitsForTask(repo, "", "t"))
 	if !strings.Contains(resumed, "stranded.go") {
 		t.Errorf("a resumed task was not told about the uncommitted work:\n%s", resumed)
 	}
-	if fresh := ResumePrefixFor(repo, "t", StateTodo, nil); fresh != "" {
+	if fresh := ResumePrefixFor(repo, "t", StateTodo, nil, CommitsForTask(repo, "", "t")); fresh != "" {
 		t.Errorf("a freshly claimed task was pointed at another task's dirty tree:\n%s", fresh)
 	}
 }

@@ -594,13 +594,20 @@ func desktopACPBuildStep() {
 // A desktop session can start several children at once. Read the host's retained
 // runs once alongside the repo sweep, before any child can need an old port.
 // Check readiness last so a slow sweep cannot age the answer out before spawn.
+func (a *app) sweepDesktopACP(repo string) bool {
+	if a.acpCapture == nil || os.Getenv("COOP_DESKTOP_ACP") != "1" || a.ensureRuntime() != nil {
+		return false
+	}
+	desktopACPStep("cleanup")
+	var recovery sync.WaitGroup
+	recovery.Go(a.recoverDesktopACP)
+	a.sweepBeforeFirstBox(repo)
+	recovery.Wait()
+	return true
+}
+
 func (a *app) prepareACPBoxes(repo string) error {
-	if a.acpCapture != nil && os.Getenv("COOP_DESKTOP_ACP") == "1" && a.ensureRuntime() == nil {
-		desktopACPStep("cleanup")
-		var recovery sync.WaitGroup
-		recovery.Go(a.recoverDesktopACP)
-		a.sweepBeforeFirstBox(repo)
-		recovery.Wait()
+	if a.sweepDesktopACP(repo) {
 		desktopACPStep("image")
 		return a.ensureACPImage()
 	}
@@ -1579,9 +1586,6 @@ func (a *app) spawnBox(ctx context.Context, self string, inner []string, superID
 				ctrl.WaitForReset(ctx, t.Provider, acct)
 			}
 		}
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
 		if ctrl != nil {
 			// Presence is the selection signal; an empty value explicitly clears a positional
 			// launch preset in the child instead of letting the original argv resurrect it.
@@ -1589,6 +1593,9 @@ func (a *app) spawnBox(ctx context.Context, self string, inner []string, superID
 		}
 		env = append(env, "COOP_ACP_TARGET="+t.String())
 		acpproxy.Trace("spawn box on target=%s preset=%s", t.String(), psName)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	// Reset waits can last for hours. Re-prove the complete preset and exact
 	// authentication families after the wait and immediately before launching

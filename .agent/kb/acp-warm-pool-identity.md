@@ -2,7 +2,7 @@
 name: acp-warm-pool-identity
 description: coop acp parks one box per signed-in provider the session is not using, replaces a parked box that exits, and lends one to a switch only on an identical identity — plain target at the default model/effort, same account, box image and network policy; prove a hit from the trace, never from timing
 subsystem: acp
-sources: [internal/box/apple_admission.go, internal/applevm/init/main_linux.go, internal/box/editor_box_wait_live_test.go, internal/runtime/docker.go, internal/cli/acp_mount_check.go, internal/box/mounts.go, internal/box/run.go, internal/box/session_shares_test.go, internal/box/session_shares.go, internal/cli/desktop_budget.go, internal/cli/desktop_warm.go, internal/cli/desktop_pressure_darwin.go, internal/cli/desktop_pressure_linux.go, internal/acpctl/warm.go, internal/box/apple.go, internal/box/filtered_launch.go, internal/cli/acp_refresh.go, internal/cli/fork_cmd.go, internal/acpctl/resume.go, internal/acpctl/control.go, internal/cli/acp_cmd.go, internal/acpproxy/proxy.go, internal/runtime/runtime.go, internal/box/derived_image.go, tools/lifecyclebench/acp.go, internal/box/image.go, internal/acpctl/network.go, internal/cli/acp_box_wait.go, internal/acpproxy/scripted_e2e_test.go]
+sources: [internal/box/apple_admission.go, internal/applevm/init/main_linux.go, internal/box/editor_box_wait_live_test.go, internal/runtime/docker.go, internal/cli/acp_mount_check.go, internal/box/mounts.go, internal/box/run.go, internal/box/session_shares_test.go, internal/box/session_shares.go, internal/cli/desktop_budget.go, internal/cli/desktop_warm.go, internal/cli/desktop_pressure_darwin.go, internal/cli/desktop_pressure_linux.go, internal/acpctl/warm.go, internal/box/apple.go, internal/box/filtered_launch.go, internal/cli/acp_refresh.go, internal/cli/fork_cmd.go, internal/cli/fork_acp.go, internal/acpctl/resume.go, internal/acpctl/control.go, internal/cli/acp_cmd.go, internal/acpproxy/proxy.go, internal/runtime/runtime.go, internal/box/derived_image.go, tools/lifecyclebench/acp.go, internal/box/image.go, internal/acpctl/network.go, internal/cli/acp_box_wait.go, internal/acpproxy/scripted_e2e_test.go]
 updated: 2026-12-26
 ---
 Ordinary editor sessions under `coop acp` keep a parked box (`acpctl.WarmPool`) for each signed-in provider the session is not
@@ -30,6 +30,11 @@ its admission. An ordinary tracked edit leaves the spare usable. Before registra
 the mandatory final launch check is still ahead. Kernel-backed children need no
 extra walk. A closed or slow channel costs a cold launch. An active writable bind
 still cannot cover an absent name first created after handoff.
+
+Filtered desktop supervisors recover stale runs alongside the project or fork sweep before
+checking readiness. Children inherit only the matching supervisor's best-effort recovery.
+Each child still proves its own launch. A fork uses the workspace for cleanup and readiness
+and keeps the same cancellation context through the first spawn.
 
 Desktop conversations (`COOP_DESKTOP_ACP=1`) start the pool asynchronously on the first
 `Hooks.PromptWritten`. A held prompt, failed write, initialization or grace timer cannot
@@ -151,6 +156,8 @@ sole active ACP execution's box ID from `coop status --json`. The original proje
 does not identify the private checkout.
 
 ## Changelog
+
+- 2026-12-26 — Shared desktop recovery ordering with fork chats and kept stop requests through setup.
 
 - 2026-12-26. Covered cancelled VM startup, private checkout identification and confirmed Docker removal.
 

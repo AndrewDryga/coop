@@ -389,11 +389,8 @@ func prepareFilteredExecution(ctx context.Context, cfg *config.Config, rt runtim
 	if err := verifyNetworkCandidate(candidate, networkRuntimeBinding(docker.Info(), docker.Endpoint()), cfg.ImageOverride); err != nil {
 		return f, err
 	}
-	for _, expected := range []string{candidate.ClientImage, candidate.GatewayImage} {
-		observed, _, err := docker.Image(ctx, expected)
-		if err != nil || observed != expected {
-			return f, errors.New("the images this host was set up with disappeared while the box was starting — run it again")
-		}
+	if !qualifiedImagesPresent(ctx, docker, candidate) {
+		return f, errors.New("the images this host was set up with disappeared while the box was starting — run it again")
 	}
 	f.builtTags = []string{clientImageTag(candidate.ClientDefinition), gatewayImageTag(candidate.GatewaySource)}
 	// A project that ships its own box Dockerfile runs its own image, built on

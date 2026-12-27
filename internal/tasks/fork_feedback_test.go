@@ -63,7 +63,7 @@ func TestAPersonsReworkReopensTheNewestTaskOfAReadyFork(t *testing.T) {
 	if prompt, err := FeedbackResumePrompt(beta.Owner.Projection, "beta"); err != nil || !strings.Contains(prompt, "Check the signature header.") {
 		t.Fatalf("beta's prompt = %q, %v", prompt, err)
 	}
-	if line := ResumePrefixFor(f.workspace, "beta", StateInProgress, &audit); !strings.Contains(line, "a person reopened it") {
+	if line := ResumePrefixFor(f.workspace, "beta", StateInProgress, &audit, nil); !strings.Contains(line, "a person reopened it") {
 		t.Fatalf("beta's resume line = %q", line)
 	}
 	next, err := AssignForkTask([]string{f.root}, ForkAssignmentRequest{

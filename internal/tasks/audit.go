@@ -1207,6 +1207,21 @@ func readRawTaskHistory(repo, head string) (rawTaskHistory, error) {
 	return history, nil
 }
 
+// reachableFrom includes the starting commit and follows every parent of a merge.
+func (h rawTaskHistory) reachableFrom(start string) map[string]bool {
+	seen := map[string]bool{}
+	pending := []string{start}
+	for len(pending) > 0 {
+		commit := pending[len(pending)-1]
+		pending = pending[:len(pending)-1]
+		if !seen[commit] {
+			seen[commit] = true
+			pending = append(pending, h.parents[commit]...)
+		}
+	}
+	return seen
+}
+
 // descendsFromAny reports whether one of shas has one of ancestors as a proper ancestor. A commit
 // the walk did not read counts as a descendant: history Coop cannot see is a risk.
 func (h rawTaskHistory) descendsFromAny(shas, ancestors []string) bool {
@@ -1859,41 +1874,37 @@ func crashCompletionCandidate(root string, task Item) bool {
 	return leaseAuthorityMetadataExists(root, task.ID) || auditReopenRecordExists(root, task.ID)
 }
 
+type CommittedTask struct {
+	ID, Commit string
+}
+
 // AlreadyCommittedInProgress reports the in_progress tasks whose implementation commit is ALREADY
-// reachable from HEAD, with that commit and how many commits sit on top of it. That state means the
+// reachable from HEAD, with their newest binding. That state means the
 // run died between the commit and the folder move — a hard Ctrl-C, a crash, or a background-timeout
 // handoff un-completing finished work — and nothing else surfaces it: the loop just re-picks the
 // task, and the resume recipe is only safe while the commit is still HEAD. Reporting it at startup
 // turns a silent trap into something a human can confirm or close. Sorted; read-only.
-func AlreadyCommittedInProgress(repo string, snapshot map[string]string) []struct {
-	ID, Commit string
-	Depth      int
-} {
-	var out []struct {
-		ID, Commit string
-		Depth      int
-	}
+func AlreadyCommittedInProgress(repo string, snapshot map[string]string) []CommittedTask {
+	var out []CommittedTask
+	pending := map[string]bool{}
 	for id, st := range snapshot {
-		if st != StateInProgress {
-			continue
+		if st == StateInProgress {
+			pending[id] = true
 		}
-		commits := CommitsForTask(repo, "", id)
-		if len(commits) == 0 {
-			continue
-		}
-		depth := 0
-		if n := forkspace.GitOut(repo, "rev-list", "--count", commits[0]+"..HEAD"); n != "" {
-			depth, _ = strconv.Atoi(n)
-		}
-		out = append(out, struct {
-			ID, Commit string
-			Depth      int
-		}{ID: id, Commit: commits[0], Depth: depth})
 	}
-	slices.SortFunc(out, func(a, b struct {
-		ID, Commit string
-		Depth      int
-	}) int {
+	if len(pending) == 0 {
+		return nil
+	}
+	commits, _ := TaskTrailerCommits(repo, "", false)
+	for _, commit := range commits {
+		if commit.Malformed || len(commit.Values) != 1 || !pending[commit.Values[0]] {
+			continue
+		}
+		id, sha := commit.Values[0], commit.Info.SHA
+		delete(pending, id) // newest binding wins
+		out = append(out, CommittedTask{ID: id, Commit: sha})
+	}
+	slices.SortFunc(out, func(a, b CommittedTask) int {
 		return strings.Compare(a.ID, b.ID)
 	})
 	return out
@@ -4821,7 +4832,7 @@ func interruptedResumeLine(id, commit string) string {
 // in history selects the crash/reopen disambiguation line. With neither, an interrupted attempt may
 // still have left UNCOMMITTED work behind, so that case gets its own line. Empty only for a
 // genuinely untouched resume.
-func ResumePrefixFor(repo, id, state string, reopen *AuditReopenRecord) string {
+func ResumePrefixFor(repo, id, state string, reopen *AuditReopenRecord, commits []string) string {
 	if reopen != nil && reopen.Answered {
 		return answeredResumeLine(id)
 	}
@@ -4836,7 +4847,6 @@ func ResumePrefixFor(repo, id, state string, reopen *AuditReopenRecord) string {
 	if reopen != nil {
 		return auditResumeLine(id)
 	}
-	commits := CommitsForTask(repo, "", id)
 	if len(commits) == 0 {
 		// Only for a RESUMED task. A fresh claim in a dirty checkout means someone else's work is
 		// in the tree, and telling a new task to go read it would be noise at best and an

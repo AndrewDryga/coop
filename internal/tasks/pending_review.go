@@ -413,7 +413,7 @@ func PendingReviewCommits(repo, head string, subjects []PendingReviewRecord) (ma
 	if len(subjects) == 0 {
 		return nil, nil
 	}
-	after, err := rawReachableAuditCommits(repo, head)
+	after, err := readRawTaskHistory(repo, head)
 	if err != nil {
 		return nil, fmt.Errorf("read the history final review covers: %w", err)
 	}
@@ -423,20 +423,22 @@ func PendingReviewCommits(repo, head string, subjects []PendingReviewRecord) (ma
 		id, base := subject.Task.Ref.ID, pendingReviewSubjectBase(subject)
 		before, ok := earlier[base]
 		if !ok {
-			commits, err := rawReachableAuditCommits(repo, base)
-			if err != nil {
-				return nil, fmt.Errorf("read commit %s, where the final review of %s starts: %w", base, id, err)
-			}
-			before = make(map[string]bool, len(commits))
-			for _, commit := range commits {
-				before[commit.sha] = true
+			if _, reachable := after.parents[base]; reachable {
+				before = after.reachableFrom(base)
+			} else {
+				// A rewrite can leave the original base outside the current history.
+				commits, err := rawReachableAuditCommits(repo, base)
+				if err != nil {
+					return nil, fmt.Errorf("read commit %s, where the final review of %s starts: %w", base, id, err)
+				}
+				before = commitSet(commits)
 			}
 			earlier[base] = before
 		}
 		var shas []string
-		for _, commit := range after {
-			if !before[commit.sha] && !commit.taskBindingInvalid && len(commit.taskValues) == 1 && commit.taskValues[0] == id {
-				shas = append(shas, commit.sha)
+		for _, sha := range after.bindings[id] {
+			if !before[sha] {
+				shas = append(shas, sha)
 			}
 		}
 		if subject.TaggedRepair != nil {
@@ -1493,6 +1495,9 @@ func (c PendingReviewCohort) IDs() []string {
 // repair after it, or someone rewrote them while the loop was stopped. Verification then cannot
 // clear content no reviewer saw.
 func returnChangedToSignoff(repo, head string, roots map[string]string, subjects []PendingReviewRecord) error {
+	if !slices.ContainsFunc(subjects, func(s PendingReviewRecord) bool { return s.Phase == PendingReviewVerify }) {
+		return nil
+	}
 	end, err := PendingReviewEnd(repo, head, subjects)
 	if err != nil {
 		return err

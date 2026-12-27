@@ -884,13 +884,7 @@ func currentQualification(ctx context.Context, docker *runtime.Docker, store *ne
 		if qualification.RequireLaunch(policy) != nil || verifyNetworkCandidate(qualification.Candidate, binding, imageOverride) != nil {
 			continue
 		}
-		present := true
-		for _, image := range []string{qualification.Candidate.ClientImage, qualification.Candidate.GatewayImage} {
-			if id, _, err := docker.Image(ctx, image); err != nil || id != image {
-				present = false
-			}
-		}
-		if present {
+		if qualifiedImagesPresent(ctx, docker, qualification.Candidate) {
 			// The capture holds this record from now on: mark it used so retention keeps it.
 			if _, err := store.HoldQualification(ctx, qualification.ID); err != nil {
 				continue
@@ -899,6 +893,16 @@ func currentQualification(ctx context.Context, docker *runtime.Docker, store *ne
 		}
 	}
 	return nil, nil
+}
+
+func qualifiedImagesPresent(ctx context.Context, docker *runtime.Docker, candidate networkstate.CandidateSpec) bool {
+	check := func(image string) error {
+		if id, _, err := docker.Image(ctx, image); err != nil || id != image {
+			return runtime.ErrDockerImageMissing
+		}
+		return nil
+	}
+	return together(ctx, func() error { return check(candidate.ClientImage) }, func() error { return check(candidate.GatewayImage) }) == nil
 }
 
 // filteredNetworkSources completes the inputs every filtered compile shares: the provider core

@@ -1290,6 +1290,13 @@ reviewAgain:
 			// An explicit controller restart is a new operator inspection boundary.
 			baselineKey := filepath.Join(assigned.Root, assigned.Item.ID)
 			noChangeBase, captured := noChangeBaselines[baselineKey]
+			// The first review base and this attempt's resume prompt use the same bindings.
+			// Retries refresh the prompt but keep the original review base.
+			var bound []string
+			var boundErr error
+			if !captured || lease.Reopen == nil {
+				bound, boundErr = tasks.TaskCommits(workRepo, "", assigned.Item.ID)
+			}
 			// A nil payload belongs only to a host-accepted completion, never an unfinished
 			// retry or wait. A later reopen starts fresh evidence but keeps its review base.
 			if !captured || noChangeBase.checkout == nil {
@@ -1306,7 +1313,7 @@ reviewAgain:
 					}
 				}
 				if !captured {
-					noChangeBase.reviewBase = taskReviewBase(workRepo, assigned.Item.ID, iterHead)
+					noChangeBase.reviewBase = taskReviewBase(workRepo, iterHead, bound, boundErr)
 				}
 				noChangeBaselines[baselineKey] = noChangeBase
 			}
@@ -1357,7 +1364,11 @@ reviewAgain:
 			if err := worker.integrated(iterHead); err != nil {
 				iterWork = err.Error() + "\n\n" + iterWork
 			}
-			if pre := tasks.ResumePrefixFor(workRepo, assigned.Item.ID, assigned.Item.State, lease.Reopen); pre != "" {
+			if !captured && boundErr != nil && lease.Reopen == nil {
+				// A failed base lookup must not suppress the independent resume warning.
+				bound = tasks.CommitsForTask(workRepo, "", assigned.Item.ID)
+			}
+			if pre := tasks.ResumePrefixFor(workRepo, assigned.Item.ID, assigned.Item.State, lease.Reopen, bound); pre != "" {
 				iterWork = pre + "\n\n" + iterWork
 			}
 			// The box's task tools: every queue this loop works, the leased task, and — in a fork —

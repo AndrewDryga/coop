@@ -22,11 +22,20 @@ import (
 	"github.com/AndrewDryga/coop/internal/taskchannel"
 )
 
-func TestPreparingTaskChannelRequiresStockACPAndDefersDispatch(t *testing.T) {
+func TestPreparingTaskChannelRequiresLocalStockImageAndDefersDispatch(t *testing.T) {
 	spec := RunSpec{ActivityKind: forkspace.ExecutionACP, Image: "client", TaskTools: echoServer{}}
 	if !canPrepareTaskChannel(spec, "client") || canPrepareTaskChannel(spec, "another") {
 		t.Fatal("only a qualified client image may start the task socket early")
 	}
+	spec.ActivityKind = forkspace.ExecutionLocalLoop
+	if !canPrepareTaskChannel(spec, "client") {
+		t.Fatal("local loop can prepare the task socket alongside the other helpers")
+	}
+	spec.ForkName = "worker"
+	if canPrepareTaskChannel(spec, "client") {
+		t.Fatal("fork loop must retain its normal registration order")
+	}
+	spec.ForkName = ""
 	spec.ActivityKind = forkspace.ExecutionForkACP
 	if canPrepareTaskChannel(spec, "client") {
 		t.Fatal("fork must retain its normal registration order")

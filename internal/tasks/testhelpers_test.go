@@ -107,10 +107,7 @@ func mustQueueProgress(t testing.TB, hosts []string) (TaskCounts, string) {
 	return counts, active
 }
 
-func mustAlreadyCommittedInProgress(t testing.TB, repo string, hosts []string) []struct {
-	ID, Commit string
-	Depth      int
-} {
+func mustAlreadyCommittedInProgress(t testing.TB, repo string, hosts []string) []CommittedTask {
 	t.Helper()
 	snapshot, err := QueueSnapshot(hosts)
 	if err != nil {

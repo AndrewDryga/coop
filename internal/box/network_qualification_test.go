@@ -80,6 +80,41 @@ func TestNetworkQualificationBindsCurrentDefinitionAndEntireRuntime(t *testing.T
 	}
 }
 
+func TestSetupClientCandidateRequiresOnlyTheGatewayToHaveChanged(t *testing.T) {
+	_, _, current, _ := qualificationInventoryFixture(t)
+	spec, _, _, err := lockedImageDefinition(agents.ClientPlatform{OS: current.Runtime.OS, Architecture: current.Runtime.Architecture, Libc: "glibc"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := current
+	old.GatewaySource = strings.Repeat("f", 64)
+	choose := func(candidate networkstate.CandidateSpec) string {
+		return setupClientCandidate([]networkstate.Qualification{{Candidate: candidate}}, current.Runtime, spec, current.ClientImage).ClientImage
+	}
+	if choose(old) != current.ClientImage || choose(current) != "" {
+		t.Fatal("reuse is limited to a gateway change")
+	}
+	records := []networkstate.Qualification{{Candidate: current}, {Candidate: old}}
+	if setupClientCandidate(records, current.Runtime, spec, current.ClientImage).ClientImage != "" {
+		t.Fatal("an older gateway overrode the latest successful setup")
+	}
+	for name, change := range map[string]func(*networkstate.CandidateSpec){
+		"retagged":   func(c *networkstate.CandidateSpec) { c.ClientImage = c.GatewayImage },
+		"daemon":     func(c *networkstate.CandidateSpec) { c.Runtime.DaemonID = "other" },
+		"definition": func(c *networkstate.CandidateSpec) { c.ClientDefinition = "" },
+		"closure":    func(c *networkstate.CandidateSpec) { c.ClientClosure = "" },
+		"libc":       func(c *networkstate.CandidateSpec) { c.Libc = "musl" },
+		"node":       func(c *networkstate.CandidateSpec) { c.NodeBase = "" },
+		"go":         func(c *networkstate.CandidateSpec) { c.GoBase = "" },
+	} {
+		changed := old
+		change(&changed)
+		if choose(changed) != "" {
+			t.Errorf("reused client despite changed %s", name)
+		}
+	}
+}
+
 func TestNetworkSmokeCannotFallThroughToOpenRun(t *testing.T) {
 	code, err := runWithNetworkSmoke(&config.Config{}, runtime.Runtime{}, RunSpec{Ctx: context.Background()}, defaultCompositionArtifactOps(), &networkSmokeLaunch{})
 	if code != -1 || err == nil || !strings.Contains(err.Error(), "requires a filtered capture") {

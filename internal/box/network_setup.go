@@ -189,10 +189,8 @@ func setupPalette(out io.Writer) ui.Palette {
 	return ui.Palette{}
 }
 
-// setupImages builds the pinned pair, or reports the exact pair already present.
-// A rebuild of unchanged inputs is a Docker cache hit, so the honest distinction
-// the operator cares about is whether the image existed before this run — and
-// that is what the transcript says, in one sentence, before any build output.
+// setupImages prepares the pinned pair. A client image can outlive Docker's
+// build cache. Rebuilding it for a gateway-only change can cost several minutes.
 func setupImages(ctx context.Context, cfg *config.Config, rt runtime.Runtime, store *networkstate.Store, p ui.Palette, out, errOut io.Writer) (networkstate.CandidateSpec, []networkstate.QualifiedClient, error) {
 	// Setup is the one path that may create runtime state, so it binds with
 	// launch authority. Admission keeps the read-only inventory binding.
@@ -208,8 +206,23 @@ func setupImages(ctx context.Context, cfg *config.Config, rt runtime.Runtime, st
 	if err != nil {
 		return networkstate.CandidateSpec{}, nil, err
 	}
-	gatewayPresent := networkImagePresent(ctx, docker, gatewayimage.Tag(), gatewayimage.BuildLabel, gatewayimage.Fingerprint())
-	clientPresent := networkImagePresent(ctx, docker, definition.Tag, "coop.clients.definition", definition.Labels["coop.clients.definition"])
+	_, gatewayLabels, gatewayErr := docker.Image(ctx, gatewayimage.Tag())
+	gatewayPresent := gatewayErr == nil && gatewayLabels[gatewayimage.BuildLabel] == gatewayimage.Fingerprint()
+	clientID, labels, lookupErr := docker.Image(ctx, definition.Tag)
+	clientPresent := lookupErr == nil && labels["coop.clients.definition"] == definition.Labels["coop.clients.definition"]
+	var candidate networkstate.CandidateSpec
+	// A previous failed smoke may already have built the new gateway.
+	if clientPresent && (gatewayPresent || errors.Is(gatewayErr, runtime.ErrDockerImageMissing)) {
+		// Unreadable evidence or a failed inspection falls back to construction.
+		records, _ := store.Qualifications(ctx)
+		candidate = setupClientCandidate(records, binding, definition, clientID)
+		if candidate.ClientImage != "" {
+			if _, err := docker.VerifyBuiltImage(ctx, definition, candidate.ClientImage); err != nil {
+				candidate = networkstate.CandidateSpec{}
+			}
+		}
+		clientPresent = gatewayPresent || candidate.ClientImage != ""
+	}
 	fmt.Fprintf(out, "Setting up filtered networking using Docker %s on %s/%s.\n", info.ServerVersion, binding.OS, binding.Architecture)
 	fmt.Fprintln(out, setupImageSentence(gatewayPresent, clientPresent))
 	// The Docker build writes to the operator's terminal when there is one: a
@@ -221,7 +234,11 @@ func setupImages(ctx context.Context, cfg *config.Config, rt runtime.Runtime, st
 		buildOut, _ = out.(*os.File)
 		buildErr, _ = errOut.(*os.File)
 	}
-	candidate, err := BuildNetworkCandidate(ctx, docker, buildOut, buildErr)
+	if candidate.ClientImage != "" {
+		candidate, err = buildGatewayForClient(ctx, docker, candidate, buildOut, buildErr)
+	} else {
+		candidate, err = BuildNetworkCandidate(ctx, docker, buildOut, buildErr)
+	}
 	if err != nil {
 		return networkstate.CandidateSpec{}, nil, err
 	}
@@ -242,6 +259,25 @@ func setupImages(ctx context.Context, cfg *config.Config, rt runtime.Runtime, st
 		qualified = append(qualified, networkstate.QualifiedClient{Provider: client.Provider, Client: client.Client, Version: client.Version})
 	}
 	return candidate, qualified, nil
+}
+
+// Only the immutable client can carry over from an earlier gateway. Its tag
+// must still point to the same image, since project builds use that tag.
+// The resulting pair always undergoes a new smoke test.
+func setupClientCandidate(records []networkstate.Qualification, binding networkstate.RuntimeBinding, definition runtime.DockerBuild, taggedID string) networkstate.CandidateSpec {
+	for _, record := range records { // newest first
+		c := record.Candidate
+		if c.ClientImage == taggedID &&
+			networkstate.EqualRuntimeBinding(c.Runtime, binding) && c.ClientDefinition == definition.Labels["coop.clients.definition"] &&
+			c.ClientClosure == definition.Labels["coop.clients.closure"] && c.Libc == "glibc" &&
+			c.NodeBase == pinnedNodeImage && c.GoBase == gatewayimage.GoBase() {
+			if c.GatewaySource == gatewayimage.Fingerprint() {
+				break // explicit setup of an unchanged pair keeps its normal rebuild
+			}
+			return c
+		}
+	}
+	return networkstate.CandidateSpec{}
 }
 
 // setupImageSentence says what happens to each image, honestly: "first setup"

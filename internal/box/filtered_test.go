@@ -694,7 +694,7 @@ func (d *filteredDaemonFixture) ExecRead(ctx context.Context, _ runtime.DockerRe
 		// A real exit status, as a Docker client passes an exec's through.
 		return nil, exec.Command("sh", "-c", fmt.Sprintf("exit %d", d.watchExit)).Run()
 	}
-	if verb == "probe" || verb == "live" || verb == "watch" {
+	if verb == "ready" || verb == "probe" || verb == "live" || verb == "watch" {
 		if d.earlyGuardEnd && d.f.resource("agent").State == "gone" {
 			return nil, errors.New("fixture collector already ended")
 		}
@@ -719,7 +719,9 @@ func (d *filteredDaemonFixture) ExecRead(ctx context.Context, _ runtime.DockerRe
 		if verb == "watch" && !d.observationLost {
 			return d.observation(false), nil
 		}
-		return nil, nil
+		if verb != "ready" {
+			return nil, nil
+		}
 	}
 	d.log = append(d.log, "snapshot")
 	return d.observation(false), nil
@@ -837,6 +839,9 @@ func TestFilteredLaunchOrdersReadinessAndExactCleanup(t *testing.T) {
 		rest, ordered = matchGroups(rest, []string{"stop:controller", "stop:guard", "remove:guard"}, []string{"stop:controller"},
 			[]string{"remove:controller"}, []string{"remove:ipc", "remove:observations"}, []string{"close"})
 		ordered = ordered && len(rest) == 0 && guardRemove > guardStop
+	}
+	if len(d.execs) < 2 || d.execs[0] != "ready" || d.execs[1] != "ready" {
+		t.Fatalf("want one strict readiness call per boundary, got %v", d.execs)
 	}
 	if !ordered {
 		t.Fatalf("lifecycle order:\n%v\nwant the volumes together, the controller, its start beside the guard's creation, the guard's start, readiness, the agent, then teardown", d.log)

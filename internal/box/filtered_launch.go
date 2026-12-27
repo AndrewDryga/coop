@@ -322,14 +322,6 @@ func (f *filteredExecution) helperOptions(role string) []string {
 	return options
 }
 
-func (f *filteredExecution) observe(ctx context.Context) (networkview.Snapshot, error) {
-	data, err := f.docker.ExecRead(ctx, f.ref("guard"), networkgateway.MaxSnapshotBytes, "/usr/local/bin/coop-net", "snapshot")
-	if err != nil {
-		return networkview.Snapshot{}, err
-	}
-	return f.readObservation(data)
-}
-
 func (f *filteredExecution) readObservation(data []byte) (networkview.Snapshot, error) {
 	if len(data) > networkgateway.MaxSnapshotBytes || bytes.Count(data, []byte{'\n'}) != 1 || !bytes.HasSuffix(data, []byte{'\n'}) {
 		return networkview.Snapshot{}, errors.New("network observation framing is invalid")
@@ -357,10 +349,11 @@ func (f *filteredExecution) readObservation(data []byte) (networkview.Snapshot, 
 }
 
 func (f *filteredExecution) ready(ctx context.Context) error {
-	if _, err := f.docker.ExecRead(ctx, f.ref("guard"), 4096, "/usr/local/bin/coop-net", "probe"); err != nil {
+	data, err := f.docker.ExecRead(ctx, f.ref("guard"), networkgateway.MaxSnapshotBytes, "/usr/local/bin/coop-net", "ready")
+	if err != nil {
 		return err
 	}
-	snapshot, err := f.observe(ctx)
+	snapshot, err := f.readObservation(data)
 	if err != nil {
 		return err
 	}

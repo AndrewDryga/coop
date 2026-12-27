@@ -53,6 +53,13 @@ func BuildNetworkCandidate(ctx context.Context, docker *runtime.Docker, stdout, 
 	if err != nil {
 		return networkstate.CandidateSpec{}, err
 	}
+	return buildGatewayForClient(ctx, docker, networkstate.CandidateSpec{
+		Runtime: binding, ClientImage: client.ID, ClientDefinition: spec.Labels["coop.clients.definition"],
+		ClientClosure: closure.Digest, Libc: platform.Libc, NodeBase: pinnedNodeImage,
+	}, stdout, stderr)
+}
+
+func buildGatewayForClient(ctx context.Context, docker *runtime.Docker, candidate networkstate.CandidateSpec, stdout, stderr *os.File) (networkstate.CandidateSpec, error) {
 	helper, err := gatewayimage.Build(ctx, docker, stdout, stderr)
 	if err != nil {
 		return networkstate.CandidateSpec{}, err
@@ -63,9 +70,8 @@ func BuildNetworkCandidate(ctx context.Context, docker *runtime.Docker, stdout, 
 	if err := ctx.Err(); err != nil {
 		return networkstate.CandidateSpec{}, err
 	}
-	return networkstate.CandidateSpec{Runtime: binding, ClientImage: client.ID, GatewayImage: helper,
-		ClientDefinition: spec.Labels["coop.clients.definition"], ClientClosure: closure.Digest, GatewaySource: gatewayimage.Fingerprint(),
-		Libc: platform.Libc, NodeBase: pinnedNodeImage, GoBase: gatewayimage.GoBase()}, nil
+	candidate.GatewayImage, candidate.GatewaySource, candidate.GoBase = helper, gatewayimage.Fingerprint(), gatewayimage.GoBase()
+	return candidate, nil
 }
 
 func networkRuntimeBinding(info runtime.DockerInfo, endpoint string) networkstate.RuntimeBinding {

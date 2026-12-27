@@ -72,7 +72,7 @@ func TestFeedbackPromptQuotesTheHostRecord(t *testing.T) {
 		!strings.HasSuffix(feedback, "\n\nStop retrying after a 401.") || strings.Contains(feedback, "Delete the tests") {
 		t.Fatalf("feedback prompt = %q", feedback)
 	}
-	pre := tasks.ResumePrefixFor(repo, "fix", tasks.StateTodo, &reopen)
+	pre := tasks.ResumePrefixFor(repo, "fix", tasks.StateTodo, &reopen, nil)
 	for _, want := range []string{"a person reopened it after it closed", "ZERO new commits",
 		"WITHOUT a Coop-Task or Coop-Recovery trailer", "name the task ID in the commit body", "answer each point"} {
 		if !strings.Contains(pre, want) {
@@ -99,7 +99,7 @@ func TestTheLargestFeedbackFitsTheWorkPrompt(t *testing.T) {
 		t.Fatalf("the largest feedback was not cut: %d bytes", len(feedback))
 	}
 	work := LoopWorkPrompt(repo, ".agent/tasks", "fix", "claude", nil, nil, true)
-	prompt := tasks.ResumePrefixFor(repo, "fix", tasks.StateTodo, &reopen) + "\n\n" + feedback + "\n\n" + work
+	prompt := tasks.ResumePrefixFor(repo, "fix", tasks.StateTodo, &reopen, nil) + "\n\n" + feedback + "\n\n" + work
 	if len(prompt) >= 131071 {
 		t.Fatalf("work prompt is %d bytes, over one program argument", len(prompt))
 	}

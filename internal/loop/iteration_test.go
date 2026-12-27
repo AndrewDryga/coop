@@ -381,11 +381,13 @@ func TestTaskReviewBase(t *testing.T) {
 	git("commit", "--allow-empty", "-m", "Finish the task\n\nCoop-Task: task")
 	const leaseHead = "lease-head"
 	for id, want := range map[string]string{"new-task": leaseHead, "task": start, "root-task": ""} {
-		if got := taskReviewBase(repo, id, leaseHead); got != want {
+		bound, err := tasks.TaskCommits(repo, "", id)
+		if got := taskReviewBase(repo, leaseHead, bound, err); got != want {
 			t.Errorf("taskReviewBase(%s) = %q, want %q", id, got, want)
 		}
 	}
-	if got := taskReviewBase(t.TempDir(), "task", leaseHead); got != "" {
+	bound, err := tasks.TaskCommits(t.TempDir(), "", "task")
+	if got := taskReviewBase(repo, leaseHead, bound, err); got != "" {
 		t.Errorf("taskReviewBase outside a repository = %q, want none", got)
 	}
 }

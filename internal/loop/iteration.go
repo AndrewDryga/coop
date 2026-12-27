@@ -134,8 +134,7 @@ type iterationRecovery struct {
 // that commit's parent. A review reopen's own baseline already holds the commit, so a check that
 // gathers evidence without a new commit would find nothing changed against it. Empty when the
 // history cannot name that parent: head would hide the task's commit the same way.
-func taskReviewBase(repo, id, head string) string {
-	bound, err := tasks.TaskCommits(repo, "", id)
+func taskReviewBase(repo, head string, bound []string, err error) string {
 	if err != nil {
 		return ""
 	}
@@ -494,7 +493,7 @@ type progressTick struct {
 
 func newProgressTick(hosts []string, now time.Time) *progressTick {
 	stamps := tasks.QueueStamps(hosts)
-	last, _, err := tasks.QueueProgress(hosts)
+	last, err := tasks.CountTasks(hosts)
 	if err != nil {
 		stamps = "" // nothing good was read, so the first tick reads again
 	}
@@ -520,7 +519,7 @@ func (p *progressTick) tick(now time.Time, bar *loopBar) {
 func updateLoopBarCounts(hosts []string, last tasks.TaskCounts, bar *loopBar) (counts tasks.TaskCounts, read bool) {
 	// c.total()==0 while we had a baseline is a torn read (a folder caught mid-move) — a
 	// running loop always has tasks; keep the last good counts rather than blink to 0/0.
-	c, _, err := tasks.QueueProgress(hosts)
+	c, err := tasks.CountTasks(hosts)
 	if err != nil || c.Total() == 0 && last.Total() > 0 {
 		return last, false
 	}

@@ -123,14 +123,23 @@ func (d *Docker) BuildImage(ctx context.Context, spec DockerBuild, contextTar []
 		}
 		return result, errors.Join(fmt.Errorf("Docker candidate build did not complete (client exit %d); no image accepted", code), ctx.Err())
 	}
-	if err := d.VerifyLaunch(ctx); err != nil {
-		return result, err
-	}
 	id, err := readDockerBuildID(root)
 	if err != nil {
 		return result, err
 	}
-	// Inspect the build result, never its replaceable convenience tag.
+	return d.VerifyBuiltImage(ctx, spec, id)
+}
+
+// VerifyBuiltImage checks the immutable result of a current or previously qualified
+// build. A matching convenience tag alone cannot establish its identity.
+func (d *Docker) VerifyBuiltImage(ctx context.Context, spec DockerBuild, id string) (DockerBuiltImage, error) {
+	var result DockerBuiltImage
+	if ctx == nil || !spec.valid() || spec.Platform != "linux/"+Architecture(d.info.Architecture) || !strings.HasPrefix(id, "sha256:") || !dockerHexID(strings.TrimPrefix(id, "sha256:")) {
+		return result, errors.New("invalid Docker candidate identity")
+	}
+	if err := d.VerifyLaunch(ctx); err != nil {
+		return result, err
+	}
 	data, err := d.output(ctx, 64<<10, "image", "inspect", "--format", `{"ID":{{json .Id}},"OS":{{json .Os}},"Architecture":{{json .Architecture}},"Labels":{{json (index .Config "Labels")}}}`, id)
 	if err != nil {
 		return result, err

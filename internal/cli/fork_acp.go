@@ -6,10 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/signal"
 	"path/filepath"
 	"slices"
-	"syscall"
 
 	"github.com/AndrewDryga/coop/internal/acpctl"
 	"github.com/AndrewDryga/coop/internal/acpproxy"
@@ -26,7 +24,7 @@ import (
 // <preset>` does, its ladder, roles and limit rotation included, and stays on it. Its
 // child still takes the forkACP path, which owns the parent's image, fork generation and
 // network policy. scope is what admission covered for a preset.
-func (a *app) superviseForkACP(repo, workspace string, identity forkspace.Identity, target agents.Target, presetName string, peers, scope []agents.Target, capture *box.CapturedEgress) (int, error) {
+func (a *app) superviseForkACP(ctx context.Context, repo, workspace string, identity forkspace.Identity, target agents.Target, presetName string, peers, scope []agents.Target, capture *box.CapturedEgress) (int, error) {
 	self, err := os.Executable()
 	if err != nil {
 		return 1, err
@@ -94,17 +92,20 @@ func (a *app) superviseForkACP(repo, workspace string, identity forkspace.Identi
 	restarter := &acpproxy.Restarter{}
 	a.acpBoxWait = a.newACPBoxWait(ctrl, restarter, box.RunSpec{Repo: workspace, Workdir: workspace, Agent: target.Provider, Network: a.cfg.Network, SupervisorID: superID}, func() {}, func() {})
 	defer a.acpBoxWait.close()
+	swept := a.sweepDesktopACP(workspace)
 	desktop := os.Getenv("COOP_DESKTOP_ACP") == "1"
 	if desktop {
 		desktopACPStep("image")
 	}
-	if err := a.acpBoxWait.refresh(context.Background()); err != nil {
+	if err := a.acpBoxWait.refresh(ctx); err != nil {
 		acpproxy.Trace("box wait: could not look: %v", err) // proves nothing: the first child's own proofs decide
 	}
-	if desktop {
-		desktopACPStep("cleanup")
+	if !swept {
+		if desktop {
+			desktopACPStep("cleanup")
+		}
+		a.sweepBeforeFirstBox(workspace)
 	}
-	a.sweepBeforeFirstBox(workspace) // the fork's own children run their boxes and services in the fork
 	factory := func(ctx context.Context) (*acpproxy.Child, error) {
 		if a.editor != nil {
 			changed, err := a.editor.policyChanged(ctx)
@@ -127,8 +128,6 @@ func (a *app) superviseForkACP(repo, workspace string, identity forkspace.Identi
 		}
 		return child, err
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
-	defer stop()
 	a.acpBoxWait.start()
 	stopCheckpoints := a.watchEditor(ctx, ctrl, restarter)
 	hooks.HeldCommand = a.acpBoxWait.heldCommand

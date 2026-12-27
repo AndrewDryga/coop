@@ -15,7 +15,7 @@ import (
 func TestInterruptedCompletionResumePrompt(t *testing.T) {
 	accepted := strings.Repeat("ab", 20)
 	reopen := tasks.AuditReopenRecord{TaskID: "cover-parsing", BaselineHead: accepted, Interrupted: true}
-	pre := tasks.ResumePrefixFor(t.TempDir(), "cover-parsing", tasks.StateInProgress, &reopen)
+	pre := tasks.ResumePrefixFor(t.TempDir(), "cover-parsing", tasks.StateInProgress, &reopen, nil)
 	want := "Task cover-parsing: co:op accepted this task's commit " + accepted[:12] + " and was interrupted before handing it back. " +
 		"Verify it, then call tasks_complete without outcome and with no new commit; never amend it."
 	if !strings.HasPrefix(pre, want) {
@@ -41,7 +41,7 @@ func TestInterruptedCompletionResumePrompt(t *testing.T) {
 	// preamble is the true one.
 	moved := reopen
 	moved.History = []tasks.AuditReopenCommit{{ChangeTree: "tree"}}
-	if got := tasks.ResumePrefixFor(t.TempDir(), "cover-parsing", tasks.StateInProgress, &moved); strings.Contains(got, "interrupted before handing it back") {
+	if got := tasks.ResumePrefixFor(t.TempDir(), "cover-parsing", tasks.StateInProgress, &moved, nil); strings.Contains(got, "interrupted before handing it back") {
 		t.Errorf("a moved record still names the accepted commit:\n%s", got)
 	}
 }

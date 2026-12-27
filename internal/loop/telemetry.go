@@ -184,7 +184,7 @@ func openRunsRoot(repo string, create bool) (*os.Root, error) {
 // counts at emit time. Best-effort — a write failure is warned and swallowed, so telemetry can
 // never break the run it observes.
 func (c *Control) recordStage(repo, run, stage, outcome string, tgt agents.Target, start time.Time, exit, retries, reopened int, headBefore string, hosts, finished, gateFiles []string, res *iterResult) {
-	cnt, _, _ := tasks.QueueProgress(hosts)
+	cnt, _ := tasks.CountTasks(hosts)
 	rec := buildStageRecord(run, stage, outcome, c.version, tgt, start, time.Now(), exit, retries, reopened, headBefore, forkspace.GitOut(repo, "rev-parse", "HEAD"), cnt, finished, gateFiles)
 	rec.NetworkRunID = c.net.runID()
 	c.addUsage(res)

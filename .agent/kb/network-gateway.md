@@ -528,7 +528,21 @@ comes before `markReady`, and on the 1 s tick the next came a whole `Observation
 largest block of a start. `markReady` now wakes the collector (`Collector.Wake`, the kernel sampler's
 pattern), so readiness is published when it happens: start p50 3.97 s → 3.00 s.
 
+A missing new gateway image need not force a client rebuild after Docker has evicted
+its build cache. Both automatic and explicit setup can reuse a previously qualified
+client on the same daemon when only the gateway source changed. The client tag must
+still resolve to that immutable ID. Verify its platform and all build labels by ID,
+build the current gateway, and qualify the pair with the full smoke run.
+
+Before creating the agent and again before starting it, the host executes `coop-net ready`.
+Each call performs the strict readiness probe and then reads the snapshot. The host still checks
+framing, identity, sequence and health at both boundaries. The running watchdog uses `watch`
+and its separate liveness check.
+
 ## Changelog
+
+- 2026-12-26 — Combined the probe and observation in one Docker exec at each startup boundary.
+  Rechecked and reused the qualified client during gateway-only upgrades.
 
 - 2026-12-26. Updated the Ubuntu snapshot to 20261225T000000Z for libc6 and libc-bin
   2.35-0ubuntu3.20. Checked the signed package lists and package hashes on arm64 and amd64
