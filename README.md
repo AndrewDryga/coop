@@ -8,7 +8,7 @@
 Run Claude Code, Codex, Antigravity CLI and Grok in a sandbox where they can't read your secrets, API keys or other projects. Then give them a task queue and let them work through it overnight.
 
 [![CI](https://github.com/AndrewDryga/coop/actions/workflows/ci.yml/badge.svg)](https://github.com/AndrewDryga/coop/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/AndrewDryga/coop?sort=semver)](https://github.com/AndrewDryga/coop/releases/latest)
+[![Release](https://badgen.net/github/release/AndrewDryga/coop/latest)](https://github.com/AndrewDryga/coop/releases/latest)
 [![Go Report Card](https://goreportcard.com/badge/github.com/AndrewDryga/coop)](https://goreportcard.com/report/github.com/AndrewDryga/coop)
 [![License](https://img.shields.io/github/license/AndrewDryga/coop)](LICENSE)
 
