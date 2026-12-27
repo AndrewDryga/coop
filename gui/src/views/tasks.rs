@@ -6236,7 +6236,7 @@ pub(super) fn rich_view(
                             .child(heading).when(!body.text.is_empty(), |d| d.child(reader(part, body, cx))),
                     )
                 } else {
-                    quote.child(quote_bar(theme::white(0.16)))
+                    quote.child(quote_bar(theme::border_outline()))
                         .child(div().flex_1().min_w_0().text_color(theme::body()).child(reader(part, body, cx)))
                 }
             }
