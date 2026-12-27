@@ -25,6 +25,9 @@ func checkPresetAccounts(cfg *config.Config, repo string, p *preset.Preset) erro
 	if len(box.PresetAccounts(cfg, repo, p)) == 0 {
 		return nil
 	}
+	if err := box.CheckHelperAccount(cfg, repo, "preset "+p.Name, p); err != nil {
+		return err
+	}
 	targets, err := box.ApprovedProjectLadder(cfg, repo, "preset "+p.Name, p.LeadTargets)
 	if err == nil {
 		p.LeadTargets = targets
@@ -71,11 +74,17 @@ func reviewAccountRequests(cfg *config.Config, repo string) (*box.ProjectAccount
 				continue
 			}
 			source := "loop " + stage.name
+			withHelpers := stage.name == "work"
 			for _, r := range rungs {
 				if r.Target != nil {
 					pins = append(pins, box.ProjectAccounts(cfg, source, []agents.Target{*r.Target})...)
 				} else if p, err := preset.Load(repo, cfg.GlobalPresetsDir(), r.Preset); err == nil {
-					pins = append(pins, box.ProjectAccounts(cfg, source, p.LeadTargets)...)
+					if withHelpers {
+						withHelpers = false
+						pins = append(pins, box.SelectedPresetAccounts(cfg, source, p)...)
+					} else {
+						pins = append(pins, box.ProjectAccounts(cfg, source, p.LeadTargets)...)
+					}
 				}
 			}
 		}

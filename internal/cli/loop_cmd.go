@@ -579,6 +579,9 @@ func (a *app) resolveWorkAgent(rungs []string) (agent string, p *preset.Preset, 
 				agent = pr.Lead().Provider
 			}
 			if p == nil {
+				if err := box.CheckHelperAccount(a.cfg, repo, "loop work", pr); err != nil {
+					return "", nil, nil, err
+				}
 				p = pr // apply the first preset rung's roles for the run
 			}
 			targets = append(targets, pr.LeadTargets...)

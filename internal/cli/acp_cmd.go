@@ -368,7 +368,7 @@ func (a *app) cmdACPRun(args []string) (int, error) {
 		// repeats it — this spec, these options — from the configuration as it stood before.
 		admissionCfg := a.cfg.Clone()
 		spec := box.RunSpec{
-			Repo: repo, Workdir: repo, Agent: tool, Peers: scope, Preset: a.preset, NetworkClient: egress.ClientACP,
+			Repo: repo, Workdir: repo, Agent: tool, Peers: scope, Preset: a.preset, NetworkClient: egress.ClientACP, NetworkAdmission: true,
 			Homes: a.cfg.Homes, Network: a.cfg.Network, Cache: a.cfg.Cache,
 		}
 		options := a.network.admission()
@@ -1347,6 +1347,9 @@ func validateACPAccountBindings(cfg *config.Config, spec box.RunSpec, bindings m
 		}
 	}
 	if spec.Preset != nil {
+		if server := spec.Preset.HelperServer(); server != "" && cfg.ActiveProfile(agents.ServerProvider) != server {
+			return errors.New("the preset's model server changed after ACP approval")
+		}
 		for _, provider := range spec.Preset.RunnableRoleAgents() {
 			if err := add(provider); err != nil {
 				return err
@@ -1417,10 +1420,7 @@ func (a *app) acpFilteredSpawnScope(lead agents.Target, presetName string) ([]ag
 	}
 	targets = append(targets, a.acpPresetNetworkTargets(p)...)
 	for _, provider := range p.RunnableRoleAgents() {
-		account := a.cfg.ActiveProfile(provider)
-		if provider == lead.Provider {
-			account = lead.Account()
-		}
+		account := p.RoleAccount(provider, a.cfg.ActiveProfile(provider), lead)
 		if err := bind(provider, account); err != nil {
 			return nil, nil, err
 		}

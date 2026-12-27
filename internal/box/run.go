@@ -747,6 +747,11 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		if err := spec.Preset.CheckLeads(spec.ConsultLead); err != nil {
 			return -1, err
 		}
+		selected, err := helperConfig(cfg, spec)
+		if err != nil {
+			return -1, err
+		}
+		cfg = selected
 	}
 	if !spec.Homes {
 		if spec.Preset != nil {
@@ -4068,7 +4073,7 @@ func presetRoleMounts(cfg *config.Config, spec RunSpec, artifacts compositionArt
 			mounts = append(mounts, extraMount{cp, dst})
 			extraArgs = append(extraArgs,
 				"-e", "COOP_DELEGATE_"+key+"_CONTRACT="+dst,
-				"-e", "COOP_DELEGATE_"+key+"_TARGETS="+resolvedRoleTargetList(cfg, &role, spec.ControllerJob),
+				"-e", "COOP_DELEGATE_"+key+"_TARGETS="+resolvedRoleTargetList(cfg, &role),
 			)
 		}
 	}
@@ -4143,21 +4148,18 @@ func presetRoleMounts(cfg *config.Config, spec RunSpec, artifacts compositionArt
 			mounts = append(mounts, extraMount{cp, dst})
 			extraArgs = append(extraArgs, "-e", "COOP_CONSULT_"+key+"_CONTRACT="+dst)
 		}
-		extraArgs = append(extraArgs, "-e", "COOP_CONSULT_"+key+"_TARGETS="+resolvedRoleTargetList(cfg, &role, spec.ControllerJob))
+		extraArgs = append(extraArgs, "-e", "COOP_CONSULT_"+key+"_TARGETS="+resolvedRoleTargetList(cfg, &role))
 	}
 	return
 }
 
 // resolvedRoleTargetList is the role's wrapper ladder: its resolved targets in wire form.
-func resolvedRoleTargetList(cfg *config.Config, role *preset.Role, projectedAccounts bool) string {
+func resolvedRoleTargetList(cfg *config.Config, role *preset.Role) string {
 	targets := resolvedRoleTargets(cfg, role)
 	parts := make([]string, len(targets))
 	for i, target := range targets {
-		if projectedAccounts {
-			// The controller job already bound the provider to this account.
-			// The in-box wrapper takes only provider, model, and effort.
-			target.Accounts = nil
-		}
+		// Account selection is complete. The wrapper only accepts provider, model and effort.
+		target.Accounts = nil
 		parts[i] = target.String()
 	}
 	return strings.Join(parts, " ")

@@ -3,8 +3,8 @@
 // delegate), each with a target selection, routing hints, and optional Markdown prompt
 // material. Consult/delegate roles may carry target/model fallback ladders; a native
 // role has one target. A preset is distinct from a credential: credentials are
-// host-stored accounts/logins/rate-limit slots, while role targets deliberately use
-// each provider's default account. The package is pure (files + text only); the cli
+// host-stored accounts/logins/rate-limit slots, and helpers share one account per
+// provider. Only a named model server may select an account for a helper. The package is pure (files + text only); the cli
 // applies a preset's selections and box.Run mounts the generated contracts and wrappers.
 package preset
 
@@ -472,10 +472,55 @@ func loadPreset(name, dir string, data []byte, readFile func(string) ([]byte, er
 	for _, target := range p.LeadTargets {
 		leads = append(leads, target.Provider)
 	}
+	if server := p.HelperServer(); server != "" {
+		check := func(t agents.Target) bool {
+			return t.Provider != agents.ServerProvider || len(t.Accounts) == 1 && t.Account() == server
+		}
+		for _, t := range p.LeadTargets {
+			if !check(t) {
+				return bad("The lead and its helpers must share one Codex account.", "Choose the same server for every Codex target or use a different lead.")
+			}
+		}
+		for _, r := range p.Roles {
+			for _, t := range r.Targets {
+				if !check(t) {
+					return bad("The helpers must share one Codex account.", "Choose the same server for every Codex helper.")
+				}
+			}
+		}
+	}
 	if err := p.CheckLeads(leads...); err != nil {
 		return nil, err
 	}
 	return p, nil
+}
+
+// HelperServer returns the one server account shared by the preset's Codex helpers.
+// Ordinary account pins are rejected at load time.
+func (p *Preset) HelperServer() string {
+	if p != nil {
+		for _, role := range p.Roles {
+			for _, target := range role.Targets {
+				if target.Provider == agents.ServerProvider && target.Account() != "" {
+					return target.Account()
+				}
+			}
+		}
+	}
+	return ""
+}
+
+// RoleAccount selects a helper's account for one concrete lead.
+func (p *Preset) RoleAccount(provider, fallback string, lead agents.Target) string {
+	if provider == agents.ServerProvider {
+		if server := p.HelperServer(); server != "" {
+			return server
+		}
+	}
+	if provider == lead.Provider && lead.Account() != "" {
+		return lead.Account()
+	}
+	return fallback
 }
 
 // CheckLeads refuses a preset that a lead in leads could not run as written. A native role runs
@@ -582,8 +627,13 @@ func loadRole(name string, y yamlRole, readFile func(string) ([]byte, error)) (R
 			return bad(targetDetail(role+" agent", raw, terr)...)
 		}
 		if len(t.Accounts) > 0 {
-			return bad(fmt.Sprintf("%s pins the account %q.", role, "@"+strings.Join(t.Accounts, ",")),
-				"Roles use each provider's default account, so remove it.")
+			if t.Provider != agents.ServerProvider || len(t.Accounts) != 1 || agents.ServerName(t.Account()) == "" {
+				return bad(fmt.Sprintf("%s pins the account %q.", role, "@"+strings.Join(t.Accounts, ",")),
+					"Use the default account or choose one configured model server.")
+			}
+			if t.Model == "" || t.Fast {
+				return bad(role+" needs a server model without fast mode.", "Choose a model listed for the server.")
+			}
 		}
 		r.Targets = append(r.Targets, t)
 	}

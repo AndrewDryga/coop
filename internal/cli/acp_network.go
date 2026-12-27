@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"fmt"
+	"maps"
 	"os"
 	"slices"
 
@@ -59,10 +60,7 @@ func (a *app) acpPresetNetworkTargets(p *preset.Preset) []agents.Target {
 		for _, lead := range leads {
 			add(lead)
 			for _, provider := range p.RunnableRoleAgents() {
-				account := a.cfg.ActiveProfile(provider)
-				if provider == lead.Provider && lead.Account() != "" {
-					account = lead.Account()
-				}
+				account := p.RoleAccount(provider, a.cfg.ActiveProfile(provider), lead)
 				add(agents.Target{Provider: provider, Accounts: []string{account}})
 			}
 		}
@@ -234,11 +232,20 @@ func (a *app) acpNetworkScope(ctx context.Context, repo string, initial agents.T
 				continue
 			}
 		}
+		// A server may be the only account of its client. It is outside
+		// normal rotation, so the first usable preset can establish its kind.
+		before := maps.Clone(keyed)
 		for _, target := range targets {
-			qualified = qualified && acpNetworkQualified(ctx, a.cfg, target) && sameKind(target)
+			anchor(target)
+			if !acpNetworkQualified(ctx, a.cfg, target) || !sameKind(target) {
+				qualified = false
+				break
+			}
 		}
 		if qualified {
 			scope = append(scope, targets...)
+		} else {
+			keyed = before
 		}
 	}
 	// A canceled read only looks like an unqualified account; the session keeps this scope.

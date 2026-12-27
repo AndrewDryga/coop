@@ -3,7 +3,7 @@ name: model-tiers-and-role-vs-lead
 description: ModelFor picks active>target>env per PROVIDER, so nothing but the lead's rotation may write a provider's active/target tier; a role's model rides its wrapper target
 subsystem: config
 sources: [internal/config/config.go, internal/cli/presetflag.go, internal/cli/target.go, internal/cli/acp_network.go, internal/cli/acp_cmd.go, internal/loop/rotation.go, internal/box/run.go, internal/preset/preset.go, internal/agent/claude.go, internal/agent/agent.go, internal/agent/target.go]
-updated: 2026-11-21
+updated: 2026-12-27
 ---
 
 `Config.ModelFor(agent)` resolves ONE model per PROVIDER through three tiers, most specific
@@ -51,7 +51,17 @@ also refuses a level outside `claudeEfforts` (low…max): Claude Code 2.1.330 on
 runs at its default effort. Codex (0.170 prints `reasoning effort: bogus` and sends it; its catalog
 adds levels such as `ultra` per model) and Grok (free-form `--reasoning-effort`) stay unchecked.
 
+A helper that selects a configured model server carries one Codex account and an
+explicit model alias. Check the account with project selections, including when
+the lead has no account pin. Supervisor admission can include multiple possible
+accounts. Each concrete box has one home per client. Bind the helper server on
+a run-local configuration and pass just the provider, alias and effort to the
+wrapper. Native helpers share every possible lead’s client and login.
+
 ## Changelog
+
+- 2026-12-27 — Traced server-backed helpers through ACP, project selection, loop
+  review, the account broker and both helper wrappers.
 - 2026-11-21 — Claude refuses an effort its pinned CLI does not list (task 2026-11-21-refuse-a-reasoning-effort-the-agent-does-not-hav); checked `claude --help`, `codex debug models`, `grok --help`.
 - 2026-11-21 — moved the check from `config.Load` to box launch (review: a stale value bricked every command); the refusal names the environment or the coop.conf path.
 - 2026-11-21 — `COOP_<AGENT>_MODEL` is now refused at load when a target would refuse its model[/effort] (task 2026-11-21-check-coop-agent-model-like-a-target).

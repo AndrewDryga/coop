@@ -112,6 +112,43 @@ func mountedWritables(cfg *config.Config, spec RunSpec) []mountedWritable {
 	return out
 }
 
+// A box has one home per client. Bind the server on a private copy before
+// network admission and mounting, without changing the next lead's login.
+func helperConfig(cfg *config.Config, spec RunSpec) (*config.Config, error) {
+	if spec.ControllerJob || spec.Preset == nil {
+		return cfg, nil // a controller job already has its frozen account projection
+	}
+	server := spec.Preset.HelperServer()
+	if server == "" {
+		return cfg, nil
+	}
+	const provider = agents.ServerProvider
+	if !spec.NetworkAdmission && runPrimary(spec) == provider && cfg.ActiveProfile(provider) != server {
+		return nil, fmt.Errorf("the lead and its helpers must share the Codex server %q", server)
+	}
+	for _, peer := range spec.Peers {
+		if !spec.NetworkAdmission && peer.Provider == provider && (len(peer.Accounts) != 1 || peer.Account() != server) {
+			return nil, fmt.Errorf("the peer and its helpers must share the Codex server %q", server)
+		}
+	}
+	backend := AccountBackend(cfg, provider, server)
+	if backend == nil {
+		return nil, fmt.Errorf("preset %s needs the model server %q", spec.Preset.Name, server)
+	}
+	for _, role := range spec.Preset.Roles {
+		for _, target := range role.Targets {
+			if target.Provider == provider && (target.Account() != server || backend.Models[target.Model] == "") {
+				return nil, fmt.Errorf("choose a model from %s for helper %s", server, role.Name)
+			}
+		}
+	}
+	if cfg.ActiveProfile(provider) != server {
+		cfg = cfg.Clone()
+		cfg.SetActiveProfile(provider, server)
+	}
+	return cfg, nil
+}
+
 // credentialScope is the set of agents whose credential home (~/.<name>) and env-file API key a
 // run may mount. A plain agent run (spec.Agent set) gets only that agent; a consult lead ALSO gets
 // the EXPLICIT peers it was told to invoke (spec.Peers) — never a blanket

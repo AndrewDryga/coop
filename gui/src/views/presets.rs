@@ -108,6 +108,16 @@ impl Draft {
         self.roles.iter().map(|r| r.now(cx)).collect()
     }
 
+    fn problem(&self, shell: &Shell) -> Option<String> {
+        if presets::server_conflict(self.roles.iter().map(|r| &r.role)) {
+            return Some("Choose the same server for every Codex role and fallback, or switch one to another agent.".into());
+        }
+        self.roles.iter().skip(1).filter(|r| r.role.mode == INSIDE).find_map(|r| {
+            presets::join_problem(&self.roles[0].role, &r.role, |t| server(shell, t).map(|s| s.account.clone()))
+                .map(|why| format!("{} cannot join the lead. {why}.", r.role.name))
+        })
+    }
+
     fn changed(&self, cx: &gpui::App) -> bool {
         self.roles.len() != self.was.roles.len() + 1 || self.roles.iter().zip(std::iter::once(&self.was.lead).chain(&self.was.roles)).any(|(d, was)| d.now(cx) != *was)
     }
@@ -277,16 +287,16 @@ fn rung_controls(shell: &Shell, w: &World, at: (usize, usize), rung: &Rung, cx: 
             if !agents.contains(&rung.agent) {
                 agents.push(rung.agent.clone());
             }
-            // Only the lead can be held to an account, and a server is one account of its agent.
-            let servers: Vec<(String, String, String)> = (agents.iter().filter(|_| row == 0))
+            let servers: Vec<(String, String, String)> = agents.iter()
                 .flat_map(|a| shell.models.get(a).into_iter().flat_map(move |m| m.servers.iter().map(move |s| (a.clone(), s.account.clone(), s.label()))))
                 .collect();
             let choices = agents.into_iter().map(|a| (a.clone(), Vec::new(), a)).chain(servers.into_iter().map(|(a, account, name)| (a, vec![account], name)));
             let rows = choices.enumerate().map(|(i, (agent, accounts, name))| {
                 let same = agent == rung.agent && server_now.map(|s| s.account.as_str()) == accounts.first().map(String::as_str);
                 let mark = if accounts.is_empty() { who_icon(&agent) } else { icon(Glyph::Network, theme::ICON_SM, theme::text()) };
+                let model = shell.models.get(&agent).and_then(|m| m.server(accounts.first().map(String::as_str))).and_then(ModelServer::first);
                 menu_row(("preset-agent-choice", i), Some(mark.into_any_element()), name, None, same).on_click(cx.listener(move |this, _, _, cx| {
-                    let next = Rung { agent: agent.clone(), accounts: accounts.clone(), ..Default::default() };
+                    let next = Rung { agent: agent.clone(), accounts: accounts.clone(), model: model.clone().unwrap_or_default(), ..Default::default() };
                     this.set_rung(at, cx, |rung| {
                         if !same {
                             *rung = next;
@@ -348,7 +358,7 @@ fn below(id: &'static str, width: f32, cx: &mut Context<Shell>) -> Stateful<Div>
 }
 
 /// What a helper may do, as a menu whose choices say it.
-fn can_control(shell: &Shell, row: usize, role: &Role, lead: &str, cx: &mut Context<Shell>) -> Div {
+fn can_control(shell: &Shell, row: usize, role: &Role, lead: &Role, cx: &mut Context<Shell>) -> Div {
     let open = shell.run_menu == Some(CAN_MENU) && shell.presets.at == (row, 0);
     div()
         .relative()
@@ -363,12 +373,7 @@ fn can_control(shell: &Shell, row: usize, role: &Role, lead: &str, cx: &mut Cont
                 .on_click(cx.listener(move |this, _, window, cx| this.preset_menu(CAN_MENU, (row, 0), window, cx))),
         )
         .when(open, |d| {
-            let agent = role.targets.first().map(|t| t.agent.clone()).unwrap_or_default();
-            let why = match () {
-                _ if role.targets.len() > 1 => Some("Remove its fallbacks first".into()),
-                _ if agent != lead => Some(SharedString::from(format!("It needs the lead’s agent, {}", crate::setup::agent_name(lead)))),
-                _ => None,
-            };
+            let why = presets::join_problem(lead, role, |t| server(shell, t).map(|s| s.account.clone())).map(SharedString::from);
             let choices = [
                 (ADVISES, "Reads the project and answers. It changes nothing.", None),
                 (EDITS, "Changes files. The lead reviews and commits.", None),
@@ -421,7 +426,7 @@ fn role_row(shell: &Shell, w: &World, draft: &Draft, at: usize, cx: &mut Context
         _ => now.when.join(", "),
     });
     let first = now.targets.first().cloned().unwrap_or_default();
-    let leader = draft.roles[0].role.targets.first().map(|t| t.agent.clone()).unwrap_or_default();
+    let leader = &draft.roles[0].role;
     let toggle = move |this: &mut Shell, cx: &mut Context<Shell>| {
         this.presets.open = (this.presets.open != Some(at)).then_some(at);
         cx.notify();
@@ -437,7 +442,7 @@ fn role_row(shell: &Shell, w: &World, draft: &Draft, at: usize, cx: &mut Context
     let can = if lead {
         div().flex_none().w(px(CAN)).px(px(theme::SPACE_8)).type_base().text_color(theme::muted()).child("Edit and commit")
     } else {
-        can_control(shell, at, &now, &leader, cx)
+        can_control(shell, at, &now, leader, cx)
     };
     let ends = div()
         .flex_none()
@@ -677,6 +682,7 @@ fn card(shell: &Shell, w: &World, preset: &Preset, cx: &mut Context<Shell>) -> D
         return frame.child(div().p(px(theme::SPACE_16)).border_t_1().border_color(theme::rule()).child(notice(Tone::Warn, "co:op cannot open this preset", preset.error.clone())));
     }
     let Some(draft) = draft else { return frame };
+    let problem = draft.problem(shell);
     let rows: Vec<Div> = (0..draft.roles.len()).map(|at| role_row(shell, w, draft, at, cx)).collect();
     let foot = div()
         .px(px(theme::SPACE_16))
@@ -727,10 +733,11 @@ fn card(shell: &Shell, w: &World, preset: &Preset, cx: &mut Context<Shell>) -> D
                 this.draft_presets(cx);
             })),
         })
-        .child(match (busy, dirty) {
-            (true, _) => ButtonSize::REGULAR.busy("preset-save", "Saving…"),
-            (_, false) => ButtonSize::REGULAR.idle("preset-save", "Save", "Nothing has changed"),
+        .child(match (busy, dirty, problem.as_ref()) {
+            (true, _, _) => ButtonSize::REGULAR.busy("preset-save", "Saving…"),
+            (_, false, _) => ButtonSize::REGULAR.idle("preset-save", "Save", "Nothing has changed"),
             _ if gone => ButtonSize::REGULAR.idle("preset-save", "Save", "The preset’s files were deleted"),
+            (_, _, Some(why)) => ButtonSize::REGULAR.idle("preset-save", "Save", why.clone()),
             _ => ButtonSize::REGULAR.button("preset-save", "Save", true).on_click(cx.listener(|this, _, _, cx| this.save_preset(cx))),
         });
     frame
@@ -743,7 +750,7 @@ fn card(shell: &Shell, w: &World, preset: &Preset, cx: &mut Context<Shell>) -> D
             let says = "Your changes are still here. Copy what you need, then Undo removes them.";
             d.child(div().px(px(theme::SPACE_16)).py(px(theme::SPACE_12)).border_t_1().border_color(theme::rule()).child(notice(Tone::Warn, "This preset’s files were deleted", says)))
         })
-        .when_some(draft.error.clone(), |d, error| d.child(div().px(px(theme::SPACE_16)).py(px(theme::SPACE_12)).border_t_1().border_color(theme::rule()).type_base().text_color(theme::danger()).child(error)))
+        .when_some(problem.or_else(|| draft.error.clone()), |d, error| d.child(div().px(px(theme::SPACE_16)).py(px(theme::SPACE_12)).border_t_1().border_color(theme::rule()).type_base().text_color(theme::danger()).child(error)))
         .child(foot)
 }
 
@@ -1085,7 +1092,7 @@ impl Shell {
     }
 
     pub(crate) fn save_preset(&mut self, cx: &mut Context<Self>) {
-        let Some(draft) = self.presets.draft().filter(|d| !d.busy && d.changed(cx)) else { return };
+        let Some(draft) = self.presets.draft().filter(|d| !d.busy && d.changed(cx) && d.problem(self).is_none()) else { return };
         let (mut body, now) = (draft.was.form(), draft.now(cx));
         (body["lead"], body["roles"]) = (json!(now[0]), json!(now[1..]));
         let said = format!("Saved {}", draft.was.name);
@@ -1185,6 +1192,8 @@ impl Shell {
             "model" => self.preset_menu(MODEL_MENU, (1, 0), window, cx),
             "effort" => self.preset_menu(EFFORT_MENU, (1, 0), window, cx),
             "agent" => self.preset_menu(AGENT_MENU, (0, 0), window, cx),
+            "helper" => self.preset_menu(AGENT_MENU, (1, 0), window, cx),
+            "cross" => self.preset_menu(CAN_MENU, (2, 0), window, cx),
             "can" => self.preset_menu(CAN_MENU, (3, 0), window, cx),
             "empty" => (self.presets.list, self.presets.picked) = (Vec::new(), None),
             _ => {}

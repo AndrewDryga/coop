@@ -9,6 +9,7 @@ import (
 	agents "github.com/AndrewDryga/coop/internal/agent"
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/egress"
+	"github.com/AndrewDryga/coop/internal/preset"
 )
 
 func saveBackendFixture(t *testing.T, cfg *config.Config, account, kind, endpoint, key string, models map[string]string) {
@@ -153,5 +154,46 @@ func TestSignInCannotBindABackendAccount(t *testing.T) {
 	}
 	if AccountBackend(cfg, "codex", "work") != nil {
 		t.Fatal("the sign-in saved a backend account")
+	}
+}
+
+func TestHelperServerBoundBeforeNetworkAndWrapper(t *testing.T) {
+	cfg, spec := brokerFixture(t, "")
+	spec.Agent, spec.ConsultLead = "claude", "claude"
+	tgt := agents.Target{Provider: "codex", Model: "coder", Accounts: []string{"openrouter"}}
+	spec.Preset = &preset.Preset{Name: "team", Roles: []preset.Role{
+		{Name: "reader", Mode: preset.ModeConsult, Targets: []agents.Target{tgt}},
+		{Name: "writer", Mode: preset.ModeDelegate, Targets: []agents.Target{tgt}},
+	}}
+	if _, err := helperConfig(cfg, spec); err == nil {
+		t.Fatal("missing server fell back to a regular account")
+	}
+	saveBackendFixture(t, cfg, "openrouter", agents.CodexOpenRouter, "", "fixture", map[string]string{"coder": "org/coder:8b"})
+	selected, err := helperConfig(cfg, spec)
+	if err != nil || selected.ActiveProfile("codex") != "openrouter" || cfg.ActiveProfile("codex") == "openrouter" {
+		t.Fatalf("server selection did not stay local to this run: %v", err)
+	}
+	if got := credentialScope(selected, spec); len(got) != 2 || got[1] != "codex" {
+		t.Fatalf("scope = %v", got)
+	}
+	for _, role := range spec.Preset.Roles {
+		if got := resolvedRoleTargetList(selected, &role); got != "codex:coder" {
+			t.Fatalf("wrapper = %q", got)
+		}
+	}
+	spec.Peers = []agents.Target{{Provider: "codex"}}
+	if _, err := helperConfig(cfg, spec); err == nil {
+		t.Fatal("changed a peer's account")
+	}
+	spec.NetworkAdmission = true
+	spec.Peers = append(spec.Peers, tgt)
+	if _, err := helperConfig(cfg, spec); err != nil {
+		t.Fatalf("supervisor scope mistaken for one launch: %v", err)
+	}
+	spec.NetworkAdmission = false
+	spec.Peers = nil
+	spec.Preset.Roles[1].Targets[0].Model = "missing"
+	if _, err := NetworkProviderBundles(t.Context(), cfg, spec); err == nil || !strings.Contains(err.Error(), "writer") {
+		t.Fatalf("unknown model got %v", err)
 	}
 }

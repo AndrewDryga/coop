@@ -648,3 +648,38 @@ func TestLoadRefusesAnUnprintableModelName(t *testing.T) {
 		t.Fatalf("Load = %v, want the model-name refusal", err)
 	}
 }
+
+func TestHelperServer(t *testing.T) {
+	agents.SetServerAccounts(func(account string) string {
+		switch account {
+		case "openrouter":
+			return agents.CodexOpenRouter
+		case "lab":
+			return agents.CodexSelfHosted
+		}
+		return ""
+	})
+	t.Cleanup(func() { agents.SetServerAccounts(nil) })
+	for _, tc := range []struct {
+		lead, helper, other string
+		ok                  bool
+	}{
+		{"claude", "openrouter:coder", "codex:mini@openrouter", true},
+		{"claude", "lab:coder", "grok", true},
+		{"openrouter:coder", "openrouter:mini", "grok", true},
+		{"[claude, codex]", "openrouter:coder", "grok", false},
+		{"codex@work", "openrouter:coder", "grok", false},
+		{"claude", "openrouter:coder", "lab:coder", false},
+		{"claude", "openrouter:coder", "codex", false},
+		{"claude", "openrouter", "grok", false},
+		{"claude", "codex:coder@work", "grok", false},
+	} {
+		repo := writePreset(t, "team", "lead: {agent: "+tc.lead+"}\nroles:\n  writer: {mode: delegate, agent: "+tc.helper+"}\n  reader: {mode: consult, agent: "+tc.other+"}\n", nil)
+		p, err := Load(repo, "", "team")
+		if (err == nil) != tc.ok {
+			t.Errorf("%+v: %v", tc, err)
+		} else if tc.ok && p.RoleAccount("codex", "personal", p.Lead()) != p.Roles[0].Primary().Account() {
+			t.Errorf("wrong account for %+v", tc)
+		}
+	}
+}

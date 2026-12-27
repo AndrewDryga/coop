@@ -328,7 +328,7 @@ func (a *app) executeEvalRun(ctx context.Context, plan *eval.Plan, frozen []eval
 		}
 		// Carry only the checked selection. Staged files can never grant
 		// themselves access to another account in a fresh trial.
-		presetAccounts[c.Label] = box.ProjectAccounts(a.cfg, "preset "+c.Label, loaded.LeadTargets)
+		presetAccounts[c.Label] = box.SelectedPresetAccounts(a.cfg, "preset "+c.Label, loaded)
 		if _, err := eval.StagePreset(ctx, loaded.Dir, filepath.Join(plan.Suite.Dir, "presets"), c.Label); err != nil {
 			return 1, err
 		}

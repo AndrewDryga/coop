@@ -33,6 +33,10 @@ func (s RunSpec) networkClient() egress.Client {
 // An unsupported provider fails admission here. Launching it under a policy
 // that cannot reach its API would only produce a confusing mid-session denial.
 func NetworkProviderBundles(ctx context.Context, cfg *config.Config, spec RunSpec) ([]egress.Bundle, error) {
+	cfg, err := helperConfig(cfg, spec)
+	if err != nil {
+		return nil, err
+	}
 	if !spec.NetworkAdmission {
 		// A run's own plan refuses first what no policy can serve: a command that is not the
 		// agent.

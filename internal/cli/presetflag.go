@@ -141,31 +141,39 @@ func (a *app) applyPreset(p *preset.Preset, lead string) {
 // will use. Rotating supervisors expand the ladder without seeding it and pass one concrete target
 // to each inner child; a terminal single run has no such fallback.
 func (a *app) applyPinnedPreset(p *preset.Preset, lead string) error {
-	if p != nil && lead == p.Lead().Provider {
+	if p != nil {
 		first := p.Lead()
-		if acct := first.Account(); acct != "" {
+		acct := first.Account()
+		if lead != first.Provider {
+			acct = ""
+		}
+		if acct != "" {
 			if err := a.requireProfile(lead, acct); err != nil {
 				return fmt.Errorf("preset %s first lead rung %s: %w", p.Name, first.String(), err)
 			}
-			// Peer syntax and account availability come first. A terminal
-			// run never rotates, so authorize only the first account and
-			// leave the active selection untouched on refusal.
+		}
+		if acct != "" || p.HelperServer() != "" {
 			repo, err := box.ResolveRepo(a.cfg.RepoOverride)
 			if err != nil {
 				return err
 			}
-			// A different project must not make the old local preset look global.
 			global := a.cfg.GlobalPresetsDir()
 			if p.Dir != filepath.Join(repo, preset.Dir, p.Name) && (global == "" || p.Dir != filepath.Join(global, p.Name)) {
 				return errors.New("the preset location changed, run the command again")
 			}
+			// A terminal run never rotates. Check the first account and the helpers only.
 			single := *p
-			first.Accounts = []string{acct}
+			first.Accounts = nil
+			if acct != "" {
+				first.Accounts = []string{acct}
+			}
 			single.LeadTargets = []agents.Target{first}
 			if err := checkPresetAccounts(a.cfg, repo, &single); err != nil {
 				return err
 			}
-			a.warnRunProfile(lead, acct)
+			if acct != "" {
+				a.warnRunProfile(lead, acct)
+			}
 		}
 	}
 	a.applyPreset(p, lead)

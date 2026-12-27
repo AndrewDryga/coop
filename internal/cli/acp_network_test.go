@@ -249,3 +249,58 @@ func TestEditorServePortsFollowTheNetworkMode(t *testing.T) {
 		t.Errorf("a project without serve ports must announce nothing, got %v", got)
 	}
 }
+
+func TestHelperServerApprovalAndACPBinding(t *testing.T) {
+	cfg := &config.Config{ConfigDir: t.TempDir(), RepoOverride: t.TempDir()}
+	lead := agents.Target{Provider: "claude", Accounts: []string{"default"}}
+	p := &preset.Preset{Name: "team", Dir: filepath.Join(cfg.RepoOverride, preset.Dir, "team"), LeadTargets: []agents.Target{lead},
+		Roles: []preset.Role{{Mode: preset.ModeConsult, Targets: []agents.Target{{Provider: "codex", Model: "coder", Accounts: []string{"lab"}}}}}}
+	pins := box.PresetAccounts(cfg, cfg.RepoOverride, p)
+	if len(pins) != 1 || pins[0].Account != "lab" || checkPresetAccounts(cfg, cfg.RepoOverride, p) == nil {
+		t.Fatalf("unchecked role-only account selection: %v", pins)
+	}
+	a := &app{cfg: cfg}
+	scope := a.acpPresetNetworkTargets(p)
+	if !slices.ContainsFunc(scope, func(t agents.Target) bool { return t.Provider == "codex" && t.Account() == "lab" }) {
+		t.Fatalf("missing helper: %v", scope)
+	}
+	spec := box.RunSpec{Agent: "claude", Preset: p}
+	bindings := map[string]acpAccountBinding{"claude": {Account: cfg.ActiveProfile("claude"), Default: cfg.DefaultProfileOf("claude")}, "codex": {Account: "lab", Default: cfg.DefaultProfileOf("codex")}}
+	cfg.SetActiveProfile("codex", "lab")
+	if err := validateACPAccountBindings(cfg, spec, bindings); err != nil {
+		t.Fatal(err)
+	}
+	p.Roles[0].Targets[0].Accounts = []string{"different"}
+	if err := validateACPAccountBindings(cfg, spec, bindings); err == nil {
+		t.Fatal("accepted a different helper after approval")
+	}
+}
+
+func TestHelperServerAdmissionWithAnOrdinarySibling(t *testing.T) {
+	cfg := serverConfig(t)
+	cfg.RepoOverride = t.TempDir()
+	signInCred(t, cfg, "claude", "default")
+	signInCred(t, cfg, "codex", "default")
+	file, err := agents.CodexBackendCredential(agents.CodexOpenRouter, "", "fixture", map[string]string{"coder": "org/coder:8b"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := box.SaveBackendAccount(t.Context(), cfg, "codex", "openrouter", map[string][]byte{"auth.json": file}); err != nil {
+		t.Fatal(err)
+	}
+	p := &preset.Preset{LeadTargets: []agents.Target{{Provider: "claude"}}, Roles: []preset.Role{{Mode: preset.ModeConsult, Targets: []agents.Target{{Provider: "codex", Accounts: []string{"openrouter"}, Model: "coder"}}}}}
+	a := &app{cfg: cfg}
+	scope, err := a.acpNetworkScope(t.Context(), cfg.RepoOverride, p.Lead(), nil, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, account := range []string{"openrouter", "default"} {
+		if !slices.ContainsFunc(scope, func(target agents.Target) bool { return target.Provider == "codex" && target.Account() == account }) {
+			t.Fatalf("missing account %s in %v", account, scope)
+		}
+	}
+	_, err = box.NetworkProviderBundles(t.Context(), cfg, box.RunSpec{Homes: true, Agent: "claude", NetworkAdmission: true, NetworkClient: egress.ClientACP, Peers: scope, Preset: p})
+	if err != nil {
+		t.Fatal(err)
+	}
+}

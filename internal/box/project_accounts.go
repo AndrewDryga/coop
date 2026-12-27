@@ -19,7 +19,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/preset"
 )
 
-// ProjectAccount is a project selection of a named lead account. A model change
+// ProjectAccount is a project selection of a named account. A model change
 // or a retry on the same account doesn't change which account a project can use.
 type ProjectAccount struct {
 	Source   string `json:"source"`
@@ -48,7 +48,29 @@ func PresetAccounts(cfg *config.Config, repo string, p *preset.Preset) []Project
 	if p == nil || p.Dir != filepath.Join(repo, preset.Dir, p.Name) {
 		return nil
 	}
-	return ProjectAccounts(cfg, "preset "+p.Name, p.LeadTargets)
+	return SelectedPresetAccounts(cfg, "preset "+p.Name, p)
+}
+
+// SelectedPresetAccounts includes the server a helper uses even when the lead is unpinned.
+func SelectedPresetAccounts(cfg *config.Config, source string, p *preset.Preset) []ProjectAccount {
+	return append(ProjectAccounts(cfg, source, p.LeadTargets), ProjectAccounts(cfg, source, helperTargets(p))...)
+}
+
+func helperTargets(p *preset.Preset) []agents.Target {
+	if server := p.HelperServer(); server != "" {
+		return []agents.Target{{Provider: agents.ServerProvider, Accounts: []string{server}}}
+	}
+	return nil
+}
+
+// CheckHelperAccount checks the server separately. A missing helper must never be
+// pruned as if it were an optional rung in the lead's fallback ladder.
+func CheckHelperAccount(cfg *config.Config, repo, source string, p *preset.Preset) error {
+	if targets := helperTargets(p); len(targets) != 0 {
+		_, err := ApprovedProjectLadder(cfg, repo, source, targets)
+		return err
+	}
+	return nil
 }
 
 type accountApproval struct {

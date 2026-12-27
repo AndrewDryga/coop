@@ -107,10 +107,7 @@ func (c *Control) validateNetworkPreset(name string) error {
 				return fmt.Errorf("preset %s needs %s, which is unavailable under this session's network rules", name, lead.String())
 			}
 			for _, provider := range p.RunnableRoleAgents() {
-				account := c.cfg.ActiveProfile(provider)
-				if provider == lead.Provider && lead.Account() != "" {
-					account = lead.Account()
-				}
+				account := p.RoleAccount(provider, c.cfg.ActiveProfile(provider), lead)
 				if !c.networkAccountAllowed(provider, account) {
 					return fmt.Errorf("preset %s needs %s account %q, which is unavailable under this session's network rules", name, provider, account)
 				}
