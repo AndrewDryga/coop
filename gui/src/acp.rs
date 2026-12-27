@@ -7,6 +7,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime};
 
 use serde_json::{Value, json};
 
@@ -1158,8 +1159,16 @@ impl Thread {
         step.changed -= elapsed;
         step.started = step.changed - std::time::Duration::from_secs(6);
         step.label = "Starting box helpers";
-        *locked(&self.timings) = vec![("Checking the project", 1.2), ("Checking the box image", 1.7), ("Preparing the box", 3.1)];
-        locked(&self.startup_output).feed("Checking the project\nChecking the box image\nPreparing the box\nStarting box helpers\n");
+        let timings = vec![("Checking the project", 1.2), ("Checking the box image", 1.7), ("Preparing the box", 3.1)];
+        let start = SystemTime::now() - step.started.elapsed();
+        let mut since = Duration::ZERO;
+        let mut log = locked(&self.startup_output);
+        for &(label, seconds) in &timings {
+            log.startup_line(label, start + since, since);
+            since += Duration::from_secs_f64(seconds);
+        }
+        log.startup_line(step.label, start + since, since);
+        *locked(&self.timings) = timings;
     }
 
     pub fn bind_decision(&self, key: &str) {
@@ -1346,11 +1355,12 @@ impl Thread {
         list
     }
 
-    fn startup_step(&self, label: &'static str, transport: bool) {
+    fn startup_step(&self, label: &'static str, transport: Option<Instant>) {
         let mut step = locked(&self.startup);
         if !step.active
             || step.label == label
-            || transport
+            || transport.is_some_and(|started| started != step.started)
+            || transport.is_some()
                 && !matches!(
                     step.label,
                     "Checking the project"
@@ -1367,12 +1377,13 @@ impl Thread {
             return;
         }
         let previous = *step;
-        locked(&self.timings).push((previous.label, previous.changed.elapsed().as_secs_f64()));
         step.label = label;
-        step.changed = std::time::Instant::now();
+        step.changed = Instant::now();
+        let seconds = (step.changed - previous.changed).as_secs_f64();
+        locked(&self.timings).push((previous.label, seconds));
+        locked(&self.startup_output).startup_line(label, SystemTime::now(), step.changed - step.started);
         drop(step);
-        locked(&self.startup_output).feed(&format!("{label}\n"));
-        self.record_startup(previous, previous.label, previous.changed.elapsed().as_secs_f64(), "Step finished", true);
+        self.record_startup(previous, previous.label, seconds, "Step finished", true);
         self.touch();
     }
 
@@ -1420,18 +1431,21 @@ impl Thread {
         }
         step.active = false;
         step.retry = detail != "Ready";
-        step.ended = Some(std::time::Instant::now());
+        let end = Instant::now();
+        step.ended = Some(end);
         let finished = *step;
-        locked(&self.timings).push((finished.label, finished.changed.elapsed().as_secs_f64()));
-        drop(step);
+        let seconds = (end - finished.changed).as_secs_f64();
+        let total = end - finished.started;
+        locked(&self.timings).push((finished.label, seconds));
         let mut log = locked(&self.startup_output);
-        log.feed(&format!("{detail}\n"));
+        log.startup_line(detail, SystemTime::now(), total);
         // This tab follows a log. The last line reports the outcome, there is no process exit code.
         log.exit = Some(0);
         drop(log);
+        drop(step);
         if !self.spec.argv.is_empty() {
-            self.record_startup(finished, finished.label, finished.changed.elapsed().as_secs_f64(), detail, true);
-            self.record_startup(finished, "Agent startup", finished.started.elapsed().as_secs_f64(), detail, false);
+            self.record_startup(finished, finished.label, seconds, detail, true);
+            self.record_startup(finished, "Agent startup", total.as_secs_f64(), detail, false);
         }
     }
 
@@ -1899,20 +1913,28 @@ impl Thread {
         true
     }
 
+    fn begin_startup(&self) -> Startup {
+        let mut step = locked(&self.startup);
+        *step = Startup::new();
+        locked(&self.timings).clear();
+        locked(&self.errs).clear();
+        let mut log = locked(&self.startup_output);
+        // A retry reuses the open tab, whose last visible revision must change.
+        let revision = log.revision;
+        *log = live::ConsoleText::default();
+        log.revision = revision;
+        log.startup_line(step.label, SystemTime::now(), Duration::ZERO);
+        *step
+    }
+
     fn start(self: &Arc<Self>, state: State) {
         self.live_notice.store(usize::MAX, Ordering::Release);
-        locked(&self.timings).clear();
-        let step = Startup::new();
-        *locked(&self.startup) = step;
-        locked(&self.errs).clear();
-        let mut log = live::ConsoleText::default();
-        log.feed(&format!("{}\n", step.label));
-        *locked(&self.startup_output) = log;
+        let step = self.begin_startup();
         self.record_startup(step, "Agent startup", 0.0, "Started", false);
         self.set(state);
         let this = self.clone();
         std::thread::spawn(move || {
-            let end = this.run();
+            let end = this.run(step.started);
             this.finish_startup(if end.is_err() { "Startup failed" } else { "Stopped" });
             if end.is_err() {
                 crate::diagnostics::note(&this.spec.dir, "ACP connection", this.busy_for(), "Connection failed");
@@ -2264,7 +2286,7 @@ impl Thread {
         }
     }
 
-    fn run(self: &Arc<Self>) -> Result<(), String> {
+    fn run(self: &Arc<Self>, started: Instant) -> Result<(), String> {
         let argv = locked(&self.command).clone();
         let program = argv.first().ok_or("This conversation has no agent command")?;
         let mut command = Command::new(live::find(program));
@@ -2312,14 +2334,16 @@ impl Thread {
                             "agent" => "Starting the agent",
                             _ => continue,
                         };
-                        me.startup_step(label, true);
+                        me.startup_step(label, Some(started));
                         continue;
                     }
                     if !line.trim().is_empty() {
-                        let mut log = locked(&me.startup_output);
-                        if log.exit.is_none() {
-                            log.feed(&line);
-                            log.feed("\n");
+                        let step = locked(&me.startup);
+                        if step.started != started {
+                            break;
+                        }
+                        if step.active {
+                            locked(&me.startup_output).startup_line(&line, SystemTime::now(), started.elapsed());
                         }
                     }
                     {
@@ -2427,12 +2451,12 @@ impl Thread {
                     let can_load = v.pointer("/result/agentCapabilities/loadSession").and_then(Value::as_bool).unwrap_or(false);
                     if !earlier.is_empty() && can_load {
                         loading = true;
-                        self.startup_step("Reopening the conversation", false);
+                        self.startup_step("Reopening the conversation", None);
                         setup(
                             json!({"jsonrpc": "2.0", "id": 3, "method": "session/load", "params": {"sessionId": earlier, "cwd": self.spec.dir, "mcpServers": []}}),
                         )?;
                     } else {
-                        self.startup_step("Opening the conversation", false);
+                        self.startup_step("Opening the conversation", None);
                         setup(new.clone())?;
                     }
                 }
@@ -2440,7 +2464,7 @@ impl Thread {
                 (None, Some(3)) => {
                     loading = false;
                     if error.is_some() {
-                        self.startup_step("Opening a new session", false);
+                        self.startup_step("Opening a new session", None);
                         setup(new.clone())?;
                     } else if recreated(&v) {
                         // coop answered the load with a new session: the agent's own record of
@@ -2714,7 +2738,7 @@ impl Thread {
         if self.project_brief() {
             self.get_ready();
         } else if let Some(job) = pending.brief {
-            self.startup_step("Preparing project context", false);
+            self.startup_step("Preparing project context", None);
             let _ = job.join();
         }
         self.finish_startup("Ready");
@@ -2894,6 +2918,8 @@ mod tests {
             else
                 test -n "$COOP_DESKTOP_ACP_RECOVERY_FD" || exit 3
             fi
+            echo 'Checking filtered access:' >&2
+            echo '  ✓ approved TLS access works' >&2
             echo 'coop-desktop-start image' >&2
             echo 'coop-desktop-start cleanup' >&2
             echo 'coop-desktop-start slot' >&2
@@ -2945,7 +2971,19 @@ mod tests {
         assert!(!task.delivery_uncertain());
         let log = locked(&task.startup_output);
         assert!(log.exit.is_some());
-        assert!(log.lines.iter().any(|l| l == "Waiting for a startup slot"));
+        assert!(log.lines[0].ends_with(" +0.000s  Checking the project"));
+        assert!(log.lines[2].ends_with("s    ✓ approved TLS access works"));
+        assert!(log.lines.iter().any(|l| l.ends_with("s  Waiting for a startup slot")));
+        assert!(log.lines.last().unwrap().ends_with("s  Stopped"));
+        let mut previous = 0.;
+        for line in &log.lines {
+            let mut fields = line.split_whitespace();
+            let clock = fields.next().unwrap();
+            assert_eq!(clock.split(':').map(str::len).collect::<Vec<_>>(), [2, 2, 2]);
+            let seconds: f64 = fields.next().unwrap().strip_suffix('s').unwrap().parse().unwrap();
+            assert!(seconds >= previous, "{line}");
+            previous = seconds;
+        }
     }
 
     #[test]
@@ -3112,28 +3150,37 @@ mod tests {
     #[test]
     fn startup_log_is_tied_to_one_attempt() {
         let t = Thread::open(Spec { project_agent: true, ..Default::default() });
-        let first = locked(&t.startup).started;
+        let first = t.begin_startup().started;
         assert!(t.is_startup(first));
-        locked(&t.startup).started = first + std::time::Duration::from_secs(1);
+        t.finish_startup("Startup failed");
+        let previous = locked(&t.startup_output).revision;
+        t.begin_startup();
         assert!(!t.is_startup(first));
+        t.startup_step("Preparing the box", Some(first));
+        let log = locked(&t.startup_output);
+        assert_eq!(log.exit, None);
+        assert!(log.revision > previous);
+        assert_eq!(log.lines.len(), 1);
+        assert!(log.lines[0].ends_with(" +0.000s  Checking the project"));
     }
 
     #[test]
     fn startup_step_time_resets_and_transport_cannot_overwrite_handshake() {
         let t = Thread::open(Spec { project_agent: true, ..Default::default() });
-        let now = std::time::Instant::now();
+        let now = Instant::now();
+        let started = now - Duration::from_secs(33);
         *locked(&t.startup) = Startup {
             label: "Starting the agent",
-            started: now - std::time::Duration::from_secs(33),
+            started,
             changed: now - std::time::Duration::from_secs(25),
             active: true,
             retry: false,
             ended: None,
         };
-        t.startup_step("Opening the conversation", false);
+        t.startup_step("Opening the conversation", None);
         let (step, total) = t.startup_times();
         assert!(step < 2.0 && total >= 33.0);
-        t.startup_step("Preparing the box", true);
+        t.startup_step("Preparing the box", Some(started));
         assert_eq!(t.startup_label(), "Opening the conversation");
         t.finish_startup("Stopped");
         assert!(!locked(&t.startup).active);

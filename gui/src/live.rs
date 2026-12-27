@@ -6702,6 +6702,20 @@ impl ConsoleText {
             .skip(skip)
     }
 
+    /// Startup is a log, not a terminal. Parse each line on its own so a progress
+    /// repaint cannot edit an earlier timestamp or swallow the final status.
+    pub fn startup_line(&mut self, text: &str, at: SystemTime, elapsed: Duration) {
+        let mut row = Self::default();
+        row.parse_chunk(text);
+        let styles = if row.partial_styles.is_empty() { log_styles(&row.partial) } else { row.partial_styles };
+        self.partial = format!("{} {:+8.3}s  ", clock(at), elapsed.as_secs_f64());
+        let from = self.partial.len();
+        self.partial.push_str(&row.partial);
+        self.partial_styles.push((0..from, crate::markdown::DIM));
+        self.partial_styles.extend(styles.into_iter().map(|(r, how)| (from + r.start..from + r.end, how)));
+        self.feed("\n");
+    }
+
     /// Keep escape state between PTY reads. Write printable runs together so a
     /// progress frame replaces each styled span in one pass.
     pub fn feed(&mut self, text: &str) {
@@ -8031,6 +8045,31 @@ mod tests {
         assert_eq!(text.lines, ["界aZc", "OK"]);
         text.feed("\x1b[H\x1b[2Jdone");
         assert_eq!(text.rows(800).map(|(line, _)| line).collect::<Vec<_>>(), ["done"]);
+    }
+
+    #[test]
+    fn startup_times_are_local_and_keep_the_message_styles() {
+        use crate::markdown::{BOLD, DIM, INK_SHIFT};
+        let mut text = ConsoleText::default();
+        let at = UNIX_EPOCH + Duration::from_secs(1234567);
+        let prefix = format!("{}   +1.275s  ", clock(at));
+        for (raw, visible, marked, how) in [
+            ("Preparing the box", "Preparing the box", "Preparing the box", BOLD),
+            ("  ✓ ready", "  ✓ ready", "✓", 2 << INK_SHIFT),
+            ("old\r\x1b[31mfailed\x1b[0m", "failed", "failed", 1 << INK_SHIFT),
+        ] {
+            text.startup_line(raw, at, Duration::from_millis(1275));
+            let (line, styles) = text.rows(1).next().unwrap();
+            assert_eq!(line, format!("{prefix}{visible}"));
+            assert_eq!(styles[0], (0..prefix.len(), DIM));
+            assert_eq!((&line[styles[1].0.clone()], styles[1].1), (marked, how));
+        }
+        let previous = text.lines.clone();
+        for line in ["\x1b[Aprogress", "\x1b]0;unfinished", "Ready"] {
+            text.startup_line(line, at, Duration::from_secs(12));
+        }
+        assert_eq!(text.lines[..previous.len()], previous);
+        assert!(text.lines.last().unwrap().ends_with(" +12.000s  Ready"));
     }
 
     #[test]
