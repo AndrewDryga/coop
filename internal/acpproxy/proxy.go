@@ -859,13 +859,30 @@ func (p *proxy) setChild(c *Child) {
 
 // ErrStatusRefresh lets the supervisor report a known cause without
 // putting paths or a process's error text into the thread.
-var ErrStatusRefresh = errors.New("project status kept changing")
+var (
+	ErrStatusRefresh    = errors.New("project status kept changing")
+	ErrEditorCheckpoint = errors.New("could not save the private checkout")
+	ErrEditorCheckout   = errors.New("could not reopen the private checkout")
+	ErrEditorSharing    = errors.New("could not check file sharing")
+	ErrEditorTarget     = errors.New("could not verify the agent's network access")
+)
 
 func restartFailureText(err error) string {
-	if errors.Is(err, ErrStatusRefresh) {
-		return "⚠ **The box could not restart.**\n\nProject status kept changing. Reconnect your editor and try again."
+	const title = "⚠ **The box could not restart.**\n\n"
+	switch {
+	case errors.Is(err, ErrStatusRefresh):
+		return title + "Project status kept changing. Reconnect your editor and try again."
+	case errors.Is(err, ErrEditorCheckpoint):
+		return title + "Could not save the private checkout. Check the agent log before retrying."
+	case errors.Is(err, ErrEditorCheckout):
+		return title + "Could not reopen the private checkout. Check the agent log before retrying."
+	case errors.Is(err, ErrEditorSharing):
+		return title + "Could not check file sharing. Review the project’s file settings."
+	case errors.Is(err, ErrEditorTarget):
+		return title + "Could not verify the agent’s network access. Review Network settings."
+	default:
+		return title + "Check the agent log, then reconnect your editor."
 	}
-	return "⚠ **The box could not restart.**\n\nCheck the agent log, then reconnect your editor."
 }
 
 // sessionEndedNoBoxText is what every open thread hears when even a child that only holds prompts

@@ -7063,6 +7063,14 @@ fn troubles_in(text: &str) -> Option<Vec<Trouble>> {
                     _ if has("The box could not restart") => {
                         let why = if rest.starts_with("Project status kept changing.") { // text: matched
                             "Project status kept changing. Try again."
+                        } else if rest.starts_with("Could not save the private checkout.") { // text: matched
+                            "Could not save the private checkout. Check the agent log."
+                        } else if rest.starts_with("Could not reopen the private checkout.") { // text: matched
+                            "Could not reopen the private checkout. Check the agent log."
+                        } else if rest.starts_with("Could not check file sharing.") { // text: matched
+                            "Review the project’s file settings."
+                        } else if rest.starts_with("Could not verify the agent’s network access.") { // text: matched
+                            "Review Network settings."
                         } else {
                             "Check the agent log and try again."
                         };

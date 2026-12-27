@@ -63,6 +63,14 @@ func OpenEditorCheckout(cfg *config.Config, rt runtime.Runtime, spec RunSpec, ke
 		if err := g.ContinueSession(spec.Ctx); err != nil {
 			return nil, errors.Join(err, g.Close())
 		}
+		// No approval remains and we still own the stage exclusively.
+		// Future adapters must see the stable digest in common.json too.
+		if e := d.edits; e.Policy != e.openPolicy {
+			e.Policy = e.openPolicy
+			if err := e.save(); err != nil {
+				return nil, errors.Join(err, g.Close())
+			}
+		}
 	}
 	g.worker.session.Session = active
 	d.record.Session.Session = active
@@ -195,11 +203,17 @@ func (e *EditorCheckout) CheckpointDue(ctx context.Context) bool {
 		return false
 	}
 	edits := e.g.draft.edits
-	if pending, err := edits.sessionTasks(); err == nil && len(pending) > 0 {
-		return true
+	pending, err := edits.sessionTasks()
+	if err != nil || len(pending) == 0 {
+		version, changed := edits.editorVersion(ctx)
+		if !changed || version == e.g.draft.record.Declined {
+			return false
+		}
 	}
-	version, changed := edits.editorVersion(ctx)
-	return changed && version != e.g.draft.record.Declined
+	// A simultaneous host commit makes publication impossible at this
+	// base. Keep the private session running instead of retiring all its
+	// writers just to discover the conflict. Stop still checks again.
+	return (localPublication{Base: edits.Host}).checked(ctx, edits) == nil
 }
 
 // An unchanged declined proposal stays private across later turns and

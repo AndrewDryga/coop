@@ -220,6 +220,38 @@ func TestSourceEditsAliasAndWithdrawal(t *testing.T) {
 	assertSource(t, work, "alias", "")
 }
 
+func TestSourceEditsResumeBriefJournal(t *testing.T) {
+	ctx := t.Context()
+	host, work, stage, _ := sourcePair(t)
+	putHostFile(t, host, desktopBrief+"/status.md", "ready", 0644)
+	e := seedSourcePair(t, host, work, stage)
+	snap, err := captureRememberedFilesystemSnapshot(ctx, host, ignoredProfile(host), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.Policy = sourceDigest(snap, e.authority, true)
+	if e.Policy == e.openPolicy {
+		t.Fatal("fixture has no legacy brief paths")
+	}
+	if err := e.save(); err != nil {
+		t.Fatal(err)
+	}
+	journal := localPublication{Policy: e.Policy, Request: strings.Repeat("a", 32)}
+	if err := journal.save(e); err != nil {
+		t.Fatal(err)
+	}
+	e.close()
+	resumed, err := openSourceEdits(ctx, host, work, stage, nil, nil, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resumed.close()
+	pending, err := resumed.readPublication()
+	if err != nil || pending.Policy != resumed.Policy || resumed.openPolicy != e.openPolicy {
+		t.Fatalf("lost the old approval identity on resume: %v", err)
+	}
+}
+
 func TestSourceEditsResumeAndGitTransition(t *testing.T) {
 	ctx := t.Context()
 	host, work, stage, git := sourcePair(t)
@@ -349,6 +381,12 @@ func TestSourceSettingsAuthority(t *testing.T) {
 		return sourceAuthority(snap, p)
 	}
 	before := digest()
+	for _, name := range []string{"status.md", "conversations/first.md", "conversations/second.md", "loop.log"} {
+		putHostFile(t, host, desktopBrief+"/"+name, "desktop", 0644)
+		if digest() != before {
+			t.Fatalf("desktop brief %s invalidated this session", name)
+		}
+	}
 	putHostFile(t, host, ".codex/config.toml", "# reserved at the root", 0644)
 	if digest() != before {
 		t.Fatal("filling an existing root reservation invalidated an independent review")

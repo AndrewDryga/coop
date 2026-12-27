@@ -88,16 +88,19 @@ func (a *app) watchEditor(ctx context.Context, ctrl *acpctl.Control, r *acpproxy
 				return
 			case <-kicks:
 			}
-			if !s.due(ctx) {
-				continue
-			}
 			for {
 				select {
 				case <-ctx.Done():
 					return
 				case <-time.After(200 * time.Millisecond):
 				}
-				if r.RestartIdleWith(func() { s.requested.Store(true) }) {
+				// Another prompt can arrive while we wait. Recompute the
+				// checkpoint hint only after it finishes, then let the proxy
+				// make the final atomic decision under its control lock.
+				if !r.Idle() {
+					continue
+				}
+				if !s.due(ctx) || r.RestartIdleWith(func() { s.requested.Store(true) }) {
 					break
 				}
 			}

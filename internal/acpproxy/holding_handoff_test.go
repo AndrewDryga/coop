@@ -411,6 +411,20 @@ func TestHoldingHandoffStartsReplacementBeforeStoppingOldChild(t *testing.T) {
 	}
 }
 
+func TestRestartFailureKeepsPrivateDetailsOutOfTheThread(t *testing.T) {
+	for cause, text := range map[error]string{
+		ErrEditorCheckpoint: "save the private checkout",
+		ErrEditorCheckout:   "reopen the private checkout",
+		ErrEditorSharing:    "file sharing",
+		ErrEditorTarget:     "network access",
+	} {
+		got := restartFailureText(errors.Join(cause, errors.New("private path")))
+		if !strings.Contains(got, text) || strings.Contains(got, "private path") {
+			t.Errorf("%v: %s", cause, got)
+		}
+	}
+}
+
 func TestRestartFailureTellsTheOpenThreadOnlyTheKnownReason(t *testing.T) {
 	old := newHoldingHandoffChild(true, false)
 	opts := RunOpts{Restarter: &Restarter{}, ChildFailed: func(ChildFailure) {}}

@@ -219,6 +219,46 @@ func TestEditorCheckoutRequiresRetirement(t *testing.T) {
 	}
 }
 
+func TestEditorCheckpointKeepsTheWriterWhenTheHostMoved(t *testing.T) {
+	cfg, rt, spec := editorFixture(t)
+	ctx := t.Context()
+	e, err := OpenEditorCheckout(cfg, rt, spec, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		g, err := e.Stop(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer g.Close()
+		if err := g.PublishSession(ctx); err == nil {
+			t.Fatal("published over a concurrent commit")
+		}
+	}()
+	putHostFile(t, e.Workspace(), "source", "private", 0644)
+	localFixtureGit(t, e.Workspace(), "commit", "-qm", "private", "--only", "source")
+	if !e.CheckpointDue(ctx) {
+		t.Fatal("missed a publishable checkpoint")
+	}
+	putHostFile(t, spec.Repo, "outside", "concurrent", 0644)
+	localFixtureGit(t, spec.Repo, "add", "outside")
+	localFixtureGit(t, spec.Repo, "commit", "-qm", "other editor")
+	putHostFile(t, spec.Repo, desktopBrief+"/status.md", "new status", 0644)
+	if changed, err := e.PolicyChanged(ctx); err != nil || changed {
+		t.Fatalf("host edits or desktop status required a refresh: %v, %v", changed, err)
+	}
+	if e.CheckpointDue(ctx) {
+		t.Fatal("asked to retire the writer for an impossible publication")
+	}
+	assertSource(t, e.Workspace(), "source", "private")
+	lease, err := e.Lend()
+	if err != nil {
+		t.Fatal(err)
+	}
+	lease.Close()
+}
+
 func TestEditorCheckoutBetweenTurns(t *testing.T) {
 	t.Run("local", func(t *testing.T) { testEditorTurns(t, false) })
 	t.Run("fork", func(t *testing.T) { testEditorTurns(t, true) })

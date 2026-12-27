@@ -238,6 +238,7 @@ type sourceEdits struct {
 	roots          [2]*os.File
 	stage          *os.File
 	authority      sourcePolicy
+	openPolicy     string // Stable across desktop brief writes, even for a pre-upgrade journal.
 	first          sourceCensus
 	conflicts      map[string]bool
 	pending        map[string]bool
@@ -267,13 +268,22 @@ func (e *sourceEdits) save() error {
 }
 
 func sourceAuthority(s *filesystemSnapshot, p sourcePolicy) string {
+	return sourceDigest(s, p, false)
+}
+
+func sourceDigest(s *filesystemSnapshot, p sourcePolicy, legacyBrief bool) string {
 	// Starting a loop creates private telemetry between attempts.
 	// This subtree is always excluded, including before it exists.
 	flags := maps.Clone(p.flags)
 	for name, flag := range flags {
 		key := hostsurface.Key(name)
 		folder := flag == fsfilter.Folder && (key == ".agent" || path.Base(key) == ".claude" || path.Base(key) == ".codex")
-		if !p.private[name] && (folder || p.defaults[name] == flag) {
+		// The GUI writes status and conversation files after connecting.
+		// The entire brief stays frozen and excluded from source edits.
+		// Keep the root, aliases and any additional restrictions in the digest.
+		brief := !legacyBrief && (name == ".agent/tmp" && flag == fsfilter.Folder ||
+			strings.HasPrefix(name, desktopBrief+"/") && flag == fsfilter.Frozen)
+		if !p.private[name] && (folder || brief || p.defaults[name] == flag) {
 			delete(flags, name)
 			continue
 		}
@@ -322,6 +332,7 @@ func openSourceBaseline(ctx context.Context, host, work, stage string, views, pr
 		return nil, err
 	}
 	e.Policy = sourceAuthority(s, e.authority)
+	e.openPolicy = e.Policy
 	if resume {
 		body, err := forkspace.ReadRecord(filepath.Join(stage, "common.json"), "shared source history", 128<<20)
 		if err != nil {
@@ -334,7 +345,9 @@ func openSourceBaseline(ctx context.Context, host, work, stage string, views, pr
 		if saved.Host.Folder != folder || saved.Original == nil || saved.Outside == nil || saved.Host.Checkout == "" {
 			return nil, errors.New("worker draft has no publication baseline")
 		}
-		if saved.Policy != e.Policy {
+		// Keep the exact persisted identity for pending approvals. Older
+		// drafts also hashed the desktop's transient brief file names.
+		if saved.Policy != e.Policy && saved.Policy != sourceDigest(s, e.authority, true) {
 			// Only a verified pending installation may change its own rules.
 			// It must finish before the checkout can run another command.
 			p, err := e.readPublication()

@@ -110,11 +110,11 @@ func (a *app) superviseForkACP(ctx context.Context, repo, workspace string, iden
 		if a.editor != nil {
 			changed, err := a.editor.policyChanged(ctx)
 			if err != nil {
-				return nil, err
+				return nil, errors.Join(acpproxy.ErrEditorSharing, err)
 			}
 			if a.editor.requested.Swap(false) || changed {
 				if err := a.checkpointEditor(nil, ctrl, changed); err != nil {
-					return nil, err
+					return nil, errors.Join(acpproxy.ErrEditorCheckpoint, err)
 				}
 			}
 		}
