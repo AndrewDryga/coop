@@ -242,7 +242,7 @@ func codexBackendPlan(backend NativeBackend) (NativeBackendPlan, error) {
 				"env_key = \"CODEX_API_KEY\"\n" +
 				"wire_api = \"responses\"\n" +
 				"supports_websockets = false\n\n" +
-				codexNoDaemon},
+				codexManagedFeatures},
 			{Path: codexModelCatalog, Content: codexBackendCatalog(backend.Models, backend.Windows)},
 		},
 	}, nil

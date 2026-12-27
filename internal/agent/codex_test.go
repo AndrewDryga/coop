@@ -125,6 +125,9 @@ func TestCodexManagedLayersKeepTheBackgroundServerOff(t *testing.T) {
 		if err := toml.Unmarshal([]byte(layer.Content), &managed); err != nil {
 			t.Fatalf("managed layer %d does not parse: %v\n%s", i, err, layer.Content)
 		}
+		if gates, set := managed.Features["statsig_gates"]; !set || gates {
+			t.Errorf("managed layer %d leaves remote feature checks enabled", i)
+		}
 		daemon, set := managed.Features["daemon_auto_start"]
 		if managed.CheckForUpdateOnStartup == nil || *managed.CheckForUpdateOnStartup || !set || daemon {
 			t.Errorf("managed layer leaves an updater on:\n%s", layer.Content)

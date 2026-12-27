@@ -321,7 +321,7 @@ update themselves even when their home folders aren't mounted.
 | Client | In the box | Update switch in co:op's image |
 | --- | --- | --- |
 | Claude | runs with `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` and `DISABLE_UPDATES=1` | `DISABLE_UPDATES` |
-| Codex | reads a generated `config.toml` that sets `check_for_update_on_startup = false`, `analytics.enabled = false` and the `otel` exporters to `none`, in addition to your own settings | `/etc/codex/managed_config.toml`, which also turns off Codex's background server and its updater |
+| Codex | reads a generated `config.toml` that sets `check_for_update_on_startup = false`, `analytics.enabled = false` and the `otel` exporters to `none`, in addition to your own settings | `/etc/codex/managed_config.toml`, which also turns off the background server, its updater and remote feature checks (`statsig_gates`) |
 | Antigravity | has no setting for its updater, and none for telemetry outside editor sessions, which start it with `--disable-telemetry` | none: `agy` is installed in a folder the box user can't write, so its updater skips, and co:op never allows the update host |
 | Grok | runs with `GROK_TELEMETRY_ENABLED=false` and `GROK_DISABLE_AUTOUPDATER=1` | `GROK_DISABLE_AUTOUPDATER` |
 

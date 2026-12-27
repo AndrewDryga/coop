@@ -220,7 +220,7 @@ func TestProviderBundlesCarryFunctionNotChatter(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, route := range routes {
-			for _, word := range []string{"analytics", "telemetry", "events", "metrics", "logs"} {
+			for _, word := range []string{"analytics", "telemetry", "events", "metrics", "logs", "statsig"} {
 				if strings.Contains(strings.ToLower(route.Path), word) {
 					t.Errorf("codex %s broker grants %s %s%s: refuse the client's chatter instead of forwarding it", selection, route.Method, route.Host, route.Path)
 				}
