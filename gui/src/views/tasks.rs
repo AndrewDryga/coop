@@ -2877,9 +2877,7 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
         .size_full()
     };
     let [total, left_w, _] = shell.toolbar_w.get();
-    // The Release chip, first on the label row: "Release" with a chevron, or the picked release
-    // with its count and a × that clears it.
-    let release_chip = has_releases.then(|| {
+    let mut release_chip = has_releases.then(|| {
         let open = shell.run_menu == Some("releases");
         let options = (open || release.is_some()).then(|| release_choices(&projects, if open { None } else { release })).flatten();
         let choices = options.as_deref().unwrap_or_default();
@@ -2907,11 +2905,7 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
         });
         (slot, width)
     });
-    // The chip and the line after it that sets it apart from the labels.
-    let release_w = release_chip.as_ref().map_or(0.0, |(_, width)| width + 9.0);
-    // Worked out from the text, so it is the same on either line.
-    // The labels have the second row at every width, so the board starts at one height whether
-    // a task's panel is open or not.
+    let release_w = release_chip.as_ref().map_or(0.0, |(_, width)| width + 8.0);
     let [_, _, segments_w] = shell.toolbar_w.get();
     let by_state_group = shell.task_group == TaskGroup::State;
     let backlog_w = if by_state_group { chip_w("Backlog", Some(backlog_total)) + 8.0 } else { 0.0 };
@@ -2924,10 +2918,14 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
     // second row, the row is kept with the panel closed too, so the board does not move.
     let panel = has_detail(shell, w);
     let down_with_panel = down_at(if panel { total } else { (total - PANEL_WIDTH).max(1.0) });
-    let release_w = release_w + if backlog_down { backlog_w + 9.0 } else { 0.0 };
+    // Leave room for compact Search and New task. Screens and Timeline have extra controls.
+    let release_down = has_releases && (matches!(shell.task_group, TaskGroup::Screens | TaskGroup::Timeline)
+        || (total >= 1. && total < segments_w + backlog_w + release_w + 136.));
+    let release_top = if release_down { None } else { release_chip.take().map(|(slot, _)| slot) };
+    let reserved = (if release_down { release_w + 9.0 } else { 0.0 }) + if backlog_down { backlog_w } else { 0.0 };
     // One line at most: the picked labels come first, then the most used that fit, then a chip
     // that opens every label.
-    let room = if total < 1.0 { f32::INFINITY } else { total - release_w };
+    let room = if total < 1.0 { f32::INFINITY } else { total - reserved };
     let row = label_row(labels, &lists.counts, |l| shell.task_labels.contains(l), room);
     let hidden = labels.len() - row.len();
     let menu_open = shell.run_menu == Some("labels") && hidden > 0;
@@ -2975,7 +2973,7 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
             }))
         });
     let mut chips_slot = Some(chips);
-    let has_row = !labels.is_empty() || has_releases || backlog_down || down_with_panel;
+    let has_row = !labels.is_empty() || release_down || backlog_down || (!has_releases && down_with_panel);
     let searching = shell.task_search.read(cx).focus_handle(cx).is_focused(window);
     let search_typed = !shell.task_search.read(cx).content.is_empty();
     let toolbar = div()
@@ -3047,6 +3045,7 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
                             )
                         })
                         .when(by_state_group && !backlog_down, |d| d.child(backlog_chip(cx)))
+                        .children(release_top)
                         .when(shell.task_group == TaskGroup::Timeline, |d| d.child(super::timeline::range_controls(shell, cx)))
                 )
                 .child(div().flex_1())

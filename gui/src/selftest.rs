@@ -3229,6 +3229,27 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     });
     draw(cx);
     check("the board starts at one height with a task's panel open or closed", top_open.is_some() && board_top(cx) == top_open);
+    let atlas = window.update(cx, |s, _, cx| {
+        let kept = s.shared().world.lock().unwrap_or_else(|e| e.into_inner()).projects.iter().find(|p| p.name == "atlas-api").cloned();
+        s.shared().update(|w| {
+            if let Some(p) = w.projects.iter_mut().find(|p| p.name == "atlas-api") {
+                p.tasks.iter_mut().for_each(|t| t.more.labels.clear());
+            }
+        });
+        s.set_scope(Some("atlas-api".into()), None, cx);
+        kept
+    }).ok().flatten();
+    for _ in 0..4 {
+        draw(cx);
+    }
+    check("Release fits after Backlog without a label row", atlas.as_ref().is_some_and(|p| !p.releases.is_empty()) && board_top(cx) < top_open);
+    if let Some(atlas) = atlas {
+        let _ = window.update(cx, |s, _, _| s.shared().update(|w| {
+            if let Some(p) = w.projects.iter_mut().find(|p| p.name == "atlas-api") {
+                *p = atlas.clone();
+            }
+        }));
+    }
     // The same for a project with no labels and no releases at the smallest window, where a
     // task's panel moves the Backlog chip to the toolbar's second row.
     let was = window.update(cx, |_, window, _| window.viewport_size()).ok();
