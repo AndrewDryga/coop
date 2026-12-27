@@ -612,7 +612,7 @@ fn sections(
             // The conversation is what is being read once it starts in the upper part of the panel.
             let reading = measured && used + was < (bottom - top) * 0.6;
             // At the conversation's end the panel follows the end instead, further down.
-            let end = shell.thread_max.get();
+            let end = f32::from(handle.max_offset().y);
             let at_end = end > 1.0 && used <= -end + 24.0;
             if k == key && reading && !at_end && (at - was).abs() > 0.5 {
                 let offset = handle.offset();
@@ -1021,15 +1021,7 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
     let thread = shell.open_thread();
     if let Some(th) = &thread {
         let rev = th.rev();
-        let handle = shell.scroll("task-body").handle;
-        // At the conversation's end the panel stays there when anything above or in it grows:
-        // a new message, a new line of activity, a section that appears when the task moves.
-        let max = f32::from(handle.max_offset().y);
-        let was = shell.thread_max.replace(max);
-        let at_end = was > 1.0 && f32::from(handle.offset().y) <= -was + 24.0;
-        if (shell.thread_drawn.replace(rev) != rev && shell.thread_follow.get()) || (at_end && (max - was).abs() > 0.5) {
-            handle.scroll_to_bottom();
-        }
+        shell.scroll("task-body").follow_chat(shell.thread_follow.get(), shell.thread_drawn.replace(rev) != rev);
     }
     let question_ready = !decision_text.trim().is_empty();
     let waiting = t.state == TaskState::Blocked && shell.docs.is_none() && !question_ready;

@@ -120,6 +120,15 @@ pub fn stepped(step: Step, at: f32, view: f32, max: f32, line: f32) -> f32 {
 }
 
 impl Scroll {
+    /// A queued message or a taller composer can shrink the viewport without a new reply.
+    /// Ask GPUI to pin against the next layout while the old one still tells us where we were.
+    pub fn follow_chat(&self, follow: bool, changed: bool) {
+        let pinned = self.handle.max_offset().y + self.handle.offset().y <= px(1.);
+        if follow && (changed || pinned) && self.grab.get().is_none() {
+            self.handle.scroll_to_bottom();
+        }
+    }
+
     /// Moves a log by one `step`. The last line also follows the log again.
     pub fn step(&self, step: Step, line: Pixels) {
         if step == Step::Last {

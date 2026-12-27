@@ -6759,6 +6759,41 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     if !(1..80).contains(&at_end.0) || !(1..80).contains(&at_start.0) {
         println!("      drew {at_end:?} at the end, {at_start:?} at the start");
     }
+    // A send during a turn grows the queue but leaves the transcript revision alone.
+    let _ = window.update(cx, |shell, _, cx| {
+        let items = vec![acp::Item::You("Start".into()), acp::Item::Agent("A line of the answer.\n\n".repeat(40))];
+        shell.project_threads.insert("atlas-api".into(), acp::Thread::shown(items, acp::State::Working));
+        shell.show_agent("atlas-api", cx);
+        shell.step_talk(false, "end", cx);
+    });
+    let position = |cx: &mut gpui::AsyncApp| {
+        send(cx, Vec::new());
+        window.update(cx, |shell, _, _| {
+            let h = shell.scroll("agent-thread").handle;
+            (h.bounds().size.height, h.max_offset().y + h.offset().y, h.offset().y, shell.project_threads["atlas-api"].rev())
+        }).unwrap()
+    };
+    let before_queue = position(cx);
+    let enqueue = |cx: &mut gpui::AsyncApp| {
+        let _ = window.update(cx, |shell, _, cx| {
+            shell.agent_input.update(cx, |i, cx| i.set_text("Check the tests too", cx));
+            shell.send_agent(cx);
+        });
+        position(cx)
+    };
+    let after = enqueue(cx);
+    check("a queued message keeps the last line visible", before_queue.2 < px(0.) && before_queue.0 > after.0 && after.1 <= px(1.) && before_queue.3 == after.3);
+    snap(cx, "chat-pinned");
+    let _ = window.update(cx, |shell, _, cx| shell.step_talk(false, "start", cx));
+    let top = position(cx);
+    let grown = enqueue(cx);
+    check("another queued message leaves scrollback alone", top.1 > px(1.) && grown.2 == top.2 && grown.0 < top.0);
+    let _ = window.update(cx, |shell, _, _| {
+        let to = crate::queue::To::Agent("atlas-api".into());
+        while let Some(id) = shell.queues.line(&to).and_then(|l| l.items.first()).map(|m| m.id) {
+            shell.queues.remove(&to, id);
+        }
+    });
     // A question deep inside a long answer: the arrow toward it knows its line, and a press on
     // it brings that line into view.
     let _ = window.update(cx, |shell, _, cx| {

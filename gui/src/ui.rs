@@ -1570,9 +1570,6 @@ pub struct Shell {
     pub code_copied: Option<(usize, usize, usize)>,
     /// "Close anyway" was pressed once and waits for the press that confirms it.
     pub toast_confirm: bool,
-    /// How far the task panel could scroll when it was last drawn, to stay at a conversation's end
-    /// when the page above it grows.
-    pub thread_max: Cell<f32>,
     /// The open task and how far down its page the conversation started when last drawn.
     pub talk_top: RefCell<Option<(String, f32)>>,
     /// When "Delete" was pressed once for a task: a second press within a few seconds deletes it.
@@ -2364,7 +2361,6 @@ impl Shell {
             toast_copied: false,
             code_copied: None,
             toast_confirm: false,
-            thread_max: Cell::new(0.0),
             talk_top: RefCell::new(None),
             delete_armed: None,
             discard_asked: false,
@@ -8870,9 +8866,7 @@ impl Shell {
         let project = self.agent_open.clone()?;
         let thread = self.project_threads.get(&project)?.clone();
         let rev = thread.rev();
-        if self.agent_drawn.replace(rev) != rev && self.agent_follow.get() {
-            self.scroll("agent-thread").handle.scroll_to_bottom();
-        }
+        self.scroll("agent-thread").follow_chat(self.agent_follow.get(), self.agent_drawn.replace(rev) != rev);
         if self.agent_focus.take() {
             let focus = self.agent_input.read(cx).focus_handle(cx);
             window.focus(&focus, cx);
