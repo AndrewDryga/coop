@@ -6736,6 +6736,12 @@ pub fn label_name(typed: &str) -> String {
         .to_string()
 }
 
+/// The upper middle value, as if sorted in total order.
+pub fn median(values: &mut [f64]) -> Option<f64> {
+    let mid = values.len() / 2;
+    (!values.is_empty()).then(|| *values.select_nth_unstable_by(mid, f64::total_cmp).1)
+}
+
 /// A moment as local days since 1970, with the time of day as its fraction.
 pub fn day_frac(at: SystemTime) -> f64 {
     let unix = at.duration_since(UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0);

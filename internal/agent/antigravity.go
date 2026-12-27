@@ -502,11 +502,11 @@ func antigravityLastConversation(home, cwd string) string {
 // places in that folder, plus the folder's last one.
 func antigravitySessionIDs(home, cwd string) []string {
 	ids := antigravityWorkspaceConversations(home, cwd)
-	if last := antigravityLastConversation(home, cwd); last != "" && !slices.Contains(ids, last) {
+	if last := antigravityLastConversation(home, cwd); last != "" {
 		ids = append(ids, last)
 	}
 	slices.Sort(ids)
-	return ids
+	return slices.Compact(ids)
 }
 
 // NetworkBundle: the hosts agy calls with the selected credential, by family — the Gemini API for a

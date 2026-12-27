@@ -51,8 +51,7 @@ fn plain(text: &str) -> String {
 
 /// A file that is not Markdown as one code block, whose fence is longer than any in the text.
 fn as_code(path: &str, text: &str) -> String {
-    let longest = text.split(|c| c != '`').map(str::len).max().unwrap_or(0);
-    let fence = "`".repeat(longest.max(2) + 1);
+    let fence = crate::markdown::code_fence(text);
     let kind = path.rsplit('/').next().and_then(|n| n.rsplit_once('.')).map(|(_, k)| k).filter(|k| k.chars().all(|c| c.is_ascii_alphanumeric())).unwrap_or("");
     format!("{fence}{kind}\n{}\n{fence}\n", text.trim_end())
 }

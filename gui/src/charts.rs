@@ -404,8 +404,7 @@ pub fn time_chart(
                     // again. A line drawn across the gap would claim a steady
                     // rate nobody measured.
                     let mut steps: Vec<f64> = shown.windows(2).map(|p| p[1].0 - p[0].0).collect();
-                    steps.sort_by(|a, b| a.total_cmp(b));
-                    let usual = steps.get(steps.len() / 2).copied().unwrap_or(1.0);
+                    let usual = crate::model::median(&mut steps).unwrap_or(1.0);
                     let gap = (usual * 4.0).max(2.0);
                     let mut runs: Vec<Vec<(f32, f32)>> = vec![Vec::new()];
                     let mut last_t = f64::MIN;

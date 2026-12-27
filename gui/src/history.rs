@@ -96,8 +96,7 @@ impl History {
         if took.len() < 3 {
             return None;
         }
-        took.sort_by(f64::total_cmp);
-        Some(took[took.len() / 2])
+        crate::model::median(&mut took)
     }
 }
 
@@ -219,7 +218,7 @@ pub fn assemble(lanes: Vec<Lane>) -> History {
     let mut by_task: HashMap<String, Vec<Seg>> = HashMap::new();
     for seg in lanes.iter().flat_map(|l| l.segs.iter()) {
         for id in seg.task.iter().flat_map(|ids| ids.split('\t')) {
-            by_task.entry(id.to_string()).or_default().push(Seg { task: Some(id.to_string()), ..seg.clone() });
+            by_task.entry(id.to_string()).or_default().push(Seg { task: Some(id.to_string()), stage: seg.stage.clone(), agent: seg.agent.clone(), ..*seg });
         }
     }
     for segs in by_task.values_mut() {

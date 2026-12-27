@@ -481,7 +481,7 @@ func TestDecisionsAskEachOpenQuestion(t *testing.T) {
 	writeTaskFile(t, filepath.Join(dir, "decision.md"), decisionSectionText("Which store?", "SQLite")+"\n"+
 		decisionSectionText("Which region?", openResolution)+"\n"+decisionSectionText("Which size?", openResolution))
 	listing := captureStdout(t, func() {
-		if code, err := queueDecisions("", root, false, nil); code != 0 || err != nil {
+		if code, err := tasksFolderDecisions("", root, nil); code != 0 || err != nil {
 			t.Errorf("decisions = (%d, %v)", code, err)
 		}
 	})

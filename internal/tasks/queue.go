@@ -1042,18 +1042,11 @@ func tasksDecisionsRollup(repo string, rels []string, merges []readyMerge) (int,
 		}
 		// Only surface a queue that actually has an open decision, so the roll-up never prints a
 		// bare "# path" header over nothing (the per-queue "none" note goes to stderr).
-		hasBlocked := false
 		items, err := ReadTaskTree(root)
 		if err != nil {
 			return -1, err
 		}
-		for _, t := range items {
-			if t.State == StateBlocked {
-				hasBlocked = true
-				break
-			}
-		}
-		if !hasBlocked {
+		if !slices.ContainsFunc(items, func(t Item) bool { return t.State == StateBlocked }) {
 			continue
 		}
 		if !first {
@@ -1061,7 +1054,7 @@ func tasksDecisionsRollup(repo string, rels []string, merges []readyMerge) (int,
 		}
 		first = false
 		fmt.Println(banner(p, rel))
-		if _, err := queueDecisions(repo, root, false, nil); err != nil {
+		if _, err := queueDecisions(repo, root, items, false, nil); err != nil {
 			return -1, err
 		}
 	}

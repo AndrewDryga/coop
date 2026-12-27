@@ -300,6 +300,7 @@ func (s Snapshot) Project(exportDestinations bool) Snapshot {
 		// A grant ID names a private destination as surely as its address does.
 		out.AddressGrants = slices.Clone(s.AddressGrants)
 	}
+	out.Connections = slices.Grow(out.Connections, len(s.Connections))
 	for _, c := range s.Connections {
 		row := Connection{ID: c.ID, DestinationID: c.DestinationID, State: c.State, Reason: c.Reason, Transport: c.Transport,
 			NameSource: c.NameSource, Service: c.Service, StartedAt: clone(c.StartedAt), ObservedAt: c.ObservedAt, SentBytes: clone(c.SentBytes),
@@ -309,6 +310,7 @@ func (s Snapshot) Project(exportDestinations bool) Snapshot {
 		}
 		out.Connections = append(out.Connections, row)
 	}
+	out.Denials = slices.Grow(out.Denials, len(s.Denials))
 	for _, d := range s.Denials {
 		row := Denial{ID: d.ID, Source: d.Source, Sequence: d.Sequence, Basis: d.Basis, DestinationID: d.DestinationID,
 			At: d.At, Kind: d.Kind, Reason: d.Reason, Service: d.Service, Port: clone(d.Port),
@@ -329,11 +331,13 @@ func (s Snapshot) Project(exportDestinations bool) Snapshot {
 		}
 		out.Denials = append(out.Denials, row)
 	}
+	out.Alerts = slices.Grow(out.Alerts, len(s.Alerts))
 	for _, a := range s.Alerts {
 		out.Alerts = append(out.Alerts, Alert{ID: a.ID, Sequence: a.Sequence, Version: a.Version, Category: a.Category, Severity: a.Severity,
 			State: a.State, Terminal: a.Terminal, FirstSeen: a.FirstSeen, LastSeen: a.LastSeen, WindowMillis: a.WindowMillis,
 			Threshold: AlertThreshold{Value: a.Threshold.Value, Unit: a.Threshold.Unit, Baseline: clone(a.Threshold.Baseline), BaselineWindowMillis: a.Threshold.BaselineWindowMillis}, Facts: a.Facts, EvidenceIDs: slices.Clone(a.EvidenceIDs)})
 	}
+	out.Sources = slices.Grow(out.Sources, len(s.Sources))
 	for _, source := range s.Sources {
 		out.Sources = append(out.Sources, Source{ID: source.ID, Sequence: source.Sequence, ObservedAt: clone(source.ObservedAt), LastEventAt: clone(source.LastEventAt),
 			Status: source.Status, Lost: source.Lost, Unknown: source.Unknown, Reason: source.Reason})

@@ -36,6 +36,9 @@ func fenceMarker(line string) bool {
 // variation selector is judged by the character it would follow once the others are gone, so
 // dropping a zero-width space can't leave one hidden after a letter.
 func sanitizeCell(s string) string {
+	if safetext.PrintableASCII(s) {
+		return s
+	}
 	kept := rune(-1)
 	return strings.Map(func(r rune) rune {
 		if safetext.Hidden(kept, r) {

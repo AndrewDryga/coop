@@ -436,18 +436,18 @@ pub(super) fn plural(n: u64, one: &str) -> String {
     if n == 1 { format!("1 {one}") } else { format!("{} {one}s", fmt_count(n)) }
 }
 
+fn mcp_for(l: &Loadout, p: &ProjectLoadout, name: &str) -> bool {
+    match name.split_once('#') {
+        Some((of, _)) => of == p.name,
+        None => l.servers.iter().any(|s| s.name == name && on_for(s, p)),
+    }
+}
+
 /// The counted requests of the servers a project gets, or of all of them.
 fn mcp_uses<'a>(w: &'a World, only: Option<&str>) -> Vec<(&'a str, &'a Hours)> {
     let l = &w.loadout;
     let project = only.and_then(|name| w.project(name)).and_then(|p| l.project(&p.path));
-    let fits = |name: &str| match (only, project) {
-        (None, _) => true,
-        (_, None) => false,
-        (_, Some(p)) => match name.split_once('#') {
-            Some((of, _)) => of == p.name,
-            None => l.servers.iter().any(|s| s.name == name && on_for(s, p)),
-        },
-    };
+    let fits = |name: &str| only.is_none() || project.is_some_and(|p| mcp_for(l, p, name));
     l.mcp.iter().filter(|(name, _)| fits(name)).map(|(name, u)| (name.as_str(), u.hours.as_slice())).collect()
 }
 
@@ -456,7 +456,9 @@ pub(super) fn mark_shown(w: &World, only: Option<&str>, m: &secrets::UseMark) ->
     let Some(name) = only else { return true };
     let project = w.project(name);
     match m.kind {
-        Kind::Mcp => mcp_uses(w, only).iter().any(|(of, _)| *of == m.of),
+        Kind::Mcp => project
+            .and_then(|p| w.loadout.project(&p.path))
+            .is_some_and(|p| w.loadout.mcp_use(&m.of).is_some() && mcp_for(&w.loadout, p, &m.of)),
         Kind::Ssh => project.is_some_and(|p| is_project(&w.loadout, &p.path, &m.of)),
         _ => project.and_then(|p| p.secrets.as_ref()).is_some_and(|s| s.entries.iter().any(|e| e.name == m.name)),
     }
@@ -823,11 +825,8 @@ fn mcp_table(shell: &Shell, w: &World, beside: bool, cx: &mut Context<Shell>) ->
     let l = &w.loadout;
     let project = scoped(shell, w);
     let one = shell.scope.project.is_some();
-    let users = |s: &McpServer| -> Vec<String> {
-        if s.all { vec!["All projects".to_string()] } else { s.projects.iter().map(|p| named_label(w, p)).collect() }
-    };
     let mut servers: Vec<&McpServer> = l.servers.iter().collect();
-    servers.sort_by_key(|s| (s.token != Token::Missing, project.is_some_and(|p| !on_for(s, p)), s.name.clone()));
+    servers.sort_by_cached_key(|s| (s.token != Token::Missing, project.is_some_and(|p| !on_for(s, p)), s.name.as_str()));
     let mut rows: Vec<gpui::AnyElement> = Vec::new();
     // The servers a project's own file asks for: only that file changes them.
     let own = l.projects.iter().filter(|p| if one { project.is_some_and(|q| q.folder == p.folder) } else { true }).flat_map(|p| p.mcp.iter().map(move |s| (p, s)));
@@ -862,11 +861,11 @@ fn mcp_table(shell: &Shell, w: &World, beside: bool, cx: &mut Context<Shell>) ->
             (true, Some(u)) => use_words(&[&u.hours], u.last),
             (true, None) => ("Not used yet".to_string(), 0),
         };
-        let names = users(s);
         let on = project.is_some_and(|p| on_for(s, p));
-        let others: Vec<String> = match project {
-            Some(p) if !s.all => s.projects.iter().filter(|n| **n != p.name).map(|n| named_label(w, n)).collect(),
-            _ => names.clone(),
+        let others = if s.all {
+            vec!["All projects".to_string()]
+        } else {
+            s.projects.iter().filter(|n| project.is_none_or(|p| **n != p.name)).map(|n| named_label(w, n)).collect()
         };
         let used_by = match (one, others.is_empty()) {
             // Only this project has it, which its switch says already.

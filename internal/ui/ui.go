@@ -22,6 +22,9 @@ import (
 // England's flag shows its parts with the codes between them, and so does a Persian or Indic word
 // that needs a zero-width joiner or non-joiner. Invalid UTF-8 becomes U+FFFD.
 func SafeInline(value string) string {
+	if safetext.PrintableASCII(value) {
+		return value
+	}
 	var out strings.Builder
 	previous := rune(-1)
 	for _, r := range value {
@@ -43,6 +46,9 @@ func SafeInline(value string) string {
 // name or a runtime's error. Line breaks and tabs stay, since blocks lay out with them, so a caller
 // quoting text that may hold a line break of its own escapes it first (the CLI's safeErrorText).
 func safeText(value string) string {
+	if !strings.ContainsAny(value, "\n\t") {
+		return SafeInline(value)
+	}
 	lines := strings.Split(value, "\n")
 	for i, line := range lines {
 		cells := strings.Split(line, "\t")

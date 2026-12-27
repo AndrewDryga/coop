@@ -660,23 +660,19 @@ impl<'a> Named<'a> {
 const DELETE_HIDES: std::time::Duration = std::time::Duration::from_secs(20);
 
 fn named<'a>(w: &'a World, only: Option<&str>) -> Vec<Named<'a>> {
-    let mut names: Vec<(&'a str, Vec<(&'a Project, &'a SecretEntry)>, Option<&'a SecretAsk>)> = Vec::new();
+    let mut names = std::collections::BTreeMap::new();
     for project in &w.projects {
         let Some(secrets) = project.secrets.as_ref() else { continue };
         for entry in &secrets.entries {
-            let ask = secrets.asks.iter().find(|a| a.name == entry.name);
-            match names.iter_mut().find(|(name, _, _)| *name == entry.name) {
-                Some((_, listed, asked)) => {
-                    listed.push((project, entry));
-                    *asked = asked.or(ask);
-                }
-                None => names.push((&entry.name, vec![(project, entry)], ask)),
+            let (listed, asked) = names.entry(entry.name.as_str()).or_insert_with(|| (Vec::new(), None));
+            listed.push((project, entry));
+            if asked.is_none() {
+                *asked = secrets.asks.iter().find(|a| a.name == entry.name);
             }
         }
     }
-    names.sort_by(|a, b| a.0.cmp(b.0));
     let mut all: Vec<Named<'a>> = Vec::new();
-    for (name, listed, ask) in names {
+    for (name, (listed, ask)) in names {
         // Two projects are on one value when coop names either as sharing with the other.
         let mut groups: Vec<Vec<usize>> = Vec::new();
         let mut loose: Vec<usize> = Vec::new();
@@ -953,7 +949,7 @@ pub fn waiting(w: &World, only: Option<&str>) -> Vec<Waiting> {
 pub fn uses<'a>(w: &'a World, only: Option<&str>) -> Vec<(&'a str, &'a [(std::time::SystemTime, u64, u64)])> {
     let mut all: Vec<(&str, &[_])> = Vec::new();
     for n in named(w, only) {
-        if let Some(saved) = n.saved().filter(|_| !all.iter().any(|(name, _)| *name == n.name)) {
+        if let Some(saved) = n.saved().filter(|_| all.last().is_none_or(|(name, _)| *name != n.name)) {
             all.push((n.name, &saved.hours));
         }
     }
@@ -2839,6 +2835,8 @@ mod tests {
         let rows = named(&w, None);
         let who = |n: &Named| n.listed.iter().map(|(p, _)| p.name.as_str()).collect::<Vec<_>>().join(",");
         assert_eq!(rows.iter().map(who).collect::<Vec<_>>(), ["a,c", "b", "d,e"]);
+        assert_eq!(uses(&w, None).len(), 1);
+        assert!(uses(&w, Some("d")).is_empty());
         assert_eq!(rows[0].shares, ["/gone/x"]);
         assert_eq!(rows[0].others.len(), 3);
         assert!(rows[2].saved().is_none());

@@ -3047,11 +3047,15 @@ func TestTasksDecisionsRollup(t *testing.T) {
 	writeTaskFile(t, filepath.Join(repo, "svc-b/.agent/tasks", StateBlocked, "2026-01-01-stuck", "decision.md"),
 		"# Decision: pick a database?\n\n**Recommendation:** A — boring wins\n")
 
+	before := TaskTreeReads()
 	out = captureStdout(t, func() {
 		if code, err := tasksDecisionsAll(repo, rels, nil); code != 0 || err != nil {
 			t.Errorf("rollup: code=%d err=%v", code, err)
 		}
 	})
+	if reads := TaskTreeReads() - before; reads != int64(len(rels)) {
+		t.Errorf("decision listing without forks read %d trees for %d queues", reads, len(rels))
+	}
 	if !strings.Contains(out, "svc-b/.agent/tasks") || !strings.Contains(out, "pick a database?") {
 		t.Errorf("rollup should show svc-b's decision under its banner, got:\n%s", out)
 	}

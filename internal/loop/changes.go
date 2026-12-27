@@ -455,6 +455,12 @@ func withReviewCommits(repo, head string, cs loopChangeSet, subjects []tasks.Pen
 		if exists {
 			task = cs.tasks[index]
 		}
+		// loopChanges already read the files for this exact set of commits.
+		if len(shas) == 1 && hasReviewCommit(task.commits, shas[0]) {
+			cs.tasks[index].acceptedRepair = [2]string{}
+			areas = append(areas, subsystemsOf(task.files)...)
+			continue
+		}
 		if len(shas) == 2 {
 			task.commits = make([]commitInfo, 0, len(shas))
 			for _, sha := range shas {
@@ -467,13 +473,11 @@ func withReviewCommits(repo, head string, cs loopChangeSet, subjects []tasks.Pen
 			task.acceptedRepair = [2]string{shas[0], shas[1]}
 		} else {
 			task.acceptedRepair = [2]string{}
-			if !hasReviewCommit(task.commits, shas[0]) {
-				info, err := reviewCommitInfo(repo, shas[0])
-				if err != nil {
-					return cs, err
-				}
-				task.commits = append(task.commits, info)
+			info, err := reviewCommitInfo(repo, shas[0])
+			if err != nil {
+				return cs, err
 			}
+			task.commits = append(task.commits, info)
 		}
 		task.files, err = commitFiles(repo, task.commits)
 		if err != nil {

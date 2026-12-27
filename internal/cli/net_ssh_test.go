@@ -121,6 +121,18 @@ func TestNetSSHSectionPutsRefusalsFirst(t *testing.T) {
 	}
 }
 
+func TestNetListedRunsKeepsFirstUsedLogAndExcludesOtherRecordedRuns(t *testing.T) {
+	recorded := []networkstate.ExecutionSummary{{ID: "here"}, {ID: "elsewhere"}}
+	logs := []sshagent.RunLogFile{
+		{Run: "here"}, {Run: "here", Lost: 1}, {Run: "here", Lost: 2},
+		{Run: "elsewhere", Lost: 3}, {Run: "open", Lost: 4},
+	}
+	runs := netListedRuns(recorded[:1], logs, recorded, "")
+	if len(runs) != 2 || runs[0].ID != "here" || runs[0].SSH == nil || runs[0].SSH.lost != 1 || runs[1].ID != "open" {
+		t.Fatalf("listed runs with tied times = %+v", runs)
+	}
+}
+
 // `coop net runs` adds what a run's SSH agent did to its row, and lists this project's open runs that
 // used SSH from their logs alone. A log whose box never asked for anything, and another project's
 // run, are not listed.

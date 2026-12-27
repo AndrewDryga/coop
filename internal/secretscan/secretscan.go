@@ -38,6 +38,18 @@ const (
 	DetectorAssignedHighEntro = "assigned_high_entropy"
 )
 
+type credentialLiteralPattern struct {
+	re     *regexp.Regexp
+	prefix string
+}
+
+func credentialPattern(pattern string) credentialLiteralPattern {
+	// A leading word boundary hides the required prefix from regexp. Only use
+	// it to skip impossible matches. The original pattern checks the boundary.
+	prefix, _ := regexp.MustCompile(strings.TrimPrefix(pattern, `\b`)).LiteralPrefix()
+	return credentialLiteralPattern{regexp.MustCompile(pattern), prefix}
+}
+
 // secretPatterns are high-signal provider token shapes — precise enough to flag with
 // low false positives. Filename-based shadowing (SecretGlobs / .coopignore) catches
 // secret-*looking paths*; this catches a real token sitting in an ordinary file.
@@ -48,21 +60,21 @@ var secretPatterns = []struct {
 	detector string
 	kind     string
 	label    string
-	re       *regexp.Regexp
+	credentialLiteralPattern
 }{
-	{DetectorPrivateKey, "private key", "Private key", regexp.MustCompile(`-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----`)},
-	{DetectorAWSAccessKeyID, "AWS access key id", "AWS access key ID", regexp.MustCompile(`\bAKIA[0-9A-Z]{16}\b`)},
-	{DetectorAnthropicAPIKey, "Anthropic API key", "Anthropic API key", regexp.MustCompile(`\bsk-ant-[A-Za-z0-9_-]{20,}`)},
-	{DetectorOpenAIAPIKey, "OpenAI API key", "OpenAI API key", regexp.MustCompile(`\bsk-(?:proj-)?[A-Za-z0-9_-]{20,}`)},
-	{DetectorGitHubToken, "GitHub token", "GitHub token", regexp.MustCompile(`\bgh[pousr]_[A-Za-z0-9]{36,}\b`)},
-	{DetectorGitHubPAT, "GitHub fine-grained token", "GitHub fine-grained token", regexp.MustCompile(`\bgithub_pat_[A-Za-z0-9_]{22,}`)},
-	{DetectorSlackToken, "Slack token", "Slack token", regexp.MustCompile(`\bxox[baprs]-[A-Za-z0-9-]{10,}`)},
-	{DetectorGoogleAPIKey, "Google API key", "Google API key", regexp.MustCompile(`\bAIza[0-9A-Za-z_-]{35}\b`)},
-	{DetectorStripeKey, "Stripe key", "Stripe key", regexp.MustCompile(`\b[sr]k_live_[0-9a-zA-Z]{24,}\b`)},
+	{DetectorPrivateKey, "private key", "Private key", credentialPattern(`-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----`)},
+	{DetectorAWSAccessKeyID, "AWS access key id", "AWS access key ID", credentialPattern(`\bAKIA[0-9A-Z]{16}\b`)},
+	{DetectorAnthropicAPIKey, "Anthropic API key", "Anthropic API key", credentialPattern(`\bsk-ant-[A-Za-z0-9_-]{20,}`)},
+	{DetectorOpenAIAPIKey, "OpenAI API key", "OpenAI API key", credentialPattern(`\bsk-(?:proj-)?[A-Za-z0-9_-]{20,}`)},
+	{DetectorGitHubToken, "GitHub token", "GitHub token", credentialPattern(`\bgh[pousr]_[A-Za-z0-9]{36,}\b`)},
+	{DetectorGitHubPAT, "GitHub fine-grained token", "GitHub fine-grained token", credentialPattern(`\bgithub_pat_[A-Za-z0-9_]{22,}`)},
+	{DetectorSlackToken, "Slack token", "Slack token", credentialPattern(`\bxox[baprs]-[A-Za-z0-9-]{10,}`)},
+	{DetectorGoogleAPIKey, "Google API key", "Google API key", credentialPattern(`\bAIza[0-9A-Za-z_-]{35}\b`)},
+	{DetectorStripeKey, "Stripe key", "Stripe key", credentialPattern(`\b[sr]k_live_[0-9a-zA-Z]{24,}\b`)},
 	// A 3-part JWT: two dot-joined base64url segments each starting with eyJ ({" encoded)
 	// plus a signature. Matched precisely here because the entropy path can never catch one —
 	// a JWT's dotted shape parses as a code reference (codeRefRe) and gets skipped.
-	{DetectorJWT, "JWT", "JWT", regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]*`)},
+	{DetectorJWT, "JWT", "JWT", credentialPattern(`\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]*`)},
 }
 
 // detectorLabels is what a person reads for each detector. The label is presentation and may be
@@ -246,6 +258,9 @@ func ScanFile(path, content string) []SecretFinding {
 		// first (most specific) pattern that matched it.
 		var reported [][2]int
 		for _, p := range secretPatterns {
+			if !strings.Contains(line, p.prefix) {
+				continue
+			}
 			// EVERY match on the line, not just the first: two tokens side by side are two
 			// independent findings, and ignoring one must never hide the other.
 			for _, at := range p.re.FindAllStringIndex(line, -1) {
@@ -267,11 +282,16 @@ func ScanFile(path, content string) []SecretFinding {
 				reported = append(reported, [2]int{at[0], at[1]})
 			}
 		}
+		if !strings.ContainsAny(line, ":=") {
+			continue // Neither a URL password nor an assignment can match.
+		}
 		// A password embedded in a connection-string URL (postgres://user:pw@host) — flagged when
 		// the password looks real (long enough, not a placeholder or a ${VAR}/code reference).
-		for _, m := range urlCredRe.FindAllStringSubmatch(line, -1) {
-			if !precise[m[1]] && !placeholderRe.MatchString(m[1]) && !looksLikeCodeRef(m[1]) {
-				add(SecretFinding{Line: n, Kind: "password in a connection-string URL", Detector: DetectorURLPassword}, m[1])
+		if strings.Contains(line, "://") {
+			for _, m := range urlCredRe.FindAllStringSubmatch(line, -1) {
+				if !precise[m[1]] && !placeholderRe.MatchString(m[1]) && !looksLikeCodeRef(m[1]) {
+					add(SecretFinding{Line: n, Kind: "password in a connection-string URL", Detector: DetectorURLPassword}, m[1])
+				}
 			}
 		}
 		// The fuzzy entropy heuristic only fires on a plausible literal credential: not the

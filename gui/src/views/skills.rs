@@ -133,10 +133,9 @@ pub fn table(shell: &Shell, w: &World, beside: bool, cx: &mut Context<Shell>) ->
     let l = &w.loadout;
     let project = super::loadout::scoped(shell, w);
     let one = shell.scope.project.is_some();
-    let users = |s: &Skill| -> Vec<String> { if s.all { vec!["All projects".to_string()] } else { s.projects.iter().map(|p| named_label(w, p)).collect() } };
     // Another project's own skills are no business of the selected one.
     let mut skills: Vec<&Skill> = l.skills.iter().filter(|s| !one || !s.own || project.is_some_and(|p| on_for(s, p))).collect();
-    skills.sort_by_key(|s| (project.is_some_and(|p| !on_for(s, p)), s.name.to_lowercase()));
+    skills.sort_by_cached_key(|s| (project.is_some_and(|p| !on_for(s, p)), s.name.to_lowercase()));
     let total = skills.len();
     let open_now = shell.loadout.skill.as_ref().and_then(|f| f.was.as_ref());
     let rows: Vec<gpui::AnyElement> = skills
@@ -144,10 +143,10 @@ pub fn table(shell: &Shell, w: &World, beside: bool, cx: &mut Context<Shell>) ->
         .enumerate()
         .map(|(i, s)| {
             let on = project.is_some_and(|p| on_for(s, p));
-            let names = users(s);
-            let others: Vec<String> = match project {
-                Some(p) if !s.all => s.projects.iter().filter(|n| **n != p.name).map(|n| named_label(w, n)).collect(),
-                _ => names.clone(),
+            let others = if s.all {
+                vec!["All projects".to_string()]
+            } else {
+                s.projects.iter().filter(|n| project.is_none_or(|p| **n != p.name)).map(|n| named_label(w, n)).collect()
             };
             let used_by = match (one, others.is_empty()) {
                 (true, true) if on => div(),

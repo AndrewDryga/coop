@@ -324,6 +324,11 @@ impl Results {
                 record: s.record.clone(),
                 details,
             });
+            let mut remaining = terms.clone();
+            if !remaining.is_empty() {
+                let run = format!("{} {} {} {} {}", s.project, origin.project, agent, session, s.record).to_lowercase();
+                remaining.retain(|t| !run.contains(t));
+            }
             for e in &r.events {
                 // The chart draws every bar a time filter could pick, so it ignores that filter.
                 if !filters.iter().all(|filter| match filter {
@@ -337,13 +342,9 @@ impl Results {
                     _ => true,
                 });
                 let why = reason(&e.reason);
-                if !terms.is_empty() {
-                    let text = format!(
-                        "{} {} {} {} {} {} {} {} {} {}",
-                        s.project, origin.project, agent, session, s.record, e.kind, e.host, e.port, why, e.reason
-                    )
-                    .to_lowercase();
-                    if !terms.iter().all(|t| text.contains(t)) {
+                if !remaining.is_empty() {
+                    let text = format!("{} {} {} {} {}", e.kind, e.host, e.port, why, e.reason).to_lowercase();
+                    if !remaining.iter().all(|t| text.contains(t)) {
                         continue;
                     }
                 }
@@ -1096,6 +1097,7 @@ mod tests {
         let filters = [Filter::Time(10, 50), Filter::Host("docs.example".into())];
         let found = Results::from_sources(&sources, "codex approved", &filters, false, true);
         assert_eq!(found.attempts.len(), 2);
+        assert_eq!(Results::from_sources(&sources, "coop codex", &[], false, true).attempts.len(), 3);
         assert!(Results::from_sources(&sources, "coop", &[Filter::Host("other".into())], false, true).attempts.is_empty());
     }
 

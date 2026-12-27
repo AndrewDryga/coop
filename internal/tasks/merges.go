@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 
+	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/ui"
 )
 
@@ -23,6 +24,10 @@ type readyMerge struct {
 // that drives decisions without a project ("" repo) has no forks.
 func readyMerges(repo string, roots []string) []readyMerge {
 	if repo == "" {
+		return nil
+	}
+	// With no fork records there cannot be a pending merge.
+	if _, err := os.Lstat(forkspace.StateDir(repo)); errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
 	snapshot := ReadProjectSnapshot(repo, roots)

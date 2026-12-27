@@ -714,8 +714,9 @@ func (a *app) netBlocked(opts netDiagnosticOptions) (int, error) {
 			}
 		}
 		project := netResolvedPath(repo)
+		byRun := netSSHByRun(logs)
 		for _, run := range netFilterProject(page.Executions, project) {
-			runs = append(runs, netBlockedRun{id: run.ID, started: run.StartedAt, network: true, ssh: netSSHLogFor(logs, run.ID)})
+			runs = append(runs, netBlockedRun{id: run.ID, started: run.StartedAt, network: true, ssh: byRun[run.ID]})
 		}
 		for _, log := range netSSHOnly(logs, page.Executions, project) {
 			runs = append(runs, netBlockedRun{id: log.Run, started: log.Started, ssh: &log})

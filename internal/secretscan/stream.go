@@ -9,29 +9,18 @@ import (
 	"strings"
 )
 
-type credentialLiteralPattern struct {
-	re     *regexp.Regexp
-	prefix []byte
-}
-
 var credentialLiteralPatterns = func() []credentialLiteralPattern {
-	patterns := make([]string, 0, len(secretPatterns)+4)
+	compiled := make([]credentialLiteralPattern, 0, len(secretPatterns)+4)
 	for _, pattern := range secretPatterns {
-		patterns = append(patterns, pattern.re.String())
+		compiled = append(compiled, pattern.credentialLiteralPattern)
 	}
 	// The host that exports the bytes enforces these shapes itself, including older
 	// token forms.
-	patterns = append(patterns, `(?i:\bxox[baprs]-[A-Za-z0-9-]{10,}\b)`,
-		`\bxapp-[A-Za-z0-9-]{10,}\b`, `\bemk-[A-Za-z0-9_-]{10,}\b`, `\bgh[pousr]_[A-Za-z0-9]{20,}\b`)
-	compiled := make([]credentialLiteralPattern, 0, len(patterns))
-	for _, pattern := range patterns {
-		// A leading word boundary prevents regexp from using its literal-prefix
-		// optimization. Use the prefix only to skip impossible matches; the
-		// original expression still checks every boundary and token shape.
-		prefix, _ := regexp.MustCompile(strings.TrimPrefix(pattern, `\b`)).LiteralPrefix()
-		compiled = append(compiled, credentialLiteralPattern{regexp.MustCompile(pattern), []byte(prefix)})
-	}
-	return compiled
+	return append(compiled,
+		credentialPattern(`(?i:\bxox[baprs]-[A-Za-z0-9-]{10,}\b)`),
+		credentialPattern(`\bxapp-[A-Za-z0-9-]{10,}\b`),
+		credentialPattern(`\bemk-[A-Za-z0-9_-]{10,}\b`),
+		credentialPattern(`\bgh[pousr]_[A-Za-z0-9]{20,}\b`))
 }()
 
 var credentialStreamPattern = func() *regexp.Regexp {
@@ -79,7 +68,7 @@ func ContainsCredential(input io.Reader) (bool, error) {
 
 func credentialLineContains(line []byte) bool {
 	for _, pattern := range credentialLiteralPatterns {
-		if bytes.Contains(line, pattern.prefix) && pattern.re.Match(line) {
+		if bytes.Contains(line, []byte(pattern.prefix)) && pattern.re.Match(line) {
 			return true
 		}
 	}

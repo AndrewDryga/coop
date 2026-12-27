@@ -4287,17 +4287,17 @@ func tasksFolderDecisions(project, root string, args []string) (int, error) {
 			return 2, decisionsArgumentErr(a)
 		}
 	}
-	return queueDecisions(project, root, interactive, readyMerges(project, []string{root}))
-}
-
-// queueDecisions lists or walks one queue's open decisions, then the forks ready to merge. The
-// multi-queue roll-up passes no merges and lists them once after every queue.
-func queueDecisions(project, root string, interactive bool, merges []readyMerge) (int, error) {
-	var decisions, answered []Item
 	items, err := ReadTaskTree(root)
 	if err != nil {
 		return -1, err
 	}
+	return queueDecisions(project, root, items, interactive, readyMerges(project, []string{root}))
+}
+
+// queueDecisions lists or walks one queue's open decisions, then the forks ready to merge. The
+// multi-queue roll-up passes no merges and lists them once after every queue.
+func queueDecisions(project, root string, items []Item, interactive bool, merges []readyMerge) (int, error) {
+	var decisions, answered []Item
 	for _, t := range items {
 		switch {
 		case answeredDecision(t):

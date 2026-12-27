@@ -47,39 +47,38 @@ pub fn typed(text: &str, caret: usize) -> Option<(Kind, Range<usize>, &str)> {
 /// How well `name` answers `typed`, lower first, or `None` when it does not: the start of the
 /// file's own name, then a part of it, then a part of its path, then its letters in order.
 fn rank(path: &str, typed: &str) -> Option<(u8, usize)> {
-    let (path, typed) = (path.to_lowercase(), typed.to_lowercase());
     // A folder is listed with its slash: its own name is the part before it.
-    let path = path.strip_suffix('/').unwrap_or(&path);
-    let name = path.rsplit('/').next().unwrap_or(path);
+    let path = path.strip_suffix('/').unwrap_or(path);
     if typed.is_empty() {
         return Some((0, path.matches('/').count()));
     }
-    if name.starts_with(&typed) {
+    let path = path.to_lowercase();
+    let name = path.rsplit('/').next().unwrap_or(&path);
+    if name.starts_with(typed) {
         return Some((0, name.len()));
     }
-    if let Some(at) = name.find(&typed) {
+    if let Some(at) = name.find(typed) {
         return Some((1, at + name.len()));
     }
-    if let Some(at) = path.find(&typed) {
+    if let Some(at) = path.find(typed) {
         return Some((2, at + path.len()));
     }
-    let mut letters = typed.chars().peekable();
-    for c in path.chars() {
-        if letters.peek() == Some(&c) {
-            letters.next();
-        }
-    }
-    letters.peek().is_none().then_some((3, path.len()))
+    let mut chars = path.chars();
+    typed.chars().all(|c| chars.any(|p| p == c)).then_some((3, path.len()))
 }
 
 /// The files and folders of `all` that answer `typed`, best first: the name, with the folder it
 /// is in as the note, which tells two folders of one name apart. A folder ends in a slash.
 pub fn files(all: &[String], typed: &str) -> Vec<Item> {
-    let mut found: Vec<((u8, usize), &String)> = all.iter().filter_map(|path| Some((rank(path, typed)?, path))).collect();
-    found.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(b.1)));
+    let typed = typed.to_lowercase();
+    let mut found: Vec<((u8, usize), &String)> = all.iter().filter_map(|path| Some((rank(path, &typed)?, path))).collect();
+    if found.len() > KEPT {
+        found.select_nth_unstable(KEPT);
+        found.truncate(KEPT);
+    }
+    found.sort_unstable();
     found
         .into_iter()
-        .take(KEPT)
         .map(|(_, path)| {
             let (inside, slash) = path.strip_suffix('/').map_or((path.as_str(), ""), |p| (p, "/"));
             let (folder, name) = inside.rsplit_once('/').unwrap_or(("", inside));
@@ -90,7 +89,8 @@ pub fn files(all: &[String], typed: &str) -> Vec<Item> {
 
 /// The commands of `all` (name and what it does) that answer `typed`, best first.
 pub fn commands(all: &[(String, String)], typed: &str) -> Vec<Item> {
-    let mut found: Vec<((u8, usize), &(String, String))> = all.iter().filter_map(|c| Some((rank(&c.0, typed)?, c))).collect();
+    let typed = typed.to_lowercase();
+    let mut found: Vec<((u8, usize), &(String, String))> = all.iter().filter_map(|c| Some((rank(&c.0, &typed)?, c))).collect();
     found.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.0.cmp(&b.1.0)));
     found.into_iter().take(KEPT).map(|(_, (name, does))| Item { label: format!("/{name}"), note: does.clone(), value: name.clone() }).collect()
 }
@@ -245,6 +245,13 @@ mod tests {
         assert!(files(&all, "zzz").is_empty());
         let row = &files(&all, "mod")[0];
         assert_eq!((row.label.as_str(), row.note.as_str()), ("mod.rs", "src/domain"));
+    }
+
+    #[test]
+    fn the_best_files_keep_their_order_past_the_cutoff() {
+        let paths: Vec<_> = (0..100).rev().map(|i| format!("src/Édit{i:02}.rs")).collect();
+        let names: Vec<_> = files(&paths, "ÉD").into_iter().map(|item| item.value).collect();
+        assert_eq!(names, paths.iter().rev().take(KEPT).cloned().collect::<Vec<_>>());
     }
 
     #[test]

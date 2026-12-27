@@ -247,11 +247,10 @@ type modelSpend struct {
 // missing/unreadable file or a malformed line yields what parsed, never an error — the closing
 // summary that reads this must never break the run's end.
 func readStageRecords(repo, run string) []StageRecord {
-	return readRunRecords[StageRecord](repo, run+".jsonl")
+	return decodeRunRecords[StageRecord](readRunFile(repo, run+".jsonl"))
 }
 
-func readRunRecords[T any](repo, name string) []T {
-	data, err := readRunFile(repo, name)
+func decodeRunRecords[T any](data []byte, err error) []T {
 	if err != nil {
 		return nil
 	}
@@ -346,7 +345,7 @@ func removeEmptyPeerRecordFile(path string) {
 // ReadPeerRecords reads a run's peer-usage rows from .agent/runs/<run>.peers.jsonl. Best-effort, same
 // contract as readStageRecords: a missing/unreadable file or a bad line yields what parsed.
 func ReadPeerRecords(repo, run string) []PeerRecord {
-	return readRunRecords[PeerRecord](repo, run+".peers.jsonl")
+	return decodeRunRecords[PeerRecord](readRunFile(repo, run+".peers.jsonl"))
 }
 
 // WorkspaceCost reports a workspace's total loop spend and its compact human summary, from the
@@ -366,12 +365,7 @@ var errTooManyRunFiles = fmt.Errorf("more than %d files in .agent/runs, not coun
 
 // telemetryEntries lists .agent/runs. A missing or unreadable folder lists nothing; a folder past
 // maxRunTelemetryFiles is errTooManyRunFiles, so a reader can say why it shows no total.
-func telemetryEntries(repo string) ([]os.DirEntry, error) {
-	runsRoot, err := openRunsRoot(repo, false)
-	if err != nil {
-		return nil, nil
-	}
-	defer runsRoot.Close()
+func telemetryEntries(runsRoot *os.Root) ([]os.DirEntry, error) {
 	dir, err := runsRoot.Open(".")
 	if err != nil {
 		return nil, nil
@@ -392,13 +386,18 @@ func telemetryEntries(repo string) ([]os.DirEntry, error) {
 // timestamp is not evidence that an agent owned a particular box.
 func NetworkAgents(repo string) map[string]string {
 	out := make(map[string]string)
-	entries, _ := telemetryEntries(repo)
+	runsRoot, err := openRunsRoot(repo, false)
+	if err != nil {
+		return out
+	}
+	defer runsRoot.Close()
+	entries, _ := telemetryEntries(runsRoot)
 	for _, entry := range entries {
 		name := entry.Name()
 		if !strings.HasSuffix(name, ".jsonl") || strings.HasSuffix(name, ".peers.jsonl") {
 			continue
 		}
-		for _, r := range readStageRecords(repo, strings.TrimSuffix(name, ".jsonl")) {
+		for _, r := range decodeRunRecords[StageRecord](readRunFileAt(runsRoot, name)) {
 			if r.NetworkRunID == "" {
 				continue
 			}
@@ -422,15 +421,15 @@ func NetworkAgents(repo string) map[string]string {
 // parses only the files that changed since the last one: a fork keeps every run it ever made.
 // Best-effort: no runs dir → a zero runCost.
 func costForRepo(repo string) (runCost, error) {
-	entries, err := telemetryEntries(repo)
-	if err != nil || len(entries) == 0 {
-		return runCost{}, err
-	}
 	runsRoot, err := openRunsRoot(repo, false)
 	if err != nil {
 		return runCost{}, nil
 	}
 	defer runsRoot.Close()
+	entries, err := telemetryEntries(runsRoot)
+	if err != nil || len(entries) == 0 {
+		return runCost{}, err
+	}
 	cached := readCostCache(runsRoot)
 	next := make(costCache, len(entries))
 	changed := false
@@ -451,7 +450,7 @@ func costForRepo(repo string) (runCost, error) {
 		}
 		file, ok := cached[name]
 		if !ok || file.Size != info.Size() || file.ModTime != info.ModTime().UnixNano() {
-			file = cachedFileCost{Size: info.Size(), ModTime: info.ModTime().UnixNano(), Models: fileSpend(repo, name)}
+			file = cachedFileCost{Size: info.Size(), ModTime: info.ModTime().UnixNano(), Models: fileSpend(runsRoot, name)}
 			changed = true
 		}
 		next[name] = file
@@ -500,12 +499,12 @@ type cachedSpend struct {
 
 // fileSpend is one telemetry file's spend by model. Every stage or peer row that adds to the run's
 // total adds to its model too, so the models sum to the total.
-func fileSpend(repo, name string) map[string]cachedSpend {
+func fileSpend(runsRoot *os.Root, name string) map[string]cachedSpend {
 	var rc runCost
-	if run, ok := strings.CutSuffix(name, ".peers.jsonl"); ok {
-		rc = costFromRecords(nil, ReadPeerRecords(repo, run))
+	if strings.HasSuffix(name, ".peers.jsonl") {
+		rc = costFromRecords(nil, decodeRunRecords[PeerRecord](readRunFileAt(runsRoot, name)))
 	} else {
-		rc = costFromRecords(readStageRecords(repo, strings.TrimSuffix(name, ".jsonl")), nil)
+		rc = costFromRecords(decodeRunRecords[StageRecord](readRunFileAt(runsRoot, name)), nil)
 	}
 	if len(rc.byModel) == 0 {
 		return nil
@@ -569,14 +568,18 @@ const (
 )
 
 func readRunFile(repo, name string) ([]byte, error) {
-	if !strings.HasSuffix(name, ".jsonl") || strings.ContainsAny(name, "/\\\x00") {
-		return nil, fmt.Errorf("invalid run telemetry name")
-	}
 	runsRoot, err := openRunsRoot(repo, false)
 	if err != nil {
 		return nil, err
 	}
 	defer runsRoot.Close()
+	return readRunFileAt(runsRoot, name)
+}
+
+func readRunFileAt(runsRoot *os.Root, name string) ([]byte, error) {
+	if !strings.HasSuffix(name, ".jsonl") || strings.ContainsAny(name, "/\\\x00") {
+		return nil, fmt.Errorf("invalid run telemetry name")
+	}
 	f, err := runsRoot.OpenFile(name, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, err

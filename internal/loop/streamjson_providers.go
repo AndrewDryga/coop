@@ -56,11 +56,15 @@ func (f *stderrLineFilter) Write(p []byte) (int, error) {
 			}
 			break
 		}
-		if err := f.appendFragment(p[:i]); err != nil {
-			return 0, err
+		line := p[:i]
+		if len(f.buf) != 0 || len(line) > maxStreamEventBytes {
+			if err := f.appendFragment(line); err != nil {
+				return 0, err
+			}
+			line = f.buf
 		}
 		if !f.dropping {
-			if err := f.writeLine(f.buf, true); err != nil {
+			if err := f.writeLine(line, true); err != nil {
 				return 0, err
 			}
 		}

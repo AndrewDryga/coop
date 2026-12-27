@@ -45,15 +45,34 @@ func netSSHLogFor(logs []sshagent.RunLogFile, id string) *sshagent.RunLogFile {
 	return nil
 }
 
+// netSSHByRun keeps the first used log for each run, as netSSHLogFor does for one run.
+func netSSHByRun(logs []sshagent.RunLogFile) map[string]*sshagent.RunLogFile {
+	byRun := make(map[string]*sshagent.RunLogFile, len(logs))
+	for i, log := range logs {
+		if netSSHUsed(log) && byRun[log.Run] == nil {
+			byRun[log.Run] = &logs[i]
+		}
+	}
+	return byRun
+}
+
 // netSSHOnly are the logs of runs that used SSH and have no network record here (open runs), of
 // one project, or of every project when project is "". Newest first.
 func netSSHOnly(logs []sshagent.RunLogFile, recorded []networkstate.ExecutionSummary, project string) []sshagent.RunLogFile {
+	if len(logs) == 0 {
+		return nil
+	}
+	seen := make(map[string]bool, len(recorded))
+	for _, run := range recorded {
+		seen[run.ID] = true
+	}
+	matches := netProjectMatcher(project)
 	var out []sshagent.RunLogFile
 	for _, log := range logs {
-		if !netSSHUsed(log) || slices.ContainsFunc(recorded, func(run networkstate.ExecutionSummary) bool { return run.ID == log.Run }) {
+		if !netSSHUsed(log) || seen[log.Run] {
 			continue
 		}
-		if project != "" && log.Project != project && netResolvedPath(log.Project) != netResolvedPath(project) {
+		if project != "" && !matches(log.Project) {
 			continue
 		}
 		out = append(out, log)

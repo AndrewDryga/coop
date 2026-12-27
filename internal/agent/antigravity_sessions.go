@@ -70,7 +70,7 @@ func antigravityWorkspaceConversations(home, cwd string) []string {
 			continue
 		}
 		var workspaces []string
-		if json.Unmarshal([]byte(raw), &workspaces) == nil && slices.Contains(workspaces, want) && !slices.Contains(ids, id) {
+		if json.Unmarshal([]byte(raw), &workspaces) == nil && slices.Contains(workspaces, want) {
 			ids = append(ids, id)
 		}
 	}

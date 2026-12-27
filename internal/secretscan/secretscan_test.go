@@ -12,10 +12,15 @@ func TestScanSecretsPatterns(t *testing.T) {
 		"AWS access key id":         `aws_key: AKIA1234567890ABCDEF`,
 		"GitHub token":              `token = "ghp_abcdefghijklmnopqrstuvwxyz0123456789"`,
 		"GitHub fine-grained token": `pat = github_pat_11ABCDEFGHIJKLMNOPQRST_0aBcDeFgHiJkLmNoPqRsTuVwXyZ012345`,
+		"Stripe key":                "sk_live_" + strings.Repeat("Ab3", 8),
+		"Slack token":               "xoxb-" + strings.Repeat("a4-", 5),
 		"private key":               "-----BEGIN OPENSSH PRIVATE KEY-----",
 		"Google API key":            `key=AIzaSyA1234567890abcdefghijklmnopqrstuv`,
 	}
 	for kind, line := range hits {
+		if found, err := ContainsCredential(strings.NewReader(line)); !found || err != nil {
+			t.Errorf("stream missed %s: %v", kind, err)
+		}
 		f := ScanSecrets(line)
 		found := false
 		for _, x := range f {

@@ -11,6 +11,16 @@ import (
 	"unicode/utf8"
 )
 
+// PrintableASCII reports whether a line can be shown as is without decoding any runes.
+func PrintableASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] < ' ' || s[i] > '~' {
+			return false
+		}
+	}
+	return true
+}
+
 // Hidden reports whether r, coming after previous (-1 at the start of the text), would act on the
 // terminal, break the line, change the direction of the text around it or draw as nothing, so that
 // a folder named "w\u200Beb" could pass for "web". Those are the control characters (Unicode Cc:

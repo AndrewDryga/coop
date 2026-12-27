@@ -1420,6 +1420,9 @@ pub fn branch_op(dir: &str, op: &BranchOp) -> std::io::Result<Run> {
 /// an ASCII letter with a mark in the other). The second is wider than the file system's own rule,
 /// on purpose: it only sends a rare pair of names to a terminal.
 fn same_file_name(a: &str, b: &str) -> bool {
+    if a.is_ascii() && b.is_ascii() {
+        return a.eq_ignore_ascii_case(b);
+    }
     let fold = |s: &str| s.chars().filter(char::is_ascii).collect::<String>().to_ascii_lowercase();
     let within = |short: &str, long: &str| {
         let mut rest = long.chars();

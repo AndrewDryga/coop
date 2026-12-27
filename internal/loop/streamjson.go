@@ -1216,8 +1216,12 @@ func diagnosticLines(output string) []string {
 
 // cleanDiagnosticLine strips ANSI CSI sequences and other C0 controls, normalizes tabs, and trims.
 func cleanDiagnosticLine(s string) string {
-	s = stripANSISequences(s)
-	s = strings.ReplaceAll(s, "\t", " ")
+	for i := 0; i < len(s); i++ {
+		if s[i] < ' ' || s[i] == 0x7f {
+			s = strings.ReplaceAll(stripANSISequences(s), "\t", " ")
+			break
+		}
+	}
 	return strings.TrimSpace(s)
 }
 

@@ -111,6 +111,9 @@ func writeLocked(s string) {
 // draw as nothing (safetext.Hidden) as its code, the way the terminal output shows them, so that text a
 // box chose stays on its line and cannot pass for other text.
 func Visible(s string) string {
+	if safetext.PrintableASCII(s) {
+		return s
+	}
 	var b strings.Builder
 	previous := rune(-1)
 	for _, r := range s {

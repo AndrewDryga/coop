@@ -4,6 +4,15 @@
 use std::ops::Range;
 use std::path::Path;
 
+/// A Markdown code fence longer than any run of backticks in the text.
+pub fn code_fence(text: &str) -> String {
+    if !text.contains('`') {
+        return "```".to_string();
+    }
+    let longest = text.as_bytes().split(|&b| b != b'`').map(<[u8]>::len).max().unwrap_or(0);
+    "`".repeat((longest + 1).max(3))
+}
+
 pub const BOLD: u16 = 1;
 pub const MONO: u16 = 2;
 pub const ITALIC: u16 = 4;

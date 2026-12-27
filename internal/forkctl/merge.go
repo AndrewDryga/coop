@@ -1781,6 +1781,10 @@ func remainingForks(names []string, skip map[string]bool, landed []string, faile
 // none or is the queue's README. It compares Keys: .AGENT/tasks/… is the real queue on a Mac.
 func forkTaskQueuePath(repo, path string) string {
 	rel := hostsurface.Key(filepath.ToSlash(filepath.Clean(path)))
+	// Every configured queue, including a subproject's, ends in .agent/tasks.
+	if !strings.Contains(rel, tasks.TasksRoot+"/") {
+		return ""
+	}
 	roots := []string{tasks.TasksRoot}
 	if dirs, err := project.TaskDirs(repo); err == nil {
 		roots = append(roots, dirs...)

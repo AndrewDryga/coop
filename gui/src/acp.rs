@@ -742,9 +742,7 @@ fn fenced(lang: &str, text: &str) -> String {
         Some((at, _)) => text.split_at(at),
         None => (text, ""),
     };
-    // Size the fence in one pass, even for long runs of backticks.
-    let longest = kept.as_bytes().split(|&b| b != b'`').map(<[u8]>::len).max().unwrap_or(0);
-    let fence = "`".repeat((longest + 1).max(3));
+    let fence = crate::markdown::code_fence(kept);
     let omitted = if rest.is_empty() { String::new() } else { format!("\n… ({} more characters)", rest.chars().count()) };
     format!("{fence}{lang}\n{}{omitted}\n{fence}", kept.trim_end())
 }

@@ -1103,10 +1103,11 @@ func netRunOutcomes(runs []netRun, outcomes bool) error {
 // netListedRuns are the rows of the run listing, newest first: each recorded run, with what its SSH
 // agent did when it used one, and each run of the project that used SSH with no network record here.
 func netListedRuns(summaries []networkstate.ExecutionSummary, logs []sshagent.RunLogFile, recorded []networkstate.ExecutionSummary, project string) []netRun {
+	byRun := netSSHByRun(logs)
 	runs := make([]netRun, 0, len(summaries))
 	for _, summary := range summaries {
 		run := netRun{ExecutionSummary: summary, Outcome: netActivityUnknown}
-		if log := netSSHLogFor(logs, summary.ID); log != nil {
+		if log := byRun[summary.ID]; log != nil {
 			counts := netSSHCount(*log)
 			run.SSH = &counts
 		}
@@ -1131,20 +1132,27 @@ func netListedRuns(summaries []networkstate.ExecutionSummary, logs []sshagent.Ru
 // a checkout does not delete its evidence.
 func netFilterProject(runs []networkstate.ExecutionSummary, project string) []networkstate.ExecutionSummary {
 	var out []networkstate.ExecutionSummary
-	resolved := netResolvedPath(project)
-	// Thousands of runs name a few dozen projects: resolve each path once.
-	matches := map[string]bool{}
+	matches := netProjectMatcher(project)
 	for _, run := range runs {
-		match, seen := matches[run.Project]
-		if !seen {
-			match = run.Project == project || netResolvedPath(run.Project) == resolved
-			matches[run.Project] = match
-		}
-		if match {
+		if matches(run.Project) {
 			out = append(out, run)
 		}
 	}
 	return out
+}
+
+// Thousands of network runs and SSH logs name a few dozen projects.
+func netProjectMatcher(project string) func(string) bool {
+	resolved := netResolvedPath(project)
+	matches := map[string]bool{project: true}
+	return func(path string) bool {
+		match, seen := matches[path]
+		if !seen {
+			match = netResolvedPath(path) == resolved
+			matches[path] = match
+		}
+		return match
+	}
 }
 
 func netResolvedPath(path string) string {

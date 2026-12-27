@@ -1238,9 +1238,6 @@ func (s *Service) cleanupIdleSessionRuntimes(ctx context.Context) (proven int) {
 		if candidate.State == session.SessionDiscarded {
 			continue
 		}
-		if err := s.validateSessionForkAuthority(ctx, candidate); err != nil {
-			continue
-		}
 		var turn *session.Turn
 		if awaitingTurn, ok := awaiting[candidate.ID]; ok &&
 			candidate.Activity == session.ActivityRunning && candidate.ActiveTurnID == awaitingTurn.ID {
@@ -1249,6 +1246,9 @@ func (s *Service) cleanupIdleSessionRuntimes(ctx context.Context) (proven int) {
 		} else if !parkedOK && !cleanupOK {
 			continue
 		} else if candidate.Activity != session.ActivityParked || candidate.ActiveTurnID != "" {
+			continue
+		}
+		if err := s.validateSessionForkAuthority(ctx, candidate); err != nil {
 			continue
 		}
 		candidates = append(candidates, runtimeCleanupCandidate{session: candidate, turn: turn})
