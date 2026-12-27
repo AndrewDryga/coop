@@ -404,6 +404,7 @@ func (c *Control) MergeChecks(repo string) ([]MergeCheck, error) {
 // reporting. A change to the parent during preparation or confirmation
 // belongs to the next invocation, even if the new gate has no checks.
 type gatePlan struct {
+	expected  *tasks.ForkCandidate
 	image     string
 	checks    []gateCheck
 	parentRef string // ordinary merge destination, selected before confirmation
@@ -863,9 +864,17 @@ func (c *Control) mergeOneMode(repo string, plan gatePlan, name string, force, s
 	if _, refusal := ForkWorkspace(repo, name); refusal != nil {
 		return mergeOutcome{}, refusal
 	}
+	if plan.expected != nil {
+		if err := checkAutoCandidate(repo, name, plan.expected); err != nil {
+			return mergeOutcome{}, err
+		}
+	}
 	if identity, isolated, err := isolatedForkIdentity(repo, name); err != nil {
 		return mergeOutcome{}, err
 	} else if isolated {
+		if plan.expected != nil {
+			return mergeOutcome{}, errors.New("cannot automatically merge an isolated fork")
+		}
 		return c.mergeIsolatedLocked(repo, plan, name, identity, force, skipEmpty, nil)
 	}
 	pin, info, err := forkspace.Pin(ws)

@@ -24,7 +24,7 @@ func runForkLoopAs(t *testing.T, a *app, repo, ws string, identity forkspace.Ide
 	var stderr string
 	stdout := captureStdout(t, func() {
 		stderr = captureStderr(t, func() {
-			code, runErr = a.runForkLoop(repo, ws, identity, "claude", nil, "", "", "", nil, networkFlags{}, false, nil, detached)
+			code, runErr = a.runForkLoop(repo, ws, identity, "claude", nil, "", "", "", nil, networkFlags{}, false, nil, detached, nil)
 		})
 	})
 	return code, stdout + stderr, runErr

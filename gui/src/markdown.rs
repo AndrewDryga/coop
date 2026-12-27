@@ -690,7 +690,7 @@ fn parse_blocks(text: &str, base: Option<&Path>) -> Vec<Block> {
                         // A project, then the message for its agent. Only the All Projects conversation takes it.
                         "handoff" => crate::views::all_projects::handoff_parts(about).is_some(),
                         // A fork's name, then the ids of the tasks it takes one after another.
-                        "group" => about.split_whitespace().count() >= 3,
+                        "group" => about.split_whitespace().count() >= 2,
                         // These take a project, or nothing for the conversation's own.
                         "queue" | "stop-queue" | "approve" | "push" => true,
                         _ => false,
@@ -1704,7 +1704,7 @@ pub fn selftest() -> Vec<String> {
     let g = parse("```actions\ngroup auth-cleanup 2026-01-05-a 2026-01-06-b\ngroup lonely 2026-01-05-a\nreopen 2026-01-05-a Stop retrying after a 401.\nreopen 2026-01-05-a\nrework quota Verify the signature first.\nrework quota\n```", None);
     expect(
         "offers to group, reopen and rework",
-        matches!(&g[..], [Block::Actions(a)] if a.len() == 3 && a[0].0 == "group" && a[1] == ("reopen".to_string(), "2026-01-05-a Stop retrying after a 401.".to_string()) && a[2].0 == "rework"),
+        matches!(&g[..], [Block::Actions(a)] if a.len() == 4 && a[0].0 == "group" && a[1].0 == "group" && a[2] == ("reopen".to_string(), "2026-01-05-a Stop retrying after a 401.".to_string()) && a[3].0 == "rework"),
     );
     let shots = parse("```actions\nscreens 2026-01-05-a ledger/2026-01-06-b\nscreens\n```", None);
     expect(

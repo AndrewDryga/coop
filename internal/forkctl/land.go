@@ -581,6 +581,12 @@ func (c *Control) advanceTaskLand(repo, ws, name string, plan gatePlan, intent l
 				release()
 				return intent, false, err
 			}
+			if plan.expected != nil {
+				if err := autoClean(repo); err != nil {
+					release()
+					return intent, false, err
+				}
+			}
 			if err := forkspace.GitRun(repo, "merge", "--ff-only", intent.RebasedHead); err != nil {
 				release()
 				return intent, false, fmt.Errorf("%s: parent fast-forward failed; nothing landed", name)

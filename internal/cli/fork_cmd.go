@@ -108,6 +108,7 @@ NETWORK OPTIONS
 
 LOOP OPTIONS
   --loop                 work through the project's task queue
+  --auto-merge           run selected tasks in a new fork and merge after review and checks
   -d, --detach           run the loop in the background (implies --loop)
   -t, --tasks <path>     choose a task queue, even one outside the project;
                          repeat for more queues
@@ -269,6 +270,7 @@ type forkArgs struct {
 	newSession bool // --new: start a fresh agent session even when re-entering a fork
 	loop       bool
 	detach     bool
+	autoMerge  bool
 	tasks      []string // --tasks <path> (repeatable): the canonical queues to schedule, in order (default: COOP_TASKS's, else every project queue)
 	credential string   // the fork's account, from the positional target's @account (else the ladder default)
 	model      string   // the fork's model, from the positional target's :model (else the CLI/preset default)
@@ -345,6 +347,8 @@ func parseForkCreate(args []string) (forkArgs, error) {
 			fa.cont = true
 		case x == "--new":
 			fa.newSession = true
+		case x == "--auto-merge":
+			fa.autoMerge, fa.loop = true, true
 		case x == "--loop":
 			fa.loop = true
 		case x == "-d", x == "--detach":
@@ -391,6 +395,11 @@ func parseForkCreate(args []string) (forkArgs, error) {
 	}
 	if !forkspace.ValidName(fa.name) {
 		return fa, forkctl.InvalidForkName(fa.name, "coop fork")
+	}
+	if fa.autoMerge && (len(fa.only) == 0 || (!fa.agentSet && fa.preset == "") ||
+		fa.detach || fa.worker || fa.fresh || fa.force || fa.isolated || fa.stopAfterReview || fa.newSession || fa.cont ||
+		network.Mode != nil || len(network.Domains) != 0 || network.RulesFile != "") {
+		return fa, ui.CommandFailed("Automatic merge needs a new foreground fork and selected tasks", "Name a target or preset and use --task for each task. Keep the project's approved network settings.")
 	}
 	if !fa.loop && len(fa.tasks) > 0 {
 		return fa, ui.OptionNeedsAnother("--tasks", "--loop", "coop fork")
@@ -581,6 +590,36 @@ func (a *app) forkCreate(args []string) (code int, err error) {
 			return 2, ui.InvalidOptionValue(queue, "--tasks", "coop fork", "No such folder.", forkTasksExample)
 		}
 		fa.tasks[i] = abs
+	}
+	var landing *forkctl.AutoMerge
+	if fa.autoMerge {
+		if existed || fa.isolated {
+			return 1, errors.New("automatic merge requires a new, ordinary fork")
+		}
+		queues, err := forkCanonicalQueues(repo, fa.tasks)
+		if err != nil {
+			return 1, err
+		}
+		if setup, err := a.uncommittedSetupFiles(repo); err != nil || len(setup.paths) > 0 {
+			return 1, errors.Join(errors.New("review and commit project setup before automatic forks"), err)
+		}
+		allowed, err := forkCanonicalQueues(repo, nil)
+		if err != nil {
+			return 1, err
+		}
+		for _, root := range queues {
+			if !slices.Contains(allowed, root) {
+				return 1, errors.New("automatic forks use only this project's queues")
+			}
+		}
+		fa.tasks = queues
+		if code, err := resolveOnlyTasks(repo, queues, fa.only); err != nil {
+			return code, err
+		}
+		landing, err = forkctl.New(a.cfg.Clone(), a.rt, a.forkHost()).PlanAutoMerge(repo, queues, fa.only)
+		if err != nil {
+			return 1, err
+		}
 	}
 	// Check the loop's own login, and each peer's, before --fresh stops or recreates anything and
 	// before any image or clone work, so an agent that cannot run never costs a fork: the check needs
@@ -858,6 +897,13 @@ func (a *app) forkCreate(args []string) (code int, err error) {
 		if err != nil {
 			return -1, fmt.Errorf("lock fork %s generation: %w", fa.name, err)
 		}
+		if fa.autoMerge {
+			_, found, readErr := forkspace.ReadGeneration(repo, fa.name)
+			if readErr != nil || found || !forkspace.WorkspaceGone(repo, fa.name) {
+				unlock()
+				return 1, errors.Join(errors.New("automatic merge cannot reuse a fork"), readErr)
+			}
+		}
 		if forkspace.WorkspaceGone(repo, fa.name) {
 			if _, recoverErr := forkctl.RecoverOrphanedGenerationLocked(repo, fa.name, fa.force); recoverErr != nil {
 				unlock()
@@ -925,6 +971,9 @@ func (a *app) forkCreate(args []string) (code int, err error) {
 			if err != nil {
 				return 1, err
 			}
+			if fa.autoMerge && len(skipped) > 0 {
+				return 1, errors.New("selected tasks changed before the fork started")
+			}
 			for _, id := range skipped {
 				ui.Note("Task %s is done; skipped.", ui.SafeInline(id))
 			}
@@ -936,7 +985,7 @@ func (a *app) forkCreate(args []string) (code int, err error) {
 		}
 		switch {
 		case fa.worker:
-			return a.runForkLoop(repo, ws, forkIdentity, fa.agent, fa.tasks, fa.credential, fa.model, fa.effort, peers, fa.network, fa.stopAfterReview, fa.only, true)
+			return a.runForkLoop(repo, ws, forkIdentity, fa.agent, fa.tasks, fa.credential, fa.model, fa.effort, peers, fa.network, fa.stopAfterReview, fa.only, true, nil)
 		case fa.detach:
 			// The worker checks --task again; checking here too refuses a wrong ID in the terminal.
 			if len(fa.only) > 0 {
@@ -975,7 +1024,15 @@ func (a *app) forkCreate(args []string) (code int, err error) {
 			}
 			return fc.DetachForkLoop(repo, fa.name, fa.agent, fa.tasks, fa.credential, fa.model, fa.effort, fa.preset, fa.peers, flags, continueCmd, forkIdentity)
 		default:
-			return a.runForkLoop(repo, ws, forkIdentity, fa.agent, fa.tasks, fa.credential, fa.model, fa.effort, peers, fa.network, fa.stopAfterReview, fa.only, false)
+			code, err := a.runForkLoop(repo, ws, forkIdentity, fa.agent, fa.tasks, fa.credential, fa.model, fa.effort, peers, fa.network, fa.stopAfterReview, fa.only, false, landing)
+			if code != 0 || err != nil || landing == nil {
+				return code, err
+			}
+			if err := landing.Land(repo, forkIdentity); err != nil {
+				return 1, err
+			}
+			ui.OK("Merged fork %s after review and project checks", fa.name)
+			return 0, nil
 		}
 	}
 	// Until an agent runs in a fork, a start that stops short (an account that cannot be used, an image
@@ -1653,7 +1710,7 @@ func (a *app) forkLoopContinue(name, agent, model, effort, credential string, qu
 // ladder when neither flag is given; consult opts each iteration into peer consultation.
 // stopAfterReview takes no new task once the fork holds a reviewed one: the loop publishes what it
 // has and stops, ready to merge.
-func (a *app) runForkLoop(repo, ws string, identity forkspace.Identity, agent string, queues []string, credential, model, effort string, peers []agents.Target, network networkFlags, stopAfterReview bool, only []string, detached bool) (code int, err error) {
+func (a *app) runForkLoop(repo, ws string, identity forkspace.Identity, agent string, queues []string, credential, model, effort string, peers []agents.Target, network networkFlags, stopAfterReview bool, only []string, detached bool, landing *forkctl.AutoMerge) (code int, err error) {
 	name := identity.Name
 	controllerRole := forkspace.ExecutionRoleController
 	if detached {
@@ -1864,6 +1921,7 @@ func (a *app) runForkLoop(repo, ws string, identity forkspace.Identity, agent st
 			},
 			StopAfterReview: stopAfterReview,
 			Only:            only,
+			Expected:        landing.Selected(),
 		})
 		// A blocked task or a rework that this call handed back first, also when it then failed.
 		printForkTaskCopiesDiffer(name, assignment.TaskCopiesDiffer...)
@@ -2001,14 +2059,19 @@ func (a *app) runForkLoop(repo, ws string, identity forkspace.Identity, agent st
 					return 1, fmt.Errorf("record candidate review: %w", err)
 				}
 			}
-			_, published, err := tasks.PublishForkCandidate(repo, identity, head, tree)
+			candidate, published, err := tasks.PublishForkCandidate(repo, identity, head, tree)
 			if err != nil {
 				return 1, err
 			}
 			if published {
 				noteForkRequestAnswered(repo, identity)
-			}
-			if published {
+				if landing != nil {
+					if stopRequested.Load() {
+						return 1, errors.New("stopped before automatic merge")
+					}
+					landing.Candidate = candidate
+					return 0, nil
+				}
 				printForkReady(name)
 				return 0, nil // what comes next is above; the generic steps would only repeat it
 			}
@@ -2121,6 +2184,9 @@ func (a *app) runForkLoop(repo, ws string, identity forkspace.Identity, agent st
 		printForkTaskCopiesDiffer(name, result)
 		if parked && result.State != tasks.StateBlocked {
 			return 1, fmt.Errorf("fork %s stopped for a decision, but task %s is %s, not blocked", name, assignment.Task.Item.ID, result.State)
+		}
+		if parked && landing != nil {
+			return code, fmt.Errorf("fork %s needs your decision on %s", name, assignment.Task.Item.ID)
 		}
 		imported, err := tasks.ImportForkProposals(repo, identity)
 		if err != nil {

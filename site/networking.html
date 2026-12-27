@@ -498,7 +498,7 @@ update themselves even when their home folders aren&#39;t mounted.</p>
 <tr>
 <td>Codex</td>
 <td>reads a generated <code>config.toml</code> that sets <code>check_<wbr/>for_<wbr/>update_<wbr/>on_<wbr/>startup = false</code>, <code>analytics.enabled = false</code> and the <code>otel</code> exporters to <code>none</code>, in addition to your own settings</td>
-<td><code>/etc/codex/managed_<wbr/>config.toml</code>, which also turns off Codex&#39;s background server and its updater</td>
+<td><code>/etc/codex/managed_<wbr/>config.toml</code>, which also turns off the background server, its updater and remote feature checks (<code>statsig_<wbr/>gates</code>)</td>
 </tr>
 <tr>
 <td>Antigravity</td>

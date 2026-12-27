@@ -1646,6 +1646,7 @@ NETWORK OPTIONS
 
 LOOP OPTIONS
   --loop                 work through the project's task queue
+  --auto-merge           run selected tasks in a new fork and merge after review and checks
   -d, --detach           run the loop in the background (implies --loop)
   -t, --tasks <path>     choose a task queue, even one outside the project;
                          repeat for more queues

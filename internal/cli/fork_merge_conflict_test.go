@@ -283,7 +283,7 @@ func runForkLoopStoppingAfterReview(t *testing.T, a *app, repo, ws string, ident
 	var stderr string
 	stdout := captureStdout(t, func() {
 		stderr = captureStderr(t, func() {
-			code, runErr = a.runForkLoop(repo, ws, identity, "claude", nil, "", "", "", nil, networkFlags{}, true, nil, false)
+			code, runErr = a.runForkLoop(repo, ws, identity, "claude", nil, "", "", "", nil, networkFlags{}, true, nil, false, nil)
 		})
 	})
 	return code, stdout + stderr, runErr

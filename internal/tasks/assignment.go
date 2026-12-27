@@ -33,6 +33,8 @@ type ForkAssignmentRequest struct {
 	// Only limits the new tasks the fork may take to these IDs, in this order (coop fork --task).
 	// Tasks the fork already holds are unaffected.
 	Only []string
+	// Expected pins each selected task to the queue and folder chosen before automatic launch.
+	Expected map[string]TaskInstance
 	// held is the authority lock of a task AssignNewForkTask made for this assignment, held from
 	// before the task existed so no other loop could take it.
 	held *heldTaskAuthority
@@ -337,6 +339,12 @@ func assignForkTask(hosts []string, request ForkAssignmentRequest, differ *[]Pro
 				_ = lock.Close()
 				_ = lease.Release()
 				continue
+			}
+			if request.Expected != nil {
+				instance, readErr := ReadTaskInstance(candidate.Root, current)
+				if readErr != nil || !sameTaskInstance(instance, request.Expected[current.ID]) {
+					return ForkAssignment{}, errors.Join(errors.New("selected fork task changed before assignment"), readErr, lock.Close(), lease.Release())
+				}
 			}
 			if current.NeedsHost != "" {
 				if err := errors.Join(lock.Close(), lease.Release()); err != nil {

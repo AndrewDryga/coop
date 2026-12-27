@@ -258,6 +258,19 @@ func folderGeneration(taskDir string, info os.FileInfo) (TaskGeneration, error) 
 	return TaskGeneration{Device: uint64(stat.Dev), Inode: uint64(stat.Ino)}, nil
 }
 
+// SelectForkTask pins an available Todo task before a foreground group starts.
+func SelectForkTask(root string, item Item) (TaskInstance, error) {
+	lock, err := lockTaskOwner(root, item.ID)
+	if err != nil {
+		return TaskInstance{}, err
+	}
+	defer lock.Close()
+	if _, owned, err := lock.Read(); err != nil || owned || item.State != StateTodo || item.NeedsHost != "" {
+		return TaskInstance{}, errors.Join(fmt.Errorf("task %s is unavailable", item.ID), err)
+	}
+	return EnsureTaskInstance(root, item)
+}
+
 // EnsureTaskInstance establishes and returns the canonical logical and filesystem identity for
 // item. Callers serialize it with the task owner mutation lock before using it as authority.
 func EnsureTaskInstance(root string, item Item) (TaskInstance, error) {

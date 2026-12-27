@@ -319,6 +319,9 @@ func goneRecordsFolder(forks *os.Root, key string, now time.Time) (GoneProject, 
 // long-running process that may be of another build, so a folder holding one is never counted
 // as empty.
 func forkLockFile(file string) bool {
+	if file == ".auto-merge.lock" {
+		return true
+	}
 	name, ok := strings.CutSuffix(file, ".lock")
 	return ok && !strings.Contains(name, "/") && ValidExistingName(name) && !strings.HasPrefix(name, CompanionSnapshotLockPrefix)
 }

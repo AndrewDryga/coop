@@ -84,7 +84,7 @@ func TestForkLoopStopsAfterReviewReadyToMerge(t *testing.T) {
 			var stderr string
 			stdout := captureStdout(t, func() {
 				stderr = captureStderr(t, func() {
-					code, err = a.runForkLoop(repo, ws, identity, "claude", nil, "", "", "", nil, networkFlags{}, tc.stopAfterReview, nil, false)
+					code, err = a.runForkLoop(repo, ws, identity, "claude", nil, "", "", "", nil, networkFlags{}, tc.stopAfterReview, nil, false, nil)
 				})
 			})
 			output := stdout + stderr
@@ -127,4 +127,45 @@ func TestForkStopAfterReviewNeedsALoop(t *testing.T) {
 			t.Errorf("parseForkCreate(%v) = (stopAfterReview %v, %v), want the loop to stop after review", args, fa.stopAfterReview, err)
 		}
 	}
+}
+
+func TestAutoMergeNeedsExplicitGroup(t *testing.T) {
+	args := []string{"cleanup", "codex", "--task", "2026-12-27-fix", "--auto-merge"}
+	fa, err := parseForkCreate(args)
+	if err != nil || !fa.loop || !fa.autoMerge {
+		t.Fatalf("automatic loop: %+v %v", fa, err)
+	}
+	for _, flag := range []string{"--fresh", "--force", "-d", "--isolated", "--stop-after-review", "--_detached", "--egress open"} {
+		if _, err := parseForkCreate(append(slices.Clone(args), strings.Fields(flag)...)); err == nil {
+			t.Fatalf("accepted %s", flag)
+		}
+	}
+	for _, bad := range [][]string{{"cleanup", "codex", "--auto-merge"}, {"cleanup", "--task", "fix", "--auto-merge"}} {
+		if _, err := parseForkCreate(bad); err == nil {
+			t.Fatalf("accepted %v", bad)
+		}
+	}
+}
+
+func TestAutoMergePublishesOnlySelectedReviewedTasks(t *testing.T) {
+	repo := initRepo(t)
+	first, other := "2026-12-27-fork-auto", "2026-12-27-fork-manual"
+	seedForkDecisionTask(t, repo, first)
+	seedForkDecisionTask(t, repo, other)
+	commitForkNetworkPreflightFixture(t, repo)
+	a := forkNetworkPreflightApp(t, repo)
+	var ran []string
+	reviews := 0
+	a.forkLoopRun = completingForkPass(t, &ran, &reviews)
+	ws, identity := setUpForkForDecision(t, repo, "auto")
+	a.cfg.Gate = []string{"true"}
+	plan, err := a.forkctl().PlanAutoMerge(repo, []string{filepath.Join(repo, tasks.TasksRoot)}, []string{first})
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, err := a.runForkLoop(repo, ws, identity, "claude", nil, "", "", "", nil, networkFlags{}, false, []string{first}, false, plan)
+	if code != 0 || err != nil || reviews != 1 || !slices.Equal(plan.Candidate.TaskIDs(), []string{first}) {
+		t.Fatalf("exit %d: %v, reviews %d, tasks %v", code, err, reviews, plan.Candidate.TaskIDs())
+	}
+	assertForkNetworkTaskUnassigned(t, repo, other)
 }

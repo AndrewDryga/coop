@@ -290,6 +290,9 @@ command. Only the host can assign work. Open a live fork in Review for
 its actual progress and merge decision.
 
 ## Changelog
+- 2026-12-27 — Automatic merge binds the new foreground loop to the selected task
+  instances and parent branch. Only its published review receipt can trigger
+  a checked landing. A saved continuation carries no permission to land.
 
 - 2026-12-27 — Checked desktop plans, launch flags and host assignment boundaries.
 - 2026-12-23 — an unblock copies the host's record of the answer to the fork's projection queue, so
