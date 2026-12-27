@@ -6085,7 +6085,7 @@ pub(super) fn rich_view(
     cx: &mut Context<Shell>,
 ) -> Div {
     use crate::input::Replies;
-    use crate::markdown::{self as md, Block, Rich};
+    use crate::markdown::{Block, Rich};
     // A paragraph, a list item, a quote and a code block carry a reply mark; a heading does not.
     let reader_with = |part: usize, rich: &Rich, marks: Replies, cx: &mut Context<Shell>| {
         let field = shell.reader_at((key.0, key.1, part), Some(version as usize), rich, cx);
@@ -6146,7 +6146,8 @@ pub(super) fn rich_view(
                     _ => theme::SPACE_2,
                 })))
                 .child(reader_with(part, rich, Replies::No, cx)),
-            Block::Code { lang, body } => {
+            Block::Code { lang, body: rich } => {
+                let body = &rich.text;
                 let named = !lang.is_empty() && lang != "text";
                 let drawing = (lang == "mermaid").then(|| super::diagram::draw(body)).flatten().map(|drawing| {
                     let scroll = shell.scroll(&format!("diagram-{}-{uid}", key.0));
@@ -6180,8 +6181,7 @@ pub(super) fn rich_view(
                     .map(|d| match drawing {
                         Some(drawing) => d.child(drawing),
                         None => {
-                            let rich = Rich { text: body.clone(), spans: md::code_spans(lang, body), links: Vec::new() };
-                            d.child(div().pl(px(theme::SPACE_12)).pr(px(if named { 12. } else { 34. })).py(px(theme::SPACE_8)).child(reader_with(part, &rich, Replies::Whole, cx)))
+                            d.child(div().pl(px(theme::SPACE_12)).pr(px(if named { 12. } else { 34. })).py(px(theme::SPACE_8)).child(reader_with(part, rich, Replies::Whole, cx)))
                         }
                     })
                     .when(!named, |d| {

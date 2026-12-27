@@ -127,7 +127,7 @@ pub enum Block {
     Heading(u8, Rich),
     Code {
         lang: String,
-        body: String,
+        body: Rich,
     },
     /// The head row, the rows under it, and which columns sit at the right.
     Table {
@@ -430,12 +430,11 @@ pub fn answers(text: &str) -> Option<(Vec<Answer>, String)> {
     (!out.is_empty()).then_some((out, String::new()))
 }
 
-/// Whether a file is a picture the window can draw.
-/// The lines of a diff: added and removed lines carry their colour.
-pub fn code_spans(lang: &str, body: &str) -> Vec<(Range<usize>, u16)> {
+/// Keep the source intact for selection and copying. Colour it once when parsing the block.
+fn code_spans(lang: &str, body: &str) -> Vec<(Range<usize>, u16)> {
     let mut spans = Vec::new();
-    if lang != "diff" && lang != "patch" {
-        return spans;
+    if !matches!(lang, "diff" | "patch") {
+        return syntax(lang, body);
     }
     let mut at = 0;
     for line in body.split('\n') {
@@ -454,6 +453,79 @@ pub fn code_spans(lang: &str, body: &str) -> Vec<(Range<usize>, u16)> {
         at += line.len() + 1;
     }
     spans
+}
+
+fn syntax(lang: &str, body: &str) -> Vec<(Range<usize>, u16)> {
+    let comment = match lang {
+        "py" | "python" | "sh" | "shell" | "bash" | "zsh" | "rb" | "ruby" | "yaml" | "yml" | "toml" => "#",
+        "sql" => "--",
+        "go" | "golang" | "js" | "javascript" | "jsx" | "ts" | "typescript" | "tsx" | "json" | "jsonc"
+        | "rs" | "rust" | "c" | "cpp" | "c++" | "cs" | "java" | "swift" | "kotlin" | "php" | "dart" => "//",
+        _ => return Vec::new(),
+    };
+    let mut spans = Vec::new();
+    let mut i = 0;
+    // Keep very large pasted files cheap, even with a token every other byte.
+    if body.len() > 128 * 1024 {
+        return spans;
+    }
+    while i < body.len() && spans.len() < 8192 {
+        let start = i;
+        let rest = &body[i..];
+        let c = rest.chars().next().unwrap();
+        let color = if rest.starts_with(comment) {
+            i += rest.find('\n').unwrap_or(rest.len());
+            8
+        } else if comment != "#" && rest.starts_with("/*") {
+            i += rest[2..].find("*/").map_or(rest.len(), |n| n + 4);
+            8
+        } else if matches!(c, '"' | '\'' | '`') {
+            i += 1;
+            let mut escaped = false;
+            for ch in rest[1..].chars() {
+                if ch == '\n' && c != '`' { break; }
+                i += ch.len_utf8();
+                if !escaped && ch == c { break; }
+                escaped = !escaped && ch == '\\';
+            }
+            if body[i..].trim_start().starts_with(':') { 4 } else { 2 }
+        } else if c.is_ascii_alphanumeric() || c == '_' {
+            i += rest.find(|ch: char| !(ch.is_ascii_alphanumeric() || ch == '_')).unwrap_or(rest.len());
+            let word = &body[start..i];
+            match word {
+                "true" | "false" | "nil" | "null" | "True" | "False" | "None" | "undefined" | "self" | "this" => 3,
+                "break" | "continue" | "return" | "if" | "else" | "elif" | "for" | "in" | "of" | "while" | "do" | "done" | "then" | "fi"
+                | "package" | "import" | "export" | "from" | "as" | "const" | "let" | "var" | "type" | "struct" | "enum" | "interface"
+                | "fn" | "func" | "def" | "function" | "class" | "async" | "await" | "go" | "defer" | "range" | "chan" | "map"
+                | "pub" | "mut" | "impl" | "trait" | "use" | "mod" | "match" | "switch" | "case" | "default" | "new" | "try" | "catch"
+                | "throw" | "except" | "with" | "end" | "yield" | "public" | "private" | "static" | "void" => 5,
+                _ if c.is_ascii_digit() => 3,
+                _ if lang == "sql" && matches!(word.to_ascii_lowercase().as_str(), "select" | "where" | "from" | "and" | "or" | "order" | "by" | "limit" | "join" | "on" | "insert" | "into" | "values" | "update" | "set" | "delete" | "group" | "as") => 5,
+                _ if body[i..].trim_start().starts_with(['(', '!']) => 6,
+                _ if c.is_ascii_uppercase() || body[i..].starts_with(':') => 4,
+                _ => continue,
+            }
+        } else {
+            i += c.len_utf8();
+            continue;
+        };
+        spans.push((start..i, color << INK_SHIFT));
+    }
+    spans
+}
+
+#[test]
+fn fenced_syntax_preserves_source_and_utf8_ranges() {
+    let src = "func main() { fmt.Println(\"hi 👋 //\") } // café\n  ";
+    let blocks = parse(&format!("```go\n{src}\n```"), None);
+    let [Block::Code { body, .. }] = &blocks[..] else { panic!() };
+    assert_eq!(body.text, src);
+    assert_eq!(body.spans.iter().map(|(range, ink)| (&src[range.clone()], ink >> INK_SHIFT)).collect::<Vec<_>>(),
+        [("func",5),("main",6),("Println",6),("\"hi 👋 //\"",2),("// café",8)]);
+    assert!(syntax("text", src).is_empty());
+    assert!(syntax("py", &"1 ".repeat(100_000)).is_empty());
+    assert_eq!(syntax("python", "def f(): # g").len(), 3);
+    assert_eq!(syntax("json", r#"{"key":"a\"b"}"#).len(), 2);
 }
 
 thread_local! {
@@ -651,7 +723,8 @@ fn parse_blocks(text: &str, base: Option<&Path>) -> Vec<Block> {
                 continue;
             }
             if !body.trim().is_empty() {
-                blocks.push(Block::Code { lang, body: body.trim_end().to_string() });
+                let body = Rich { spans: code_spans(&lang, &body), text: body, links: Vec::new() };
+                blocks.push(Block::Code { lang, body });
             }
             continue;
         }
@@ -717,7 +790,7 @@ fn parse_blocks(text: &str, base: Option<&Path>) -> Vec<Block> {
                 // Keep each level selectable as one piece.
                 let piece = match block {
                     Block::Text(r) | Block::Heading(_, r) | Block::Quote { body: r, .. } => r,
-                    Block::Code { body, .. } => Rich { spans: vec![(0..body.len(), MONO)], text: body, links: Vec::new() },
+                    Block::Code { body, .. } => Rich { spans: vec![(0..body.text.len(), MONO)], text: body.text, links: Vec::new() },
                     Block::Checks(items) => {
                         let mut all = Rich::default();
                         for (done, item) in items {
@@ -1471,7 +1544,7 @@ pub fn selftest() -> Vec<String> {
     let b = parse("Before\n```diff\n- old\n+ new\n```\nAfter", None);
     expect(
         "code",
-        matches!(&b[..], [Block::Text(_), Block::Code { lang, body }, Block::Text(_)] if lang == "diff" && body == "- old\n+ new"),
+        matches!(&b[..], [Block::Text(_), Block::Code { lang, body }, Block::Text(_)] if lang == "diff" && body.text == "- old\n+ new"),
     );
     expect("diff colours", code_spans("diff", "- old\n+ new") == vec![(0..5, REMOVED), (6..11, ADDED)]);
 
