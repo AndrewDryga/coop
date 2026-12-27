@@ -11,6 +11,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/acpctl"
 	"github.com/AndrewDryga/coop/internal/acpproxy"
 	"github.com/AndrewDryga/coop/internal/box"
+	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/ui"
 )
 
@@ -53,14 +54,18 @@ func (s *editorSession) policyChanged(ctx context.Context) (bool, error) {
 	return s.owner.PolicyChanged(ctx)
 }
 
-func (s *editorSession) due(ctx context.Context) bool {
+func (s *editorSession) idleWork(ctx context.Context) (checkpoint, pack bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed || s.owner == nil {
-		return false
+		return false, false
 	}
 	changed, err := s.owner.PolicyChanged(ctx)
-	return err == nil && (changed || s.owner.CheckpointDue(ctx))
+	if err != nil {
+		return false, false
+	}
+	checkpoint = changed || s.owner.CheckpointDue(ctx)
+	return checkpoint, !checkpoint && s.fork == nil
 }
 
 // Only the proxy can atomically decide that no prompt is in flight.
@@ -82,6 +87,23 @@ func (a *app) watchEditor(ctx context.Context, ctrl *acpctl.Control, r *acpproxy
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
+		var maintenance sync.WaitGroup
+		defer maintenance.Wait()
+		pack := sync.OnceFunc(func() {
+			if a.cfg == nil {
+				return
+			}
+			maintenance.Go(func() {
+				release, _, err := a.cfg.TryLock("editor-pack", "host")
+				if err != nil || release == nil {
+					return
+				}
+				defer release()
+				ctx, cancel := context.WithTimeout(ctx, time.Minute)
+				defer cancel()
+				_ = forkspace.PackEditorHistory(ctx, s.project)
+			})
+		})
 		for {
 			select {
 			case <-ctx.Done():
@@ -100,7 +122,14 @@ func (a *app) watchEditor(ctx context.Context, ctrl *acpctl.Control, r *acpproxy
 				if !r.Idle() {
 					continue
 				}
-				if !s.due(ctx) || r.RestartIdleWith(func() { s.requested.Store(true) }) {
+				checkpoint, eligible := s.idleWork(ctx)
+				if !checkpoint {
+					if eligible {
+						pack()
+					}
+					break
+				}
+				if r.RestartIdleWith(func() { s.requested.Store(true) }) {
 					break
 				}
 			}

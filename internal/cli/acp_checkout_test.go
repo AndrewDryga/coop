@@ -106,7 +106,7 @@ esac
 			t.Fatal("published staging early")
 		}
 		if id == "second" {
-			if !a.editor.due(t.Context()) {
+			if due, pack := a.editor.idleWork(t.Context()); !due || pack {
 				t.Fatal("missed staging")
 			}
 			if err := a.checkpointEditor(nil, &acpctl.Control{}, false); err != nil {
@@ -121,7 +121,7 @@ esac
 				t.Fatal(err)
 			}
 			ref.Close()
-			if a.editor.due(t.Context()) {
+			if due, pack := a.editor.idleWork(t.Context()); due || !pack {
 				t.Fatal("repeated checkpoint")
 			}
 		}

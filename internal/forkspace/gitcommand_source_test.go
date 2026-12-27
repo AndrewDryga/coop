@@ -18,6 +18,9 @@ import (
 // reviewed. TrustedGitCommand additionally needs caller-owned metadata; ordinary
 // new call sites use GitCommand, which constructs the trusted view itself.
 var reviewedGitConstructors = map[string]string{
+	`internal/forkspace/maintenance.go:PackEditorHistory:TrustedGitCommand(ctx, repo, env, "count-objects", "-v")`:                   "Read native Git store sizes through pinned refs and the trusted view.",
+	`internal/forkspace/maintenance.go:packHistory:TrustedGitCommand(ctx, view.workTree, privatePackEnv(view, env, packs), args...)`: "Pack pinned refs into private storage. Install completed pack and index in a held directory.",
+
 	`internal/forkspace/check_copy.go:copyCheckGit:TrustedGitCommand(ctx, source, env, "update-index", "--no-split-index", "--no-fsmonitor", "--no-untracked-cache", "--force-write-index")`:                                  "Normalize only the observation view's copied index before exporting a check checkout.",
 	`internal/forkspace/check_copy.go:copyCheckGit:TrustedGitCommand(ctx, source, env, "ls-files", "-z")`:                                                                                                                     "List exact names from that private index to identify withheld inputs.",
 	`internal/forkspace/check_copy.go:copyCheckGit:TrustedGitCommand(ctx, source, env, "update-index", "--skip-worktree", "-z", "--stdin")`:                                                                                   "Mark withheld names via NUL-separated stdin in the copied index only.",
