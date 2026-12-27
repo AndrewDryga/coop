@@ -4,7 +4,7 @@ description: "every rotation and fallback surface uses the same target grammar; 
 scope: architecture
 sources: [internal/agent/target.go, internal/cli/target.go, internal/cli/rotation.go, internal/cli/presetflag.go, internal/config/config.go, internal/preset/preset.go, internal/loopcfg/loopcfg.go, internal/sessionsvc/job.go, internal/workerproto/job.go]
 check: "none"
-updated: 2026-12-18
+updated: 2026-12-27
 ---
 
 # Use targets as the one rotation and fallback grammar
@@ -17,8 +17,9 @@ list, or surface-specific target shape.
   fans out over every runnable account for its provider; a non-rotating launch uses the provider's
   default account. An account-pinned target selects exact accounts.
 - A native role has one target because the provider's native subagent hook cannot fail over.
-  Consult and delegate roles may have ordered target ladders. Roles never pin accounts; each rung
-  uses that provider's default account.
+  Consult and delegate roles may have ordered target ladders. Roles use the run's login.
+  A configured model server binds one Codex account and an explicit model alias. All Codex
+  targets in a box with a server-backed helper must use that same server account.
 - A direct agent, fork, or ACP launch accepts one positional target or preset. A preset contributes
   its full lead ladder and roles; there is no fork- or editor-specific target schema.
 - Loop orchestration has preflight, work, between, signoff, and verify stages. `work.agent` accepts
@@ -54,6 +55,9 @@ stages, and nonexistent flag tombstones, putting current fallback and provider p
 Related: [[loop-failover-profiles]] and [[credentials-not-profiles]].
 
 ## Changelog
+
+- 2026-12-27 — Checked helper and lead ladders across CLI, loop, editor and preset editing.
+  Updated the starter preset and agent guide to distinguish server targets from ordinary logins.
 - 2026-09-27 — the user explicitly required Ryker model/provider fallback during cleanup. Swept
   config setters, Ryker job projection and remote-session admission/rotation: the deleted standing
   default maps had only test writers; immutable job target ladders own real remote failover.

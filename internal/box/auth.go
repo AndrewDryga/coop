@@ -127,7 +127,15 @@ func helperConfig(cfg *config.Config, spec RunSpec) (*config.Config, error) {
 		return nil, fmt.Errorf("the lead and its helpers must share the Codex server %q", server)
 	}
 	for _, peer := range spec.Peers {
-		if !spec.NetworkAdmission && peer.Provider == provider && (len(peer.Accounts) != 1 || peer.Account() != server) {
+		if spec.NetworkAdmission || peer.Provider != provider {
+			continue
+		}
+		// A plain --peer uses the account already selected for this run.
+		account := peer.Account()
+		if len(peer.Accounts) == 0 {
+			account = cfg.ActiveProfile(provider)
+		}
+		if len(peer.Accounts) > 1 || account != server {
 			return nil, fmt.Errorf("the peer and its helpers must share the Codex server %q", server)
 		}
 	}

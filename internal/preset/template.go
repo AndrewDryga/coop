@@ -34,7 +34,7 @@ roles:
   critic:
     # Consult roles give read-only advice.
     mode: consult
-    # Roles use the provider's default account; do not add @account.
+    # Use the run's login or a configured server and model, such as lab:coder.
     # Consult and delegate agents may also be a fallback list.
     agent: codex:gpt-6-astra/xhigh
     when: [plan-review, security, tradeoffs]

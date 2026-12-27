@@ -1064,10 +1064,15 @@ subagent the lead&#39;s agent already has, set <code>subagent: &lt;name&gt;</cod
 co:op adds a prompt&#39;s text to the instructions it generates, and that text can&#39;t replace the
 safety rules or the rules for calling roles.</p>
 <h3 id="fallback-ladders">Fallback ladders</h3>
-<p>A consult or delegate role&#39;s <code>agent:</code> is one target or a list of fallbacks, without <code>@account</code>:
-like a peer, a role uses the run&#39;s account for its provider. co:op skips a target whose provider
-has no signed-in account and mounts every other provider&#39;s folder in the lead&#39;s box, where the
-run&#39;s broker handles authentication.</p>
+<p>A consult or delegate role can use one target or a list of fallbacks. For ordinary logins,
+the role uses the run&#39;s account for that provider. co:op skips providers with no signed-in
+account. The box&#39;s broker handles authentication.</p>
+<p>To use a configured model server for a helper, select it in <strong>Loadout → Presets</strong> or name
+the server and model in the role, for example <code>agent: openrouter:gpt-mini-latest</code>. The server
+runs through Codex. If a helper selects a server, every Codex role and fallback in that box
+must select the same server account. A Claude lead can use an OpenRouter helper for advice or
+edits. <strong>Join the lead</strong> runs inside the lead&#39;s session and requires a compatible client and
+server across all possible leads.</p>
 <p>A consult role moves down its list under the rules in
 <a href="#continuity-and-fallback">Continuity and fallback</a>. A delegate follows the stricter rules below.</p>
 <h3 id="delegates">Delegates</h3>

@@ -23,8 +23,8 @@ lead:
   prompt: roles/lead.md
 
 # roles — OPTIONAL map of role-name → role the lead can hand work to (a name is
-# lowercase letters, digits, and dashes). Each role runs on its agent's DEFAULT
-# account; only the lead rotates accounts. Every field is documented below.
+# lowercase letters, digits, and dashes). Roles use the run's login or a configured
+# server and model. Only the lead rotates accounts.
 roles:
   thinker:
     # mode: consult — a READ-ONLY peer via coop-consult.

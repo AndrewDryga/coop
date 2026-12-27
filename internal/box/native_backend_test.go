@@ -185,6 +185,10 @@ func TestHelperServerBoundBeforeNetworkAndWrapper(t *testing.T) {
 	if _, err := helperConfig(cfg, spec); err == nil {
 		t.Fatal("changed a peer's account")
 	}
+	spec.Peers[0].Model = "coder"
+	if _, err := helperConfig(selected, spec); err != nil {
+		t.Fatalf("rejected a peer already using the selected server: %v", err)
+	}
 	spec.NetworkAdmission = true
 	spec.Peers = append(spec.Peers, tgt)
 	if _, err := helperConfig(cfg, spec); err != nil {

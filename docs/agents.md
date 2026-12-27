@@ -864,10 +864,16 @@ safety rules or the rules for calling roles.
 
 ### Fallback ladders
 
-A consult or delegate role's `agent:` is one target or a list of fallbacks, without `@account`:
-like a peer, a role uses the run's account for its provider. co:op skips a target whose provider
-has no signed-in account and mounts every other provider's folder in the lead's box, where the
-run's broker handles authentication.
+A consult or delegate role can use one target or a list of fallbacks. For ordinary logins,
+the role uses the run's account for that provider. co:op skips providers with no signed-in
+account. The box's broker handles authentication.
+
+To use a configured model server for a helper, select it in **Loadout → Presets** or name
+the server and model in the role, for example `agent: openrouter:gpt-mini-latest`. The server
+runs through Codex. If a helper selects a server, every Codex role and fallback in that box
+must select the same server account. A Claude lead can use an OpenRouter helper for advice or
+edits. **Join the lead** runs inside the lead's session and requires a compatible client and
+server across all possible leads.
 
 A consult role moves down its list under the rules in
 [Continuity and fallback](#continuity-and-fallback). A delegate follows the stricter rules below.
