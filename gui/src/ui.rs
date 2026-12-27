@@ -1250,6 +1250,7 @@ pub struct Shell {
     /// The New project form, open in the page's place.
     pub new_project: Option<crate::onboard::NewProject>,
     pub task_group: TaskGroup,
+    pub(crate) fork_plans: Vec<views::tasks::ForkPlan>,
     /// What each project's loops did, stage by stage, for the timeline: read from the stage
     /// records coop keeps, in the background, while the timeline is on screen.
     pub histories: HashMap<String, Arc<crate::history::History>>,
@@ -2515,6 +2516,7 @@ impl Shell {
             open_idea: None,
             new_project: None,
             task_group: TaskGroup::State,
+            fork_plans: Vec::new(),
             histories: HashMap::new(),
             history_at: -1e9,
             history_loading: false,
@@ -4134,6 +4136,7 @@ impl Shell {
             .collect();
         serde_json::to_string_pretty(&serde_json::json!({
             "drafts": drafts, "queued": queued, "tasks": tasks, "comments": comments, "investigations": investigations, "rounds": rounds, "presets": self.presets.unsaved(cx),
+            "fork_plans": self.fork_plans,
         }))
         .unwrap_or_default()
     }
@@ -4200,6 +4203,7 @@ impl Shell {
     pub fn read_drafts(&mut self, text: &str) {
         let Ok(kept) = serde_json::from_str::<serde_json::Value>(text) else { return };
         self.presets.restore(&kept["presets"]);
+        self.fork_plans = serde_json::from_value(kept["fork_plans"].clone()).unwrap_or_default();
         for d in kept["drafts"].as_array().into_iter().flatten() {
             let (Some(at), Some(said)) = (d["at"].as_str(), d["text"].as_str()) else { continue };
             let files = d["files"]
@@ -4382,7 +4386,7 @@ impl Shell {
                 "page" => self.page = Page::ALL.into_iter().find(|p| format!("{p:?}") == value).unwrap_or(self.page),
                 "project" if !value.is_empty() => self.restore_project = Some((value.to_string(), now())),
                 "group" => {
-                    self.task_group = [TaskGroup::State, TaskGroup::Project, TaskGroup::Label, TaskGroup::Timeline, TaskGroup::Screens]
+                    self.task_group = TaskGroup::ALL
                         .into_iter()
                         .find(|g| format!("{g:?}") == value)
                         .unwrap_or(self.task_group)
@@ -7794,8 +7798,12 @@ impl Shell {
 
     pub(crate) fn run_queue_from(&mut self, project: &str, offer: Option<OfferKey>, cx: &mut Context<Self>) {
         self.queue_with = None;
-        self.use_picks_of(5, project);
-        let target = self.run_spec();
+        let Some(target) = self.loop_target(5, project, cx) else {
+            if let Some(key) = offer {
+                self.finish_offer(key, false);
+            }
+            return;
+        };
         if self.mode == Mode::Demo {
             return self.say(format!("Simulated: {target} started on {project}’s queue"), cx);
         }
@@ -10018,38 +10026,41 @@ impl Shell {
         if !self.fork_may_start(project, ForkStart::Group(fork.to_string(), ids.to_vec(), offer), cx) {
             return true;
         }
-        self.use_picks_of(0, project);
-        let target = self.run_spec();
+        let picker = if offer.is_some() { 0 } else { 3 };
+        let Some(target) = self.loop_target(picker, project, cx) else { return false };
         let count = ids.len();
-        if self.mode == Mode::Demo {
-            self.demo.update(|w| ids.iter().for_each(|id| demo::run_task(w, project, id, &target)));
-            self.say(format!("Simulated: fork {fork} took {count} tasks"), cx);
-            return true;
-        }
-        let Some(dir) = self.project_path(project) else { return false };
-        let flags = {
-            let w = self.live.world.lock().unwrap_or_else(|e| e.into_inner());
+        let (dir, flags) = {
+            let w = self.shared().world.lock().unwrap_or_else(|e| e.into_inner());
             let Some(p) = w.project(project) else { return false };
-            // The agent may name a task by its id alone: the task's own key carries its queue.
-            let picks: Vec<(String, String)> = ids.iter().map(|id| (project.to_string(), p.tasks.iter().find(|t| t.id == *id || task_target(&t.id).1 == id).map(|t| t.id.clone()).unwrap_or_else(|| id.clone()))).collect();
-            p.pick_flags(&picks)
+            (p.path.clone(), views::tasks::group_flags(p, fork, ids))
         };
+        if self.mode != Mode::Demo && !std::path::Path::new(&dir).is_dir() {
+            return false;
+        }
         let flags = match flags {
             Ok(flags) => flags,
-            Err(_) => {
-                self.warn("Those tasks changed. Each has to be in this project’s Todo column.", cx);
+            Err(why) => {
+                self.warn(why, cx);
                 return false;
             }
         };
+        if self.mode == Mode::Demo {
+            self.demo.update(|w| ids.iter().for_each(|id| demo::run_task(w, project, id, &target)));
+            self.fork_plans.retain(|plan| plan.dir != dir || plan.name != fork || plan.ids != ids);
+            self.say(format!("Simulated: fork {fork} took {count} tasks"), cx);
+            return true;
+        }
         let argv: Vec<String> = ["coop", "fork", fork, &target, "-d"].into_iter().map(String::from).chain(flags).collect();
         let (at, name, label) = (dir.clone(), fork.to_string(), format!("Fork loop · {count} tasks · {project}"));
         let made_in = project.to_string();
+        let launched = ids.to_vec();
         self.run_for_offer(
             offer,
             dir,
             argv,
             format!("Fork {fork} started on {count} tasks"),
             move |this, cx| {
+                this.fork_plans.retain(|plan| plan.dir != at || plan.name != name || plan.ids != launched);
                 this.toast_opens(Made::Fork { project: made_in, name: name.clone() });
                 this.console(&label, &at, &["coop".into(), "fork".into(), "logs".into(), name, "--follow".into()], true, cx)
             },
@@ -12385,16 +12396,16 @@ impl Shell {
         true
     }
 
-    /// The Tasks view before or after the one shown, round the five of them. On another page the
+    /// The Tasks view before or after the one shown, wrapping at either end. On another page the
     /// key opens Tasks as it was.
     pub fn task_view_step(&mut self, by: isize, cx: &mut Context<Self>) {
-        const VIEWS: [TaskGroup; 5] = [TaskGroup::State, TaskGroup::Project, TaskGroup::Label, TaskGroup::Timeline, TaskGroup::Screens];
+        let views = TaskGroup::ALL;
         if self.is_bare() || self.top_layer() {
             return;
         }
         if self.page == Page::Tasks {
-            let at = VIEWS.iter().position(|g| *g == self.task_group).unwrap_or(0);
-            self.task_group = VIEWS[(at as isize + by).rem_euclid(5) as usize];
+            let at = views.iter().position(|g| *g == self.task_group).unwrap_or(0);
+            self.task_group = views[(at as isize + by).rem_euclid(views.len() as isize) as usize];
             if self.task_group != TaskGroup::Screens {
                 self.screens_pick = None;
             }
@@ -12569,11 +12580,11 @@ impl Shell {
                         .env("PATH", live::child_path())
                         .env("NO_COLOR", "1")
                         .stdin(std::process::Stdio::null())
-                        .output()
-                        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
-                        .unwrap_or_default()
+                        .output().ok().filter(|o| o.status.success())
+                        .and_then(|o| String::from_utf8(o.stdout).ok())
                 })
                 .await;
+            let Some(text) = text else { return };
             let presets = parse_presets_json(&text);
             let _ = this.update(cx, |this, cx| {
                 if this.preset_cache.get(&dir) != Some(&presets) {
@@ -12747,10 +12758,35 @@ impl Shell {
         cx.notify();
     }
 
-    /// The target Start runs a project's Todo tasks with, as coop takes it.
-    pub fn queue_spec(&self, dir: &str) -> String {
-        let (target, (account, model, effort, _)) = self.pick_of(5, dir);
-        self.target_spec(dir, &target, model.as_deref(), effort.as_deref(), account.as_deref())
+    /// A saved preset can look like a signed-out provider until the project's
+    /// presets have loaded. Never silently spend a loop on a different account.
+    pub fn loop_spec(&self, at: u8, dir: &str) -> Option<String> {
+        let key = format!("{at}\t{dir}");
+        let saved = if self.pick_scope == key {
+            self.run_target.clone()
+        } else {
+            self.saved_pick(&key).unwrap_or_else(|| self.pick_default.clone()).0
+        };
+        if !self.pick_forced && self.mode != Mode::Demo && !self.signed_in.contains(&saved) && !self.signed_in.is_empty()
+            && self.presets_for(dir).is_none() {
+            return None;
+        }
+        let (target, (account, model, effort, _)) = self.pick_of(at, dir);
+        Some(self.target_spec(dir, &target, model.as_deref(), effort.as_deref(), account.as_deref()))
+    }
+
+    fn loop_target(&mut self, at: u8, project: &str, cx: &mut Context<Self>) -> Option<String> {
+        let dir = if self.mode == Mode::Demo {
+            self.shared().world.lock().ok()?.project(project)?.path.clone()
+        } else {
+            self.project_path(project)?
+        };
+        if let Some(target) = self.loop_spec(at, &dir) {
+            return Some(target);
+        }
+        self.load_presets(&dir, cx);
+        self.warn("Checking the saved agent. Check the selection and press Start again.", cx);
+        None
     }
 
     /// A place's saved picks. The Todo column's Start begins from the task pickers' choice.
@@ -12782,11 +12818,8 @@ impl Shell {
         {
             return;
         }
-        if let Some((project, _)) = self.picked.first().cloned() {
-            self.use_picks_of(3, &project);
-        }
         let Some((project, first)) = self.picked.first().cloned() else { return };
-        let target = self.run_spec();
+        let Some(target) = self.loop_target(3, &project, cx) else { return };
         let count = self.picked.len();
         if self.mode == Mode::Demo {
             let picked = std::mem::take(&mut self.picked);

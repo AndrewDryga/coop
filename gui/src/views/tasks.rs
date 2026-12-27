@@ -1,3 +1,6 @@
+mod forks;
+pub(crate) use forks::{ForkPlan, group_flags};
+
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -2503,7 +2506,7 @@ fn board(key: BoardKey, projects: &[&Project]) -> Board {
             }
             columns
         }
-        TaskGroup::Project => {
+        TaskGroup::Project | TaskGroup::Forks => {
             let mut columns = vec![Vec::new(); projects.len()];
             for a in open {
                 columns[a.project as usize].push(a);
@@ -3006,6 +3009,7 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
                         .child(div().relative().flex_none().child(measure(2)).child(segmented([
                             group(cx, TaskGroup::State, "State"),
                             group(cx, TaskGroup::Project, "Project"),
+                            group(cx, TaskGroup::Forks, "Forks"),
                             group(cx, TaskGroup::Label, "Label"),
                             group(cx, TaskGroup::Timeline, "Timeline"),
                             group(cx, TaskGroup::Screens, "Screens")
@@ -3097,6 +3101,9 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
         });
 
     // The columns: a state each, or with another grouping a project or a label each.
+    let planning = shell.task_group == TaskGroup::Forks;
+    let owner = projects.first().copied().filter(|_| planning && projects.len() == 1);
+    let lanes = owner.map(|p| forks::lanes(shell, p, &lists.shown)).unwrap_or_default();
     let mut columns: Vec<Column> = Vec::new();
     match shell.task_group {
         TaskGroup::State => {
@@ -3132,7 +3139,10 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
                 });
             }
         }
-        TaskGroup::Project => {
+        TaskGroup::Forks if owner.is_some() => {
+            columns.extend(lanes.iter().map(|lane| lane.column()));
+        }
+        TaskGroup::Project | TaskGroup::Forks => {
             let any = lists.columns.iter().any(|tasks| !tasks.is_empty());
             for (i, (p, tasks)) in projects.iter().zip(&lists.columns).enumerate() {
                 // A project with nothing open has no column, unless none has.
@@ -3290,9 +3300,10 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
             })
             .collect();
         let column = div().rounded(px(theme::RADIUS_12)).border_1().border_color(gpui::transparent_black());
-        let column = match zone {
-            Some(to_backlog) => drop_zone(column, to_backlog, cx),
-            None => column,
+        let column = match (owner, zone) {
+            (Some(p), _) => lanes[ci].drop_zone(column, p, cx),
+            (_, Some(to_backlog)) => drop_zone(column, to_backlog, cx),
+            _ => column,
         };
         column
             .when(!scroll_board, |d| d.w_0().flex_1())
@@ -3316,6 +3327,21 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
                     .child(div().flex_none().size(px(6.)).rounded_full().bg(col.color))
                     .child(div().min_w_0().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).clipped(col.title.clone()))
                     .child(count_num(fmt_count(col.count as u64)))
+                    .when_some(owner, |d, p| d.child(div().flex_1()).child(lanes[ci].controls(shell, p, ci, cx)))
+                    .when(shell.task_group == TaskGroup::Project || (planning && owner.is_none()), |d| {
+                        let name = col.title.clone();
+                        let todo = col.tasks.iter().any(|a| {
+                            let (_, task) = a.of(&projects);
+                            task.state == TaskState::Todo && task.more.not_before.is_none() && !task.more.backlog
+                        });
+                        let action = if planning {
+                            div().child(ButtonSize::SMALL.button(("plan-forks", ci), "Plan forks", false)
+                                .on_click(cx.listener(move |this, _, _, cx| this.set_scope(Some(name.clone()), None, cx))))
+                        } else {
+                            queue_button(shell, w, &name, todo, false, cx)
+                        };
+                        d.child(div().flex_1()).child(div().id(("project-actions", ci)).child(action))
+                    })
                     // The Todo column starts and stops the agents that work it.
                     .when(col.key == format!("s{}", TaskState::Todo.index()), |d| {
                         let mut names: Vec<&str> = col.tasks.iter().map(|a| a.of(&projects)).filter(|(_, t)| t.more.not_before.is_none()).map(|(p, _)| p.name.as_str()).collect();
@@ -3760,9 +3786,9 @@ fn queue_button(shell: &Shell, w: &World, project: &str, todo: bool, roomy: bool
             // Start says who runs, and its arrow opens the pickers that change it.
             let dir = w.project(project).map(|p| p.path.clone()).unwrap_or_default();
             let open = shell.queue_with.as_deref() == Some(project);
-            let (who, with) = (shell.queue_spec(&dir), name.clone());
+            let (who, with) = (shell.loop_spec(5, &dir).unwrap_or_else(|| "The saved agent".into()), name.clone());
             // Start spends money, so it is guarded as a button that cannot be taken back.
-            crate::controls::guard_mark(&shell.column_focus);
+            let state = shell.task_group == TaskGroup::State;
             let face = start()
                 .button("queue-run", "Start", false)
                 .tipped(format!("{who} works the Todo tasks of {project} one after another."))
@@ -3780,7 +3806,8 @@ fn queue_button(shell: &Shell, w: &World, project: &str, todo: bool, roomy: bool
                         .when_some(trap_focus(Trap::Card), |d, focus| d.track_focus(&focus))
                         .on_mouse_down_out(cx.listener(|this, _, _, cx| this.shut_queue_with(cx)))
                         .top(relative(1.))
-                        .left_0()
+                        .when(state, |d| d.left_0())
+                        .when(!state, |d| d.right_0())
                         .mt(px(theme::SPACE_6))
                         .p(px(theme::SPACE_6))
                         .font_family(theme::SANS)
@@ -3791,15 +3818,25 @@ fn queue_button(shell: &Shell, w: &World, project: &str, todo: bool, roomy: bool
                 )
                 .with_priority(1)
             });
-            shell.column_button.set(true);
-            let face = probe(face.track_focus(&shell.column_focus), || "queue start");
+            let face = if state {
+                shell.column_button.set(true);
+                crate::controls::guard_mark(&shell.column_focus);
+                probe(face.track_focus(&shell.column_focus), || "queue start")
+            } else {
+                crate::controls::guarded_offer(face, format!("queue-start-{project}"), cx)
+            };
             return div().relative().flex().flex_none().child(crate::controls::split_button(face, arrow)).children(card);
         }
         _ => return div(),
     };
     // The arrows reach this button from the top card of its column.
-    shell.column_button.set(true);
-    div().flex().flex_none().child(probe(it.track_focus(&shell.column_focus), || "queue start"))
+    let it = if shell.task_group == TaskGroup::State {
+        shell.column_button.set(true);
+        probe(it.track_focus(&shell.column_focus), || "queue start")
+    } else {
+        it
+    };
+    div().flex().flex_none().child(it)
 }
 
 /// The Todo column's Start under All projects: a menu of the projects with Todo tasks that can
@@ -11208,7 +11245,11 @@ impl Shell {
     /// Opens or closes a menu of one row of agent pickers. The same menu open in another row
     /// moves to this one.
     pub fn toggle_picker(&mut self, at: u8, menu: &'static str, dir: &str, cx: &mut Context<Self>) {
-        // The menu shows and changes the picks of the place it was opened in.
+        // Resolve a saved preset before use_picks can replace it with a login.
+        if matches!(at, 3 | 5) && self.loop_spec(at, dir).is_none() {
+            self.load_presets(dir, cx);
+            return self.warn("Checking presets. Open the picker again in a moment.", cx);
+        }
         self.use_picks(at, dir);
         if self.picker_at.replace(at) != at {
             self.run_menu = None;
@@ -11702,6 +11743,35 @@ mod board_tests {
                 Project { name: format!("project-{p:02}"), tasks: tasks.into(), loaded: true, ..Default::default() }
             })
             .collect()
+    }
+
+    #[test]
+    fn a_fork_plan_rechecks_ownership_and_preserves_order() {
+        let mut p = projects().remove(0);
+        let (a, b) = (p.tasks[1].id.clone(), p.tasks[2].id.clone());
+        let order = [b.clone(), a.clone()];
+        assert_eq!(group_flags(&p, "fix", &order).unwrap(), ["--task", &b, "--task", &a]);
+        assert!(group_flags(&p, "merge", &order).is_err());
+        assert!(group_flags(&p, "acp", &order).is_err());
+        assert!(group_flags(&p, "fix", &[a.clone(), a.clone()]).is_err());
+        p.tasks[1].fork = Some("other".into());
+        assert!(group_flags(&p, "fix", &order).is_err());
+        p.tasks[1].fork = None;
+        p.tasks[1].worker = Some("running".into());
+        assert!(group_flags(&p, "fix", &order).is_err());
+        p.tasks[1].worker = None;
+        p.tasks[1].state = TaskState::Done;
+        assert!(group_flags(&p, "fix", &order).is_err());
+        p.tasks[1].state = TaskState::Todo;
+        p.tasks[1].more.queue = "one".into();
+        p.tasks[1].id = format!("one/{a}");
+        let mut other = p.tasks[1].clone();
+        other.more.queue = "two".into();
+        other.id = format!("two/{a}");
+        p.tasks.push(other);
+        assert!(group_flags(&p, "fix", &order).is_err());
+        assert!(group_flags(&p, "fix", &[format!("three/{a}")]).is_err());
+        assert_eq!(group_flags(&p, "fix", &[format!("two/{a}")]).unwrap(), ["--task", &a, "--tasks", "two"]);
     }
 
     fn key(projects: &[&Project], search: &str, group: TaskGroup) -> BoardKey {

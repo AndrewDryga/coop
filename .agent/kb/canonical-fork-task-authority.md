@@ -2,8 +2,8 @@
 name: canonical-fork-task-authority
 description: the project owns one Markdown task; a fork owns only an exact-generation execution projection and reviewed candidate
 subsystem: tasks
-sources: [internal/tasks/identity.go, internal/tasks/landed_fork.go, internal/tasks/owner.go, internal/tasks/assignment.go, internal/tasks/assignment_registry.go, internal/tasks/registry_file.go, internal/tasks/proposal_registry.go, internal/tasks/projection.go, internal/tasks/candidate.go, internal/tasks/snapshot.go, internal/tasks/channel.go, internal/tasks/cmd.go, internal/tasks/queue.go, internal/tasks/watch.go, internal/tasks/discard.go, internal/tasks/proposal.go, internal/tasks/audit.go, internal/tasks/lease.go, internal/forkspace/generation.go, internal/forkspace/execution.go, internal/forkctl/land.go, internal/forkctl/merge.go, internal/cli/fork_cmd.go, internal/loop/prompts.go, internal/tasks/fork_feedback.go, internal/tasks/interrupted_completion.go, internal/tasks/task_text.go]
-updated: 2026-12-23
+sources: [gui/src/views/tasks/forks.rs, gui/src/ui.rs, internal/tasks/identity.go, internal/tasks/landed_fork.go, internal/tasks/owner.go, internal/tasks/assignment.go, internal/tasks/assignment_registry.go, internal/tasks/registry_file.go, internal/tasks/proposal_registry.go, internal/tasks/projection.go, internal/tasks/candidate.go, internal/tasks/snapshot.go, internal/tasks/channel.go, internal/tasks/cmd.go, internal/tasks/queue.go, internal/tasks/watch.go, internal/tasks/discard.go, internal/tasks/proposal.go, internal/tasks/audit.go, internal/tasks/lease.go, internal/forkspace/generation.go, internal/forkspace/execution.go, internal/forkctl/land.go, internal/forkctl/merge.go, internal/cli/fork_cmd.go, internal/loop/prompts.go, internal/tasks/fork_feedback.go, internal/tasks/interrupted_completion.go, internal/tasks/task_text.go]
+updated: 2026-12-27
 ---
 
 The canonical queue is the task database. Fork work never creates a second authority: the host
@@ -283,7 +283,15 @@ lease, the close and the final review take their existing path. A box cannot rea
 `coop`, its shell has no terminal, and its `tasks_unblock` (`unblockOrdinaryTask`) refuses a
 fork's task and any task not blocked.
 
+The desktop Forks board stores plans in the window's drafts. Moving a card
+changes an ordered list of task keys for a project directory. It reserves
+nothing. Starting a plan rechecks each task, then sends the regular fork
+command. Only the host can assign work. Open a live fork in Review for
+its actual progress and merge decision.
+
 ## Changelog
+
+- 2026-12-27 — Checked desktop plans, launch flags and host assignment boundaries.
 - 2026-12-23 — an unblock copies the host's record of the answer to the fork's projection queue, so
   the fork's loop words the answer as the person's. Verified against projection.go and prompts.go.
 - 2026-12-20 — the execution folder under `executions/v1/` holds only the service-launch locks;

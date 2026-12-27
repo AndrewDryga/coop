@@ -965,7 +965,7 @@ fn args() -> Args {
 /// page, then the steps run in order and the waits before the shot.
 /// `every_step_the_code_reads_is_known` holds this list to the code that reads the steps.
 const TASK_STEPS: &[&str] = &[
-    "group", "screens", "seen", "seen-half", "visit-seen", "screen", "send-note", "close-viewer",
+    "group", "plan", "screens", "seen", "seen-half", "visit-seen", "screen", "send-note", "close-viewer",
     "show-seen", "pick-screens", "feed-scroll", "rail-scroll", "accounts-scroll", "days", "done", "stacked", "down", "pan",
     "zoom", "backlog", "release", "releases", "picker", "consoles", "consoles-failed", "work", "work-list", "uncommitted", "console", "discard",
     "merge", "said-files", "dock", "start", "agent", "pick", "stack", "thread", "queue", "queue-stop", "queue-edit", "queue-now",
@@ -1694,6 +1694,13 @@ fn main() {
                     for part in spec.split(',') {
                         match part.split_once('=').unwrap_or((part, "")) {
                             ("group", "project") => shell.task_group = model::TaskGroup::Project,
+                            ("group", "forks") => shell.task_group = model::TaskGroup::Forks,
+                            ("plan", project) if shell.mode == ui::Mode::Demo => {
+                                shell.set_scope(Some(project.into()), None, cx);
+                                let id = shell.shared().world.lock().ok().and_then(|w| w.project(project)?.tasks.iter()
+                                    .find(|t| t.state == model::TaskState::Todo && t.worker.is_none() && t.fork.is_none()).map(|t| t.id.clone()));
+                                shell.plan_tasks(project, None, id.as_deref(), cx);
+                            }
                             ("group", "label") => shell.task_group = model::TaskGroup::Label,
                             ("group", "timeline") => shell.task_group = model::TaskGroup::Timeline,
                             ("group", "screens") => shell.task_group = model::TaskGroup::Screens,

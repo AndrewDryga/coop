@@ -6801,11 +6801,16 @@ fn only_task_derived_fork_names_drop_the_date() {
 pub enum TaskGroup {
     State,
     Project,
+    Forks,
     Label,
     /// Not a grouping of the board: the tasks drawn along a time axis.
     Timeline,
     /// Not a grouping either: finished tasks' screenshots to look through, newest first.
     Screens,
+}
+
+impl TaskGroup {
+    pub const ALL: [Self; 6] = [Self::State, Self::Project, Self::Forks, Self::Label, Self::Timeline, Self::Screens];
 }
 
 #[test]

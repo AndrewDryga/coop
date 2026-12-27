@@ -3248,6 +3248,31 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     }
     check("Release fits after Backlog without a label row", atlas.as_ref().is_some_and(|p| !p.releases.is_empty()) && board_top(cx) < top_open);
     if let Some(atlas) = atlas {
+        let planned = window.update(cx, |s, _, cx| {
+            let Some(task) = atlas.tasks.iter().find(|t| t.state == model::TaskState::Todo && t.worker.is_none() && t.fork.is_none()) else { return false };
+            s.task_group = model::TaskGroup::Forks;
+            s.plan_tasks(&atlas.name, None, Some(&task.id), cx);
+            let saved = s.drafts_text(cx);
+            s.fork_plans.clear();
+            s.read_drafts(&saved);
+            let Some(first) = s.fork_plans.first().cloned() else { return false };
+            s.plan_tasks(&atlas.name, None, Some(&task.id), cx);
+            let moved = first.ids.len() == 1 && s.fork_plans.len() == 2 && s.fork_plans[0].ids.is_empty() && s.fork_plans[1].ids == first.ids;
+            s.plan_tasks(&atlas.name, Some(""), Some(&task.id), cx);
+            let returned = s.fork_plans.iter().all(|plan| plan.ids.is_empty());
+            s.plan_tasks(&atlas.name, Some(&first.name), Some(&task.id), cx);
+            let started = s.run_group(&atlas.name, &first.name, &first.ids, None, cx);
+            let world = s.shared().world.lock().unwrap_or_else(|e| e.into_inner());
+            let running = world.project(&atlas.name).and_then(|p| p.find_task(&task.id)).is_some_and(|t| t.state == model::TaskState::InProgress);
+            moved && returned && started && running && !s.fork_plans.iter().any(|p| p.name == first.name)
+        }).unwrap_or_default();
+        draw(cx);
+        check("a Todo card moves between saved fork plans and runs only after Start", planned);
+        let _ = window.update(cx, |s, _, cx| {
+            s.fork_plans.clear();
+            s.task_group = model::TaskGroup::State;
+            cx.notify();
+        });
         let _ = window.update(cx, |s, _, _| s.shared().update(|w| {
             if let Some(p) = w.projects.iter_mut().find(|p| p.name == "atlas-api") {
                 *p = atlas.clone();
