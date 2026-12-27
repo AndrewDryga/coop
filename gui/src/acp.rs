@@ -1480,7 +1480,7 @@ impl Thread {
         // An adapter may put the provider's error in the answer's own text.
         let said: Vec<&str> = after.iter().filter_map(|item| if let Item::Agent(text) = item { Some(text.as_str()) } else { None }).collect();
         let mut retried = locked(&self.retried);
-        let retry = (passes(why) || said.iter().any(|text| passes(text))) && retried.as_deref() != Some(text.as_str());
+        let retry = !policy_refusal(why) && retried.as_deref() != Some(text.as_str()) && (passes(why) || said.iter().any(|text| passes(text)));
         if retry {
             *retried = Some(text.clone());
         }
@@ -2735,6 +2735,36 @@ fn notice_shown(text: &str) -> String {
     kept.join("\n\n")
 }
 
+const CYBER_POLICY: &str = "Codex declined this request under its cybersecurity policy.";
+const POLICY: &str = "Codex declined this request under its usage policy.";
+
+pub fn policy_refusal(why: &str) -> bool {
+    matches!(why, CYBER_POLICY | POLICY)
+}
+
+// codex-acp sends a generic message alongside a typed cause. Only read the known
+// categories and numeric status, never the provider payload.
+fn codex_cause(info: &Value) -> Option<String> {
+    Some(match info.as_str() {
+        Some("cyberPolicy") => CYBER_POLICY,
+        Some("misalignmentPolicyViolation") => POLICY,
+        Some("contextWindowExceeded") => "The conversation is full. Start fresh to continue.",
+        Some("modelNotFound") => "Codex could not find this model. Choose another model.",
+        Some("unauthorized") => "Codex could not sign in. Check your account.",
+        Some("serverOverloaded") => "Codex is overloaded.",
+        Some("rateLimitExceeded") => "Codex received too many requests.",
+        Some("usageLimitExceeded" | "sessionBudgetExceeded" | "apiKeySpendLimitExceeded" | "projectSpendLimitExceeded" | "organizationSpendLimitExceeded") => "Codex reached a usage limit.",
+        _ => {
+            let connection = ["httpConnectionFailed", "responseStreamConnectionFailed", "responseStreamDisconnected", "responseTooManyFailedAttempts"]
+                .iter().find_map(|key| info.get(key))?;
+            return Some(match connection.get("httpStatusCode").and_then(Value::as_u64) {
+                Some(status @ 100..=599) => format!("Codex request failed (HTTP {status})."),
+                _ => "The Codex connection closed before the answer arrived.".to_string(),
+            });
+        }
+    }.to_string())
+}
+
 /// What an agent's JSON-RPC error says. An adapter answers any exception it did not expect with
 /// the bare words "Internal error" and puts the cause in `data`, so those two words alone tell the
 /// person nothing: the cause is added, as one bounded line of plain text.
@@ -2744,6 +2774,9 @@ fn refusal(error: &Value) -> String {
         return said.to_string();
     }
     let data = error.get("data");
+    if let Some(why) = error.pointer("/data/codexErrorInfo").and_then(codex_cause) {
+        return why;
+    }
     let cause = data
         .and_then(Value::as_str)
         .or_else(|| data.and_then(|d| d.get("details")).and_then(Value::as_str))
@@ -2771,6 +2804,22 @@ mod tests {
         assert_eq!(command_done("/compact", false).as_deref(), Some("/compact is done"));
         assert_eq!(command_done("/Users/me/file.txt is wrong", false), None);
         assert_eq!(command_done("hello /plan", false), None);
+    }
+
+    #[test]
+    fn a_codex_refusal_preserves_the_draft_without_retrying_a_policy_decision() {
+        let failed = |info: Value| refusal(&json!({"code": -32603, "message": "Internal error",
+            "data": {"message": "Codex turn failed.", "codexErrorInfo": info}}));
+        let why = failed(json!("cyberPolicy"));
+        assert_eq!(why, "Codex declined this request under its cybersecurity policy.");
+        let t = Thread::shown(Vec::new(), State::Preparing);
+        t.send("question".into());
+        t.push(Item::Agent("503".into()));
+        assert!(t.hand_back(&why));
+        assert_eq!(t.take_returned(), Some(Returned { text: "question".into(), why, retry: false }));
+        assert!(passes(&failed(json!({"httpConnectionFailed": {"httpStatusCode": 503}}))));
+        assert!(!passes(&failed(json!({"httpConnectionFailed": {"httpStatusCode": 403}}))));
+        assert_eq!(failed(json!("futureError")), "Internal error: Codex turn failed.");
     }
 
     #[test]

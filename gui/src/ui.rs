@@ -8454,6 +8454,8 @@ impl Shell {
             }
             let why = if back.retry {
                 RETRYING.to_string()
+            } else if crate::acp::policy_refusal(&back.why) {
+                "Message saved. Edit or remove it below.".to_string()
             } else if !back.why.is_empty() {
                 "The agent failed before it did anything. Send it again when you are ready.".to_string()
             } else {
