@@ -1502,18 +1502,24 @@ impl Refusals {
 
     /// Attempts and the named hosts they tried, from a time on when one is given.
     pub fn counts<'a>(sources: impl Iterator<Item = &'a NetSource>, since: Option<SystemTime>) -> (usize, usize) {
+        let since = since.map(unix);
         let mut attempts = 0;
-        let recent = |e: &&Refused| since.is_none_or(|since| e.at.is_none_or(|at| at >= since));
-        let hosts = Self::by_host(Self::agent_attempts(sources).filter(recent).inspect(|_| attempts += 1));
-        (attempts, hosts.len())
+        let mut sites = std::collections::HashSet::new();
+        for e in Self::agent_attempts(sources) {
+            if since.is_some_and(|start| e.at.is_none_or(|at| unix(at) < start)) {
+                continue;
+            }
+            attempts += 1;
+            // By site includes named requests refused by the broker, even for reachable sites.
+            if !e.unnamed {
+                sites.insert(e.host.as_str());
+            }
+        }
+        (attempts, sites.len())
     }
 
-    /// Each blocked host and its attempts: the Hosts blocked figure, the map's Blocked rows and
-    /// Blocked activity's By host. An attempt whose destination coop could not read (`unnamed`, such
-    /// as "Unknown destination") names no host: it counts as an attempt and is listed under Every
-    /// attempt, but is no host row anywhere.
-    /// A request co:op's sign-in or secret broker refused is not a blocked host: the site was
-    /// reached, and no rule changes the answer.
+    /// Only the map groups blocked connections. A refused request at a reachable
+    /// site belongs in Blocked activity, without suggesting a domain rule change.
     pub fn by_host<'a>(attempts: impl Iterator<Item = &'a Refused>) -> std::collections::HashMap<&'a str, u32> {
         let mut hosts = std::collections::HashMap::new();
         for target in attempts.filter(|t| !t.unnamed && !t.is_request()) {

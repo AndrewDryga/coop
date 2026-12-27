@@ -2,7 +2,7 @@
 name: gui-draw-only-what-the-person-can-use
 description: the desktop app draws no line that only says nothing is wrong and no note the person cannot act on; an empty state shows nothing, or what the person can do next
 scope: architecture
-sources: [gui/src/views/overview.rs, gui/src/views/network.rs, gui/src/views/activity.rs, gui/src/views/needs.rs, gui/src/views/timeline.rs, gui/src/live.rs, gui/src/diagnostics.rs, gui/src/ui.rs]
+sources: [gui/src/views/overview.rs, gui/src/views/network.rs, gui/src/views/activity.rs, gui/src/views/needs.rs, gui/src/views/timeline.rs, gui/src/live.rs, gui/src/diagnostics.rs, gui/src/ui.rs, gui/src/model.rs]
 check: none
 updated: 2026-12-27
 ---
@@ -38,7 +38,12 @@ catches a new line of this kind; review does.
 Keep the Needs you panel in Overview even at zero so Running keeps its width.
 Use just the empty inbox mark. The counter already says how many items wait.
 
+A count that opens a list must use the same scope, period and grouping.
+A reachable site can still have blocked requests.
+
 ## Changelog
+- 2026-12-27 — Checked the Network tiles against By site, All tries and the
+  map. The old tile omitted sign-in refusals that By site included.
 - 2026-12-27 — The owner asked for a stable empty column. Checked the Overview
   pair, its narrow layout, the Network and Account limits pair, and the separate
   Needs you page. The window test checks both panel widths after the last row clears.

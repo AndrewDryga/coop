@@ -152,7 +152,10 @@ impl Activity {
         // fields used by this view. A new archive invalidates the cache in received().
         let mut h = DefaultHasher::new();
         (self.oldest, self.setup, self.view.history, &self.filters, &search, pinned, &scope.project, &scope.run, &paths).hash(&mut h);
-        for s in &w.net.sources {
+        // Use the same retained day as the tiles while the full archive loads.
+        let past = if snapshot.is_none() && self.view.history { w.net.past.as_slice() } else { &[] };
+        let page = || w.net.sources.iter().chain(past);
+        for s in page() {
             (&s.record, &s.run, &s.project, &s.detail, &s.agent, s.aside, &s.refusals.session).hash(&mut h);
             if snapshot.is_none() {
                 // A record's attempts change at its ends, as coop adds or cuts them, so their count
@@ -189,7 +192,7 @@ impl Activity {
                 sources.push((s, live));
             }
         } else {
-            for s in w.net.sources.iter().filter(|s| selected(s)) {
+            for s in page().filter(|s| selected(s)) {
                 let stored = archive.and_then(|a| a.sources.iter().find(|p| p.record == s.record));
                 if stored.is_some_and(|p| !in_scope(p)) {
                     continue;

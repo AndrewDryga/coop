@@ -1227,7 +1227,17 @@ marks resolved while the app was closed, removes the record. Read such an ID wit
 `git diff <id>^1 <id>`: `git stash show` takes an abbreviated ID made only of digits for a stash
 number.
 
+## Blocked activity
+
+Blocked sites counts distinct named destinations of refused attempts in the
+selected 24 hours, including request refusals at reachable sites. Unnamed
+attempts count only toward tries. Before the archive arrives, use the same
+retained records as the tiles. Keep the map's blocked connections separate
+because a refused request can reach a site the project already allows.
+
 ## Changelog
+- 2026-12-27 — Matched the Network tiles and initial activity list for
+  current and retained runs.
 
 - 2026-12-27 — Separated the private checkout and mount steps. The chat uses
   public tool updates to group subagents within a turn. A queue resize can

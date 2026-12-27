@@ -7697,7 +7697,7 @@ mod tests {
 
     #[test]
     fn refusal_details_count_attempts_not_packets_or_placeholder_hosts() {
-        let record = parse_record(
+        let mut record = parse_record(
             &json!({
             "receipt":{"session_id":"s","started_at":"2026-12-11T10:00:00Z"},
             "observed":{"run_id":"r","as_of":"2026-12-11T10:30:00Z",
@@ -7720,6 +7720,9 @@ mod tests {
         assert!(record.refusals.events[3].name.is_empty());
         assert_eq!(r.events.len(), 6);
         assert_eq!(r.events[4].port, 8443);
+        for event in &mut record.refusals.events {
+            event.at = Some(SystemTime::now());
+        }
         let mut w = World::default();
         w.net.sources.push(NetSource { record: "r".into(), project: "p".into(), refusals: record.refusals, ..Default::default() });
         w.net.sources.push(NetSource { record: "other".into(), aside: true, ..w.net.sources[0].clone() });

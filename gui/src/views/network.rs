@@ -150,10 +150,8 @@ fn reached(w: &World, scope: &Scope, sources: &[usize]) -> Vec<Reached> {
             pending: rule.pending,
         });
     }
-    // A blocked host counts the attempts Blocked activity lists for it, not the links' tally, and
-    // the Blocked group lists the hosts the Hosts blocked figure counts: none for a destination coop
-    // could not read. One pass over the attempts: a run can keep thousands, and the page draws at
-    // every frame.
+    // The map counts blocked connections. A request refused after reaching a
+    // server belongs in By site, without a second map row for that server.
     if out.iter().any(|r| r.dest.verdict == Verdict::Blocked) {
         // The same last 24 hours as the Blocked attempts figure and the page it opens.
         let since = std::time::SystemTime::now() - crate::model::NETWORK_WINDOW;
@@ -4083,7 +4081,7 @@ mod tests {
     #[test]
     fn the_strip_counts_every_run_the_map_counts() {
         use crate::model::Refused;
-        let refused = |n: usize| Refusals { events: (0..n).map(|_| Refused { host: "pypi.org".into(), ..Default::default() }).collect(), ..Default::default() };
+        let refused = |n: usize| Refusals { events: (0..n).map(|_| Refused { at: Some(std::time::SystemTime::now()), host: "pypi.org".into(), ..Default::default() }).collect(), ..Default::default() };
         let run = |id: &str, n: usize| NetSource { project: "api".into(), run: id.into(), record: id.into(), refusals: refused(n), ..Default::default() };
         let net = Net {
             sources: vec![run("r1", 3), run("r2", 4), NetSource { project: "web".into(), run: "r3".into(), refusals: refused(5), ..Default::default() }],
@@ -4142,13 +4140,48 @@ mod tests {
         assert!(listed(&kept, "api", "example.org").is_empty());
     }
 
+    #[test]
+    fn the_site_tile_matches_activity_even_when_only_requests_were_refused() {
+        let now = std::time::SystemTime::now();
+        let at = Some(now - std::time::Duration::from_secs(3600));
+        let run = |host: &str, n| NetSource {
+            project: "api".into(),
+            totals: NetTotals { incomplete: true, ..Default::default() },
+            refusals: Refusals {
+                events: vec![Refused { host: host.into(), kind: "Admission".into(), at, ..Default::default() }; n],
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut w = World::default();
+        let scope = Scope { project: Some("api".into()), ..Default::default() };
+        let mut live = run("chatgpt.com", 139);
+        for time in [None, Some(now - NETWORK_WINDOW - std::time::Duration::from_secs(30))] {
+            live.refusals.events.push(Refused { host: "old.example".into(), at: time, ..Default::default() });
+        }
+        w.net.sources = vec![live, NetSource { project: "other".into(), ..run("other.example", 1) }];
+        w.net.past.push(run("emisar.dev", 14));
+        let counts = w.network_counts(&scope, &w.sources_in(&scope));
+        let (tries, sites) = crate::views::activity::listed(&[&w.net.sources[0], &w.net.past[0]]);
+        assert_eq!((tries, sites.len()), (153, 2));
+        assert_eq!(counts.attempts, tries.to_string());
+        assert_eq!(counts.hosts, sites.len().to_string());
+        assert_eq!(recent_blocked(&w, &scope), 0);
+        assert!(blocked_rows(&w, &scope).is_empty());
+        w.net.past.clear();
+        w.net.sources[0].refusals.events.clear();
+        assert_eq!(w.network_counts(&scope, &w.sources_in(&scope)).hosts, "—");
+        w.net.sources[0].totals.incomplete = false;
+        assert_eq!(w.network_counts(&scope, &w.sources_in(&scope)).hosts, "0");
+    }
+
     /// A refusal whose destination coop could not read is an attempt, but no host: the map's
     /// Blocked group and the Hosts blocked figure both leave it out, and Attempts blocked counts it.
     #[test]
     fn an_unreadable_destination_is_an_attempt_but_no_host_row() {
         use crate::model::Refused;
-        let named = Refused { host: "pypi.org".into(), ..Default::default() };
-        let unread = Refused { host: "Unknown site".into(), unnamed: true, ..Default::default() };
+        let named = Refused { at: Some(std::time::SystemTime::now()), host: "pypi.org".into(), ..Default::default() };
+        let unread = Refused { at: Some(std::time::SystemTime::now()), host: "Unknown site".into(), unnamed: true, ..Default::default() };
         let source = NetSource { project: "api".into(), refusals: Refusals { events: vec![named, unread.clone(), unread], ..Default::default() }, ..Default::default() };
         let net = Net {
             sources: vec![source],
