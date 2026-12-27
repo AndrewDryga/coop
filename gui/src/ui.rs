@@ -1395,15 +1395,10 @@ pub struct Shell {
     /// The menu a click outside just closed, and when: the same click on its button must not
     /// open it again.
     pub(crate) run_menu_shut: (&'static str, f64),
-    /// The presets of the project whose run bar is open, from its .agent/presets folder.
-    pub run_presets: Vec<String>,
     /// The models each agent offers, by agent, as `coop models` lists them.
     pub models: HashMap<String, ModelList>,
     /// Each project's presets, as coop presets --json last listed them.
-    pub preset_cache: HashMap<String, Vec<String>>,
-    /// The agents each preset of the open menu runs, and the same per project folder.
-    pub run_preset_agents: HashMap<String, Vec<String>>,
-    pub preset_agents_cache: HashMap<String, HashMap<String, Vec<String>>>,
+    pub preset_cache: HashMap<String, RunPresets>,
     pub sending: bool,
     /// The option the person chose for the open question, with the answer field's draft key it
     /// belongs to: another question or task does not show it.
@@ -2551,10 +2546,7 @@ impl Shell {
             run_menu: None,
             ports_of: None,
             run_menu_shut: ("", 0.0),
-            run_presets: Vec::new(),
             preset_cache: HashMap::new(),
-            run_preset_agents: HashMap::new(),
-            preset_agents_cache: HashMap::new(),
             secret_form: None,
             project_form: None,
             secret_remove: None,
@@ -7938,7 +7930,7 @@ impl Shell {
     }
 
     pub(crate) fn write_brief(&mut self, project: &str, thread: &crate::acp::Thread) {
-        let supports_speed = !self.run_presets.contains(&self.run_target) && matches!(self.run_target.as_str(), "codex" | "claude");
+        let supports_speed = matches!(self.run_target.as_str(), "codex" | "claude");
         thread.set_speed(supports_speed.then_some(self.run_speed));
         if project == views::all_projects::KEY {
             return self.write_all_brief(thread);
@@ -12553,13 +12545,6 @@ impl Shell {
         self.delete_armed = None;
         self.discard_asked = false;
         if menu == "agent" {
-            self.run_presets =
-                if self.mode == Mode::Demo { vec!["frontier".into()] } else { self.preset_cache.get(dir).cloned().unwrap_or_default() };
-            self.run_preset_agents = if self.mode == Mode::Demo {
-                HashMap::from([("frontier".to_string(), vec!["codex".to_string(), "claude".to_string()])])
-            } else {
-                self.preset_agents_cache.get(dir).cloned().unwrap_or_default()
-            };
             self.load_presets(dir, cx);
         }
         cx.notify();
@@ -12569,6 +12554,7 @@ impl Shell {
     /// menu. The last list read is shown while a new one is read.
     pub fn load_presets(&mut self, dir: &str, cx: &mut Context<Self>) {
         if self.mode == Mode::Demo {
+            self.preset_cache.entry(String::new()).or_insert_with(demo::run_presets);
             return;
         }
         let dir = dir.to_string();
@@ -12588,19 +12574,12 @@ impl Shell {
                         .unwrap_or_default()
                 })
                 .await;
-            let names = parse_presets_json(&text);
-            let agents = parse_preset_agents(&text);
+            let presets = parse_presets_json(&text);
             let _ = this.update(cx, |this, cx| {
-                if this.run_menu == Some("agent")
-                    && this.pick_scope == format!("{}\t{dir}", this.picker_at.get())
-                    && (this.preset_cache.get(&dir) != Some(&names) || this.preset_agents_cache.get(&dir) != Some(&agents))
-                {
-                    this.run_presets = names.clone();
-                    this.run_preset_agents = agents.clone();
+                if this.preset_cache.get(&dir) != Some(&presets) {
+                    this.preset_cache.insert(dir, presets);
                     cx.notify();
                 }
-                this.preset_agents_cache.insert(dir.clone(), agents);
-                this.preset_cache.insert(dir, names);
             });
         })
         .detach();
@@ -12677,13 +12656,17 @@ impl Shell {
         if self.pick_forced {
             return None;
         }
-        let needs = self.preset_agents_cache.get(dir).and_then(|presets| presets.get(target));
-        usable_agent(target, self.is_preset(dir, target), needs.map(Vec::as_slice), &self.signed_in)
+        let needs = self.presets_for(dir).and_then(|presets| presets.get(target));
+        usable_agent(target, self.is_preset(dir, target), needs.map(|p| p.agents.as_slice()), &self.signed_in)
     }
 
     /// The open menu can belong to a different project from the saved picker.
+    pub fn presets_for(&self, dir: &str) -> Option<&RunPresets> {
+        self.preset_cache.get(if self.mode == Mode::Demo { "" } else { dir })
+    }
+
     pub fn is_preset(&self, dir: &str, target: &str) -> bool {
-        self.preset_cache.get(dir).unwrap_or(&self.run_presets).iter().any(|p| p == target)
+        self.presets_for(dir).is_some_and(|list| list.contains_key(target))
     }
 
     /// For a check: the agents that count as signed in until the next frame reads the accounts.

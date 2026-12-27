@@ -515,10 +515,14 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     check("Escape closes the reader", window.update(cx, |s, _, _| s.sheet.is_none()).unwrap_or(false));
     let _ = std::fs::remove_file(&page);
     // The Presets page: a row opens its texts, a change stays unsaved, and Escape closes one layer.
-    let _ = window.update(cx, |s, _, cx| {
-        s.go(Page::Loadout, cx);
-        s.loadout_step("presets", cx);
+    let _ = window.update(cx, |s, window, cx| {
+        s.toggle_picker(1, "agent", "/demo", cx);
+        s.manage_presets(true, window, cx);
     });
+    check("Add preset opens a name field and closes the picker", window.update(cx, |s, _, _| {
+        s.page == Page::Loadout && s.run_menu.is_none() && s.leave_preset_name()
+    }).unwrap_or(false));
+    let _ = window.update(cx, |s, window, cx| s.manage_presets(false, window, cx));
     press_placed(cx, "preset row frontier");
     check("a preset's row opens its page", window.update(cx, |s, _, _| s.on_preset()).unwrap_or(false));
     press_placed(cx, "preset role thinker");

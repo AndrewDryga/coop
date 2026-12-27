@@ -6639,43 +6639,49 @@ fn a_version_of_a_listed_alias_is_no_row_of_its_own() {
     assert_eq!(lists["claude"].choices().collect::<Vec<_>>(), [Some("sonnet"), Some("opus"), Some("claude-other-1")]);
 }
 
-/// `coop presets --json`: the names of the presets that load, sorted.
-pub fn parse_presets_json(text: &str) -> Vec<String> {
-    let v: serde_json::Value = serde_json::from_str(text).unwrap_or_default();
-    let mut names: Vec<String> = v
-        .get("presets")
-        .and_then(|p| p.as_array())
-        .into_iter()
-        .flatten()
-        .filter(|p| p.get("error").is_none())
-        .filter_map(|p| p.get("name")?.as_str().map(String::from))
-        .collect();
-    names.sort();
-    names
+/// One projection for both the picker and its sign-in checks.
+pub type RunPresets = BTreeMap<String, RunPreset>;
+
+#[derive(Clone, Debug, Default, PartialEq, serde::Deserialize)]
+#[serde(default)]
+pub struct RunPreset {
+    pub lead: Vec<String>,
+    pub roles: Vec<RunRole>,
+    #[serde(skip)]
+    pub agents: Vec<String>,
 }
 
-/// The agents each preset runs, from `coop presets --json`: its lead's, then its roles', each
-/// once. A preset needs an account of every one of them.
-pub fn parse_preset_agents(text: &str) -> std::collections::HashMap<String, Vec<String>> {
-    let v: serde_json::Value = serde_json::from_str(text).unwrap_or_default();
-    let agent = |target: &serde_json::Value| {
-        let target = target.as_str()?;
-        let name = target.split([':', '/', '@']).next().unwrap_or_default().trim().to_lowercase();
-        (!name.is_empty()).then_some(name)
-    };
-    let mut out = std::collections::HashMap::new();
-    for p in v.get("presets").and_then(|p| p.as_array()).into_iter().flatten().filter(|p| p.get("error").is_none()) {
-        let Some(name) = p.get("name").and_then(|n| n.as_str()) else { continue };
-        let lead = p.get("lead").and_then(|l| l.as_array()).into_iter().flatten();
-        let roles = p.get("roles").and_then(|r| r.as_array()).into_iter().flatten();
-        let targets = roles.flat_map(|r| r.get("targets").and_then(|t| t.as_array()).into_iter().flatten());
-        let mut agents: Vec<String> = Vec::new();
-        for a in lead.chain(targets).filter_map(agent) {
-            if !agents.contains(&a) {
-                agents.push(a);
+#[derive(Clone, Debug, Default, PartialEq, serde::Deserialize)]
+#[serde(default)]
+pub struct RunRole {
+    pub name: String,
+    pub mode: String,
+    pub targets: Vec<String>,
+}
+
+impl RunPreset {
+    pub fn with_agents(mut self) -> Self {
+        for target in self.lead.iter().chain(self.roles.iter().flat_map(|r| &r.targets)) {
+            let name = target.split([':', '/', '@']).next().unwrap_or_default().trim().to_lowercase();
+            if !name.is_empty() && !self.agents.contains(&name) {
+                self.agents.push(name);
             }
         }
-        out.insert(name.to_string(), agents);
+        self
+    }
+}
+
+pub fn parse_presets_json(text: &str) -> RunPresets {
+    let mut v: serde_json::Value = serde_json::from_str(text).unwrap_or_default();
+    let mut out = RunPresets::new();
+    for row in v.get_mut("presets").and_then(|rows| rows.as_array_mut()).into_iter().flatten() {
+        if row.get("error").is_some() {
+            continue;
+        }
+        let Some(name) = row.get("name").and_then(|n| n.as_str()).map(String::from) else { continue };
+        if let Ok(preset) = serde_json::from_value::<RunPreset>(row.take()) {
+            out.insert(name, preset.with_agents());
+        }
     }
     out
 }
@@ -7651,11 +7657,13 @@ mod preset_tests {
             {"name":"frontier","lead":["codex:gpt/high","claude:opus@work"],
              "roles":[{"name":"thinker","targets":["claude:fable/xhigh"]},{"name":"fast","targets":["grok"]}]},
             {"name":"broken","error":"bad yaml"}]}"#;
-        let agents = super::parse_preset_agents(text);
+        let agents = super::parse_presets_json(text);
         let want = ["codex".to_string(), "claude".to_string(), "grok".to_string()];
-        assert_eq!(agents.get("frontier").map(Vec::as_slice), Some(&want[..]));
+        assert_eq!(agents.get("frontier").map(|p| p.agents.as_slice()), Some(&want[..]));
+        assert_eq!(agents["frontier"].lead[1], "claude:opus@work");
+        assert_eq!(agents["frontier"].roles[0].targets, ["claude:fable/xhigh"]);
         assert!(!agents.contains_key("broken"));
-        assert!(super::parse_preset_agents("not json").is_empty());
+        assert!(super::parse_presets_json("not json").is_empty());
     }
 
     #[test]

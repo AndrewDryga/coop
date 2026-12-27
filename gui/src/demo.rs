@@ -3851,6 +3851,17 @@ fn only_ledgers_simulated_review_lists_its_secret_and_ssh_host() {
 }
 
 /// The presets of the demo's Loadout page: the person's own, and one a project keeps in its repository.
+pub fn run_presets() -> RunPresets {
+    let targets = |role: &crate::presets::Role| role.targets.iter().map(|t| {
+        run_spec(&t.agent, (!t.model.is_empty()).then_some(&t.model), (!t.effort.is_empty()).then_some(&t.effort), None)
+    }).collect();
+    presets().into_iter().filter(|p| p.folder.is_empty() && p.error.is_empty()).map(|p| {
+        let lead = targets(&p.lead);
+        let roles = p.roles.into_iter().map(|r| RunRole { targets: targets(&r), name: r.name, mode: r.mode }).collect();
+        (p.name, RunPreset { lead, roles, ..Default::default() }.with_agents())
+    }).collect()
+}
+
 pub fn presets() -> Vec<crate::presets::Preset> {
     use crate::presets::*;
     let rung = |agent: &str, model: &str, effort: &str| Rung { agent: agent.into(), model: model.into(), effort: effort.into(), ..Default::default() };

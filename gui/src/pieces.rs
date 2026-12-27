@@ -1668,6 +1668,27 @@ const MODEL_SEARCH_FROM: usize = 10;
 /// The most rows a model menu draws at once: the search narrows a longer list.
 const MODEL_ROWS_MOST: usize = 200;
 
+fn preset_facts(name: &str, preset: &RunPreset, missing: &[String]) -> Facts {
+    let mut facts = Facts::titled(name);
+    if !missing.is_empty() {
+        facts = facts.line(vec![FactText::Text(format!("Sign in to {} to use this preset. Opens Accounts.", crate::setup::list(missing)))]);
+    }
+    facts = facts.pair("Lead", vec![FactText::Text(preset.lead.join(" → "))]);
+    for r in preset.roles.iter().take(6) {
+        let mode = match r.mode.as_str() {
+            crate::presets::ADVISES => "Advises",
+            crate::presets::EDITS => "Edits files",
+            crate::presets::INSIDE => "Joins the lead",
+            _ => "Helps",
+        };
+        facts = facts.pair(&r.name, vec![FactText::Text(mode.into()), FactText::Quiet(r.targets.join(" → "))]);
+    }
+    if preset.roles.len() > 6 {
+        facts = facts.line(vec![FactText::Quiet(format!("{} more helpers", preset.roles.len() - 6))]);
+    }
+    facts
+}
+
 pub fn run_pickers(shell: &Shell, w: &World, at: u8, dir: String, cx: &mut Context<Shell>) -> Div {
     let on = |menu: &'static str| shell.run_menu == Some(menu) && shell.picker_at.get() == at;
     // The agents a run can start with: the ones that have an account signed in here.
@@ -1780,12 +1801,19 @@ pub fn run_pickers(shell: &Shell, w: &World, at: u8, dir: String, cx: &mut Conte
                                     cx.listener(move |this, _, _, cx| this.pick_run("server", value.clone(), cx))
                                 })
                         }))
-                        .when(!shell.run_presets.is_empty(), |d| {
-                            d.child(div().my(px(theme::SPACE_4)).h(px(1.)).flex_none().bg(theme::rule())).child(menu_head("Preset")).children(
-                                shell.run_presets.iter().enumerate().map(|(i, name)| {
-                                    // A preset runs every agent it names, so it needs an account
-                                    // of each. The marks say which, and which is not signed in.
-                                    let needs = shell.run_preset_agents.get(name).cloned().unwrap_or_default();
+                        .child(div().my(px(theme::SPACE_4)).h(px(1.)).flex_none().bg(theme::rule()))
+                        .child(menu_head("Presets").child(div().flex_1()).child(
+                            IconSize::SMALL.button("manage-presets", Glyph::Options, "Manage presets")
+                                .on_click(cx.listener(|this, _, window, cx| this.manage_presets(false, window, cx))),
+                        ))
+                        .when_some(shell.presets_for(&dir), |d, presets| {
+                            d.when(presets.is_empty(), |d| {
+                                d.child(menu_row("add-preset", Some(icon(Glyph::Add, theme::ICON_SM, theme::text()).into_any_element()), "Add preset".into(), None, false)
+                                    .tipped("A preset pairs a lead agent with helpers it can ask for advice or edits.")
+                                    .on_click(cx.listener(|this, _, window, cx| this.manage_presets(true, window, cx))))
+                            }).children(
+                                presets.iter().enumerate().map(|(i, (name, preset))| {
+                                    let needs = &preset.agents;
                                     let missing: Vec<String> = if w.usage_loaded {
                                         needs.iter().filter(|a| !signed_in.contains(a)).map(|a| crate::setup::agent_name(a)).collect()
                                     } else {
@@ -1803,11 +1831,13 @@ pub fn run_pickers(shell: &Shell, w: &World, at: u8, dir: String, cx: &mut Conte
                                         None,
                                         *name == target,
                                     )
-                                    .child(marks);
+                                    .child(marks)
+                                    .tooltip(fact_tip({
+                                        let (name, preset) = (name.clone(), preset.clone());
+                                        move || preset_facts(&name, &preset, &missing)
+                                    }));
                                     if !usable {
-                                        let who = crate::setup::list(&missing);
-                                        let why = format!("Sign in to {who} to use this preset. Opens Accounts.");
-                                        return row.text_color(theme::muted()).tipped(why).on_click(cx.listener(|this, _, _, cx| {
+                                        return row.text_color(theme::muted()).on_click(cx.listener(|this, _, _, cx| {
                                             this.run_menu = None;
                                             this.go(Page::Accounts, cx);
                                         }));

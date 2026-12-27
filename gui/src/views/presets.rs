@@ -877,6 +877,18 @@ impl Shell {
         on
     }
 
+    pub fn manage_presets(&mut self, add: bool, window: &mut gpui::Window, cx: &mut Context<Self>) {
+        self.shut_run_menu(cx);
+        self.queue_with = None;
+        self.switch_agent(None, cx);
+        self.go(Page::Loadout, cx);
+        self.loadout.tab = Some(Kind::Presets);
+        self.shut_preset(cx);
+        if add && self.presets.naming.is_none() {
+            self.start_naming(Naming::New, window, cx);
+        }
+    }
+
     pub fn shut_preset(&mut self, cx: &mut Context<Self>) {
         self.arm_preset(false, cx);
         self.leave_preset_name();
