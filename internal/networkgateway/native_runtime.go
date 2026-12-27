@@ -46,9 +46,17 @@ type NativeRunConfig struct {
 }
 
 type NativeAccountConfig struct {
+	Slot    string `json:",omitempty"`
 	Relay   bool
 	Binding NativeBrokerBinding
 	Origins []NativeOriginConfig
+}
+
+func (a NativeAccountConfig) SnapshotFile() string {
+	if a.Slot != "" {
+		return a.Binding.Provider + "-" + a.Slot + ".json"
+	}
+	return a.Binding.Provider + ".json"
 }
 
 type NativeOriginConfig struct {
@@ -140,21 +148,38 @@ func readNativeRunConfig(runID string, origins []string) (NativeRunConfig, error
 	return config, validateNativeRunConfig(config, runID, origins)
 }
 
+// MaxNativeAccounts bounds per-client homes and their provider origins.
+const MaxNativeAccounts = 16
+
 func validateNativeRunConfig(config NativeRunConfig, runID string, origins []string) error {
 	// A run with no agent account still brokers its project secrets (coop run, coop shell).
 	if config.Version != 1 ||
-		!lowerHex(config.RunID, 32) || runID != "" && config.RunID != runID || len(config.Accounts) == 0 && len(config.Secrets) == 0 || len(config.Accounts) > 4 {
+		!lowerHex(config.RunID, 32) || runID != "" && config.RunID != runID || len(config.Accounts) == 0 && len(config.Secrets) == 0 || len(config.Accounts) > 3+MaxNativeAccounts {
 		return Failure("native_broker_configuration_invalid")
 	}
 	var seen []string
-	providers := map[string]bool{}
+	files := map[string]bool{}
+	byProvider := map[string]map[string]bool{}
+	shared := map[string]string{}
 	for _, account := range config.Accounts {
 		binding := account.Binding
-		if binding.RunID != config.RunID || binding.Epoch == 0 || binding.Account == "" || providers[binding.Provider] ||
+		accounts := byProvider[binding.Provider]
+		if binding.RunID != config.RunID || binding.Epoch == 0 || binding.Account == "" || files[account.SnapshotFile()] ||
+			accounts[binding.Account] || len(accounts) >= MaxNativeAccounts ||
+			(account.Slot != "" && (!lowerHex(account.Slot, 24) || account.Relay || accounts == nil)) ||
 			binding.Provider == "" || strings.Trim(binding.Provider, "abcdefghijklmnopqrstuvwxyz") != "" || len(account.Origins) == 0 {
 			return Failure("native_broker_configuration_invalid")
 		}
-		providers[binding.Provider] = true
+		files[account.SnapshotFile()] = true
+		if accounts == nil {
+			if len(byProvider) >= 4 {
+				return Failure("native_broker_configuration_invalid")
+			}
+			accounts = map[string]bool{}
+			byProvider[binding.Provider] = accounts
+		}
+		accounts[binding.Account] = true
+		own := map[string]bool{}
 		for _, origin := range account.Origins {
 			host, err := egress.NormalizeDomain(origin.Host, false)
 			declared := len(origin.Requests) > 0 && len(origin.Requests) <= 128
@@ -162,12 +187,20 @@ func validateNativeRunConfig(config NativeRunConfig, runID string, origins []str
 				declared = len(origin.Requests) == 0 && len(origin.Certificate) == 0 && len(origin.Key) == 0 &&
 					len(origin.AccountHeaders) == 0 && len(origin.ClientAccountHeaders) == 0
 			}
-			if err != nil || host != origin.Host || slices.Contains(seen, host) || !declared {
+			repeat := slices.Contains(seen, host)
+			shareable := !account.Relay && !origin.Local && !origin.Refused
+			if err != nil || host != origin.Host || own[host] || repeat && (shared[host] != binding.Provider || !shareable) || !declared {
 				return Failure("native_broker_configuration_invalid")
 			}
 			// A refused host counts among the plan's hosts, and a filtered launch names none, so a
 			// filtered plan that carried one would not match it: there the policy keeps the host out.
-			seen = append(seen, host)
+			own[host] = true
+			if shareable {
+				shared[host] = binding.Provider
+			}
+			if !repeat {
+				seen = append(seen, host)
+			}
 		}
 	}
 	accountHosts := slices.Clone(seen) // before the download upstreams join: a secret may share one
@@ -226,6 +259,55 @@ type nativeRunRuntime struct {
 	// listen opens the proxy's listener; nil binds NativeProxyAddress. Tests bind an ephemeral
 	// loopback port, since a brokered box's own broker already holds the fixed one.
 	listen func() (net.Listener, error)
+}
+
+// Only colliding origins need a run-owned CONNECT listener. Different
+// requests on one HTTP/2 connection can belong to different accounts.
+func sharedNativeEndpoint(ctx context.Context, brokers []*NativeBroker, next http.Handler) (*NativeBroker, error) {
+	hosts := map[string][]*NativeBroker{}
+	for _, b := range brokers {
+		for h := range b.origins {
+			hosts[h] = append(hosts[h], b)
+		}
+	}
+	var front *NativeBroker
+	for host, all := range hosts {
+		if len(all) < 2 {
+			continue
+		}
+		if front == nil {
+			front = nativeEndpoint(ctx, next)
+			front.events = all[0].events
+			front.shared = map[string]sharedOrigin{}
+		}
+		choices := sharedOrigin{selectors: map[string]*NativeBroker{}}
+		for _, account := range all {
+			origin := account.origins[host]
+			if !origin.publicOnly || len(choices.selectors) == 0 {
+				front.origins[host] = origin
+			}
+			for _, route := range origin.routes {
+				line := route.line
+				if line.CredentialFree {
+					if !slices.Contains(choices.public, account) {
+						choices.public = append(choices.public, account)
+					}
+					continue
+				}
+				key := line.ClientPrefix + line.ClientMarker
+				if !strings.EqualFold(line.ClientHeader, "Authorization") || line.ClientMarker == "" || choices.selectors[key] != nil && choices.selectors[key] != account {
+					front.cancel()
+					return nil, Failure("native_broker_configuration_invalid")
+				}
+				choices.selectors[key] = account
+			}
+		}
+		front.shared[host] = choices
+	}
+	if front == nil {
+		return nil, nil
+	}
+	return front.listen()
 }
 
 func (r *nativeRunRuntime) serve(ctx context.Context, ready func()) error {
@@ -343,7 +425,7 @@ func (r *nativeRunRuntime) serve(ctx context.Context, ready func()) error {
 			if r.read != nil {
 				read = r.read
 			}
-			err := read(ctx, account.Binding.Provider+".json", &snapshot)
+			err := read(ctx, account.SnapshotFile(), &snapshot)
 			return snapshot, err
 		}, handler)
 		if err != nil {
@@ -352,6 +434,14 @@ func (r *nativeRunRuntime) serve(ctx context.Context, ready func()) error {
 		broker.events = r.events // before the listener below exists, so no request races it
 		brokers = append(brokers, broker)
 		handler = broker
+	}
+	front, err := sharedNativeEndpoint(ctx, brokers, handler)
+	if err != nil {
+		return err
+	}
+	if front != nil {
+		defer front.Close()
+		handler = front
 	}
 	listen := r.listen
 	if listen == nil {

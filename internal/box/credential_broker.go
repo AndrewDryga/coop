@@ -549,7 +549,6 @@ func launchAccounts(cfg *config.Config, spec RunSpec, plan *credentialPlan) []ac
 					state, _ := selected.inspect(selected.record)
 					rows = append(rows, accountRow{provider: name, account: selected.account, protected: state.APIKey})
 					found = true
-					break
 				}
 			}
 			if found {

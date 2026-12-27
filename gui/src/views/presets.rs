@@ -108,12 +108,9 @@ impl Draft {
         self.roles.iter().map(|r| r.now(cx)).collect()
     }
 
-    fn problem(&self, shell: &Shell) -> Option<String> {
-        if presets::server_conflict(self.roles.iter().map(|r| &r.role)) {
-            return Some("Choose the same server for every Codex role and fallback, or switch one to another agent.".into());
-        }
+    fn problem(&self) -> Option<String> {
         self.roles.iter().skip(1).filter(|r| r.role.mode == INSIDE).find_map(|r| {
-            presets::join_problem(&self.roles[0].role, &r.role, |t| server(shell, t).map(|s| s.account.clone()))
+            presets::join_problem(&self.roles[0].role, &r.role)
                 .map(|why| format!("{} cannot join the lead. {why}.", r.role.name))
         })
     }
@@ -274,7 +271,11 @@ fn rung_controls(shell: &Shell, w: &World, at: (usize, usize), rung: &Rung, cx: 
     let empty = ModelList::default();
     let own = server_now.map(|s| s.list());
     let models = own.as_ref().or_else(|| shell.models.get(&rung.agent)).unwrap_or(&empty);
-    let who = server_now.map_or_else(|| rung.agent.clone(), |s| s.label());
+    let who = match (server_now, rung.accounts.as_slice()) {
+        (Some(s), _) => s.label(),
+        (None, [account]) => format!("{}@{account}", rung.agent),
+        _ => rung.agent.clone(),
+    };
     let who_icon = |agent: &str| agent_icon(agent, RunKind::Run, theme::ICON_SM, theme::text());
     let chevron = || icon(Glyph::OpensBelow, theme::ICON_SM, theme::muted());
     let agent = div()
@@ -298,11 +299,17 @@ fn rung_controls(shell: &Shell, w: &World, at: (usize, usize), rung: &Rung, cx: 
             let servers: Vec<(String, String, String)> = agents.iter()
                 .flat_map(|a| shell.models.get(a).into_iter().flat_map(move |m| m.servers.iter().map(move |s| (a.clone(), s.account.clone(), s.label()))))
                 .collect();
-            let choices = agents.into_iter().map(|a| (a.clone(), Vec::new(), a)).chain(servers.into_iter().map(|(a, account, name)| (a, vec![account], name)));
+            let native = w.providers.iter().filter(|p| p.name.eq_ignore_ascii_case("codex"))
+                .flat_map(|p| p.accounts.iter()).filter(|a| a.ok && a.server.is_none())
+                .map(|a| ("codex".to_string(), vec![a.name.clone()], format!("codex@{}", a.name)));
+            let choices = agents.into_iter().map(|a| (a.clone(), Vec::new(), a))
+                .chain(native)
+                .chain(servers.into_iter().map(|(a, account, name)| (a, vec![account], name)));
             let rows = choices.enumerate().map(|(i, (agent, accounts, name))| {
-                let same = agent == rung.agent && server_now.map(|s| s.account.as_str()) == accounts.first().map(String::as_str);
-                let mark = if accounts.is_empty() { who_icon(&agent) } else { icon(Glyph::Network, theme::ICON_SM, theme::text()) };
-                let model = shell.models.get(&agent).and_then(|m| m.server(accounts.first().map(String::as_str))).and_then(ModelServer::first);
+                let same = agent == rung.agent && rung.accounts == accounts;
+                let server = shell.models.get(&agent).and_then(|m| m.server(accounts.first().map(String::as_str)));
+                let mark = if server.is_some() { icon(Glyph::Network, theme::ICON_SM, theme::text()) } else { who_icon(&agent) };
+                let model = server.and_then(ModelServer::first);
                 menu_row(("preset-agent-choice", i), Some(mark.into_any_element()), name, None, same).on_click(cx.listener(move |this, _, _, cx| {
                     let next = Rung { agent: agent.clone(), accounts: accounts.clone(), model: model.clone().unwrap_or_default(), ..Default::default() };
                     this.set_rung(at, cx, |rung| {
@@ -381,7 +388,7 @@ fn can_control(shell: &Shell, row: usize, role: &Role, lead: &Role, cx: &mut Con
                 .on_click(cx.listener(move |this, _, window, cx| this.preset_menu(CAN_MENU, (row, 0), window, cx))),
         )
         .when(open, |d| {
-            let why = presets::join_problem(lead, role, |t| server(shell, t).map(|s| s.account.clone())).map(SharedString::from);
+            let why = presets::join_problem(lead, role).map(SharedString::from);
             let choices = [
                 (ADVISES, "Reads the project and answers. It changes nothing.", None),
                 (EDITS, "Changes files. The lead reviews and commits.", None),
@@ -690,7 +697,7 @@ fn card(shell: &Shell, w: &World, preset: &Preset, cx: &mut Context<Shell>) -> D
         return frame.child(div().p(px(theme::SPACE_16)).border_t_1().border_color(theme::rule()).child(notice(Tone::Warn, "co:op cannot open this preset", preset.error.clone())));
     }
     let Some(draft) = draft else { return frame };
-    let problem = draft.problem(shell);
+    let problem = draft.problem();
     let rows: Vec<Div> = (0..draft.roles.len()).map(|at| role_row(shell, w, draft, at, cx)).collect();
     let foot = div()
         .px(px(theme::SPACE_16))
@@ -1101,7 +1108,7 @@ impl Shell {
     }
 
     pub(crate) fn save_preset(&mut self, cx: &mut Context<Self>) {
-        let Some(draft) = self.presets.draft().filter(|d| !d.busy && d.changed(cx) && d.problem(self).is_none()) else { return };
+        let Some(draft) = self.presets.draft().filter(|d| !d.busy && d.changed(cx) && d.problem().is_none()) else { return };
         let (mut body, now) = (draft.was.form(), draft.now(cx));
         (body["lead"], body["roles"]) = (json!(now[0]), json!(now[1..]));
         let said = format!("Saved {}", draft.was.name);

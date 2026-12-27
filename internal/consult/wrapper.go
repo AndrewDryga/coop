@@ -323,11 +323,15 @@ exec </dev/null
 
 load_target() {
 	target=$1
+	client=${target%%@*}
+	COOP_CODEX_SLOT=
+	if [ "$client" != "$target" ]; then COOP_CODEX_SLOT=${target##*@}; fi
+	export COOP_CODEX_SLOT
 	effort=
-	case "$target" in
-	*/*) effort=${target##*/} ;;
+	case "$client" in
+	*/*) effort=${client##*/} ;;
 	esac
-	head=${target%%/*}
+	head=${client%%/*}
 	model=
 	case "$head" in
 	*:*) peer=${head%%:*}; model=${head#*:} ;;
@@ -365,7 +369,7 @@ total=$#
 [ "$total" -gt 0 ] || die "consult role $name has an empty target ladder"
 available_targets=
 for target do
-	case "$target" in '' | *[!a-zA-Z0-9._:/-]*) die "invalid target token in $name ladder" ;; esac
+	case "$target" in '' | *[!a-zA-Z0-9._:@/-]*) die "invalid target token in $name ladder" ;; esac
 	load_target "$target"
 	case "$peer" in
 ` + peerAlt + `) ;;
@@ -434,7 +438,7 @@ else
 		case "$target_line" in target=*) saved_target=${target_line#target=} ;; *) die "saved continuation target is invalid; retry with: $fresh_retry" ;; esac
 		case "$rung_line" in rung=*) saved_rung=${rung_line#rung=} ;; *) die "saved continuation rung is invalid; retry with: $fresh_retry" ;; esac
 		case "$id_line" in id=*) resume_id=${id_line#id=} ;; *) die "saved continuation session is invalid; retry with: $fresh_retry" ;; esac
-		case "$saved_target" in '' | *[!a-zA-Z0-9._:/-]*) die "saved continuation target is invalid; retry with: $fresh_retry" ;; esac
+		case "$saved_target" in '' | *[!a-zA-Z0-9._:@/-]*) die "saved continuation target is invalid; retry with: $fresh_retry" ;; esac
 		case "$saved_rung" in '' | *[!0-9]*) die "saved continuation rung is invalid; retry with: $fresh_retry" ;; esac
 		case "$resume_id" in *[!a-zA-Z0-9._:-]*) die "saved continuation session is invalid; retry with: $fresh_retry" ;; esac
 		[ "$(printf '%s' "$resume_id" | wc -c | tr -d '[:space:]')" -le 512 ] || die "saved continuation session is invalid; retry with: $fresh_retry"
@@ -678,7 +682,15 @@ record_turn() {
 
 start=1
 dispatch=fresh
-if [ "$mode" = --continue ] && [ -n "$saved_rung" ]; then start=$saved_rung; fi
+if [ "$mode" = --continue ] && [ -n "$saved_rung" ]; then
+	start=$saved_rung
+	case "$saved_target" in
+		*@*) case " $targets " in
+			*" $saved_target "*) ;;
+			*) die "saved Codex target changed; retry with: $fresh_retry" ;;
+		esac ;;
+	esac
+fi
 if [ "$start" -lt 1 ] || [ "$start" -gt "$total" ] || [ -z "$saved_target" ]; then
 	start=1
 	resume_id=

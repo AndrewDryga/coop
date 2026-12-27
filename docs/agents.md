@@ -864,16 +864,27 @@ safety rules or the rules for calling roles.
 
 ### Fallback ladders
 
-A consult or delegate role can use one target or a list of fallbacks. For ordinary logins,
-the role uses the run's account for that provider. co:op skips providers with no signed-in
-account. The box's broker handles authentication.
+A consult or delegate role can use one target or a list of fallbacks. By default a helper
+uses the lead’s account for the same provider, or the other provider’s default account.
 
-To use a configured model server for a helper, select it in **Loadout → Presets** or name
-the server and model in the role, for example `agent: openrouter:gpt-mini-latest`. The server
-runs through Codex. If a helper selects a server, every Codex role and fallback in that box
-must select the same server account. A Claude lead can use an OpenRouter helper for advice or
-edits. **Join the lead** runs inside the lead's session and requires a compatible client and
-server across all possible leads.
+In **Loadout → Presets**, choose a named Codex login such as `codex@personal` or select a
+configured server such as OpenRouter. Plain **codex** leaves the account unpinned. For example,
+an OpenRouter lead can ask a reviewer on a Codex subscription for advice and use a different
+OpenRouter model for edits.
+
+```yaml
+lead: {agent: openrouter:kimi-pro-latest}
+roles:
+  thinker: {mode: consult, agent: openrouter:glm}
+  critic: {mode: consult, agent: codex:gpt-6.3-astra@personal}
+  worker: {mode: delegate, agent: openrouter:deepseek-flash}
+```
+
+Use your server’s exact model aliases. Each pinned account must be signed in and each
+project pin needs approval. Each additional Codex account has its own temporary session
+files. The roles still work in the same box and can use the accounts authorized for that box.
+**Join the lead** uses the lead’s client and account on every rung. A box supports one
+loopback model server. Remote controller jobs require one account per provider.
 
 A consult role moves down its list under the rules in
 [Continuity and fallback](#continuity-and-fallback). A delegate follows the stricter rules below.

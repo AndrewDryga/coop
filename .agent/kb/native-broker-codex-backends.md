@@ -3,7 +3,7 @@ name: native-broker-codex-backends
 description: a Codex account bound to OpenRouter or a self-hosted server; the box sends a model alias and the trusted hop rewrites it and refuses every other model, path and method
 subsystem: box
 sources: [internal/agent/codex_backend.go, internal/box/native_backend.go, internal/box/native_local.go, internal/networkgateway/native_local.go, internal/networkgateway/native_broker.go, internal/cli/login_backend.go]
-updated: 2026-12-21
+updated: 2026-12-27
 ---
 
 `coop login openrouter/codex`, `local/codex` or `codex@<account> --server <url>` saves one `auth.json` whose `auth_mode`
@@ -50,7 +50,20 @@ Traps:
 - The gateway packages are embedded: regenerate `internal/gatewayimage` after editing them.
 - A filtered run refuses `COOP_IMAGE`; live checks of filtered mode run without it.
 
+### Multiple Codex accounts
+
+The primary home keeps its stable public marker. Each extra account gets a distinct
+public marker, an independent lease and a writable temporary home with links to
+read-only public files. The common managed layer still controls updates and Statsig.
+The generated per-account configs carry separate catalogs and provider settings.
+For a shared origin the run owns the TLS connection. Each HTTP request selects
+the account broker by its public marker before the normal route, lease and model
+checks. The slot is a selector inside a trusted box, never an authorization boundary
+between roles. A single loopback relay can serve only one local account.
+
 ## Changelog
+
+- 2026-12-27 — Checked shared HTTP/2 dispatch, lease revocation and separate backend settings.
 - 2026-12-21 — OpenRouter added as a hosted kind and Router (api.router.com) removed on the owner's
   word, with no tombstone. Login checked against OpenRouter's real model list; no run with a real key.
 - 2026-12-21 — written with the feature. Verified live on Docker with a mock server on

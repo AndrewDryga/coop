@@ -98,6 +98,12 @@ func checkCodexBroker(files map[string][]byte, seed NativeBrokerSeed) error {
 }
 
 func seedCodexBroker(selection string) (NativeBrokerSeed, error) {
+	return CodexSlotSeed(selection, "")
+}
+
+// CodexSlotSeed labels an additional client's public marker. The normal
+// persistent home's markers must remain byte-for-byte stable.
+func CodexSlotSeed(selection, slot string) (NativeBrokerSeed, error) {
 	out := publicNativeSeed("coop-native-codex-v1")
 	out.Family = selection
 	// A backend account's box is an API-key box: the public marker rides CODEX_API_KEY and the
@@ -111,7 +117,11 @@ func seedCodexBroker(selection string) (NativeBrokerSeed, error) {
 	if err != nil {
 		return out, err
 	}
-	out.Marker, err = brokerJWT(map[string]any{"exp": nativeBrokerExpiry, "https://api.openai.com/auth": identity, "coop_broker": true})
+	claims := map[string]any{"exp": nativeBrokerExpiry, "https://api.openai.com/auth": identity, "coop_broker": true}
+	if slot != "" {
+		claims["coop_slot"] = slot
+	}
+	out.Marker, err = brokerJWT(claims)
 	if err != nil {
 		return out, err
 	}
@@ -125,6 +135,9 @@ func seedCodexBroker(selection string) (NativeBrokerSeed, error) {
 	}
 	if selection == "apikey" || backend {
 		out.Marker = "coop-native-codex-v1"
+		if slot != "" {
+			out.Marker += "-" + slot
+		}
 		out.Env["CODEX_API_KEY"] = out.Marker
 	}
 	return out, err
@@ -961,7 +974,28 @@ const (
 func (codexAgent) UpdateControls() UpdateControls {
 	return UpdateControls{Files: []SystemFile{
 		{Path: codexManagedConfig, Content: codexNoUpdateChecks + "\n" + codexManagedFeatures},
-		{Path: codexNativeCLISetup, Content: `if [ "${COOP_NATIVE_CODEX_FAMILY:-}" = apikey ]; then
+		{Path: codexNativeCLISetup, Content: `slot=${COOP_CODEX_SLOT:-}
+if [ -n "$slot" ] && [ "$slot" != "${COOP_CODEX_PRIMARY:-}" ]; then
+  case "$slot" in *[!a-f0-9]*) exit 1 ;; esac
+  family=$(printenv "COOP_CODEX_$slot") || exit 1
+  unset CODEX_API_KEY OPENAI_API_KEY CODEX_ACCESS_TOKEN
+  case "$family" in
+    apikey) export CODEX_API_KEY="coop-native-codex-v1-$slot" ;;
+    chatgpt) ;;
+    *) exit 1 ;;
+  esac
+  export COOP_NATIVE_CODEX_FAMILY="$family"
+  export CODEX_HOME="/tmp/coop-codex-$slot"
+  export CODEX_SQLITE_HOME="$CODEX_HOME"
+  mkdir -p -m 700 "$CODEX_HOME" || exit 1
+  for file in config.toml auth.json; do
+    seed="/etc/codex/slots/$slot/$file"
+    [ -r "$seed" ] || exit 1
+    ln -s "$seed" "$CODEX_HOME/$file" 2>/dev/null ||
+      [ "$(readlink "$CODEX_HOME/$file")" = "$seed" ] || exit 1
+  done
+fi
+if [ "${COOP_NATIVE_CODEX_FAMILY:-}" = apikey ]; then
   set -- -c 'cli_auth_credentials_store="ephemeral"' "$@"
 fi
 `},

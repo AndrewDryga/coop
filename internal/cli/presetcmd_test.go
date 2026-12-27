@@ -647,6 +647,25 @@ func TestPresetJobExportReadsOnlyTheConfiguredGlobalRecipe(t *testing.T) {
 	if len(exported.Targets) != 1 || exported.Targets[0] != "codex@default" || exported.Preset.LeadPrompt != "Read the reviewed change." || len(exported.Preset.Roles) != 1 || exported.Preset.Roles[0].Targets[0] != "claude:opus@default" {
 		t.Fatalf("export changed the global recipe: %s", raw)
 	}
+	file := filepath.Join(dir, "preset.yaml")
+	spec = "lead: {agent: codex@work}\nroles:\n  reader: {mode: consult, agent: codex}\n"
+	if err := os.WriteFile(file, []byte(spec), 0600); err != nil {
+		t.Fatal(err)
+	}
+	raw = captureStdout(t, func() {
+		if _, err := a.exportJobPreset("frontier"); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if err := json.Unmarshal([]byte(raw), &exported); err != nil || exported.Preset.Roles[0].Targets[0] != "codex@work" {
+		t.Fatalf("lost inherited account: %s", raw)
+	}
+	if err := os.WriteFile(file, []byte(strings.Replace(spec, "agent: codex}", "agent: codex@personal}", 1)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.exportJobPreset("frontier"); err == nil || !strings.Contains(err.Error(), "remote controller") {
+		t.Fatalf("mixed job: %v", err)
+	}
 }
 
 // coop presets --json lists every preset a run here can name, project and global, with where it

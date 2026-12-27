@@ -1064,15 +1064,23 @@ subagent the lead&#39;s agent already has, set <code>subagent: &lt;name&gt;</cod
 co:op adds a prompt&#39;s text to the instructions it generates, and that text can&#39;t replace the
 safety rules or the rules for calling roles.</p>
 <h3 id="fallback-ladders">Fallback ladders</h3>
-<p>A consult or delegate role can use one target or a list of fallbacks. For ordinary logins,
-the role uses the run&#39;s account for that provider. co:op skips providers with no signed-in
-account. The box&#39;s broker handles authentication.</p>
-<p>To use a configured model server for a helper, select it in <strong>Loadout → Presets</strong> or name
-the server and model in the role, for example <code>agent: openrouter:gpt-mini-latest</code>. The server
-runs through Codex. If a helper selects a server, every Codex role and fallback in that box
-must select the same server account. A Claude lead can use an OpenRouter helper for advice or
-edits. <strong>Join the lead</strong> runs inside the lead&#39;s session and requires a compatible client and
-server across all possible leads.</p>
+<p>A consult or delegate role can use one target or a list of fallbacks. By default a helper
+uses the lead’s account for the same provider, or the other provider’s default account.</p>
+<p>In <strong>Loadout → Presets</strong>, choose a named Codex login such as <code>codex@personal</code> or select a
+configured server such as OpenRouter. Plain <strong>codex</strong> leaves the account unpinned. For example,
+an OpenRouter lead can ask a reviewer on a Codex subscription for advice and use a different
+OpenRouter model for edits.</p>
+<div class="reference-code-frame code-file" data-copy-kind="configuration"><p class="code-file-name">YAML</p><pre class="code" role="region" aria-label="Fallback ladders code example" tabindex="0" data-copy-source=""><code class="language-yaml">lead: {agent: openrouter:kimi-pro-latest}
+roles:
+  thinker: {mode: consult, agent: openrouter:glm}
+  critic: {mode: consult, agent: codex:gpt-6.3-astra@personal}
+  worker: {mode: delegate, agent: openrouter:deepseek-flash}
+</code></pre></div>
+<p>Use your server’s exact model aliases. Each pinned account must be signed in and each
+project pin needs approval. Each additional Codex account has its own temporary session
+files. The roles still work in the same box and can use the accounts authorized for that box.
+<strong>Join the lead</strong> uses the lead’s client and account on every rung. A box supports one
+loopback model server. Remote controller jobs require one account per provider.</p>
 <p>A consult role moves down its list under the rules in
 <a href="#continuity-and-fallback">Continuity and fallback</a>. A delegate follows the stricter rules below.</p>
 <h3 id="delegates">Delegates</h3>

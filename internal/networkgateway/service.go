@@ -319,8 +319,8 @@ func ReadLaunchConfig(reader io.Reader) (LaunchConfig, error) {
 }
 
 func (c LaunchConfig) Validate() error {
-	// The four providers can use ten origins, including Codex's managed GitHub download.
-	if len(c.NativeOrigins) > 10 || len(c.NativeOrigins) > 0 && slices.Contains(c.Serve, 15445) {
+	// Ten origins for the four clients, plus one per additional model server.
+	if len(c.NativeOrigins) > 10+MaxNativeAccounts-1 || len(c.NativeOrigins) > 0 && slices.Contains(c.Serve, 15445) {
 		return Failure("gateway_configuration_invalid")
 	}
 	for i, host := range c.NativeOrigins {

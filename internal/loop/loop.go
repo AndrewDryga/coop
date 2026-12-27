@@ -545,8 +545,8 @@ func (c *Control) Run(spec RunSpec) (exit int, result error) {
 			}
 			var leads []string
 			for _, target := range stage.rot.Targets() {
-				if server := c.preset.HelperServer(); server != "" && target.Provider == agents.ServerProvider && target.Account() != server {
-					return -1, fmt.Errorf("%s agent must use the helpers' Codex server %q", stage.name, server)
+				if err := c.preset.CheckAccount(target); err != nil {
+					return -1, fmt.Errorf("%s agent: %w", stage.name, err)
 				}
 				leads = append(leads, target.Provider)
 			}

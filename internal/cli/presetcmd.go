@@ -103,7 +103,26 @@ func (a *app) exportJobPreset(name string) (int, error) {
 		if role.Subagent != "" {
 			return 1, fmt.Errorf("role %s references a local subagent that cannot be frozen; use a role prompt file", role.Name)
 		}
-		job.Roles = append(job.Roles, workerproto.JobPresetRole{Name: role.Name, Mode: role.Mode, Targets: targets(role.Targets), When: append([]string{}, role.When...), Prompt: role.PromptText})
+		frozen := slices.Clone(role.Targets)
+		for i, t := range frozen {
+			if t.Account() != "" {
+				continue
+			}
+			for _, rung := range p.LeadTargets {
+				account := a.cfg.DefaultProfileOf(t.Provider)
+				if rung.Provider == t.Provider && rung.Account() != "" {
+					if len(rung.Accounts) > 1 {
+						return 1, fmt.Errorf("role %s inherits several lead accounts; choose one for the controller job", role.Name)
+					}
+					account = rung.Account()
+				}
+				if previous := frozen[i].Account(); previous != "" && previous != account {
+					return 1, fmt.Errorf("role %s inherits different accounts across leads; choose one for the controller job", role.Name)
+				}
+				frozen[i].Accounts = []string{account}
+			}
+		}
+		job.Roles = append(job.Roles, workerproto.JobPresetRole{Name: role.Name, Mode: role.Mode, Targets: targets(frozen), When: append([]string{}, role.When...), Prompt: role.PromptText})
 	}
 	if _, err := job.Recipe(lead, false); err != nil {
 		return 1, err

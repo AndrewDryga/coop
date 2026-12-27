@@ -167,6 +167,12 @@ func TestNativeOriginsFitFourProvidersWithClaudeMarketplace(t *testing.T) {
 	if err := config.Validate(); err != nil {
 		t.Fatalf("four-provider origin configuration: %v", err)
 	}
+	for i := 1; i < MaxNativeAccounts; i++ {
+		config.NativeOrigins = append(config.NativeOrigins, fmt.Sprintf("server-%d.example", i))
+	}
+	if err := config.Validate(); err != nil {
+		t.Fatalf("additional server origins: %v", err)
+	}
 	config.NativeOrigins = append(config.NativeOrigins, "extra.example")
 	if err := config.Validate(); err == nil {
 		t.Fatal("origin configuration exceeded its bound")

@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/box"
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/egress"
+	"github.com/AndrewDryga/coop/internal/preset"
 )
 
 func TestACPSameProviderPeerUsesSelectedAccount(t *testing.T) {
@@ -211,6 +213,59 @@ func TestACPFilteredPresetSpawnBindsSelectedAccounts(t *testing.T) {
 			if !found[name] {
 				t.Fatalf("qualification closure omits %s: %v", name, targets)
 			}
+		}
+	}
+}
+
+func TestACPFilteredPresetBindsAdditionalCodexAccounts(t *testing.T) {
+	cfg := &config.Config{ConfigDir: t.TempDir(), RepoOverride: t.TempDir()}
+	for _, account := range []string{"work", "personal"} {
+		signInCred(t, cfg, "codex", account)
+	}
+	dir := filepath.Join(cfg.RepoOverride, ".agent", "presets", "scoped")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	lead := agents.Target{Provider: "codex", Accounts: []string{"work"}}
+	a := &app{cfg: cfg}
+	for _, rungs := range []string{"personal, codex@work", "work, codex@personal"} {
+		body := "lead: {agent: codex@work}\nroles:\n  other: {mode: consult, agent: [codex@" + rungs + "]}\n"
+		if err := os.WriteFile(filepath.Join(dir, "preset.yaml"), []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if strings.HasPrefix(rungs, "personal") {
+			if _, _, err := a.acpFilteredSpawnScope(lead, "scoped"); err == nil {
+				t.Fatal("unapproved pins accepted")
+			}
+		}
+		approveTestProjectAccounts(t, cfg, cfg.RepoOverride)
+		_, bindings, err := a.acpFilteredSpawnScope(lead, "scoped")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if b := bindings["codex"]; b.Account != "work" || len(b.Helpers) != 1 || b.Helpers[0] != "personal" {
+			t.Fatalf("bindings: %+v", b)
+		}
+		p, err := preset.Load(cfg.RepoOverride, "", "scoped")
+		if err != nil {
+			t.Fatal(err)
+		}
+		child := cfg.Clone()
+		raw, err := json.Marshal(bindings)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := applyACPAccountBindings(child, string(raw))
+		if err != nil {
+			t.Fatal(err)
+		}
+		spec := box.RunSpec{Agent: "codex", Preset: p}
+		if err := validateACPAccountBindings(child, spec, got); err != nil {
+			t.Fatal(err)
+		}
+		p.Roles[0].Targets[0].Accounts = []string{"new"}
+		if err := validateACPAccountBindings(child, spec, got); err == nil {
+			t.Fatal("changed pin accepted")
 		}
 	}
 }

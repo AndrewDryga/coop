@@ -65,7 +65,7 @@ func (h personalFolder) prepareEditable(spec *RunSpec, adapter agents.EditableSe
 	// Recreate the broker's public sign-in marker from this launch's selection.
 	// A previous session's auth file is never a seed.
 	for _, account := range spec.native.accountsOrNone() {
-		if account.agent.Name() != name {
+		if account.slot != "" || account.agent.Name() != name {
 			continue
 		}
 		for path, body := range account.seed.Files {

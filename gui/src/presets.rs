@@ -34,22 +34,14 @@ pub const ADVISES: &str = "consult";
 pub const EDITS: &str = "delegate";
 pub const INSIDE: &str = "native";
 
-/// All Codex helpers run under a single account in the box.
-pub fn server_conflict<'a>(roles: impl Iterator<Item = &'a Role> + Clone) -> bool {
-    let account = roles.clone().skip(1).flat_map(|r| &r.targets)
-        .find(|t| t.agent == "codex" && !t.accounts.is_empty());
-    account.is_some_and(|pinned| roles.flat_map(|r| &r.targets)
-        .any(|t| t.agent == "codex" && t.accounts != pinned.accounts))
-}
-
 /// A native helper runs in whichever session becomes the lead, including fallbacks.
-pub fn join_problem(lead: &Role, helper: &Role, server: impl Fn(&Rung) -> Option<String>) -> Option<&'static str> {
+pub fn join_problem(lead: &Role, helper: &Role) -> Option<&'static str> {
     let [target] = helper.targets.as_slice() else { return Some("Remove the helper’s fallbacks first") };
     if lead.targets.is_empty() || lead.targets.iter().any(|t| t.agent != target.agent) {
         return Some("Use the same agent as the lead and all its fallbacks");
     }
-    if lead.targets.iter().any(|t| server(t) != server(target)) {
-        return Some("Choose the same model server as the lead and all its fallbacks");
+    if !target.accounts.is_empty() && lead.targets.iter().any(|t| t.accounts != target.accounts) {
+        return Some("Use the same account as the lead and all its fallbacks, or leave it unpinned");
     }
     if target.agent == "antigravity" && (!target.model.is_empty() || !target.effort.is_empty()) {
         return Some("Use the lead’s default model and effort for Antigravity");
@@ -148,14 +140,11 @@ mod tests {
             }).collect(),
             ..Default::default()
         };
-        let conflict = |a: &[&str], b: &[&str]| server_conflict([&role(a), &role(b)].into_iter());
-        assert!(conflict(&["codex"], &["codex@openrouter"]));
-        assert!(conflict(&["claude"], &["codex@openrouter", "codex@other"]));
-        assert!(!conflict(&["claude"], &["codex@openrouter"]));
-        assert!(!conflict(&["codex@openrouter"], &["codex@openrouter"]));
-        let problem = |lead: &[&str], helper: &[&str]| join_problem(&role(lead), &role(helper), |r| r.accounts.first().cloned());
+        let problem = |lead: &[&str], helper: &[&str]| join_problem(&role(lead), &role(helper));
+        assert!(problem(&["codex@work"], &["codex@personal"]).is_some());
+        assert!(problem(&["codex@work", "codex@home"], &["codex@work"]).is_some());
         assert!(problem(&["claude", "codex"], &["claude"]).is_some());
-        assert!(problem(&["codex@openrouter"], &["codex"]).is_some());
+        assert!(problem(&["codex@openrouter"], &["codex"]).is_none());
         assert!(problem(&["codex@openrouter"], &["codex@openrouter"]).is_none());
         assert!(problem(&["codex"], &["codex", "codex"]).is_some());
         assert!(problem(&["claude", "claude"], &["claude"]).is_none());

@@ -152,7 +152,7 @@ func (a *app) applyPinnedPreset(p *preset.Preset, lead string) error {
 				return fmt.Errorf("preset %s first lead rung %s: %w", p.Name, first.String(), err)
 			}
 		}
-		if acct != "" || p.HelperServer() != "" {
+		if acct != "" || len(p.HelperPins()) != 0 {
 			repo, err := box.ResolveRepo(a.cfg.RepoOverride)
 			if err != nil {
 				return err

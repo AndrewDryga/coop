@@ -12706,15 +12706,11 @@ impl Shell {
         (self.run_account, self.run_model, self.run_effort, self.run_speed) = self.named_choices(&self.run_target.clone(), dir, picked);
     }
 
-    /// The agent to use in place of `target` when `target` cannot run: an agent with no account
-    /// signed in, or a preset that names one. `None` when it can run, and when no account is
-    /// signed in at all, where the pickers lead to the sign-in instead.
+    /// A missing preset can bind paid accounts. Leave it selected through
+    /// cache reloads and let the launch report any problem with that preset.
     fn usable_agent(&self, target: &str, dir: &str) -> Option<String> {
-        if self.pick_forced {
-            return None;
-        }
-        let needs = self.presets_for(dir).and_then(|presets| presets.get(target));
-        usable_agent(target, self.is_preset(dir, target), needs.map(|p| p.agents.as_slice()), &self.signed_in)
+        if self.pick_forced || self.is_preset(dir, target) { return None }
+        usable_agent(target, &self.signed_in)
     }
 
     /// The open menu can belong to a different project from the saved picker.
@@ -16162,18 +16158,11 @@ pub(crate) fn run_logged(op: &Op, step: &Step, nth: usize) -> i32 {
 
 pub type RunChoices = (Option<String>, Option<String>, Option<String>, Speed);
 
-/// The agent to start in place of `target`, when `target` has no account signed in: the first
-/// agent that has one. `needs` is the agents a preset runs, when they are known. `None` leaves
-/// the pick as it is: it can run, or nothing is signed in and a sign-in comes first.
-fn usable_agent(target: &str, preset: bool, needs: Option<&[String]>, signed_in: &[String]) -> Option<String> {
+/// Substitute only a built-in provider without a signed-in account.
+fn usable_agent(target: &str, signed_in: &[String]) -> Option<String> {
+    if !matches!(target, "claude" | "codex" | "antigravity" | "grok") { return None }
     let first = signed_in.first()?;
-    let runs = match (preset, needs) {
-        (true, Some(needs)) => needs.iter().all(|agent| signed_in.contains(agent)),
-        // A preset whose agents are not read yet is left alone.
-        (true, None) => true,
-        (false, _) => signed_in.iter().any(|agent| agent == target),
-    };
-    (!runs).then(|| first.clone())
+    (!signed_in.iter().any(|agent| agent == target)).then(|| first.clone())
 }
 
 fn run_choices_file() -> std::path::PathBuf {
@@ -16740,16 +16729,12 @@ mod pick_tests {
         let only_codex = ["codex".to_string()];
         let both = ["claude".to_string(), "codex".to_string()];
         // The built-in start, or a saved choice whose account is gone.
-        assert_eq!(usable_agent("claude", false, None, &only_codex), Some("codex".into()));
+        assert_eq!(usable_agent("missing-preset", &only_codex), None);
+        assert_eq!(usable_agent("claude", &only_codex), Some("codex".into()));
         // A pick that can run stays, also when it is not the first one signed in.
-        assert_eq!(usable_agent("codex", false, None, &both), None);
+        assert_eq!(usable_agent("codex", &both), None);
         // With no account at all there is nothing to change to: the sign-in comes first.
-        assert_eq!(usable_agent("claude", false, None, &[]), None);
-        // A preset runs only when every agent it names is signed in.
-        let needs = ["codex".to_string(), "claude".to_string()];
-        assert_eq!(usable_agent("frontier", true, Some(&needs), &only_codex), Some("codex".into()));
-        assert_eq!(usable_agent("frontier", true, Some(&needs), &both), None);
-        assert_eq!(usable_agent("frontier", true, None, &only_codex), None);
+        assert_eq!(usable_agent("claude", &[]), None);
     }
 }
 

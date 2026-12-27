@@ -60,8 +60,9 @@ func (a *app) acpPresetNetworkTargets(p *preset.Preset) []agents.Target {
 		for _, lead := range leads {
 			add(lead)
 			for _, provider := range p.RunnableRoleAgents() {
-				account := p.RoleAccount(provider, a.cfg.ActiveProfile(provider), lead)
-				add(agents.Target{Provider: provider, Accounts: []string{account}})
+				for _, account := range p.RoleAccounts(provider, a.cfg.ActiveProfile(provider), lead) {
+					add(agents.Target{Provider: provider, Accounts: []string{account}})
+				}
 			}
 		}
 	}

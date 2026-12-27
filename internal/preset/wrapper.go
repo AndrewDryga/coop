@@ -223,11 +223,15 @@ exec </dev/null
 
 load_target() {
 	target=$1
+	client=${target%%@*}
+	COOP_CODEX_SLOT=
+	if [ "$client" != "$target" ]; then COOP_CODEX_SLOT=${target##*@}; fi
+	export COOP_CODEX_SLOT
 	effort=
-	case "$target" in
-	*/*) effort=${target##*/} ;;
+	case "$client" in
+	*/*) effort=${client##*/} ;;
 	esac
-	head=${target%%/*}
+	head=${client%%/*}
 	model=
 	case "$head" in
 	*:*) agent=${head%%:*}; model=${head#*:} ;;

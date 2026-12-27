@@ -62,3 +62,42 @@ func TestDesktopPresets(t *testing.T) {
 		t.Fatalf("offered to edit it: %+v", p)
 	}
 }
+
+func TestDesktopMixedCodexPreset(t *testing.T) {
+	old := secretSaveHasTerminal
+	secretSaveHasTerminal = func() bool { return false }
+	t.Cleanup(func() { secretSaveHasTerminal = old })
+	a := &app{cfg: &config.Config{BoxHome: t.TempDir()}}
+	save := func(op string, f desktopPresetForm) {
+		t.Helper()
+		body, err := json.Marshal(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := captureStdout(t, func() { _, _ = a.cmdDesktopPresets([]string{op}, strings.NewReader(string(body))) })
+		if !strings.Contains(out, `"saved":true`) {
+			t.Fatal(out)
+		}
+	}
+	role := func(name, mode, model, account string) desktopPresetRole {
+		return desktopPresetRole{Name: name, Mode: mode, Targets: []desktopTarget{{Agent: "codex", Model: model, Accounts: []string{account}}}}
+	}
+	save("new", desktopPresetForm{To: "mixed", Lead: role("", "", "kimi-pro-latest", "openrouter")})
+	p := a.desktopPresets(nil)[0]
+	save("save", desktopPresetForm{Name: p.Name, Digest: p.Digest, Lead: p.Lead, Roles: []desktopPresetRole{
+		role("thinker", "consult", "glm", "openrouter"), role("worker", "delegate", "deepseek-flash", "openrouter"), role("critic", "consult", "gpt-6.3-astra", "personal"),
+	}})
+	p = a.desktopPresets(nil)[0]
+	if p.Error != "" || len(p.Roles) != 3 || p.Lead.Targets[0].Accounts[0] != "openrouter" {
+		t.Fatalf("reload: %+v", p)
+	}
+	for _, r := range p.Roles {
+		want := "openrouter"
+		if r.Name == "critic" {
+			want = "personal"
+		}
+		if r.Targets[0].Accounts[0] != want {
+			t.Fatalf("wrong account: %+v", r)
+		}
+	}
+}

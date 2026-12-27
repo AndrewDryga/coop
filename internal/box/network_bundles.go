@@ -117,6 +117,13 @@ func networkTargetsForProvider(cfg *config.Config, spec RunSpec, provider string
 	if len(targets) == 0 {
 		targets = append(targets, agents.Target{Provider: provider, Accounts: []string{cfg.ActiveProfile(provider)}})
 	}
+	if provider == agents.ServerProvider && spec.Preset != nil {
+		for _, pin := range spec.Preset.HelperPins() {
+			if pin.Provider == provider && !slices.ContainsFunc(targets, func(t agents.Target) bool { return t.Account() == pin.Account() }) {
+				targets = append(targets, pin)
+			}
+		}
+	}
 	return targets
 }
 

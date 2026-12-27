@@ -121,7 +121,7 @@ func TestConsultRoleDoesNotInheritAdHocPeerModel(t *testing.T) {
 	writeConsultWrapper(t, wrapper)
 	argsLog := filepath.Join(dir, "args")
 	codex := `#!/bin/sh
-printf '%s\n' "$@" > "$ARGS_LOG"
+printf '%s\n' "$COOP_CODEX_SLOT" "$@" > "$ARGS_LOG"
 printf '%s\n' \
 '{"type":"thread.started","thread_id":"role-thread"}' \
 '{"type":"item.completed","item":{"type":"agent_message","text":"ROLE_REPLY"}}' \
@@ -139,7 +139,7 @@ printf '%s\n' \
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(),
 		"PATH="+dir+":"+os.Getenv("PATH"), "TMPDIR="+dir, "ARGS_LOG="+argsLog,
-		"COOP_PEERS=codex", "COOP_CONSULT_"+key+"_TARGETS=codex",
+		"COOP_PEERS=codex", "COOP_CONSULT_"+key+"_TARGETS=codex@aabb",
 		"COOP_PEER_MODEL_CODEX=raw-peer-model",
 	)
 	if out, err := cmd.CombinedOutput(); err != nil {
@@ -148,6 +148,18 @@ printf '%s\n' \
 	args, err := os.ReadFile(argsLog)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if !strings.HasPrefix(string(args), "aabb\n") || strings.Contains(string(args), "@aabb") {
+		t.Fatalf("slot not separated: %s", args)
+	}
+	for _, slot := range []string{"aabb", "ccdd"} {
+		next := exec.Command(wrapper, role, "--continue", "next")
+		next.Dir = dir
+		next.Env = append(cmd.Env, "COOP_CONSULT_"+key+"_TARGETS=codex@"+slot)
+		out, err := next.CombinedOutput()
+		if slot == "aabb" && err != nil || slot == "ccdd" && (err == nil || !strings.Contains(string(out), "target changed")) {
+			t.Fatalf("slot %s: %v %s", slot, err, out)
+		}
 	}
 	if strings.Contains(string(args), "raw-peer-model") {
 		t.Fatalf("blank role target inherited an ad-hoc peer model:\n%s", args)

@@ -17,9 +17,10 @@ list, or surface-specific target shape.
   fans out over every runnable account for its provider; a non-rotating launch uses the provider's
   default account. An account-pinned target selects exact accounts.
 - A native role has one target because the provider's native subagent hook cannot fail over.
-  Consult and delegate roles may have ordered target ladders. Roles use the run's login.
-  A configured model server binds one Codex account and an explicit model alias. All Codex
-  targets in a box with a server-backed helper must use that same server account.
+  Consult and delegate roles may have ordered target ladders. An unpinned target inherits
+  the run’s account. A separate Codex process can select one named account per target.
+  Preserve that selection through project approval, launch, fallback and resume. A server
+  target must use an alias from the selected account’s catalog.
 - A direct agent, fork, or ACP launch accepts one positional target or preset. A preset contributes
   its full lead ladder and roles; there is no fork- or editor-specific target schema.
 - Loop orchestration has preflight, work, between, signoff, and verify stages. `work.agent` accepts
@@ -55,6 +56,10 @@ stages, and nonexistent flag tombstones, putting current fallback and provider p
 Related: [[loop-failover-profiles]] and [[credentials-not-profiles]].
 
 ## Changelog
+
+- 2026-12-27 — Checked mixed-account selection across Loadout, CLI, ACP, loops, consult,
+  delegate and controller export. Only a role joining the lead must share its login.
+  Controller grants still provide one account per provider.
 
 - 2026-12-27 — Checked helper and lead ladders across CLI, loop, editor and preset editing.
   Updated the starter preset and agent guide to distinguish server targets from ordinary logins.

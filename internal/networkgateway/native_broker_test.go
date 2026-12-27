@@ -291,3 +291,87 @@ func TestNativeBrokerDynamicRoutesAndQueryContracts(t *testing.T) {
 		}
 	}
 }
+
+func TestSharedCodexEndpointDispatchesEachRequest(t *testing.T) {
+	client := func(name string) *nativeTransportFixture {
+		f := newNativeTransportFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/discovery" {
+				if r.Header.Get("Authorization") != "" {
+					t.Error("public discovery carried an account token")
+				}
+				_, _ = io.WriteString(w, name)
+				return
+			}
+			if r.Header.Get("Authorization") != "Bearer private-"+name || r.Header.Get("ChatGPT-Account-ID") != name {
+				t.Error("another account reached this upstream")
+			}
+			_, _ = io.WriteString(w, name)
+		}), func(o *NativeBrokerOrigin) {
+			o.AccountHeaders["ChatGPT-Account-ID"] = name
+			for i := range o.Requests {
+				o.Requests[i].ClientMarker = "public-" + name
+			}
+			o.Requests = append(o.Requests, NativeBrokerRequestLine{Method: "GET", Path: "/discovery", CredentialFree: true})
+		})
+		f.change(func(s *NativeAccessSnapshot) { s.Credential = "private-" + name; s.Revision++ })
+		return f
+	}
+	a, b := client("one"), client("two")
+	front, err := sharedNativeEndpoint(t.Context(), []*NativeBroker{a.broker, b.broker}, http.NotFoundHandler())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer front.Close()
+	a.proxy = httptest.NewServer(front)
+	defer a.proxy.Close()
+	check := func(want string, names ...string) {
+		req, err := http.NewRequestWithContext(t.Context(), "GET", "https://example.com/http", nil)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		for _, name := range names {
+			req.Header.Add("Authorization", "Bearer public-"+name)
+		}
+		res, err := a.client.Do(req)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer res.Body.Close()
+		body, err := io.ReadAll(res.Body)
+		if err != nil || res.ProtoMajor != 2 || (want == "" && res.StatusCode < 400) || (want != "" && string(body) != want) {
+			t.Errorf("selectors %v: got %d %q, %v", names, res.StatusCode, body, err)
+		}
+	}
+	check("one", "one")
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Go(func() { check("one", "one") })
+		wg.Go(func() { check("two", "two") })
+	}
+	wg.Wait()
+	check("")
+	check("", "unknown")
+	check("", "one", "two")
+	if err := b.broker.Close(); err != nil {
+		t.Fatal(err)
+	}
+	check("", "two")
+	check("one", "one")
+	request, err := http.NewRequestWithContext(t.Context(), "GET", "https://example.com/discovery", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	response, err := a.client.Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != 200 {
+		t.Fatalf("public discovery after revocation: %d", response.StatusCode)
+	}
+	if a.forwarded.Load() != 7 || b.forwarded.Load() != 4 {
+		t.Fatal("unexpected requests upstream")
+	}
+}

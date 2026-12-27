@@ -36,7 +36,7 @@ explicit model never depends on it.
 An explicit peer may name the lead provider. Its `COOP_PEER_*` defaults resolve from the peer
 target, while the lead's native environment and effort validation resolve from the run config.
 Credential mounts remain deduplicated, but direct peer authorization retains the explicitly
-named primary. One account per provider means that peer shares the selected lead account.
+named primary. An explicit peer shares the selected lead account.
 Rotating launch validation checks each concrete lead account on a cloned config; a peer on a
 different-provider rung still needs its ordinary account. Filtered ACP admission and child bindings
 resolve same-provider peers to that concrete lead account, never an unrelated supervisor default.
@@ -54,11 +54,15 @@ adds levels such as `ultra` per model) and Grok (free-form `--reasoning-effort`)
 A helper that selects a configured model server carries one Codex account and an
 explicit model alias. Check the account with project selections, including when
 the lead has no account pin. Supervisor admission can include multiple possible
-accounts. Each concrete box has one home per client. Bind the helper server on
-a run-local configuration and pass just the provider, alias and effort to the
-wrapper. Native helpers share every possible lead’s client and login.
+accounts. Separate Codex helper processes can select a named account. The host
+tags each resolved Codex rung with its account slot, including inherited targets.
+A consult can resume only on the same target. Native helpers share every
+possible lead’s client and login. Remote controller jobs retain a single binding
+per provider.
 
 ## Changelog
+
+- 2026-12-27 — Checked mixed Codex selection through both wrappers, rotation and ACP admission.
 
 - 2026-12-27 — Traced server-backed helpers through ACP, project selection, loop
   review, the account broker and both helper wrappers.

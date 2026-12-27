@@ -10,6 +10,7 @@ import (
 	"unicode"
 
 	"github.com/AndrewDryga/coop/internal/egress"
+	"github.com/pelletier/go-toml/v2"
 )
 
 // A Codex account can be bound on the host to an inference server that is not OpenAI's:
@@ -246,6 +247,45 @@ func codexBackendPlan(backend NativeBackend) (NativeBackendPlan, error) {
 			{Path: codexModelCatalog, Content: codexBackendCatalog(backend.Models, backend.Windows)},
 		},
 	}, nil
+}
+
+// CodexSlotConfig keeps the common managed layer in force. Its precedence
+// is higher than every home, so in a mixed run the account-specific settings
+// and catalog must go in each client's read-only generated config instead.
+func CodexSlotConfig(base, home string, files []SystemFile, secondary bool) ([]MCPMount, error) {
+	var cfg map[string]any
+	if err := toml.Unmarshal([]byte(base), &cfg); err != nil {
+		return nil, err
+	}
+	if secondary {
+		// The lead's route, defaults and priority billing are not transferable.
+		for _, key := range []string{"model", "model_reasoning_effort", "service_tier", "model_provider", "model_providers", "model_catalog_json", "profile", "profiles"} {
+			delete(cfg, key)
+		}
+	}
+	var out []MCPMount
+	for _, file := range files {
+		switch file.Path {
+		case codexManagedConfig:
+			var overlay map[string]any
+			if err := toml.Unmarshal([]byte(file.Content), &overlay); err != nil {
+				return nil, err
+			}
+			for _, key := range []string{"model_provider", "model_providers", "web_search"} {
+				cfg[key] = overlay[key]
+			}
+			cfg["model_catalog_json"] = home + "/coop-models.json"
+		case codexModelCatalog:
+			out = append(out, MCPMount{BoxPath: home + "/coop-models.json", Content: file.Content})
+		default:
+			return nil, errors.New("unexpected Codex backend file")
+		}
+	}
+	raw, err := toml.Marshal(cfg)
+	if err != nil {
+		return nil, err
+	}
+	return append([]MCPMount{{BoxPath: home + "/config.toml", Content: string(raw)}}, out...), nil
 }
 
 // codexBackendCatalog is the model catalog the box's client reads in place of OpenAI's, so each of

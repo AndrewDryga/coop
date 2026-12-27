@@ -1290,8 +1290,9 @@ const acpChildStopGrace = 30 * time.Second
 const acpAccountBindingsEnv = "COOP_ACP_ACCOUNTS"
 
 type acpAccountBinding struct {
-	Account string `json:"account"`
-	Default string `json:"default"`
+	Helpers []string `json:"helpers,omitempty"`
+	Account string   `json:"account"`
+	Default string   `json:"default"`
 }
 
 // applyACPAccountBindings restores the supervisor's exact provider/account
@@ -1347,8 +1348,11 @@ func validateACPAccountBindings(cfg *config.Config, spec box.RunSpec, bindings m
 		}
 	}
 	if spec.Preset != nil {
-		if server := spec.Preset.HelperServer(); server != "" && cfg.ActiveProfile(agents.ServerProvider) != server {
-			return errors.New("the preset's model server changed after ACP approval")
+		for _, pin := range spec.Preset.HelperPins() {
+			binding := bindings[pin.Provider]
+			if pin.Account() != binding.Account && !slices.Contains(binding.Helpers, pin.Account()) {
+				return errors.New("the preset's helper account changed after ACP approval")
+			}
 		}
 		for _, provider := range spec.Preset.RunnableRoleAgents() {
 			if err := add(provider); err != nil {
@@ -1383,7 +1387,10 @@ func (a *app) acpFilteredSpawnScope(lead agents.Target, presetName string) ([]ag
 	}
 	bind := func(provider, account string) error {
 		binding := acpAccountBinding{Account: account, Default: a.cfg.DefaultProfileOf(provider)}
-		if existing, ok := bindings[provider]; ok && existing != binding {
+		if existing, ok := bindings[provider]; ok {
+			if existing.Account == account {
+				return nil
+			}
 			return fmt.Errorf("filtered ACP selected two %s accounts (%q and %q) for one child", provider, existing.Account, account)
 		}
 		bindings[provider] = binding
@@ -1420,9 +1427,15 @@ func (a *app) acpFilteredSpawnScope(lead agents.Target, presetName string) ([]ag
 	}
 	targets = append(targets, a.acpPresetNetworkTargets(p)...)
 	for _, provider := range p.RunnableRoleAgents() {
-		account := p.RoleAccount(provider, a.cfg.ActiveProfile(provider), lead)
-		if err := bind(provider, account); err != nil {
-			return nil, nil, err
+		for _, account := range p.RoleAccounts(provider, a.cfg.ActiveProfile(provider), lead) {
+			if b, ok := bindings[provider]; ok && b.Account != account && provider == agents.ServerProvider && slices.ContainsFunc(p.HelperPins(), func(t agents.Target) bool {
+				return t.Provider == provider && t.Account() == account
+			}) {
+				b.Helpers = append(b.Helpers, account)
+				bindings[provider] = b
+			} else if err := bind(provider, account); err != nil {
+				return nil, nil, err
+			}
 		}
 	}
 	return targets, bindings, nil

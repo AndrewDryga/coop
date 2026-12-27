@@ -416,3 +416,42 @@ if coop_role_quarantined codex:model; then exit 42; fi
 		t.Fatalf("empty peer file was treated as quarantined: %v\n%s", err, out)
 	}
 }
+
+func TestCodexSecondaryHome(t *testing.T) {
+	dir := t.TempDir()
+	var setup string
+	for _, f := range (codexAgent{}).UpdateControls().Files {
+		if f.Path == codexNativeCLISetup {
+			setup = f.Content
+		}
+	}
+	if setup == "" {
+		t.Fatal("no client setup")
+	}
+	setup = strings.NewReplacer("/etc/codex/slots/", dir+"/", "/tmp/coop-codex-", dir+"/home-").Replace(setup)
+	for _, slot := range []string{"ab", "cd"} {
+		if err := os.Mkdir(filepath.Join(dir, slot), 0700); err != nil {
+			t.Fatal(err)
+		}
+		for _, file := range []string{"config.toml", "auth.json"} {
+			if err := os.WriteFile(filepath.Join(dir, slot, file), []byte(slot), 0400); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for _, slot := range []string{"ab", "cd", "ab", "ef"} {
+		cmd := exec.Command("sh", "-ec", setup+`
+test "$CODEX_SQLITE_HOME" = "$CODEX_HOME"
+test "$(cat "$CODEX_HOME/config.toml")" = "$slot"
+test "$(cat "$CODEX_HOME/auth.json")" = "$slot"
+echo session > "$CODEX_HOME/history"
+case "$slot" in
+  ab) test "$CODEX_API_KEY" = "coop-native-codex-v1-ab" ;;
+  cd) test -z "${CODEX_API_KEY:-}" ;;
+esac`)
+		cmd.Env = []string{"PATH=/usr/bin:/bin", "CODEX_API_KEY=primary", "COOP_CODEX_ab=apikey", "COOP_CODEX_cd=chatgpt", "COOP_CODEX_SLOT=" + slot}
+		if output, err := cmd.CombinedOutput(); (err != nil) != (slot == "ef") {
+			t.Fatalf("slot %s: %v %s", slot, err, output)
+		}
+	}
+}

@@ -1976,7 +1976,9 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 	// no grant for, or through the provider's own bundle.
 	var providers []string
 	for _, account := range accounts {
-		providers = append(providers, account.provider)
+		if !slices.Contains(providers, account.provider) {
+			providers = append(providers, account.provider)
+		}
 	}
 	sections.internet(cfg, spec, policy, providers, brokerPlan.mcpServerNames()...)
 	if policy == nil {
@@ -2108,6 +2110,12 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		}
 		if genErr != nil {
 			return -1, fmt.Errorf("assemble MCP config for %s: %w", name, genErr)
+		}
+		if name == agents.ServerProvider && spec.native != nil && !spec.Login {
+			wiring.Mounts, genErr = spec.native.codexMounts(wiring.Mounts, cfg.HomeInBox)
+			if genErr != nil {
+				return -1, genErr
+			}
 		}
 		if name == spec.Agent {
 			leadWiring = wiring
@@ -4158,8 +4166,17 @@ func resolvedRoleTargetList(cfg *config.Config, role *preset.Role) string {
 	targets := resolvedRoleTargets(cfg, role)
 	parts := make([]string, len(targets))
 	for i, target := range targets {
-		// Account selection is complete. The wrapper only accepts provider, model and effort.
-		target.Accounts = nil
+		// Raw profile names can contain whitespace. Continuation and
+		// quarantine must still distinguish otherwise identical rungs.
+		if target.Provider == agents.ServerProvider {
+			account := target.Account()
+			if account == "" {
+				account = cfg.ActiveProfile(target.Provider)
+			}
+			target.Accounts = []string{codexSlot(account)}
+		} else {
+			target.Accounts = nil
+		}
 		parts[i] = target.String()
 	}
 	return strings.Join(parts, " ")
@@ -4171,11 +4188,16 @@ func resolvedRoleTargetList(cfg *config.Config, role *preset.Role) string {
 func resolvedRoleTargets(cfg *config.Config, role *preset.Role) []agents.Target {
 	targets := slices.Clone(role.Targets)
 	for i := range targets {
-		if targets[i].Model == "" {
-			targets[i].Model = cfg.ModelFor(targets[i].Provider)
+		t := &targets[i]
+		model, effort := cfg.ModelFor, cfg.EffortFor
+		if t.Provider == agents.ServerProvider && t.Account() != "" && t.Account() != cfg.ActiveProfile(t.Provider) {
+			model, effort = cfg.AgentModelDefault, cfg.AgentEffortDefault
 		}
-		if targets[i].Effort == "" {
-			targets[i].Effort = cfg.EffortFor(targets[i].Provider)
+		if t.Model == "" {
+			t.Model = model(t.Provider)
+		}
+		if t.Effort == "" {
+			t.Effort = effort(t.Provider)
 		}
 	}
 	return targets

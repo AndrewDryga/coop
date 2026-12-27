@@ -177,13 +177,17 @@ func TestHelperServerBoundBeforeNetworkAndWrapper(t *testing.T) {
 		t.Fatalf("scope = %v", got)
 	}
 	for _, role := range spec.Preset.Roles {
-		if got := resolvedRoleTargetList(selected, &role); got != "codex:coder" {
+		if got := resolvedRoleTargetList(selected, &role); got != "codex:coder@"+codexSlot("openrouter") {
 			t.Fatalf("wrapper = %q", got)
 		}
 	}
 	spec.Peers = []agents.Target{{Provider: "codex"}}
 	if _, err := helperConfig(cfg, spec); err == nil {
-		t.Fatal("changed a peer's account")
+		t.Fatal("accepted signed-out peer")
+	}
+	seedCanonicalFixture(t, cfg, "codex", cfg.ActiveProfile("codex"))
+	if cfg2, err := helperConfig(cfg, spec); err != nil || cfg2.ActiveProfile("codex") != cfg.ActiveProfile("codex") {
+		t.Fatalf("changed a peer's account: %v", err)
 	}
 	spec.Peers[0].Model = "coder"
 	if _, err := helperConfig(selected, spec); err != nil {
@@ -199,5 +203,86 @@ func TestHelperServerBoundBeforeNetworkAndWrapper(t *testing.T) {
 	spec.Preset.Roles[1].Targets[0].Model = "missing"
 	if _, err := NetworkProviderBundles(t.Context(), cfg, spec); err == nil || !strings.Contains(err.Error(), "writer") {
 		t.Fatalf("unknown model got %v", err)
+	}
+}
+
+func TestMixedCodexPresetAccounts(t *testing.T) {
+	cfg, spec := brokerFixture(t, "")
+	spec.Agent = "codex"
+	saveBackendFixture(t, cfg, "openrouter", agents.CodexOpenRouter, "", "router-private-key", map[string]string{"kimi": "org/kimi", "glm": "org/glm", "flash": "org/flash"})
+	seedCanonicalFixture(t, cfg, "codex", "personal")
+	seedCanonicalFixture(t, cfg, "codex", "work")
+	role := func(name, mode, model, account string) preset.Role {
+		return preset.Role{Name: name, Mode: mode, Targets: []agents.Target{{Provider: "codex", Model: model, Accounts: []string{account}}}}
+	}
+	spec.Preset = &preset.Preset{Name: "review", Roles: []preset.Role{
+		role("critic", preset.ModeConsult, "gpt-6.3-astra", "personal"),
+		role("thinker", preset.ModeConsult, "glm", "openrouter"),
+		role("worker", preset.ModeDelegate, "flash", "openrouter"),
+		role("reviewer", preset.ModeConsult, "gpt-6.3-astra", "work"),
+	}}
+	for _, lead := range []string{"openrouter", "personal"} {
+		t.Run(lead, func(t *testing.T) {
+			cfg := cfg.Clone()
+			cfg.SetActiveProfile("codex", lead)
+			selected, err := helperConfig(cfg, spec)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := NetworkProviderBundles(t.Context(), selected, spec); err != nil {
+				t.Fatal(err)
+			}
+			run := nativeBrokerPlanFixture(t, selected, spec)
+			if len(run.accounts) != 3 || run.accounts[0].account != lead {
+				t.Fatal("lost the lead or a helper")
+			}
+			wiring := agents.MCPConfig{Mounts: []agents.MCPMount{{BoxPath: cfg.HomeInBox + "/.codex/config.toml", Content: "service_tier = 'priority'\n[mcp_servers.example]\ncommand = 'example'\n"}}}
+			wiring.Mounts, err = run.codexMounts(wiring.Mounts, cfg.HomeInBox)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := run.accounts[0].agent.ACPMCPServers(wiring, "", os.LookupEnv); err != nil {
+				t.Fatal(err)
+			}
+			byPath := map[string]string{}
+			for _, m := range wiring.Mounts {
+				if strings.Contains(m.Content, "router-private-key") {
+					t.Fatal("exposed a server key")
+				}
+				byPath[m.BoxPath] = m.Content
+			}
+			guard, snapshots := nativeBrokerPreparedFixture(t, run)
+			if len(snapshots) != 3 {
+				t.Fatal("overlapping leases")
+			}
+			seen := map[string]bool{}
+			for i, c := range run.accounts {
+				dir := cfg.HomeInBox + "/.codex"
+				if i > 0 {
+					dir = "/etc/codex/slots/" + codexSlot(c.account)
+					if byPath[dir+"/auth.json"] == "" || strings.Contains(byPath[dir+"/config.toml"], "priority") {
+						t.Error("wrong helper settings")
+					}
+				}
+				settings := byPath[dir+"/config.toml"]
+				if !strings.Contains(settings, "mcp_servers") || strings.Contains(settings, "model_catalog_json") != (c.account == "openrouter") {
+					t.Errorf("wrong config for %s", c.account)
+				}
+				if seen[c.seed.Marker] || guard.Accounts[i].Binding.Account != c.account {
+					t.Fatal("ambiguous binding")
+				}
+				seen[c.seed.Marker] = true
+				assertNativePublicSeed(t, c.seed, "router-private-key")
+			}
+		})
+	}
+	cfg.SetActiveProfile("codex", "openrouter")
+	cfg.SetActiveModel("codex", "kimi")
+	if t0 := resolvedRoleTargets(cfg, &preset.Role{Targets: []agents.Target{{Provider: "codex", Accounts: []string{"personal"}}}})[0]; t0.Model == "kimi" {
+		t.Fatal("leaked lead alias")
+	}
+	spec.Preset.Roles[1].Targets[0].Model = "missing"
+	if _, err := helperConfig(cfg, spec); err == nil {
+		t.Fatal("unknown model accepted")
 	}
 }

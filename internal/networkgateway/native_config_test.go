@@ -11,6 +11,21 @@ func TestNativeRunConfigValidatesAccountAndOriginInventory(t *testing.T) {
 		run := strings.Repeat("a", 32)
 		return NativeRunConfig{Version: 1, RunID: run, Accounts: []NativeAccountConfig{{Binding: NativeBrokerBinding{RunID: run, Provider: "codex", Account: "selected", Epoch: 1}, Origins: []NativeOriginConfig{{Host: "api.example.com", Requests: []NativeBrokerRequestLine{{Method: "GET", Path: "/models", CredentialFree: true}}}}}}}
 	}
+	t.Run("shared Codex origin", func(t *testing.T) {
+		c := fresh()
+		extra := c.Accounts[0]
+		extra.Slot = strings.Repeat("b", 24)
+		extra.Binding.Account = "helper"
+		c.Accounts = append(c.Accounts, extra)
+		if err := validateNativeRunConfig(c, "", nil); err != nil {
+			t.Fatal(err)
+		}
+		extra.Binding.Account = "other"
+		c.Accounts = append(c.Accounts, extra)
+		if validateNativeRunConfig(c, "", nil) == nil {
+			t.Fatal("duplicate slot accepted")
+		}
+	})
 	for name, mutate := range map[string]func(*NativeRunConfig){
 		"version": func(c *NativeRunConfig) { c.Version = 2 }, "run syntax": func(c *NativeRunConfig) { c.RunID = "bad" }, "binding run": func(c *NativeRunConfig) { c.Accounts[0].Binding.RunID = strings.Repeat("b", 32) },
 		"epoch": func(c *NativeRunConfig) { c.Accounts[0].Binding.Epoch = 0 }, "account": func(c *NativeRunConfig) { c.Accounts[0].Binding.Account = "" }, "provider": func(c *NativeRunConfig) { c.Accounts[0].Binding.Provider = "" }, "provider syntax": func(c *NativeRunConfig) { c.Accounts[0].Binding.Provider = "Codex" },

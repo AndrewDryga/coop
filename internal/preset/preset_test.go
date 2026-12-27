@@ -132,7 +132,7 @@ func TestLoadValidation(t *testing.T) {
 		{"native role ladder rejected", "lead: {agent: claude}\nroles: {r: {mode: native, agent: [claude:sonnet, claude:opus]}}", nil, "Native subagents have no fallback"},
 		{"role ladder map entry rejected", "lead: {agent: claude}\nroles: {r: {mode: consult, agent: [codex, {p: antigravity}]}}", nil, "agent[1] must be a target"},
 		{"role agent map rejected", "lead: {agent: claude}\nroles: {r: {mode: consult, agent: {p: codex}}}", nil, "not a map"},
-		{"role account rejected", "lead: {agent: claude}\nroles: {r: {mode: consult, agent: codex@work}}", nil, "default account"},
+		{"role account rejected", "lead: {agent: claude}\nroles: {r: {mode: consult, agent: grok@work}}", nil, "default account"},
 		{"role credentials unknown", "lead: {agent: claude}\nroles: {r: {mode: consult, agent: codex, credentials: [work]}}", nil, "could not read this file as YAML"},
 		{"native under another provider's lead", "lead: {agent: claude}\nroles: {r: {mode: native, agent: codex}}", nil,
 			"r is a native codex subagent, but claude can lead this preset too, and a claude session cannot run a codex subagent. Make r mode: consult (it advises) or delegate (it edits files), or lead only with codex."},
@@ -667,18 +667,18 @@ func TestHelperServer(t *testing.T) {
 		{"claude", "openrouter:coder", "codex:mini@openrouter", true},
 		{"claude", "lab:coder", "grok", true},
 		{"openrouter:coder", "openrouter:mini", "grok", true},
-		{"[claude, codex]", "openrouter:coder", "grok", false},
-		{"codex@work", "openrouter:coder", "grok", false},
-		{"claude", "openrouter:coder", "lab:coder", false},
-		{"claude", "openrouter:coder", "codex", false},
+		{"[claude, codex]", "openrouter:coder", "grok", true},
+		{"codex@work", "openrouter:coder", "grok", true},
+		{"claude", "openrouter:coder", "lab:coder", true},
+		{"claude", "openrouter:coder", "codex", true},
 		{"claude", "openrouter", "grok", false},
-		{"claude", "codex:coder@work", "grok", false},
+		{"claude", "codex:coder@work", "grok", true},
 	} {
 		repo := writePreset(t, "team", "lead: {agent: "+tc.lead+"}\nroles:\n  writer: {mode: delegate, agent: "+tc.helper+"}\n  reader: {mode: consult, agent: "+tc.other+"}\n", nil)
 		p, err := Load(repo, "", "team")
 		if (err == nil) != tc.ok {
 			t.Errorf("%+v: %v", tc, err)
-		} else if tc.ok && p.RoleAccount("codex", "personal", p.Lead()) != p.Roles[0].Primary().Account() {
+		} else if tc.ok && !slices.Contains(p.RoleAccounts("codex", "personal", p.Lead()), p.Roles[0].Primary().Account()) {
 			t.Errorf("wrong account for %+v", tc)
 		}
 	}

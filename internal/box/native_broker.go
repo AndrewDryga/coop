@@ -6,6 +6,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/hex"
@@ -34,7 +35,14 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// The wrapper token is stable across retries and contains no account text.
+func codexSlot(account string) string {
+	key := sha256.Sum256([]byte(account))
+	return hex.EncodeToString(key[:12])
+}
+
 type nativeRunAccount struct {
+	slot              string
 	remote            *remoteNativeAccount
 	agent             agents.Agent
 	account           string
@@ -91,6 +99,9 @@ func planNativeAccounts(ctx context.Context, cfg *config.Config, rt runtime.Runt
 	if source, err := controllerModels(); err != nil {
 		return nil, err
 	} else if source != nil {
+		if len(runAccounts(cfg, spec, agents.ServerProvider)) > 1 {
+			return nil, errors.New("remote controller jobs require one Codex account")
+		}
 		return planRemoteNativeAccounts(ctx, cfg, spec, persistent, source)
 	}
 	run := &nativeRun{cfg: cfg.NativeAuthorityConfig(), runID: randid.Hex(16), filtered: cfg.Egress == "filtered"}
@@ -99,89 +110,110 @@ func planNativeAccounts(ctx context.Context, cfg *config.Config, rt runtime.Runt
 		if err := validateNativeOverrides(cfg, spec, ag); err != nil {
 			return nil, err
 		}
-		account := cfg.ActiveProfile(provider)
-		record, exists, err := ensureNativeAccount(ctx, cfg, ag, account)
-		if err != nil {
-			return nil, err
+		accounts := runAccounts(cfg, spec, provider)
+		if len(accounts) > networkgateway.MaxNativeAccounts {
+			return nil, fmt.Errorf("a run supports up to %d Codex accounts", networkgateway.MaxNativeAccounts)
 		}
-		if exists && record.Revoked {
-			return nil, removedAccountError(cfg, ag, account, fmt.Errorf("%s account %q was removed; use coop login", provider, account))
-		}
-		if exists {
-			// A failed renewal here stops the launch, so renew only an access that would not cover the
-			// deadline; renewing ahead is left to serve, which retries.
-			deadline := time.Now().Add(nativeRenewalDeadline)
-			record, err = renewNativeAccount(ctx, cfg, ag, account, deadline, deadline)
+		for i, account := range accounts {
+			slot := ""
+			if i != 0 {
+				slot = codexSlot(account)
+			}
+			record, exists, err := ensureNativeAccount(ctx, cfg, ag, account)
 			if err != nil {
-				// A refused grant is recorded by now, so an account that needs a sign-in says so in
-				// the words coop credentials uses for it.
-				if need := ProfileSignIn(cfg, provider, account, time.Now()); need != agents.SignedIn {
-					return nil, &agents.SignInError{Need: need, Target: provider + "@" + account, Err: err}
+				return nil, err
+			}
+			if exists && record.Revoked {
+				return nil, removedAccountError(cfg, ag, account, fmt.Errorf("%s account %q was removed; use coop login", provider, account))
+			}
+			if exists {
+				// A failed renewal here stops the launch, so renew only an access that would not cover the
+				// deadline; renewing ahead is left to serve, which retries.
+				deadline := time.Now().Add(nativeRenewalDeadline)
+				record, err = renewNativeAccount(ctx, cfg, ag, account, deadline, deadline)
+				if err != nil {
+					// A refused grant is recorded by now, so an account that needs a sign-in says so in
+					// the words coop credentials uses for it.
+					if need := ProfileSignIn(cfg, provider, account, time.Now()); need != agents.SignedIn {
+						return nil, &agents.SignInError{Need: need, Target: provider + "@" + account, Err: err}
+					}
+					return nil, fmt.Errorf("prepare %s account %q: %w", provider, account, err)
 				}
-				return nil, fmt.Errorf("prepare %s account %q: %w", provider, account, err)
 			}
-		}
-		var state agents.NativeCredentialState
-		if exists {
-			state, err = ag.NativeCredentials().Inspect(record.Artifacts, time.Now())
+			var state agents.NativeCredentialState
+			if exists {
+				state, err = ag.NativeCredentials().Inspect(record.Artifacts, time.Now())
+				if err != nil {
+					return nil, err
+				}
+			}
+			// Derive an environment overlay from this exact canonical epoch. A second
+			// authority read could mistake a concurrent host sign-in for an env key.
+			overlay, environment, err := nativeEnvironment(run.cfg, ag, account, state)
 			if err != nil {
 				return nil, err
 			}
-		}
-		// Derive an environment overlay from this exact canonical epoch. A second
-		// authority read could mistake a concurrent host sign-in for an env key.
-		overlay, environment, err := nativeEnvironment(run.cfg, ag, account, state)
-		if err != nil {
-			return nil, err
-		}
-		if !exists && !environment {
-			continue
-		}
-		if !exists {
-			record = &accountAuthority{Epoch: 1, Revision: 1, Selection: overlay.Selection, Principal: overlay.Principal}
-		}
-		native := ag.NativeCredentials()
-		if native.Broker.Seed == nil || native.Broker.Routes == nil {
-			return nil, fmt.Errorf("%s has no native broker contract", provider)
-		}
-		seed, err := native.Broker.Seed(record.Selection)
-		if err != nil {
-			return nil, err
-		}
-		if native.Broker.Env != nil {
-			env, err := native.Broker.Env(record.Selection, cfg.EffortFor(provider))
+			if !exists && !environment {
+				if len(accounts) > 1 {
+					return nil, fmt.Errorf("sign in to %s account %q before running this preset", provider, account)
+				}
+				continue
+			}
+			if !exists {
+				record = &accountAuthority{Epoch: 1, Revision: 1, Selection: overlay.Selection, Principal: overlay.Principal}
+			}
+			native := ag.NativeCredentials()
+			if native.Broker.Seed == nil || native.Broker.Routes == nil {
+				return nil, fmt.Errorf("%s has no native broker contract", provider)
+			}
+			seed, err := native.Broker.Seed(record.Selection)
+			if slot != "" {
+				seed, err = agents.CodexSlotSeed(record.Selection, slot)
+			}
 			if err != nil {
 				return nil, err
 			}
-			for key, value := range env {
-				seed.Env[key] = value
+			if native.Broker.Env != nil {
+				env, err := native.Broker.Env(record.Selection, cfg.EffortFor(provider))
+				if err != nil {
+					return nil, err
+				}
+				for key, value := range env {
+					seed.Env[key] = value
+				}
 			}
-		}
-		routes, files, err := nativeAccountRoutes(cfg, native, state, record.Selection)
-		if err != nil {
-			return nil, err
-		}
-		if persistent {
-			home, err := cfg.NativeHome(provider)
+			routes, files, err := nativeAccountRoutes(cfg, native, state, record.Selection)
 			if err != nil {
 				return nil, err
 			}
-			if err := prepareNativeAuth(ctx, home, native, &seed); err != nil {
-				return nil, fmt.Errorf("%s repository account state in %s (recovery custody: %s): %w", provider, home, filepath.Dir(home), err)
+			if slot != "" {
+				if state.Backend != nil && state.Backend.Loopback {
+					if _, used := run.localBackend(); used {
+						return nil, errors.New("use only one loopback model server in a preset")
+					}
+				}
+			} else if persistent {
+				home, err := cfg.NativeHome(provider)
+				if err != nil {
+					return nil, err
+				}
+				if err := prepareNativeAuth(ctx, home, native, &seed); err != nil {
+					return nil, fmt.Errorf("%s repository account state in %s (recovery custody: %s): %w", provider, home, filepath.Dir(home), err)
+				}
+			} else {
+				seed.StorageHostname, seed.StorageUsername = "coop-native-"+randid.Hex(12), "node"
 			}
-		} else {
-			seed.StorageHostname, seed.StorageUsername = "coop-native-"+randid.Hex(12), "node"
+			selected := &nativeRunAccount{slot: slot, agent: ag, account: account, record: record, seed: seed, routes: routes, files: files, backend: state.Backend}
+			if state.Backend != nil && !state.Backend.Keyless {
+				selected.backendKey = state.AccessToken
+			}
+			if !exists {
+				selected.ephemeral = &overlay
+			} else if environment {
+				selected.accessOverride = overlay.AccessToken
+			}
+			run.accounts = append(run.accounts, selected)
 		}
-		selected := &nativeRunAccount{agent: ag, account: account, record: record, seed: seed, routes: routes, files: files, backend: state.Backend}
-		if state.Backend != nil && !state.Backend.Keyless {
-			selected.backendKey = state.AccessToken
-		}
-		if !exists {
-			selected.ephemeral = &overlay
-		} else if environment {
-			selected.accessOverride = overlay.AccessToken
-		}
-		run.accounts = append(run.accounts, selected)
 	}
 	if len(run.accounts) == 0 {
 		return nil, nil
@@ -576,6 +608,36 @@ func mergeNativeSeed(destination, seed map[string]any) {
 	}
 }
 
+func (r *nativeRun) codexMounts(base []agents.MCPMount, home string) ([]agents.MCPMount, error) {
+	var clients []*nativeRunAccount
+	for _, account := range r.accounts {
+		if account.agent.Name() == agents.ServerProvider {
+			clients = append(clients, account)
+		}
+	}
+	if len(clients) < 2 {
+		return base, nil
+	}
+	if len(base) != 1 || base[0].BoxPath != home+"/.codex/config.toml" {
+		return nil, errors.New("missing Codex client settings")
+	}
+	var mounts []agents.MCPMount
+	for _, client := range clients {
+		dir := home + "/.codex"
+		if client.slot != "" {
+			dir = "/etc/codex/slots/" + client.slot
+			mounts = append(mounts, agents.MCPMount{BoxPath: dir + "/auth.json", Content: string(client.seed.Files["auth.json"])})
+		}
+		files, err := agents.CodexSlotConfig(base[0].Content, dir, client.files, client.slot != "")
+		if err != nil {
+			return nil, err
+		}
+		mounts = append(mounts, files...)
+		client.files = nil
+	}
+	return mounts, nil
+}
+
 func (r *nativeRun) agentArgs(artifacts compositionArtifactOps, apple bool) ([]string, error) {
 	if r == nil {
 		return nil, nil
@@ -608,6 +670,13 @@ func (r *nativeRun) agentArgs(artifacts compositionArtifactOps, apple bool) ([]s
 		args = append(args, "--kernel-arg", "sysctl.net.ipv4.ip_unprivileged_port_start=0", "-v", path+":/etc/hosts:ro")
 	}
 	for _, account := range r.accounts {
+		if account.slot != "" {
+			args = append(args, "-e", "COOP_CODEX_"+account.slot+"="+account.seed.Env["COOP_NATIVE_CODEX_FAMILY"])
+			continue
+		}
+		if account.agent.Name() == agents.ServerProvider {
+			args = append(args, "-e", "COOP_CODEX_PRIMARY="+codexSlot(account.account))
+		}
 		keys := make([]string, 0, len(account.seed.Env))
 		for key := range account.seed.Env {
 			keys = append(keys, key)
@@ -718,6 +787,9 @@ func (r *nativeRun) downloads() []networkgateway.CredentialBrokerRoute {
 		return routes
 	}
 	for _, account := range r.accounts {
+		if account.slot != "" {
+			continue
+		}
 		for _, download := range account.agent.CredentialBroker().Downloads {
 			if download.GitRepository == "" {
 				continue
@@ -738,6 +810,9 @@ func (r *nativeRun) gitRewrites() map[string]string {
 		return out
 	}
 	for _, account := range r.accounts {
+		if account.slot != "" {
+			continue
+		}
 		for _, download := range account.agent.CredentialBroker().Downloads {
 			if download.GitRepository != "" {
 				out[download.GitRepository] = "http://" + networkgateway.NativeProxyAddress + strings.TrimPrefix(download.GitRepository, "https://"+download.Upstream)
@@ -798,7 +873,7 @@ func (r *nativeRun) prepare(ctx context.Context, parent string) error {
 		if err != nil {
 			return err
 		}
-		selected := networkgateway.NativeAccountConfig{Relay: account.remote != nil, Binding: networkgateway.NativeBrokerBinding{
+		selected := networkgateway.NativeAccountConfig{Slot: account.slot, Relay: account.remote != nil, Binding: networkgateway.NativeBrokerBinding{
 			RunID: r.runID, Provider: account.agent.Name(), Account: account.account, Epoch: account.epoch()}}
 		for _, host := range r.origins() {
 			if !r.filtered && publicDownloadOrigin(account.routes, host) {
@@ -993,7 +1068,8 @@ func (r *nativeRun) publish(account *nativeRunAccount, record *accountAuthority,
 	defer clear(data)
 	// The guard mounts the containing directory, so it observes rename, not a
 	// stale file-bind inode. Loss of the host publisher expires the last lease.
-	err = config.WriteFileAtomicMode(filepath.Join(r.dir, account.agent.Name()+".json"), data, 0444)
+	file := networkgateway.NativeAccountConfig{Slot: account.slot, Binding: snapshot.Binding}
+	err = config.WriteFileAtomicMode(filepath.Join(r.dir, file.SnapshotFile()), data, 0444)
 	if err == nil {
 		account.invalid = snapshot.Revoked
 		if !snapshot.Revoked {

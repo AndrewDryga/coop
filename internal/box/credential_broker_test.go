@@ -56,12 +56,15 @@ func nativeBrokerPreparedFixture(t *testing.T, run *nativeRun) (networkgateway.N
 		t.Fatal(err)
 	}
 	snapshots := map[string]networkgateway.NativeAccessSnapshot{}
-	for _, account := range run.accounts {
+	for i, selected := range cfg.Accounts {
 		var snapshot networkgateway.NativeAccessSnapshot
-		if err := json.Unmarshal(mustReadFile(t, filepath.Join(run.dir, account.agent.Name()+".json")), &snapshot); err != nil {
+		if err := json.Unmarshal(mustReadFile(t, filepath.Join(run.dir, selected.SnapshotFile())), &snapshot); err != nil {
 			t.Fatal(err)
 		}
-		snapshots[account.agent.Name()] = snapshot
+		if snapshot.Binding.Account != run.accounts[i].account {
+			t.Fatal("wrong account snapshot")
+		}
+		snapshots[strings.TrimSuffix(selected.SnapshotFile(), ".json")] = snapshot
 	}
 	return cfg, snapshots
 }

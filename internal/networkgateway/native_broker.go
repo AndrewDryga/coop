@@ -262,7 +262,33 @@ type nativeBrokerOrigin struct {
 	refused              bool
 }
 
+type sharedOrigin struct {
+	selectors map[string]*NativeBroker
+	public    []*NativeBroker
+}
+
+func (s sharedOrigin) selectAccount(host string, request *http.Request) *NativeBroker {
+	switch auth := request.Header.Values("Authorization"); len(auth) {
+	case 1:
+		return s.selectors[auth[0]]
+	case 0:
+		// An unsigned discovery request belongs to no single login.
+		// Only a live broker declaring that exact public route may serve it.
+		for _, b := range s.public {
+			for _, route := range b.origins[host].routes {
+				if route.line.CredentialFree && route.line.matches(request) && !b.isStopped() {
+					return b
+				}
+			}
+		}
+	}
+	return nil
+}
+
 type NativeBroker struct {
+	// For shared Codex origins TLS belongs to the run. The request's public
+	// selector chooses an account, whose own lease still gates each request.
+	shared          map[string]sharedOrigin
 	binding         NativeBrokerBinding
 	load            func(context.Context) (NativeAccessSnapshot, error)
 	fallback        http.Handler
@@ -301,12 +327,8 @@ func NewNativeBroker(parent context.Context, binding NativeBrokerBinding, origin
 		binding.Provider == "" || binding.Account == "" || binding.Epoch == 0 {
 		return nil, Failure("native_broker_configuration_invalid")
 	}
-	ctx, cancel := context.WithCancel(parent)
-	b := &NativeBroker{binding: binding, load: load, fallback: fallback, origins: map[string]nativeBrokerOrigin{},
-		ctx: ctx, cancel: cancel, input: &nativeBrokerListener{accepted: make(chan net.Conn, maxCredentialBrokerFlows),
-			done: make(chan struct{}), ready: make(chan struct{})},
-		conns: make(chan struct{}, maxCredentialBrokerFlows), requests: make(chan struct{}, maxCredentialBrokerFlows),
-		active: map[*nativeBrokerConn]struct{}{}}
+	b := nativeEndpoint(parent, fallback)
+	b.binding, b.load = binding, load
 	fail := func() (*NativeBroker, error) {
 		b.stopProtected("configuration_invalid", 0, 0, 0)
 		return nil, Failure("native_broker_configuration_invalid")
@@ -504,18 +526,10 @@ func NewNativeBroker(parent context.Context, binding NativeBrokerBinding, origin
 		}
 		b.origins[host] = origin
 	}
-	b.server = &http.Server{Handler: http.HandlerFunc(b.serveNative), BaseContext: func(net.Listener) context.Context { return b.ctx },
-		TLSConfig:         &tls.Config{MinVersion: tls.VersionTLS12, NextProtos: []string{"h2", "http/1.1"}},
-		ReadHeaderTimeout: 5 * time.Second, IdleTimeout: time.Minute, MaxHeaderBytes: 1 << 20}
 	if _, err := b.current(); err != nil {
 		return nil, err
 	}
-	b.workers.Add(2)
-	go func() {
-		defer b.workers.Done()
-		_ = b.server.Serve(b.input)
-		b.stopProtected("server_stopped", 0, 0, 0)
-	}()
+	b.workers.Add(1)
 	go func() {
 		defer b.workers.Done()
 		ticker := time.NewTicker(100 * time.Millisecond)
@@ -532,6 +546,29 @@ func NewNativeBroker(parent context.Context, binding NativeBrokerBinding, origin
 				}
 			}
 		}
+	}()
+	return b.listen()
+}
+
+func nativeEndpoint(parent context.Context, fallback http.Handler) *NativeBroker {
+	ctx, cancel := context.WithCancel(parent)
+	b := &NativeBroker{fallback: fallback, origins: map[string]nativeBrokerOrigin{},
+		ctx: ctx, cancel: cancel, input: &nativeBrokerListener{accepted: make(chan net.Conn, maxCredentialBrokerFlows),
+			done: make(chan struct{}), ready: make(chan struct{})},
+		conns: make(chan struct{}, maxCredentialBrokerFlows), requests: make(chan struct{}, maxCredentialBrokerFlows),
+		active: map[*nativeBrokerConn]struct{}{}}
+	b.server = &http.Server{Handler: http.HandlerFunc(b.serveNative), BaseContext: func(net.Listener) context.Context { return b.ctx },
+		TLSConfig:         &tls.Config{MinVersion: tls.VersionTLS12, NextProtos: []string{"h2", "http/1.1"}},
+		ReadHeaderTimeout: 5 * time.Second, IdleTimeout: time.Minute, MaxHeaderBytes: 1 << 20}
+	return b
+}
+
+func (b *NativeBroker) listen() (*NativeBroker, error) {
+	b.workers.Add(1)
+	go func() {
+		defer b.workers.Done()
+		_ = b.server.Serve(b.input)
+		b.stopProtected("server_stopped", 0, 0, 0)
 	}()
 	select {
 	case <-b.input.ready:
@@ -670,9 +707,11 @@ func (b *NativeBroker) ServeHTTP(w http.ResponseWriter, request *http.Request) {
 			b.refuse(w, request, host, "native_broker_connect_refused", "native CONNECT refused")
 			return
 		}
-		if _, err := b.current(); err != nil {
-			b.refuse(w, request, host, safeReason(err), "native account unavailable")
-			return
+		if b.shared == nil {
+			if _, err := b.current(); err != nil {
+				b.refuse(w, request, host, safeReason(err), "native account unavailable")
+				return
+			}
 		}
 	}
 	select {
@@ -754,6 +793,19 @@ func (b *NativeBroker) serveNative(w http.ResponseWriter, request *http.Request)
 		}
 		b.refuse(w, request, host, "native_broker_origin_refused", "native origin refused")
 		return
+	}
+	if choices, shared := b.shared[host]; shared {
+		account := choices.selectAccount(host, request)
+		if account == nil {
+			b.refuse(w, request, host, "native_broker_account_refused", "native account selector refused")
+			return
+		}
+		ctx, cancel := context.WithCancel(request.Context())
+		defer cancel()
+		stop := context.AfterFunc(account.ctx, cancel)
+		defer stop()
+		request = request.WithContext(ctx)
+		b, origin = account, account.origins[host]
 	}
 	for name, expected := range origin.clientAccountHeaders {
 		values := request.Header.Values(name)

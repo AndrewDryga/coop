@@ -53,22 +53,16 @@ func PresetAccounts(cfg *config.Config, repo string, p *preset.Preset) []Project
 
 // SelectedPresetAccounts includes the server a helper uses even when the lead is unpinned.
 func SelectedPresetAccounts(cfg *config.Config, source string, p *preset.Preset) []ProjectAccount {
-	return append(ProjectAccounts(cfg, source, p.LeadTargets), ProjectAccounts(cfg, source, helperTargets(p))...)
+	return append(ProjectAccounts(cfg, source, p.LeadTargets), ProjectAccounts(cfg, source, p.HelperPins())...)
 }
 
-func helperTargets(p *preset.Preset) []agents.Target {
-	if server := p.HelperServer(); server != "" {
-		return []agents.Target{{Provider: agents.ServerProvider, Accounts: []string{server}}}
-	}
-	return nil
-}
-
-// CheckHelperAccount checks the server separately. A missing helper must never be
-// pruned as if it were an optional rung in the lead's fallback ladder.
+// CheckHelperAccount checks each selection independently, so ladder pruning
+// cannot hide an unavailable or unapproved helper behind a working sibling.
 func CheckHelperAccount(cfg *config.Config, repo, source string, p *preset.Preset) error {
-	if targets := helperTargets(p); len(targets) != 0 {
-		_, err := ApprovedProjectLadder(cfg, repo, source, targets)
-		return err
+	for _, t := range p.HelperPins() {
+		if _, err := ApprovedProjectLadder(cfg, repo, source, []agents.Target{t}); err != nil {
+			return err
+		}
 	}
 	return nil
 }

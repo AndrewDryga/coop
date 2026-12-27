@@ -88,7 +88,7 @@ func (p JobPreset) Recipe(leadTargets []string, readOnly bool) (*preset.Preset, 
 }
 
 // PresetAccounts returns the active lead and the exact accounts used by its roles,
-// in recipe order. The box mounts one account for each provider. Native peers
+// in recipe order. A controller job grants one account per provider. Native peers
 // inherit the lead's login, including when the lead rotates to another rung.
 func PresetAccounts(recipe *preset.Preset, lead agent.Target) ([]agent.Target, error) {
 	selected := map[string]string{lead.Provider: lead.Account()}
@@ -97,7 +97,7 @@ func PresetAccounts(recipe *preset.Preset, lead agent.Target) ([]agent.Target, e
 		for _, peer := range role.Targets {
 			if account, exists := selected[peer.Provider]; exists {
 				if account != peer.Account() {
-					return nil, fmt.Errorf("role %q requests a different %s account in the same box", role.Name, peer.Provider)
+					return nil, fmt.Errorf("role %q requests a different %s account, but remote controller jobs require one account per provider", role.Name, peer.Provider)
 				}
 				continue
 			}

@@ -304,6 +304,16 @@ func commandExitCode(err error) int {
 	return 1
 }
 
+func TestDelegateCodexAccountSlot(t *testing.T) {
+	h := newDelegateHarness(t)
+	h.env = append(h.env, "COOP_DELEGATE_FAST_TARGETS=codex:flash@abcd")
+	h.stub("codex", "echo slot-$COOP_CODEX_SLOT")
+	out, code := h.run("fast", "Make the change")
+	if code != 0 || !strings.Contains(out, "slot-abcd") {
+		t.Fatalf("delegate %d: %s", code, out)
+	}
+}
+
 func TestDelegateWrapperFallsBackOnRateLimit(t *testing.T) {
 	h := newDelegateHarness(t)
 	calls := filepath.Join(h.dir, "calls")

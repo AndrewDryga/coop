@@ -112,49 +112,65 @@ func mountedWritables(cfg *config.Config, spec RunSpec) []mountedWritable {
 	return out
 }
 
-// A box has one home per client. Bind the server on a private copy before
-// network admission and mounting, without changing the next lead's login.
+// Preserve the lead (or peer) login. A helper-only provider uses an
+// inherited account first, otherwise the first explicit pin. No spare default.
 func helperConfig(cfg *config.Config, spec RunSpec) (*config.Config, error) {
-	if spec.ControllerJob || spec.Preset == nil {
-		return cfg, nil // a controller job already has its frozen account projection
-	}
-	server := spec.Preset.HelperServer()
-	if server == "" {
+	if spec.Preset == nil || spec.ControllerJob {
 		return cfg, nil
 	}
 	const provider = agents.ServerProvider
-	if !spec.NetworkAdmission && runPrimary(spec) == provider && cfg.ActiveProfile(provider) != server {
-		return nil, fmt.Errorf("the lead and its helpers must share the Codex server %q", server)
-	}
-	for _, peer := range spec.Peers {
-		if spec.NetworkAdmission || peer.Provider != provider {
-			continue
-		}
-		// A plain --peer uses the account already selected for this run.
-		account := peer.Account()
-		if len(peer.Accounts) == 0 {
-			account = cfg.ActiveProfile(provider)
-		}
-		if len(peer.Accounts) > 1 || account != server {
-			return nil, fmt.Errorf("the peer and its helpers must share the Codex server %q", server)
+	lead := agents.Target{Provider: runPrimary(spec)}
+	lead.Accounts = []string{cfg.ActiveProfile(lead.Provider)}
+	if !spec.NetworkAdmission {
+		if err := spec.Preset.CheckAccount(lead); err != nil {
+			return nil, err
 		}
 	}
-	backend := AccountBackend(cfg, provider, server)
-	if backend == nil {
-		return nil, fmt.Errorf("preset %s needs the model server %q", spec.Preset.Name, server)
+	accounts := spec.Preset.RoleAccounts(provider, cfg.ActiveProfile(provider), lead)
+	hasPeer := slices.ContainsFunc(spec.Peers, func(t agents.Target) bool { return t.Provider == provider })
+	if len(accounts) != 0 && lead.Provider != provider && (!hasPeer || spec.NetworkAdmission) && accounts[0] != cfg.ActiveProfile(provider) {
+		cfg = cfg.Clone()
+		cfg.SetActiveProfile(provider, accounts[0])
 	}
-	for _, role := range spec.Preset.Roles {
-		for _, target := range role.Targets {
-			if target.Provider == provider && (target.Account() != server || backend.Models[target.Model] == "") {
-				return nil, fmt.Errorf("choose a model from %s for helper %s", server, role.Name)
+	if !spec.NetworkAdmission && len(runAccounts(cfg, spec, provider)) > 1 && !ProfileAuthed(cfg, provider, cfg.ActiveProfile(provider)) {
+		return nil, fmt.Errorf("sign in to Codex account %q before running this preset", cfg.ActiveProfile(provider))
+	}
+	for _, r := range spec.Preset.Roles {
+		for _, t := range r.Targets {
+			// Admission covers every possible lead. Only the child knows
+			// the active account inherited by an unpinned role.
+			if t.Provider != provider || spec.NetworkAdmission && t.Account() == "" {
+				continue
+			}
+			account := t.Account()
+			if account == "" {
+				account = cfg.ActiveProfile(provider)
+			}
+			if t.Account() != "" && !ProfileAuthed(cfg, provider, account) {
+				return nil, fmt.Errorf("helper %s needs Codex account %q", r.Name, account)
+			}
+			backend, known := AccountBackendKnown(cfg, provider, account)
+			if !known {
+				return nil, fmt.Errorf("cannot read account for helper %s", r.Name)
+			}
+			if backend != nil && (backend.Models[t.Model] == "" || t.Fast) {
+				return nil, fmt.Errorf("choose a model from %s for helper %s", account, r.Name)
 			}
 		}
 	}
-	if cfg.ActiveProfile(provider) != server {
-		cfg = cfg.Clone()
-		cfg.SetActiveProfile(provider, server)
-	}
 	return cfg, nil
+}
+
+func runAccounts(cfg *config.Config, spec RunSpec, provider string) []string {
+	accounts := []string{cfg.ActiveProfile(provider)}
+	if provider == agents.ServerProvider {
+		for _, t := range spec.Preset.HelperPins() {
+			if t.Provider == provider && !slices.Contains(accounts, t.Account()) {
+				accounts = append(accounts, t.Account())
+			}
+		}
+	}
+	return accounts
 }
 
 // credentialScope is the set of agents whose credential home (~/.<name>) and env-file API key a
