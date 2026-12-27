@@ -6503,34 +6503,41 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         "a press in a task's side panel gives Up and Down back to the page",
         window.update(cx, |s, window, _| s.task.is_some() && !s.rail_focus.is_focused(window)).unwrap_or(false),
     );
-    // A need Up or Down chooses in a list longer than the window comes fully into view, at the
-    // bottom and at the top.
-    let _ = window.update(cx, |shell, window, cx| {
+    // Filter to a kind the simulation never changes. Otherwise the first or last row
+    // can disappear or change identity when a simulated fork finishes.
+    let need = |n: usize| model::Need {
+        kind: model::NeedKind::Disk, title: format!("Self-test need {n}"), project: "atlas-api".into(),
+        detail: String::new(), since: None, action: "Show storage", argv: Vec::new(), task: None, fork: None,
+    };
+    let filter = window.update(cx, |shell, window, cx| {
         shell.task = None;
-        shell.demo.update(|w| {
-            // Give the rows their own identity so a simulated fork finishing cannot remove them.
-            w.needs.extend((1..=30).map(|n| model::Need {
-                kind: model::NeedKind::Review, title: format!("Self-test need {n}"), project: "atlas-api".into(),
-                detail: String::new(), since: None, action: "Review", argv: Vec::new(), task: None, fork: None,
-            }));
-        });
+        shell.demo.update(|w| w.needs.extend((1..=30).map(need)));
         shell.go(Page::Needs, cx);
         shell.need_cursor = None;
         window.blur(cx);
-    });
-    send(cx, Vec::new());
-    let in_view = async |cx: &mut gpui::AsyncApp| {
+        shell.needs_kind.replace(model::NeedKind::Disk)
+    }).ok().flatten();
+    let in_view = async |cx: &mut gpui::AsyncApp, n: usize| {
+        let expected = crate::ui::need_key(&need(n));
         let _ = crate::controls::take_place("chosen need");
-        draw_until(any, cx, "the chosen need is fully in view", |cx| {
+        let mut bounds = None;
+        let shown = draw_until(any, cx, &format!("need {n} is fully in view"), |cx| {
             let row = crate::controls::take_place("chosen need");
-            let view = window.update(cx, |s, _, _| s.scroll("needs").handle.bounds()).ok();
-            matches!((row, view), (Some(row), Some(view)) if row.size.height > px(0.)
+            bounds = window.update(cx, |s, _, _| {
+                let handle = s.scroll("needs").handle;
+                (s.need_cursor.as_ref() == Some(&expected), row, handle.bounds(), handle.offset(), handle.max_offset())
+            }).ok();
+            matches!(bounds, Some((true, Some(row), view, _, max)) if max.y > px(0.) && row.size.height > px(0.)
                 && row.top() >= view.top() - px(1.) && row.bottom() <= view.bottom() + px(1.))
-        }).await
+        }).await;
+        if !shown {
+            println!("     need {n} selected, row, viewport, offset and max: {bounds:?}");
+        }
+        shown
     };
+    send(cx, Vec::new());
     key(cx, "up");
-    let bottom = in_view(cx).await;
-    // From the list's end, so the first need starts out of view.
+    check("Up brings the last need fully into view", in_view(cx, 30).await);
     let _ = window.update(cx, |shell, _, _| {
         shell.need_cursor = None;
         let handle = shell.scroll("needs").handle;
@@ -6538,9 +6545,9 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     });
     send(cx, Vec::new());
     key(cx, "down");
-    let top = in_view(cx).await;
-    check("a need chosen with Up or Down is in view, at the bottom and the top of a long list", bottom && top);
+    check("Down brings the first need fully into view", in_view(cx, 1).await);
     let _ = window.update(cx, |shell, _, _| {
+        shell.needs_kind = filter;
         shell.demo.update(|w| w.needs.retain(|n| !n.title.starts_with("Self-test need")));
     });
     // The checks after these read the page and the open item they had.
