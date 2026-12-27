@@ -295,7 +295,7 @@ func (e *EditorCheckout) PolicyChanged(ctx context.Context) (bool, error) {
 		return false, ErrHostFilesChanged
 	}
 	edits := e.g.draft.edits
-	snap, err := captureRememberedFilesystemSnapshot(ctx, e.g.parent, edits.authority.profile, nil, edits.views...)
+	snap, err := captureSourceSnapshot(ctx, e.g.parent, edits.authority.profile, edits.views...)
 	if err != nil {
 		return false, err
 	}

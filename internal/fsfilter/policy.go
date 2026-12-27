@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"path"
-	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -158,42 +157,64 @@ func (p Policy) Compile(root uint32) (map[PathKey]uint32, error) {
 		return nil, errors.New("filesystem policy exceeds its admission bounds")
 	}
 	compiled := make(map[PathKey]uint32)
-	for i, entry := range slices.Concat(p.Entries, p.Reserved) {
-		allowed := Secret | ReadOnly | Frozen
-		if entry.Flags&Secret != 0 {
-			allowed |= LocalFolder
-		}
-		if i >= len(p.Entries) {
-			allowed = ReadOnly | Frozen
-		}
-		if entry.Flags == Folder {
-			allowed = Folder
-		}
-		if len(entry.Path) >= 4096 || entry.Path == "." || entry.Path != path.Clean(entry.Path) || strings.HasPrefix(entry.Path, "/") || entry.Path == ".." || strings.HasPrefix(entry.Path, "../") || entry.Flags == 0 || entry.Flags&^allowed != 0 {
-			return nil, fmt.Errorf("invalid filesystem policy entry %q", entry.Path)
-		}
-		parts := strings.Split(entry.Path, "/")
-		if len(parts) >= MaxDepth {
-			return nil, fmt.Errorf("filesystem policy path exceeds %d components: %s", MaxDepth-1, entry.Path)
-		}
-		key := PathKey{A: nameSeedA, B: nameSeedB, Root: root}
-		for i, part := range parts {
-			if len(part) > MaxName || !utf8.ValidString(part) || strings.IndexByte(part, 0) >= 0 {
-				return nil, fmt.Errorf("unsupported filesystem name in %q", entry.Path)
-			}
-			key = appendName(key, NameFingerprint(part, p.Profile))
-			flags := uint32(Custody)
-			if i == len(parts)-1 {
-				flags = entry.kernelFlags()
-			}
-			compiled[key] |= flags
-			if len(compiled) > MaxPaths {
-				return nil, errors.New("filesystem policy and ancestors exceed admission bounds")
-			}
-		}
+	if err := p.checkEntries(root, compiled); err != nil {
+		return nil, err
 	}
 	if err := p.compileIgnore(root, compiled); err != nil {
 		return nil, err
 	}
 	return compiled, nil
+}
+
+// ValidateSource checks every entry in the host inventory, including
+// objects omitted from a private copy. It never builds a kernel map for
+// that host tree. The mounted copy still needs a full Compile.
+func (p Policy) ValidateSource() error {
+	if err := p.checkEntries(0, nil); err != nil {
+		return err
+	}
+	return p.compileIgnore(1, make(map[PathKey]uint32))
+}
+
+func (p Policy) checkEntries(root uint32, compiled map[PathKey]uint32) error {
+	for group, entries := range [][]Entry{p.Entries, p.Reserved} {
+		for _, entry := range entries {
+			allowed := Secret | ReadOnly | Frozen
+			if entry.Flags&Secret != 0 {
+				allowed |= LocalFolder
+			}
+			if group == 1 {
+				allowed = ReadOnly | Frozen
+			}
+			if entry.Flags == Folder {
+				allowed = Folder
+			}
+			if len(entry.Path) >= 4096 || entry.Path == "." || entry.Path != path.Clean(entry.Path) || strings.HasPrefix(entry.Path, "/") || entry.Path == ".." || strings.HasPrefix(entry.Path, "../") || entry.Flags == 0 || entry.Flags&^allowed != 0 {
+				return fmt.Errorf("invalid filesystem policy entry %q", entry.Path)
+			}
+			parts := strings.Split(entry.Path, "/")
+			if len(parts) >= MaxDepth {
+				return fmt.Errorf("filesystem policy path exceeds %d components: %s", MaxDepth-1, entry.Path)
+			}
+			key := PathKey{A: nameSeedA, B: nameSeedB, Root: root}
+			for i, part := range parts {
+				if len(part) > MaxName || !utf8.ValidString(part) || strings.IndexByte(part, 0) >= 0 {
+					return fmt.Errorf("unsupported filesystem name in %q", entry.Path)
+				}
+				if compiled == nil {
+					continue
+				}
+				key = appendName(key, NameFingerprint(part, p.Profile))
+				flags := uint32(Custody)
+				if i == len(parts)-1 {
+					flags = entry.kernelFlags()
+				}
+				compiled[key] |= flags
+				if len(compiled) > MaxPaths {
+					return errors.New("filesystem policy and ancestors exceed admission bounds")
+				}
+			}
+		}
+	}
+	return nil
 }

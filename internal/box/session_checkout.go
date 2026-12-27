@@ -180,15 +180,15 @@ func openSessionDraft(cfg *config.Config, rt runtime.Runtime, spec RunSpec, chec
 	return g, run, checkpoint, nil
 }
 
-// A fresh editor gets one clean attempt after a desktop refresh or
-// concurrent commit. Never retry a saved checkout or a cleanup failure.
+// A fresh editor gets one clean attempt after a desktop refresh, protection
+// change or concurrent commit. Never retry a saved checkout or a cleanup failure.
 func openDraftWithRetry(spec RunSpec, checkpoint *SessionCheckpoint, base *localGitBase, open func() (*GateCheckout, RunSpec, error)) (*GateCheckout, RunSpec, error) {
 	g, run, err := open()
 	if err == nil || checkpoint.Name != "" || !editorKind(spec.ActivityKind) || spec.Ctx.Err() != nil {
 		return g, run, err
 	}
 	cause := soleCheckoutError(err)
-	if cause == ErrDesktopBriefChanged {
+	if _, changed := cause.(admissionChange); changed || cause == ErrDesktopBriefChanged {
 		g, run, err = open()
 		return g, run, soleCheckoutError(err)
 	}

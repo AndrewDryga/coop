@@ -2,7 +2,7 @@
 name: ignored-hidden-paths
 description: keep tracked editor settings writable for Git review and isolate ignored hidden paths without opening their siblings
 scope: security
-sources: [internal/box/ignored_patterns.go, internal/box/ignore_budget_test.go, internal/box/ignored_hidden.go, internal/box/ignored_share.go, internal/box/ignored_hidden_test.go, internal/box/filesystem_live_test.go, internal/fsfilter/assets/filter.c, internal/cli/net_approve.go]
+sources: [internal/box/filesystem_snapshot.go, internal/box/source_edits_test.go, internal/box/source_edits.go, internal/fsfilter/policy.go, internal/box/ignored_patterns.go, internal/box/ignore_budget_test.go, internal/box/ignored_hidden.go, internal/box/ignored_share.go, internal/box/ignored_hidden_test.go, internal/box/filesystem_live_test.go, internal/fsfilter/assets/filter.c, internal/cli/net_approve.go]
 check: "go test ./internal/box -run 'TestIgnoredHidden|TestIgnoreBudgetLocation'"
 updated: 2026-12-27
 ---
@@ -22,7 +22,14 @@ Test the combined rules of real projects, including nested ignore files and glob
 Keep the existing work and map limits. Compare new names against Git and verify the same
 decisions in a live box. Never require a project to rewrite its rules to fit a new compiler.
 
+Distinguish a private copy from a mounted root. Keep the link itself out of the copy,
+check hidden aliases, and reserve missing destinations against publication and sync.
+An ignored build directory must not prevent an independent checkout from opening.
+
 ## Changelog
+
+- 2026-12-27 — Traced editor, worker, service and review captures. Checked generated links,
+  explicit secrets, direct mounts and retargeted files.
 
 - 2026-12-27 — Checked 21 registered checkouts. Combined Phoenix and Terraform patterns
   stopped four from compiling. All now fit and the other 17 kept their transition tables.

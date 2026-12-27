@@ -217,3 +217,23 @@ func TestNormalizeNameASCII(t *testing.T) {
 		}
 	}
 }
+
+func TestSourceValidationKeepsMountedBounds(t *testing.T) {
+	p := Policy{Entries: make([]Entry, MaxPaths+1)}
+	for i := range p.Entries {
+		p.Entries[i] = Entry{"hidden/build", Secret}
+	}
+	if err := p.ValidateSource(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.Compile(1); err == nil {
+		t.Fatal("unbounded mounted policy")
+	}
+	p.Entries[MaxPaths].Path = "../outside"
+	if err := p.ValidateSource(); err == nil {
+		t.Fatal("ignored an invalid late entry")
+	}
+	if err := (Policy{Ignored: []IgnoreStep{{}}}).ValidateSource(); err == nil {
+		t.Fatal("invalid source ignore table")
+	}
+}

@@ -39,6 +39,7 @@ type sourcePolicy struct {
 	hidden          ignoreMachine
 	flags           map[string]uint32
 	review, private map[string]bool
+	linkTargets     map[string]bool
 	defaults        map[string]uint32
 	inputs          map[string][32]byte
 	excludes        func(string) (bool, error)
@@ -56,7 +57,7 @@ func sourceHooks(tree *hostFileTree, named gitTargets) gitTargets {
 }
 
 func sourceRules(s *filesystemSnapshot, private []string) (sourcePolicy, error) {
-	p := sourcePolicy{profile: s.policy.Profile, git: s.gitPaths, flags: map[string]uint32{}, excludes: shadowpath.NewDecider(s.root)}
+	p := sourcePolicy{linkTargets: s.linkTargets, profile: s.policy.Profile, git: s.gitPaths, flags: map[string]uint32{}, excludes: shadowpath.NewDecider(s.root)}
 	p.review, p.private = map[string]bool{}, map[string]bool{}
 	// Tracked hook folders are editable inside the private checkout.
 	// Include them here even when mount policy needs no generated copy.
@@ -185,7 +186,7 @@ func (p sourcePolicy) eligible(name string, review bool) bool {
 		return false
 	}
 	normalized := fsfilter.NormalizeName(name, p.profile)
-	if normalized == "" || !fs.ValidPath(normalized) {
+	if normalized == "" || !fs.ValidPath(normalized) || p.linkTargets[normalized] {
 		return false
 	}
 	for rel := normalized; rel != "."; rel = path.Dir(rel) {
@@ -291,7 +292,12 @@ func sourceDigest(s *filesystemSnapshot, p sourcePolicy, legacyBrief bool) strin
 			delete(flags, name)
 		}
 	}
-	body, _ := json.Marshal([]any{s.root, s.policy.Profile, s.policy.Ignored, flags, s.shared, p.git, s.taskViews})
+	inputs := []any{s.root, s.policy.Profile, s.policy.Ignored, flags, s.shared, p.git, s.taskViews}
+	// Unaffected drafts must keep their original identity.
+	if len(p.linkTargets) > 0 {
+		inputs = append(inputs, p.linkTargets)
+	}
+	body, _ := json.Marshal(inputs)
 	sum := sha256.Sum256(body)
 	return hex.EncodeToString(sum[:])
 }
@@ -323,7 +329,7 @@ func openSourceBaseline(ctx context.Context, host, work, stage string, views, pr
 	if err != nil {
 		return nil, err
 	}
-	s, err := captureRememberedFilesystemSnapshot(ctx, host, ignoredProfile(host), nil, views...)
+	s, err := captureSourceSnapshot(ctx, host, ignoredProfile(host), views...)
 	if err != nil {
 		return nil, err
 	}
@@ -578,7 +584,7 @@ func (e *sourceEdits) reconcileAt(ctx context.Context, names []string, observed 
 		}
 	}
 	host := e.roots[0].Name()
-	s, err := captureRememberedFilesystemSnapshot(ctx, host, e.authority.profile, nil, e.views...)
+	s, err := captureSourceSnapshot(ctx, host, e.authority.profile, e.views...)
 	if err != nil {
 		return result, err
 	}

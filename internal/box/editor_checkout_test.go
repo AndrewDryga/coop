@@ -533,7 +533,7 @@ func TestDesktopBriefRefreshDuringCheckout(t *testing.T) {
 }
 
 func TestDesktopBriefRetryLimits(t *testing.T) {
-	for _, test := range []string{"repeated refresh", "saved", "canceled", "cleanup failed", "shell", "unrelated"} {
+	for _, test := range []string{"repeated refresh", "changed paths", "changed file", "saved", "canceled", "cleanup failed", "shell", "unrelated"} {
 		t.Run(test, func(t *testing.T) {
 			spec := RunSpec{Ctx: t.Context(), ActivityKind: forkspace.ExecutionACP}
 			var checkpoint SessionCheckpoint
@@ -542,6 +542,10 @@ func TestDesktopBriefRetryLimits(t *testing.T) {
 			switch test {
 			case "repeated refresh":
 				want = 2
+			case "changed paths":
+				failure, want = admissionChange(""), 2
+			case "changed file":
+				failure, want = admissionChange(".editor/build/cache"), 2
 			case "saved":
 				checkpoint.Name = "existing"
 			case "canceled":

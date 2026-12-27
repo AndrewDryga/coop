@@ -22,18 +22,28 @@ import (
 	"github.com/AndrewDryga/coop/internal/ui"
 )
 
-func captureRememberedFilesystemSnapshot(ctx context.Context, root string, profile fsfilter.Profile, grants []string, taskViews ...string) (snapshot *filesystemSnapshot, err error) {
+func captureRememberedFilesystemSnapshot(ctx context.Context, root string, profile fsfilter.Profile, grants []string, taskViews ...string) (*filesystemSnapshot, error) {
+	return snapshotScope{}.remembered(ctx, root, profile, grants, taskViews...)
+}
+
+// A private copy omits hidden objects before populating the workspace.
+// Its host source is never the tree mounted into the box.
+func captureSourceSnapshot(ctx context.Context, root string, profile fsfilter.Profile, taskViews ...string) (*filesystemSnapshot, error) {
+	return snapshotScope{sourceOnly: true}.remembered(ctx, root, profile, nil, taskViews...)
+}
+
+func (scope snapshotScope) remembered(ctx context.Context, root string, profile fsfilter.Profile, grants []string, taskViews ...string) (snapshot *filesystemSnapshot, err error) {
 	err = withHiddenFilesLock(ctx, root, func() error {
 		var captureErr error
-		gate := gateCheckoutForRoot(ctx, root)
-		scope, _ := ctx.Value(isolatedServiceParentKey{}).(gateMountScope)
-		shares := scope.shares
-		if gate != nil {
-			shares = gate.shares
+		scope.gateCheckout = gateCheckoutForRoot(ctx, root)
+		parent, _ := ctx.Value(isolatedServiceParentKey{}).(gateMountScope)
+		scope.shares = parent.shares
+		if scope.gateCheckout != nil {
+			scope.shares = scope.gateCheckout.shares
 		} else if plans := shadowPlansFrom(ctx); plans != nil && plans.view != nil && plans.view.workspace() == root {
-			shares = &plans.view.shares
+			scope.shares = &plans.view.shares
 		}
-		snapshot, captureErr = captureRootSnapshot(root, profile, grants, nil, gate, shares, taskViews...)
+		snapshot, captureErr = scope.capture(root, profile, grants, nil, taskViews...)
 		if captureErr != nil {
 			return captureErr
 		}
@@ -134,16 +144,22 @@ type filesystemObject struct {
 	mode fs.FileMode
 }
 
-type filesystemSnapshot struct {
+type snapshotScope struct {
 	shares       *checkShares
 	gateCheckout *GateCheckout
-	taskViews    []string
-	shared       []string
-	root         string
-	policy       fsfilter.Policy
-	objects      map[string]filesystemObject
-	protected    map[fileIdentity]uint32
-	origins      rememberedHidden
+	sourceOnly   bool
+}
+
+type filesystemSnapshot struct {
+	snapshotScope
+	linkTargets map[string]bool
+	taskViews   []string
+	shared      []string
+	root        string
+	policy      fsfilter.Policy
+	objects     map[string]filesystemObject
+	protected   map[fileIdentity]uint32
+	origins     rememberedHidden
 	// hostFiles are the objects Claude Code protection labelled (claudeHostFiles), under any name,
 	// claudePaths the names it labelled them by, and claudeUnread the settings commands it could
 	// not read. claude is set when that protection applies to
@@ -194,11 +210,11 @@ func (s *filesystemSnapshot) secretPaths() map[string]bool {
 // directories: an already-existing hardlink outside a hidden directory must
 // inherit its protection. A later trusted-host reclassification needs admission.
 func captureFilesystemSnapshot(root string, profile fsfilter.Profile, grants []string, retained map[fileIdentity]uint32, taskViews ...string) (*filesystemSnapshot, error) {
-	return captureRootSnapshot(root, profile, grants, retained, nil, nil, taskViews...)
+	return snapshotScope{}.capture(root, profile, grants, retained, taskViews...)
 }
 
-func captureRootSnapshot(root string, profile fsfilter.Profile, grants []string, retained map[fileIdentity]uint32, gate *GateCheckout, shares *checkShares, taskViews ...string) (*filesystemSnapshot, error) {
-	if gate != nil {
+func (scope snapshotScope) capture(root string, profile fsfilter.Profile, grants []string, retained map[fileIdentity]uint32, taskViews ...string) (*filesystemSnapshot, error) {
+	if gate := scope.gateCheckout; gate != nil {
 		if root != gate.dir {
 			return nil, errors.New("wrong root for the private checkout")
 		}
@@ -206,7 +222,7 @@ func captureRootSnapshot(root string, profile fsfilter.Profile, grants []string,
 			return nil, err
 		}
 	}
-	s := &filesystemSnapshot{gateCheckout: gate, shares: shares, root: root, taskViews: slices.Clone(taskViews), policy: fsfilter.Policy{Profile: profile, Grants: slices.Clone(grants)}, objects: map[string]filesystemObject{}, protected: maps.Clone(retained), origins: rememberedHidden{}}
+	s := &filesystemSnapshot{snapshotScope: scope, root: root, taskViews: slices.Clone(taskViews), policy: fsfilter.Policy{Profile: profile, Grants: slices.Clone(grants)}, objects: map[string]filesystemObject{}, protected: maps.Clone(retained), origins: rememberedHidden{}}
 	before := loadHiddenFiles(root)
 	if s.protected == nil {
 		s.protected = map[fileIdentity]uint32{}
@@ -215,7 +231,7 @@ func captureRootSnapshot(root string, profile fsfilter.Profile, grants []string,
 	if err != nil {
 		return nil, err
 	}
-	inventory.gateCheckout, inventory.shares = gate, shares
+	inventory.gateCheckout, inventory.shares = scope.gateCheckout, scope.shares
 	s.objects = inventory.objects
 	flags, err := filesystemNamedFlags(root, inventory, before, profile, taskViews...)
 	if err != nil {
@@ -244,7 +260,7 @@ func captureRootSnapshot(root string, profile fsfilter.Profile, grants []string,
 			flags[rel] |= f
 		}
 	}
-	if err := hiddenLinksStayHidden(root, inventory, flags, profile); err != nil {
+	if err := s.hiddenLinksStayHidden(inventory, flags); err != nil {
 		return nil, err
 	}
 	// Grants are object authority. Policy files and directories cannot acquire it,
@@ -276,7 +292,12 @@ func captureRootSnapshot(root string, profile fsfilter.Profile, grants []string,
 	s.claudePaths = slices.Sorted(maps.Keys(claude.flags))
 	slices.SortFunc(s.policy.Entries, func(a, b fsfilter.Entry) int { return strings.Compare(a.Path, b.Path) })
 	slices.Sort(s.policy.Grants)
-	if _, err := s.policy.Compile(1); err != nil {
+	if scope.sourceOnly {
+		err = s.policy.ValidateSource()
+	} else {
+		_, err = s.policy.Compile(1)
+	}
+	if err != nil {
 		return nil, err
 	}
 	return s, nil
@@ -369,7 +390,8 @@ func foldedSecretName(name string, profile fsfilter.Profile) bool {
 // one (secret_target in filter.c). A link made before the launch, by hand or by a box under mount
 // protection, is refused here: a hidden link must lead to what this launch hides,
 // or to a name the filter would let the box link to.
-func hiddenLinksStayHidden(root string, inventory *filesystemInventory, flags map[string]uint32, profile fsfilter.Profile) error {
+func (s *filesystemSnapshot) hiddenLinksStayHidden(inventory *filesystemInventory, flags map[string]uint32) error {
+	root, profile := s.root, s.policy.Profile
 	objects := inventory.objects
 	var links []string
 	for _, rel := range inventory.paths {
@@ -377,7 +399,12 @@ func hiddenLinksStayHidden(root string, inventory *filesystemInventory, flags ma
 			links = append(links, rel)
 		}
 	}
-	links = inventory.ignored.linksToCheck(root, links, profile, func(parent string) bool { return flags[parent]&fsfilter.Secret != 0 })
+	var source *sourceLinks
+	if s.sourceOnly && len(links) > 0 {
+		s.linkTargets = map[string]bool{}
+		source = &sourceLinks{hostFileTree{root: root, inventory: inventory, profile: profile, children: map[string]map[string]string{}}, s.linkTargets}
+	}
+	links = inventory.ignored.linksToCheck(root, links, profile, func(name string) bool { return flags[name]&fsfilter.Secret != 0 }, source)
 	return refuseExposedLinks(root, links, func(rel string) (linkObject, error) {
 		object, ok := objects[rel]
 		return linkObject{exists: ok, dir: object.mode.IsDir(), hidden: flags[rel]&fsfilter.Secret != 0}, nil
@@ -479,6 +506,17 @@ func hiddenLinkTarget(rel, target string, lookup func(rel string) (linkObject, e
 	return object.hidden, err
 }
 
+// A different protected path set or object requires a completely new capture.
+// An empty name means the set of paths changed.
+type admissionChange string
+
+func (name admissionChange) Error() string {
+	if name == "" {
+		return "protected filesystem paths changed during admission; retry the launch"
+	}
+	return fmt.Sprintf("protected filesystem object %q changed during admission; retry the launch", string(name))
+}
+
 // Revalidate before the first workload instruction. Public content edits are
 // irrelevant, but root/ancestor replacement, policy changes, new secrets and
 // changing alias or grant identities require a new admission.
@@ -490,7 +528,7 @@ func (s *filesystemSnapshot) revalidate() error {
 	}
 	// Only the qualified APFS backend permits this optimization. In particular,
 	// Linux leaf bind mounts need a device check on every leaf.
-	if !filesystemProfileCandidate(s.root) || !maps.Equal(loadHiddenFiles(s.root), s.origins) {
+	if s.sourceOnly || !filesystemProfileCandidate(s.root) || !maps.Equal(loadHiddenFiles(s.root), s.origins) {
 		return s.revalidateFull()
 	}
 	inventory, err := inventoryFilesystem(s.root, false)
@@ -506,7 +544,7 @@ func (s *filesystemSnapshot) revalidate() error {
 		object := filesystemObject{id: id, mode: info.Mode().Type()}
 		listed, present := inventory.objects[rel]
 		if !ok || !present || object != s.objects[rel] || listed.mode != object.mode {
-			return fmt.Errorf("protected filesystem object %q changed during admission; retry the launch", rel)
+			return admissionChange(rel)
 		}
 		inventory.objects[rel] = object
 	}
@@ -521,17 +559,17 @@ func (s *filesystemSnapshot) revalidate() error {
 	}
 	for rel, flag := range flags {
 		if effectivePathFlags(flag|expected[rel]) != expected[rel] {
-			return errors.New("protected filesystem paths changed during admission; retry the launch")
+			return admissionChange("")
 		}
 	}
 	// A Git folder made since the capture, such as a new linked worktree, has paths to reserve, and
 	// so does a .claude folder made or removed since.
 	if _, reserved := hostMetadata(s.root, inventory, s.policy.Profile); !slices.Equal(reserved, s.policy.Reserved) || !slices.Equal(inventory.ignored.steps, s.policy.Ignored) {
-		return errors.New("protected filesystem paths changed during admission; retry the launch")
+		return admissionChange("")
 	}
 	// A private tool link can resolve somewhere else without changing
 	// the link's own identity or the hidden folder's rules.
-	if err := hiddenLinksStayHidden(s.root, inventory, expected, s.policy.Profile); err != nil {
+	if err := s.hiddenLinksStayHidden(inventory, expected); err != nil {
 		return err
 	}
 	// Another admission can remember a newly classified inode while this walk
@@ -543,19 +581,19 @@ func (s *filesystemSnapshot) revalidate() error {
 }
 
 func (s *filesystemSnapshot) revalidateFull() error {
-	next, err := captureRootSnapshot(s.root, s.policy.Profile, s.policy.Grants, s.protected, s.gateCheckout, s.shares, s.taskViews...)
+	next, err := s.capture(s.root, s.policy.Profile, s.policy.Grants, s.protected, s.taskViews...)
 	if err != nil {
 		return err
 	}
-	if !slices.Equal(s.policy.Entries, next.policy.Entries) || !slices.Equal(s.policy.Reserved, next.policy.Reserved) || !slices.Equal(s.policy.Ignored, next.policy.Ignored) {
-		return errors.New("protected filesystem paths changed during admission; retry the launch")
+	if !maps.Equal(s.linkTargets, next.linkTargets) || !slices.Equal(s.policy.Entries, next.policy.Entries) || !slices.Equal(s.policy.Reserved, next.policy.Reserved) || !slices.Equal(s.policy.Ignored, next.policy.Ignored) {
+		return admissionChange("")
 	}
 	for _, p := range s.protectedPaths() {
 		if s.objects[p] != next.objects[p] {
 			if strings.HasPrefix(p, desktopBrief+"/") && s.objects[p].mode.IsRegular() && next.objects[p].mode.IsRegular() && s.objects[p].id != next.objects[p].id {
 				return ErrDesktopBriefChanged
 			}
-			return fmt.Errorf("protected filesystem object %q changed during admission; retry the launch", p)
+			return admissionChange(p)
 		}
 	}
 	return nil

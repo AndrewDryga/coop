@@ -91,7 +91,7 @@ func prepareServiceView(ctx context.Context, rt runtime.Runtime, repo, file, own
 	if err != nil {
 		return nil, err
 	}
-	snap, err := captureRememberedFilesystemSnapshot(ctx, host, ignoredProfile(host), nil)
+	snap, err := captureSourceSnapshot(ctx, host, ignoredProfile(host))
 	if err != nil {
 		return nil, err
 	}

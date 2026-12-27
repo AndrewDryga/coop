@@ -327,7 +327,7 @@ func (p *localPublication) bindSettingDeletes(ctx context.Context, e *sourceEdit
 		}
 		if snap == nil {
 			var err error
-			snap, err = captureRememberedFilesystemSnapshot(ctx, e.roots[0].Name(), e.authority.profile, nil, e.views...)
+			snap, err = captureSourceSnapshot(ctx, e.roots[0].Name(), e.authority.profile, e.views...)
 			if err != nil {
 				return err
 			}

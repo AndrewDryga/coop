@@ -245,7 +245,7 @@ func copyPrivateCheckout(ctx context.Context, source, dst, head string, queues, 
 	for i, rel := range queues {
 		views[i] = filepath.Join(source, rel)
 	}
-	snap, err := captureFilesystemSnapshot(source, ignoredProfile(source), nil, nil, views...)
+	snap, err := snapshotScope{sourceOnly: true}.capture(source, ignoredProfile(source), nil, nil, views...)
 	if err != nil {
 		return err
 	}

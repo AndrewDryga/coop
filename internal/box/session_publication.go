@@ -225,7 +225,7 @@ func (e *sourceEdits) prepareSession(ctx context.Context, initial, declined stri
 		p.Phase = "installed"
 		return p, p.save(e)
 	}
-	snap, err := captureRememberedFilesystemSnapshot(ctx, host, e.authority.profile, nil, e.views...)
+	snap, err := captureSourceSnapshot(ctx, host, e.authority.profile, e.views...)
 	if err != nil {
 		return p, err
 	}

@@ -693,3 +693,80 @@ func TestSourceWatchKeepsLinksPrivate(t *testing.T) {
 		})
 	}
 }
+
+func TestIgnoredHiddenSourceLinks(t *testing.T) {
+	host, work, stage, _ := sourcePair(t)
+	link := func(rel, target string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(host, rel)), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(target, filepath.Join(host, rel)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link(".private/build", "../src")
+	link(".private/cache", filepath.Join(t.TempDir(), "missing", "provider"))
+	link(".private/output", "../src/output")
+	link(".private/draft", "build/draft")
+	if _, err := captureSourceSnapshot(t.Context(), host, ignoredProfile(host)); err == nil || !strings.Contains(err.Error(), ".private/draft") {
+		t.Fatalf("accepted an alias to a readable file: %v", err)
+	}
+	if err := os.Remove(filepath.Join(host, ".private/draft")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := captureFilesystemSnapshot(host, ignoredProfile(host), nil, nil); err == nil || !strings.Contains(err.Error(), ".private/build") {
+		t.Fatalf("mounted source accepted directory alias: %v", err)
+	}
+	e := seedSourcePair(t, host, work, stage)
+	if _, err := os.Lstat(filepath.Join(work, ".private")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("copied hidden tree: %v", err)
+	}
+	putHostFile(t, work, "src/output", "private", 0644)
+	putHostFile(t, work, "src/ordinary", "visible", 0644)
+	if _, err := e.reconcile(t.Context(), []string{"src/output", "src/ordinary"}); err != nil {
+		t.Fatal(err)
+	}
+	assertSource(t, host, "src/output", "")
+	assertSource(t, host, "src/ordinary", "visible")
+	before, err := captureSourceSnapshot(t.Context(), host, ignoredProfile(host))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(host, ".private/output")); err != nil {
+		t.Fatal(err)
+	}
+	link(".private/output", "../src/moved")
+	if err := before.revalidateFull(); err != admissionChange("") {
+		t.Fatalf("expected changed source policy, got %v", err)
+	}
+	s, err := captureSourceSnapshot(t.Context(), host, ignoredProfile(host))
+	if err != nil {
+		t.Fatal(err)
+	}
+	now, err := sourceRules(s, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sourceAuthority(s, now) == e.Policy || now.eligible("src/moved", true) || now.allows("src/moved") {
+		t.Fatal("retargeting an omitted link did not change source protection")
+	}
+	putHostFile(t, host, "src/moved", "host only", 0644)
+	if err := s.revalidate(); err == nil || !strings.Contains(err.Error(), ".private/output") {
+		t.Fatalf("allowed new readable destination: %v", err)
+	}
+}
+
+func TestIgnoredHiddenSourceKeepsExplicitProtections(t *testing.T) {
+	host, _, _, _ := sourcePair(t)
+	putHostFile(t, host, ".coopignore", ".private/config\n", 0644)
+	putHostFile(t, host, ".private/hidden", "private", 0644)
+	for _, name := range []string{".private/config", ".private/.env"} {
+		if err := os.Symlink("../src", filepath.Join(host, name)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := captureSourceSnapshot(t.Context(), host, ignoredProfile(host)); err == nil || !strings.Contains(err.Error(), name) {
+			t.Fatalf("did not reject %s: %v", name, err)
+		}
+	}
+}

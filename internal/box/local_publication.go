@@ -255,7 +255,7 @@ func (g *GateCheckout) prepareLocal(ctx context.Context, tip string, kind localU
 	if err != nil {
 		return p, err
 	}
-	snap, err := captureRememberedFilesystemSnapshot(ctx, host, e.authority.profile, nil, e.views...)
+	snap, err := captureSourceSnapshot(ctx, host, e.authority.profile, e.views...)
 	if err != nil {
 		return p, err
 	}
@@ -417,7 +417,7 @@ func (p localPublication) finish(ctx context.Context, e *sourceEdits) error {
 		if err := p.checkSessionIndex(ctx, host); err != nil {
 			return err
 		}
-		snap, err := captureRememberedFilesystemSnapshot(ctx, host, e.authority.profile, nil, e.views...)
+		snap, err := captureSourceSnapshot(ctx, host, e.authority.profile, e.views...)
 		if err != nil {
 			return err
 		}
@@ -565,7 +565,7 @@ func (p localPublication) finish(ctx context.Context, e *sourceEdits) error {
 		return err
 	}
 	if p.Authorized {
-		snap, err := captureRememberedFilesystemSnapshot(ctx, host, e.authority.profile, nil, e.views...)
+		snap, err := captureSourceSnapshot(ctx, host, e.authority.profile, e.views...)
 		if err != nil {
 			return err
 		}

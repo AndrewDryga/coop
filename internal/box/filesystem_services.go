@@ -174,7 +174,7 @@ func reuseLockedServiceFilesystem(ctx context.Context, rt runtime.Runtime, dir s
 	snapshots := []*filesystemSnapshot{snapshot}
 	if plans := shadowPlansFrom(ctx); plans != nil && plans.view != nil {
 		root := plans.view.workspace()
-		extra, err := captureRootSnapshot(root, ignoredProfile(root), nil, nil, nil, &plans.view.shares)
+		extra, err := snapshotScope{shares: &plans.view.shares}.capture(root, ignoredProfile(root), nil, nil)
 		if err != nil {
 			return nil, err
 		}

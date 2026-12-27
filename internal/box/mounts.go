@@ -276,7 +276,7 @@ func (a *mountAdmission) walk(repo, workdir string, expandSpellings bool, rememb
 			return shadowed(rel)
 		}
 		links = append(links, linksInside(repo, hiddenDirs)...)
-		links = ignored.linksToCheck(repo, links, profile, func(parent string) bool { return covers(decoys, parent) })
+		links = ignored.linksToCheck(repo, links, profile, func(parent string) bool { return covers(decoys, parent) }, nil)
 		if err := refuseExposedLinks(repo, links, mountedLinkObject(repo, hiddenAt)); err != nil {
 			return nil, err
 		}

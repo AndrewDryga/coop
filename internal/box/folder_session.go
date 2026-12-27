@@ -78,7 +78,7 @@ func (p localPublication) finishFolder(ctx context.Context, e *sourceEdits) erro
 	}
 	if p.Authorized {
 		host := e.roots[0]
-		snap, err := captureRememberedFilesystemSnapshot(ctx, host.Name(), e.authority.profile, nil, e.views...)
+		snap, err := captureSourceSnapshot(ctx, host.Name(), e.authority.profile, e.views...)
 		if err != nil {
 			return err
 		}

@@ -1051,6 +1051,22 @@ contributor when several patterns together exhaust the limit. The table is part 
 session identity.
 Drafts from earlier development builds can require the original build to finish.
 
+On the host a private copy checks every inventory entry with `ValidateSource`.
+The source inventory has its own bound of one million objects. All hidden names
+and hard links keep their identity. The projected checkout must pass `Compile`
+with the combined path and ignore limit before mounting. Applying that limit
+to the original inventory rejected omitted build trees with over 100,000 files.
+
+For a Git-only hidden link the private source walker can omit a directory link,
+a chain to an already hidden file, or a missing tool. Reserve resolved directory
+and missing names against file synchronization and review. Bind these names to the
+draft digest and recapture the policy before copying changes. A readable file,
+a moved hidden identity, a built-in secret or a `.coopignore` match still goes
+through the strict link check. Mounted roots use that check directly. An active
+build can replace protected objects between the initial walk and final comparison.
+A fresh editor can retry that comparison failure once, starting the copy from
+scratch. Saved drafts, failed cleanup and refused links never qualify.
+
 `Policy.Ignored` carries the transitions in a separate key space of the frozen path map.
 Both host checks and the kernel evaluate the same table. Check it again before launch and
 include it in service reuse decisions even if no path matches yet. Controller receipts from version 2
@@ -1492,6 +1508,9 @@ driver options to rewrite and no changed volume definition to prompt about.
 Check the exact target inside a real service, including a second session.
 
 ## Changelog
+
+- 2026-12-27 — Separated private source validation from mounted admission. Checked
+  independent checkouts with generated links and large hidden inventories.
 
 - 2026-12-27 — Matched mixed ignore rules within the existing kernel and compiler budgets.
 

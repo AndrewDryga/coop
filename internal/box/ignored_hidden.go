@@ -272,17 +272,23 @@ func ignoredHidden(root string, inventory *filesystemInventory, profile fsfilter
 	return compileIgnore(rules)
 }
 
+type sourceLinks struct {
+	hostFileTree
+	targets map[string]bool
+}
+
 // Ignored virtual environments often link to the computer's interpreter.
 // The whole parent must be hidden, with or without a box.private volume.
 // Do not relax the existing checks on secret or .coopignore links.
-func (m ignoreMachine) linksToCheck(root string, links []string, profile fsfilter.Profile, covered func(string) bool) []string {
+func (m ignoreMachine) linksToCheck(root string, links []string, profile fsfilter.Profile, covered func(string) bool, source *sourceLinks) []string {
 	if len(m.steps) == 0 || len(links) == 0 {
 		return links
 	}
 	shadowed := NewShadowDecider(root)
 	return slices.DeleteFunc(links, func(rel string) bool {
 		parent := path.Dir(rel)
-		if !m.private(parent, true, profile) || !covered(parent) {
+		underIgnored := m.private(parent, true, profile) && covered(parent)
+		if !underIgnored && (source == nil || !m.private(rel, false, profile)) {
 			return false
 		}
 		if hidden, err := shadowed(rel); hidden || err != nil {
@@ -293,17 +299,46 @@ func (m ignoreMachine) linksToCheck(root string, links []string, profile fsfilte
 				return false
 			}
 		}
+		// Generated dependency trees can link to another directory, to
+		// an omitted object or to a missing build output. The private
+		// copy never follows the link. A visible file is still refused,
+		// including when it appears later, before syncing host edits.
+		if source != nil {
+			if dest := source.resolve(rel); dest.ok {
+				if covered(dest.final) {
+					return true
+				}
+				if len(dest.missing) == 0 && !source.mode(dest.final).IsDir() {
+					return false
+				}
+				// Never let sync turn the destination into a readable
+				// file. The contents of an ordinary directory stay public.
+				name := path.Join(dest.final, strings.Join(dest.missing, "/"))
+				source.targets[fsfilter.NormalizeName(name, profile)] = true
+				return true
+			}
+		}
+		if !underIgnored {
+			return false
+		}
 		target, err := os.Readlink(filepath.Join(root, rel))
 		if err != nil || !filepath.IsAbs(target) {
 			return false
 		}
-		resolved, err := filepath.EvalSymlinks(target)
-		if err != nil {
+		base := fsfilter.NormalizeName(canonicalWorkspace(root), profile)
+		if _, inside := checkoutSuffix(base, fsfilter.NormalizeName(filepath.Clean(target), profile)); inside {
 			return false
 		}
-		base := fsfilter.NormalizeName(canonicalWorkspace(root), profile)
-		_, namedInside := checkoutSuffix(base, fsfilter.NormalizeName(filepath.Clean(target), profile))
+		resolved, err := filepath.EvalSymlinks(target)
+		if err != nil {
+			// A cache on a different machine can be entirely absent.
+			if source == nil || !errors.Is(err, fs.ErrNotExist) || target != filepath.Clean(target) {
+				return false
+			}
+			_, err = os.Stat(filepath.Dir(target))
+			return errors.Is(err, fs.ErrNotExist)
+		}
 		_, resolvesInside := checkoutSuffix(base, fsfilter.NormalizeName(resolved, profile))
-		return !namedInside && !resolvesInside
+		return !resolvesInside
 	})
 }
