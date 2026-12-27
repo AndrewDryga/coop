@@ -461,6 +461,9 @@ func (a *app) completionCandidatesFor(prev []string, cur string) []string {
 		if len(prev) == 1 {
 			return sessionCommands
 		}
+		if prev[1] == "inspect" && prev[len(prev)-1] == "--section" {
+			return inspectSections
+		}
 		if prev[1] == "fleet" && len(prev) == 2 {
 			return fleetCommands
 		}

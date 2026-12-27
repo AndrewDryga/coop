@@ -378,13 +378,14 @@ func (e SessionEvidence) Validate() error {
 	if !slices.Contains(sessionEvidenceStates, e.State) {
 		return errors.New("invalid session evidence state")
 	}
-	if err := e.Network.validate(); err != nil {
+	if err := e.Network.Validate(); err != nil {
 		return err
 	}
 	return e.Task.validate()
 }
 
-func (n NetworkEvidence) validate() error {
+// Validate checks the network section independently of a workspace task.
+func (n NetworkEvidence) Validate() error {
 	if !slices.Contains(networkModes, n.Mode) {
 		return errors.New("invalid session evidence network mode")
 	}

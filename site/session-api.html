@@ -110,6 +110,7 @@
 <li class="reference-subsection"><a href="#run-your-own-controller">Run your own controller</a></li>
 <li class="reference-subsection"><a href="#recover-a-ryker-job-locally">Recover a Ryker job locally</a></li>
 <li class="reference-subsection"><a href="#connect-to-a-controller">Connect to a controller</a></li>
+<li class="reference-subsection"><a href="#worker-diagnostics">Worker diagnostics</a></li>
 <li><a href="#session-authority">Session authority</a></li>
 <li class="reference-subsection"><a href="#job-network-rules">Job network rules</a></li>
 <li class="reference-subsection"><a href="#workspace-storage">Workspace storage</a></li>
@@ -349,6 +350,56 @@ coop sessions doctor --json \
 model&#39;s box or expose it through an unauthenticated proxy. Connecting out to a controller doesn&#39;t
 prove that the controller can be trusted, so co:op verifies the TLS connection before it
 sends an enrollment token or accepts work.</p>
+<h3 id="worker-diagnostics">Worker diagnostics</h3>
+<p>Use <code>coop sessions inspect</code> to check the worker that hosts a Ryker or other controller
+session. Run it as the worker&#39;s OS user with the same <code>--state</code> directory as the connector.
+Each call prints one JSON object. These checks help explain a missed heartbeat.</p>
+<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Worker diagnostics code example" tabindex="0"><code class="language-bash">state=/var/lib/coop/sessions
+coop sessions inspect --state &#34;$state&#34; --section health
+coop sessions inspect --state &#34;$state&#34; --section capacity
+coop sessions inspect --state &#34;$state&#34; --section storage
+coop sessions inspect --state &#34;$state&#34; --section sessions
+</code></pre></div>
+<p>A ready local service can lose contact with its controller. Compare <code>last_poll_completed_at</code>
+and <code>last_poll_accepted_at</code> in <code>health</code> with the current time. Both are UTC. A missing time means
+that event hasn&#39;t happened since this worker started. Check the reported protocol and capabilities
+against the job. Free runtime slots do not guarantee space for a workspace. In <code>storage</code>, read
+<code>measurement.allocation</code>, the refusal reason, free bytes, reserve and measurement time. A null
+measurement means the worker couldn&#39;t report the volume. The report also counts protected
+workspaces by reason.</p>
+<p>The <code>sessions</code> page lists up to 16 sessions, oldest first. Pass <code>--after</code> with its <code>next_cursor</code>
+until a page has no cursor. To investigate a particular job, use the session&#39;s <code>id</code> from the list
+or controller with <code>--session</code> and the section you need.</p>
+<ul>
+<li><code>session</code> shows turn progress, the event cursor, quarantine, task binding, completed local
+checkpoint receipts and any pending restore. A receipt alone cannot establish that a controller
+retained the bundle.</li>
+<li><code>services</code> reports the state, health when available and exposed port count for each service.
+Match a service using the first 12 hexadecimal characters of the SHA-256 of its exact name.</li>
+<li><code>network</code> shows policy mode, observation time, enforcement health, counters for the latest run
+and totals from the session receipt. A null counter was unmeasured. Destination names and
+packet contents stay private.</li>
+</ul>
+<p>Before maintenance, <code>quiescence</code> checks for unfinished work. For a stopped worker, <code>compatibility</code>
+checks whether <strong>the build running the command</strong> can read the stored data. Both report the result
+as data. Check <code>idle</code> or <code>compatible</code> even when the command succeeds. See
+<a href="#restart-and-recovery">Restart and recovery</a> for the steps that make those checks useful.</p>
+<h4 id="restrict-an-inspection-client">Restrict an inspection client</h4>
+<p>Keep the private control socket and worker state accessible only to the worker account.
+A supervisor can instead run <code>coop sessions inspect --stdio --state /var/lib/coop/sessions</code>
+under that account for each authorized connection. Pin the executable and state path in the
+service configuration. Restrict its separate Unix socket to trusted local operators, limit
+concurrent requests and set a 30-second process timeout including the wait for input.
+The client can see diagnostics for <strong>all</strong> sessions in this state directory.</p>
+<p>The command reads one JSON object of up to 1,024 bytes followed by a newline, writes one line
+shorter than 8 KiB and exits. The only fields are <code>section</code>, <code>session</code> and <code>after</code>, with the
+same rules as their flags. It accepts no path or command from the client.</p>
+<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Restrict an inspection client code example" tabindex="0"><code class="language-bash">echo &#39;{&#34;section&#34;:&#34;health&#34;}&#39; | coop sessions inspect --stdio --state &#34;$state&#34;
+</code></pre></div>
+<p>A valid answer includes <code>section</code> and exits 0. A bad request returns
+<code>{&#34;error&#34;:&#34;invalid_request&#34;}</code> and exits 2. Other failures exit 1 with <code>error</code> set to <code>busy</code>
+(the worker is running during a compatibility check), <code>not_found</code>, <code>unavailable</code>,
+<code>invalid_response</code> or <code>timeout</code>. Use matching builds of the service and inspector for live reads.</p>
 </section><section class="doc-section reference-section" id="session-authority"><h2>Session authority</h2>
 <p>Your controller supplies one job, which sets the session&#39;s source, model targets, repository access,
 network access and resource limits. co:op checks and saves it before creating a workspace. Retries

@@ -603,6 +603,21 @@ func (s *Store) HasPendingWorkspaceRestore(ctx context.Context, sessionID, excep
 	return pending, err
 }
 
+// CheckpointReceipts counts successful local captures, even after their
+// bundles have been released. Only the controller knows what it retained.
+func (s *Store) CheckpointReceipts(ctx context.Context, sessionID string) (int, time.Time, error) {
+	var count int
+	var last sql.NullInt64
+	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*), MAX(updated_at) FROM operations
+		WHERE method = 'CheckpointWorkspace' AND state = 'succeeded'
+		AND CASE WHEN json_valid(result) THEN json_extract(result, '$.session_id') = ? ELSE 0 END`,
+		sessionID).Scan(&count, &last)
+	if err != nil || !last.Valid {
+		return count, time.Time{}, err
+	}
+	return count, fromUnixNano(last.Int64), nil
+}
+
 // ListIncompleteOperations returns every durable mutation that has not reached
 // a terminal receipt. Reserved rows are included because a process can crash
 // between admission and persisting its recoverable running intent.

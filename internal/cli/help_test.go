@@ -502,7 +502,7 @@ var wantManualOrder = []string{
 	"net watch", "net export", "net forget", "net setup", "net recover",
 	"secrets", "secrets find", "secrets ls", "secrets add", "secrets use", "secrets rm", "mcp", "mcp ls", "mcp projects", "sign",
 	"init", "build", "update", "setup", "setup apparmor", "version",
-	"acp", "sessions", "sessions doctor", "sessions check", "sessions quiescence", "sessions compact", "sessions connect", "sessions fleet",
+	"acp", "sessions", "sessions doctor", "sessions inspect", "sessions check", "sessions quiescence", "sessions compact", "sessions connect", "sessions fleet",
 	"prompt", "status", "completion",
 }
 

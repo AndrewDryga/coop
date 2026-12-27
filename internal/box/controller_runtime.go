@@ -188,6 +188,7 @@ type ControllerService struct {
 	Ports       []int  `json:"ports"`
 	State       string `json:"state"`
 	ContainerID string `json:"container_id,omitempty"`
+	Health      string `json:"-"` // local worker inspection only
 }
 
 func controllerServices(data []byte) ([]ControllerService, error) {
@@ -277,6 +278,7 @@ func (p ControllerProject) Services(ctx context.Context, rt runtime.Runtime) ([]
 		}
 		if found {
 			service.State = container.Status
+			service.Health = container.Health
 			service.ContainerID = container.ID
 		}
 	}

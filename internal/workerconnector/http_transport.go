@@ -32,6 +32,7 @@ type HTTPTransportConfig struct {
 
 type HTTPTransport struct {
 	machineReports atomic.Bool
+	pollTimes      atomic.Pointer[pollTimes]
 	stateRoot      string
 	baseURL        *url.URL
 	client         *http.Client
@@ -101,7 +102,31 @@ func (t *HTTPTransport) Identity(ctx context.Context) (WorkerIdentity, error) {
 	return WorkerIdentity{ID: t.identity.workerID, WorkspaceRef: t.identity.workspaceRef}, nil
 }
 
+type pollTimes struct {
+	completed, accepted time.Time
+}
+
+// PollTimes reports only completed attempts. A local socket can be ready
+// throughout a controller outage, even before the first successful poll.
+func (t *HTTPTransport) PollTimes() (completed, accepted time.Time, machineReports bool) {
+	if last := t.pollTimes.Load(); last != nil {
+		return last.completed, last.accepted, t.machineReports.Load()
+	}
+	return time.Time{}, time.Time{}, false
+}
+
 func (t *HTTPTransport) Poll(ctx context.Context, poll workerproto.Poll) (workerproto.Response, error) {
+	reply, err := t.poll(ctx, poll)
+	_, accepted, _ := t.PollTimes()
+	now := time.Now().UTC()
+	if err == nil && reply.PollRef == poll.PollRef {
+		accepted = now
+	}
+	t.pollTimes.Store(&pollTimes{completed: now, accepted: accepted})
+	return reply, err
+}
+
+func (t *HTTPTransport) poll(ctx context.Context, poll workerproto.Poll) (workerproto.Response, error) {
 	// Controllers deployed before machine reporting decode the v2 hello strictly.
 	// Negotiate on the HTTP response before adding an optional JSON field.
 	hasMachine := poll.Worker.Capacity.Machine != nil
@@ -151,7 +176,7 @@ func (t *HTTPTransport) Poll(ctx context.Context, poll workerproto.Poll) (worker
 		return workerproto.Response{}, errors.New("controller worker response is not JSON")
 	}
 	reply, err := workerproto.DecodeResponse(body)
-	if err == nil {
+	if err == nil && reply.PollRef == poll.PollRef {
 		t.machineReports.Store(response.Header.Get("X-Coop-Machine-Report") == "1")
 	}
 	return reply, err

@@ -993,6 +993,7 @@ func TestSessionsCompletionMatchesTheParsers(t *testing.T) {
 		"fleet":      parseFleetArgs,
 		"connect":    func(args []string) error { _, err := parseSessionConnectFlags(args); return err },
 		"doctor":     func(args []string) error { _, _, err := parseSessionDoctorFlags(args); return err },
+		"inspect":    func(args []string) error { _, err := parseInspectFlags(args); return err },
 		"check":      func(args []string) error { _, err := parseSessionCheckFlags(args); return err },
 		"quiescence": func(args []string) error { _, _, err := parseSessionQuiescenceFlags(args); return err },
 		"compact":    func(args []string) error { _, _, err := parseSessionCompactFlags(args); return err },

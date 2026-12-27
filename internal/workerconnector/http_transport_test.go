@@ -42,6 +42,7 @@ func newHTTPTransport(baseURL string, client *http.Client) (*HTTPTransport, erro
 }
 
 func TestHTTPTransportPostsOneBoundedStrictPoll(t *testing.T) {
+	var mismatch atomic.Bool
 	now := time.Date(2026, 8, 29, 12, 0, 0, 0, time.UTC)
 	server := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
 		if request.Method != http.MethodPost || request.URL.Path != "/v1/coop-workers/poll" {
@@ -53,6 +54,10 @@ func TestHTTPTransportPostsOneBoundedStrictPoll(t *testing.T) {
 		var poll workerproto.Poll
 		if err := json.NewDecoder(request.Body).Decode(&poll); err != nil {
 			t.Errorf("decode poll: %v", err)
+		}
+		if mismatch.Load() {
+			poll.PollRef = "poll:other:2"
+			response.Header().Set("X-Coop-Machine-Report", "1")
 		}
 		response.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(response).Encode(workerproto.Response{
@@ -77,6 +82,17 @@ func TestHTTPTransportPostsOneBoundedStrictPoll(t *testing.T) {
 	}
 	if result.PollRef != poll.PollRef {
 		t.Fatalf("response = %+v", result)
+	}
+	completed, accepted, _ := transport.PollTimes()
+	if accepted.IsZero() || !completed.Equal(accepted) {
+		t.Fatal("successful poll missing")
+	}
+	mismatch.Store(true)
+	if _, err := transport.Poll(context.Background(), poll); err != nil {
+		t.Fatal(err)
+	}
+	if done, matched, machine := transport.PollTimes(); !done.After(completed) || !matched.Equal(accepted) || machine {
+		t.Fatal("a mismatched response replaced the last accepted poll")
 	}
 }
 

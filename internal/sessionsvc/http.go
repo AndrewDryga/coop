@@ -355,6 +355,40 @@ func NewHTTPHandler(service *Service) http.Handler {
 	return &sessionHTTPHandler{service: service, ready: service != nil}
 }
 
+func (h *sessionHTTPHandler) capabilities() sessionCapabilitiesDTO {
+	var models []int
+	if h.service.supportsControllerModels() {
+		models = []int{1}
+	}
+	var inputs []int
+	if h.service.workspaceInputFetcher != nil {
+		inputs = []int{1}
+	}
+	var relays []int
+	if _, ok := h.service.modelAccess.(serviceRelayTransport); ok && (h.service.rt.IsDocker() || h.service.rt.AppleReady()) {
+		relays = []int{1}
+	}
+	return sessionCapabilitiesDTO{
+		ServiceRelayVersions:               relays,
+		FleetWorkspaceInputVersions:        inputs,
+		ProjectServiceBudgetVersions:       []int{1},
+		ProjectServiceMemoryVersions:       []int{1},
+		ModelProxyVersions:                 models,
+		JobSpecVersions:                    []int{2},
+		ProjectRuntimeVersions:             []int{1},
+		JobPresetVersions:                  []int{1},
+		ControllerToolsVersions:            []int{1},
+		RepositoryFreshnessReceiptVersions: []int{2},
+		SessionEvidenceVersions:            []int{workerproto.SessionEvidenceVersion},
+		ReviewCommitMessageVersions:        []int{1},
+		ExistingPRPublicationVersions:      []int{1},
+		ExistingPRCheckOverrideVersions:    []int{1},
+		CheckpointUpstreamVersions:         []int{1},
+		FastTargetVersions:                 []int{1},
+		ProjectSecretsVersions:             []int{1},
+	}
+}
+
 func (h *sessionHTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if h.service == nil {
 		writeSessionHTTPError(w, http.StatusInternalServerError, "internal_error", "session service is unavailable")
@@ -394,37 +428,12 @@ func (h *sessionHTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if !sessionQueryOnly(w, r) {
 			return
 		}
-		var models []int
-		if h.service.supportsControllerModels() {
-			models = []int{1}
+		writeSessionJSON(w, http.StatusOK, h.capabilities())
+		return
+	case "/inspect":
+		if sessionHTTPMethod(w, r, http.MethodGet) && sessionQueryOnly(w, r, "section", "session", "after") {
+			h.inspect(w, r)
 		}
-		var inputs []int
-		if h.service.workspaceInputFetcher != nil {
-			inputs = []int{1}
-		}
-		var relays []int
-		if _, ok := h.service.modelAccess.(serviceRelayTransport); ok && (h.service.rt.IsDocker() || h.service.rt.AppleReady()) {
-			relays = []int{1}
-		}
-		writeSessionJSON(w, http.StatusOK, sessionCapabilitiesDTO{
-			ServiceRelayVersions:               relays,
-			FleetWorkspaceInputVersions:        inputs,
-			ProjectServiceBudgetVersions:       []int{1},
-			ProjectServiceMemoryVersions:       []int{1},
-			ModelProxyVersions:                 models,
-			JobSpecVersions:                    []int{2},
-			ProjectRuntimeVersions:             []int{1},
-			JobPresetVersions:                  []int{1},
-			ControllerToolsVersions:            []int{1},
-			RepositoryFreshnessReceiptVersions: []int{2},
-			SessionEvidenceVersions:            []int{workerproto.SessionEvidenceVersion},
-			ReviewCommitMessageVersions:        []int{1},
-			ExistingPRPublicationVersions:      []int{1},
-			ExistingPRCheckOverrideVersions:    []int{1},
-			CheckpointUpstreamVersions:         []int{1},
-			FastTargetVersions:                 []int{1},
-			ProjectSecretsVersions:             []int{1},
-		})
 		return
 	case "/v1/capacity":
 		if !sessionHTTPMethod(w, r, http.MethodGet) || !sessionQueryOnly(w, r) {

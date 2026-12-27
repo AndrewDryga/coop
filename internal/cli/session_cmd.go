@@ -226,13 +226,14 @@ func quiescenceFailure(state string, err error) error {
 
 // sessionCommands are the `coop sessions` subcommands — the one list the dispatch below, the
 // unknown-subcommand correction, the help router and shell completion all read.
-var sessionCommands = []string{"connect", "doctor", "check", "quiescence", "compact", "fleet"}
+var sessionCommands = []string{"connect", "doctor", "inspect", "check", "quiescence", "compact", "fleet"}
 
 // sessionFlags are each subcommand's flags as its parser accepts them; shell completion reads them,
 // and TestSessionsCompletionMatchesTheParsers holds the two together.
 var sessionFlags = map[string][]string{
 	"connect":    {"--controller", "--token-file", "--state", "--ca-file"},
 	"doctor":     {"--socket", "--json"},
+	"inspect":    {"--section", "--state", "--session", "--after", "--stdio"},
 	"check":      {"--state"},
 	"quiescence": {"--state", "--json"},
 	"compact":    {"--state", "--backup"},
@@ -251,6 +252,12 @@ func (a *app) cmdSessions(args []string) (int, error) {
 			return 2, err
 		}
 		return runSessionConnect(a.cfg, path)
+	case "inspect":
+		opts, err := parseInspectFlags(args[1:])
+		if err != nil {
+			return 2, err
+		}
+		return runInspect(opts, os.Stdin, os.Stdout)
 	case "doctor":
 		socket, jsonOutput, err := parseSessionDoctorFlags(args[1:])
 		if err != nil {
@@ -388,57 +395,71 @@ func runSessionCheck(state string) (int, error) {
 	if err != nil {
 		return 1, err // no home folder, or a path it could not resolve: the command could not run
 	}
-	// Holding the root keeps a service from starting and writing to the store during the read.
-	release, err := session.HoldStateRoot(state)
-	if errors.Is(err, session.ErrStoreInUse) {
+	check, err := checkSessionData(state)
+	switch {
+	case errors.Is(err, session.ErrStoreInUse):
 		return 1, ui.CommandFailed("Could not check session data",
 			"The session service is using this data directory.",
 			[2]string{"", "Stop the service, then run the command again."})
-	}
-	if err != nil {
-		return 1, ui.CommandFailed("Could not check session data", sentence(sessionsvc.BoundedDetail(err.Error())))
-	}
-	defer release()
-	store, err := session.CheckStore(state)
-	if errors.Is(err, session.ErrNoStateRoot) || errors.Is(err, session.ErrNoSessionData) {
+	case errors.Is(err, session.ErrNoStateRoot) || errors.Is(err, session.ErrNoSessionData):
 		return 1, ui.CommandFailed("Could not check session data", "There is no session data at "+state+".",
 			[2]string{"", "Check the --state path. A worker that has never run has nothing to check."})
-	}
-	var records []workerconnector.RecordCheck
-	var rebuildable, heldCaches, heldPrimaries int
-	if err == nil {
-		records, err = workerconnector.CheckJournal(connectorJournalDir(state))
-	}
-	if err == nil {
-		var snapshots sessionsvc.CompanionSnapshotCheck
-		snapshots, err = sessionsvc.CheckCompanionSnapshots(state)
-		rebuildable, heldCaches = snapshots.Rebuildable, snapshots.Held
-		records = append(records, workerconnector.RecordCheck{Noun: "companion snapshot receipt",
-			Version: snapshots.Version, Current: snapshots.Current, Newer: snapshots.Newer,
-			Older: snapshots.Older, Damaged: snapshots.Damaged})
-	}
-	if err != nil {
+	case err != nil:
 		return 1, ui.CommandFailed("Could not check session data", sentence(sessionsvc.BoundedDetail(err.Error())))
 	}
-	primary, err := sessionsvc.CheckPrimarySnapshots(state)
-	heldPrimaries = primary.Held
-	records = append(records, workerconnector.RecordCheck{Noun: "primary snapshot receipt",
-		Version: primary.Version, Current: primary.Current, Newer: primary.Newer,
-		Older: primary.Older, Damaged: primary.Damaged})
-	if err != nil {
-		return 1, ui.CommandFailed("Could not check session data", sentence(sessionsvc.BoundedDetail(err.Error())))
+	code, err := reportSessionCheck(state, check.store, check.records)
+	if err == nil && check.rebuildable > 0 {
+		ui.Note("  %s will be rebuilt from authorized sources; copied bytes stay preserved.", ui.Count(check.rebuildable, "copied cache"))
 	}
-	code, err := reportSessionCheck(state, store, records)
-	if err == nil && rebuildable > 0 {
-		ui.Note("  %s will be rebuilt from authorized sources; copied bytes stay preserved.", ui.Count(rebuildable, "copied cache"))
+	if err == nil && check.heldCaches > 0 {
+		ui.Note("  %s preserved; included in disk usage.", ui.Count(check.heldCaches, "held cache"))
 	}
-	if err == nil && heldCaches > 0 {
-		ui.Note("  %s preserved; included in disk usage.", ui.Count(heldCaches, "held cache"))
-	}
-	if err == nil && heldPrimaries > 0 {
-		ui.Note("  %s will be quarantined; files and history stay on disk.", ui.Count(heldPrimaries, "copied read-only workspace"))
+	if err == nil && check.heldPrimaries > 0 {
+		ui.Note("  %s will be quarantined; files and history stay on disk.", ui.Count(check.heldPrimaries, "copied read-only workspace"))
 	}
 	return code, err
+}
+
+// The CLI and the restricted JSON view must agree on every format a worker
+// will read, including connector state and the two kinds of snapshot.
+type sessionDataCheck struct {
+	store                                  session.StoreCheck
+	records                                []workerconnector.RecordCheck
+	rebuildable, heldCaches, heldPrimaries int
+}
+
+func checkSessionData(state string) (sessionDataCheck, error) {
+	var check sessionDataCheck
+	// Keep a service from starting and writing to the store during the read.
+	release, err := session.HoldStateRoot(state)
+	if err != nil {
+		return check, err
+	}
+	defer release()
+	if check.store, err = session.CheckStore(state); err != nil {
+		return check, err
+	}
+	if check.records, err = workerconnector.CheckJournal(connectorJournalDir(state)); err != nil {
+		return check, err
+	}
+	snapshots, err := sessionsvc.CheckCompanionSnapshots(state)
+	if err != nil {
+		return check, err
+	}
+	check.rebuildable, check.heldCaches = snapshots.Rebuildable, snapshots.Held
+	primary, err := sessionsvc.CheckPrimarySnapshots(state)
+	if err != nil {
+		return check, err
+	}
+	check.heldPrimaries = primary.Held
+	check.records = append(check.records,
+		workerconnector.RecordCheck{Noun: "companion snapshot receipt",
+			Version: snapshots.Version, Current: snapshots.Current, Newer: snapshots.Newer,
+			Older: snapshots.Older, Damaged: snapshots.Damaged},
+		workerconnector.RecordCheck{Noun: "primary snapshot receipt",
+			Version: primary.Version, Current: primary.Current, Newer: primary.Newer,
+			Older: primary.Older, Damaged: primary.Damaged})
+	return check, nil
 }
 
 func reportSessionCheck(state string, store session.StoreCheck, records []workerconnector.RecordCheck) (int, error) {

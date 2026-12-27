@@ -202,6 +202,7 @@
 <li><a href="#coop-acp-connect-your-editor-to-an-agent-running-in-a-coop-box">coop acp</a></li>
 <li><a href="#coop-sessions-let-other-applications-start-and-manage-agents">coop sessions</a></li>
 <li><a href="#coop-sessions-doctor-check-the-local-session-service">coop sessions doctor</a></li>
+<li><a href="#coop-sessions-inspect-read-worker-and-session-diagnostics-as-json">coop sessions inspect</a></li>
 <li><a href="#coop-sessions-check-see-whether-this-build-can-use-the-session-data-as-it-is">coop sessions check</a></li>
 <li><a href="#coop-sessions-quiescence-inspect-queued-and-running-work-before-a-restart">coop sessions quiescence</a></li>
 <li><a href="#coop-sessions-compact-back-up-session-data-and-reduce-its-disk-usage">coop sessions compact</a></li>
@@ -2566,6 +2567,7 @@ For more details see:
 COMMANDS
   connect     connect this machine to a controller
   doctor      check whether the local service is ready
+  inspect     read worker and session diagnostics as JSON
   check       see whether this build can use the session data as it is
   quiescence  inspect queued and running work before a restart
   compact     back up session data and reduce its disk usage
@@ -2589,7 +2591,34 @@ OPTIONS
 
 EXAMPLES
   coop sessions doctor
-  coop sessions doctor --socket /path/to/control.sock</code></pre></div></section><section class="doc-section reference-section" id="coop-sessions-check-see-whether-this-build-can-use-the-session-data-as-it-is"><h2>coop sessions check: see whether this build can use the session data as it is</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop sessions check: see whether this build can use the session data as it is code example" tabindex="0"><code>Usage:
+  coop sessions doctor --socket /path/to/control.sock</code></pre></div></section><section class="doc-section reference-section" id="coop-sessions-inspect-read-worker-and-session-diagnostics-as-json"><h2>coop sessions inspect: read worker and session diagnostics as JSON</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop sessions inspect: read worker and session diagnostics as JSON code example" tabindex="0"><code>Usage:
+  coop sessions inspect --section &lt;name&gt; [&lt;options&gt;]
+  coop sessions inspect --stdio [--state &lt;path&gt;]
+
+SECTIONS
+  health         check readiness, controller polls and supported versions
+  capacity       show shared slots and machine resources
+  storage        show disk use and why workspaces are kept
+  sessions       list sessions, oldest first
+  session        show progress and checkpoint history for one session
+  services       check one session&#39;s project services
+  network        show one session&#39;s network policy and observed counters
+  quiescence     count work that still needs to finish
+  compatibility  check a stopped worker&#39;s data against this build
+
+OPTIONS
+  --section &lt;name&gt;  choose one section above
+  --session &lt;id&gt;    required only for session, services and network
+  --after &lt;id&gt;      continue sessions from the previous page&#39;s next_cursor
+  --state &lt;path&gt;    use this worker&#39;s private data directory
+  --stdio           read one JSON request from standard input instead of flags
+
+EXAMPLES
+  coop sessions inspect --section health
+  coop sessions inspect --section sessions --state /var/lib/coop/sessions
+  echo &#39;{&#34;section&#34;:&#34;storage&#34;}&#39; | coop sessions inspect --stdio
+
+Guide: https://coop.dryga.com/session-api.html#worker-diagnostics</code></pre></div></section><section class="doc-section reference-section" id="coop-sessions-check-see-whether-this-build-can-use-the-session-data-as-it-is"><h2>coop sessions check: see whether this build can use the session data as it is</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop sessions check: see whether this build can use the session data as it is code example" tabindex="0"><code>Usage:
   coop sessions check [--state &lt;path&gt;]
 
 OPTIONS

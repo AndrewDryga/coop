@@ -135,6 +135,11 @@ func (a *app) ensureRuntimeContext(ctx context.Context) error {
 // Main is the process entry point. It returns the exit code to pass to os.Exit.
 func Main(argv []string) int {
 	started := time.Now() // an interactive launch's Starting line counts from here
+	// A socket-activated inspector must not read or initialize user settings
+	// or run the background updater. Its state directory is its only input.
+	if len(argv) >= 2 && argv[0] == "sessions" && argv[1] == "inspect" && !helpAsked(argv) {
+		return reportExit((&app{}).cmdSessions(argv[1:]))
+	}
 	if len(argv) == 1 && argv[0] == "__desktop-acp-host" {
 		return desktopACPHost(os.Stdin, os.Stdout)
 	}

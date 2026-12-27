@@ -274,7 +274,7 @@ var manualOrder = append(append([]string{"run", "shell"}, agents.Names()...),
 	"net watch", "net export", "net forget", "net setup", "net recover",
 	"secrets", "secrets find", "secrets ls", "secrets add", "secrets use", "secrets rm", "mcp", "mcp ls", "mcp projects", "sign",
 	"init", "build", "update", "setup", "setup apparmor", "version",
-	"acp", "sessions", "sessions doctor", "sessions check", "sessions quiescence", "sessions compact", "sessions connect", "sessions fleet",
+	"acp", "sessions", "sessions doctor", "sessions inspect", "sessions check", "sessions quiescence", "sessions compact", "sessions connect", "sessions fleet",
 	"prompt", "status", "completion")
 
 // manualPage is one command's page for the manual, in plain text: run and fork have their own
@@ -473,6 +473,7 @@ Usage: coop sessions <command>
 COMMANDS
   connect     connect this machine to a controller
   doctor      check whether the local service is ready
+  inspect     read worker and session diagnostics as JSON
   check       see whether this build can use the session data as it is
   quiescence  inspect queued and running work before a restart
   compact     back up session data and reduce its disk usage
@@ -551,6 +552,37 @@ EXIT STATUS
 
 DEFAULT SESSION DATA
   ~/.local/state/coop/sessions`,
+
+	"sessions inspect": `coop sessions inspect: read worker and session diagnostics as JSON
+
+Usage:
+  coop sessions inspect --section <name> [<options>]
+  coop sessions inspect --stdio [--state <path>]
+
+SECTIONS
+  health         check readiness, controller polls and supported versions
+  capacity       show shared slots and machine resources
+  storage        show disk use and why workspaces are kept
+  sessions       list sessions, oldest first
+  session        show progress and checkpoint history for one session
+  services       check one session's project services
+  network        show one session's network policy and observed counters
+  quiescence     count work that still needs to finish
+  compatibility  check a stopped worker's data against this build
+
+OPTIONS
+  --section <name>  choose one section above
+  --session <id>    required only for session, services and network
+  --after <id>      continue sessions from the previous page's next_cursor
+  --state <path>    use this worker's private data directory
+  --stdio           read one JSON request from standard input instead of flags
+
+EXAMPLES
+  coop sessions inspect --section health
+  coop sessions inspect --section sessions --state /var/lib/coop/sessions
+  echo '{"section":"storage"}' | coop sessions inspect --stdio
+
+Guide: https://coop.dryga.com/session-api.html#worker-diagnostics`,
 
 	"sessions quiescence": `coop sessions quiescence: inspect queued and running work before a restart
 

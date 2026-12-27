@@ -227,6 +227,68 @@ model's box or expose it through an unauthenticated proxy. Connecting out to a c
 prove that the controller can be trusted, so co:op verifies the TLS connection before it
 sends an enrollment token or accepts work.
 
+### Worker diagnostics
+
+Use `coop sessions inspect` to check the worker that hosts a Ryker or other controller
+session. Run it as the worker's OS user with the same `--state` directory as the connector.
+Each call prints one JSON object. These checks help explain a missed heartbeat.
+
+```bash
+state=/var/lib/coop/sessions
+coop sessions inspect --state "$state" --section health
+coop sessions inspect --state "$state" --section capacity
+coop sessions inspect --state "$state" --section storage
+coop sessions inspect --state "$state" --section sessions
+```
+
+A ready local service can lose contact with its controller. Compare `last_poll_completed_at`
+and `last_poll_accepted_at` in `health` with the current time. Both are UTC. A missing time means
+that event hasn't happened since this worker started. Check the reported protocol and capabilities
+against the job. Free runtime slots do not guarantee space for a workspace. In `storage`, read
+`measurement.allocation`, the refusal reason, free bytes, reserve and measurement time. A null
+measurement means the worker couldn't report the volume. The report also counts protected
+workspaces by reason.
+
+The `sessions` page lists up to 16 sessions, oldest first. Pass `--after` with its `next_cursor`
+until a page has no cursor. To investigate a particular job, use the session's `id` from the list
+or controller with `--session` and the section you need.
+
+- `session` shows turn progress, the event cursor, quarantine, task binding, completed local
+  checkpoint receipts and any pending restore. A receipt alone cannot establish that a controller
+  retained the bundle.
+- `services` reports the state, health when available and exposed port count for each service.
+  Match a service using the first 12 hexadecimal characters of the SHA-256 of its exact name.
+- `network` shows policy mode, observation time, enforcement health, counters for the latest run
+  and totals from the session receipt. A null counter was unmeasured. Destination names and
+  packet contents stay private.
+
+Before maintenance, `quiescence` checks for unfinished work. For a stopped worker, `compatibility`
+checks whether **the build running the command** can read the stored data. Both report the result
+as data. Check `idle` or `compatible` even when the command succeeds. See
+[Restart and recovery](#restart-and-recovery) for the steps that make those checks useful.
+
+#### Restrict an inspection client
+
+Keep the private control socket and worker state accessible only to the worker account.
+A supervisor can instead run `coop sessions inspect --stdio --state /var/lib/coop/sessions`
+under that account for each authorized connection. Pin the executable and state path in the
+service configuration. Restrict its separate Unix socket to trusted local operators, limit
+concurrent requests and set a 30-second process timeout including the wait for input.
+The client can see diagnostics for **all** sessions in this state directory.
+
+The command reads one JSON object of up to 1,024 bytes followed by a newline, writes one line
+shorter than 8 KiB and exits. The only fields are `section`, `session` and `after`, with the
+same rules as their flags. It accepts no path or command from the client.
+
+```bash
+echo '{"section":"health"}' | coop sessions inspect --stdio --state "$state"
+```
+
+A valid answer includes `section` and exits 0. A bad request returns
+`{"error":"invalid_request"}` and exits 2. Other failures exit 1 with `error` set to `busy`
+(the worker is running during a compatibility check), `not_found`, `unavailable`,
+`invalid_response` or `timeout`. Use matching builds of the service and inspector for live reads.
+
 ## Session authority
 
 Your controller supplies one job, which sets the session's source, model targets, repository access,
