@@ -909,17 +909,26 @@ set zsh [lindex $argv 1]
 set env(PATH) "$root/bin:$env(PATH)"
 set env(HOME) $root
 set env(PWNED) $root
+# A bare "% " also matches Zsh's end-of-line marker while it is still
+# cancelling the previous input. Only the expanded prompt has one percent.
+proc prompt {} {
+  expect {
+    -exact "ready% " {}
+    timeout { puts stderr "Zsh did not show the completion prompt"; exit 9 }
+    eof { puts stderr "Zsh closed before the completion prompt"; exit 9 }
+  }
+}
 set env(TERM) dumb
 spawn $zsh -f -i
-send -- "PS1='%% '; autoload -Uz compinit; compinit -u -d $root/.zcompdump; source $root/_coop\r"
-expect "% "
+send -- "PS1='ready%% '; autoload -Uz compinit; compinit -u -d $root/.zcompdump; source $root/_coop\r"
+prompt
 send -- "coop tasks claim docs\t"
 expect {
   -re {2026-01-04-docs $} {}
   timeout { puts stderr "one part match did not complete"; exit 10 }
 }
 send -- "\003"
-expect "% "
+prompt
 send -- "coop tasks claim login\t"
 expect {
   -re {2026-01-01-fix-login +-- Fix: a:b \$\(touch [^\r\n]*\r?\n2026-01-02-other-login-work  -- Other work} {}
@@ -941,14 +950,14 @@ expect {
   timeout { puts stderr "the third Tab did not cycle"; exit 14 }
 }
 send -- "\003"
-expect "% "
+prompt
 send -- "exit\r"
 expect eof
 # The menu select style still opens the selection menu, the chosen row highlighted.
 set env(TERM) xterm
 spawn $zsh -f -i
-send -- "PS1='%% '; autoload -Uz compinit; compinit -u -d $root/.zcompdump; source $root/_coop; zmodload zsh/complist; zstyle ':completion:*' menu select\r"
-expect "% "
+send -- "PS1='ready%% '; autoload -Uz compinit; compinit -u -d $root/.zcompdump; source $root/_coop; zmodload zsh/complist; zstyle ':completion:*' menu select\r"
+prompt
 send -- "coop tasks claim login\t"
 expect {
   -re {Other work} {}
