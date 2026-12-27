@@ -15707,7 +15707,7 @@ fn need_project<'a>(w: &World, scope: &Scope, n: &'a Need) -> Option<&'a str> {
 
 /// A need row, or with `head` (the group's key, whether it is open, and the unread needs it holds)
 /// the row that heads a group: a click on it opens or closes the group, its button does what the
-/// group's first need does, and a chevron after the button says which way it folds.
+/// group's first need does. Show the disclosure arrow only on rows without a button.
 pub fn need_row_in(
     shell: &Shell,
     w: &World,
@@ -15789,7 +15789,7 @@ pub fn need_row_in(
         this.needs_seen.extend(read1.iter().cloned());
         a1(this, cx)
     });
-    let chevron = head.as_ref().map(|(_, open, _)| if *open { Glyph::OpensBelow } else { Glyph::Right });
+    let chevron = head.as_ref().filter(|_| label.is_empty()).map(|(_, open, _)| if *open { Glyph::OpensBelow } else { Glyph::Right });
     let row_act = cx.listener(move |this, _: &gpui::ClickEvent, _, cx| match &head {
         Some((key, ..)) => {
             this.needs_seen.extend(read2.iter().cloned());

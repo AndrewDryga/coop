@@ -36,12 +36,15 @@ whose words say all is well, and for a muted side note beside a figure or a sear
 catches a new line of this kind; review does.
 
 Keep the Needs you panel in Overview even at zero so Running keeps its width.
-Pair the inbox icon with the same short empty title as the Needs you page.
+Center the same short empty title as the Needs you page without an icon.
+Omit the trailing chevron beside a group's action button.
 
 A count that opens a list must use the same scope, period and grouping.
 A reachable site can still have blocked requests.
 
 ## Changelog
+- 2026-12-27 — Checked Overview and Needs you. Keep group rows expandable
+  and retain the disclosure arrow when there is no action button.
 - 2026-12-27 — The owner asked for text beside the empty inbox icon.
   Checked both Needs you views and the neighboring Running panel. Overview
   and Needs you now share the title. The count tile keeps its number alone.
