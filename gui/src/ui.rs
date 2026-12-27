@@ -4652,18 +4652,19 @@ impl Shell {
         }
     }
 
-    /// Starts a new session for a conversation. What was said stays on screen, and the new
-    /// session is given the end of it with the next message.
+    /// Keep earlier messages on screen only.
     pub fn start_fresh(&mut self, thread: &Arc<crate::acp::Thread>, cx: &mut Context<Self>) {
         self.run_menu = None;
         if thread.busy() {
             return self.warn("The agent is working. Stop it or wait for it first.", cx);
         }
         if self.mode == Mode::Demo {
-            thread.push(crate::acp::Item::Coop("A new session answers from here.".into()));
+            thread.set_usage(0, 0, 0.);
+            thread.push(crate::acp::Item::Coop(crate::acp::FRESH.into()));
             return cx.notify();
         }
-        let fresh = crate::acp::Thread::hand_over(thread, thread.current_spec(), "A new session");
+        let fresh = crate::acp::Thread::start_fresh(thread);
+        self.told_folder.retain(|key, _| !self.threads.get(key).is_some_and(|t| Arc::ptr_eq(t, thread)));
         for held in self.threads.values_mut().chain(self.fork_threads.values_mut()).chain(self.project_threads.values_mut()) {
             if Arc::ptr_eq(held, thread) {
                 *held = fresh.clone();
@@ -4750,7 +4751,7 @@ impl Shell {
                             .child(div().my(px(theme::SPACE_4)).h(px(1.)).flex_none().bg(theme::rule()))
                             .child(
                                 menu_row("context-fresh", None, "Start fresh".into(), None, false)
-                                    .tipped("Starts a new session. It is given the end of this conversation with your next message.")
+                                    .tipped("Keeps earlier messages on screen without sending them to the new session.")
                                     .on_click(cx.listener(move |this, _, _, cx| this.start_fresh(&fresh, cx))),
                             ),
                     ))

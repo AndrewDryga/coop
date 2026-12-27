@@ -1561,9 +1561,15 @@ impl Thread {
         self.touch();
     }
 
-    /// The same conversation with another agent answering: the earlier agent ends, what was
-    /// said stays on screen, and the new agent gets it with its first message.
+    pub fn start_fresh(old: &Arc<Thread>) -> Arc<Thread> {
+        Self::replace_agent(old, old.current_spec(), FRESH.to_string())
+    }
+
     pub fn hand_over(old: &Arc<Thread>, spec: Spec, who: &str) -> Arc<Thread> {
+        Self::replace_agent(old, spec, format!("{who} answers from here."))
+    }
+
+    fn replace_agent(old: &Arc<Thread>, spec: Spec, notice: String) -> Arc<Thread> {
         old.retired.store(true, Ordering::Release);
         old.close();
         let fresh = Thread::open(spec);
@@ -1582,9 +1588,10 @@ impl Thread {
         *locked(&fresh.offers) = locked(&old.offers).clone();
         fresh.sealed.store(old.sealed.load(Ordering::Relaxed), Ordering::Relaxed);
         locked(&fresh.session).clear();
+        fresh.told.store(0, Ordering::Relaxed);
         *locked(&fresh.usage) = Default::default();
         *locked(&fresh.handed) = None;
-        fresh.push(Item::Coop(format!("{who} answers from here.")));
+        fresh.push(Item::Coop(notice));
         // The earlier thread may be writing the file now: the new one writes after it.
         let earlier = old.clone();
         fresh.save_after(move || drop(locked(&earlier.saving)));
@@ -1594,11 +1601,14 @@ impl Thread {
     /// What was said before the message being sent, for an agent that has not seen it.
     fn earlier(&self) -> String {
         let items = locked(&self.items);
-        // Skip the outgoing prompt and stop formatting once the handoff is full.
+        // Startup notices may follow the outgoing prompt. Only messages settled
+        // before it belong in the handoff.
+        let before = self.settled.load(Ordering::Relaxed).min(items.len().saturating_sub(1));
         let mut remaining = 12_000usize;
         let mut lines = Vec::new();
-        for item in items.iter().rev().skip(1) {
+        for item in items[..before].iter().rev() {
             let (speaker, text) = match item {
+                Item::Coop(t) if matches!(t.as_str(), FRESH | "A new session answers from here.") => break,
                 Item::You(t) => ("Person: ", t),
                 Item::Agent(t) => ("Agent: ", t),
                 _ => continue,
@@ -2040,15 +2050,8 @@ impl Thread {
         self.send_prompt(text, child);
     }
 
-    fn send_prompt(self: &Arc<Self>, text: String, child: &Arc<Mutex<std::process::Child>>) {
-        // A cancel or restart can finish while Git is reading the checkout. Only
-        // the original session may receive this message.
-        let before = checkout(&self.spec.dir);
-        let mut wire = locked(&self.wire);
-        let Some(w) = wire.as_mut().filter(|w| Arc::ptr_eq(&w.child, child)) else { return };
-        locked(&self.plan).clear();
-        *locked(&self.before) = before;
-        let said = if self.briefed.swap(true, Ordering::Relaxed) {
+    fn prompt_text(&self, text: String) -> String {
+        if self.briefed.swap(true, Ordering::Relaxed) {
             text
         } else if self.resumed.load(Ordering::Relaxed) {
             // An earlier session remembers the conversation and lacks only the instructions.
@@ -2081,7 +2084,18 @@ impl Thread {
                 said.push_str("\n\nThe person's new message:");
             }
             if said.is_empty() { text } else { format!("{said}\n\n{text}") }
-        };
+        }
+    }
+
+    fn send_prompt(self: &Arc<Self>, text: String, child: &Arc<Mutex<std::process::Child>>) {
+        // A cancel or restart can finish while Git is reading the checkout. Only
+        // the original session may receive this message.
+        let before = checkout(&self.spec.dir);
+        let mut wire = locked(&self.wire);
+        let Some(w) = wire.as_mut().filter(|w| Arc::ptr_eq(&w.child, child)) else { return };
+        locked(&self.plan).clear();
+        *locked(&self.before) = before;
+        let said = self.prompt_text(text);
         let id = self.ids.fetch_add(1, Ordering::Relaxed);
         *locked(&self.turn) = Some(Turn { id, child: child.clone() });
         let session = locked(&self.session).clone();
@@ -2433,6 +2447,7 @@ impl Thread {
                         // the conversation is gone. It is told what was said, as any new one is.
                         *locked(&self.usage) = Default::default();
                         self.peak.store(0, Ordering::Relaxed);
+                        self.told.store(0, Ordering::Relaxed);
                         self.briefed.store(false, Ordering::Relaxed);
                         self.resumed.store(false, Ordering::Relaxed);
                         self.opened(&child);
@@ -2456,6 +2471,7 @@ impl Thread {
                     *locked(&self.session) = fresh;
                     *locked(&self.usage) = Default::default();
                     self.peak.store(0, Ordering::Relaxed);
+                    self.told.store(0, Ordering::Relaxed);
                     self.briefed.store(false, Ordering::Relaxed);
                     self.resumed.store(false, Ordering::Relaxed);
                     self.opened(&child);
@@ -2734,6 +2750,10 @@ fn notice_shown(text: &str) -> String {
         text.split("\n\n---\n\n").map(str::trim).filter(|s| !s.is_empty() && *s != "---" && !s.starts_with("**Network access is filtered.**") && !s.starts_with("Nothing is published and no project rules apply yet.")).collect();
     kept.join("\n\n")
 }
+
+// A persisted Coop item marks the first line of the new context, including
+// after reopening the app or switching agents again. Old chats used the second wording.
+pub const FRESH: &str = "Started fresh without earlier messages.";
 
 const CYBER_POLICY: &str = "Codex declined this request under its cybersecurity policy.";
 const POLICY: &str = "Codex declined this request under its usage policy.";
@@ -3441,6 +3461,45 @@ mod tests {
         assert_eq!(versions(&items, 4), rev);
         assert_eq!(t.version(4), 0);
         assert_ne!(Thread::shown(Vec::new(), State::Off).key(), t.key());
+    }
+
+    #[test]
+    fn start_fresh_keeps_history_on_screen_only_across_reopen_and_handover() {
+        let dir = std::env::temp_dir().join(format!("coop-gui-fresh-{}", std::process::id()));
+        let spec = || Spec { file: dir.join("thread.json").to_string_lossy().into_owned(), brief: "project brief".into(), ..Default::default() };
+        let settle = |t: &Thread| {
+            while t.saves.load(Ordering::Acquire) > 0 {
+                std::thread::yield_now();
+            }
+        };
+        let old = Thread::open(spec());
+        old.push(Item::You("previous".into()));
+        old.push(Item::Agent("old answer".into()));
+        *locked(&old.session) = "old-session".into();
+        let first = Thread::start_fresh(&old);
+        settle(&first);
+        let reopened = Thread::open(spec());
+        assert!(locked(&reopened.session).is_empty());
+        assert!(matches!(&reopened.items()[0], Item::You(s) if s == "previous"));
+        *locked(&reopened.state) = State::Preparing;
+        reopened.send("new".into());
+        reopened.push(Item::Coop("Starting the box".into()));
+        let prompt = reopened.prompt_text("new".into());
+        assert_eq!(prompt, format!("project brief{SHOWS}\n\nnew"));
+        reopened.unsent.store(false, Ordering::Release);
+        let next = Thread::hand_over(&reopened, spec(), "Another agent");
+        settle(&next);
+        *locked(&next.state) = State::Preparing;
+        next.send("more".into());
+        assert_eq!(next.earlier(), "Person: new");
+        next.unsent.store(false, Ordering::Release);
+        let again = Thread::start_fresh(&next);
+        settle(&again);
+        *locked(&again.state) = State::Preparing;
+        again.send("hello".into());
+        assert_eq!(again.prompt_text("hello".into()), format!("project brief{SHOWS}\n\nhello"));
+        settle(&again);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
