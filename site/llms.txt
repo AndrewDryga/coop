@@ -145,7 +145,7 @@ OPTIONS
                          SSH agent, after you confirm; repeatable
   --resume-checkout KEY  continue a stopped private Git operation here
   --list-checkouts       find saved checkout keys for this project
-  --discard-checkout KEY delete a stopped checkout after confirmation
+  --discard-checkout ID  delete a stopped checkout after confirmation
   -y, --yes              skip confirmation with --discard-checkout
 
 EXAMPLES
