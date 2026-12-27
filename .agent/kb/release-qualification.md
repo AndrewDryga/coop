@@ -3,7 +3,7 @@ name: release-qualification
 description: "tagged releases reuse exact-commit CI, validate finalized notes and preserve tag identity; a live qualification fails on a skip outside the platform allow-list"
 subsystem: release
 sources: [Makefile, .github/workflows/ci.yml, .github/workflows/release.yml, .goreleaser.yaml, tools/releasenotes/main.go, .github/release-notes.md, release_test.go, internal/cli/help.go, internal/cli/selfupdate.go, tools/livequal/main.go, tools/livequal/allow-darwin.txt, tools/livequal/allow-linux.txt]
-updated: 2026-12-25
+updated: 2026-12-26
 ---
 
 Release `ci` locally calls ci.yml from the event commit; its Make-owned broad checks, Docker
@@ -24,15 +24,17 @@ it and uploads it to the draft with `appcast.xml`, the update feed. `publish` ne
 `gh release edit --draft=false`, with no checkout and no action. So a release whose desktop image
 failed to build stays a draft; a rerun replaces it. The signing keys are
 secrets of the GitHub environment `release`, whose deployment rule admits only `v*` tags, so a
-workflow run on a branch cannot read them. Only `desktop` and `cask` name this environment
+workflow run on a branch cannot read them. Only `desktop`, `publish` and `cask` name this environment
 (`gui/RELEASING.md`). Installed apps read `releases/latest/download/appcast.xml`, so the feed
 becomes public with the release.
 
 After publication, `cask` reads the event tag's DMG checksum and the tap's cask as data.
 Only the final Contents API write uses `HOMEBREW_TAP_TOKEN`. The version check prevents
 rollback on a rerun and the original blob SHA protects concurrent edits. Homebrew evaluates
-Ruby, so `audit-cask` runs on a fresh Mac without the environment. See
-`TestReleaseWorkflowQualification` and `TestReleaseCaskUpdate`.
+Ruby, so `audit-cask` runs on a fresh Mac outside the release environment. Only the
+strict online audit receives the job's `github.token` as `HOMEBREW_GITHUB_API_TOKEN`.
+It uses `contents: read` for release lookups and avoids the runner's shared anonymous
+API quota. See `TestReleaseWorkflowQualification` and `TestReleaseCaskUpdate`.
 
 The preflight, `go run ./tools/releasenotes notes <tag>`, runs right after checkout and Go setup.
 It compares the event tag's peeled commit to HEAD, requires CHANGELOG.md's first real ATX H2
@@ -107,6 +109,7 @@ that a live test in `internal/box` declares.
 
 ## Changelog
 
+- 2026-12-26 — documented the read-only job token for the online cask audit and corrected the list of release environment jobs.
 - 2026-12-25 — separated the two Docker gate checks after confirming both skipped on Apple Container 1.8.0.
 - 2026-12-14 — route explicit Apple qualification through the strict live report.
 - 2026-12-11 — added `make live-qualification` and `tools/livequal` after a Fedora qualification

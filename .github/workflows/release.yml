@@ -219,10 +219,15 @@ jobs:
     needs: cask
     runs-on: macos-15
     timeout-minutes: 15
-    permissions: {}
+    permissions:
+      contents: read
     steps:
-      - name: Audit the published desktop cask
+      - name: Trust the published desktop cask
         run: |
           brew tap protectoratehq/tap
           brew trust --cask protectoratehq/tap/coop-app
-          brew audit --cask --strict --online protectoratehq/tap/coop-app
+      - name: Audit the published desktop cask
+        # Authenticate release lookups so they don't share the runner's anonymous quota.
+        env:
+          HOMEBREW_GITHUB_API_TOKEN: ${{ github.token }}
+        run: brew audit --cask --strict --online protectoratehq/tap/coop-app

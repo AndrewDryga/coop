@@ -21,6 +21,7 @@ import (
 )
 
 type releaseWorkflow struct {
+	Env         map[string]string `yaml:"env"`
 	On          map[string]any    `yaml:"on"`
 	Permissions map[string]string `yaml:"permissions"`
 	Jobs        map[string]struct {
@@ -38,6 +39,7 @@ type releaseWorkflow struct {
 		} `yaml:"strategy"`
 		ContinueOnError any               `yaml:"continue-on-error"`
 		Secrets         any               `yaml:"secrets"`
+		Env             map[string]string `yaml:"env"`
 		Permissions     map[string]string `yaml:"permissions"`
 		Steps           []releaseStep     `yaml:"steps"`
 	} `yaml:"jobs"`
@@ -992,11 +994,18 @@ gh api `+endpoint+` > cask.json` {
 		t.Error("only the final single-file update may use the tap token")
 	}
 	audit := release.Jobs["audit-cask"]
-	if audit.Needs != "cask" || !reflect.DeepEqual(audit.Permissions, map[string]string{}) || len(audit.Steps) != 1 ||
-		audit.Steps[0].Env != nil || strings.TrimSpace(audit.Steps[0].Run) != `brew tap protectoratehq/tap
-brew trust --cask protectoratehq/tap/coop-app
-brew audit --cask --strict --online protectoratehq/tap/coop-app` {
-		t.Error("audit the published cask on a separate runner without secrets")
+	if audit.Needs != "cask" || !reflect.DeepEqual(audit.Permissions, map[string]string{"contents": "read"}) ||
+		release.Env != nil || audit.Env != nil || len(audit.Steps) != 2 {
+		t.Fatal("audit the published cask in a separate read-only job with credentials scoped to steps")
+	}
+	setup, check := audit.Steps[0], audit.Steps[1]
+	if setup.Env != nil || strings.TrimSpace(setup.Run) != `brew tap protectoratehq/tap
+brew trust --cask protectoratehq/tap/coop-app` {
+		t.Error("set up the tap and trust only the published cask without a token")
+	}
+	if !reflect.DeepEqual(check.Env, map[string]string{"HOMEBREW_GITHUB_API_TOKEN": "${{ github.token }}"}) ||
+		strings.TrimSpace(check.Run) != "brew audit --cask --strict --online protectoratehq/tap/coop-app" {
+		t.Error("only the strict online audit should receive the job's GitHub token")
 	}
 }
 

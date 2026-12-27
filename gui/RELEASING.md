@@ -100,8 +100,9 @@ installed apps: they keep running and ask again the next day.
 After publication, the `cask` job updates the version and SHA-256 in
 [`Casks/coop-app.rb`](https://github.com/ProtectorateHQ/homebrew-tap/blob/main/Casks/coop-app.rb)
 from the tag and its published `co-op-vX.Y.Z-macos-arm64.dmg.sha256`. A separate Mac runs
-`brew audit --cask --strict --online protectoratehq/tap/coop-app`. The CLI formula still
-needs a separate update.
+`brew audit --cask --strict --online protectoratehq/tap/coop-app`. Only this command gets
+the audit job’s read-only GitHub token. Homebrew uses it to check the release without
+sharing the runner’s anonymous API quota. The CLI formula still needs a separate update.
 
 Keep `HOMEBREW_TAP_TOKEN` in the tag-only `release` environment. Before it expires, create a
 fine-grained GitHub token for **only** `ProtectorateHQ/homebrew-tap` with Contents read and
