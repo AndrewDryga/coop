@@ -2789,14 +2789,14 @@ fn codex_cause(info: &Value) -> Option<String> {
 /// the bare words "Internal error" and puts the cause in `data`, so those two words alone tell the
 /// person nothing: the cause is added, as one bounded line of plain text.
 fn refusal(error: &Value) -> String {
+    if let Some(info) = error.pointer("/data/codexErrorInfo") {
+        return codex_cause(info).unwrap_or_else(|| "Codex could not finish this request.".into());
+    }
     let said = error.get("message").and_then(Value::as_str).map(str::trim).filter(|m| !m.is_empty()).unwrap_or("The agent refused");
     if said != "Internal error" {
         return said.to_string();
     }
     let data = error.get("data");
-    if let Some(why) = error.pointer("/data/codexErrorInfo").and_then(codex_cause) {
-        return why;
-    }
     let cause = data
         .and_then(Value::as_str)
         .or_else(|| data.and_then(|d| d.get("details")).and_then(Value::as_str))
@@ -2839,7 +2839,8 @@ mod tests {
         assert_eq!(t.take_returned(), Some(Returned { text: "question".into(), why, retry: false }));
         assert!(passes(&failed(json!({"httpConnectionFailed": {"httpStatusCode": 503}}))));
         assert!(!passes(&failed(json!({"httpConnectionFailed": {"httpStatusCode": 403}}))));
-        assert_eq!(failed(json!("futureError")), "Internal error: Codex turn failed.");
+        assert_eq!(failed(json!({"futureError": "private detail"})), "Codex could not finish this request.");
+        assert_eq!(refusal(&json!({"message": "503", "data": {"codexErrorInfo": "cyberPolicy"}})), CYBER_POLICY);
     }
 
     #[test]
