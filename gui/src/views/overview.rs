@@ -756,7 +756,9 @@ pub fn render(shell: &Shell, w: &World, window: &Window, cx: &mut Context<Shell>
         })))
         .when(needs.is_empty(), |d| d.child(
             div().flex_1().min_h(px(theme::SPACE_32)).pb(px(theme::SPACE_12)).flex().items_center().justify_center()
+                .gap(px(theme::SPACE_8)).type_base().text_color(theme::muted())
                 .child(icon(Glyph::NeedsYou.at(State::Empty), theme::ICON_LG, theme::faint()))
+                .child(super::needs::EMPTY_TITLE)
         ))
         .children(super::needs::rows(shell, w, &needs, 5, cx));
 

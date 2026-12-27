@@ -12,7 +12,7 @@ updated: 2026-12-27
 Two kinds of line do not belong in the desktop app (`gui/`):
 
 1. **A line that only says nothing is wrong**: "All running normally", "No permissions need
-   approval.", "Nothing waits for you". When all is well, draw nothing in that place. An empty
+   approval." When all is well, draw nothing in that place. An empty
    list or panel shows nothing, or what the person can do next ("Nothing is running" with a New
    task button).
 2. **A note the person cannot act on**: "Some records are incomplete", "Queue empties Dec 24
@@ -36,12 +36,15 @@ whose words say all is well, and for a muted side note beside a figure or a sear
 catches a new line of this kind; review does.
 
 Keep the Needs you panel in Overview even at zero so Running keeps its width.
-Use just the empty inbox mark. The counter already says how many items wait.
+Pair the inbox icon with the same short empty title as the Needs you page.
 
 A count that opens a list must use the same scope, period and grouping.
 A reachable site can still have blocked requests.
 
 ## Changelog
+- 2026-12-27 — The owner asked for text beside the empty inbox icon.
+  Checked both Needs you views and the neighboring Running panel. Overview
+  and Needs you now share the title. The count tile keeps its number alone.
 - 2026-12-27 — Checked the Network tiles against By site, All tries and the
   map. The old tile omitted sign-in refusals that By site included.
 - 2026-12-27 — The owner asked for a stable empty column. Checked the Overview

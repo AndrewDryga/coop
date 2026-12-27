@@ -4,6 +4,8 @@ use crate::model::*;
 use crate::theme;
 use crate::ui::*;
 
+pub(super) const EMPTY_TITLE: &str = "Nothing waits for you";
+
 /// The kinds in the order the page lists them: what holds a running agent back first, then what
 /// holds queued work back, then finished work that waits to land.
 pub const KINDS: [(NeedKind, &str); 11] = [
@@ -323,7 +325,7 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> impl IntoEle
         })));
     let needs: Vec<&Need> = all.iter().copied().filter(|n| only.is_none_or(|kind| n.kind == kind)).collect();
     let list = panel().flex().flex_col().children(if needs.is_empty() {
-        vec![empty_state(Glyph::NeedsYou.at(State::Empty), "Nothing waits for you", "").into_any_element()]
+        vec![empty_state(Glyph::NeedsYou.at(State::Empty), EMPTY_TITLE, "").into_any_element()]
     } else {
         rows(shell, w, &needs, usize::MAX, cx)
     });
