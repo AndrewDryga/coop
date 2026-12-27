@@ -2127,6 +2127,29 @@ fn main() {
                                         }
                                     }
                                 }
+                                if how == "subagents" {
+                                    use acp::Item;
+                                    let t = acp::Thread::shown(vec![
+                                        Item::You("Check the examples and compare the results.".into()),
+                                        Item::Agent("I’ll split this between three subagents.".into()),
+                                        Item::Tool("Start subagent count_words".into()),
+                                        Item::Tool("Start subagent sort_colors".into()),
+                                        Item::Tool("Start subagent add_numbers".into()),
+                                        Item::Tool("Complete subagent count_words".into()),
+                                        Item::Tool("sendInput".into()),
+                                        Item::Tool("wait".into()),
+                                    ], acp::State::Working);
+                                    for at in 2..=6 {
+                                        if let Item::Tool(title) = &t.items()[at] {
+                                            let mut event = serde_json::json!({"title":title});
+                                            if at == 6 {
+                                                event["rawInput"] = serde_json::json!({"senderThreadId":"sort_colors","receiverThreadIds":["count_words"]});
+                                            }
+                                            t.note_detail(at, &event);
+                                        }
+                                    }
+                                    shell.project_threads.insert("atlas-api".into(), t);
+                                }
                                 // "agent=command-runs": the agent runs a shell command.
                                 if how == "command-runs" {
                                     let t = acp::Thread::shown(

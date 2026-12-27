@@ -2,9 +2,9 @@
 name: desktop-turn-progress
 description: Save visible replies during a turn, time each active tool and bound Stop to the intended turn.
 scope: architecture
-sources: [gui/src/acp.rs, gui/src/acp/switch.rs, gui/src/ui.rs, gui/src/views/tasks.rs, gui/src/queue.rs]
+sources: [gui/src/acp.rs, gui/src/acp/activity.rs, gui/src/scroll.rs, gui/src/acp/switch.rs, gui/src/ui.rs, gui/src/views/tasks.rs, gui/src/queue.rs]
 check: make desktop-test
-updated: 2026-12-25
+updated: 2026-12-27
 ---
 
 # Keep a conversation usable through interruption
@@ -20,7 +20,16 @@ A request to stop can reach a pipe whose reader never replies. Keep the window
 responsive, allow normal cancellation, and apply any timeout only to the same
 process and prompt. A later turn must survive an earlier deadline.
 
+Use reported activity in the conversation and the running box. Keep agent
+work and messages visible when steps are folded. End a child only on evidence
+about that child. An agent launch or wait can finish while work continues.
+Keep the last line visible when queued messages resize the composer if the
+person was at the end. Preserve a reader's position further up.
+
 ## Changelog
+
+- 2026-12-27 — Checked Super Agent, task and Review conversations, saved
+  partial turns, overlapping children and the running box description.
 
 - 2026-12-25 — Checked project, task and fork conversations, Stop and Send now.
   Covered a silent adapter, a full input pipe, a later turn, saved partial replies

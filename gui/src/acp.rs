@@ -13,6 +13,8 @@ use serde_json::{Value, json};
 
 use crate::live;
 
+pub mod activity;
+
 #[derive(Clone, PartialEq)]
 pub enum Stage {
     /// coop is starting the box and the agent in it.
@@ -660,6 +662,7 @@ pub struct Thread {
     /// What the agent sent with a step, as markdown: its command or file edit and what came back.
     /// Keyed by where the step is in `items`.
     details: Mutex<std::collections::HashMap<usize, String>>,
+    activity: Mutex<std::collections::BTreeMap<usize, Vec<activity::Report>>>,
     /// Steps other than successful ones, keyed by transcript row.
     steps: Mutex<std::collections::BTreeMap<usize, StepState>>,
     /// What a command printed, sent piece by piece beside its step (Codex), and how it ended.
@@ -866,6 +869,7 @@ impl Thread {
         let kept = std::fs::read_to_string(&spec.file).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()).unwrap_or(Value::Null);
         let mut details = std::collections::HashMap::new();
         let mut steps = std::collections::BTreeMap::new();
+        let mut activity = std::collections::BTreeMap::new();
         let items = kept.get("items").and_then(Value::as_array).map(|a| {
             let mut items = Vec::new();
             for i in a {
@@ -876,6 +880,9 @@ impl Thread {
                 };
                 if let Some(detail) = i.get("detail").and_then(Value::as_str).filter(|d| !d.is_empty()) {
                     details.insert(items.len(), detail.to_string());
+                }
+                if kind == "tool" && let Some(reports) = activity::restore(i.get("activity"), &text) {
+                    activity.insert(items.len(), reports);
                 }
                 if i.get("failed").and_then(Value::as_bool) == Some(true) {
                     steps.insert(items.len(), StepState::Failed);
@@ -930,6 +937,7 @@ impl Thread {
             command: Mutex::new(spec.argv.clone()),
             changing_target: AtomicBool::new(false),
             details: Mutex::new(details),
+            activity: Mutex::new(activity),
             steps: Mutex::new(steps),
             terminal: Mutex::new(Default::default()),
             handed: Mutex::new(handed),
@@ -1094,6 +1102,7 @@ impl Thread {
 
     /// Keeps what came with a step. A later update of the same step replaces the part it names.
     pub fn note_detail(&self, at: usize, update: &Value) {
+        self.note_activity(at, update);
         let Some(detail) = step_detail(update) else { return };
         let mut details = locked(&self.details);
         let merged = match details.get(&at) {
@@ -1114,7 +1123,12 @@ impl Thread {
     /// A conversation to look at, as one of the project in `dir`.
     pub fn shown_in(dir: &str, items: Vec<Item>, state: State) -> Arc<Thread> {
         let t = Thread::open(Spec { dir: dir.to_string(), ..Spec::default() });
-        t.settled.store(items.len(), Ordering::Relaxed);
+        let settled = if state == State::Working {
+            items.iter().rposition(|i| matches!(i, Item::You(_))).unwrap_or(0)
+        } else {
+            items.len()
+        };
+        t.settled.store(settled, Ordering::Relaxed);
         if state == State::Working && matches!(items.last(), Some(Item::Tool(_))) {
             locked(&t.steps).insert(items.len() - 1, StepState::Running(std::time::Instant::now(), false));
         }
@@ -1596,6 +1610,7 @@ impl Thread {
         fresh.settled.store(said.len(), Ordering::Relaxed);
         *locked(&fresh.items) = said;
         *locked(&fresh.details) = locked(&old.details).clone();
+        *locked(&fresh.activity) = locked(&old.activity).clone();
         *locked(&fresh.steps) = locked(&old.steps).clone();
         fresh.end_tools();
         *locked(&fresh.decides) = locked(&old.decides).clone();
@@ -1751,6 +1766,7 @@ impl Thread {
         }
         let items = locked(&self.items).clone();
         let steps = locked(&self.steps).clone();
+        let activity = locked(&self.activity).clone();
         let mut details = {
             let all = locked(&self.details);
             let mut kept = std::collections::HashMap::new();
@@ -1777,6 +1793,9 @@ impl Thread {
                 Item::Agent(t) => json!({"kind": "agent", "text": t}),
                 Item::Tool(t) => {
                     let mut step = json!({"kind": "tool", "text": t});
+                    if let Some(reports) = activity.get(&at) {
+                        step["activity"] = json!(reports);
+                    }
                     if let Some(detail) = details.remove(&at) {
                         step["detail"] = Value::String(detail);
                     }

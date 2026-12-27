@@ -7240,6 +7240,7 @@ pub struct TalkRows {
     /// Each row's first item and the item after its last: one message, or a run of steps. The
     /// steps the agent is on now are told by the line at the end, not listed.
     rows: Vec<(usize, usize)>,
+    teams: std::collections::BTreeMap<usize, crate::acp::activity::Team>,
     /// A message that answers an agent's questions is shown in the questions' card, not as a
     /// message of its own: which reply it answers, and what is left of the message.
     answered: std::collections::HashMap<usize, Vec<crate::markdown::Answer>>,
@@ -7260,8 +7261,9 @@ fn talk_rows(
         return known.clone();
     }
     // Keep completed calls accessible while the next answer is still streaming.
+    let teams = thread.teams(items, matches!(thread.state(), crate::acp::State::Working));
     let live_from = match thread.live_tool() {
-        Some((at, _, _)) if busy && at + 1 == items.len() => at,
+        Some((at, _, _)) if busy && at + 1 == items.len() && !teams.contains_key(&at) => at,
         _ => items.len(),
     };
     let said: Vec<usize> = (0..items.len()).filter(|&at| matches!(items[at], Item::You(_) | Item::Agent(_))).collect();
@@ -7306,9 +7308,58 @@ fn talk_rows(
         }
         ix = end;
     }
-    let talk = std::rc::Rc::new(TalkRows { rev, busy, rows, answered, folded, last_said: said.last().copied() });
+    let talk = std::rc::Rc::new(TalkRows { rev, busy, rows, teams, answered, folded, last_said: said.last().copied() });
     shell.talk_rows.borrow_mut().insert(thread.key(), talk.clone());
     talk
+}
+
+fn team_view(team: &crate::acp::activity::Team) -> Div {
+    use crate::acp::activity::Phase;
+    let count = team.children.len();
+    let title = match count {
+        0 => "Agent messages".into(),
+        1 => "1 subagent".into(),
+        n => format!("{n} subagents"),
+    };
+    let mut card = div().flex().flex_col().max_w(px(theme::MEASURE)).gap(px(theme::SPACE_6))
+        .px(px(theme::SPACE_12)).py(px(theme::SPACE_8)).mb(px(theme::SPACE_4))
+        .border_1().border_color(theme::ring()).rounded(px(theme::RADIUS_8)).bg(theme::inset()).type_sm()
+        .child(div().flex().items_center().gap(px(theme::SPACE_6)).text_color(theme::body())
+            .child(icon(Glyph::Agent, theme::ICON_SM, theme::muted())).child(title));
+    for child in &team.children {
+        let (text,glyph,color) = match child.phase {
+            Phase::Starting => ("Starting", Glyph::Agent, theme::cyan()),
+            Phase::Running | Phase::Invoking => ("Running", Glyph::Agent, theme::working()),
+            Phase::Launched => ("Launched", Glyph::Agent, theme::muted()),
+            Phase::Done => ("Done", Glyph::Ticked, theme::success()),
+            Phase::Stopped => ("Stopped", Glyph::Pause, theme::muted()),
+            Phase::Failed => ("Failed", Glyph::Failed, theme::danger()),
+            Phase::Unknown => ("No final update", Glyph::Agent, theme::muted()),
+            Phase::Message => continue,
+        };
+        let mark = if child.phase.active() {
+            charts::pulse(color).size(px(theme::ICON_XS)).into_any_element()
+        } else {
+            icon(glyph, theme::ICON_XS, color).into_any_element()
+        };
+        card = card.child(div().flex().items_center().gap(px(theme::SPACE_8))
+            .child(div().min_w_0().flex_1().text_color(theme::text()).clipped(child.label.clone()))
+            .child(mark).child(div().flex_none().text_color(color).child(text)));
+    }
+    if !team.messages.is_empty() {
+        let mut messages = div().flex().flex_col().gap(px(theme::SPACE_4)).text_color(theme::muted())
+            .when(count != 0, |d| d.border_t_1().border_color(theme::rule()).pt(px(theme::SPACE_6)));
+        let skip = team.messages.len().saturating_sub(3);
+        if skip > 0 {
+            messages = messages.child(format!("{skip} earlier in steps"));
+        }
+        for line in &team.messages[skip..] {
+            messages = messages.child(div().flex().items_center().gap(px(theme::SPACE_6))
+                .child(icon(Glyph::Send,theme::ICON_XS,theme::muted())).child(div().min_w_0().clipped(line.clone())));
+        }
+        card = card.child(messages);
+    }
+    card
 }
 
 fn startup_link(id: &'static str, key: usize, label: &'static str) -> gpui::Stateful<Div> {
@@ -7810,6 +7861,9 @@ pub fn said(
                         }
                     }
                 }
+                if let Some((_, team)) = talk.teams.range(ix..end).next() {
+                    run = div().flex().flex_col().child(team_view(team)).child(run);
+                }
                 run.into_any_element()
             }
             Item::Coop(text) => {
@@ -8067,7 +8121,7 @@ pub fn said(
     let timer = || {
         num(fmt_dur(if startup { total } else { secs } as u64)).flex_none().type_sm().text_color(theme::muted())
     };
-    let doing = |color: gpui::Hsla, text: String, mono: bool| {
+    let doing = |color: gpui::Hsla, text: String| {
         div()
             .h(px(24.))
             .flex()
@@ -8079,7 +8133,6 @@ pub fn said(
                     .min_w_0()
                     .type_md()
                     .text_color(theme::body())
-                    .when(mono, |d| d.font_family(MONO).type_sm())
                     .clipped(text),
             )
             .when(!compact, |d| d.child(timer()))
@@ -8140,7 +8193,7 @@ pub fn said(
             let slow = secs >= 20.0;
             // A build takes minutes by its nature, so its line is not marked as slow.
             let building = thread.startup_label() == "Building the box";
-            let mut line = doing(if slow && !building { theme::warning() } else { theme::cyan() }, thread.startup_label().into(), false);
+            let mut line = doing(if slow && !building { theme::warning() } else { theme::cyan() }, thread.startup_label().into());
             if slow {
                 let agent = thread.clone();
                 line =
@@ -8173,20 +8226,12 @@ pub fn said(
                 out.child(line)
             }
         }
-        State::Working if thread.stopping() => out.child(doing(theme::muted(), "Stopping…".into(), false)),
-        State::Working if thread.switching() => out.child(doing(theme::cyan(), "Switching agent settings".into(), false)),
-        State::Working => match live.and_then(|(at, _, _)| items.get(at)).or_else(|| items.last()) {
-            Some(Item::Tool(_)) if live.is_some_and(|(_, _, command)| command) => {
-                out.child(doing(theme::working(), "Running a command".into(), false))
-            }
-            Some(Item::Tool(title)) if live.is_some() => out.child(doing(theme::working(), title.clone(), true)),
-            Some(Item::Agent(_)) => out.child(doing(theme::working(), "Writing".into(), false)),
-            // coop holds the message until something is done on this Mac: the agent is not thinking.
-            Some(Item::Coop(text)) if thread_command(w, &thread.spec, text).is_some() => {
-                out.child(doing(theme::attention(), "Waiting for you: see above".into(), false))
-            }
-            _ => out.child(doing(theme::working(), "Thinking".into(), false)),
-        },
+        State::Working if thread.stopping() => out.child(doing(theme::muted(), "Stopping…".into())),
+        State::Working if thread.switching() => out.child(doing(theme::cyan(), "Switching agent settings".into())),
+        State::Working if matches!(items.last(), Some(Item::Coop(text)) if thread_command(w, &thread.spec, text).is_some()) => {
+            out.child(doing(theme::attention(), "Waiting for you: see above".into()))
+        }
+        State::Working => out.child(doing(theme::working(), thread.working_label(&items, live))),
         // coop wrote the approval in this checkout when its state folder still existed. It cannot
         // check it now, and leaves removing it to a person: here that is one press.
         State::Failed(why) if why.contains("network approval marker") && thread_checkout(w, &thread.spec).is_some() => {

@@ -3666,16 +3666,7 @@ impl Shell {
         let thread = self.run_thread(w, r)?;
         Some(match thread.state() {
             crate::acp::State::Starting => "Starting".to_string(),
-            crate::acp::State::Working => match thread.items().last() {
-                Some(crate::acp::Item::Tool(title)) => {
-                    // An agent's words: drawn as plain text, on one line, cut to fit the row.
-                    let title: String = title.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
-                    let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
-                    if title.is_empty() { "Working".to_string() } else { title.chars().take(80).collect() }
-                }
-                Some(crate::acp::Item::Agent(_)) => "Writing its answer".to_string(),
-                _ => "Thinking".to_string(),
-            },
+            crate::acp::State::Working => thread.working_label(&thread.items(), thread.live_tool()),
             crate::acp::State::Waiting => "Waits for your message".to_string(),
             crate::acp::State::Failed(_) => "Stopped".to_string(),
             crate::acp::State::Off | crate::acp::State::Preparing => return None,
