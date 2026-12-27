@@ -227,11 +227,7 @@ func parseEditArgs(args []string) (editArgs, error) {
 
 // findEditableTask resolves id as the lifecycle commands do, and falls back to the backlog when no
 // task matches, since an idea's priority and labels travel with it when it is promoted.
-func findEditableTask(root, id string) (Item, error) {
-	items, err := ReadTaskTree(root)
-	if err != nil {
-		return Item{}, err
-	}
+func findEditableTask(root, id string, items []Item) (Item, error) {
 	if len(bestMatches(items, id)) == 0 {
 		if ideas, err := ReadBacklog(root); err == nil && len(bestMatches(ideas, id)) > 0 {
 			return MatchTask(ideas, id, "coop backlog")
@@ -264,7 +260,11 @@ func tasksFolderEdit(root string, args []string) (int, error) {
 	if err != nil {
 		return 2, err
 	}
-	t, err := findEditableTask(root, e.id)
+	items, err := ReadTaskTree(root)
+	if err != nil {
+		return lookupExit(err), err
+	}
+	t, err := findEditableTask(root, e.id, items)
 	if err != nil {
 		return lookupExit(err), err
 	}
@@ -274,7 +274,7 @@ func tasksFolderEdit(root string, args []string) (int, error) {
 	if t.State == StateDone && !labelsOnly {
 		return 1, ui.CommandFailed("Could not edit "+ui.SafeInline(t.ID), "Its state is done.")
 	}
-	on, waitNote, code, err := editWaitsOn(root, t, e)
+	on, waitNote, code, err := editWaitsOn(root, items, t, e)
 	if err != nil {
 		return code, err
 	}
@@ -306,7 +306,7 @@ func tasksFolderEdit(root string, args []string) (int, error) {
 	}
 	var others []rankMove
 	if e.next != "" {
-		priority, rank, moves, code, err := rankNextTo(root, t, e.next, e.after)
+		priority, rank, moves, code, err := rankNextTo(items, t, e.next, e.after)
 		if err != nil {
 			return code, err
 		}
@@ -370,16 +370,12 @@ func tasksFolderEdit(root string, args []string) (int, error) {
 // at the terminal or the program that runs the command. The other task is matched as --before
 // matches one, and task.md keeps its exact id. It returns the waits_on value and log.md note to
 // write ("" when nothing changes), or the exit code and error of a refusal. It writes nothing.
-func editWaitsOn(root string, t Item, e editArgs) (string, string, int, error) {
+func editWaitsOn(root string, items []Item, t Item, e editArgs) (string, string, int, error) {
 	if e.waitsOn == "" && !e.noWaitsOn {
 		return "", "", 0, nil
 	}
 	on := ""
 	if e.waitsOn != "" {
-		items, err := ReadTaskTree(root)
-		if err != nil {
-			return "", "", -1, err
-		}
 		target, err := MatchTask(items, e.waitsOn, "coop tasks")
 		if err != nil {
 			return "", "", lookupExit(err), err
@@ -408,16 +404,12 @@ type rankMove struct {
 // takes that task's priority, and every todo task of that priority in the queue gets a rank: line
 // that keeps the order they had, with t moved. It returns t's priority (as written, "" for normal)
 // and rank, and the rank lines the other tasks need, or the exit code and error. It writes nothing.
-func rankNextTo(root string, t Item, next string, after bool) (string, int, []rankMove, int, error) {
+func rankNextTo(items []Item, t Item, next string, after bool) (string, int, []rankMove, int, error) {
 	failed := func(cause string, rows ...[2]string) error {
 		return ui.CommandFailed("Could not move "+ui.SafeInline(t.ID), cause, rows...)
 	}
 	if t.State != StateTodo {
 		return "", 0, nil, 1, failed("Only a todo task moves in the queue. Its state is " + StateLabel(t.State) + ".")
-	}
-	items, err := ReadTaskTree(root)
-	if err != nil {
-		return "", 0, nil, -1, err
 	}
 	target, err := MatchTask(items, next, "coop tasks")
 	if err != nil {

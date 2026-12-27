@@ -107,7 +107,7 @@ func DetectLimit(output string, now time.Time) LimitHint {
 // DetectIterationLimit is the stricter failed-process boundary. Structured provider output can
 // contain ordinary assistant prose, so broad keywords are insufficient evidence for rotation.
 func DetectIterationLimit(output string, now time.Time) LimitHint {
-	for _, raw := range strings.Split(output, "\n") {
+	for raw := range strings.SplitSeq(output, "\n") {
 		line := strings.TrimSpace(raw)
 		if line == "" {
 			continue
@@ -117,8 +117,8 @@ func DetectIterationLimit(output string, now time.Time) LimitHint {
 		}
 		lower := strings.ToLower(line)
 		proved := usageLimitRe.MatchString(line) ||
-			(agents.SubscriptionLimitHit(line) && (strings.HasPrefix(lower, "you've hit ") || strings.HasPrefix(lower, "you've reached "))) ||
-			(agents.WrapperRateLimited(line) && iterationDiagnosticPrefix(lower))
+			((strings.HasPrefix(lower, "you've hit ") || strings.HasPrefix(lower, "you've reached ")) && agents.SubscriptionLimitHit(line)) ||
+			(iterationDiagnosticPrefix(lower) && agents.WrapperRateLimited(line))
 		if proved {
 			hint := DetectLimit(output, now)
 			hint.Limited = true

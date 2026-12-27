@@ -489,6 +489,19 @@ func ReadTaskTree(root string) ([]Item, error) { return readTaskTree(root) }
 // (a listing, shell completion) reads no archived task.md; ParsedTask reads one it shows.
 func ReadOpenTaskTree(root string) ([]Item, error) { return readTaskTree(root, StateDone) }
 
+func (c *TaskCounts) count(state string) {
+	switch state {
+	case StateTodo:
+		c.Todo++
+	case StateInProgress:
+		c.Doing++
+	case StateBlocked:
+		c.Blocked++
+	case StateDone:
+		c.Done++
+	}
+}
+
 // CountTasks tallies the queues by state from folder names alone, the counts ReadTaskTree gives
 // without reading any task.md: coop prompt runs it on every shell prompt.
 func CountTasks(hosts []string) (TaskCounts, error) {
@@ -498,17 +511,8 @@ func CountTasks(hosts []string) (TaskCounts, error) {
 		if err != nil {
 			return TaskCounts{}, err
 		}
-		for _, t := range items {
-			switch t.State {
-			case StateTodo:
-				total.Todo++
-			case StateInProgress:
-				total.Doing++
-			case StateBlocked:
-				total.Blocked++
-			case StateDone:
-				total.Done++
-			}
+		for i := range items {
+			total.count(items[i].State)
 		}
 	}
 	return total, nil

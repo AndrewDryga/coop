@@ -75,6 +75,10 @@ pub struct Query {
 }
 
 impl Query {
+    pub fn matches_project(&self, name: &str) -> bool {
+        self.project.as_ref().is_none_or(|want| name.to_lowercase().contains(want))
+    }
+
     pub fn wants(&self, source: Source) -> bool {
         self.sources.is_empty() || self.sources.contains(&source)
     }
@@ -117,7 +121,7 @@ pub fn parse(typed: &str) -> Query {
 }
 
 /// A task as the app lists it now: only these are searched, so a removed task is not found.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct TaskAt {
     pub id: String,
     pub title: String,
@@ -128,7 +132,7 @@ pub struct TaskAt {
 }
 
 /// A project to search: its name, its checkout's folder, and what it lists now.
-#[derive(Clone, Debug, Default)]
+#[derive(Debug, Default)]
 pub struct Where {
     pub name: String,
     pub dir: String,
@@ -431,7 +435,7 @@ impl Drop for Take<'_> {
 
 const TASK_FILES: [&str; 5] = ["task.md", "spec.md", "decision.md", "state.md", "log.md"];
 
-fn search_tasks(index: &mut Index, query: &Query, places: &[Where], stop: &AtomicBool, found: &mut Found) {
+fn search_tasks(index: &mut Index, query: &Query, places: &[&Where], stop: &AtomicBool, found: &mut Found) {
     let mut take = Take::new(found, Source::Tasks);
     for place in places {
         let Some(root) = open_dir(Path::new(&place.dir)) else { continue };
@@ -519,7 +523,7 @@ fn messages(data: &[u8]) -> Option<Vec<Message<'_>>> {
     )
 }
 
-fn search_chats(index: &mut Index, query: &Query, places: &[Where], threads: &Path, stop: &AtomicBool, found: &mut Found) {
+fn search_chats(index: &mut Index, query: &Query, places: &[&Where], threads: &Path, stop: &AtomicBool, found: &mut Found) {
     if stop.load(Ordering::Relaxed) {
         return;
     }
@@ -601,7 +605,7 @@ fn search_chats(index: &mut Index, query: &Query, places: &[Where], threads: &Pa
     }
 }
 
-fn search_notes(query: &Query, places: &[Where], notes: &[Note], stop: &AtomicBool, found: &mut Found) {
+fn search_notes(query: &Query, places: &[&Where], notes: &[Note], stop: &AtomicBool, found: &mut Found) {
     let mut take = Take::new(found, Source::Notes);
     for note in notes.iter().filter(|n| places.iter().any(|p| p.name == n.project && p.forks.iter().any(|f| *f == n.fork))) {
         if stop.load(Ordering::Relaxed) {
@@ -666,7 +670,7 @@ fn git(dir: &str, args: &[&str], stop: &AtomicBool) -> Option<Vec<u8>> {
     (status.success() || status.code() == Some(1)).then_some(out?)
 }
 
-fn search_commits(query: &Query, places: &[Where], stop: &AtomicBool, found: &mut Found) {
+fn search_commits(query: &Query, places: &[&Where], stop: &AtomicBool, found: &mut Found) {
     let mut failed = Vec::new();
     let mut take = Take::new(found, Source::Commits);
     for place in places {
@@ -712,7 +716,7 @@ fn search_commits(query: &Query, places: &[Where], stop: &AtomicBool, found: &mu
     }
 }
 
-fn search_code(query: &Query, places: &[Where], stop: &AtomicBool, found: &mut Found) {
+fn search_code(query: &Query, places: &[&Where], stop: &AtomicBool, found: &mut Found) {
     let mut failed = Vec::new();
     let mut take = Take::new(found, Source::Code);
     for place in places {
@@ -773,13 +777,11 @@ pub fn run(index: &mut Index, query: &Query, places: &[Where], notes: &[Note], t
         return found;
     }
     index.begin();
-    let selected: Vec<Where>;
-    let places = if let Some(want) = &query.project {
-        selected = places.iter().filter(|p| p.name.to_lowercase().contains(want.as_str())).cloned().collect();
-        selected.as_slice()
-    } else {
-        places
-    };
+    let selected: Vec<_> = places.iter().filter(|p| query.matches_project(&p.name)).collect();
+    if selected.is_empty() {
+        return found;
+    }
+    let places = selected.as_slice();
     // Git and the archive each account for much of a large search. Overlap
     // them on one extra worker, then append in the usual source order.
     let mut git = Found::default();

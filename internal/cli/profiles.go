@@ -222,9 +222,10 @@ func (a *app) accountBlock(agent string) accountBlock {
 			// inventing an mtime, so name the authority instead.
 			row.fact, row.env = "environment file", true
 		default:
-			row.fact = "refreshed " + a.credentialAge(agent, p)
 			if at, ok := box.ProfileTokenMtime(a.cfg, agent, p); ok {
-				row.refreshed = at
+				row.refreshed, row.fact = at, "refreshed "+ui.Ago(at)
+			} else {
+				row.fact = "refreshed —"
 			}
 		}
 		if row.server != "" && row.remedy != "" {
@@ -238,18 +239,7 @@ func (a *app) accountBlock(agent string) accountBlock {
 // envBackedAccount reports whether this account's authority is the env file rather than a stored
 // login: it is signed in, but has no marker file of its own.
 func (a *app) envBackedAccount(agent, profile string) bool {
-	return box.ProfileAuthed(a.cfg, agent, profile) && !box.ProfileMarkerPresent(a.cfg, agent, profile)
-}
-
-// credentialAge renders how long ago agent's profile token material last changed ("19 days ago"),
-// or "—" when that's unknowable — a missing or unreadable marker. mtime is the honest proxy: a
-// refresh or a fresh login rewrites the material and retires the old token, which is exactly what
-// this clock should read. See box.ProfileTokenMtime.
-func (a *app) credentialAge(agent, profile string) string {
-	if t, ok := box.ProfileTokenMtime(a.cfg, agent, profile); ok {
-		return ui.Ago(t)
-	}
-	return "—"
+	return !box.ProfileMarkerPresent(a.cfg, agent, profile) && box.ProfileAuthed(a.cfg, agent, profile)
 }
 
 // profilePath routes the path grammar's per-profile tail: bare shows the account, an

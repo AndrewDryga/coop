@@ -313,17 +313,20 @@ func TasksWatch(host Host, repo string, rels []string, jsonOutput ...bool) (int,
 		}
 		return 0, nil
 	}
-	if board := read(); len(board.merged) == 0 && !snapshotHasVisibleActivity(board.snapshot) {
+	cache := &boardCache{roots: roots, read: read}
+	if board := cache.get(time.Now()); len(board.merged) == 0 && !snapshotHasVisibleActivity(board.snapshot) {
 		ui.Note("No tasks yet. Add one with 'coop tasks add \"<title>\"'")
 		return 0, nil
 	} else if err := board.snapshot.QueueError(); err != nil {
 		return 1, err
+	} else if tasksWatchSettling(mergedCounts(board.merged), board.running) {
+		// Recheck a drained queue before starting the short auto-exit countdown.
+		cache.at = time.Time{}
 	}
 
 	width := func() int { return ui.TermWidth(os.Stdout) }
 	screen := ui.NewAltScreen(os.Stdout, width)
 	var queueErr error // a queue that turned unreadable mid-watch ends the board with exit 1
-	cache := &boardCache{roots: roots, read: read}
 	tick := func(spin int) ([]string, bool) {
 		board := cache.get(time.Now())
 		// The Ctrl-C footer belongs to the LIVE view only: a pipe or --json has no keyboard, and a
@@ -659,9 +662,10 @@ func (c *boardCache) get(now time.Time) boardRead {
 		c.board, c.at, c.stamps = c.read(), now, stamps
 		return c.board
 	}
-	for i, m := range c.board.merged {
+	for i := range c.board.merged {
+		m := &c.board.merged[i]
 		if m.State == StateInProgress && m.fork == "" {
-			c.board.merged[i].lease = observeTaskLease(m.Item, now)
+			m.lease = observeTaskLease(m.Item, now)
 		}
 	}
 	return c.board
@@ -678,7 +682,8 @@ func watchFingerprint(roots []string, board boardRead) string {
 		queues = append(queues, queue.Root)
 	}
 	b.WriteString(QueueStamps(queues))
-	for _, m := range board.merged {
+	for i := range board.merged {
+		m := &board.merged[i]
 		if m.State == StateDone {
 			continue
 		}
@@ -802,7 +807,8 @@ const tailLimit = 4
 // most limit lines, the last of them counting the rest.
 func boardTail(p ui.Palette, board boardRead, width, limit int) []string {
 	onBoard := map[string]bool{}
-	for _, m := range board.merged {
+	for i := range board.merged {
+		m := &board.merged[i]
 		if m.fork != "" && m.State != StateTodo && m.State != StateDone {
 			onBoard[m.fork] = true
 		}
@@ -865,11 +871,10 @@ func tailShown(n, limit int) int {
 
 // mergedCounts tallies the deduped task set — each task counted once, by its winning state.
 func mergedCounts(merged []mergedTask) TaskCounts {
-	items := make([]Item, len(merged))
-	for i, m := range merged {
-		items[i] = m.Item
+	var c TaskCounts
+	for i := range merged {
+		c.count(merged[i].State)
 	}
-	c, _ := TaskTreeCounts(items)
 	return c
 }
 
@@ -883,16 +888,21 @@ type boardCounts struct {
 }
 
 func countBoard(merged []mergedTask, merges []forkMerge) boardCounts {
-	b := boardCounts{TaskCounts: mergedCounts(merged)}
-	for _, m := range merged {
-		switch classifyTask(m).section {
+	var b boardCounts
+	for i := range merged {
+		m := &merged[i]
+		b.count(m.State)
+		if m.State == StateDone {
+			if m.doneToday {
+				b.DoneToday++
+			}
+			continue
+		}
+		switch classifyTask(*m).section {
 		case sectionNow:
 			b.Working++
 		case sectionStopped:
 			b.Stopped++
-		}
-		if m.State == StateDone && m.doneToday {
-			b.DoneToday++
 		}
 	}
 	for _, merge := range merges {
@@ -1635,7 +1645,11 @@ func boardSections(p ui.Palette, merged []mergedTask, merges []forkMerge, spin, 
 		return fileLink(m.Dir)
 	}
 
-	for _, m := range merged {
+	for i := range merged {
+		if merged[i].State == StateDone {
+			continue
+		}
+		m := merged[i]
 		row := classifyTask(m)
 		switch row.section {
 		case sectionNow:

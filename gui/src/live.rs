@@ -1482,7 +1482,6 @@ fn publish(parts: &mut Parts, w: &mut World, change: Change) {
     for p in &parts.projects {
         let records: Vec<&Record> = parts.records.values().filter(|r| r.live && r.project == p.project.name).collect();
         for b in &p.running {
-            let task = p.project.tasks.iter().find(|t| t.id == b.task);
             // The record a box's container names is its own under whatever project the record
             // was filed: a fork's is filed under the fork's folder, not its parent's.
             let named = parts.records.values().find(|r| r.live && parts.net_box.get(&r.id) == Some(&b.id));
@@ -1529,6 +1528,7 @@ fn publish(parts: &mut Parts, w: &mut World, change: Change) {
             }
             // A session is known by its box, which stays the same when its network record arrives.
             let id = b.id.clone();
+            let task = if b.task.is_empty() { None } else { p.project.tasks.iter().find(|t| t.id == b.task) };
             // Figures that have not come within half a minute are not coming: the row says so
             // by showing none, never by loading for ever.
             let loading = record.is_none() && elapsed(b.started) < 30 && parts.net_box.values().any(|owner| *owner == b.id);
@@ -2017,8 +2017,9 @@ pub(crate) fn tasks_from(v: &Value) -> (Vec<Task>, [u32; 4]) {
     // co:op resolves a dependency across queues only when exactly one task matches.
     // A waiting card names the task it waits for by that task's title.
     let tasks = list(v, "tasks");
-    let mut dependencies = HashMap::with_capacity(tasks.len());
-    for id in list(v, "loading_archive").iter().filter_map(Value::as_str) {
+    let archived = list(v, "loading_archive");
+    let mut dependencies = HashMap::with_capacity(tasks.len() + archived.len());
+    for id in archived.iter().filter_map(Value::as_str) {
         dependencies.entry(id).and_modify(|entry| *entry = (None, None)).or_insert((Some("done"), None));
     }
     for task in tasks {
@@ -2136,7 +2137,7 @@ pub(crate) fn tasks_from(v: &Value) -> (Vec<Task>, [u32; 4]) {
 /// A backlog idea and a task can have the same folder name in two queues.
 /// Keep the common, unambiguous ids usable in links and commit trailers.
 fn qualify_collisions(tasks: &mut [Task], backlog: &mut [Task], archived: &[Value]) -> HashSet<String> {
-    let mut seen = HashSet::new();
+    let mut seen = HashSet::with_capacity(tasks.len() + backlog.len() + archived.len());
     let mut collisions = HashSet::new();
     for id in archived.iter().filter_map(Value::as_str).chain(tasks.iter().chain(backlog.iter()).map(|t| task_target(&t.id).1)) {
         if !seen.insert(id) {
@@ -6687,11 +6688,25 @@ impl ConsoleText {
 
     /// Keep escape state between PTY reads. Write printable runs together so a
     /// progress frame replaces each styled span in one pass.
-    pub fn feed(&mut self, mut text: &str) {
+    pub fn feed(&mut self, text: &str) {
+        self.feed_chunks([text]);
+    }
+
+    pub fn feed_chunks<'a>(&mut self, chunks: impl IntoIterator<Item = &'a str>) {
         self.last_output = Some(std::time::Instant::now());
         self.quiet_reported = false;
         crate::changes::wake();
         self.revision = self.revision.wrapping_add(1);
+        for chunk in chunks {
+            self.parse_chunk(chunk);
+        }
+        // Move scrollback once per read. Rows parked below the cursor still count.
+        let over = (self.lines.len() + self.below.len()).saturating_sub(2000);
+        self.lines.drain(..over);
+        self.styles.drain(..over);
+    }
+
+    fn parse_chunk(&mut self, mut text: &str) {
         while !text.is_empty() {
             if self.escape == 0 {
                 let end = text.find(char::is_control).unwrap_or(text.len());
@@ -6768,7 +6783,7 @@ impl ConsoleText {
             self.column = Some(stop);
         } else {
             let pen = std::mem::take(&mut self.pen);
-            self.append(&" ".repeat(stop - at));
+            self.append(&" ".repeat(stop.saturating_sub(at)));
             self.pen = pen;
         }
     }
@@ -6791,9 +6806,11 @@ impl ConsoleText {
             'd' => self.move_to(count - 1, self.column()),
             'X' => {
                 let at = self.column();
-                self.column = Some(at);
-                self.overwrite(&" ".repeat(count.min(self.cols() - at)), 0);
-                self.column = Some(at);
+                if at < self.cols() {
+                    self.column = Some(at);
+                    self.overwrite(&" ".repeat(count.min(self.cols() - at)), 0);
+                    self.column = Some(at);
+                }
             }
             'H' | 'f' => {
                 let col = params.next().flatten().unwrap_or(1);
@@ -6872,9 +6889,6 @@ impl ConsoleText {
         } else {
             self.completed += 1;
             self.column = None;
-            let over = self.lines.len().saturating_sub(2000);
-            self.lines.drain(..over);
-            self.styles.drain(..over);
         }
     }
 
@@ -7133,12 +7147,16 @@ fn cell_width(c: char) -> usize {
     unicode_width::UnicodeWidthChar::width(c).unwrap_or(0)
 }
 
+// The escape parser already consumed controls, so each ASCII byte occupies one cell.
 fn cells(line: &str) -> usize {
-    line.chars().map(cell_width).sum()
+    if line.is_ascii() { line.len() } else { line.chars().map(cell_width).sum() }
 }
 
 /// Byte offset at or just before a column, and the remaining cells to it.
 fn cell_offset(line: &str, column: usize) -> (usize, usize) {
+    if line.is_ascii() {
+        return (column.min(line.len()), column.saturating_sub(line.len()));
+    }
     let mut left = column;
     for (i, ch) in line.char_indices() {
         let width = cell_width(ch);
@@ -7987,20 +8005,32 @@ mod tests {
     #[test]
     fn terminal_cursor_commands_are_bounded_to_the_pty() {
         let mut text = ConsoleText::default();
-        text.feed(&"kept\n".repeat(2002));
-        text.feed("\x1b[999999999A\x1b[999999999A\x1b[999999999Cx");
+        let kept = "kept\n".repeat(1999);
+        text.feed(&format!("old\nold\n\x1b[1mfirst\x1b[0m\n{kept}\x1b[999999999A\x1b[999999999A\x1b[999999999Cx"));
+        let (line, styles) = text.rows(2001).next().unwrap();
+        assert_eq!(line, "first");
+        assert_eq!(styles[0].0, 0..5);
         assert_eq!(text.lines.len(), 2000 - (TERMINAL_ROWS - 1));
         assert_eq!(text.partial.len(), TERMINAL_COLS);
         text.feed("\x1b[999999999B\rprompt");
         assert_eq!(text.partial, "prompt");
         assert_eq!((text.lines.len(), text.completed), (2000, 2002));
+        text.feed("\rabc界d");
+        text.set_cols(3);
+        text.feed("\t\x1b[X");
+        assert_eq!(text.partial, "abc界d");
+        text.set_cols(8);
+        text.feed("\x1b[5G");
+        text.set_cols(3);
+        text.feed("\x1b[X");
+        assert_eq!(text.partial, "abc界d");
     }
 
     #[test]
     fn terminal_counts_complete_lines_across_redraws_and_buffer_rotation() {
         let mut text = ConsoleText::default();
-        text.feed(&"line\n".repeat(2003));
-        text.feed("10%\r90%");
+        let lines = "line\n".repeat(2003);
+        text.feed_chunks([lines.as_str(), "10%\r", "90%"]);
         assert_eq!((text.completed, text.lines.len(), text.partial.as_str()), (2003, 2000, "90%"));
         text.feed("\r\n");
         assert_eq!(text.completed, 2004);

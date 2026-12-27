@@ -5007,9 +5007,8 @@ impl Shell {
         if state.lines.len() <= fed && text.exit == state.exit {
             return;
         }
-        for line in state.lines.iter().skip(fed) {
-            text.feed(line);
-            text.feed("\n");
+        for lines in state.lines.get(fed..).unwrap_or_default().chunks(crate::model::OUTPUT_KEPT) {
+            text.feed_chunks(lines.iter().flat_map(|line| [line.as_str(), "\n"]));
         }
         text.exit = state.exit;
         text.revision = text.revision.wrapping_add(1);
@@ -9514,19 +9513,27 @@ impl Shell {
     /// or bottom the selection goes on through the readers of the same conversation, in the
     /// order they are drawn: whole ones on the way, and the one under the pointer up to it.
     fn span_drag(&mut self, from: (usize, usize, usize), at: gpui::Point<gpui::Pixels>, cx: &mut Context<Self>) {
-        let readers: Vec<_> = self.readers.borrow().iter().filter(|(k, _)| k.0 == from.0).map(|(k, (field, _))| (*k, field.clone())).collect();
-        let Some(home) = readers.iter().find(|(k, _)| *k == from).and_then(|(_, f)| f.read(cx).drawn_bounds()) else { return };
-        let down = at.y > home.bottom();
-        let up = at.y < home.top();
+        let readers = self.readers.borrow();
+        let Some((home, _)) = readers.get(&from) else { return };
+        let Some(origin) = home.read(cx).drawn_bounds() else { return };
+        let down = at.y > origin.bottom();
+        let up = at.y < origin.top();
+        if !down && !up && self.span.is_none() {
+            return;
+        }
         let mut held = Vec::new();
         if down || up {
-            for (key, field) in &readers {
-                if *key == from {
+            for (key, (field, _)) in readers.iter() {
+                if key.0 != from.0 || *key == from {
                     continue;
                 }
                 let Some(bounds) = field.read(cx).drawn_bounds() else { continue };
                 // Only a reader on the pointer's side of the first, and reached by the pointer.
-                let reached = if down { bounds.top() >= home.bottom() - gpui::px(1.) && bounds.top() <= at.y } else { bounds.bottom() <= home.top() + gpui::px(1.) && bounds.bottom() >= at.y };
+                let reached = if down {
+                    bounds.top() >= origin.bottom() - gpui::px(1.) && bounds.top() <= at.y
+                } else {
+                    bounds.bottom() <= origin.top() + gpui::px(1.) && bounds.bottom() >= at.y
+                };
                 if !reached {
                     continue;
                 }
@@ -9536,14 +9543,14 @@ impl Shell {
             }
         }
         let before = self.span.take().map(|(_, held)| held).unwrap_or_default();
-        for (key, field) in &readers {
-            if before.contains(key) && !held.contains(key) {
+        for key in before {
+            if !held.contains(&key)
+                && let Some((field, _)) = readers.get(&key)
+            {
                 field.update(cx, |f, cx| f.drop_selection(cx));
             }
         }
-        if let Some((_, field)) = readers.iter().find(|(k, _)| *k == from) {
-            field.update(cx, |f, _| f.set_spanning(!held.is_empty()));
-        }
+        home.update(cx, |f, _| f.set_spanning(!held.is_empty()));
         self.span = (!held.is_empty()).then_some((from, held));
     }
 
@@ -9551,9 +9558,11 @@ impl Shell {
     /// reader a new press landed in, which keeps what that press does.
     fn span_end(&mut self, keep: Option<(usize, usize, usize)>, cx: &mut Context<Self>) {
         let Some((from, held)) = self.span.take() else { return };
-        let fields: Vec<_> = self.readers.borrow().iter().filter(|(k, _)| **k == from || held.contains(k)).map(|(k, (f, _))| (*k, f.clone())).collect();
-        for (key, field) in fields {
-            if Some(key) != keep {
+        let readers = self.readers.borrow();
+        for key in std::iter::once(from).chain(held) {
+            if Some(key) != keep
+                && let Some((field, _)) = readers.get(&key)
+            {
                 field.update(cx, |f, cx| {
                     f.set_spanning(false);
                     f.drop_selection(cx)

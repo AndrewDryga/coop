@@ -72,8 +72,28 @@ func Compile(repo string, routes []project.Route, scope, subprojects []string) (
 			}
 		}
 	}
+	if len(routes) == 0 || len(scope) == 0 {
+		return out, nil
+	}
+	// A broad route can match the very first path. Split only as far as we look,
+	// and reuse those segments for every later glob.
+	paths := make([][]string, len(scope))
+	firstMatch := func(globs []string) (string, string, bool) {
+		for _, g := range globs {
+			pat := segments(g)
+			for i, name := range scope {
+				if paths[i] == nil {
+					paths[i] = segments(name)
+				}
+				if matchSegments(pat, paths[i]) {
+					return g, name, true
+				}
+			}
+		}
+		return "", "", false
+	}
 	for _, r := range routes {
-		g, sp, ok := firstMatch(r.Paths, scope)
+		g, sp, ok := firstMatch(r.Paths)
 		if !ok {
 			continue
 		}
@@ -101,6 +121,9 @@ func Compile(repo string, routes []project.Route, scope, subprojects []string) (
 // touchedSubprojects is each of subprojects that holds a scope path, as the nearest member that
 // holds it, in scope order and once each.
 func touchedSubprojects(subprojects, scope []string) []string {
+	if len(subprojects) == 0 {
+		return nil
+	}
 	var touched []string
 	for _, sp := range scope {
 		if sub, ok := project.NearestSubproject(subprojects, path.Clean(sp)); ok && !slices.Contains(touched, sub) {
@@ -110,25 +133,14 @@ func touchedSubprojects(subprojects, scope []string) []string {
 	return touched
 }
 
-// firstMatch returns the first (glob, scopePath) pair where a glob matches, scanning globs then
-// scope paths so the reason is deterministic. ok=false when nothing matches.
-func firstMatch(globs, scope []string) (glob, scopePath string, ok bool) {
-	for _, g := range globs {
-		for _, sp := range scope {
-			if MatchGlob(g, sp) {
-				return g, sp, true
-			}
-		}
-	}
-	return "", "", false
-}
-
 // MatchGlob reports whether the slash-path name matches pattern, supporting `*` within a segment
 // (via path.Match) and `**` across zero or more segments. Both are cleaned to slash form first.
 // context: globs and serve.watch share it, so one glob means the same in both.
 func MatchGlob(pattern, name string) bool {
-	return matchSegments(strings.Split(path.Clean(pattern), "/"), strings.Split(path.Clean(name), "/"))
+	return matchSegments(segments(pattern), segments(name))
 }
+
+func segments(s string) []string { return strings.Split(path.Clean(s), "/") }
 
 func matchSegments(pat, name []string) bool {
 	for len(pat) > 0 {

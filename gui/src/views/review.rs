@@ -977,54 +977,6 @@ enum Item {
     Gap,
 }
 
-/// The diff's rows with each comment after the line it is on. A folded file
-/// is its header alone.
-fn diff_items(
-    rows: &[DiffRow],
-    comments: &[Comment],
-    composing: Option<usize>,
-    files: &[FileSpan],
-    folded: impl Fn(&FileSpan) -> bool,
-) -> (Vec<Item>, Vec<usize>) {
-    let mut notes: Vec<(usize, usize)> = comments.iter().enumerate().filter_map(|(i, c)| c.row.map(|r| (r, i))).collect();
-    notes.sort();
-    let mut next = 0;
-    let mut headers = Vec::with_capacity(files.len());
-    let mut file = 0;
-    let mut items = Vec::with_capacity(rows.len() + notes.len() + files.len() + 1);
-    let mut ix = 0;
-    while ix < rows.len() {
-        if files.get(file).is_some_and(|f| f.row == ix) {
-            if file > 0 {
-                items.push(Item::Gap);
-            }
-            headers.push(items.len());
-            items.push(Item::Row(ix));
-            let span = &files[file];
-            file += 1;
-            if folded(span) {
-                ix = span.end;
-                while next < notes.len() && notes[next].0 < ix {
-                    next += 1;
-                }
-                continue;
-            }
-            ix += 1;
-            continue;
-        }
-        items.push(Item::Row(ix));
-        while next < notes.len() && notes[next].0 == ix {
-            items.push(Item::Note(notes[next].1));
-            next += 1;
-        }
-        if composing == Some(ix) {
-            items.push(Item::Field);
-        }
-        ix += 1;
-    }
-    (items, headers)
-}
-
 /// The diff as the list lays it out, kept between frames: the window draws many times a
 /// second, and a diff can span thousands of rows. It holds the rows and the comments it was made
 /// from. A change to the comments replaces their shared list, so a new pointer means new
@@ -1049,14 +1001,48 @@ impl DiffLayout {
         files: &[FileSpan],
         folded: impl Fn(&FileSpan) -> bool,
     ) -> Self {
-        let (items, headers) = diff_items(rows, comments.as_deref().map_or(&[], Vec::as_slice), composing, files, folded);
-        let lines = items
-            .iter()
-            .filter_map(|item| match item {
-                Item::Row(r) if !matches!(rows[*r].kind, RowKind::File | RowKind::Hunk | RowKind::Note) => Some(*r),
-                _ => None,
-            })
-            .collect();
+        // A comment follows its line. A folded file shows only its header.
+        let mut notes: Vec<(usize, usize)> =
+            comments.as_deref().map_or(&[][..], Vec::as_slice).iter().enumerate().filter_map(|(i, c)| c.row.map(|r| (r, i))).collect();
+        notes.sort();
+        let mut next = 0;
+        let mut lines = Vec::new();
+        let mut headers = Vec::with_capacity(files.len());
+        let mut file = 0;
+        let mut items = Vec::with_capacity(rows.len() + notes.len() + files.len() + 1);
+        let mut ix = 0;
+        while ix < rows.len() {
+            if files.get(file).is_some_and(|f| f.row == ix) {
+                if file > 0 {
+                    items.push(Item::Gap);
+                }
+                headers.push(items.len());
+                items.push(Item::Row(ix));
+                let span = &files[file];
+                file += 1;
+                if folded(span) {
+                    ix = span.end;
+                    while next < notes.len() && notes[next].0 < ix {
+                        next += 1;
+                    }
+                    continue;
+                }
+                ix += 1;
+                continue;
+            }
+            items.push(Item::Row(ix));
+            if !matches!(rows[ix].kind, RowKind::File | RowKind::Hunk | RowKind::Note) {
+                lines.push(ix);
+            }
+            while next < notes.len() && notes[next].0 == ix {
+                items.push(Item::Note(notes[next].1));
+                next += 1;
+            }
+            if composing == Some(ix) {
+                items.push(Item::Field);
+            }
+            ix += 1;
+        }
         DiffLayout { rows: rows.clone(), comments, key, items: Arc::new(items), headers: Arc::new(headers), lines }
     }
 
@@ -1508,6 +1494,12 @@ fn diff_list(shell: &Shell, rows: Arc<Vec<DiffRow>>, project: &str, editor: Opti
         (c.replies.len(), c.resolved, c.sent.is_some()).hash(&mut hasher);
     }
     let folds = hasher.finish();
+    let item_at = |row: usize| {
+        let n = files.partition_point(|f| f.row <= row);
+        let start = if n == 0 { 0 } else { headers[n - 1] };
+        let end = headers.get(n).copied().unwrap_or(items.len());
+        (start..end).find(|&i| matches!(items[i], Item::Row(r) if r == row))
+    };
     let state = shell.diff_rows.clone();
     let folds_changed = shell.diff_folds.replace(folds) != folds;
     if shell.diff_shape.replace(shape) != shape {
@@ -1521,7 +1513,7 @@ fn diff_list(shell: &Shell, rows: Arc<Vec<DiffRow>>, project: &str, editor: Opti
         let top = state.logical_scroll_top();
         let was = shell.diff_top.get();
         reset_diff(&state, items.len(), headers.len());
-        let at = was.and_then(|row| items.iter().position(|item| matches!(item, Item::Row(r) if *r == row)));
+        let at = was.and_then(item_at);
         state.scroll_to(match at {
             Some(item_ix) => ListOffset { item_ix, offset_in_item: top.offset_in_item },
             None => {
@@ -1532,7 +1524,7 @@ fn diff_list(shell: &Shell, rows: Arc<Vec<DiffRow>>, project: &str, editor: Opti
         });
     }
     if let Some(row) = shell.diff_jump.take()
-        && let Some(item_ix) = items.iter().position(|item| matches!(item, Item::Row(r) if *r == row))
+        && let Some(item_ix) = item_at(row)
     {
         // A thread jumps to a line under the header, a file to the header itself.
         let offset = if rows[row].kind == RowKind::File { 0. } else { -FILE_ROW };
@@ -1540,7 +1532,7 @@ fn diff_list(shell: &Shell, rows: Arc<Vec<DiffRow>>, project: &str, editor: Opti
         shell.diff_anchor.set(Some(row));
     }
     if let Some(row) = shell.line_reveal.take()
-        && let Some(item_ix) = items.iter().position(|item| matches!(item, Item::Row(r) if *r == row))
+        && let Some(item_ix) = item_at(row)
     {
         // Room above it for the file's pinned header.
         state.scroll_to_reveal_item(item_ix.saturating_sub(2));

@@ -87,18 +87,10 @@ func WrapperRateLimited(output string) bool {
 // wrappers. Its marker rows come from wrapperLimitMarkers and its grep -E from the
 // patterns WrapperRateLimited compiles, so the in-box check matches the Go one.
 func ShellRateLimitDetector() string {
-	var b strings.Builder
-	b.WriteString(`coop_rate_limited() {
-	limit_file=$1
-	while IFS= read -r marker; do
-		grep -Fqi "$marker" "$limit_file" && return 0
-	done <<'COOP_LIMIT_MARKERS'
-`)
-	for _, marker := range wrapperLimitMarkers {
-		b.WriteString(marker + "\n")
-	}
-	// A single-quoted shell word cannot hold a quote: close it, add an escaped one, reopen it.
-	pattern := strings.ReplaceAll(subscriptionLimitPattern+"|"+wrapperStatus429Pattern, "'", `'\''`)
-	fmt.Fprintf(&b, "COOP_LIMIT_MARKERS\n\tLC_ALL=C grep -Eiq '%s' \"$limit_file\"\n}\n", pattern)
-	return b.String()
+	// A newline separates fixed patterns for grep. Quote the whole list as one shell word.
+	quote := func(s string) string { return strings.ReplaceAll(s, "'", `'\''`) }
+	return fmt.Sprintf(`coop_rate_limited() {
+	grep -Fqi '%s' "$1" || LC_ALL=C grep -Eiq '%s' "$1"
+}
+`, quote(strings.Join(wrapperLimitMarkers, "\n")), quote(subscriptionLimitPattern+"|"+wrapperStatus429Pattern))
 }

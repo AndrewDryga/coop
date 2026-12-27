@@ -56,7 +56,11 @@ func TestTasksEditMovesATaskInTheQueue(t *testing.T) {
 		return out
 	}
 	// c goes before a; the low task d goes after b and becomes normal.
+	before := taskTreeReads.Load()
 	edit("2026-01-03-c", "--before", "2026-01-01-a")
+	if reads := taskTreeReads.Load() - before; reads != 1 {
+		t.Fatalf("moving a task read the queue %d times, want one", reads)
+	}
 	out := edit("2026-01-04-d", "--after", "2026-01-02-b", "--json")
 	var report struct {
 		Priority string

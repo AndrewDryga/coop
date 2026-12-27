@@ -60,24 +60,27 @@ func (a *app) cmdModels(args []string) (int, error) {
 			rest = append(rest, arg)
 		}
 	}
-	names := agents.Names()
-	servers := a.modelServers()
-	if len(rest) > 0 {
-		if len(rest) > 1 {
-			return 2, ui.UnexpectedArgument(rest[1], "coop models", modelsUsage)
-		}
+	var names []string
+	var servers []modelsServerJS
+	switch {
+	case len(rest) > 1:
+		return 2, ui.UnexpectedArgument(rest[1], "coop models", modelsUsage)
+	case len(rest) == 0:
+		names, servers = agents.Names(), a.modelServers()
+	case agents.Valid(rest[0]):
+		names = rest
+	default:
 		// A signed-in server's name lists that server alone, every model of it.
-		if at := slices.IndexFunc(servers, func(s modelsServerJS) bool { return s.Name == rest[0] }); at >= 0 {
-			if asJSON {
-				return 0, a.printModelsJSON(nil, nil, servers[at:at+1])
-			}
-			printServerModels(servers[at], true)
-			return 0, nil
-		}
-		if _, ok := agents.Get(rest[0]); !ok {
+		servers = a.modelServers()
+		at := slices.IndexFunc(servers, func(s modelsServerJS) bool { return s.Name == rest[0] })
+		if at < 0 {
 			return 2, unknownAgentErr(rest[0], "coop models")
 		}
-		names, servers = []string{rest[0]}, nil
+		if asJSON {
+			return 0, a.printModelsJSON(nil, nil, servers[at:at+1])
+		}
+		printServerModels(servers[at], true)
+		return 0, nil
 	}
 	causes := a.refreshDueCatalogs(names, refresh)
 	if asJSON {

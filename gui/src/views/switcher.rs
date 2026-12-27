@@ -227,6 +227,9 @@ fn rank(e: &Entry, typed: &str, first: &str) -> u8 {
 /// match first within each. Only the rows drawn are sorted.
 pub fn find(entries: &[Entry], typed: &str, scope: &Scope) -> Matches {
     let (only, typed) = narrowed(typed);
+    if only.is_none() && typed.is_empty() && scope.project.is_none() {
+        return ((0..entries.len().min(SHOWN)).collect(), entries.len());
+    }
     let typed = typed.trim().to_lowercase();
     let words: Vec<&str> = typed.split_whitespace().collect();
     let first = words.first().copied().unwrap_or("");
@@ -608,7 +611,7 @@ impl Shell {
         world
             .projects
             .iter()
-            .filter(|p| self.scope.has_project(&p.name) && query.project.as_ref().is_none_or(|want| p.name.to_lowercase().contains(want)))
+            .filter(|p| self.scope.has_project(&p.name) && query.matches_project(&p.name))
             .map(|p| {
                 let pending = (p.archive_loading || !p.loaded) && p.task_warning.is_none() && !world.projects_interrupted;
                 (p.path.clone(), pending)
@@ -673,7 +676,7 @@ impl Shell {
                 let places: Vec<crate::search::Where> = world
                     .projects
                     .iter()
-                    .filter(|p| this.scope.has_project(&p.name))
+                    .filter(|p| this.scope.has_project(&p.name) && (this.mode == crate::ui::Mode::Demo || query.matches_project(&p.name)))
                     .map(|p| crate::search::Where {
                         name: p.name.clone(),
                         dir: p.path.clone(),
@@ -703,7 +706,7 @@ impl Shell {
                     this.comments
                         .iter()
                         .filter_map(|(landing, list)| match landing {
-                            crate::ui::Landing::Fork { project, name } => Some((project, name, list)),
+                            crate::ui::Landing::Fork { project, name } if query.matches_project(project) => Some((project, name, list)),
                             _ => None,
                         })
                         .flat_map(|(project, fork, list)| {

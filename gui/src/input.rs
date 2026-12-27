@@ -988,68 +988,80 @@ impl TextInput {
     }
 
     fn home(&mut self, _: &Home, window: &mut Window, cx: &mut Context<Self>) {
-        self.move_to(self.line_start(), window, cx);
+        self.move_to(self.line_start(self.cursor_offset()), window, cx);
     }
 
     fn end(&mut self, _: &End, window: &mut Window, cx: &mut Context<Self>) {
-        self.move_to(self.line_end(), window, cx);
+        self.move_to(self.line_end(self.cursor_offset()), window, cx);
     }
 
-    /// Where the caret's line starts and ends. A field of one line is one line.
-    fn line_start(&self) -> usize {
-        self.content[..self.cursor_offset()].rfind('\n').map(|i| i + 1).unwrap_or(0)
+    /// Where the line containing a byte offset starts and ends. A field of one line is one line.
+    fn line_start(&self, at: usize) -> usize {
+        self.content[..at].rfind('\n').map(|i| i + 1).unwrap_or(0)
     }
 
-    fn line_end(&self) -> usize {
-        let at = self.cursor_offset();
+    fn line_end(&self, at: usize) -> usize {
         self.content[at..].find('\n').map(|i| at + i).unwrap_or(self.content.len())
     }
 
-    /// The start of the word before a place, and the end of the word after it.
-    fn word_before(&self, offset: usize) -> usize {
-        self.content.unicode_word_indices().rev().find_map(|(i, _)| (i < offset).then_some(i)).unwrap_or(0)
+    // A newline ends any word. Keep the whole caret line for Unicode word boundaries
+    // and search past it only in the direction of travel.
+    fn word_before(&self) -> usize {
+        let at = self.cursor_offset();
+        self.content[..self.line_end(at)].unicode_word_indices().rev().find_map(|(i, _)| (i < at).then_some(i)).unwrap_or(0)
     }
 
-    fn word_after(&self, offset: usize) -> usize {
-        self.content.unicode_word_indices().find_map(|(i, w)| (i + w.len() > offset).then_some(i + w.len())).unwrap_or(self.content.len())
+    fn word_after(&self) -> usize {
+        let at = self.cursor_offset();
+        let start = self.line_start(at);
+        self.content[start..].unicode_word_indices().map(|(i, w)| start + i + w.len()).find(|&end| end > at).unwrap_or(self.content.len())
+    }
+
+    fn word_at(&self, at: usize) -> Range<usize> {
+        let start = self.line_start(at);
+        self.content[start..self.line_end(at)]
+            .unicode_word_indices()
+            .map(|(i, w)| start + i..start + i + w.len())
+            .find(|r| r.start <= at && at <= r.end)
+            .unwrap_or(at..at)
     }
 
     fn word_left(&mut self, _: &WordLeft, window: &mut Window, cx: &mut Context<Self>) {
-        self.move_to(self.word_before(self.cursor_offset()), window, cx);
+        self.move_to(self.word_before(), window, cx);
     }
 
     fn word_right(&mut self, _: &WordRight, window: &mut Window, cx: &mut Context<Self>) {
-        self.move_to(self.word_after(self.cursor_offset()), window, cx);
+        self.move_to(self.word_after(), window, cx);
     }
 
     fn select_word_left(&mut self, _: &SelectWordLeft, window: &mut Window, cx: &mut Context<Self>) {
-        self.select_to(self.word_before(self.cursor_offset()), window, cx);
+        self.select_to(self.word_before(), window, cx);
     }
 
     fn select_word_right(&mut self, _: &SelectWordRight, window: &mut Window, cx: &mut Context<Self>) {
-        self.select_to(self.word_after(self.cursor_offset()), window, cx);
+        self.select_to(self.word_after(), window, cx);
     }
 
     fn delete_word(&mut self, _: &DeleteWord, window: &mut Window, cx: &mut Context<Self>) {
         if self.selected_range.is_empty() {
-            self.select_to(self.word_before(self.cursor_offset()), window, cx);
+            self.select_to(self.word_before(), window, cx);
         }
         self.replace_text_in_range(None, "", window, cx)
     }
 
     fn delete_to_start(&mut self, _: &DeleteToStart, window: &mut Window, cx: &mut Context<Self>) {
         if self.selected_range.is_empty() {
-            self.select_to(self.line_start(), window, cx);
+            self.select_to(self.line_start(self.cursor_offset()), window, cx);
         }
         self.replace_text_in_range(None, "", window, cx)
     }
 
     fn select_home(&mut self, _: &SelectHome, window: &mut Window, cx: &mut Context<Self>) {
-        self.select_to(self.line_start(), window, cx);
+        self.select_to(self.line_start(self.cursor_offset()), window, cx);
     }
 
     fn select_end(&mut self, _: &SelectEnd, window: &mut Window, cx: &mut Context<Self>) {
-        self.select_to(self.line_end(), window, cx);
+        self.select_to(self.line_end(self.cursor_offset()), window, cx);
     }
 
     fn select_up(&mut self, _: &SelectUp, window: &mut Window, cx: &mut Context<Self>) {
@@ -1177,19 +1189,13 @@ impl TextInput {
         self.last_click = None;
         if event.click_count >= 3 {
             // The whole line.
-            self.move_to(at, window, cx);
-            let (start, end) = (self.line_start(), self.line_end());
+            let (start, end) = (self.line_start(at), self.line_end(at));
             self.move_to(start, window, cx);
             self.select_to(end, window, cx);
             self.last_click = Some(start..end);
         } else if event.click_count == 2 {
             // The word under the pointer, or the space between two words.
-            let word = self
-                .content
-                .unicode_word_indices()
-                .find(|(i, w)| *i <= at && at <= i + w.len())
-                .map(|(i, w)| i..i + w.len())
-                .unwrap_or(at..at);
+            let word = self.word_at(at);
             self.move_to(word.start, window, cx);
             self.select_to(word.end, window, cx);
             self.last_click = Some(word);
@@ -1358,11 +1364,15 @@ impl TextInput {
         cx.notify()
     }
 
-    fn offset_from_utf16(&self, offset: usize) -> usize {
+    fn offset_from_utf16(text: &str, offset: usize) -> usize {
+        let prefix = &text.as_bytes()[..offset.min(text.len())];
+        if prefix.is_ascii() {
+            return prefix.len();
+        }
         let mut utf8_offset = 0;
         let mut utf16_count = 0;
 
-        for ch in self.content.chars() {
+        for ch in text.chars() {
             if utf16_count >= offset {
                 break;
             }
@@ -1374,26 +1384,17 @@ impl TextInput {
     }
 
     fn offset_to_utf16(&self, offset: usize) -> usize {
-        let mut utf16_offset = 0;
-        let mut utf8_count = 0;
-
-        for ch in self.content.chars() {
-            if utf8_count >= offset {
-                break;
-            }
-            utf8_count += ch.len_utf8();
-            utf16_offset += ch.len_utf16();
-        }
-
-        utf16_offset
+        self.content[..self.content.ceil_char_boundary(offset)].encode_utf16().count()
     }
 
     fn range_to_utf16(&self, range: &Range<usize>) -> Range<usize> {
-        self.offset_to_utf16(range.start)..self.offset_to_utf16(range.end)
+        let start = self.offset_to_utf16(range.start);
+        start..if range.start == range.end { start } else { self.offset_to_utf16(range.end) }
     }
 
     fn range_from_utf16(&self, range_utf16: &Range<usize>) -> Range<usize> {
-        self.offset_from_utf16(range_utf16.start)..self.offset_from_utf16(range_utf16.end)
+        let start = Self::offset_from_utf16(&self.content, range_utf16.start);
+        start..if range_utf16.start == range_utf16.end { start } else { Self::offset_from_utf16(&self.content, range_utf16.end) }
     }
 
     fn record_edit(&mut self, continuing: bool) {
@@ -1528,14 +1529,10 @@ impl EntityInputHandler for TextInput {
         } else {
             self.marked_range = None;
         }
-        let insertion_start_utf16 = self.offset_to_utf16(range.start);
-        let inserted_length_utf16 = new_text.encode_utf16().count();
         self.selected_range = new_selected_range_utf16
             .map(|selected| {
-                self.range_from_utf16(
-                    &(insertion_start_utf16 + selected.start.min(inserted_length_utf16)
-                        ..insertion_start_utf16 + selected.end.min(inserted_length_utf16)),
-                )
+                let at = |n| range.start + Self::offset_from_utf16(new_text, n);
+                at(selected.start)..at(selected.end)
             })
             .unwrap_or_else(|| range.start + new_text.len()..range.start + new_text.len());
         self.selection_reversed = false;
@@ -2483,6 +2480,44 @@ mod tests {
     }
 
     #[test]
+    fn word_moves_across_lines_keep_unicode_word_boundaries() {
+        let mut app = gpui::TestAppContext::single();
+        let (field, cx) = app.add_window_view(|_, cx| TextInput::new("", cx).area());
+        field.update(cx, |f, cx| {
+            let text = "can’t e\u{301}nd\r\n\n🦊 中文\nlast";
+            f.set_text(text, cx);
+            for at in text.char_indices().map(|(i, _)| i).chain([text.len()]) {
+                let word = text.unicode_word_indices().find(|(i, w)| *i <= at && at <= i + w.len());
+                assert_eq!(f.word_at(at), word.map_or(at..at, |(i, w)| i..i + w.len()));
+                f.select(at..at, cx);
+                assert_eq!(f.word_before(), text.unicode_word_indices().rev().find(|&(i, _)| i < at).map_or(0, |(i, _)| i));
+                assert_eq!(
+                    f.word_after(),
+                    text.unicode_word_indices().map(|(i, w)| i + w.len()).find(|&end| end > at).unwrap_or(text.len())
+                );
+            }
+        });
+    }
+
+    #[test]
+    fn composition_selects_within_the_inserted_text() {
+        let mut app = gpui::TestAppContext::single();
+        let (field, cx) = app.add_window_view(|_, cx| TextInput::new("", cx));
+        cx.update(|window, cx| {
+            field.update(cx, |f, cx| {
+                f.set_text("🦊 end", cx);
+                f.select(4..4, cx);
+                f.replace_and_mark_text_in_range(None, "🦊字", Some(1..99), window, cx);
+                assert_eq!(f.selected(), "字");
+                assert_eq!(f.range_to_utf16(&f.selected_range), 4..5);
+                f.replace_and_mark_text_in_range(None, "字", None, window, cx);
+                assert_eq!(f.selected_range, 7..7);
+                assert_eq!(f.range_from_utf16(&(3..3)), 7..7);
+            })
+        });
+    }
+
+    #[test]
     fn revised_words_are_one_undo() {
         let mut app = gpui::TestAppContext::single();
         let (field, cx) = app.add_window_view(|_, cx| TextInput::new("", cx).area());
@@ -2794,7 +2829,6 @@ fn line_style(line: &str) -> u16 {
     }
 }
 
-/// Keep output selectable across lines, including check failures and fork logs.
 /// The web addresses written out in a command's output, as links to themselves. Only `http://`
 /// and `https://`, only printable ASCII, and the link opens exactly the letters shown: output
 /// cannot name one address and lead to another.
@@ -2849,6 +2883,7 @@ pub fn link_spans(spans: Vec<(Range<usize>, u16)>, links: &[(Range<usize>, Strin
     out
 }
 
+/// Keep output selectable across lines, including check failures and fork logs.
 pub fn log_text<'a>(lines: impl Iterator<Item = &'a String>) -> (String, Vec<(Range<usize>, u16)>) {
     let mut text = String::new();
     let mut spans = Vec::new();
@@ -2857,11 +2892,13 @@ pub fn log_text<'a>(lines: impl Iterator<Item = &'a String>) -> (String, Vec<(Ra
             text.push('\n');
         }
         let start = text.len();
-        if line.contains('\t') {
-            text.push_str(&line.replace('\t', "  "));
-        } else {
-            text.push_str(line);
+        let mut rest = line.as_str();
+        while let Some((head, tail)) = rest.split_once('\t') {
+            text.push_str(head);
+            text.push_str("  ");
+            rest = tail;
         }
+        text.push_str(rest);
         let style = line_style(line);
         if style != 0 && start != text.len() {
             spans.push((start..text.len(), style));

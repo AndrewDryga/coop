@@ -2492,10 +2492,12 @@ fn board(key: BoardKey, projects: &[&Project]) -> Board {
     labels.dedup();
     let counts = labels.iter().map(|l| used.get(l.as_str()).copied().unwrap_or(0)).collect();
     let columns = match key.group {
-        TaskGroup::State => TaskState::ALL
-            .iter()
-            .map(|&state| {
-                let mut tasks: Vec<At> = shown.iter().copied().filter(|a| task(a).state == state).collect();
+        TaskGroup::State => {
+            let mut columns = vec![Vec::new(); TaskState::ALL.len()];
+            for a in &shown {
+                columns[task(a).state.index()].push(*a);
+            }
+            for (state, tasks) in TaskState::ALL.into_iter().zip(&mut columns) {
                 // Open work in queue order, then oldest filed first; the archive by when each task was finished.
                 tasks.sort_by(|a, b| {
                     let (a, b) = (task(a), task(b));
@@ -2506,9 +2508,9 @@ fn board(key: BoardKey, projects: &[&Project]) -> Board {
                         a.queue_order().cmp(&b.queue_order()).then_with(|| task_target(&a.id).1.cmp(task_target(&b.id).1))
                     }
                 });
-                tasks
-            })
-            .collect(),
+            }
+            columns
+        }
         TaskGroup::Project => {
             let mut columns = vec![Vec::new(); projects.len()];
             for a in open {
@@ -2617,7 +2619,7 @@ struct ReleaseChoice {
 /// The Release menu, newest first: Unreleased, then each counted release tag of the projects in
 /// view, named with its project when more than one in view has release tags. None when no project
 /// in view has a release tag.
-fn release_choices(projects: &[&Project]) -> Option<Vec<ReleaseChoice>> {
+fn release_choices(projects: &[&Project], only: Option<&ReleasePick>) -> Option<Vec<ReleaseChoice>> {
     if projects.iter().all(|p| p.releases.is_empty()) {
         return None;
     }
@@ -2629,8 +2631,13 @@ fn release_choices(projects: &[&Project]) -> Option<Vec<ReleaseChoice>> {
         .filter(|p| !repository_in_view(projects, p))
         .flat_map(|p| {
             p.releases.iter().filter_map(move |t| {
-                let name = if named { format!("{} {}", p.name, t.name) } else { t.name.clone() };
                 let (_, ids) = t.counts.as_ref()?;
+                if let Some(pick) = only
+                    && !matches!(pick, ReleasePick::Tag(project, tag) if *project == p.name && *tag == t.name)
+                {
+                    return None;
+                }
+                let name = if named { format!("{} {}", p.name, t.name) } else { t.name.clone() };
                 Some(ReleaseChoice { pick: ReleasePick::Tag(p.name.clone(), t.name.clone()), name, count: ids.len(), at: Some(t.at) })
             })
         })
@@ -2882,11 +2889,10 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
     // with its count and a × that clears it.
     let release_chip = has_releases.then(|| {
         let open = shell.run_menu == Some("releases");
-        let options = (open || release.is_some()).then(|| release_choices(&projects)).flatten();
+        let options = (open || release.is_some()).then(|| release_choices(&projects, if open { None } else { release })).flatten();
         let choices = options.as_deref().unwrap_or_default();
-        let picked = release.map(|r| {
-            choices.iter().find(|c| c.pick == *r).map_or((release_name(r), None), |c| (c.name.clone(), Some(c.count)))
-        });
+        let picked = release
+            .map(|r| choices.iter().find(|c| c.pick == *r).map_or_else(|| (release_name(r), None), |c| (c.name.clone(), Some(c.count))));
         let (text, count) = picked.clone().unwrap_or(("Release".into(), None));
         let width = chip_w(&text, count) + 18.0;
         let chip = toggle_chip("release-chip", text, count, picked.is_some(), theme::cyan())
@@ -11686,16 +11692,20 @@ mod board_tests {
         // No release tag: each task it closed is unreleased.
         let plain = Project { name: "plain".into(), unreleased: Some(ids(1)), ..Default::default() };
         let rows = |projects: &[&Project]| -> Vec<(String, usize)> {
-            release_choices(projects).unwrap().into_iter().map(|c| (c.name, c.count)).collect()
+            release_choices(projects, None).unwrap().into_iter().map(|c| (c.name, c.count)).collect()
         };
         let row = |name: &str, n: usize| (name.to_string(), n);
         // An uncounted tag, older than the timeline reaches, is not offered.
         assert_eq!(rows(&[&coop]), [row("Unreleased", 2), row("v1.1.0", 3)]);
         // More than one project: each version carries its project, and Unreleased adds up each one's.
         assert_eq!(rows(&[&coop, &web, &plain]), [row("Unreleased", 7), row("coop v1.1.0", 3), row("web v4.0.0", 1)]);
-        assert!(release_choices(&[&plain]).is_none(), "no release tag, no Release chip");
+        assert!(release_choices(&[&plain], None).is_none(), "no release tag, no Release chip");
         assert_eq!(release_empty(&ReleasePick::Unreleased, &[&coop], false), "No tasks shipped since v1.1.0");
         let web_tag = ReleasePick::Tag("web".into(), "v4.0.0".into());
+        let selected = release_choices(&[&coop, &web], Some(&web_tag)).unwrap();
+        assert_eq!(selected.len(), 2);
+        assert_eq!((selected[1].name.as_str(), selected[1].count), ("web v4.0.0", 1));
+        assert_eq!(release_choices(&[&coop, &web], Some(&ReleasePick::Unreleased)).unwrap().len(), 1);
         assert_eq!(release_empty(&web_tag, &[&coop, &web], false), "No tasks shipped in web v4.0.0");
         assert_eq!(release_empty(&ReleasePick::Tag("coop".into(), "v1.1.0".into()), &[&coop], true), "Nothing in v1.1.0 matches");
         // A pick reads its project's ids, and none in another project.
