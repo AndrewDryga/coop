@@ -117,8 +117,9 @@ fn symbol(cmd: &str) -> Option<&'static str> {
         "div" => "÷",
         "cdot" => "·",
         "approx" => "≈",
-        "le" | "leq" => "≤",
-        "ge" | "geq" => "≥",
+        // TeX relation operators in the author's equation, independent of UI counts.
+        "le" | "leq" => "\u{2264}",
+        "ge" | "geq" => "\u{2265}",
         "ne" | "neq" => "≠",
         "to" => "→",
         "infty" => "∞",
