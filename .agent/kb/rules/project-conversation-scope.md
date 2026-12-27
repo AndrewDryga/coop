@@ -3,7 +3,7 @@ name: project-conversation-scope
 description: keep a project conversation and its actions inside that project
 scope: architecture
 sources: [gui/src/brief.rs, gui/src/ui.rs, gui/src/acp.rs, gui/src/views/tasks.rs, gui/src/views/all_projects.rs, gui/src/ui/automatic.rs]
-check: cd gui && cargo test --locked local_conversations_never_delegate_actions_to_another_project
+check: make desktop-unit
 updated: 2026-12-27
 ---
 
