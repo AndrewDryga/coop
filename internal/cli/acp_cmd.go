@@ -1020,6 +1020,20 @@ func (a *app) cmdACPSupervise(rest []string, ctrl *acpctl.Control) (int, error) 
 	// The parked boxes — and a replacement still waiting — are independent of the active one, so they
 	// stop while it does; the calls after Run then wait for that same teardown to finish.
 	stopping := func() { go reapPool(); go closeRefresh(); go a.acpBoxWait.close() }
+	if s := a.editor; s != nil && os.Getenv("COOP_DESKTOP_ACP") == "1" {
+		hooks.FreshCheckout = func() bool {
+			if a.acpBoxWait.blockedNow() {
+				return false
+			}
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			if s.closed || s.owner == nil || s.fork != nil || s.requested.Load() || s.review != "" {
+				return false
+			}
+			changed, err := s.owner.PolicyChanged(ctx)
+			return err == nil && !changed && !s.owner.CheckpointDue(ctx)
+		}
+	}
 	hooks.HeldCommand = a.acpBoxWait.heldCommand
 	err = acpproxy.RunWith(ctx, os.Stdin, os.Stdout, factory, hooks, acpproxy.RunOpts{NoEditorHostAccess: true, RestrictedNetwork: a.acpRestrictedNetwork(), Resume: resume, Reload: reload, Bindings: bindings, Stopping: stopping, Restarter: restarter, ChildFailed: a.acpBoxWait.childFailedHook()})
 	// Run stopped the active box. Wait here for the parked boxes and a waiting replacement too: no

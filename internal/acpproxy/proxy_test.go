@@ -3894,3 +3894,60 @@ func TestProxyRefusedOptionalSettingKeepsSessionUsable(t *testing.T) {
 	}
 	_ = h.shutdown()
 }
+
+func TestFreshSessionRetiresOnlyAnIdleApprovedCheckout(t *testing.T) {
+	var adapter recordingWriteCloser
+	var closed string
+	allowed := false
+	p := proxy{child: &Child{In: &adapter}, initResult: json.RawMessage(`{}`), hooks: &Hooks{
+		FreshCheckout: func() bool { return allowed },
+		SessionClosed: func(id string) { closed = id },
+	}, sessions: map[string]*sess{"old": {adapterID: "native", params: json.RawMessage(`{"cwd":"/project","sessionId":"native","history":"previous"}`)}}}
+	req := parse([]byte(`{"jsonrpc":"2.0","id":2,"method":"_coop/session/fresh","params":{"sessionId":"old","cwd":"/different"}}`))
+	refused := func() {
+		t.Helper()
+		if p.freshSession(req) != nil || closed != "" || p.sessions["old"].closed || adapter.Len() != 0 {
+			t.Fatal("reset an ineligible session")
+		}
+	}
+	refused()
+	allowed = true
+	p.child.HoldPrompts = true
+	refused()
+	p.child.HoldPrompts = false
+	p.pending = map[string]bool{"1": true}
+	refused()
+	p.pending = nil
+	msg := parse(p.freshSession(req))
+	if msg.Method != "session/new" || string(msg.ID) != "2" || string(msg.Params) != `{"cwd":"/project","mcpServers":[]}` || closed != "old" || !p.retired["native"] {
+		t.Fatalf("unexpected new session: %+v", msg)
+	}
+	if close := parse(adapter.Bytes()); close.Method != "session/close" || sessionID(close.Params) != "native" {
+		t.Fatal(adapter.String())
+	}
+	if p.freshSession(req) != nil {
+		t.Fatal("reused a closed session")
+	}
+}
+
+func TestFreshSessionRoundTripKeepsOneAdapter(t *testing.T) {
+	h := newProxyHarness(t, 1, &Hooks{FreshCheckout: func() bool { return true }})
+	h.initialize(0)
+	h.newSession(0, "first")
+	for _, ids := range [][2]string{{"first", "second"}, {"second", "third"}} {
+		writeLine(t, h.clientIn, `{"jsonrpc":"2.0","id":2,"method":"_coop/session/fresh","params":{"sessionId":"`+ids[0]+`"}}`)
+		end := parse(readLine(t, h.childIn[0]))
+		if end.Method != "session/close" || sessionID(end.Params) != ids[0] {
+			t.Fatalf("expected to close %s, got %+v", ids[0], end)
+		}
+		if next := parse(readLine(t, h.childIn[0])); next.Method != "session/new" || sessionID(next.Params) != "" {
+			t.Fatalf("expected fresh session, got %+v", next)
+		}
+		writeLine(t, h.children[0].outW, `{"jsonrpc":"2.0","id":`+string(end.ID)+`,"result":{}}`)
+		writeLine(t, h.children[0].outW, `{"jsonrpc":"2.0","id":2,"result":{"sessionId":"`+ids[1]+`"}}`)
+		if response := parse(readLine(t, h.clientOut)); sessionID(response.Result) != ids[1] {
+			t.Fatalf("missing %s, got %+v", ids[1], response)
+		}
+	}
+	_ = h.shutdown()
+}

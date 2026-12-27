@@ -10207,7 +10207,13 @@ impl Shell {
             return Vec::new();
         }
         let items = thread.items();
-        let Some((ix, Item::Agent(text))) = items.iter().enumerate().rev().find(|(_, i)| matches!(i, Item::You(_) | Item::Agent(_))) else {
+        let Some((ix, Item::Agent(text))) = items
+            .iter()
+            .enumerate()
+            .rev()
+            .take_while(|(_, i)| !matches!(i,Item::Coop(s) if s==crate::acp::FRESH))
+            .find(|(_, i)| matches!(i, Item::You(_) | Item::Agent(_)))
+        else {
             return Vec::new();
         };
         if !crate::markdown::has_ask(text) {

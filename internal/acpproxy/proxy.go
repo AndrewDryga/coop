@@ -107,6 +107,9 @@ type Factory func(ctx context.Context) (*Child, error)
 // generic proxy knowing anything coop-specific. A nil *Hooks (or nil field) is pure pass-through, so
 // existing callers and tests are unaffected. All funcs must be safe for concurrent use.
 type Hooks struct {
+	// FreshCheckout verifies an idle desktop editor can keep its private
+	// checkout. The new conversation always gets a new native session.
+	FreshCheckout func() bool
 	// DesktopOptions makes a replay toolbar a readiness signal. The desktop
 	// chooses the next model and speed from it before submitting a message.
 	DesktopOptions bool
@@ -1038,6 +1041,36 @@ func notAPromptRequest(h header, line []byte) bool {
 	return h.Method == "session/prompt" && !h.isRequest() || bytes.HasPrefix(bytes.TrimSpace(line), []byte("["))
 }
 
+// Retire the old binding before issuing a normal session/new. A closed
+// session keeps its history but cannot enter replay or send more updates.
+// The caller holds controlMu through admission of the new request.
+func (p *proxy) freshSession(request header) []byte {
+	if !request.isRequest() || p.hooks == nil || p.hooks.FreshCheckout == nil || !p.hooks.FreshCheckout() {
+		return nil
+	}
+	id := sessionID(request.Params)
+	p.mu.Lock()
+	s := p.sessions[id]
+	var params struct {
+		Cwd string `json:"cwd"`
+	}
+	if id == "" || s == nil || s.closed || s.adapterID == "" || !p.idleLocked() || p.child.HoldPrompts || p.unavailable[id] ||
+		json.Unmarshal(s.params, &params) != nil || params.Cwd == "" {
+		p.mu.Unlock()
+		return nil
+	}
+	child, generation := p.child, p.generation
+	p.closeSessionLocked(id, s.adapterID, true)
+	cleanup := p.sessionLifecycleRequestLocked("session/close", p.restartEpoch, s.adapterID)
+	p.mu.Unlock()
+	if p.hooks.SessionClosed != nil {
+		p.hooks.SessionClosed(id)
+	}
+	p.writeLifecycleCleanup(child, generation, cleanup)
+	line, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": request.ID, "method": "session/new", "params": map[string]any{"cwd": params.Cwd, "mcpServers": []string{}}})
+	return append(line, '\n')
+}
+
 // forwardClientControlled runs with controlMu already held for editor traffic. Replay uses it to
 // atomically reopen admission and preserve the order of prompts queued behind a replacement.
 func (p *proxy) forwardClientControlled(line []byte, origin clientOrigin, controlHeld bool) {
@@ -1058,6 +1091,14 @@ func (p *proxy) forwardClientControlled(line []byte, origin clientOrigin, contro
 	if p.reloading.Load() && original.isRequest() {
 		p.writeControllerResponse(errorResponse(string(original.ID)))
 		return
+	}
+	if origin == originEditor && original.Method == "_coop/session/fresh" {
+		fresh := p.freshSession(original)
+		if fresh == nil {
+			p.writeControllerResponse(errorResponse(string(original.ID)))
+			return
+		}
+		line, original = fresh, parse(fresh)
 	}
 	if origin == originEditor && original.Method == "session/cancel" && len(original.ID) == 0 {
 		p.cancelPrompt(sessionID(original.Params), line)

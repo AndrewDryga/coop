@@ -497,6 +497,8 @@ impl SpeedChange {
 
 #[derive(Clone, Copy)]
 struct Startup {
+    // The same supervisor can open several fresh conversations.
+    transport: Instant,
     label: &'static str,
     started: std::time::Instant,
     changed: std::time::Instant,
@@ -520,7 +522,7 @@ pub struct BoxWait {
 impl Startup {
     fn new() -> Self {
         let now = std::time::Instant::now();
-        Self { label: "Checking the project", started: now, changed: now, active: true, retry: false, held: None, ended: None }
+        Self { label: "Checking the project", transport: now, started: now, changed: now, active: true, retry: false, held: None, ended: None }
     }
 }
 
@@ -599,7 +601,7 @@ pub struct Thread {
     plain: AtomicBool,
     /// Names this conversation in the window's caches for as long as the app runs, unlike its
     /// address, which a later conversation can reuse.
-    key: usize,
+    key: std::sync::atomic::AtomicUsize,
     /// The conversation this one was handed over from, by its key.
     follows: std::sync::atomic::AtomicUsize,
     // Only the current turn can offer a one-click answer to a specific decision.
@@ -613,6 +615,7 @@ pub struct Thread {
     sealed: std::sync::atomic::AtomicUsize,
     state: Mutex<State>,
     session: Mutex<String>,
+    resetting: Mutex<Option<String>>,
     wire: Mutex<Option<Wire>>,
     /// The agent said it only plans: codex's `collaboration_mode`.
     plans: AtomicBool,
@@ -972,7 +975,7 @@ impl Thread {
             stalled: AtomicBool::new(false),
             plain: AtomicBool::new(false),
             items: Mutex::new(Arc::new(items)),
-            key: KEYS.fetch_add(1, Ordering::Relaxed),
+            key: KEYS.fetch_add(1, Ordering::Relaxed).into(),
             follows: std::sync::atomic::AtomicUsize::new(usize::MAX),
             decision: Mutex::default(),
             decides: Mutex::new(decides),
@@ -980,6 +983,7 @@ impl Thread {
             sealed: std::sync::atomic::AtomicUsize::new(sealed),
             state: Mutex::new(State::Off),
             session: Mutex::new(session),
+            resetting: Mutex::new(None),
             wire: Mutex::new(None),
             plans: AtomicBool::new(false),
             commands: Mutex::new(Arc::new(Vec::new())),
@@ -1168,7 +1172,7 @@ impl Thread {
         if kind == "box-building" {
             self.push(Item::You("Check the test results and summarize any failures.".into()));
             self.set(State::Working);
-            let step = self.begin_startup();
+            let step = self.begin_startup(false);
             self.finish_startup("Ready");
             self.box_step("build", step.started);
             if let Some(wait) = locked(&self.startup).held.as_mut() {
@@ -1319,12 +1323,12 @@ impl Thread {
 
     /// What names this conversation in the window's caches.
     pub fn key(&self) -> usize {
-        self.key
+        self.key.load(Ordering::Relaxed)
     }
 
     /// Whether this is the conversation of `key`, or the one that took it over.
     pub fn goes_on(&self, key: usize) -> bool {
-        self.key == key || self.follows.load(Ordering::Relaxed) == key
+        self.key() == key || self.follows.load(Ordering::Relaxed) == key
     }
 
     /// When the item at `ix`, or a step's details there, last changed, as far as a cache needs:
@@ -1418,7 +1422,7 @@ impl Thread {
     // never evidence that a newly opened session is waiting for a box.
     fn box_step(&self, phase: &str, started: Instant) {
         let mut step = locked(&self.startup);
-        if step.started != started || matches!(self.state(), State::Off | State::Failed(_)) {
+        if step.transport != started || matches!(self.state(), State::Off | State::Failed(_)) {
             return;
         }
         let label = match phase {
@@ -1438,12 +1442,12 @@ impl Thread {
             return;
         }
         let changed = Instant::now();
-        let since = step.held.map_or(if step.active { started } else { changed }, |wait| wait.since);
+        let since = step.held.map_or(if step.active { step.started } else { changed }, |wait| wait.since);
         step.held = (phase != "ready").then_some(BoxWait {
             label, since, changed, blocked: matches!(phase, "failed" | "action"), progress: (0, 0),
         });
         let mut log = locked(&self.startup_output);
-        log.startup_line(label, SystemTime::now(), started.elapsed());
+        log.startup_line(label, SystemTime::now(), step.started.elapsed());
         if step.held.is_some_and(|wait| !wait.blocked) || step.active && step.held.is_none() {
             log.exit = None;
         } else {
@@ -1457,7 +1461,7 @@ impl Thread {
 
     fn startup_step(&self, label: &'static str, transport: Option<Instant>) {
         let mut step = locked(&self.startup);
-        if transport == Some(step.started) && let Some(wait) = step.held.as_mut().filter(|w| !w.blocked) {
+        if transport == Some(step.transport) && let Some(wait) = step.held.as_mut().filter(|w| !w.blocked) {
             if wait.label != label {
                 wait.label = label;
                 wait.changed = Instant::now();
@@ -1469,7 +1473,7 @@ impl Thread {
         }
         if !step.active
             || step.label == label
-            || transport.is_some_and(|started| started != step.started)
+            || transport.is_some_and(|started| started != step.transport)
             || transport.is_some()
                 && !matches!(
                     step.label,
@@ -1733,7 +1737,84 @@ impl Thread {
     }
 
     pub fn start_fresh(old: &Arc<Thread>) -> Arc<Thread> {
+        // A fork has its own lease. All Projects can change its included roots.
+        let task = !old.spec.project_agent && old.spec.argv.get(1).is_some_and(|arg| arg == "acp");
+        if (old.project_brief() || task) && old.reset_idle() {
+            return old.clone();
+        }
         Self::replace_agent(old, old.current_spec(), FRESH.to_string())
+    }
+
+    fn reset_idle(self: &Arc<Self>) -> bool {
+        let mut wire = locked(&self.wire);
+        let Some(w) = wire.as_mut() else { return false };
+        if self.state() != State::Waiting
+            || self.busy()
+            || self.retired.load(Ordering::Acquire)
+            || w.switch.is_some()
+            || w.changing_speed.is_some()
+            || locked(&self.resetting).is_some()
+            || locked(&self.pending).is_some()
+            || locked(&self.turn).is_some()
+            || locked(&self.startup).held.is_some()
+            || self.delivery_uncertain()
+        {
+            return false;
+        }
+        let previous = std::mem::take(&mut *locked(&self.session));
+        if previous.is_empty() {
+            return false;
+        }
+        *locked(&self.resetting) = Some(previous.clone());
+        w.options = Value::Null;
+        w.speeds = None;
+        w.previous_targets.clear();
+        // Answers, drafts and approval notifications belong to the old conversation.
+        let old_key = self.key.swap(KEYS.fetch_add(1, Ordering::Relaxed), Ordering::Relaxed);
+        self.follows.store(old_key, Ordering::Relaxed);
+        self.set_automatic(false);
+        self.plans.store(false, Ordering::Relaxed);
+        self.told.store(0, Ordering::Relaxed);
+        self.briefed.store(false, Ordering::Relaxed);
+        self.resumed.store(false, Ordering::Relaxed);
+        self.partial.store(false, Ordering::Release);
+        self.peak.store(0, Ordering::Relaxed);
+        *locked(&self.usage) = Default::default();
+        *locked(&self.commands) = Default::default();
+        *locked(&self.cut) = None;
+        *locked(&self.handed) = None;
+        *locked(&self.retried) = None;
+        *locked(&self.returned) = None;
+        locked(&self.ready).take();
+        self.push(Item::Coop(FRESH.into()));
+        self.begin_startup(true);
+        self.set(State::Preparing);
+        let this = self.clone();
+        let child = w.child.clone();
+        self.saves.fetch_add(1, Ordering::AcqRel);
+        SAVES.fetch_add(1, Ordering::AcqRel);
+        std::thread::spawn(move || {
+            let saved = this.checkpoint(None);
+            this.saves.fetch_sub(1, Ordering::AcqRel);
+            SAVES.fetch_sub(1, Ordering::AcqRel);
+            let sent = {
+                let guard = locked(&this.wire);
+                let Some(w) = guard.as_ref().filter(|w| Arc::ptr_eq(&w.child, &child)) else { return };
+                saved
+                    && write_request(
+                        &mut locked(&w.stdin),
+                        &json!({"jsonrpc":"2.0","id":2,"method":"_coop/session/fresh","params":{"sessionId":previous}}),
+                    )
+            };
+            if sent {
+                std::thread::sleep(Duration::from_secs(10));
+            }
+            let mut guard = locked(&this.wire);
+            if guard.as_ref().is_some_and(|w| Arc::ptr_eq(&w.child, &child)) && locked(&this.resetting).as_ref() == Some(&previous) {
+                this.disconnect(&mut guard);
+            }
+        });
+        true
     }
 
     pub fn hand_over(old: &Arc<Thread>, spec: Spec, who: &str) -> Arc<Thread> {
@@ -1744,7 +1825,7 @@ impl Thread {
         old.retired.store(true, Ordering::Release);
         old.close();
         let fresh = Thread::open(spec);
-        fresh.follows.store(old.key, Ordering::Relaxed);
+        fresh.follows.store(old.key(), Ordering::Relaxed);
         if fresh.spec.file == old.spec.file && fresh.spec.dir == old.spec.dir {
             fresh.dispatched.fetch_max(old.dispatched(), Ordering::AcqRel);
             fresh.unconfirmed.store(old.delivery_uncertain(), Ordering::Release);
@@ -2076,9 +2157,13 @@ impl Thread {
         true
     }
 
-    fn begin_startup(&self) -> Startup {
+    fn begin_startup(&self, reuse: bool) -> Startup {
         let mut step = locked(&self.startup);
-        *step = Startup::new();
+        *step = if reuse {
+            Startup { transport: step.transport, label: "Opening a new session", ..Startup::new() }
+        } else {
+            Startup::new()
+        };
         locked(&self.timings).clear();
         locked(&self.errs).clear();
         let mut log = locked(&self.startup_output);
@@ -2092,7 +2177,7 @@ impl Thread {
 
     fn start(self: &Arc<Self>, state: State) {
         self.live_notice.store(usize::MAX, Ordering::Release);
-        let step = self.begin_startup();
+        let step = self.begin_startup(false);
         self.record_startup(step, "Agent startup", 0.0, "Started", false);
         self.set(state);
         let this = self.clone();
@@ -2103,6 +2188,17 @@ impl Thread {
                 crate::diagnostics::note(&this.spec.dir, "ACP connection", this.busy_for(), "Connection failed");
             }
             let mut wire = locked(&this.wire);
+            // A refused or interrupted reset never put a prompt on the wire.
+            // Only this case may transfer an already queued prompt to cold startup.
+            if locked(&this.resetting).take().is_some() && !this.closing.load(Ordering::Acquire) {
+                *wire = None;
+                if locked(&this.pending).is_some() {
+                    this.start(State::Starting);
+                } else {
+                    this.set(State::Off);
+                }
+                return;
+            }
             if wire.as_ref().is_some_and(|w| w.switch.is_some()) {
                 locked(&this.session).clear();
             }
@@ -2439,6 +2535,10 @@ impl Thread {
         if wire.is_some() || matches!(self.state(), State::Preparing | State::Starting) {
             self.closing.store(true, Ordering::Release);
         }
+        self.disconnect(wire);
+    }
+
+    fn disconnect(&self, wire: &mut Option<Wire>) {
         if let Some(Wire { stdin, child, switch, .. }) = wire.take() {
             if switch.is_some() {
                 locked(&self.session).clear();
@@ -2513,14 +2613,14 @@ impl Thread {
                     }
                     if !line.trim().is_empty() {
                         let mut step = locked(&me.startup);
-                        if step.started != started {
+                        if step.transport != started {
                             break;
                         }
                         if let Some(wait) = step.held.as_mut().filter(|w| w.label == "Building the box") {
                             wait.progress = crate::setup::build_step(std::slice::from_ref(&line), wait.progress);
                         }
                         if step.active || step.held.is_some_and(|wait| !wait.blocked) {
-                            locked(&me.startup_output).startup_line(&line, SystemTime::now(), started.elapsed());
+                            locked(&me.startup_output).startup_line(&line, SystemTime::now(), step.started.elapsed());
                         }
                     }
                     {
@@ -2581,10 +2681,33 @@ impl Thread {
             let Ok(v) = serde_json::from_str::<Value>(&line) else { continue };
             let id = v.get("id").and_then(Value::as_i64);
             let method = v.get("method").and_then(Value::as_str);
-            let error = v
-                .get("error")
-                .filter(|_| method.is_none())
-                .map(refusal);
+            let error = v.get("error").filter(|_| method.is_none()).map(refusal);
+            if method.is_none() && id == Some(2) {
+                let mut wire = locked(&self.wire);
+                if wire.is_none() {
+                    continue;
+                }
+                let mut reset = locked(&self.resetting);
+                if let Some(old) = reset.as_ref() {
+                    if error.is_some() || v.pointer("/result/sessionId").and_then(Value::as_str).is_none_or(|id| id.is_empty() || id == old)
+                    {
+                        self.disconnect(&mut wire);
+                        continue;
+                    }
+                    *reset = None;
+                    message_id = None;
+                    tools.clear();
+                }
+            } else if locked(&self.resetting).is_some() {
+                continue;
+            } else if method.is_some() {
+                if let Some(sid) = v.pointer("/params/sessionId").and_then(Value::as_str)
+                    && !loading
+                    && *locked(&self.session) != sid
+                {
+                    continue;
+                }
+            }
             let options = match method {
                 Some("session/update") => v.pointer("/params/update/configOptions"),
                 None => v.pointer("/result/configOptions"),
@@ -3375,7 +3498,7 @@ mod tests {
         let t = Thread::open(Spec::default());
         for early in [true, false] {
             t.set(State::Starting);
-            let attempt = t.begin_startup().started;
+            let attempt = t.begin_startup(false).started;
             if early {
                 t.box_step("slot", attempt);
             }
@@ -3395,7 +3518,7 @@ mod tests {
             t.box_step("ready", attempt);
             assert!(t.box_wait().is_none());
             assert!(t.startup_work().unwrap().1.is_some());
-            let next = t.begin_startup().started;
+            let next = t.begin_startup(false).started;
             t.box_step("build", attempt);
             assert!(t.box_wait().is_none());
             t.box_step("failed", next);
@@ -3411,11 +3534,11 @@ mod tests {
     #[test]
     fn startup_log_is_tied_to_one_attempt() {
         let t = Thread::open(Spec { project_agent: true, ..Default::default() });
-        let first = t.begin_startup().started;
+        let first = t.begin_startup(false).started;
         assert!(t.is_startup(first));
         t.finish_startup("Startup failed");
         let previous = locked(&t.startup_output).revision;
-        t.begin_startup();
+        t.begin_startup(false);
         assert!(!t.is_startup(first));
         t.startup_step("Preparing the box", Some(first));
         let log = locked(&t.startup_output);
@@ -3432,6 +3555,7 @@ mod tests {
         let started = now - Duration::from_secs(33);
         *locked(&t.startup) = Startup {
             label: "Starting the agent",
+            transport: started,
             started,
             changed: now - std::time::Duration::from_secs(25),
             active: true,
@@ -3791,6 +3915,79 @@ mod tests {
         assert_eq!(versions(&items, 4), rev);
         assert_eq!(t.version(4), 0);
         assert_ne!(Thread::shown(Vec::new(), State::Off).key(), t.key());
+    }
+
+    #[test]
+    fn fresh_reuses_a_live_checkout_but_never_its_session_or_prompt() {
+        let script = r#"
+            echo started >> starts
+            read -r init || exit 1
+            echo '{"jsonrpc":"2.0","id":1,"result":{"agentCapabilities":{"loadSession":true}}}'
+            read -r new || exit 2
+            echo "$new" >> requests
+            echo '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"first"}}'
+            while read -r request; do
+                printf '%s\n' "$request" >> requests
+                case "$request" in
+                  *'_coop/session/fresh'*)
+                    echo '{"method":"session/update","params":{"sessionId":"first","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"stale"}}}}'
+                    sleep 0.05
+                    echo "{\"id\":2,\"result\":{\"sessionId\":\"$1\"}}";;
+                  *'session/prompt'*) read -r rest; exit;;
+                esac
+            done
+        "#;
+        for (response, starts, project_agent) in [("second", 1, true), ("first", 2, true), ("task", 1, false)] {
+            let dir = std::env::temp_dir().join(format!("coop-fresh-{}-{response}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("acp"), script).unwrap();
+            let t = Thread::open(Spec {
+                argv: vec!["/bin/sh".into(), "acp".into(), response.into()],
+                file: dir.join("test-project.json").to_string_lossy().into_owned(),
+                dir: dir.to_string_lossy().into_owned(),
+                project_agent,
+                brief: "instructions".into(),
+            });
+            t.prepare();
+            let until = Instant::now() + Duration::from_secs(6);
+            while t.state() != State::Waiting && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            assert!(t.state() == State::Waiting);
+            t.set_automatic(true);
+            t.push(Item::Agent("old answer".into()));
+            let old_key = t.key();
+            let transport = locked(&t.startup).transport;
+            let fresh = Thread::start_fresh(&t);
+            assert_ne!(old_key, fresh.key());
+            assert!(Arc::ptr_eq(&fresh, &t));
+            assert!(!fresh.automatic());
+            fresh.box_step("build", transport);
+            assert!(fresh.preparing_box());
+            fresh.box_step("ready", transport);
+            assert!(!fresh.preparing_box());
+            fresh.send("next request".into());
+            let read = || std::fs::read_to_string(dir.join("requests")).unwrap_or_default();
+            while !read().contains("next request") && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            let requests = read();
+            fresh.close();
+            assert_eq!(requests.matches("session/prompt").count(), 1, "{requests}");
+            assert!(
+                requests.contains("next request")
+                    && requests.contains("instructions")
+                    && !requests.contains("old answer")
+                    && !requests.contains("session/load"),
+                "{requests}"
+            );
+            assert!(!fresh.items().iter().any(|i| matches!(i,Item::Agent(s) if s.contains("stale"))));
+            assert_eq!(std::fs::read_to_string(dir.join("starts")).unwrap().lines().count(), starts);
+            while t.busy() && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            let _ = std::fs::remove_dir_all(dir);
+        }
     }
 
     #[test]

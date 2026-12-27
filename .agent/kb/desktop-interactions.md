@@ -987,6 +987,13 @@ receipts, must resolve within the originating project at display and dispatch.
 Excluding a project retires the previous All Projects session and rewrites its
 overview. Ordered writers keep an older refresh from restoring excluded data.
 
+Start fresh may retain the idle supervisor and private checkout of a project
+or task chat. Forks and All Projects keep separate launch paths.
+A new conversation key and a durable fresh boundary precede the request.
+The host checks ownership and policy, retires the old session and asks the
+provider for a new session ID. On refusal, close the supervisor normally
+and use a cold start. Only an unsent prompt can follow that transition.
+
 The All Projects Super Agent (`views::all_projects`) is one more entry in `Shell::project_threads`,
 kept under `KEY` (`"//all"`): no project name starts with two slashes, so no project shares its history
 file (`threads/all-projects.json`), its draft or its queue line (`agent\t//all`). With no project in
@@ -1260,6 +1267,7 @@ Loadout selects a native provider or a model server. Account and effort
 live together in the options menu for leads and Codex helpers.
 
 ## Changelog
+- 2026-12-27 — Checked fresh project conversations, a refused reset and a queued prompt.
 - 2026-12-27 — Scoped project conversations and checked All Projects exclusions, old replies and automatic fork ownership.
 - 2026-12-27 — Checked task ordering, label filters, saved plans and the
   drag targets in all three mixed views.
