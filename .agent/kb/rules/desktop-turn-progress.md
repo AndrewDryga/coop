@@ -32,7 +32,12 @@ a background launch without a child result. Say “Finished” in that case.
 Reopening a conversation without that evidence must show the uncertainty.
 Keep consecutive agent messages separate when the adapter identifies them.
 
+Keep startup stage, elapsed times and the log link on one line. Shorten
+the stage label first and make its full text available on hover.
+
 ## Changelog
+- 2026-12-27 — Checked the shared startup row for task, review and project
+  chats. The narrow task drawer used a second line for timing.
 
 - 2026-12-27 — Checked Claude background launches, interrupted sessions,
   message routes and Codex child updates in the shared transcript renderer.

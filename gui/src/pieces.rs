@@ -1673,7 +1673,7 @@ fn preset_facts(name: &str, preset: &RunPreset, missing: &[String]) -> Facts {
     if !missing.is_empty() {
         facts = facts.line(vec![FactText::Text(format!("Sign in to {} to use this preset. Opens Accounts.", crate::setup::list(missing)))]);
     }
-    facts = facts.pair("Lead", vec![FactText::Text(preset.lead.join(" → "))]);
+    facts = facts.pair("Lead", vec![FactText::Text("Runs the task".into()), FactText::Quiet(preset.lead.join(" → "))]);
     for r in preset.roles.iter().take(6) {
         let mode = match r.mode.as_str() {
             crate::presets::ADVISES => "Advises",
@@ -1681,7 +1681,8 @@ fn preset_facts(name: &str, preset: &RunPreset, missing: &[String]) -> Facts {
             crate::presets::INSIDE => "Joins the lead",
             _ => "Helps",
         };
-        facts = facts.pair(&r.name, vec![FactText::Text(mode.into()), FactText::Quiet(r.targets.join(" → "))]);
+        let purpose = if r.when.is_empty() { mode.to_string() } else { format!("{mode} · {}", crate::model::short(&r.when.join(", "), 84)) };
+        facts = facts.pair(&r.name, vec![FactText::Text(purpose), FactText::Quiet(r.targets.join(" → "))]);
     }
     if preset.roles.len() > 6 {
         facts = facts.line(vec![FactText::Quiet(format!("{} more helpers", preset.roles.len() - 6))]);

@@ -4255,6 +4255,20 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         "after a merge the window moves to the branch, the next step",
         after.0 == Some(ui::Landing::Branch { project: "atlas-api".into() }),
     );
+    // A board shortcut must wait for a real fork before opening the confirmation.
+    let safe = window.update(cx, |s, _, cx| {
+        s.open_fork_review("atlas-api", "quota", true, cx);
+        let gone = !s.confirm_discard;
+        s.open_fork_review("orbit-web", "calendar", true, cx);
+        gone && s.confirm_discard && !s.op_running()
+    }).unwrap_or(false);
+    send(cx, Vec::new());
+    check(
+        "the fork shortcut ignores a vanished fork and focuses Cancel for a current one",
+        safe && window.update(cx, |s, window, _| s.confirm_focus.is_focused(window)).unwrap_or(false),
+    );
+    key(cx, "escape");
+    send(cx, Vec::new());
     // A fork whose loop failed: the header offers Restart loop, and the menu still lists Merge…,
     // disabled with its reason, so a press leaves the menu open and asks nothing.
     let _ = window.update(cx, |shell, _, cx| shell.open_fork("orbit-web", "calendar", cx));

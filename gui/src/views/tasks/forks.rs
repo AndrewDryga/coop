@@ -174,12 +174,11 @@ impl Lane<'_> {
         let (project, name) = (p.name.clone(), self.name.to_string());
         let row = div().flex().flex_none().items_center().gap(px(theme::SPACE_4));
         if let Some(f) = self.live {
-            return row.child(
-                ButtonSize::SMALL
-                    .button(("fork-open", i), if f.running { "Running" } else { "Review" }, false)
-                    .tipped("Opens this fork in Review. Assigned work stays in its fork.")
-                    .on_click(cx.listener(move |this, _, _, cx| this.open_fork(&project, &name, cx))),
-            );
+            let face = ButtonSize::SMALL
+                .button(("fork-open", i), if f.running { "Running" } else { "Review" }, false)
+                .tipped("Open this fork in Review")
+                .on_click(cx.listener(move |this, _, _, cx| this.open_fork(&project, &name, cx)));
+            return row.child(self.actions(face, shell, p, i, cx));
         }
         let row = row.when(!shell.picked.is_empty(), |d| {
             let (project, name) = (project.clone(), name.clone());
@@ -197,7 +196,7 @@ impl Lane<'_> {
                     .on_click(cx.listener(move |this, _, _, cx| this.plan_tasks(&project, None, None, cx))),
             );
         };
-        let (dir, remove) = (p.path.clone(), name.clone());
+        let dir = p.path.clone();
         let start = if plan.ids.len() != self.tasks.len() {
             ButtonSize::SMALL.idle(("plan-start", i), "Start", "Some tasks changed or are hidden. Clear filters or discard this plan.")
         } else if plan.ids.is_empty() {
@@ -205,18 +204,51 @@ impl Lane<'_> {
         } else {
             let ids = plan.ids.clone();
             let who = shell.loop_spec(3, &dir).unwrap_or_else(|| "The saved agent".into());
-            let button = ButtonSize::SMALL
+            let button = ButtonSize::SMALL.icon(icon(Glyph::Start, theme::ICON_SM, theme::body()))
                 .button(("plan-start", i), "Start", false)
                 .tipped(format!("{who} runs these tasks in order in a new fork. Review the result before merging."));
             crate::controls::guarded_offer(button, format!("plan-{}-{}", dir, name), cx).on_click(cx.listener(move |this, _, _, cx| {
                 this.run_group(&project, &name, &ids, None, cx);
             }))
         };
-        row.child(start).child(remove_x(("plan-remove", i)).tipped("Discard the plan. Its tasks stay in Todo.").on_click(cx.listener(
-            move |this, _, _, cx| {
-                this.fork_plans.retain(|a| a.dir != dir || a.name != remove);
-                cx.notify();
-            },
-        )))
+        row.child(self.actions(start, shell, p, i, cx))
+    }
+
+    fn actions(&self, face: gpui::Stateful<Div>, shell: &Shell, p: &Project, i: usize, cx: &mut Context<Shell>) -> Div {
+        let live = self.live.is_some();
+        let key = (p.path.clone(), self.name.to_string(), live);
+        let open = shell.run_menu == Some("fork-actions") && shell.fork_actions.as_ref() == Some(&key);
+        let arrow = ButtonSize::SMALL.arrow(("fork-more", i), false, open)
+            .when(!open, |d| d.tipped(format!("More actions for {}", self.name)))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if this.fork_actions.as_ref() != Some(&key) {
+                    this.run_menu = None;
+                    this.run_menu_shut = ("", 0.);
+                    this.fork_actions = Some(key.clone());
+                }
+                this.toggle_run_menu("fork-actions", "", cx);
+            }));
+        split_button(face, arrow).when(open, |d| {
+            let (project, dir, name) = (p.name.clone(), p.path.clone(), self.name.to_string());
+            let (label, hint) = if live {
+                ("Discard fork…", "Review what will be lost before confirming.")
+            } else {
+                ("Discard plan", "Remove this plan. Its tasks stay in Todo.")
+            };
+            let item = menu_row("fork-remove", None, label.into(), None, false)
+                .text_color(theme::danger()).tipped(hint)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.shut_run_menu(cx);
+                    if live {
+                        // Review reads the current fork and asks before deleting anything.
+                        this.open_fork_review(&project, &name, true, cx);
+                    } else {
+                        this.fork_plans.retain(|a| a.dir != dir || a.name != name);
+                    }
+                    cx.notify();
+                }));
+            let menu = menu_card("menu-fork-actions", theme::MENU_PICKER, cx).top(relative(1.)).right_0().below_gap(theme::SPACE_6).child(item);
+            d.child(gpui::deferred(menu).with_priority(1))
+        })
     }
 }

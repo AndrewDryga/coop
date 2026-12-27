@@ -32,6 +32,7 @@ type presetsRoleJS struct {
 	Name    string   `json:"name"`
 	Mode    string   `json:"mode"` // native, consult or delegate
 	Targets []string `json:"targets"`
+	When    []string `json:"when,omitempty"`
 }
 
 func (a *app) printPresetsJSON(repo string) error {
@@ -52,7 +53,7 @@ func (a *app) printPresetsJSON(repo string) error {
 		default:
 			entry.Lead = targetStrings(p.LeadTargets)
 			for _, r := range p.Roles {
-				entry.Roles = append(entry.Roles, presetsRoleJS{Name: r.Name, Mode: r.Mode, Targets: targetStrings(r.Targets)})
+				entry.Roles = append(entry.Roles, presetsRoleJS{Name: r.Name, Mode: r.Mode, Targets: targetStrings(r.Targets), When: r.When})
 			}
 			entry.Error = presetNameTaken(name)
 		}

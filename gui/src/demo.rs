@@ -3857,7 +3857,7 @@ pub fn run_presets() -> RunPresets {
     }).collect();
     presets().into_iter().filter(|p| p.folder.is_empty() && p.error.is_empty()).map(|p| {
         let lead = targets(&p.lead);
-        let roles = p.roles.into_iter().map(|r| RunRole { targets: targets(&r), name: r.name, mode: r.mode }).collect();
+        let roles = p.roles.into_iter().map(|r| RunRole { targets: targets(&r), name: r.name, mode: r.mode, when: r.when }).collect();
         (p.name, RunPreset { lead, roles, ..Default::default() }.with_agents())
     }).collect()
 }

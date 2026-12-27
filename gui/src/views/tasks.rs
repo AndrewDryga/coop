@@ -550,6 +550,7 @@ fn section_title(
     edge: Option<bool>,
     first: bool,
     right: Option<Div>,
+    cx: &mut Context<Shell>,
 ) -> gpui::Stateful<Div> {
     div()
         .id((
@@ -576,7 +577,20 @@ fn section_title(
         // Pinned, the whole row goes to its section. No arrow: none of the sections folds.
         // It lies over the scrolled text, so it stays solid while pressed too: the shared pressed
         // wash lets the text under it show through.
-        .when(edge.is_some(), |d| interactive(d).bg(theme::rail()).hover(|s| s.bg(theme::surface())).active(|s| s.bg(theme::raised())).tipped(format!("Go to {title}")))
+        .when(edge.is_some() || title == "Screenshots", |d| {
+            let button = interactive(d).bg(theme::rail()).hover(|s| s.bg(theme::surface())).active(|s| s.bg(theme::raised()));
+            if title == "Screenshots" {
+                button.tipped("Open this task’s screenshots").on_click(cx.listener(|this, _, _, cx| {
+                    if let Some(docs) = &this.docs {
+                        this.open_lightbox(docs.shots.clone(), 0, cx);
+                    }
+                }))
+            } else {
+                button.tipped(format!("Go to {title}")).on_click(cx.listener(move |this, _, _, cx| {
+                    this.jump_section(ix, title == "Conversation" && edge == Some(false), cx)
+                }))
+            }
+        })
         .child(section_label(title, None))
         .child(div().flex_1())
         .children(right)
@@ -681,10 +695,7 @@ fn sections(
     };
     let pinned = |ix: usize, at_top: bool, cx: &mut Context<Shell>| {
         let title = titles[ix];
-        let talk = title == "Conversation";
-        let right = right(title);
-        section_title(ix, title, Some(at_top), false, right)
-            .on_click(cx.listener(move |this, _, _, cx| this.jump_section(ix, talk && !at_top, cx)))
+        section_title(ix, title, Some(at_top), false, right(title), cx)
     };
     let talk_at = titles.iter().position(|t| *t == "Conversation");
     let top_titles: Vec<gpui::Stateful<Div>> = over.iter().map(|ix| pinned(*ix, true, cx)).collect();
@@ -716,7 +727,7 @@ fn sections(
                         20.
                     };
                     div()
-                        .child(section_title(ix, title, None, ix == 0, right))
+                        .child(section_title(ix, title, None, ix == 0, right, cx))
                         .child(div().px(px(theme::SPACE_20)).pb(px(bottom)).child(body))
                 }))
                 .when(n == 0, |d| d.child(empty_state(Glyph::File, "No task description here", "")))
@@ -3325,7 +3336,19 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
                     .items_center()
                     .gap(px(theme::SPACE_8))
                     .child(div().flex_none().size(px(6.)).rounded_full().bg(col.color))
-                    .child(div().min_w_0().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).clipped(col.title.clone()))
+                    .child({
+                        let label = div().min_w_0().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).clipped(col.title.clone());
+                        if planning && owner.is_none() {
+                            let name = col.title.clone();
+                            interactive(label.id(("plan-forks", ci)))
+                                .hover(|d| d.text_color(theme::cyan()))
+                                .tipped(format!("Open {name} to plan forks and assign tasks"))
+                                .on_click(cx.listener(move |this, _, _, cx| this.set_scope(Some(name.clone()), None, cx)))
+                                .into_any_element()
+                        } else {
+                            label.into_any_element()
+                        }
+                    })
                     .child(count_num(fmt_count(col.count as u64)))
                     .when_some(owner, |d, p| d.child(div().flex_1()).child(lanes[ci].controls(shell, p, ci, cx)))
                     .when(shell.task_group == TaskGroup::Project || (planning && owner.is_none()), |d| {
@@ -3334,12 +3357,7 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
                             let (_, task) = a.of(&projects);
                             task.state == TaskState::Todo && task.more.not_before.is_none() && !task.more.backlog
                         });
-                        let action = if planning {
-                            div().child(ButtonSize::SMALL.button(("plan-forks", ci), "Plan forks", false)
-                                .on_click(cx.listener(move |this, _, _, cx| this.set_scope(Some(name.clone()), None, cx))))
-                        } else {
-                            queue_button(shell, w, &name, todo, false, cx)
-                        };
+                        let action = queue_button(shell, w, &name, todo, false, cx);
                         d.child(div().flex_1()).child(div().id(("project-actions", ci)).child(action))
                     })
                     // The Todo column starts and stops the agents that work it.
@@ -8160,7 +8178,6 @@ pub fn said(
     // The clock refreshes twice a second. Keep the label steady and let
     // GPUI animate the ring independently between window updates.
     let startup = matches!(&state, State::Starting | State::Preparing);
-    let compact = startup && !thread.spec.project_agent;
     let live = thread.live_tool().filter(|(at, _, _)| matches!(items.get(*at), Some(Item::Tool(_))));
     let (secs, total) = if startup { thread.startup_times() } else { (live.map_or_else(|| thread.busy_for(), |(_, secs, _)| secs), 0.0) };
     let timer = || {
@@ -8186,7 +8203,7 @@ pub fn said(
                     .text_color(theme::body())
                     .clipped(text),
             )
-            .when(!compact, |d| d.child(timer()))
+            .child(timer())
     };
     // The steps the agent listed for this answer, ticked as it goes.
     let plan = thread.plan();
@@ -8264,18 +8281,13 @@ pub fn said(
                     )));
                 } else if thread.startup_output.lock().is_ok_and(|log| !log.lines.is_empty()) {
                     let (agent, project) = (thread.clone(), p.name.clone());
-                    line = line.child(startup_link("startup-logs", thread.key(), "Show the logs").on_click(cx.listener(
+                    line = line.child(startup_link("startup-logs", thread.key(), "Logs").tipped("Show the startup log").on_click(cx.listener(
                         move |this, _, _, cx| {
                             this.show_startup_log(&agent, &project, cx);
                         })));
                 }
             }
-            if compact {
-                // Leave the lower right corner clear for the task's conversation arrows.
-                out.child(div().flex().flex_col().child(line).child(div().pl(px(theme::SPACE_20)).child(timer())))
-            } else {
-                out.child(line)
-            }
+            out.child(line)
         }
         State::Working if thread.stopping() => out.child(doing(theme::muted(), "Stopping…".into())),
         State::Working if thread.switching() => out.child(doing(theme::cyan(), "Switching agent settings".into())),

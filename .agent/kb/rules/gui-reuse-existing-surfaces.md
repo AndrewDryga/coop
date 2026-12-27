@@ -2,9 +2,9 @@
 name: gui-reuse-existing-surfaces
 description: reuse existing desktop controls, add no panel or row an existing element can carry, and give detailed investigations a navigable page
 scope: architecture
-sources: [gui/src/diagnostics/view.rs, gui/src/views/boxes.rs, gui/src/git/pull_request/worktree.rs, gui/src/live.rs, gui/src/git/pull_request/actions.rs, gui/src/views/review/actions.rs, gui/src/views/draft.rs, gui/src/controls.rs, gui/src/views/setup.rs, gui/src/views/checkout.rs, gui/src/views/checkout/comments.rs, gui/src/views/checkout/selection.rs, gui/src/views/checkout/feed.rs, gui/src/views/timeline.rs, gui/src/views/accounts.rs, gui/src/views/network.rs, gui/src/views/activity.rs, gui/src/views/review.rs, gui/src/views/pull_request.rs, gui/src/git/pull_request.rs, gui/src/git/pull_request/evidence.rs, gui/src/shot_diff.rs, gui/src/views/tasks.rs, gui/src/ui.rs]
+sources: [gui/src/diagnostics/view.rs, gui/src/views/boxes.rs, gui/src/git/pull_request/worktree.rs, gui/src/live.rs, gui/src/git/pull_request/actions.rs, gui/src/views/review/actions.rs, gui/src/views/draft.rs, gui/src/controls.rs, gui/src/views/setup.rs, gui/src/views/checkout.rs, gui/src/views/checkout/comments.rs, gui/src/views/checkout/selection.rs, gui/src/views/checkout/feed.rs, gui/src/views/timeline.rs, gui/src/views/accounts.rs, gui/src/views/network.rs, gui/src/views/activity.rs, gui/src/views/review.rs, gui/src/views/pull_request.rs, gui/src/git/pull_request.rs, gui/src/git/pull_request/evidence.rs, gui/src/shot_diff.rs, gui/src/views/tasks.rs, gui/src/ui.rs, gui/src/views/tasks/forks.rs]
 check: none
-updated: 2026-12-18
+updated: 2026-12-27
 ---
 
 # Keep each desktop detail in one place
@@ -166,7 +166,13 @@ Use the same range and paging controls for Network lists. A blocked host
 can span many checkouts. Open its recorded attempts first and offer a rule
 only in that detail, scoped to a known checkout and the selected port.
 
+Use the same Start split button in project and queue headers. Keep secondary
+fork actions under the arrow. Open the existing review and confirmation before
+discarding a fork. Make both task screenshot headings open the same viewer.
+
 ## Changelog
+- 2026-12-27 — Checked State, Project and Forks columns and the pinned and
+  inline task headings. A draft can be discarded without changing its tasks.
 
 - 2026-12-18 — the owner's notes of the day. On the sidebar: "all projects should be out of
   scrollzone so its always on top", then feedback that the fixed row looked like a card floating

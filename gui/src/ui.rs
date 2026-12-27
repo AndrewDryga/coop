@@ -1251,6 +1251,8 @@ pub struct Shell {
     pub new_project: Option<crate::onboard::NewProject>,
     pub task_group: TaskGroup,
     pub(crate) fork_plans: Vec<views::tasks::ForkPlan>,
+    /// The fork column which owns the open actions menu, even if the board reorders.
+    pub(crate) fork_actions: Option<(String, String, bool)>,
     /// What each project's loops did, stage by stage, for the timeline: read from the stage
     /// records coop keeps, in the background, while the timeline is on screen.
     pub histories: HashMap<String, Arc<crate::history::History>>,
@@ -2517,6 +2519,7 @@ impl Shell {
             new_project: None,
             task_group: TaskGroup::State,
             fork_plans: Vec::new(),
+            fork_actions: None,
             histories: HashMap::new(),
             history_at: -1e9,
             history_loading: false,
@@ -10296,6 +10299,10 @@ impl Shell {
     /// `coop fork review`, which reads the fork's commits without running
     /// anything the agent left in the fork.
     pub fn open_fork(&mut self, project: &str, name: &str, cx: &mut Context<Self>) {
+        self.open_fork_review(project, name, false, cx);
+    }
+
+    pub(crate) fn open_fork_review(&mut self, project: &str, name: &str, discard: bool, cx: &mut Context<Self>) {
         self.dismiss_transient_controls();
         self.clear_network_panel();
         self.auto_review_open = false;
@@ -10317,7 +10324,7 @@ impl Shell {
         // The review lists what the fork's tasks kept; until it is read there is nothing to show.
         self.fork_shots.clear();
         self.fork_files.clear();
-        self.load_review(project, name, cx);
+        self.read_fork(project, name, discard, cx);
     }
 
     /// Asks Quick Look for a small picture of each file of a list, off the window's thread, one at
@@ -10651,6 +10658,20 @@ impl Shell {
 
     /// Reads `coop fork review` for the open fork and shows it.
     pub(crate) fn load_review(&mut self, project: &str, name: &str, cx: &mut Context<Self>) {
+        self.read_fork(project, name, false, cx);
+    }
+
+    // Only focus the confirmation once the matching review can actually show it.
+    fn offer_discard(&self, target: &Landing, review: &ForkReview) -> bool {
+        let Landing::Fork { project, name } = target else { return false };
+        if self.page != Page::Review || self.op_running() || !review.failed.is_empty() {
+            return false;
+        }
+        let world = self.shared().world.lock().unwrap_or_else(|e| e.into_inner());
+        world.project(project).is_some_and(|p| p.forks.iter().any(|f| &f.name == name && Some(fork_sig(f)) == self.review_sig))
+    }
+
+    fn read_fork(&mut self, project: &str, name: &str, discard: bool, cx: &mut Context<Self>) {
         let want = Landing::Fork { project: project.to_string(), name: name.to_string() };
         self.review_request += 1;
         let request = self.review_request;
@@ -10666,7 +10687,9 @@ impl Shell {
                 let world = self.demo.world.lock().unwrap_or_else(|e| e.into_inner());
                 demo::review_text(&world, project, name)
             };
-            self.review = Some(Arc::new(parse_review(&text)));
+            let review = Arc::new(parse_review(&text));
+            self.confirm_discard = discard && self.offer_discard(&want, &review);
+            self.review = Some(review);
             self.settle_comments();
             return cx.notify();
         }
@@ -10708,6 +10731,7 @@ impl Shell {
                         this.fork_files = files;
                         this.forget_changed(pictures, cx);
                     }
+                    this.confirm_discard = discard && this.offer_discard(&want, &review);
                     this.review = Some(review);
                     this.settle_comments();
                     this.load_round(cx);

@@ -6663,6 +6663,7 @@ pub struct RunRole {
     pub name: String,
     pub mode: String,
     pub targets: Vec<String>,
+    pub when: Vec<String>,
 }
 
 impl RunPreset {
@@ -7666,13 +7667,15 @@ mod preset_tests {
     fn a_preset_names_each_agent_it_runs_once() {
         let text = r#"{"presets":[
             {"name":"frontier","lead":["codex:gpt/high","claude:opus@work"],
-             "roles":[{"name":"thinker","targets":["claude:fable/xhigh"]},{"name":"fast","targets":["grok"]}]},
+             "roles":[{"name":"thinker","targets":["claude:fable/xhigh"],"when":["Hard bugs","Architecture"]},{"name":"fast","targets":["grok"]}]},
             {"name":"broken","error":"bad yaml"}]}"#;
         let agents = super::parse_presets_json(text);
         let want = ["codex".to_string(), "claude".to_string(), "grok".to_string()];
         assert_eq!(agents.get("frontier").map(|p| p.agents.as_slice()), Some(&want[..]));
         assert_eq!(agents["frontier"].lead[1], "claude:opus@work");
         assert_eq!(agents["frontier"].roles[0].targets, ["claude:fable/xhigh"]);
+        assert_eq!(agents["frontier"].roles[0].when, ["Hard bugs", "Architecture"]);
+        assert!(agents["frontier"].roles[1].when.is_empty());
         assert!(!agents.contains_key("broken"));
         assert!(super::parse_presets_json("not json").is_empty());
     }

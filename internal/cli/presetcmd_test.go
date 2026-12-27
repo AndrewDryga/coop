@@ -690,7 +690,8 @@ func TestCmdPresetsJSON(t *testing.T) {
 		t.Errorf("broken = %+v, want its path and problem", broken)
 	}
 	if frontier.Source != "project" || strings.Join(frontier.Lead, ",") != "claude:claude-fable-5@work,codex:gpt-5.6-sol/xhigh" ||
-		len(frontier.Roles) != 2 || frontier.Roles[1].Name != "fast" || frontier.Roles[1].Mode != "delegate" || frontier.Error != "" {
+		len(frontier.Roles) != 2 || frontier.Roles[1].Name != "fast" || frontier.Roles[1].Mode != "delegate" ||
+		strings.Join(frontier.Roles[1].When, ",") != "boilerplate,bulk-edits" || frontier.Error != "" {
 		t.Errorf("frontier = %+v, want the project preset with its roles", frontier)
 	}
 	if review.Source != "global" || review.Path != filepath.Join(global, "review", "preset.yaml") ||
