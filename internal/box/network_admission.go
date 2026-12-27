@@ -826,7 +826,11 @@ func admitFilteredNetwork(cfg *config.Config, rt runtime.Runtime, spec RunSpec, 
 			return nil, err
 		}
 	}
+	projectImage := projectDockerfileForRun(spec) != ""
 	qualification, err := ensureNetworkQualification(ctx, func() (*networkstate.Qualification, error) {
+		if projectImage {
+			return projectBuildQualification(ctx, docker, store, policy)
+		}
 		return currentQualification(ctx, docker, store, policy, cfg.ImageOverride)
 	}, qualify)
 	if err != nil {

@@ -239,7 +239,7 @@ func TestProjectBuildRequiresQualifiedTaggedClient(t *testing.T) {
 	}
 	first := writeQualificationFixture(t, store, base, egress.ClientACP, stamp)
 	current := func() (*networkstate.Qualification, error) {
-		return projectBuildQualification(t.Context(), docker, store)
+		return projectBuildQualification(t.Context(), docker, store, egress.Snapshot{Mode: egress.Filtered})
 	}
 	if got, err := current(); err != nil || got != nil {
 		t.Fatal("missing build tag must trigger setup", got, err)

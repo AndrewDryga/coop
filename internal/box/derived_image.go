@@ -181,7 +181,7 @@ func buildFilteredProjectWith(ctx context.Context, rt runtime.Runtime, cfg *conf
 		fmt.Fprintln(errOut, "Waiting for another build of this project to finish…")
 	}, func() error {
 		qualification, err := ensureNetworkQualification(ctx, func() (*networkstate.Qualification, error) {
-			return projectBuildQualification(ctx, docker, store)
+			return projectBuildQualification(ctx, docker, store, egress.Snapshot{Mode: egress.Filtered})
 		}, func(ctx context.Context) error {
 			_, err := SetupNetwork(ctx, cfg, rt, out, errOut)
 			return err
@@ -197,7 +197,7 @@ func buildFilteredProjectWith(ctx context.Context, rt runtime.Runtime, cfg *conf
 
 // A build uses FROM by tag. An older image can still exist by ID after the
 // tag moves, so only a qualification for the current tag can skip setup.
-func projectBuildQualification(ctx context.Context, docker *runtime.Docker, store *networkstate.Store) (*networkstate.Qualification, error) {
+func projectBuildQualification(ctx context.Context, docker *runtime.Docker, store *networkstate.Store, policy egress.Snapshot) (*networkstate.Qualification, error) {
 	binding := networkRuntimeBinding(docker.Info(), docker.Endpoint())
 	definition, _, _, err := lockedImageDefinition(agents.ClientPlatform{OS: binding.OS, Architecture: binding.Architecture, Libc: "glibc"})
 	if err != nil {
@@ -210,7 +210,7 @@ func projectBuildQualification(ctx context.Context, docker *runtime.Docker, stor
 	if err != nil {
 		return nil, err
 	}
-	return currentQualification(ctx, docker, store, egress.Snapshot{Mode: egress.Filtered}, id)
+	return currentQualification(ctx, docker, store, policy, id)
 }
 
 func buildFilteredProject(ctx context.Context, rt runtime.Runtime, cfg *config.Config, docker filteredDocker, store *networkstate.Store, repo string, candidate networkstate.CandidateSpec, errOut io.Writer) (ImageChange, error) {
