@@ -6789,8 +6789,23 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     let grown = enqueue(cx);
     check("another queued message leaves scrollback alone", top.1 > px(1.) && grown.2 == top.2 && grown.0 < top.0);
     let _ = window.update(cx, |shell, _, _| {
+        let scroll = shell.scroll("agent-thread");
+        scroll.grab.set(Some((px(0.),px(0.))));
+        scroll.handle.set_offset(point(px(0.), -scroll.handle.max_offset().y));
+    });
+    send(cx, Vec::new());
+    let _ = window.update(cx, |shell, _, _| {
+        shell.scroll("agent-thread").grab.set(None);
         let to = crate::queue::To::Agent("atlas-api".into());
         while let Some(id) = shell.queues.line(&to).and_then(|l| l.items.first()).map(|m| m.id) {
+            shell.queues.remove(&to, id);
+        }
+    });
+    let restored = position(cx);
+    check("dragging back to the end restores follow", restored.0 > grown.0 && restored.1 <= px(1.) && enqueue(cx).1 <= px(1.));
+    let _ = window.update(cx, |shell, _, _| {
+        let to = crate::queue::To::Agent("atlas-api".into());
+        if let Some(id) = shell.queues.line(&to).and_then(|l| l.items.first()).map(|m| m.id) {
             shell.queues.remove(&to, id);
         }
     });

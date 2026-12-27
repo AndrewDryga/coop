@@ -3270,7 +3270,7 @@ fn fork_activity(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut
             .child(blank("No conversation yet", "")),
         Some(t) => {
             let rev = t.rev();
-            shell.scroll("fork-thread").follow_chat(shell.fork_follow.get(), shell.fork_drawn.replace(rev) != rev);
+            shell.scroll("fork-thread").follow_chat(&shell.fork_follow, shell.fork_drawn.replace(rev) != rev);
             div().flex_1().min_h_0().flex().flex_col().child(
                 div()
                     .id("fork-thread")

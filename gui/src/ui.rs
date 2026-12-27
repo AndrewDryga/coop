@@ -8857,7 +8857,7 @@ impl Shell {
         let project = self.agent_open.clone()?;
         let thread = self.project_threads.get(&project)?.clone();
         let rev = thread.rev();
-        self.scroll("agent-thread").follow_chat(self.agent_follow.get(), self.agent_drawn.replace(rev) != rev);
+        self.scroll("agent-thread").follow_chat(&self.agent_follow, self.agent_drawn.replace(rev) != rev);
         if self.agent_focus.take() {
             let focus = self.agent_input.read(cx).focus_handle(cx);
             window.focus(&focus, cx);

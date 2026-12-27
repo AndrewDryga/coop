@@ -1021,7 +1021,7 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
     let thread = shell.open_thread();
     if let Some(th) = &thread {
         let rev = th.rev();
-        shell.scroll("task-body").follow_chat(shell.thread_follow.get(), shell.thread_drawn.replace(rev) != rev);
+        shell.scroll("task-body").follow_chat(&shell.thread_follow, shell.thread_drawn.replace(rev) != rev);
     }
     let question_ready = !decision_text.trim().is_empty();
     let waiting = t.state == TaskState::Blocked && shell.docs.is_none() && !question_ready;

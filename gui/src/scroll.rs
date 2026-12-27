@@ -122,9 +122,13 @@ pub fn stepped(step: Step, at: f32, view: f32, max: f32, line: f32) -> f32 {
 impl Scroll {
     /// A queued message or a taller composer can shrink the viewport without a new reply.
     /// Ask GPUI to pin against the next layout while the old one still tells us where we were.
-    pub fn follow_chat(&self, follow: bool, changed: bool) {
+    pub fn follow_chat(&self, follow: &Cell<bool>, changed: bool) {
         let pinned = self.handle.max_offset().y + self.handle.offset().y <= px(1.);
-        if follow && (changed || pinned) && self.grab.get().is_none() {
+        // Scrollbar drags change the handle directly, without a wheel event.
+        if self.grab.get().is_some() || (!changed && self.rest.get().y != self.handle.offset().y) {
+            follow.set(pinned);
+        }
+        if follow.get() && (changed || pinned) && self.grab.get().is_none() {
             self.handle.scroll_to_bottom();
         }
     }
