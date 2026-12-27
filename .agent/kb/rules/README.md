@@ -188,7 +188,7 @@ updated: <YYYY-MM-DD>                # last edit
 - [one-upgrade-for-old-state](one-upgrade-for-old-state.md) — co:op reads one version of each on-disk format and refuses any other in plain words, the session store on workers included; coop sessions check answers for a worker before a swap
 
 **Agent workflow** — how an agent works here, not what it ships
-- [delegate-routine-work](delegate-routine-work.md) — in a cost-conscious preset, give routine work and large inputs to the designated worker model
+- [delegate-routine-work](delegate-routine-work.md) — choose preset roles around the work and keep large inputs with the model doing it
 - [route-within-model-access](route-within-model-access.md) — keep preset work within the account's confirmed access, including helpers and fallbacks
 - [live-provider-evidence-is-optional](live-provider-evidence-is-optional.md) — live provider suites run on demand; no gate, release or committed report depends on them
 - [eval-spend-gates-follow-account-billing](eval-spend-gates-follow-account-billing.md) — eval spending gates follow selected account billing; included subscription allowance needs no new spending prerequisite
