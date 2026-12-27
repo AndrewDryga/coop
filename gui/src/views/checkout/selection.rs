@@ -83,9 +83,8 @@ impl Shell {
             return;
         }
         // A renamed row takes the path it left too, so a commit never holds half a rename by accident.
-        let pairs = r.snapshot.rename_pairs();
-        let old = pairs.get(&i).copied();
-        if r.row_staged(i, &pairs) == (true, false) {
+        let old = r.feed.pairs.get(&i).copied();
+        if r.row_staged(i) == (true, false) {
             r.checked.remove(&i);
             old.map(|o| r.checked.remove(&o));
         } else {
@@ -194,7 +193,7 @@ pub(super) fn menu(r: &Review, busy: bool, confirm_focus: &gpui::FocusHandle, cx
     let named = r.discard_named().cloned();
     let targets = named.clone().unwrap_or_else(|| r.highlighted_files());
     // A renamed row holds two paths and reads as one file: the count and the words go by rows.
-    let pairs = r.snapshot.rename_pairs();
+    let pairs = &r.feed.pairs;
     let left: BTreeSet<usize> = pairs.values().copied().collect();
     let rows: Vec<usize> = targets.keys().copied().filter(|i| !left.contains(i)).collect();
     let &first = rows.first()?;

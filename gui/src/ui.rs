@@ -9198,28 +9198,26 @@ impl Shell {
         // bar split the way the Tasks row of the rail is. The button starts it when no loop runs.
         let name_q = project.to_string();
         let day = Duration::from_secs(86_400);
-        let done_at = |t: &Task| {
-            t.more.state_periods.iter().rev().find(|s| s.state == TaskState::Done).map(|s| s.since).or(t.more.changed)
-        };
-        let mut finished: Vec<(std::time::SystemTime, &Task)> = p
-            .into_iter()
-            .flat_map(|p| p.tasks.iter())
-            .filter(|t| t.state == TaskState::Done)
-            .filter_map(|t| done_at(t).filter(|at| at.elapsed().is_ok_and(|d| d < day)).map(|at| (at, t)))
-            .collect();
-        finished.sort_by_key(|(at, _)| *at);
-        // A task a fork finished stays in progress until the fork is merged. Nothing works on it:
-        // it waits for the person, so it is counted apart from what runs.
-        let to_merge = |t: &Task| t.state == TaskState::InProgress && t.fork.is_some() && t.phase == "ready";
-        let merging = p.into_iter().flat_map(|p| p.tasks.iter()).filter(|t| to_merge(t)).count() as u32;
+        let now = std::time::SystemTime::now();
+        let (mut finished, mut running, mut next) = (Vec::new(), Vec::new(), Vec::new());
+        let mut merging = 0;
+        for t in p.into_iter().flat_map(|p| p.tasks.iter()) {
+            match t.state {
+                TaskState::Done => {
+                    let at = t.closed_at();
+                    if now.duration_since(at).is_ok_and(|d| d < day) {
+                        finished.push((at, t));
+                    }
+                }
+                // A finished fork waits for the person to merge it.
+                TaskState::InProgress if t.fork.is_some() && t.phase == "ready" => merging += 1,
+                TaskState::InProgress => running.push(t),
+                TaskState::Todo if t.waits.is_none() && !t.more.backlog => next.push(t),
+                _ => {}
+            }
+        }
         let doing = doing.saturating_sub(merging);
-        let running: Vec<&Task> =
-            p.into_iter().flat_map(|p| p.tasks.iter()).filter(|t| t.state == TaskState::InProgress && !to_merge(t)).collect();
-        let mut next: Vec<&Task> = p
-            .into_iter()
-            .flat_map(|p| p.tasks.iter())
-            .filter(|t| t.state == TaskState::Todo && t.waits.is_none() && !t.more.backlog)
-            .collect();
+        finished.sort_by_key(|(at, _)| *at);
         next.sort_by_key(|t| t.queue_order());
         let parts = [
             (finished.len() as u32, theme::success().opacity(0.75), "done"), // opacity: a chart fill

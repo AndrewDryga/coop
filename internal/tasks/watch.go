@@ -95,12 +95,12 @@ type taskMerge struct {
 	merges      []*forkMerge
 	folded      map[*forkMerge]int
 	mergeQueues map[*forkMerge][]string
-	doneToday   map[string]int // by queue label, for the per-source lines
 }
 
 // mergeTasks reads who holds each task of snapshot and whether that holder is alive. The board and
 // each task's standing in JSON both come from it, so they cannot disagree.
-func mergeTasks(repo string, roots []string, snapshot ProjectSnapshot, now time.Time) taskMerge {
+func mergeTasks(snapshot ProjectSnapshot) taskMerge {
+	repo, now := snapshot.Repository, time.Now()
 	merged := make([]mergedTask, 0, len(snapshot.Tasks))
 	showQueues := len(snapshot.Queues) > 1
 	project := filepath.Base(snapshot.Repository)
@@ -135,11 +135,8 @@ func mergeTasks(repo string, roots []string, snapshot ProjectSnapshot, now time.
 	folded := map[*forkMerge]int{}
 	mergeQueues := map[*forkMerge][]string{}
 	forkTargets := readForkTargets(snapshot)
-	doneToday := map[string]int{}
-	midnight := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
-	claims, waiting := claimRanks(snapshot.Tasks, roots)
 	for _, task := range snapshot.Tasks {
-		m := mergedTask{Item: task.Item, phase: task.Phase, claimRank: claims[task.Item.Dir], waiting: waiting[task.Item.Dir]}
+		m := mergedTask{Item: task.Item, phase: task.Phase}
 		if task.Item.State != StateTodo && task.ownerRecord != nil && task.ownerRecord.Kind != TaskOwnerFork {
 			record := *task.ownerRecord
 			m.owner = taskOwnerLabel(record, false)
@@ -199,22 +196,17 @@ func mergeTasks(repo string, roots []string, snapshot ProjectSnapshot, now time.
 				m.agent, m.since = goneWorker(task.Item)
 			}
 		}
-		switch task.Item.State {
-		case StateBlocked:
+		if task.Item.State == StateBlocked {
 			// When it was blocked, as its open period says; a task blocked before Coop noted the
 			// time has only its folder's.
 			if m.since = openBlockedSince(task.BlockedPeriods); m.since.IsZero() {
 				m.since = folderChanged(task.Item.Dir)
 			}
 			m.answered = answeredDecision(task.Item)
-		case StateDone:
-			if m.doneToday = changedSince(task.Item.Dir, midnight); m.doneToday {
-				doneToday[task.QueueLabel]++
-			}
 		}
 		merged = append(merged, m)
 	}
-	return taskMerge{merged: merged, merges: merges, folded: folded, mergeQueues: mergeQueues, doneToday: doneToday}
+	return taskMerge{merged: merged, merges: merges, folded: folded, mergeQueues: mergeQueues}
 }
 
 // TasksWatch is the live `coop tasks watch` board: every task across the configured queue(s) AND
@@ -234,9 +226,22 @@ func TasksWatch(host Host, repo string, rels []string, jsonOutput ...bool) (int,
 	read := func() boardRead {
 		snapshot := ReadProjectSnapshot(repo, roots)
 		project := filepath.Base(snapshot.Repository)
-		tm := mergeTasks(repo, roots, snapshot, time.Now())
-		snapshot.setStandings(tm.merged)
-		merged, merges, folded, mergeQueues, doneToday := tm.merged, tm.merges, tm.folded, tm.mergeQueues, tm.doneToday
+		tm := mergeTasks(snapshot)
+		merged, merges, folded, mergeQueues := tm.merged, tm.merges, tm.folded, tm.mergeQueues
+		// Only the terminal board needs queue order, wait notes and today's counts.
+		claims, waiting := claimRanks(snapshot.Tasks, roots)
+		doneToday := map[string]int{}
+		now := time.Now()
+		midnight := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
+		for i := range merged {
+			m := &merged[i]
+			if m.State == StateTodo {
+				m.claimRank, m.waiting = claims[m.Dir], waiting[m.Dir]
+			} else if m.State == StateDone && changedSince(m.Dir, midnight) {
+				m.doneToday = true
+				doneToday[snapshot.Tasks[i].QueueLabel]++
+			}
+		}
 		for _, merge := range merges {
 			merge.ins, merge.del = forkspace.WorkspaceChanges(merge.dir)
 		}
@@ -276,7 +281,8 @@ func TasksWatch(host Host, repo string, rels []string, jsonOutput ...bool) (int,
 	// could read (the snapshot names the failure), then exits 1 instead of reporting a drain.
 	// ReadTaskTree already retries a torn read, so a failure here is durable, not a race.
 	if len(jsonOutput) > 0 && jsonOutput[0] {
-		snapshot := read().snapshot
+		snapshot := ReadProjectSnapshot(repo, roots)
+		snapshot.FillStandings()
 		enc := json.NewEncoder(os.Stdout)
 		enc.SetIndent("", "  ")
 		if err := enc.Encode(snapshot); err != nil {
@@ -351,12 +357,16 @@ func liveForkGenerations(forks []ProjectForkSnapshot) map[forkspace.Identity]boo
 // time last. waiting holds those, which the loop skips, each with what it waits for. A queue only a
 // fork's assignment brought onto the board comes after them.
 func claimRanks(tasks []ProjectTaskSnapshot, roots []string) (ranks map[string]int, waiting map[string][]string) {
-	index := queueIndex{}
 	var todo []QueuedTask
-	for _, task := range tasks {
-		index.add(task.Item)
-		if task.Item.State == StateTodo {
+	for i := range tasks {
+		if task := &tasks[i]; task.Item.State == StateTodo {
 			todo = append(todo, QueuedTask{Root: task.Queue, Item: task.Item})
+		}
+	}
+	index := queueIndex{}
+	if slices.ContainsFunc(todo, func(t QueuedTask) bool { return t.Item.WaitsOn != "" }) {
+		for i := range tasks {
+			index.add(tasks[i].Item)
 		}
 	}
 	configured := func(root string) int {
@@ -1120,9 +1130,9 @@ type TaskStanding struct {
 	Failure string    `json:"failure,omitempty"`
 }
 
-// setStandings gives each task that is not done its standing. merged is mergeTasks of s, which
-// keeps the order of s.Tasks.
-func (s *ProjectSnapshot) setStandings(merged []mergedTask) {
+// FillStandings gives each task that is not done its standing on the board.
+func (s *ProjectSnapshot) FillStandings() {
+	merged := mergeTasks(*s).merged
 	sections := map[boardSection]string{sectionNow: "now", sectionStopped: "stopped", sectionNeedsYou: "needs_you", sectionUpNext: "up_next", sectionHidden: "merge"}
 	for i, m := range merged {
 		if m.State == StateDone {
@@ -1145,11 +1155,6 @@ func (s *ProjectSnapshot) setStandings(merged []mergedTask) {
 		}
 		s.Tasks[i].Standing = standing
 	}
-}
-
-// FillStandings gives each task that is not done its standing on the board.
-func (s *ProjectSnapshot) FillStandings(roots []string) {
-	s.setStandings(mergeTasks(s.Repository, roots, *s, time.Now()).merged)
 }
 
 func workingFor(d time.Duration) string {

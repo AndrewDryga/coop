@@ -144,7 +144,7 @@ fn talk(chat: &Arc<Chat>, dir: &str, argv: &[String], root: &str, prompt: &str) 
                 break;
             }
             (Some("session/update"), _) => {
-                let update = v.pointer("/params/update").cloned().unwrap_or(Value::Null);
+                let update = v.pointer("/params/update").unwrap_or(&Value::Null);
                 match update.get("sessionUpdate").and_then(Value::as_str).unwrap_or_default() {
                     "agent_message_chunk" => {
                         if let Some(text) = update.pointer("/content/text").and_then(Value::as_str) {
@@ -1559,8 +1559,8 @@ impl Thread {
 
     fn touch(&self) {
         *locked(&self.last) = std::time::Instant::now();
-        crate::changes::wake();
         self.rev.fetch_add(1, Ordering::Relaxed);
+        crate::changes::wake();
     }
 
     fn set(&self, state: State) {
@@ -2538,7 +2538,7 @@ impl Thread {
                 // A reopening conversation replays what the window already has, so only what coop
                 // says itself is read then: that the box is rebuilt, or needs something.
                 (Some("session/update"), _) if !loading || coop_notice(&v) => {
-                    let update = v.pointer("/params/update").cloned().unwrap_or(Value::Null);
+                    let update = v.pointer("/params/update").unwrap_or(&Value::Null);
                     match update.get("sessionUpdate").and_then(Value::as_str).unwrap_or_default() {
                         "agent_message_chunk" => {
                             if let Some(text) = update.pointer("/content/text").and_then(Value::as_str) {
@@ -2622,9 +2622,9 @@ impl Thread {
                             if let Some(id) = update.get("toolCallId").and_then(Value::as_str) {
                                 tools.insert(id.to_string(), at);
                             }
-                            self.note_detail(at, &update);
-                            self.note_terminal(at, &update);
-                            self.note_status(at, &update);
+                            self.note_detail(at, update);
+                            self.note_terminal(at, update);
+                            self.note_status(at, update);
                             self.push(Item::Tool(title));
                             self.reply_changed();
                         }
@@ -2638,18 +2638,15 @@ impl Thread {
                                 .filter(|t| !t.is_empty());
                             let at = update.get("toolCallId").and_then(Value::as_str).and_then(|id| tools.get(id));
                             if let Some(at) = at {
-                                self.note_detail(*at, &update);
-                                self.note_terminal(*at, &update);
-                                self.note_status(*at, &update);
-                                self.touch();
-                            }
-                            if let (Some(title), Some(at)) = (title, at) {
-                                if let Some(Item::Tool(line)) = Arc::make_mut(&mut locked(&self.items)).get_mut(*at) {
+                                self.note_detail(*at, update);
+                                self.note_terminal(*at, update);
+                                self.note_status(*at, update);
+                                if let Some(title) = title
+                                    && let Some(Item::Tool(line)) = Arc::make_mut(&mut locked(&self.items)).get_mut(*at)
+                                {
                                     *line = title.to_string();
                                 }
                                 self.touch();
-                            }
-                            if at.is_some() {
                                 self.reply_changed();
                             }
                         }

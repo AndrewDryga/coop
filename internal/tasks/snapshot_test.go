@@ -18,14 +18,16 @@ func TestActiveProjectSnapshot(t *testing.T) {
 	one, two := filepath.Join(repo, "one"), filepath.Join(repo, "two")
 	roots := []string{one, two}
 	taskForLease(t, one, StateTodo, "next")
+	taskForLease(t, one, StateTodo, "ambiguous")
 	taskForLease(t, one, StateDone, "common")
 	taskForLease(t, two, StateDone, "common")
 	taskForLease(t, two, StateDone, "first")
 	writeTaskFile(t, filepath.Join(one, StateTodo, "next", "task.md"), "---\nwaits_on: first\n---\n# Next\n")
+	writeTaskFile(t, filepath.Join(one, StateTodo, "ambiguous", "task.md"), "---\nwaits_on: common\n---\n# Ambiguous\n")
 	preview, ids := ReadActiveProjectSnapshot(repo, roots)
 	full := ReadProjectSnapshot(repo, roots)
-	full.FillStandings(roots)
-	if len(preview.Tasks) != 1 || !slices.Equal(ids, []string{"common", "common", "first"}) || len(full.Tasks) != 4 {
+	full.FillStandings()
+	if len(preview.Tasks) != 2 || !slices.Equal(ids, []string{"common", "common", "first"}) || len(full.Tasks) != 5 {
 		t.Fatalf("preview %d, complete %d, archived %v", len(preview.Tasks), len(full.Tasks), ids)
 	}
 	compare := func(a, b any) {
@@ -37,11 +39,7 @@ func TestActiveProjectSnapshot(t *testing.T) {
 		}
 	}
 	compare(preview.Queues, full.Queues)
-	i := slices.IndexFunc(full.Tasks, func(item ProjectTaskSnapshot) bool { return item.ID == "next" })
-	if i < 0 {
-		t.Fatal("active task missing from full snapshot")
-	}
-	compare(preview.Tasks[0], full.Tasks[i])
+	compare(preview.Tasks, slices.DeleteFunc(full.Tasks, func(t ProjectTaskSnapshot) bool { return t.Item.State == StateDone }))
 	if err := os.Symlink(one, filepath.Join(two, StateDone, "link")); err != nil {
 		t.Fatal(err)
 	}

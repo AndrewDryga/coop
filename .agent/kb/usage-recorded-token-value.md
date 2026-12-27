@@ -3,7 +3,7 @@ name: usage-recorded-token-value
 description: Usage reports native quota and recorded token value independently; historical account ambiguity and missing tariffs stay explicit
 subsystem: usage
 sources: [internal/agent/usage.go, internal/agent/usage_report.go, internal/agent/claude.go, internal/agent/codex.go, internal/agent/antigravity.go, internal/agent/antigravity_usage.go, internal/agent/grok.go, internal/box/usage.go, internal/box/native_selection.go, internal/box/run.go, internal/cli/usage.go, internal/cli/usage_reports.go, internal/session/usage.go]
-updated: 2026-12-18
+updated: 2026-12-26
 ---
 
 `coop usage [<provider>[@credential]]` never starts a model run. Local recorded value is not billing;
@@ -47,8 +47,9 @@ Shared editor ACP roots have no historical account binding; copies shared by two
 become unattributed instead of being charged to today's default or displayed as account zero.
 The view calls that shared row `Unassigned editor usage`; this does not change its account binding.
 `ReadUsageSnapshot` opens existing SQLite read-only, including live WAL, without `Store.Open`,
-schema migration or checkpoint. Creation/rotation events provide historical targets; rotation
-during a turn and implicit defaults remain ambiguous. Old aggregate usage is unpriced coverage,
+schema migration or checkpoint. The query selects creation and rotation events once for the
+sessions in the requested window. A target can predate the window. A rotation during a turn
+and an implicit default both leave the target ambiguous. Old aggregate usage is unpriced coverage,
 never dollars added to overlapping native requests. Custom service roots are not auto-discovered.
 
 Canonical quota reads use the host account authority's Current callback and renewal path for all
@@ -78,6 +79,7 @@ discards ordinary quota. Only positive remaining grants contribute reported `end
 This is inspection only: no organization reset route, grant IDs, event properties or redemption.
 
 ## Changelog
+- 2026-12-26 — Checked retained target attribution and exact-account filtering after deduplication.
 - 2026-12-05 — Gemini CLI replaced by Antigravity CLI: history from agy transcripts
   (`antigravityUsageHistory`), no home override, and a quota call that is still a `QUALIFY:` stub.
 - 2026-11-06 — the account view now formats credit balances like the summary and lists each

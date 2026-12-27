@@ -60,17 +60,25 @@ func ReadUsageSnapshot(ctx context.Context, root string, since, until time.Time)
 	if err := tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil || version != SchemaVersion {
 		return out, errors.New("retained session usage schema is unavailable")
 	}
+	// Look up targets once for the sessions in this window. Searching all message
+	// events backwards for each turn makes long conversations quadratic.
 	rows, err := tx.QueryContext(ctx, `
+		WITH targets AS MATERIALIZED (
+		  SELECT session_id,sequence,occurred_at,type,
+		         CASE WHEN length(payload)<=4096 THEN payload ELSE '' END AS payload
+		  FROM events WHERE type IN ('session.created','session.target_rotated')
+		    AND session_id IN (SELECT session_id FROM turns WHERE finished_at BETWEEN ?1 AND ?2)
+		)
 		SELECT t.id,t.session_id,s.mode,
 		       t.usage_input_tokens,t.usage_cached_input_tokens,t.usage_output_tokens,
 		       t.usage_reasoning_tokens,t.usage_cost_recorded,
-		       COALESCE((SELECT CASE WHEN length(e.payload)<=4096 THEN e.payload ELSE '' END FROM events e
-		          WHERE e.session_id=t.session_id AND e.type IN ('session.created','session.target_rotated')
+		       COALESCE((SELECT e.payload FROM targets e
+		          WHERE e.session_id=t.session_id
 		          AND e.occurred_at<=COALESCE(t.started_at,t.queued_at) ORDER BY e.sequence DESC LIMIT 1),''),
-		       (SELECT COUNT(*) FROM events e WHERE e.session_id=t.session_id
+		       EXISTS(SELECT 1 FROM targets e WHERE e.session_id=t.session_id
 		          AND e.type='session.target_rotated' AND e.occurred_at>COALESCE(t.started_at,t.queued_at) AND e.occurred_at<=t.finished_at)
 		FROM turns t JOIN sessions s ON s.id=t.session_id
-		WHERE t.finished_at>=? AND t.finished_at<=?
+		WHERE t.finished_at BETWEEN ?1 AND ?2
 		ORDER BY t.finished_at,t.id LIMIT 10001`, since.UnixNano(), until.UnixNano())
 	if err != nil {
 		return out, errors.New("retained session usage schema is unavailable")

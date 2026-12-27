@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"net/http"
 	"os"
@@ -141,24 +142,20 @@ type UsageValue struct {
 func ValueUsageHistory(history UsageHistory, now time.Time, price func(UsageEvent) (float64, bool)) UsageValue {
 	out := UsageValue{Partial: history.Partial, Available: history.Available}
 	cutoff := now.Add(-30 * 24 * time.Hour)
-	events := make(map[string]UsageEvent)
-	for _, event := range history.Events {
+	events := make(map[string]*UsageEvent)
+	for i := range history.Events {
+		event := &history.Events[i]
 		if event.Time.Before(cutoff) || event.Time.After(now) {
 			continue
 		}
-		prior, exists := events[event.ID]
-		if !exists || (prior.Partial && !event.Partial) || (prior.Partial == event.Partial && event.Time.After(prior.Time)) {
+		prior := events[event.ID]
+		if prior == nil || (prior.Partial && !event.Partial) || (prior.Partial == event.Partial && event.Time.After(prior.Time)) {
 			events[event.ID] = event
 		}
 	}
-	ids := make([]string, 0, len(events))
-	for id := range events {
-		ids = append(ids, id)
-	}
-	slices.Sort(ids)
-	for _, id := range ids {
+	for _, id := range slices.Sorted(maps.Keys(events)) {
 		event := events[id]
-		value, ok := price(event)
+		value, ok := price(*event)
 		if ok {
 			out.USD += value
 			out.Priced++

@@ -23,7 +23,7 @@ func blockedAt(t *testing.T, value string) time.Time {
 func snapshotTask(t *testing.T, repo, root string) ProjectTaskSnapshot {
 	t.Helper()
 	snapshot := ReadProjectSnapshot(repo, []string{root})
-	snapshot.FillStandings([]string{root})
+	snapshot.FillStandings()
 	if len(snapshot.Tasks) != 1 || len(snapshot.Problems) != 0 {
 		t.Fatalf("snapshot = %+v", snapshot)
 	}

@@ -43,7 +43,6 @@ var taskStates = tasks.TaskStates
 var (
 	moveTaskDir    = tasks.MoveTaskDir
 	stateLabel     = tasks.StateLabel
-	stateOrder     = tasks.StateOrder
 	findTask       = tasks.FindTask
 	tryTaskLease   = tasks.TryTaskLease
 	taskTreeCounts = tasks.TaskTreeCounts
@@ -190,11 +189,6 @@ func TestStateDirOrderingInvariant(t *testing.T) {
 		}
 		if !strings.Contains(st, "_") {
 			t.Errorf("state %q is missing its sort prefix", st)
-		}
-	}
-	for i, st := range taskStates {
-		if stateOrder(st) != i {
-			t.Errorf("stateOrder(%q) = %d, want %d", st, stateOrder(st), i)
 		}
 	}
 }

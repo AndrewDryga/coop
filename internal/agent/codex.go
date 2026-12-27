@@ -1557,7 +1557,7 @@ func (codexAgent) importForkHistory(m *forkHistory) error {
 }
 
 func codexMetadataID(f io.Reader, workspaces []string, source string) string {
-	line, readErr := bufio.NewReader(io.LimitReader(f, codexSessionMetadataLimit+1)).ReadString('\n')
+	line, readErr := bufio.NewReader(io.LimitReader(f, codexSessionMetadataLimit+1)).ReadBytes('\n')
 	if len(line) > codexSessionMetadataLimit || (readErr != nil && readErr != io.EOF) {
 		return ""
 	}
@@ -1567,7 +1567,7 @@ func codexMetadataID(f io.Reader, workspaces []string, source string) string {
 			ID, Cwd, Source string
 		} `json:"payload"`
 	}
-	if json.Unmarshal([]byte(line), &meta) != nil || meta.Type != "session_meta" ||
+	if json.Unmarshal(line, &meta) != nil || meta.Type != "session_meta" ||
 		!slices.Contains(workspaces, meta.Payload.Cwd) || source != "" && meta.Payload.Source != source || !ValidSessionID(meta.Payload.ID) {
 		return ""
 	}

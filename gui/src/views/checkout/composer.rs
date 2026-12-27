@@ -128,10 +128,10 @@ pub(super) fn card(shell: &Shell, r: &Review, w: &World, disabled: bool, cx: &mu
     } else {
         // Not "staged": Git's index is left as it is, and may hold other files.
         // A rename with both of its paths in the commit counts as one file, as its row does.
-        let mut counted = r.checked.clone();
-        for (new, old) in r.snapshot.rename_pairs() {
-            if counted.contains_key(&new) {
-                counted.remove(&old);
+        let mut counted = std::borrow::Cow::Borrowed(&r.checked);
+        for (new, old) in &r.feed.pairs {
+            if counted.contains_key(new) && counted.contains_key(old) {
+                counted.to_mut().remove(old);
             }
         }
         format!("{} in this commit", summary(&counted))

@@ -174,7 +174,7 @@ impl Review {
     // A staged rename is one row, at its new path: the path it left has no row of its own, and
     // the filter finds the row by either name.
     fn visible(&self, q: &str) -> Vec<usize> {
-        let pairs = self.snapshot.rename_pairs();
+        let pairs = &self.feed.pairs;
         let old: BTreeSet<usize> = pairs.values().copied().collect();
         let named = |i: usize| self.snapshot.files[i].shown().to_lowercase().contains(q);
         (0..self.snapshot.files.len())
@@ -185,8 +185,8 @@ impl Review {
 
     /// Whether row `i` is in the commit, and whether only a part of it is: some hunks, or one
     /// path of a rename.
-    fn row_staged(&self, i: usize, pairs: &HashMap<usize, usize>) -> (bool, bool) {
-        let old = pairs.get(&i).copied();
+    fn row_staged(&self, i: usize) -> (bool, bool) {
+        let old = self.feed.pairs.get(&i).copied();
         let any = self.checked.contains_key(&i) || old.is_some_and(|o| self.checked.contains_key(&o));
         let full = self.feed.fully_staged(i, self.checked.get(&i)) && old.is_none_or(|o| self.checked.contains_key(&o));
         (any, any && !full)
@@ -194,7 +194,7 @@ impl Review {
 
     /// `rows` with the path each renamed row left, so an action on the row takes both paths.
     fn with_old_paths(&self, mut rows: Selection) -> Selection {
-        let pairs = self.snapshot.rename_pairs();
+        let pairs = &self.feed.pairs;
         let old: Vec<usize> = rows.iter().filter(|(_, p)| matches!(p, Pick::File)).filter_map(|(i, _)| pairs.get(i).copied()).collect();
         rows.extend(old.into_iter().map(|o| (o, Pick::File)));
         rows
@@ -909,10 +909,9 @@ fn file_list(shell: &Shell, r: &Review, cx: &mut Context<Shell>) -> Div {
     let unfiltered = r.filter.read(cx).content.trim().is_empty();
     // On scroll, reuse the feed's filter. Materialize a bulk selection only on click.
     let rows = r.feed.files();
-    let pairs = r.snapshot.rename_pairs();
     let mut selectable = rows.iter().copied().filter(|&i| r.snapshot.files[i].selectable()).peekable();
     let any = selectable.peek().is_some();
-    let all = any && selectable.all(|i| r.row_staged(i, &pairs) == (true, false));
+    let all = any && selectable.all(|i| r.row_staged(i) == (true, false));
     let ticket = r.snapshot.clone();
     let mut list = div()
         .w(px(310.))
@@ -994,12 +993,12 @@ fn file_list(shell: &Shell, r: &Review, cx: &mut Context<Shell>) -> Div {
             cx.processor(move |this: &mut Shell, range: std::ops::Range<usize>, _, cx| {
                 let Some(r) = &this.checkout else { return Vec::new() };
                 let current = r.feed.current_file();
-                let pairs = r.snapshot.rename_pairs();
+                let pairs = &r.feed.pairs;
                 range
                     .filter_map(|n| {
                         let &i = r.feed.files().get(n)?;
                         let f = r.snapshot.files.get(i)?;
-                        let (checked, partial) = r.row_staged(i, &pairs);
+                        let (checked, partial) = r.row_staged(i);
                         // The path it left, by its name alone when the folder is the same.
                         let renamed_from = pairs.get(&i).and_then(|&o| r.snapshot.files.get(o)).map(|o| {
                             let old = o.shown();

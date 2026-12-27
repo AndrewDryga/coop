@@ -70,26 +70,23 @@ impl Rich {
     /// Makes a part of the text a link. The part must sit inside one span or in none, and must
     /// not be a link already.
     fn link(&mut self, range: Range<usize>, target: &str) -> bool {
-        if self.links.iter().any(|(r, _)| r.start < range.end && range.start < r.end) {
+        let at = self.links.partition_point(|(r, _)| r.end <= range.start);
+        if self.links.get(at).is_some_and(|(r, _)| r.start < range.end) {
             return false;
         }
-        let touching: Vec<usize> =
-            self.spans.iter().enumerate().filter(|(_, (r, _))| r.start < range.end && range.start < r.end).map(|(i, _)| i).collect();
-        match touching[..] {
-            [] => {
-                let at = self.spans.iter().position(|(r, _)| r.start >= range.end).unwrap_or(self.spans.len());
-                self.spans.insert(at, (range.clone(), LINK));
+        let i = self.spans.partition_point(|(r, _)| r.end <= range.start);
+        if let Some((r, _)) = self.spans.get(i).filter(|(r, _)| r.start < range.end) {
+            if r.start > range.start || r.end < range.end {
+                return false;
             }
-            [i] if self.spans[i].0.start <= range.start && range.end <= self.spans[i].0.end => {
-                let (whole, kind) = self.spans.remove(i);
-                let parts = [(whole.start..range.start, kind), (range.clone(), kind | LINK), (range.end..whole.end, kind)];
-                for (k, part) in parts.into_iter().filter(|p| !p.0.is_empty()).enumerate() {
-                    self.spans.insert(i + k, part);
-                }
+            let (whole, kind) = self.spans.remove(i);
+            let parts = [(whole.start..range.start, kind), (range.clone(), kind | LINK), (range.end..whole.end, kind)];
+            for (k, part) in parts.into_iter().filter(|p| !p.0.is_empty()).enumerate() {
+                self.spans.insert(i + k, part);
             }
-            _ => return false,
+        } else {
+            self.spans.insert(i, (range.clone(), LINK));
         }
-        let at = self.links.iter().position(|(r, _)| r.start >= range.end).unwrap_or(self.links.len());
         self.links.insert(at, (range, target.to_string()));
         true
     }
@@ -521,10 +518,9 @@ pub fn parse(text: &str, base: Option<&Path>) -> Vec<Block> {
             FOLDERS.with_borrow_mut(Vec::clear);
         }
     }
-    let _outer = FILES
-        .with_borrow_mut(|seen| seen.is_none() && seen.replace(std::collections::HashMap::new()).is_none())
-        .then_some(Forget);
-    if let (Some(_), Some(base)) = (&_outer, base) {
+    let _forget = Forget;
+    FILES.set(Some(std::collections::HashMap::new()));
+    if let Some(base) = base {
         FOLDERS.set(named_folders(text, base));
     }
     parse_blocks(text, base)
@@ -690,7 +686,7 @@ fn parse_blocks(text: &str, base: Option<&Path>) -> Vec<Block> {
                 i += 1;
             }
             let mut rich = Rich::default();
-            for block in parse(&inner.join("\n"), base) {
+            for block in parse_blocks(&inner.join("\n"), base) {
                 // A quote reads as one piece of writing: what is inside it is flattened.
                 let piece = match block {
                     Block::Text(r) | Block::Heading(_, r) | Block::Quote(r) => r,
@@ -1629,6 +1625,17 @@ mod link_tests {
     use super::*;
 
     #[test]
+    fn adjacent_links_keep_existing_styles_and_reject_overlaps() {
+        let mut r = Rich { text: "abcdef".into(), spans: vec![(2..5, MONO)], links: Vec::new() };
+        assert!(!r.link(1..3, "crosses"));
+        assert!(r.link(3..5, "right"));
+        assert!(r.link(0..2, "left"));
+        assert!(r.link(2..3, "middle"));
+        assert!(!r.link(1..4, "overlaps"));
+        assert_eq!(r.spans, [(0..2, LINK), (2..3, MONO | LINK), (3..5, MONO | LINK)]);
+    }
+
+    #[test]
     fn an_ask_block_is_found_with_either_fence_and_in_any_case() {
         for text in ["```ask\nA?\n```", "~~~ask\nA?\n~~~", "Before\n  ~~~ASK\nA?\n  ~~~", "``` Ask\nA?\n```"] {
             assert!(has_ask(text), "{text}");
@@ -1794,6 +1801,7 @@ mod link_tests {
         let found = targets("Saved in docs/shots/ here: board.png and `design.md`, not missing.png.");
         assert_eq!(found.len(), 2, "{found:?}");
         assert!(found[0].ends_with("docs/shots/board.png:1") && found[1].ends_with("docs/shots/design.md:1"), "{found:?}");
+        assert_eq!(targets("Saved in docs/shots/\n\n> quote\n\nSee board.png."), [found[0].clone()]);
         // With no folder named, a bare name that is not in the project folder itself is plain text.
         assert!(targets("See board.png.").is_empty());
         // A link in the project that leads out of it does not open, by its own path or by a folder's.

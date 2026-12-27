@@ -64,7 +64,7 @@ func parseBlockedNote(note string) (blockedEvent, bool) {
 // with none open ends nothing. The last period is open when no move out followed it.
 func blockedPeriods(log string) []BlockedPeriod {
 	var events []blockedEvent
-	for _, line := range strings.Split(log, "\n") {
+	for line := range strings.SplitSeq(log, "\n") {
 		if note, ok := strings.CutPrefix(line, "- "); ok {
 			if event, ok := parseBlockedNote(note); ok {
 				events = append(events, event)

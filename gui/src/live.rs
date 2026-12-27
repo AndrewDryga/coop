@@ -2016,27 +2016,26 @@ pub(crate) fn tasks_from(v: &Value) -> (Vec<Task>, [u32; 4]) {
     }
     // co:op resolves a dependency across queues only when exactly one task matches.
     // A waiting card names the task it waits for by that task's title.
-    let (mut states, mut titles) = (HashMap::new(), HashMap::new());
+    let tasks = list(v, "tasks");
+    let mut dependencies = HashMap::with_capacity(tasks.len());
     for id in list(v, "loading_archive").iter().filter_map(Value::as_str) {
-        states.entry(id).and_modify(|state| *state = None).or_insert(Some("done"));
-        titles.insert(id, None);
+        dependencies.entry(id).and_modify(|entry| *entry = (None, None)).or_insert((Some("done"), None));
     }
-    for task in list(v, "tasks") {
+    for task in tasks {
         if let Some(id) = task["id"].as_str() {
-            states.entry(id).and_modify(|state| *state = None).or_insert(task["state"].as_str());
-            titles.entry(id).and_modify(|title| *title = None).or_insert(task["title"].as_str().filter(|t| !t.is_empty()));
+            let entry = (task["state"].as_str(), task["title"].as_str().filter(|t| !t.is_empty()));
+            dependencies.entry(id).and_modify(|entry| *entry = (None, None)).or_insert(entry);
         }
     }
-    let mut open = Vec::new();
-    let mut done = Vec::new();
-    let task_state = |v: &Value| match text(v, "state").as_str() {
+    let mut cards = Vec::with_capacity(tasks.len());
+    let task_state = |v: &Value| match v["state"].as_str()? {
         "todo" => Some(TaskState::Todo),
         "in_progress" => Some(TaskState::InProgress),
         "blocked" => Some(TaskState::Blocked),
         "done" => Some(TaskState::Done),
         _ => None,
     };
-    for t in list(v, "tasks") {
+    for t in tasks {
         let Some(state) = task_state(t) else { continue };
         // A task a fork works on names that fork and the phase of its work.
         let fork = t.get("fork").map(|f| text(f, "name")).filter(|name| !name.is_empty());
@@ -2067,18 +2066,21 @@ pub(crate) fn tasks_from(v: &Value) -> (Vec<Task>, [u32; 4]) {
         }
         task.more.labels = list(t, "labels").iter().filter_map(|l| l.as_str().map(str::to_string)).collect();
         // Named inside the task's screenshots/ folder; ordered by the whole path, as the panel reads them.
-        let shots = std::path::Path::new(&task.path).join("screenshots");
-        let mut paths: Vec<String> =
-            list(t, "screenshots").iter().filter_map(|s| s.as_str()).map(|s| shots.join(s).to_string_lossy().into_owned()).collect();
-        paths.sort();
-        task.more.shots = paths.into_iter().map(|path| Shot { path, key: None }).collect();
+        let shots = list(t, "screenshots");
+        if !shots.is_empty() {
+            let dir = Path::new(&task.path).join("screenshots");
+            task.more.shots = shots
+                .iter()
+                .filter_map(Value::as_str)
+                .map(|s| Shot { path: dir.join(s).to_string_lossy().into_owned(), key: None })
+                .collect();
+            task.more.shots.sort_by(|a, b| a.path.cmp(&b.path));
+        }
         task.more.changed = time_of(t, "updated_at");
         if state == TaskState::Blocked {
             task.more.decision = open_decision(t).map(Arc::new);
             task.needs_answer = task.more.decision.is_some();
         }
-        task.more.waits_on = Some(text(t, "waits_on"))
-            .filter(|w| state == TaskState::Todo && !w.is_empty() && states.get(w.as_str()) != Some(&Some("done")));
         if let Some(s) = t.get("standing").filter(|s| s.is_object()) {
             let standing = Standing {
                 section: text(s, "section"),
@@ -2106,23 +2108,29 @@ pub(crate) fn tasks_from(v: &Value) -> (Vec<Task>, [u32; 4]) {
             .filter_map(|b| Some(BlockedPeriod { since: time_of(b, "since")?, until: time_of(b, "until") }))
             .collect();
         task.more.stopped = t.get("loop").is_some_and(|l| !text(l, "stopped_at").is_empty());
-        if let Some(on) = &task.more.waits_on
-            && task.waits.is_none()
+        if state == TaskState::Todo
+            && let Some(on) = t["waits_on"].as_str().filter(|s| !s.is_empty())
         {
-            task.waits = Some(format!("for {}", titles.get(on.as_str()).copied().flatten().unwrap_or(on)));
+            let (status, title) = dependencies.get(on).copied().unwrap_or_default();
+            if status != Some("done") {
+                task.more.waits_on = Some(on.to_string());
+                task.waits = Some(format!("for {}", title.unwrap_or(on)));
+            }
         }
-        if let Some(at) = parse_time(&text(t, "not_before")).filter(|at| state == TaskState::Todo && *at > SystemTime::now()) {
+        if state == TaskState::Todo
+            && let Some(at) = time_of(t, "not_before").filter(|at| *at > SystemTime::now())
+        {
             task.more.not_before = Some(at);
             let same_day = local_day(at) == local_day(SystemTime::now());
             task.waits = Some(if same_day { format!("until {}", &clock(at)[..5]) } else { format!("until {}", crate::model::day_at(at)) });
         }
-        if state == TaskState::Done { done.push(task) } else { open.push(task) }
+        cards.push(task);
     }
     // The board pages the cards. Keep the full list for search and the timeline.
-    done.sort_by(|a, b| b.id.cmp(&a.id));
-    open.sort_by(|a, b| a.state.index().cmp(&b.state.index()).then(a.id.cmp(&b.id)));
-    open.extend(done);
-    (open, counts)
+    cards.sort_by(|a, b| {
+        a.state.index().cmp(&b.state.index()).then_with(|| if a.state == TaskState::Done { b.id.cmp(&a.id) } else { a.id.cmp(&b.id) })
+    });
+    (cards, counts)
 }
 
 /// A backlog idea and a task can have the same folder name in two queues.
@@ -2148,6 +2156,9 @@ fn qualify_collisions(tasks: &mut [Task], backlog: &mut [Task], archived: &[Valu
 
 fn qualify_cards(tasks: &mut [Task], backlog: &mut [Task], status: &Value, runs: &mut [Running]) {
     let collisions = qualify_collisions(tasks, backlog, list(status, "loading_archive"));
+    if collisions.is_empty() || runs.is_empty() {
+        return;
+    }
     // Runs carry the bare id. Only co:op's validated execution binding can say
     // which of the identically named cards is actually being worked on.
     for t in list(status, "tasks").iter().filter(|t| t["id"].as_str().is_some_and(|id| collisions.contains(id))) {
@@ -5278,7 +5289,7 @@ pub fn title(agent: &str) -> String {
 }
 
 fn time_of(v: &Value, key: &str) -> Option<SystemTime> {
-    parse_time(&text(v, key))
+    parse_time(v.get(key)?.as_str()?)
 }
 
 #[derive(Clone, Default)]

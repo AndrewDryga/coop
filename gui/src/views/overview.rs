@@ -132,10 +132,14 @@ pub fn run_who(r: &Run) -> (String, String) {
 /// without, what it did last.
 pub fn run_doing(w: &World, r: &Run) -> (String, String) {
     // coop lists a task's subtasks; a task read from its files has them in its task.md.
+    let parsed;
     let subtasks = match run_task(w, r) {
-        Some(t) if !t.subtasks.is_empty() => t.subtasks.clone(),
-        Some(t) => t.docs.as_ref().map(|d| subtasks_of(&d.task)).unwrap_or_default(),
-        None => Vec::new(),
+        Some(t) if !t.subtasks.is_empty() => &t.subtasks[..],
+        Some(t) => {
+            parsed = t.docs.as_ref().map(|d| subtasks_of(&d.task)).unwrap_or_default();
+            &parsed[..]
+        }
+        _ => &[],
     };
     if subtasks.is_empty() {
         return (r.last.clone(), String::new());
@@ -167,7 +171,7 @@ pub fn run_trouble(w: &World, r: &Run) -> Option<String> {
 
 /// One running agent: whose mark it carries, what it works on, what it did
 /// last, and how long and how much so far. A run in trouble says why.
-pub fn run_row(ix: usize, r: &Run, trouble: Option<String>, (doing, action): (String, String)) -> Div {
+fn run_row(ix: usize, r: &Run, cost: Option<f32>, trouble: Option<String>, (doing, action): (String, String)) -> Div {
     div()
         .flex_none()
         .min_h(px(76.))
@@ -270,7 +274,7 @@ pub fn run_row(ix: usize, r: &Run, trouble: Option<String>, (doing, action): (St
                             d.child(scramble(6, ix + 40).type_sm())
                         })
                         .child(
-                            num(match (r.tokens, r.cost) {
+                            num(match (r.tokens, cost) {
                                 (Some(t), Some(c)) => format!("{} tok · ${c:.2}", fmt_tokens(t)),
                                 (Some(t), None) => format!("{} tok", fmt_tokens(t)),
                                 (None, Some(c)) => format!("${c:.2}"),
@@ -775,11 +779,11 @@ pub fn render(shell: &Shell, w: &World, window: &Window, cx: &mut Context<Shell>
                     .into_any_element(),
             ]
         } else {
-            runs.into_iter().take(5).enumerate().map(|(i, (r, trouble))| {
-                let mut shown = r.clone();
-                shown.cost = shell.run_cost(w, r);
-                run_row(i, &shown, trouble, shell.run_doing(w, r)).into_any_element()
-            }).collect()
+            runs.into_iter()
+                .take(5)
+                .enumerate()
+                .map(|(i, (r, trouble))| run_row(i, r, shell.run_cost(w, r), trouble, shell.run_doing(w, r)).into_any_element())
+                .collect()
         });
 
     // What may need the person first: approvals that hold work back, then the sites that were

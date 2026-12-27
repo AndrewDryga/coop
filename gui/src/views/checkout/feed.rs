@@ -209,6 +209,7 @@ enum Jump {
 }
 
 pub(super) struct Feed {
+    pub(super) pairs: HashMap<usize, usize>, // new path to old path in this snapshot
     state: ListState,
     slots: Vec<Slot>,
     files: Vec<usize>,
@@ -221,6 +222,7 @@ pub(super) struct Feed {
 impl Default for Feed {
     fn default() -> Self {
         Self {
+            pairs: HashMap::new(),
             state: ListState::new(0, ListAlignment::Top, px(480.)),
             slots: Vec::new(),
             files: Vec::new(),
@@ -255,6 +257,7 @@ impl Feed {
                 }
             }
         }
+        self.pairs = after.rename_pairs();
         self.slots = slots;
         self.loading.clear();
         self.jump.set(None);
@@ -633,10 +636,9 @@ fn heading(shell: &Shell, p: usize, cx: &mut Context<Shell>) -> AnyElement {
     let file = &r.snapshot.files[i];
     let slot = &r.feed.slots[i];
     // A renamed file's heading names both paths, and its box goes by both, as its row does.
-    let pairs = r.snapshot.rename_pairs();
-    let (any, partial) = r.row_staged(i, &pairs);
+    let (any, partial) = r.row_staged(i);
     let (pick, full) = (any.then_some(()), any && !partial);
-    let shown = match pairs.get(&i).and_then(|&o| r.snapshot.files.get(o)) {
+    let shown = match r.feed.pairs.get(&i).and_then(|&o| r.snapshot.files.get(o)) {
         Some(old) => format!("{} → {}", crate::model::path_line(old.shown()), crate::model::path_line(file.shown())),
         None => crate::model::path_line(file.shown()).to_string(),
     };
@@ -719,16 +721,13 @@ fn line(
     let content = review::diff_row(n, rows, marked, false, shell.wrap_diff, None, Some(line), Some(shift));
     // The hunk's header rows were taken out of the rows, which selection and comments count by;
     // the header is drawn above the hunk's first row instead.
-    let header = preview.hunks.iter().position(|h| h.start == n);
-    // The hunk's Stage, Discard and arrows stand at the right of the line just above its first
-    // changed line, or in its header when it begins with a change.
-    let changed = |row: &crate::model::DiffRow| matches!(row.kind, crate::model::RowKind::Add | crate::model::RowKind::Del);
-    let above = |k: usize| {
-        let start = preview.hunks[k].start;
-        let change = rows[start..].iter().position(changed).map(|at| start + at)?;
-        (change > start).then(|| change - 1)
-    };
     let owner = preview.hunks.partition_point(|h| h.start <= n).checked_sub(1);
+    let header = owner.filter(|&k| preview.hunks[k].start == n);
+    // Put the tools just above the first change, or in the header when there is no context.
+    let above = |k: usize| {
+        let h = &preview.hunks[k];
+        (h.row > h.start).then(|| h.row - 1)
+    };
     let tools_of = |k: usize, shell: &Shell, cx: &mut Context<Shell>| {
         let staged = preview.line_state(preview.hunks[k].row, r.checked.get(&i)).1;
         selection::hunk(shell, i, preview, k, staged, cx).map(|tools| crate::controls::probe(div().flex_none(), || format!("checkout hunk {i}:{k}")).child(tools))
@@ -841,6 +840,18 @@ mod tests {
 
     fn slots(files: &Snapshot) -> Vec<Slot> {
         files.files.iter().map(|f| Slot::new(preview(f))).collect()
+    }
+
+    #[test]
+    fn rename_pairs_follow_the_displayed_snapshot() {
+        let empty = Snapshot::default();
+        let mut moved = Snapshot::default();
+        moved.simulate_rename("before", "after");
+        let mut feed = Feed::default();
+        feed.refresh(&empty, &moved, slots(&moved));
+        assert_eq!(feed.pairs.get(&1), Some(&0));
+        feed.refresh(&moved, &empty, Vec::new());
+        assert!(feed.pairs.is_empty());
     }
 
     #[test]

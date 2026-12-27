@@ -183,6 +183,9 @@ func (a *app) cmdUsage(args []string) (int, error) {
 		cache.Prune()
 	}
 	rows = deduplicateUsageCredentials(rows)
+	if target.Account() != "" {
+		rows = slices.DeleteFunc(rows, func(row usageCredential) bool { return row.shared || row.account != target.Account() })
+	}
 	for i := range rows {
 		ag, _ := agents.Get(rows[i].provider)
 		price := ag.Usage().Price
@@ -192,9 +195,6 @@ func (a *app) cmdUsage(args []string) (int, error) {
 			price = func(agents.UsageEvent) (float64, bool) { return 0, false }
 		}
 		rows[i].value = agents.ValueUsageHistory(rows[i].history, now, price)
-	}
-	if target.Account() != "" {
-		rows = slices.DeleteFunc(rows, func(row usageCredential) bool { return row.shared || row.account != target.Account() })
 	}
 	details := target.Account() != ""
 	if asJSON {
@@ -359,7 +359,8 @@ func usageDirs(path string, limit int) ([]string, error) {
 }
 
 func deduplicateUsageCredentials(rows []usageCredential) []usageCredential {
-	owners := map[string]int{}
+	type request struct{ provider, id string }
+	owners := map[request]int{}
 	shared := map[string]int{}
 	for i, row := range rows {
 		if row.shared {
@@ -373,7 +374,7 @@ func deduplicateUsageCredentials(rows []usageCredential) []usageCredential {
 			continue
 		}
 		for _, event := range rows[i].history.Events {
-			key := rows[i].provider + ":" + event.ID
+			key := request{rows[i].provider, event.ID}
 			prior, ok := owners[key]
 			if !ok {
 				owners[key] = i
@@ -383,10 +384,10 @@ func deduplicateUsageCredentials(rows []usageCredential) []usageCredential {
 		}
 	}
 	kept := make([][]agents.UsageEvent, len(rows))
-	unassigned := map[string]int{}
+	unassigned := map[request]int{}
 	for i := range rows {
 		for _, event := range rows[i].history.Events {
-			key := rows[i].provider + ":" + event.ID
+			key := request{rows[i].provider, event.ID}
 			owner, known := owners[key]
 			if rows[i].shared && known && owner >= 0 {
 				kept[owner] = append(kept[owner], event)

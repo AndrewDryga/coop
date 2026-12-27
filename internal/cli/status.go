@@ -767,7 +767,7 @@ func (a *app) readStatusProgressively(repo string, queues []string, queueErr err
 	}
 	readFull := func() tasks.ProjectSnapshot {
 		snapshot := tasks.ReadProjectSnapshot(repo, queues)
-		snapshot.FillStandings(queues)
+		snapshot.FillStandings()
 		return snapshot
 	}
 	var snapshot tasks.ProjectSnapshot

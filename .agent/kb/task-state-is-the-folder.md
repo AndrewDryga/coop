@@ -2,8 +2,8 @@
 name: task-state-is-the-folder
 description: a task's state IS its directory; a bare `mv` to a missing state dir silently corrupts the queue
 subsystem: tasks
-sources: [internal/tasks/dir.go, internal/tasks/cmd.go, internal/tasks/queue.go, internal/tasks/projection.go, internal/cli/context.go, internal/cli/session_tasks.go, internal/tasks/wait.go, internal/tasks/audit.go, internal/tasks/session_claim.go, internal/tasks/completion_checklist.go, internal/loop/report.go, internal/loop/banners.go, internal/cli/fork_loop_report.go, .agent/skills/sweep/queue-guard.sh, internal/tasks/reopen.go, internal/tasks/blocked_periods.go]
-updated: 2026-12-25
+sources: [internal/tasks/dir.go, internal/tasks/snapshot.go, internal/tasks/watch.go, internal/tasks/cmd.go, internal/tasks/queue.go, internal/tasks/projection.go, internal/cli/context.go, internal/cli/session_tasks.go, internal/tasks/wait.go, internal/tasks/audit.go, internal/tasks/session_claim.go, internal/tasks/completion_checklist.go, internal/loop/report.go, internal/loop/banners.go, internal/cli/fork_loop_report.go, .agent/skills/sweep/queue-guard.sh, internal/tasks/reopen.go, internal/tasks/blocked_periods.go]
+updated: 2026-12-26
 ---
 A task is a folder, and its STATE is which directory it sits in: `00_todo/` `10_in_progress/`
 `50_blocked/` `99_done/` (the numeric prefix only sorts `ls` in lifecycle order). Moving the folder
@@ -17,6 +17,11 @@ task's `blocked_periods`, and a blocked task's standing counts from its open per
 a period is open, and a move out with none open, note nothing, so a rollback that restored log.md
 leaves no stray line. A move that skips `MoveTaskDir` notes nothing: a hand `mv`, or
 `moveProjectedTask` on a fork's copy, which the project notes when it accepts the copy.
+
+The tree reader walks lifecycle folders in order and consumes each folder's sorted entries in
+order, even when reading the archive in parallel. The terminal board alone computes claim order,
+wait notes and today's completions. JSON standings use the same classification. A desktop preview
+sends completed IDs, including duplicates, so the GUI can resolve waits before the full cards arrive.
 
 Inside a box `coop` isn't installed. A loop work box and an interactive agent box in a plain
 checkout change state through the box's `coop-tasks` tools instead ([[in-box-task-channel]]); a
@@ -106,6 +111,7 @@ Git status; task paths still append last so route reasons and scope ordering sta
 
 ## Changelog
 
+- 2026-12-26 — Traced archive order and preview dependencies through the board and JSON readers.
 - 2026-12-25 — Checked time-based queue selection through AssignLoopTaskExcept.
 - 2026-12-12 — `MoveTaskDir` notes each move into or out of blocked with its time, read back as
   `blocked_periods` (task 2026-12-12-record-when-a-task-was-blocked-and-when-it-was-a). Checked

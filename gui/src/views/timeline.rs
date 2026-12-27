@@ -265,14 +265,17 @@ fn plan<'a>(
 /// no open period was blocked before coop recorded them, so its wait runs from when coop put it
 /// there, else from its last change.
 fn waits(t: &Task, now: f64) -> (Vec<Wait>, Option<Wait>) {
-    let periods = &t.more.blocked_periods;
-    let ended = periods.iter().filter_map(|b| Some((day_frac(b.since), day_frac(b.until?)))).collect();
-    let open = match periods.iter().find(|b| b.until.is_none()) {
+    let ended = t.more.blocked_periods.iter().filter_map(|b| Some((day_frac(b.since), day_frac(b.until?)))).collect();
+    (ended, waiting_since(t).map(|at| (at, now)))
+}
+
+fn waiting_since(t: &Task) -> Option<f64> {
+    match t.more.blocked_periods.iter().find(|b| b.until.is_none()) {
         Some(b) => Some(b.since),
         None if t.state == TaskState::Blocked => t.more.standing.as_ref().and_then(|s| s.since).or(t.more.changed),
         None => None,
-    };
-    (ended, open.map(|at| (day_frac(at), now)))
+    }
+    .map(day_frac)
 }
 
 fn open_item<'a>(p: &'a Project, t: &'a Task, now: f64) -> Item<'a> {
@@ -658,14 +661,13 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
     }
     let mut lines: Vec<Line> = Vec::new();
     let mut queue_end: Option<f64> = None;
-    // Each project's header row, and how many rows it has under it.
-    let mut spans: Vec<(&Project, usize, usize)> = Vec::new();
+    let mut visible_projects: Vec<&Project> = Vec::new();
     for p in projects {
         let Some(visible) = visible_in.get(p.name.as_str()) else { continue };
         // A filter hides rows, never the work ahead of them.
-        let all: Vec<_> = p.tasks.iter().filter(|t| t.state != TaskState::Done || visible.contains(t.id.as_str())).collect();
+        let open: Vec<_> = p.tasks.iter().filter(|t| t.state != TaskState::Done).collect();
         let shown = |item: &Item| visible.contains(item.t.id.as_str());
-        let (lanes, queued) = lanes(p, &all, &w.runs, now, now + gap * 2.0, slot, length, gap);
+        let (lanes, queued) = lanes(p, &open, &w.runs, now, now + gap * 2.0, slot, length, gap);
         let mut body: Vec<Line> = Vec::new();
         let taken: HashSet<&str> = lanes.iter().flat_map(|(_, items)| items.iter().map(|i| i.t.id.as_str())).collect();
         for (r, mut items) in lanes {
@@ -677,35 +679,32 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
             body.push(Line::Run(r, items.len()));
             body.extend(items.into_iter().map(Line::Task));
         }
-        let rest: Vec<&Task> = all.iter().copied().filter(|t| !taken.contains(t.id.as_str())).collect();
-        let blocked: Vec<Item> = rest.iter().copied().filter(|t| t.state == TaskState::Blocked).map(|t| open_item(p, t, now)).collect();
-        let mut done: Vec<Item> = rest
+        let mut blocked: Vec<Item> = open
             .iter()
             .copied()
-            .filter(|t| t.state == TaskState::Done)
+            .filter(|t| t.state == TaskState::Blocked && !taken.contains(t.id.as_str()))
+            .map(|t| open_item(p, t, now))
+            .collect();
+        // Keep the selected task in date order even when its bar is outside the window.
+        let mut done: Vec<Item> = p
+            .tasks
+            .iter()
+            .filter(|t| t.state == TaskState::Done && visible.contains(t.id.as_str()) && !taken.contains(t.id.as_str()))
             .filter_map(|t| {
                 let commits = by_task.get(&(p.name.as_str(), t.id.as_str())).map_or(&[][..], Vec::as_slice);
                 let closed = closed_at(t, commits).map(day_frac)?;
-                // The id gives only the day a task was filed, and the chart puts that at mid-morning.
-                // A task closed earlier that day was filed before it closed, never after.
+                let selected = shell.task.as_ref().is_some_and(|(pr, id)| *pr == p.name && *id == t.id);
+                if closed < start && !selected {
+                    return None;
+                }
+                // The id gives only the day a task was filed. Its estimated time cannot follow completion.
                 let filed = filed_of(t)?.min(closed);
-                Some(Item { p, t, filed, begin: filed, end: closed, due: None, kind: Kind::Done })
+                (selected || filed <= end).then_some(Item { p, t, filed, begin: filed, end: closed, due: None, kind: Kind::Done })
             })
             .collect();
-        // The finished tasks are the ones whose bars are in the window, so moving back in
-        // time brings up older ones.
-        // The open task keeps its row wherever the window moves, in its place by date.
-        let open = |i: &Item| shell.task.as_ref().is_some_and(|(pr, id)| *pr == p.name && *id == i.t.id);
-        let kept = done.iter().position(open).map(|ix| done.remove(ix));
-        done.retain(|i| i.end >= start && i.begin <= start + total && shown(i));
         done.sort_by(newest_done_first);
-        if let Some(item) = kept {
-            let at = done.partition_point(|i| newest_done_first(i, &item).is_lt());
-            done.insert(at, item);
-        }
         // What waits for the person, the longest wait first.
-        let mut blocked = blocked;
-        let since = |t: &Task| waits(t, now).1.map_or(now, |w| w.0);
+        let since = |t: &Task| waiting_since(t).unwrap_or(now);
         blocked.sort_by(|a, b| since(a.t).total_cmp(&since(b.t)));
         let [started, queued] = by_state(queued);
         for (name, mut items, more) in [started, queued, (TaskState::Blocked.label(), blocked, 0), (TaskState::Done.label(), done, 0)] {
@@ -719,15 +718,10 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
         if body.is_empty() {
             continue;
         }
-        let open =
-            all.iter().filter(|t| visible.contains(t.id.as_str()) && t.state != TaskState::Done && t.more.not_before.is_none()).count();
-        let live = all
-            .iter()
-            .filter(|t| {
-                visible.contains(t.id.as_str()) && t.state != TaskState::Done && (t.run(&p.name, &w.runs).is_some() || t.worker.is_some())
-            })
-            .count();
-        spans.push((p, lines.len(), body.len()));
+        let visible_open = open.iter().copied().filter(|t| visible.contains(t.id.as_str()));
+        let live = visible_open.clone().filter(|t| t.run(&p.name, &w.runs).is_some() || t.worker.is_some()).count();
+        let open = visible_open.filter(|t| t.more.not_before.is_none()).count();
+        visible_projects.push(p);
         lines.push(Line::Head(p, open, live));
         lines.extend(body);
     }
@@ -879,7 +873,9 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
     let mut tags: Vec<(f32, (&str, &Tag))> = Vec::new();
     // A worktree has its repository's tags and none of its tasks: the repository's come first,
     // so a label picks the release where its tasks are.
-    for p in spans.iter().map(|s| s.0).filter(|p| p.worktree_of.is_empty()).chain(spans.iter().map(|s| s.0).filter(|p| !p.worktree_of.is_empty())) {
+    let repos = visible_projects.iter().filter(|p| p.worktree_of.is_empty());
+    let worktrees = visible_projects.iter().filter(|p| !p.worktree_of.is_empty());
+    for p in repos.chain(worktrees) {
         for t in &p.releases {
             let at = x(day_frac(t.at));
             if (0.0..=width).contains(&at) && !tags.iter().any(|(_, (_, o))| o.name == t.name && o.at == t.at) {
@@ -1726,7 +1722,7 @@ fn span_facts(it: &Item, now: f64, stuck: Option<String>, run: Option<&Run>, sta
             (stuck.unwrap_or_else(|| "In progress".to_string()), std::iter::once(filed).chain(started).collect())
         }
         Kind::Blocked => {
-            let since = waits(t, now).1.map(|(at, _)| pair("Waiting since", clock(at, now)));
+            let since = waiting_since(t).map(|at| pair("Waiting since", clock(at, now)));
             let state = if t.needs_answer { "Needs your answer" } else { "Blocked" };
             (state.to_string(), std::iter::once(filed).chain(since).collect())
         }

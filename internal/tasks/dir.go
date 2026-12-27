@@ -219,11 +219,12 @@ var subtaskRe = regexp.MustCompile(`^[ \t]*[-*] \[(.)\] `)
 // comment (`#`) and blank lines are skipped. With no well-formed header, all of content
 // is the body and fields is empty.
 func SplitFrontmatter(content string) (fields map[string]string, body string) {
-	fields = map[string]string{}
-	lines, body, ok := frontmatterLines(content)
-	if !ok {
-		return fields, content
-	}
+	lines, body, _ := frontmatterLines(content)
+	return frontmatterFields(lines), body
+}
+
+func frontmatterFields(lines []string) map[string]string {
+	fields := map[string]string{}
 	for _, l := range lines {
 		t := strings.TrimSpace(l)
 		if t == "" || strings.HasPrefix(t, "#") {
@@ -233,17 +234,18 @@ func SplitFrontmatter(content string) (fields map[string]string, body string) {
 			fields[strings.TrimSpace(k)] = unquoteScalar(strings.TrimSpace(v))
 		}
 	}
-	return fields, body
+	return fields
 }
 
 // FrontmatterList reads a list-valued frontmatter field in the three shapes a task file uses: a
 // YAML flow list (`paths: [a, b]`), a block list (`paths:` followed by `- a` lines), and the bare
 // space- or comma-separated scalar (`paths: a b`). Items are unquoted; a missing field yields nil.
 func FrontmatterList(content, key string) []string {
-	lines, _, ok := frontmatterLines(content)
-	if !ok {
-		return nil
-	}
+	lines, _, _ := frontmatterLines(content)
+	return frontmatterList(lines, key)
+}
+
+func frontmatterList(lines []string, key string) []string {
 	var items []string
 	add := func(item string) {
 		if item = unquoteScalar(strings.TrimSpace(item)); item != "" {
@@ -289,7 +291,11 @@ func frontmatterLines(content string) (lines []string, body string, ok bool) {
 	if !ok {
 		return nil, content, false
 	}
-	return all[start+1 : end], strings.Join(all[end+1:], "\n"), true
+	// Slice off the header without copying the whole body.
+	for range end + 1 {
+		_, content, _ = strings.Cut(content, "\n")
+	}
+	return all[start+1 : end], content, true
 }
 
 // frontmatterFences finds the indexes of the opening and closing `---` lines frontmatterLines reads
@@ -341,7 +347,7 @@ func unquoteScalar(v string) string {
 // firstH1 returns the first level-1 markdown heading in body (outside code fences), or "".
 func firstH1(body string) string {
 	inFence := false
-	for _, line := range strings.Split(body, "\n") {
+	for line := range strings.SplitSeq(body, "\n") {
 		if fenceMarker(line) {
 			inFence = !inFence
 			continue
@@ -379,7 +385,7 @@ type ChecklistItem struct {
 func ScanChecklist(body string) []ChecklistItem {
 	var items []ChecklistItem
 	inFence := false
-	for _, line := range strings.Split(body, "\n") {
+	for line := range strings.SplitSeq(body, "\n") {
 		if fenceMarker(line) {
 			inFence = !inFence
 			continue
@@ -422,8 +428,8 @@ func parseTaskFolderIn(root *os.Root, dir, state string) (Item, bool, error) {
 	if err != nil {
 		return Item{}, false, fmt.Errorf("read task.md: %w", err)
 	}
-	content := string(data)
-	fields, body := SplitFrontmatter(content)
+	lines, body, _ := frontmatterLines(string(data))
+	fields := frontmatterFields(lines)
 	id := filepath.Base(dir)
 	title := fields["title"]
 	if title == "" {
@@ -452,7 +458,7 @@ func parseTaskFolderIn(root *os.Root, dir, state string) (Item, bool, error) {
 		updated = modified
 	}
 	var taskLabels []string
-	for _, label := range FrontmatterList(content, "labels") {
+	for _, label := range frontmatterList(lines, "labels") {
 		if label = sanitizeCell(label); label != "" {
 			taskLabels = append(taskLabels, label)
 		}
@@ -694,12 +700,12 @@ func readTaskTreeOnce(root string, skim []string, instances bool) ([]Item, bool,
 		if err != nil {
 			return nil, false, fmt.Errorf("read lifecycle state %s: %w", stateDir, err)
 		}
-		stateItems, retry, err := readStateFolder(folder, stateDir, state, slices.Contains(skim, state), instances, seen, duplicates)
+		var retry bool
+		items, retry, err = readStateFolder(items, folder, stateDir, state, slices.Contains(skim, state), instances, seen, duplicates)
 		folder.Close()
 		if err != nil || retry {
 			return nil, retry, err
 		}
-		items = append(items, stateItems...)
 	}
 	for id, states := range duplicates {
 		var still []string
@@ -718,13 +724,7 @@ func readTaskTreeOnce(root string, skim []string, instances bool) ([]Item, bool,
 			return nil, true, nil
 		}
 	}
-	sort.SliceStable(items, func(i, j int) bool {
-		si, sj := StateOrder(items[i].State), StateOrder(items[j].State)
-		if si != sj {
-			return si < sj
-		}
-		return items[i].ID < items[j].ID
-	})
+	// TaskStates is in lifecycle order and readStateEntries sorts each state by ID.
 	return items, false, nil
 }
 
@@ -847,7 +847,7 @@ func skimTaskEntry(folder *os.Root, stateDir, name, state string) (Item, bool, e
 // readStateFolder parses every task folder in one open state folder, recording ids in seen and
 // a second sighting in duplicates. retry reports a folder that moved away mid-read. With skim it
 // only checks that each folder holds a task.md, all a parse needs to count it as a task.
-func readStateFolder(folder *os.Root, stateDir, state string, skim, instances bool, seen map[string]string, duplicates map[string][]string) ([]Item, bool, error) {
+func readStateFolder(items []Item, folder *os.Root, stateDir, state string, skim, instances bool, seen map[string]string, duplicates map[string][]string) ([]Item, bool, error) {
 	entries, err := readStateEntries(folder)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, true, nil
@@ -871,9 +871,9 @@ func readStateFolder(folder *os.Root, stateDir, state string, skim, instances bo
 		ok   bool
 		err  error
 	}
-	var items []Item
+	items = slices.Grow(items, len(entries))
 	const batchSize = 128
-	parallel := state == StateDone && !skim && len(entries) >= 64
+	parallel := state == StateDone && len(entries) >= 64
 	var results []result
 	if parallel {
 		results = make([]result, min(len(entries), batchSize))
@@ -985,7 +985,6 @@ func ReadBacklog(root string) ([]Item, error) {
 			items = append(items, t)
 		}
 	}
-	sort.SliceStable(items, func(i, j int) bool { return items[i].ID < items[j].ID })
 	return items, nil
 }
 
@@ -1002,16 +1001,6 @@ func ScaffoldStateDirs(root string) error {
 		}
 	}
 	return nil
-}
-
-// StateOrder maps a state to its lifecycle index for sorting (unknown states sort last).
-func StateOrder(state string) int {
-	for i, s := range TaskStates {
-		if s == state {
-			return i
-		}
-	}
-	return len(TaskStates)
 }
 
 // StateLabel is a state's human-readable name with the on-disk sort prefix stripped

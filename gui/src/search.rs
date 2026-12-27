@@ -410,10 +410,11 @@ impl<'a> Take<'a> {
         Take { found, source, kept: 0, more: 0 }
     }
 
-    fn push(&mut self, hit: Hit) {
+    fn push(&mut self, text: &str, terms: &[String], hit: impl FnOnce(String, Range<usize>) -> Hit) {
         if self.kept < PER_SOURCE {
             self.kept += 1;
-            self.found.hits.push(hit);
+            let (snippet, mark) = snippet(text, terms);
+            self.found.hits.push(hit(snippet, mark));
         } else {
             self.more += 1;
         }
@@ -453,8 +454,7 @@ fn search_tasks(index: &mut Index, query: &Query, places: &[Where], stop: &Atomi
                 if !has_all(text, &query.terms) {
                     continue;
                 }
-                let (snippet, mark) = snippet(text, &query.terms);
-                take.push(Hit {
+                take.push(text, &query.terms, |snippet, mark| Hit {
                     source: Source::Tasks,
                     project: place.name.clone(),
                     title: task.title.clone(),
@@ -580,8 +580,7 @@ fn search_chats(index: &mut Index, query: &Query, places: &[Where], threads: &Pa
                 if !has_all(&text, &query.terms) {
                     continue;
                 }
-                let (snippet, mark) = snippet(&text, &query.terms);
-                take.push(Hit {
+                take.push(&text, &query.terms, |snippet, mark| Hit {
                     source: Source::Chats,
                     project: place.name.clone(),
                     title: title.clone(),
@@ -611,8 +610,7 @@ fn search_notes(query: &Query, places: &[Where], notes: &[Note], stop: &AtomicBo
         if !has_all(&note.text, &query.terms) {
             continue;
         }
-        let (snippet, mark) = snippet(&note.text, &query.terms);
-        take.push(Hit {
+        take.push(&note.text, &query.terms, |snippet, mark| Hit {
             source: Source::Notes,
             project: note.project.clone(),
             title: format!("Fork {}", note.fork),
@@ -697,8 +695,7 @@ fn search_commits(query: &Query, places: &[Where], stop: &AtomicBool, found: &mu
             if !has_all(&message, &query.terms) {
                 continue;
             }
-            let (snippet, mark) = snippet(&message, &query.terms);
-            take.push(Hit {
+            take.push(&message, &query.terms, |snippet, mark| Hit {
                 source: Source::Commits,
                 project: place.name.clone(),
                 title: subject.to_string(),
@@ -750,8 +747,7 @@ fn search_code(query: &Query, places: &[Where], stop: &AtomicBool, found: &mut F
                 continue;
             }
             let text = String::from_utf8_lossy(text);
-            let (snippet, mark) = snippet(&text, &query.terms);
-            take.push(Hit {
+            take.push(&text, &query.terms, |snippet, mark| Hit {
                 source: Source::Code,
                 project: place.name.clone(),
                 title: path.to_string(),

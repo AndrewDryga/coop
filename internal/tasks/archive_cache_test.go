@@ -376,7 +376,9 @@ func TestReadLargeArchiveInOrder(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := ReadTaskTree(root); err == nil || !strings.Contains(err.Error(), "task-004a is not a real directory") {
-		t.Fatalf("first bad entry: %v", err)
+	for _, read := range []func(string) ([]Item, error){ReadTaskTree, ReadOpenTaskTree} {
+		if _, err := read(root); err == nil || !strings.Contains(err.Error(), "task-004a is not a real directory") {
+			t.Fatalf("first bad entry: %v", err)
+		}
 	}
 }

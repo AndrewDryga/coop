@@ -3920,12 +3920,12 @@ impl WorldIndex {
             .collect();
         let mut twins: std::collections::HashMap<String, std::collections::HashMap<String, Vec<(String, SystemTime)>>> = Default::default();
         for p in &w.projects {
-            let mut by_id: std::collections::HashMap<&str, Vec<&Task>> = Default::default();
+            let mut first = std::collections::HashMap::with_capacity(p.tasks.len());
             for t in p.tasks.iter().filter(|t| t.state == TaskState::Done) {
-                by_id.entry(t.id.as_str()).or_default().push(t);
-            }
-            for (id, same) in by_id.into_iter().filter(|(_, same)| same.len() > 1) {
-                twins.entry(p.name.clone()).or_default().insert(id.to_string(), same.iter().map(|t| (t.path.clone(), t.closed_at())).collect());
+                if let Some(previous) = first.insert(t.id.as_str(), t) {
+                    let group = twins.entry(p.name.clone()).or_default().entry(t.id.clone());
+                    group.or_insert_with(|| vec![(previous.path.clone(), previous.closed_at())]).push((t.path.clone(), t.closed_at()));
+                }
             }
         }
         WorldIndex { revision: Some(w.revision), shipped, ideas, twins }
@@ -5943,9 +5943,11 @@ pub fn label_options(projects: &[Project], project: &str, have: &[String], typed
     for l in ordered.flat_map(|p| p.tasks.iter().chain(p.backlog.iter())).flat_map(|t| t.more.labels.iter()) {
         if !known.contains(l) && !have.contains(l) && l.contains(&typed) {
             known.push(l.clone());
+            if known.len() == 6 {
+                break;
+            }
         }
     }
-    known.truncate(6);
     if !typed.is_empty() && !known.contains(&typed) && !have.contains(&typed) {
         known.push(typed);
     }

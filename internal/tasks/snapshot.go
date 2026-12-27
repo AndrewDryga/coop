@@ -297,13 +297,6 @@ type ProjectSnapshot struct {
 	PendingReviews []PendingReview `json:"pending_reviews,omitempty"`
 }
 
-func snapshotTaskKey(queueID, taskID, root, id string) string {
-	if queueID != "" && taskID != "" {
-		return queueID + "\x00" + taskID
-	}
-	return filepath.Clean(root) + "\x00" + id
-}
-
 func appendSnapshotProblem(snapshot *ProjectSnapshot, scope string, err error) {
 	if err != nil {
 		snapshot.Problems = append(snapshot.Problems, scope+": "+err.Error())
@@ -361,7 +354,6 @@ func LargeArchive(root string) bool {
 // Keep completed IDs (including duplicates) for counts, dependencies and
 // ambiguous names, without reading their histories or loading their cards.
 func ReadActiveProjectSnapshot(repo string, roots []string) (ProjectSnapshot, []string) {
-	var archived []ProjectTaskSnapshot
 	var ids []string
 	counts := map[string]int{}
 	snapshot, unmatched := readProjectSnapshot(repo, roots, func(root string) ([]Item, error) {
@@ -371,7 +363,6 @@ func ReadActiveProjectSnapshot(repo string, roots []string) (ProjectSnapshot, []
 			if item.State == StateDone {
 				counts[root]++
 				ids = append(ids, item.ID)
-				archived = append(archived, ProjectTaskSnapshot{Queue: root, ID: item.ID, Item: item})
 			} else {
 				active = append(active, item)
 			}
@@ -384,10 +375,7 @@ func ReadActiveProjectSnapshot(repo string, roots []string) (ProjectSnapshot, []
 	for i, q := range snapshot.Queues {
 		snapshot.Queues[i].Counts.Done = counts[q.Root]
 	}
-	n := len(snapshot.Tasks)
-	snapshot.Tasks = append(snapshot.Tasks, archived...)
-	snapshot.FillStandings(roots)
-	snapshot.Tasks = snapshot.Tasks[:n]
+	snapshot.FillStandings()
 	return snapshot, ids
 }
 
@@ -475,7 +463,8 @@ func readProjectSnapshot(repo string, roots []string, readQueue func(string) ([]
 	}
 
 	sort.Strings(queueRoots)
-	taskIndexesByDurableKey := map[string][]int{}
+	type durableKey struct{ queue, task string }
+	taskIndexesByDurableKey := map[durableKey][]int{}
 	taskIndexesByReadableID := map[string][]int{}
 	for _, root := range queueRoots {
 		items, err := readQueue(root)
@@ -528,6 +517,7 @@ func readProjectSnapshot(repo string, roots []string, readQueue func(string) ([]
 		}
 		logs.Wait()
 		ownerOf := taskOwnerRecordsOf(root)
+		snapshot.Tasks = slices.Grow(snapshot.Tasks, len(items))
 		for i, item := range items {
 			// State is the name the counts use (in_progress), not the folder (10_in_progress); code
 			// that needs the folder reads Item.State.
@@ -540,7 +530,6 @@ func readProjectSnapshot(repo string, roots []string, readQueue func(string) ([]
 				UpdatedAt: item.Updated.UTC(), Decisions: taskDecisions(root, item),
 			}
 			view.StatePeriods, view.BlockedPeriods = histories[i].states, histories[i].blocks
-			key := snapshotTaskKey("", "", root, item.ID)
 			// The item was just read from this tree, so its owner record is checked against it
 			// rather than a fresh read of the whole tree per owned task, and its instance reuses the
 			// queue identity read above (ReadTaskInstance fails the same way without one). A claim made
@@ -553,7 +542,6 @@ func readProjectSnapshot(repo string, roots []string, readQueue func(string) ([]
 			if err == nil {
 				view.Task = &instance
 				view.QueueID = instance.Ref.QueueID
-				key = snapshotTaskKey(instance.Ref.QueueID, instance.Ref.TaskID, root, item.ID)
 			}
 			if item.State == StateInProgress {
 				// Only a HELD lock is a lease (busy or stalled); an unleased task carries no field.
@@ -594,8 +582,13 @@ func readProjectSnapshot(repo string, roots []string, readQueue func(string) ([]
 			}
 			position := len(snapshot.Tasks)
 			snapshot.Tasks = append(snapshot.Tasks, view)
-			taskIndexesByDurableKey[key] = append(taskIndexesByDurableKey[key], position)
-			taskIndexesByReadableID[item.ID] = append(taskIndexesByReadableID[item.ID], position)
+			if len(observations) != 0 {
+				if view.Task != nil {
+					key := durableKey{instance.Ref.QueueID, instance.Ref.TaskID}
+					taskIndexesByDurableKey[key] = append(taskIndexesByDurableKey[key], position)
+				}
+				taskIndexesByReadableID[item.ID] = append(taskIndexesByReadableID[item.ID], position)
+			}
 		}
 	}
 
@@ -612,7 +605,7 @@ func readProjectSnapshot(repo string, roots []string, readQueue func(string) ([]
 		}
 		var candidates []int
 		if ref.QueueID != "" && ref.TaskID != "" {
-			candidates = taskIndexesByDurableKey[snapshotTaskKey(ref.QueueID, ref.TaskID, "", ref.ID)]
+			candidates = taskIndexesByDurableKey[durableKey{ref.QueueID, ref.TaskID}]
 		} else if observation.Record.Fork == nil {
 			candidates = taskIndexesByReadableID[ref.ID]
 		}

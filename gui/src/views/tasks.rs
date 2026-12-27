@@ -2384,7 +2384,6 @@ struct Column<'a> {
     count: usize,
     tasks: &'a [At],
     empty: &'static str,
-    form: bool,
 }
 
 /// A task on the board: its project's place among the projects in view, whether it is an idea
@@ -2473,9 +2472,7 @@ fn board(key: BoardKey, projects: &[&Project]) -> Board {
     ideas.retain(pass);
     let shown: Vec<At> = all.iter().copied().filter(pass).collect();
     // The Project and Label views list open work, or a picked release's tasks, which are finished.
-    let open = |list: &[At]| -> Vec<At> {
-        list.iter().copied().filter(|a| key.shipped.is_some() || task(a).state != TaskState::Done).collect()
-    };
+    let open = shown.iter().copied().filter(|a| key.shipped.is_some() || task(a).state != TaskState::Done);
     // The tasks of each label, counted in one pass.
     let mut used: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
     for a in &all {
@@ -2514,7 +2511,7 @@ fn board(key: BoardKey, projects: &[&Project]) -> Board {
             .collect(),
         TaskGroup::Project => {
             let mut columns = vec![Vec::new(); projects.len()];
-            for a in open(&shown) {
+            for a in open {
                 columns[a.project as usize].push(a);
             }
             for tasks in &mut columns {
@@ -2526,10 +2523,20 @@ fn board(key: BoardKey, projects: &[&Project]) -> Board {
             columns
         }
         TaskGroup::Label => {
-            let open = open(&shown);
-            let mut columns: Vec<Vec<At>> =
-                labels.iter().map(|l| open.iter().copied().filter(|a| task(a).more.labels.contains(l)).collect()).collect();
-            columns.push(open.iter().copied().filter(|a| task(a).more.labels.is_empty()).collect());
+            let mut columns = vec![Vec::new(); labels.len() + 1];
+            for a in open {
+                let tags = &task(&a).more.labels;
+                if tags.is_empty() {
+                    columns[labels.len()].push(a);
+                }
+                for tag in tags {
+                    if let Ok(i) = labels.binary_search(tag)
+                        && columns[i].last() != Some(&a)
+                    {
+                        columns[i].push(a);
+                    }
+                }
+            }
             columns
         }
         TaskGroup::Timeline | TaskGroup::Screens => Vec::new(),
@@ -3105,7 +3112,6 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
                     count: lists.ideas.len(),
                     tasks: &lists.ideas,
                     empty: "No ideas saved",
-                    form: false,
                 });
             }
             for state in TaskState::ALL {
@@ -3126,17 +3132,12 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
                         TaskState::Blocked => "Nothing is blocked",
                         TaskState::Done => archive_notice.unwrap_or("Nothing finished yet"),
                     },
-                    form: false,
                 });
             }
         }
         TaskGroup::Project => {
-            // Projects with open tasks come first, each group in the sidebar's order: empty
-            // columns must not push the work off the page.
-            let mut order: Vec<_> = projects.iter().zip(&lists.columns).enumerate().collect();
-            order.sort_by_key(|(_, (_, tasks))| tasks.is_empty());
-            let any = order.iter().any(|(_, (_, tasks))| !tasks.is_empty());
-            for (i, (p, tasks)) in order {
+            let any = lists.columns.iter().any(|tasks| !tasks.is_empty());
+            for (i, (p, tasks)) in projects.iter().zip(&lists.columns).enumerate() {
                 // A project with nothing open has no column, unless none has.
                 if any && tasks.is_empty() {
                     continue;
@@ -3148,7 +3149,6 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
                     count: tasks.len(),
                     tasks,
                     empty: "No open task",
-                    form: false,
                 });
             }
         }
@@ -3163,7 +3163,6 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
                         count: tasks.len(),
                         tasks,
                         empty: "",
-                        form: false,
                     });
                 }
             }
@@ -3182,7 +3181,6 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
                     (true, false) => "No open task",
                     _ => "Every open task has a label",
                 },
-                form: false,
             });
         }
     }
@@ -3213,7 +3211,6 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
     let by_state = shell.task_group == TaskGroup::State;
     let drafts = shell.draft_cards(cx);
     let unmatched = unmatched && drafts.is_empty();
-    let one_project = projects.len() == 1;
     // Side panels can leave less space than a single card per column.
     // Leave room for a date and commit together in Done. Other columns
     // can stay narrower when a side panel is open.
@@ -3337,14 +3334,15 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
                         }
                     }),
             )
-            .when(in_view(ci), |d| d.child(
-                div()
+            .when(in_view(ci), |d| {
+                let scroll_key = format!("column-{}", col.key);
+                d.child(div()
                     .id(("column", ci))
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
                     // Up and Down bring the card they open into view.
-                    .track_scroll(&shell.scroll(&format!("column-{}", col.key)).handle)
+                    .track_scroll(&shell.scroll(&scroll_key).handle)
                     .pr(px(theme::SPACE_12)) // room for the scrollbar beside the cards
                     .pb(px(theme::SPACE_24))
                     .flex()
@@ -3356,13 +3354,13 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
                             .flex()
                             .flex_col()
                             .gap(px(theme::SPACE_8))
-                            .child(draft_card(d, shell.task_group != TaskGroup::Project && d.project.as_deref().is_none_or(|name| names_project(w, &shell.scope, name, one_project)), cx))
+                            .child(draft_card(d, shell.task_group != TaskGroup::Project && d.project.as_deref().is_none_or(|name| names_project(w, &shell.scope, name, one)), cx))
                             .when(shell.draft_asking == Some(d.at), |c| c.child(discard_draft_card(shell, d, Some(d.at), cx)))
                     }))
-                    .children(col.tasks.iter().take(shell.rows_shown(&format!("column-{}", col.key), cards_page, col.tasks.len()))
+                    .children(col.tasks.iter().take(shell.rows_shown(&scroll_key, cards_page, col.tasks.len()))
                         .enumerate().map(|(i, a)| {
                         let (p, t) = a.of(&projects);
-                        let ring = shell.step_row(ListStep::Task(p.name.clone(), t.id.clone()), &format!("column-{}", col.key), col_drafts.len() + i);
+                        let ring = shell.step_row(ListStep::Task(p.name.clone(), t.id.clone()), &scroll_key, col_drafts.len() + i);
                         let picked = shell.picked.iter().any(|(project, id)| *project == p.name && *id == t.id);
                         let on = picked || selected.as_ref().is_some_and(|(project, id)| *project == p.name && *id == t.id);
                         let it = card(Some(shell), w, p, t, CardStyle { labeled: shell.task_group != TaskGroup::Project && names_project(w, &shell.scope, &p.name, one), show_state: !by_state, on, picked, column: &col.key }, Some(cx));
@@ -3378,7 +3376,7 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
                             .into_any_element()
                         }
                     }))
-                    .when(col.tasks.is_empty() && col_drafts.is_empty() && !col.form, |d| {
+                    .when(col.tasks.is_empty() && col_drafts.is_empty(), |d| {
                         // An empty queue offers the way to fill it.
                         // So does a board whose only column is empty: no task is open in this scope.
                         let fill = !filtering && (col.key == format!("s{}", TaskState::Todo.index()) || count == 1);
@@ -3391,8 +3389,9 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
                         d.child(div().min_h(px(64.)).flex_none().flex().flex_col().items_center().justify_center().gap(px(theme::SPACE_8)).py(px(theme::SPACE_12)).rounded(px(theme::RADIUS_10)).border_1().border_dashed().border_color(theme::border_outline()).type_base().text_color(theme::muted()).child(if filtering { archive_notice.unwrap_or("Nothing matches") } else { col.empty })
                             .when_some(blank, |d, name| d.child(super::preview::set_up_button(crate::controls::ButtonSize::SMALL, &name, cx))))
                     })
-                    .scrolled(&shell.scroll(&format!("column-{}",col.key))),
-            ))
+                    .scrolled(&shell.scroll(&scroll_key)),
+                )
+            })
     });
 
     // Built now, so the board knows whether the arrows are on one of its cards.
@@ -3528,11 +3527,9 @@ fn label_field(shell: &Shell, w: &World, labels: &[String], boxed: bool, window:
     let focused = focus.is_focused(window);
     let offers = if focused { shell.label_offers(w, cx) } else { Vec::new() };
     let pick = shell.label_pick.min(offers.len().saturating_sub(1));
-    let typed = label_name(&shell.label_input.read(cx).text());
-    let known: Vec<&String> =
-        w.projects.iter().flat_map(|p| p.tasks.iter().chain(p.backlog.iter())).flat_map(|t| t.more.labels.iter()).collect();
     let to_focus = focus.clone();
-    let list = (focused && !offers.is_empty()).then(|| {
+    let list = (!offers.is_empty()).then(|| {
+        let typed = label_name(&shell.label_input.read(cx).text());
         gpui::deferred(
             div()
                 .absolute()
@@ -3552,7 +3549,8 @@ fn label_field(shell: &Shell, w: &World, labels: &[String], boxed: bool, window:
                 .shadow(theme::shadow_float())
                 .children(offers.iter().enumerate().map(|(i, offer)| {
                     let label = offer.clone();
-                    let new = *offer == typed && !known.contains(&offer);
+                    let new = *offer == typed
+                        && !w.projects.iter().flat_map(|p| p.tasks.iter().chain(p.backlog.iter())).any(|t| t.more.labels.contains(offer));
                     div()
                         .id(("label-offer", i))
                         .h(px(24.))
@@ -6924,6 +6922,9 @@ pub(super) fn rich_view(
 /// line with no number is the note about the fork as a whole. `None` for any other message.
 /// A review sent before the conversation showed a short form is read from its full text.
 pub fn review_lines(text: &str) -> Option<Vec<(String, String, String)>> {
+    if !text.contains('#') {
+        return None;
+    }
     let old = text.starts_with("I reviewed the commits in this fork") || text.starts_with("About the commits in this fork");
     let body = if old {
         text.split("\nChange only what the comments ask").next().unwrap_or(text).split("\nAnswer each numbered item").next().unwrap_or(text)
@@ -7198,7 +7199,7 @@ fn talk_rows(
     let version_of = thread.versions(rev);
     for pair in said.windows(2) {
         let (Item::Agent(text), Item::You(reply)) = (&items[pair[0]], &items[pair[1]]) else { continue };
-        if !crate::markdown::has_ask(text) || !reply.starts_with("> ") {
+        if !reply.starts_with("> ") || !crate::markdown::has_ask(text) {
             continue;
         }
         let Some((answers, rest)) = crate::markdown::answers(reply) else { continue };
@@ -11852,6 +11853,16 @@ mod board_tests {
         let made = board(key(&[&p], "", TaskGroup::State), &[&p]);
         assert_eq!(made.labels, vec!["api".to_string(), "ux".to_string()], "a done task's label is not offered");
         assert_eq!(made.counts, vec![1, 2]);
+        let grouped = board(key(&[&p], "", TaskGroup::Label), &[&p]);
+        assert_eq!(grouped.columns.iter().map(Vec::len).collect::<Vec<_>>(), [1, 2, 0]);
+    }
+
+    #[test]
+    fn label_offers_keep_the_typed_match_past_the_first_six() {
+        let mut p = Project::default();
+        p.tasks.push(task("a", TaskState::Todo, &["ab", "ab", "ac", "ad", "ae", "af", "ag", "ah"]));
+        p.backlog.push(task("b", TaskState::Todo, &["a"]));
+        assert_eq!(label_options(&[p], "", &["ac".into()], "a"), ["ab", "ad", "ae", "af", "ag", "ah", "a"]);
     }
 
     #[test]
