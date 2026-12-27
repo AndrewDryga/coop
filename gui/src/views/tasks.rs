@@ -7101,7 +7101,7 @@ fn build_notice(text: &str) -> bool {
 }
 
 fn rebuild_failed(text: &str) -> bool {
-    text.starts_with("⚠ **co:op could not rebuild this project's box.**") && !text.contains("\n\n⚠ ")
+    text.starts_with("⚠ **co:op could not rebuild this project's box.**") && !text.contains("\n\n⚠ ") // text: exact ACP title
 }
 
 fn build_card(
@@ -7819,7 +7819,7 @@ pub fn said(
                         .tipped(format!("Copy checkout ID {key}"))
                         .on_click(cx.listener(move |this, _, _, cx| this.copy(&key, cx)))
                         .into_any_element()
-                } else if text == "**Rebuilding this project's box.**\n\nYour approved build files did not change, so this needs nothing from you. Your messages go out once it is ready." {
+                } else if text == "**Rebuilding this project's box.**\n\nYour approved build files did not change, so this needs nothing from you. Your messages go out once it is ready." { // text: exact ACP rebuild message
                     quiet_line(Glyph::Boxes, "Rebuilding the box…".into()).into_any_element()
                 } else if text.starts_with("**Starting this project's box.**") { // text: coop's own title, matched
                     // coop's two paragraphs say one thing: one quiet line.
