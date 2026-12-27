@@ -1216,6 +1216,18 @@ The read-only name table lives as long as the programs using it. The controller 
 and pins its named maps separately, so recovery never needs to reopen compiler-generated data.
 The final depth bound stays adjacent to the indexed store after `bpf_loop`.
 
+The Unicode table builder verifies that decomposition is complete and that each
+changed scalar after decomposition folds to decomposed starters. Folding can
+split a run of combining marks without reordering its members. A table that
+breaks this invariant fails generation. This lets every path guard omit a
+second decomposition. Keep device selection separate from both path walks so
+the verifier can merge the inode and parent cases first.
+
+The single-use Apple VM loads the shared maps and control programs once. Up
+to four workers load disjoint sets of hooks using those same map descriptors.
+All workers must succeed before serial attachment. Admission still requires
+the complete hook inventory. Docker and single-CPU guests load serially.
+
 An exact task reference to each inode owner and the controller detects their deaths. Pinned links survive it and deny
 all access on admitted share devices until retirement. The unprivileged workload gets no BPF
 capability or cgroup control. Its fixed read-only guard checks the VM boot identity before
@@ -1478,6 +1490,7 @@ Check the exact target inside a real service, including a second session.
 
 ## Changelog
 
+- 2026-12-27 — Measured individual Apple guard costs and checked VM admission after parallel loading.
 - 2026-12-27 — Removed the per-run Unicode copy and overlapped Apple tag release with guard loading.
 
 - 2026-12-26 — Bound provider test cleanup to the disposable home across child exits.

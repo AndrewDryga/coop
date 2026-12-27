@@ -150,10 +150,75 @@ static int matching_guards(void) {
     return !memchr(seen,0,sizeof(seen));
 }
 
-static int load_guards(const char *root) {
+#ifdef FS_VM
+#include <pthread.h>
+/* Each guest has its own verifier. Load the control programs and maps
+ * first, then split independent hooks across CPUs with those exact maps.
+ * Only the initializing thread attaches, after all workers succeed. */
+struct guard_batch {
+    struct bpf_object *obj;
+    pthread_t thread;
+    int result;
+};
+static struct guard_batch batches[4];
+static unsigned batch_count;
+
+static void *load_batch(void *arg) {
+    struct guard_batch *batch=arg;
+    batch->result=bpf_object__load(batch->obj);
+    return NULL;
+}
+
+static int load_vm(const char *file) {
+    long cpus=sysconf(_SC_NPROCESSORS_ONLN);
+    if(cpus<2)return bpf_object__load(object);
+    batch_count=cpus>4?4:(unsigned)cpus;
+    struct bpf_program *prog;
+    bpf_object__for_each_program(prog,object)
+        if(!strncmp(bpf_program__name(prog),"guard_",6)&&bpf_program__set_autoload(prog,0))return -1;
+    if(bpf_object__load(object))return -1;
+    for(unsigned i=0;i<batch_count;i++) {
+        struct bpf_object *obj=bpf_object__open_file(file,NULL);
+        if(!obj)return -1;
+        batches[i].obj=obj;
+        struct bpf_map *map;
+        bpf_object__for_each_map(map,obj) {
+            struct bpf_map *shared_map=bpf_object__find_map_by_name(object,bpf_map__name(map));
+            if(!shared_map||bpf_map__reuse_fd(map,bpf_map__fd(shared_map)))return -1;
+        }
+        unsigned n=0;
+        bpf_object__for_each_program(prog,obj) {
+            int selected=!strncmp(bpf_program__name(prog),"guard_",6)&&n++%batch_count==i;
+            if(bpf_program__set_autoload(prog,selected))return -1;
+        }
+    }
+    unsigned started=0;
+    int err=0;
+    while(started<batch_count) {
+        struct guard_batch *batch=&batches[started];
+        err=pthread_create(&batch->thread,NULL,load_batch,batch);
+        if(err)break;
+        started++;
+    }
+    for(unsigned i=0;i<started;i++) {
+        int rc=pthread_join(batches[i].thread,NULL);
+        if(!err)err=rc?rc:-batches[i].result;
+    }
+    if(err){errno=err;return -1;}
+    return 0;
+}
+#endif
+
+static int load_guards(const char *root,int vm) {
     struct bpf_object_open_opts options={.sz=sizeof(options),.kernel_log_buf=verifier_log,.kernel_log_size=sizeof(verifier_log)};
     if(validate_hooks())return -1;
-    object=bpf_object__open_file(ioctl_attrs?"/usr/local/libexec/coop-fs/ioctl.o":"/usr/local/libexec/coop-fs/filter.o",&options);
+    const char *file=ioctl_attrs?"/usr/local/libexec/coop-fs/ioctl.o":"/usr/local/libexec/coop-fs/filter.o";
+    object=bpf_object__open_file(file,&options);
+#ifdef FS_VM
+    if(vm) {
+        if(!object||!matching_guards()||load_vm(file))return -1;
+    } else
+#endif
     if(!object||!matching_guards()||bpf_object__load(object))return -1;
     struct bpf_program *inspect=bpf_object__find_program_by_name(object,"hierarchy_root");
     uint64_t ancestors[64]={0};struct bpf_test_run_opts run={.sz=sizeof(run),.ctx_in=ancestors,.ctx_size_in=sizeof(ancestors)};
@@ -194,7 +259,15 @@ static int attach_guards(void) {
     bpf_object__for_each_program(program,object) {
         if(strncmp(bpf_program__name(program),"guard_",6))continue;
         if(nattached>=32){errno=E2BIG;return -1;}
-        struct bpf_link *link=bpf_program__attach_lsm(program);if(!link)return -1;
+        struct bpf_program *guard=program;
+#ifdef FS_VM
+        if(batch_count) {
+            struct bpf_object *obj=batches[nattached%batch_count].obj;
+            guard=bpf_object__find_program_by_name(obj,bpf_program__name(program));
+            if(!guard||bpf_program__fd(guard)<0)return -1;
+        }
+#endif
+        struct bpf_link *link=bpf_program__attach_lsm(guard);if(!link)return -1;
         attached[nattached]=link;
         if(path_at(link_paths[nattached],pin_directory,bpf_program__name(program))||bpf_link__pin(link,link_paths[nattached]))return -1;
         nattached++;
@@ -206,7 +279,7 @@ static int install_controller(const char *root,const char *boot) {
     if(!owned_name(root,"coop-fs-controller-") || strlen(boot)!=36 || kernel_filesystems())return -1;
     char path[PATH_MAX];if(controller_path(path,root)||(!systemd_slices()&&mkdir(path,0700)))return -1;
     group=open(path,O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);if(group<0||empty_group(group))return -1;
-    if(load_guards(root))return -1;
+    if(load_guards(root,0))return -1;
     FILE *out=fopen("/state/birth.json.new","wx");if(!out)return -1;
     if(controller_birth(out,root,boot)){fclose(out);return -1;}
     if(sync_output(out,"/state/birth.json.new","/state/birth.json"))return -1;
@@ -539,7 +612,8 @@ static int vm_owner(const char *name) {
     struct stat st;
     if(group<0||empty_group(group)||fstat(group,&st))return -1;
     custody_phase="load VM guards";
-    if(load_guards("coop")||attach_guards()||nattached!=sizeof(hooks)/sizeof(hooks[0]))return -1;
+    if(load_guards("coop",1)||attach_guards()||nattached!=sizeof(hooks)/sizeof(hooks[0]))return -1;
+    for(unsigned i=0;i<batch_count;i++)bpf_object__close(batches[i].obj);
     int outer[4];
     for(int i=0;i<4;i++) {
         char namebuf[64];snprintf(namebuf,sizeof(namebuf),"%s_template",policy_names[i]);

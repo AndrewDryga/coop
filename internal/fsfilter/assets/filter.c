@@ -272,18 +272,17 @@ static long normalize_step(u32 i, void *data) {
         struct rune_mapping *value = lookup(&runes, &rune);
         u32 n = value ? (folding ? value->nfold : value->ndecomposition) : 0;
         if (n > 4) { c->error = 1; return 1; }
-        if (!n) {
-            int next = folding ? (count < MAX_RUNES ? (s->output[count] = rune, count + 1) : -1) : ordered_append(s, count, rune);
-            if (next < 0) { c->error = 1; return 1; }
-            count = next;
-        } else {
-            for (u32 j = 0; j < 4; j++) {
-                if (j >= n) break;
-                u32 r = folding ? value->fold[j] : value->decomposition[j];
-                int next = folding ? (count < MAX_RUNES ? (s->output[count] = r, count + 1) : -1) : ordered_append(s, count, r);
+        for (u32 j = 0; j < 4; j++) {
+            u32 r = rune;
+            if (value && n) r = folding ? value->fold[j] : value->decomposition[j];
+            if (count >= MAX_RUNES) { c->error = 1; return 1; }
+            if (folding) s->output[count++] = r;
+            else {
+                int next = ordered_append(s, count, r);
                 if (next < 0) { c->error = 1; return 1; }
                 count = next;
             }
+            if (j + 1 >= n) break;
         }
         c->count = count;
         return 0;
@@ -399,8 +398,6 @@ __attribute__((noinline)) int name_key(
     if (n < 0) return -1;
     if (c.nonascii && fold) n = normalize(s, n, 1);
     if (n < 0) return -1;
-    if (c.nonascii && normalize_names) n = normalize(s, n, 0);
-    if (n < 0) return -1;
     struct hash_context h = {s, SEED_A, SEED_B, n, !c.nonascii && fold};
     if (s->capture) {
         h.text = task_storage(&spelling, current_task(), 0, BPF_LOCAL_STORAGE_GET_F_CREATE);
@@ -509,18 +506,23 @@ static long path_step(u32 n, void *data) {
     return 0;
 }
 
+/* Collapse the inode and parent alternatives before verifying both walks. */
+NOINLINE int managed_device(struct dentry *d, struct policy *policy) {
+    struct inode *inode = d->d_inode;
+    struct dentry *parent = d->d_parent;
+    if (!inode && parent) inode = parent->d_inode;
+    if (!inode) return 0;
+    u32 device = inode->i_sb->s_dev;
+    return lookup(policy->devices, &device) != 0;
+}
+
 NOINLINE int access(struct dentry *d, int operation, struct policy *policy) {
     if (!d) return 1;
     /* BLIND only lets an operation reach a file named like a secret that the launch did not capture;
      * captured protection never relaxes for it. */
     int blind = operation & (BLIND|STAT);
     operation &= ~BLIND;
-    struct inode *inode = d->d_inode;
-    struct dentry *parent = d->d_parent;
-    if (!inode && parent) inode = parent->d_inode;
-    if (!inode) return 1;
-    u32 device = inode->i_sb->s_dev;
-    if (!lookup(policy->devices, &device)) return 1;
+    if (!managed_device(d, policy)) return 1;
     if (!(owner_alive(policy->id) && owner_alive(0))) return denied(d, operation, 1);
     struct walk_context c = {policy->objects, d, 0, 0, 0, 0, operation, 0, 1};
     if (loop(MAX_DEPTH, walk_step, &c, 0) < 0 || c.result < 0) return denied(d, operation, 3);

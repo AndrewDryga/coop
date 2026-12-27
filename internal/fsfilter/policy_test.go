@@ -128,7 +128,7 @@ func TestUnicodeTableMatchesCanonicalCaselessReference(t *testing.T) {
 		return out
 	}
 	check := func(s string) {
-		got := string(apply(apply(apply([]rune(s), false), true), false))
+		got := string(apply(apply([]rune(s), false), true))
 		want := NormalizeName(s, Profile{Normalize: true, Fold: true})
 		if got != want {
 			t.Fatalf("normalization %q: got %q want %q", s, got, want)

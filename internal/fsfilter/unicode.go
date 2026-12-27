@@ -86,5 +86,22 @@ func UnicodeTable() (map[uint32]RuneMapping, error) {
 			table[uint32(r)] = value
 		}
 	}
+	// The kernel folds already ordered NFD without decomposing again.
+	// A changed scalar can split a combining run, but must never join
+	// two runs or introduce a new mark. Fail the build on Unicode drift.
+	for r, v := range table {
+		for _, d := range v.Decomposition[:v.NDecomposition] {
+			if table[d].NDecomposition != 0 {
+				return nil, fmt.Errorf("incomplete filesystem decomposition: U+%04X", r)
+			}
+		}
+		if v.NDecomposition == 0 {
+			for _, f := range v.Fold[:v.NFold] {
+				if table[f].NDecomposition != 0 || table[f].CCC != 0 {
+					return nil, fmt.Errorf("filesystem fold requires reordering: U+%04X", r)
+				}
+			}
+		}
+	}
 	return table, nil
 }
