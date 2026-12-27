@@ -173,7 +173,7 @@ func (d *workerDraft) open(ctx context.Context, parent string, id forkspace.Iden
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
-	var freshStage string
+	var freshStage, preparing string
 	d.resumed = err == nil
 	if worker.expected != "" && !d.resumed {
 		return nil, errors.New("worker publication is missing its checkout")
@@ -203,6 +203,9 @@ func (d *workerDraft) open(ctx context.Context, parent string, id forkspace.Iden
 			if err != nil {
 				if _, e := d.state.Lstat(workerDraftFile); errors.Is(e, os.ErrNotExist) {
 					err = errors.Join(err, d.state.RemoveAll(name))
+					if preparing != "" {
+						_ = d.state.Remove(preparing)
+					}
 					if freshStage != "" {
 						err = errors.Join(err, d.state.RemoveAll(freshStage))
 					}
@@ -251,6 +254,14 @@ func (d *workerDraft) open(ctx context.Context, parent string, id forkspace.Iden
 		if worker.session != nil && editorKind(worker.session.Kind) && !g.FolderSession() {
 			d.record.BuildOutput, err = editorBuildOutput(ctx, parent)
 			if err != nil {
+				return nil, err
+			}
+		}
+		if worker.session != nil {
+			// Only this pre-writer window is safe to collect after a crash.
+			// Missing draft.json alone could also mean interrupted retirement.
+			preparing = preparingMarker(d.record.Name, rootID)
+			if err := d.state.Mkdir(preparing, 0700); err != nil {
 				return nil, err
 			}
 		}
@@ -357,6 +368,12 @@ func (d *workerDraft) open(ctx context.Context, parent string, id forkspace.Iden
 		}
 		d.record.Root, d.record.Git = rootID, gitID
 		d.record.Withheld, d.record.Shares = *withheld, shares.paths
+		if preparing != "" {
+			if err := d.state.Remove(preparing); err != nil {
+				return nil, err
+			}
+			preparing = ""
+		}
 		if err := d.write(); err != nil {
 			return nil, err
 		}

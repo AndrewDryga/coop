@@ -173,7 +173,17 @@ func openSessionDraft(cfg *config.Config, rt runtime.Runtime, spec RunSpec, chec
 	if spec.Workdir != "" {
 		run.Workdir = spec.Workdir
 	}
-	if checkpoint.Name == "" && rawRecovery(spec) && spec.ForkName == "" && !g.draft.resumed && !g.draft.borrowed {
+	if checkpoint.Name == "" && (rawRecovery(spec) || spec.ActivityKind == forkspace.ExecutionACP) && spec.ForkName == "" && !g.draft.resumed && !g.draft.borrowed {
+		// Include empty mount points in the baseline. The normal mount pass
+		// still reviews the current policy before launching the box.
+		if spec.ActivityKind == forkspace.ExecutionACP && len(g.private) > 0 {
+			hidden := NewShadowDecider(run.Repo)
+			for _, folder := range g.private {
+				if err := preparePrivateFolder(run.Repo, folder, hidden); err != nil {
+					return nil, RunSpec{}, checkpoint, errors.Join(err, g.Close())
+				}
+			}
+		}
 		g.draft.initial = inventoryCommand(spec.Ctx, g.root)
 	}
 	checkpoint.Name = g.draft.record.Name

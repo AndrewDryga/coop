@@ -17,7 +17,7 @@ import (
 
 // Live source scans intentionally omit ignored files and Git stores. Neither
 // a clean index nor an empty publication proves that a checkout is disposable.
-// Keep a bounded, in-memory inventory for one fresh, local raw command only.
+// Keep a bounded, in-memory inventory for one fresh local command or editor.
 type commandEntry struct {
 	id                fileIdentity
 	changed, modified unix.Timespec
@@ -211,7 +211,19 @@ func (g *GateCheckout) CloseIdleCommand(ctx context.Context) error {
 		return nil
 	}
 	defer stage.Close()
-	names, err := stage.Readdirnames(3)
+	names, err := stage.Readdirnames(4)
+	// The task journal can leave an empty lock file on a read-only turn.
+	if slices.Contains(names, "task-requests.lock") {
+		f, openErr := safefile.OpenRegular(stage, "task-requests.lock")
+		if openErr != nil {
+			return nil
+		}
+		defer f.Close()
+		if info, statErr := f.Stat(); statErr != nil || info.Size() != 0 || unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB) != nil {
+			return nil
+		}
+		names = slices.DeleteFunc(names, func(n string) bool { return n == "task-requests.lock" })
+	}
 	slices.Sort(names)
 	if err != nil || !slices.Equal(names, []string{"common.json", localJournal}) {
 		return nil

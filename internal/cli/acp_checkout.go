@@ -240,11 +240,17 @@ func (a *app) finishEditor(cleanup error, reload bool) (key string, err error) {
 	case err != nil:
 		return key, err
 	}
-	if s.resumed || g.HasSessionGitWork(s.initial) {
+	keep := s.resumed || g.HasSessionGitWork(s.initial)
+	if keep {
 		ui.Note("Reopen this private checkout with coop shell --resume-checkout %s", s.key)
 	}
 	if s.fork == nil {
 		a.signSession(s.project, commits)
+		if !keep && commits.Tip == commits.Base {
+			if err := g.CloseIdleCommand(ctx); err != nil {
+				return key, err
+			}
+		}
 	}
 	return key, nil
 }

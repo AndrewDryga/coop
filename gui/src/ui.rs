@@ -15889,7 +15889,7 @@ pub fn need_row_in(
         NeedRoute::Approval if n.action == "Add rules" => "Opens the rules co:op adds for the services, to approve.".to_string(),
         NeedRoute::Approval => "Opens the request, with what it adds and removes.".to_string(),
         NeedRoute::SignIn(target) => format!("Opens the sign-in for {target} in the panel below."),
-        NeedRoute::Storage => "Opens this Mac's storage settings, which show what fills the disk. co:op deletes nothing.".to_string(),
+        NeedRoute::Storage => "Opens this Mac's storage settings, which show what fills the disk.".to_string(),
         NeedRoute::Secret(name) => format!("Opens the form where you type the value for {name}. No agent sees it."),
         NeedRoute::Page(Page::Accounts) => "Opens the Accounts page, where you choose the agent to sign in to.".to_string(),
         NeedRoute::Page(page) => format!("Opens the {} page.", page.title()),

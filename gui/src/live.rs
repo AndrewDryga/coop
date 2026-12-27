@@ -113,7 +113,7 @@ fn run(program: &Path, args: &[&str], cwd: Option<&str>) -> Option<String> {
         cmd.current_dir(dir);
     }
     // A stalled status process must release its slot for the next project.
-    let out = if args == [STATUS, "--json"] { crate::git::output_within(cmd, Duration::from_secs(30)) } else { cmd.output() }.ok()?;
+    let out = if args == [STATUS, "--json"] || args == [STATUS, "--storage"] { crate::git::output_within(cmd, Duration::from_secs(30)) } else { cmd.output() }.ok()?;
     // Usage still prints the per-account errors when no quota could be read.
     let usage_error = args == ["usage", "--json"] && out.status.code() == Some(1);
     (out.status.success() || usage_error).then(|| output_text(out.stdout))
@@ -701,6 +701,7 @@ struct Parts {
     offline: bool,
     /// The free bytes on the fullest disk that holds a project or the container runtime's data.
     free_disk: Option<u64>,
+    checkout_storage: Option<CheckoutStorage>,
     loadout: Arc<crate::loadout::Loadout>,
     /// coop listed no project when the window opened.
     fresh: bool,
@@ -787,12 +788,23 @@ fn fullest(free: impl Iterator<Item = Option<u64>>) -> Option<u64> {
 /// Watches the free space of the disks that hold the projects and the container runtime's data,
 /// once a minute. Every runtime keeps its data in the home folder. Nothing is deleted or cleaned.
 fn disk_loop(live: Arc<Live>) {
+    let mut next_storage = Instant::now() + Duration::from_secs(10);
     loop {
         let mut paths = live.parts.lock().unwrap_or_else(|e| e.into_inner()).known_paths.clone();
         paths.extend(std::env::var("HOME").ok());
         let free = free_disk(&paths);
         if free != live.parts.lock().unwrap_or_else(|e| e.into_inner()).free_disk {
             live.update_aux(|parts| parts.free_disk = free);
+        }
+        // Walking older checkouts can cost much more than reading free space.
+        if Instant::now() >= next_storage {
+            let storage = live.coop(&[STATUS, "--storage"], None).and_then(|s| serde_json::from_str(&s).ok());
+            if storage.is_some() {
+                next_storage = Instant::now() + Duration::from_secs(30 * 60);
+            }
+            if storage != live.parts.lock().unwrap_or_else(|e| e.into_inner()).checkout_storage {
+                live.update_aux(|parts| parts.checkout_storage = storage);
+            }
         }
         std::thread::sleep(Duration::from_secs(60));
     }
@@ -1422,6 +1434,7 @@ fn publish(parts: &mut Parts, w: &mut World, change: Change) {
     });
     w.offline = parts.offline;
     w.free_disk = parts.free_disk;
+    w.checkout_storage = parts.checkout_storage;
     w.loadout = parts.loadout.clone();
     (w.runtime_down, w.notes) = plain_notes(&parts.notes, parts.offline);
     w.projects_interrupted = parts.notes.iter().any(|(source, _)| *source == "projects");

@@ -12,7 +12,7 @@ import (
 )
 
 func TestSessionIdleCommand(t *testing.T) {
-	for _, scenario := range []string{"unchanged", "plain folder", "replace refs", "ignored", "unreachable", "same size", "displaced", "late write", "unconfirmed", "agent", "resume"} {
+	for _, scenario := range []string{"unchanged", "editor", "editor save", "plain folder", "replace refs", "ignored", "unreachable", "same size", "displaced", "late write", "unconfirmed", "agent", "resume"} {
 		t.Run(scenario, func(t *testing.T) {
 			host, _, _, _ := sourcePair(t)
 			if scenario == "replace refs" {
@@ -26,15 +26,25 @@ func TestSessionIdleCommand(t *testing.T) {
 			cfg := &config.Config{ConfigDir: t.TempDir(), LocalDir: t.TempDir()}
 			spec := RunSpec{Repo: host, ActivityRepo: host, ActivityKind: forkspace.ExecutionInteractive, Ctx: ctx}
 			spec.AgentCommand = scenario == "agent"
+			if scenario == "editor" || scenario == "editor save" {
+				spec.ActivityKind = forkspace.ExecutionACP
+				spec.Cache = true
+				putHostFile(t, host, ".agent/project.yaml", "box:\n  private: [gui/target]\n", 0600)
+			}
 			g, run, checkpoint, err := OpenSessionCheckout(cfg, runtime.Runtime{}, spec, SessionCheckpoint{})
 			if err != nil {
 				t.Fatal(err)
 			}
 			defer g.Close()
+			if spec.Cache {
+				if _, err := privateFolderMounts(run, []string{"gui/target"}, "/workspace"); err != nil {
+					t.Fatal(err)
+				}
+			}
 			switch scenario {
 			case "replace refs":
 				localFixtureGit(t, run.Repo, "replace", "HEAD", "HEAD^")
-			case "ignored":
+			case "ignored", "editor save":
 				putHostFile(t, run.Repo, ".private/keep", "kept", 0600)
 			case "unreachable":
 				localFixtureGit(t, run.Repo, "hash-object", "-w", ".git/config")
@@ -87,7 +97,7 @@ func TestSessionIdleCommand(t *testing.T) {
 					t.Fatal("lost private replacement or copied it to the host")
 				}
 			}
-			if scenario == "unchanged" || scenario == "plain folder" {
+			if scenario == "unchanged" || scenario == "editor" || scenario == "plain folder" {
 				if _, keyErr := os.Lstat(filepath.Dir(run.Repo)); !os.IsNotExist(keyErr) {
 					t.Fatalf("expected empty key directory to be removed, got %v", keyErr)
 				}

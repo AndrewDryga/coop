@@ -3853,6 +3853,18 @@ pub fn review_counts(comments: &[Comment]) -> (usize, usize, usize) {
     (changes, asks, replies)
 }
 
+#[derive(Clone, Copy, PartialEq, serde::Deserialize)]
+pub struct CheckoutStorage {
+    pub saved: u64,
+    pub reclaimable: u64,
+}
+
+impl CheckoutStorage {
+    pub fn summary(self) -> String {
+        format!("{} saved · {} reclaimable", fmt_bytes(self.saved as f64), fmt_bytes(self.reclaimable as f64))
+    }
+}
+
 #[derive(Default)]
 pub struct World {
     pub revision: u64,
@@ -3898,6 +3910,7 @@ pub struct World {
     /// The free bytes on the fullest disk that holds the projects or the container runtime's data,
     /// once read.
     pub free_disk: Option<u64>,
+    pub checkout_storage: Option<CheckoutStorage>,
     /// The MCP and SSH servers agents are given, with their counted use.
     pub loadout: std::sync::Arc<crate::loadout::Loadout>,
     pub boxes_loaded: bool,

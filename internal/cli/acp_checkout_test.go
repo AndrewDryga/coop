@@ -38,6 +38,9 @@ func TestEditorLeaseProcess(t *testing.T) {
 		if run.Repo == repo || run.Workdir != repo {
 			t.Fatal("editor paths changed")
 		}
+		if spec.SupervisorID == "unused" {
+			return
+		}
 		file := filepath.Join(run.Repo, "source")
 		if spec.SupervisorID == "first" {
 			if err := os.WriteFile(file, []byte("staged"), 0644); err != nil {
@@ -68,7 +71,7 @@ func TestEditorLeaseProcess(t *testing.T) {
 	const docker = `#!/bin/sh
 case " $* " in
   *' ps '*|*' network ls '*|*' volume ls '*) exit 0;;
-  *' container ls --all --no-trunc --format {{.ID}} --filter label=coop.sup=second ') exit 0;;
+  *' container ls --all --no-trunc --format {{.ID}} --filter label=coop.sup=second '*|*'label=coop.sup=unused ') exit 0;;
   *) exit 2;;
 esac
 `
@@ -83,7 +86,7 @@ esac
 	}
 	cfg.RepoOverride = repo
 	var key string
-	for _, id := range []string{"first", "second"} {
+	for _, id := range []string{"unused", "first", "second"} {
 		a := &app{cfg: cfg, rt: rt}
 		if key != "" {
 			a.acpResume = &acpctl.ResumeState{Checkout: key}
@@ -131,6 +134,13 @@ esac
 		next, err := a.finishEditor(nil, id == "first")
 		if err != nil || next == "" || key != "" && next != key {
 			t.Fatalf("finish: %q: %v", next, err)
+		}
+		if id == "unused" {
+			rows, err := box.SavedCheckouts(repo)
+			if err != nil || len(rows) != 0 {
+				t.Fatalf("retained unused editor %v %v", rows, err)
+			}
+			continue
 		}
 		key = next
 	}

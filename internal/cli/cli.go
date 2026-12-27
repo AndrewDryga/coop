@@ -660,6 +660,11 @@ func (a *app) dispatch(argv []string) (int, error) {
 	case "__desktop-project":
 		return a.cmdDesktopProject(rest, os.Stdin)
 	case "__desktop-status":
+		if len(rest) == 1 && rest[0] == "--storage" {
+			ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+			defer cancel()
+			return 0, json.NewEncoder(os.Stdout).Encode(box.ScanSessionStorage(ctx, box.KnownProjectPaths(), false))
+		}
 		if len(rest) == 1 && rest[0] == "--projects" {
 			return 0, json.NewEncoder(os.Stdout).Encode(box.KnownProjectPaths())
 		}

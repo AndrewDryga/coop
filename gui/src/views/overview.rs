@@ -986,12 +986,16 @@ fn limit_line(ix: usize, provider: &str, a: &Account, loaded: bool, cx: &mut Con
 }
 
 /// The warning that this Mac's disk is nearly full, in the words of its Needs-you item, with the
-/// way to see what fills it. The app frees nothing itself.
+/// way to see what fills it. Keep the estimate separate from free space because copied files can share blocks.
 fn disk_notice(w: &World, cx: &mut Context<Shell>) -> Option<Div> {
     let need = low_disk_need(w.free_disk)?;
-    Some(notice(Tone::Warn, need.title, format!("{}.", need.detail)).items_center().child(
+    let mut detail = format!("{}.", need.detail);
+    if let Some(storage) = w.checkout_storage.filter(|s| s.saved > 0 || s.reclaimable > 0) {
+        detail.push_str(&format!("  Private checkouts · {}", storage.summary()));
+    }
+    Some(notice(Tone::Warn, need.title, detail).items_center().child(
         button("disk-storage", need.action, false)
-            .tipped("Opens this Mac’s storage settings, which show what fills the disk. co:op deletes nothing.")
+            .tipped("Opens this Mac’s storage settings, which show what fills the disk.")
             .on_click(cx.listener(|this, _, _, cx| this.open_storage_settings(cx))),
     ))
 }

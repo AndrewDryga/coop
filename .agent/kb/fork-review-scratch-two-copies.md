@@ -2,7 +2,7 @@
 name: fork-review-scratch-two-copies
 description: forkctl and sessionsvc share Git transport but review different inputs
 subsystem: fork
-sources: [internal/cli/acp_checkpoint.go, gui/src/brief.rs, internal/box/session_idle.go, internal/box/session_list.go, internal/box/editor_checkout.go, internal/box/session_checkout.go, internal/box/session_publication.go, internal/forkspace/gitindex.go, internal/forkspace/lfs.go, internal/loop/local_worker.go, internal/box/local_forward.go, internal/box/local_replay.go, internal/box/local_review.go, internal/box/local_publication.go, internal/box/local_publication_test.go, internal/box/source_edits.go, internal/box/source_watch.go, internal/box/source_edits_test.go, internal/box/gate_checkout_live_test.go, internal/forkspace/gitobserve.go, internal/box/hostfiles_policy.go, internal/hostsurface/codex.go, internal/hostsurface/claude.go, internal/loop/fork_worker.go, internal/forkctl/worker_install.go, internal/tasks/fork_worker_update.go, internal/box/worker_draft.go, internal/box/worker_checkout.go, internal/forkspace/check_copy.go, internal/loop/fork_review.go, internal/tasks/fork_review_update.go, internal/forkctl/review.go, internal/forkctl/checks.go, internal/forkctl/merge.go, internal/forkctl/land.go, internal/forkctl/worktree_clean.go, internal/sessionsvc/review.go, internal/forkspace/git.go, internal/forkspace/create.go, internal/forkspace/review_copy.go, internal/box/gate_checkout.go, internal/forkctl/isolated_parent.go, internal/forkctl/rebase_install.go, internal/loop/rebase.go, internal/box/rebase_checkout.go, internal/box/rebase_review.go, internal/box/session_review.go, internal/box/session_continuation.go, internal/cli/session_checkout.go]
+sources: [internal/box/session_storage.go, internal/cli/acp_checkpoint.go, gui/src/brief.rs, internal/box/session_idle.go, internal/box/session_list.go, internal/box/editor_checkout.go, internal/box/session_checkout.go, internal/box/session_publication.go, internal/forkspace/gitindex.go, internal/forkspace/lfs.go, internal/loop/local_worker.go, internal/box/local_forward.go, internal/box/local_replay.go, internal/box/local_review.go, internal/box/local_publication.go, internal/box/local_publication_test.go, internal/box/source_edits.go, internal/box/source_watch.go, internal/box/source_edits_test.go, internal/box/gate_checkout_live_test.go, internal/forkspace/gitobserve.go, internal/box/hostfiles_policy.go, internal/hostsurface/codex.go, internal/hostsurface/claude.go, internal/loop/fork_worker.go, internal/forkctl/worker_install.go, internal/tasks/fork_worker_update.go, internal/box/worker_draft.go, internal/box/worker_checkout.go, internal/forkspace/check_copy.go, internal/loop/fork_review.go, internal/tasks/fork_review_update.go, internal/forkctl/review.go, internal/forkctl/checks.go, internal/forkctl/merge.go, internal/forkctl/land.go, internal/forkctl/worktree_clean.go, internal/sessionsvc/review.go, internal/forkspace/git.go, internal/forkspace/create.go, internal/forkspace/review_copy.go, internal/box/gate_checkout.go, internal/forkctl/isolated_parent.go, internal/forkctl/rebase_install.go, internal/loop/rebase.go, internal/box/rebase_checkout.go, internal/box/rebase_review.go, internal/box/session_review.go, internal/box/session_continuation.go, internal/cli/session_checkout.go]
 updated: 2026-12-27
 ---
 
@@ -200,11 +200,17 @@ the checkout even after successful publication. Stashes and unsubmitted
 branches can remain. Find parked keys with `coop shell --list-checkouts`.
 A recorded writer suppresses the path until the runtime confirms retirement.
 
-Only a successful fresh local raw command can opt into cleanup. Check every
+A successful fresh local raw command or editor can opt into cleanup. Check every
 file, directory and link, including ignored files and the full Git store.
 Git can touch pack and loose object timestamps during write-tree. Verify
 their bytes and identity anyway. Uncertain scans and interrupted saves keep
 the draft. A clean index by itself proves nothing about private work.
+
+Before a session has a writer, an identity-bound preparation marker allows
+the daily sweep to reclaim an interrupted copy after 24 hours under the key
+lease. Remove the marker before writing the first draft. A missing draft alone
+never proves abandonment. The desktop measures unlocked trees separately.
+Its estimates can include shared APFS blocks.
 
 A straight-line update checks each commit and
 separates the working bytes from the tree that records staged changes.
@@ -245,6 +251,7 @@ it only after continuation, while the editor still owns the checkout alone.
 
 ## Changelog
 
+- 2026-12-27 — Checked fresh editor retirement, interrupted preparation and retained changes.
 - 2026-12-27 — Checked editor refresh, host changes, brief writes and legacy review records.
 
 - 2026-12-25 — Bound parallel file copies and baseline reads during checkout preparation.
