@@ -2306,6 +2306,46 @@ func TestListTurnsCursorIsBounded(t *testing.T) {
 	}
 }
 
+func TestTurnPageKeepsArtifactOrderAndOmitsContents(t *testing.T) {
+	ctx := t.Context()
+	store := openTestStore(t, filepath.Join(t.TempDir(), "state"))
+	defer store.Close()
+	sess, err := store.CreateSession(ctx, "create", CreateSessionRequest{JobDocument: testJobDocument, JobDigest: testJobDigest, Target: "target"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range 4 {
+		turn, err := store.SubmitTurn(ctx, fmt.Sprintf("turn-%d", i), SubmitTurnRequest{SessionID: sess.ID, ExpectedRevision: sess.Revision, Prompt: "show results"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i == 2 {
+			continue
+		}
+		for _, ordinal := range []int{2, 1} {
+			id := fmt.Sprintf("file-%d-%d", i, ordinal)
+			_, err := store.db.ExecContext(ctx, `INSERT INTO turn_output_artifacts(turn_id,ordinal,id,name,media_type,sha256,data)
+ VALUES(?,?,?,?,?,?,?)`, turn.ID, ordinal, id, "out.txt", "text/plain", id, []byte("content"))
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	turns, err := store.ListTurns(ctx, sess.ID, 1, 3)
+	if err != nil || len(turns) != 3 {
+		t.Fatalf("page length = %d, err = %v", len(turns), err)
+	}
+	if turns[1].OutputArtifacts != nil {
+		t.Fatal("artifacts attached to the wrong turn")
+	}
+	for _, i := range []int{0, 2} {
+		a := turns[i].OutputArtifacts
+		if len(a) != 2 || a[0].ID != fmt.Sprintf("file-%d-1", i+1) || a[1].ID != fmt.Sprintf("file-%d-2", i+1) || a[0].Bytes != 7 || a[0].Data != nil {
+			t.Fatalf("turn %d artifacts = %+v", i, a)
+		}
+	}
+}
+
 func TestListTurnsReleasesConnectionOnMalformedRow(t *testing.T) {
 	ctx := context.Background()
 	store := openTestStore(t, filepath.Join(t.TempDir(), "state"))

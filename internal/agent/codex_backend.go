@@ -64,8 +64,8 @@ func CodexBackendCredential(kind, endpoint, key string, models map[string]string
 	if hosted, ok := codexHostedBackends[kind]; ok {
 		endpoint = hosted.endpoint
 	}
-	return importCodexNative(mustJSON(codexSourceCredential{AuthMode: kind,
-		Backend: &codexBackend{Endpoint: endpoint, Key: key, Models: models, Windows: windows}}))
+	return canonicalCodexCredential(codexSourceCredential{AuthMode: kind,
+		Backend: &codexBackend{Endpoint: endpoint, Key: key, Models: models, Windows: windows}})
 }
 
 func mustJSON(value any) []byte {
@@ -125,7 +125,7 @@ func codexBackendOf(kind string, stored *codexBackend) (NativeBackend, error) {
 	if stored == nil {
 		return NativeBackend{}, errors.New("invalid Codex backend account")
 	}
-	out := NativeBackend{Kind: kind, Endpoint: stored.Endpoint, Keyless: stored.Key == "", Models: map[string]string{}}
+	out := NativeBackend{Kind: kind, Endpoint: stored.Endpoint, Keyless: stored.Key == ""}
 	hosted, isHosted := codexHostedBackends[kind]
 	parsed, err := url.Parse(stored.Endpoint)
 	// Only a hosted kind's own fixed endpoint may have a path other than /v1.
@@ -156,11 +156,14 @@ func codexBackendOf(kind string, stored *codexBackend) (NativeBackend, error) {
 	if len(stored.Models) == 0 || len(stored.Models) > MaxCodexBackendModels {
 		return out, fmt.Errorf("a backend account names 1 to %d models", MaxCodexBackendModels)
 	}
+	out.Models = make(map[string]string, len(stored.Models))
+	ids := make(map[string]bool, len(stored.Models))
 	for alias, id := range stored.Models {
 		if !validCodexBackendAlias(alias) || !validCodexBackendModel(id) {
 			return out, fmt.Errorf("invalid backend model %q", alias)
 		}
 		out.Models[alias] = id
+		ids[id] = true
 	}
 	for alias, id := range stored.Models {
 		// The trusted hop looks a request's model up as an alias first, so an alias that is also
@@ -171,20 +174,11 @@ func codexBackendOf(kind string, stored *codexBackend) (NativeBackend, error) {
 	}
 	out.Windows = stored.Windows
 	for id, window := range stored.Windows {
-		if window < 1024 || window > 1<<31 || !slices.Contains(mapValues(stored.Models), id) {
+		if window < 1024 || window > 1<<31 || !ids[id] {
 			return out, errors.New("invalid backend model context window")
 		}
 	}
 	return out, nil
-}
-
-func mapValues(m map[string]string) []string {
-	out := make([]string, 0, len(m))
-	for _, value := range m {
-		out = append(out, value)
-	}
-	slices.Sort(out)
-	return slices.Compact(out)
 }
 
 // codexProviderHost reports a host another sign-in method owns. A self-hosted account can never
@@ -264,23 +258,23 @@ func codexBackendCatalog(models map[string]string, windows map[string]int64) str
 		Description string `json:"description"`
 	}
 	type entry struct {
-		Slug                     string         `json:"slug"`
-		DisplayName              string         `json:"display_name"`
-		Description              string         `json:"description"`
-		DefaultReasoningLevel    string         `json:"default_reasoning_level"`
-		SupportedReasoningLevels []level        `json:"supported_reasoning_levels"`
-		ShellType                string         `json:"shell_type"`
-		Visibility               string         `json:"visibility"`
-		SupportedInAPI           bool           `json:"supported_in_api"`
-		Priority                 int            `json:"priority"`
-		BaseInstructions         string         `json:"base_instructions"`
-		SupportsReasoningSummary bool           `json:"supports_reasoning_summaries"`
-		SupportVerbosity         bool           `json:"support_verbosity"`
-		TruncationPolicy         map[string]any `json:"truncation_policy"`
-		SupportsParallelTools    bool           `json:"supports_parallel_tool_calls"`
-		ContextWindow            int64          `json:"context_window,omitempty"`
-		ExperimentalTools        []string       `json:"experimental_supported_tools"`
-		InputModalities          []string       `json:"input_modalities"`
+		Slug                     string          `json:"slug"`
+		DisplayName              string          `json:"display_name"`
+		Description              string          `json:"description"`
+		DefaultReasoningLevel    string          `json:"default_reasoning_level"`
+		SupportedReasoningLevels []level         `json:"supported_reasoning_levels"`
+		ShellType                string          `json:"shell_type"`
+		Visibility               string          `json:"visibility"`
+		SupportedInAPI           bool            `json:"supported_in_api"`
+		Priority                 int             `json:"priority"`
+		BaseInstructions         string          `json:"base_instructions"`
+		SupportsReasoningSummary bool            `json:"supports_reasoning_summaries"`
+		SupportVerbosity         bool            `json:"support_verbosity"`
+		TruncationPolicy         json.RawMessage `json:"truncation_policy"`
+		SupportsParallelTools    bool            `json:"supports_parallel_tool_calls"`
+		ContextWindow            int64           `json:"context_window,omitempty"`
+		ExperimentalTools        []string        `json:"experimental_supported_tools"`
+		InputModalities          []string        `json:"input_modalities"`
 	}
 	var doc struct {
 		Models []entry `json:"models"`
@@ -290,13 +284,19 @@ func codexBackendCatalog(models map[string]string, windows map[string]int64) str
 		aliases = append(aliases, alias)
 	}
 	slices.Sort(aliases)
+	if len(aliases) > 0 {
+		doc.Models = make([]entry, 0, len(aliases))
+	}
+	levels := []level{{"low", "Lighter reasoning"}, {"medium", "Balanced reasoning"}, {"high", "Deeper reasoning"}}
+	policy := json.RawMessage(`{"limit":10000,"mode":"tokens"}`)
+	modalities := []string{"text"}
 	for index, alias := range aliases {
 		id := models[alias]
 		doc.Models = append(doc.Models, entry{Slug: alias, DisplayName: id, DefaultReasoningLevel: "medium",
-			SupportedReasoningLevels: []level{{"low", "Lighter reasoning"}, {"medium", "Balanced reasoning"}, {"high", "Deeper reasoning"}},
+			SupportedReasoningLevels: levels,
 			ShellType:                "shell_command", Visibility: "list", SupportedInAPI: true, Priority: index + 1,
-			TruncationPolicy: map[string]any{"mode": "tokens", "limit": 10000}, ContextWindow: windows[id],
-			ExperimentalTools: []string{}, InputModalities: []string{"text"}})
+			TruncationPolicy: policy, ContextWindow: windows[id],
+			ExperimentalTools: []string{}, InputModalities: modalities})
 	}
 	return string(mustJSON(doc)) + "\n"
 }

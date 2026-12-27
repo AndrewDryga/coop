@@ -238,8 +238,11 @@ fn capped(out: &mut String, tasks: &[&Task], line: impl Fn(&Task) -> String) {
 }
 
 /// Keep every line of copied output inside the quote, even after a long transcript is cut.
-fn quote(text: &str) -> String {
-    format!("> {}", text.replace('\n', "\n> "))
+fn quote(out: &mut String, text: &str) {
+    let quoted = text.replace('\n', "\n> ");
+    out.reserve(quoted.len() + 4);
+    out.push_str("> ");
+    out.push_str(&quoted);
 }
 
 /// One saved conversation as plain text: who said what, and the tools the agent ran.
@@ -249,11 +252,10 @@ fn transcript(saved: &serde_json::Value) -> Option<String> {
     for item in items {
         let text = item.get("text").and_then(|t| t.as_str()).unwrap_or_default();
         match item.get("kind").and_then(|k| k.as_str()) {
-            Some("you") => {
-                let _ = writeln!(out, "## The person\n\n{}\n", quote(text));
-            }
-            Some("agent") => {
-                let _ = writeln!(out, "## The agent\n\n{}\n", quote(text));
+            Some(kind @ ("you" | "agent")) => {
+                out.push_str(if kind == "you" { "## The person\n\n" } else { "## The agent\n\n" });
+                quote(&mut out, text);
+                out.push_str("\n\n");
             }
             Some("tool") => {
                 let _ = writeln!(out, "- ran: {text:?}");
@@ -287,6 +289,9 @@ fn transcript_tail(text: &str, bytes: usize) -> String {
 }
 
 fn without_colour(text: &str) -> String {
+    if !text.contains('\r') && !text.contains('\u{1b}') {
+        return text.to_owned();
+    }
     let mut out = String::with_capacity(text.len());
     let mut chars = text.chars().peekable();
     while let Some(c) = chars.next() {
@@ -565,16 +570,17 @@ pub fn write(dir: &str, status: &str, saved: &str, prefix: &str, wrote: &mut Wro
                 written.push(name);
             }
         }
+        written.sort();
         // A conversation that is gone has no snapshot to watch.
-        wrote.retain(|path, _| path.parent() != Some(talks.as_path()) || path.file_name().is_some_and(|n| written.iter().any(|w| n == w.as_str())));
+        let retained = |name: &str| written.binary_search_by(|w| w.as_str().cmp(name)).is_ok();
+        wrote.retain(|path, _| path.parent() != Some(talks.as_path()) || path.file_name().and_then(|n| n.to_str()).is_some_and(retained));
         // Only retire snapshots this writer produced. Leave other files alone.
         let old: Vec<String> = std::fs::read(&manifest).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
         for name in old {
-            if name.ends_with(".md") && !name.contains('/') && !written.contains(&name) {
+            if name.ends_with(".md") && !name.contains('/') && !retained(&name) {
                 let _ = std::fs::remove_file(talks.join(name));
             }
         }
-        written.sort();
         if let Ok(list) = serde_json::to_string(&written) {
             replace_changed(&manifest, &list);
             record(wrote, &manifest, &list);
@@ -592,7 +598,11 @@ pub fn loop_log(dir: &str, path: Option<&str>) {
         let mut bytes = Vec::new();
         file.read_to_end(&mut bytes).ok()?;
         let text = without_colour(last_lines(&String::from_utf8_lossy(&bytes), 60_000));
-        (!text.trim().is_empty()).then(|| format!("# Loop output\n\n{}", quote(&text)))
+        (!text.trim().is_empty()).then(|| {
+            let mut out = String::from("# Loop output\n\n");
+            quote(&mut out, &text);
+            out
+        })
     });
     let home = std::env::var("HOME").unwrap_or_default();
     for root in std::iter::once(dir.to_owned()).chain(live_outputs(&home, dir)) {

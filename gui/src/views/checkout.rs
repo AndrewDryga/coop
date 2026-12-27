@@ -204,6 +204,9 @@ impl Review {
 // An edit can reorder the entire list. Keep a checked path only if the
 // exact bytes, staging and base that the person reviewed still match.
 fn reconcile(old: &Snapshot, new: &Snapshot, checked: &mut Selection, highlights: &mut selection::Highlights, verified: bool) {
+    if checked.is_empty() && highlights.files.is_empty() && highlights.anchor.is_none() {
+        return;
+    }
     let positions: HashMap<_, _> = new.files.iter().enumerate().map(|(i, f)| (f.path.as_str(), i)).collect();
     let position = |f: &Change| positions.get(f.path.as_str()).copied();
     let selected = std::mem::take(checked);
@@ -1371,6 +1374,9 @@ mod tests {
         assert_eq!(highlights.anchor, Some(2));
         assert_eq!(highlights.files, [1, 2].into());
         assert_eq!(checked, Selection::from([(1, Pick::File)]));
+        let mut anchor_only = selection::Highlights { anchor: Some(0), ..Default::default() };
+        reconcile(&before, &after, &mut Selection::new(), &mut anchor_only, false);
+        assert_eq!(anchor_only.anchor, Some(1));
         let mut other = checkout::simulated(&["b".into()]);
         other.branch = "refs/heads/other".into();
         reconcile(&after, &other, &mut checked, &mut highlights, false);

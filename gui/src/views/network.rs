@@ -184,10 +184,12 @@ pub(crate) fn blocked_tries<'a>(w: &'a World, kept: &'a [NetSource], project: &s
         .map(|p| std::iter::once(p.path.as_str()).chain(p.forks.iter().map(|f| f.path.as_str())).filter(|path| !path.is_empty()).collect())
         .unwrap_or_default();
     let ours = |s: &NetSource| if s.detail.starts_with('/') { folders.contains(&s.detail.as_str()) } else { s.project == project };
-    let checks = |s: &NetSource| s.refusals.setup || kept.iter().any(|k| k.record == s.record && k.refusals.setup);
+    let setup: HashSet<_> = kept.iter().filter(|s| s.refusals.setup).map(|s| &s.record).collect();
+    let checks = |s: &NetSource| s.refusals.setup || setup.contains(&s.record);
     let mut runs: Vec<&NetSource> = kept.iter().filter(|s| ours(s) && !checks(s)).collect();
+    let mut seen: HashSet<_> = runs.iter().map(|s| &s.record).collect();
     for s in w.net.sources.iter().filter(|s| !s.aside && ours(s) && !checks(s)) {
-        if !runs.iter().any(|r| r.record == s.record) {
+        if seen.insert(&s.record) {
             runs.push(s);
         }
     }
@@ -4006,6 +4008,7 @@ mod tests {
         let kept = vec![
             run("r1", "api", "/work/api", tries("pypi.org", &[10, 20, 30])),
             run("r0", "api", "/work/api", tries("pypi.org", &[5])),
+            run("c1", "api", "/work/api", tries("pypi.org", &[44])),
             run("c1", "api", "/work/api", check),
             run("x1", "web", "/work/web", tries("pypi.org", &[40])),
         ];

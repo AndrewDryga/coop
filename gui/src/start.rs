@@ -818,10 +818,15 @@ fn started(output: &str) -> Vec<String> {
 /// coop's refusal or failure: its ✗ block, which comes after whatever Compose printed.
 fn failure(stdout: &str, stderr: &str) -> Vec<String> {
     let text = if stderr.trim().is_empty() { stdout } else { stderr };
-    let lines: Vec<&str> = text.lines().collect();
-    let from = lines.iter().rposition(|l| l.trim_start().starts_with('✗')).unwrap_or(0);
-    lines[from..]
-        .iter()
+    let mut from = text.len();
+    for line in text.split_inclusive('\n').rev() {
+        from -= line.len();
+        if line.trim_start().starts_with('✗') {
+            break;
+        }
+    }
+    text[from..]
+        .lines()
         .map(|l| crate::model::plain_line(l).trim().trim_start_matches('✗').trim().to_string())
         .filter(|l| !l.is_empty())
         .take(8)
@@ -1370,6 +1375,12 @@ exec {} \"$@\"\n", fork.join("where").display(), program.display());
         assert_ne!(session.label(), console_label("p", None));
         std::thread::sleep(Duration::from_millis(100));
         assert!(!args.exists(), "the session ran the start itself");
+    }
+
+    #[test]
+    fn failures_keep_the_last_refusal_or_the_first_eight_lines() {
+        assert_eq!(failure("ignored", "✗ earlier\r\noutput ✗\n  ✗ failed\r\n\n  details"), ["failed", "details"]);
+        assert_eq!(failure("a\nb\nc\nd\ne\nf\ng\nh\ni", "  "), ["a", "b", "c", "d", "e", "f", "g", "h"]);
     }
 
     /// coop refused the approved start in the console: its reason, once, and no new start; a failure

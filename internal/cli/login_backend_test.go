@@ -282,7 +282,7 @@ func TestFetchBackendModels(t *testing.T) {
 		switch r.URL.Path {
 		case "/v1/models":
 			auth = r.Header.Get("Authorization")
-			_, _ = w.Write([]byte(`{"data":[{"id":"b","context_length":32000},{"id":"a"},{"id":"a"},{"id":""}]}`))
+			_, _ = w.Write([]byte(`{"data":[{"id":"b","context_length":32000},{"id":"a"},{"id":"a","context_length":16000},{"id":"b","context_length":64000},{"id":""}]}`))
 		case "/redirect/models":
 			http.Redirect(w, r, "/v1/models", http.StatusFound)
 		default:

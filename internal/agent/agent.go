@@ -733,16 +733,21 @@ func AuthenticationFailure(provider, output string) bool {
 	if !ok {
 		return false
 	}
-	for _, raw := range strings.Split(strings.ToLower(output), "\n") {
+	rawSignals := agent.LiveCredentials().AuthSignals
+	signals := make([]string, len(rawSignals))
+	for i, signal := range rawSignals {
+		signals[i] = strings.ToLower(strings.TrimSpace(signal))
+	}
+	for raw := range strings.SplitSeq(strings.ToLower(output), "\n") {
 		line := strings.TrimSpace(raw)
-		for _, signal := range agent.LiveCredentials().AuthSignals {
-			signal = strings.ToLower(strings.TrimSpace(signal))
+		diagnostic := strings.HasPrefix(line, "error:") || strings.HasPrefix(line, "fatal:") ||
+			strings.HasPrefix(line, "{") || strings.HasPrefix(line, "[")
+		for _, signal := range signals {
 			if signal == "" {
 				continue
 			}
-			if line == signal || strings.HasPrefix(line, signal+".") || strings.HasPrefix(line, signal+":") ||
-				((strings.HasPrefix(line, "error:") || strings.HasPrefix(line, "fatal:") ||
-					strings.HasPrefix(line, "{") || strings.HasPrefix(line, "[")) && strings.Contains(line, signal)) {
+			rest, prefix := strings.CutPrefix(line, signal)
+			if prefix && (rest == "" || rest[0] == '.' || rest[0] == ':') || diagnostic && strings.Contains(line, signal) {
 				return true
 			}
 		}

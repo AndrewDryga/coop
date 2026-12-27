@@ -170,14 +170,16 @@ impl Gallery {
             return Ok(());
         }
         // Only the originals appear as tiles. Keep the full comparison for the viewer and GitHub.
-        let thumbnail = if source.is_some() {
+        let thumbnail = if source.is_none() {
+            None
+        } else if pixels.width() <= 760 && pixels.height() <= 440 {
+            Some(path.clone())
+        } else {
             let file = folder.join(format!("preview-{name}"));
-            let scale = (760. / pixels.width() as f64).min(440. / pixels.height() as f64).min(1.);
+            let scale = (760. / pixels.width() as f64).min(440. / pixels.height() as f64);
             let size = |v| ((v as f64 * scale).round() as u32).max(1);
             image::imageops::thumbnail(pixels, size(pixels.width()), size(pixels.height())).save(&file)?;
             Some(file)
-        } else {
-            None
         };
         let stage = source.and_then(crate::model::shot_label);
         self.count += 1;

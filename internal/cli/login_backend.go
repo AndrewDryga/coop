@@ -235,12 +235,13 @@ func (a *app) loginServer(login serverLogin) (int, error) {
 		}
 		return -1, ui.CommandFailed("Could not choose models for "+endpoint, cause, [2]string{"Usage:", serverLoginUsage})
 	}
-	for id := range windows {
-		if !slices.Contains(mapValuesSorted(models), id) {
-			delete(windows, id)
+	selected := make(map[string]int64, len(models))
+	for _, id := range models {
+		if window, ok := windows[id]; ok {
+			selected[id] = window
 		}
 	}
-	file, err := agents.CodexBackendCredential(kind, endpoint, string(key), models, windows)
+	file, err := agents.CodexBackendCredential(kind, endpoint, string(key), models, selected)
 	if err != nil {
 		return -1, ui.CommandFailed("Could not save this server", sentence(err.Error()))
 	}
@@ -281,15 +282,6 @@ func (a *app) loginServer(login serverLogin) (int, error) {
 		ui.Note("  %s %s", padRight(row[0], width), row[1])
 	}
 	return 0, nil
-}
-
-func mapValuesSorted(m map[string]string) []string {
-	out := make([]string, 0, len(m))
-	for _, value := range m {
-		out = append(out, value)
-	}
-	slices.Sort(out)
-	return out
 }
 
 // backendModels turns the models a person named, or else every model the server listed, into the
@@ -342,7 +334,8 @@ const maxBackendListed = 32
 // names come first, so each keeps the short alias of its family; a model whose short alias is
 // taken goes by its whole ID with "/" as "-".
 func everyBackendModel(listed []string) map[string]string {
-	out, held := map[string]string{}, map[string]bool{}
+	n := min(len(listed), agents.MaxCodexBackendModels)
+	out, held := make(map[string]string, n), make(map[string]bool, n)
 	for _, id := range append(latestModels(listed), listed...) {
 		if len(out) >= agents.MaxCodexBackendModels {
 			break
@@ -350,13 +343,14 @@ func everyBackendModel(listed []string) map[string]string {
 		if held[id] {
 			continue
 		}
-		for _, alias := range []string{agents.CodexBackendAlias(id), agents.CodexBackendAlias(strings.ReplaceAll(id, "/", "-"))} {
-			// A model the account could not hold is left out, so one odd ID does not fail the sign-in.
-			if _, taken := out[alias]; agents.CodexBackendModelOK(alias, id) && !taken {
-				out[alias], held[id] = id, true
-				break
+		alias := agents.CodexBackendAlias(id)
+		if _, taken := out[alias]; taken || !agents.CodexBackendModelOK(alias, id) {
+			alias = agents.CodexBackendAlias(strings.ReplaceAll(id, "/", "-"))
+			if _, taken := out[alias]; taken || !agents.CodexBackendModelOK(alias, id) {
+				continue
 			}
 		}
+		out[alias], held[id] = id, true
 	}
 	return out
 }
@@ -410,11 +404,13 @@ func fetchBackendModels(ctx context.Context, endpoint, key string) ([]string, ma
 		return nil, nil, errors.New("the server's model list is not JSON")
 	}
 	var ids []string
+	seen := map[string]bool{}
 	windows := map[string]int64{}
 	for _, model := range doc.Data {
-		if model.ID == "" || slices.Contains(ids, model.ID) {
+		if model.ID == "" || seen[model.ID] {
 			continue
 		}
+		seen[model.ID] = true
 		ids = append(ids, model.ID)
 		if window := max(model.ContextLength, model.ContextWindow); window >= 1024 {
 			windows[model.ID] = window

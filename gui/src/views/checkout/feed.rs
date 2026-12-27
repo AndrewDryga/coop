@@ -245,12 +245,15 @@ impl Feed {
                 Some((i.min(after.files.len().checked_sub(1)?), 0))
             })
         });
-        let mut previous: HashMap<_, _> = before.files.iter().zip(self.slots.drain(..)).map(|(f, s)| (&f.path, (f, s))).collect();
-        let same = before.same_base(after);
+        let mut previous: HashMap<_, _> = if before.same_base(after) {
+            before.files.iter().zip(self.slots.drain(..)).map(|(f, s)| (&f.path, (f, s))).collect()
+        } else {
+            HashMap::new()
+        };
         for (f, slot) in after.files.iter().zip(&mut slots) {
             // The watcher's cache can predate a fold or unfold.
             slot.folded = false;
-            if same && let Some((_, prior)) = previous.remove(&f.path).filter(|(old, prior)| *old == f && prior.revision == slot.revision) {
+            if let Some((_, prior)) = previous.remove(&f.path).filter(|(old, prior)| *old == f && prior.revision == slot.revision) {
                 slot.folded = prior.folded;
                 if prior.preview.as_ref().is_some_and(|p| !p.failed) && prior.rows == slot.rows {
                     *slot = prior;

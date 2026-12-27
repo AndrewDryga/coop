@@ -84,11 +84,15 @@ fn edits(text: &str, ids: &BTreeSet<usize>) -> Result<Vec<Edit>> {
 }
 
 fn splice(index: &str, edits: &[Edit], take: impl Fn(&Edit) -> bool) -> Result<String> {
-    let mut out = String::new();
+    let mut selected = edits.iter().filter(|e| take(e)).peekable();
+    if selected.peek().is_none() {
+        return Ok(index.to_owned());
+    }
+    let mut out = String::with_capacity(index.len());
     let mut lines = index.split_inclusive('\n');
     let mut next = 0;
     let mut last = None;
-    for e in edits.iter().filter(|e| take(e)) {
+    for e in selected {
         ensure!(e.at >= next && last != Some(e.at), "{OVERLAP}");
         // An edit removing the last newline cannot be joined with a
         // separate insertion after it without changing both edits.

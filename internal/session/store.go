@@ -2480,11 +2480,8 @@ func (s *Store) ListTurns(ctx context.Context, sessionID string, afterOrdinal in
 	if err := rows.Close(); err != nil {
 		return nil, fmt.Errorf("close listed turns: %w", err)
 	}
-	for i := range turns {
-		turns[i].OutputArtifacts, err = readOutputArtifactMetadata(ctx, s.db, turns[i].ID)
-		if err != nil {
-			return nil, err
-		}
+	if err := readPageArtifactMetadata(ctx, s.db, turns); err != nil {
+		return nil, err
 	}
 	return turns, nil
 }
@@ -2521,24 +2518,51 @@ type queryContexter interface {
 }
 
 func readOutputArtifactMetadata(ctx context.Context, db queryContexter, turnID string) ([]OutputArtifact, error) {
-	rows, err := db.QueryContext(ctx, `SELECT id, name, media_type, sha256, length(data)
-		FROM turn_output_artifacts WHERE turn_id = ? ORDER BY ordinal`, turnID)
+	page := [1]Turn{{ID: turnID}}
+	err := readPageArtifactMetadata(ctx, db, page[:])
+	return page[0].OutputArtifacts, err
+}
+
+func readPageArtifactMetadata(ctx context.Context, db queryContexter, turns []Turn) error {
+	if len(turns) == 0 {
+		return nil
+	}
+	query := `SELECT 0, id, name, media_type, sha256, length(data)
+		FROM turn_output_artifacts WHERE turn_id=? ORDER BY ordinal`
+	arg := turns[0].ID
+	if len(turns) > 1 {
+		// The JSON array key is the position in the page. Fetch metadata for
+		// those turns only, without joining before the cursor and limit.
+		ids := make([]string, len(turns))
+		for i := range turns {
+			ids[i] = turns[i].ID
+		}
+		page, err := json.Marshal(ids)
+		if err != nil {
+			return err
+		}
+		query = `SELECT p.key, a.id, a.name, a.media_type, a.sha256, length(a.data)
+		FROM json_each(?) p JOIN turn_output_artifacts a ON a.turn_id=p.value
+		ORDER BY p.key, a.ordinal`
+		arg = string(page)
+	}
+	rows, err := db.QueryContext(ctx, query, arg)
 	if err != nil {
-		return nil, fmt.Errorf("read output artifacts: %w", err)
+		return fmt.Errorf("read output artifacts: %w", err)
 	}
 	defer rows.Close()
-	var artifacts []OutputArtifact
 	for rows.Next() {
-		var artifact OutputArtifact
-		if err := rows.Scan(&artifact.ID, &artifact.Name, &artifact.MediaType, &artifact.SHA256, &artifact.Bytes); err != nil {
-			return nil, fmt.Errorf("scan output artifact: %w", err)
+		var i int
+		var a OutputArtifact
+		if err := rows.Scan(&i, &a.ID, &a.Name, &a.MediaType, &a.SHA256, &a.Bytes); err != nil {
+			return fmt.Errorf("scan output artifact: %w", err)
 		}
-		artifacts = append(artifacts, artifact)
+		turns[i].OutputArtifacts = append(turns[i].OutputArtifacts, a)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("read output artifacts: %w", err)
+		return fmt.Errorf("read output artifacts: %w", err)
 	}
-	return artifacts, nil
+	return nil
 }
 
 func readOutputArtifacts(ctx context.Context, db queryContexter, turnID string) ([]OutputArtifact, error) {

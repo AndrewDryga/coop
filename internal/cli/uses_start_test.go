@@ -23,6 +23,18 @@ import (
 	"github.com/AndrewDryga/coop/internal/ui"
 )
 
+func TestLogTailCountsBlankLinesAndEscapesOnlyRetainedOutput(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "log")
+	if err := os.WriteFile(path, []byte("older\nfirst\r\n\nlast\xff\n\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for n, want := range map[int]string{0: "", 1: "last?", 2: "\nlast?", 3: "first\\u000D\n\nlast?", 20: "older\nfirst\\u000D\n\nlast?"} {
+		if got := logTail(path, n); got != want {
+			t.Errorf("last %d lines = %q, want %q", n, got, want)
+		}
+	}
+}
+
 // approvedPair is usesPair with the consumer's dependencies approved and start: auto.
 func approvedPair(t *testing.T, extra string) (consumer, producer string) {
 	t.Helper()

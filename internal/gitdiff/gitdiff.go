@@ -29,10 +29,16 @@ var hunkHeader = regexp.MustCompile(`^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@`)
 // Without context lines every hunk's new side is added text, and a body line never starts with "@@".
 func AddedLines(patch string) (LineRanges, error) {
 	var added LineRanges
-	for _, line := range strings.Split(patch, "\n") {
-		if !strings.HasPrefix(line, "@@") {
-			continue
+	for patch != "" {
+		if !strings.HasPrefix(patch, "@@") {
+			i := strings.Index(patch, "\n@@")
+			if i < 0 {
+				break
+			}
+			patch = patch[i+1:]
 		}
+		line, rest, _ := strings.Cut(patch, "\n")
+		patch = rest
 		m := hunkHeader.FindStringSubmatch(line)
 		if m == nil {
 			return nil, fmt.Errorf("invalid Git hunk header %q", line)
@@ -60,7 +66,10 @@ type Change struct {
 
 // NameStatus reads --name-status -z output without trimming or unquoting paths.
 func NameStatus(data string) ([]Change, error) {
-	var changes []Change
+	if data == "" {
+		return nil, nil
+	}
+	changes := make([]Change, 0, strings.Count(data, "\x00")/2)
 	for data != "" {
 		status, rest, err := field(data)
 		if err != nil {
@@ -102,11 +111,12 @@ func Numstat(data string) (map[string][2]int, error) {
 		if err != nil {
 			return nil, err
 		}
-		parts := strings.SplitN(record, "\t", 3)
-		if len(parts) != 3 {
+		added, restCounts, found := strings.Cut(record, "\t")
+		removed, path, ok := strings.Cut(restCounts, "\t")
+		if !found || !ok {
 			return nil, fmt.Errorf("invalid Git numstat record")
 		}
-		path := parts[2]
+		parts := [2]string{added, removed}
 		if path == "" {
 			_, rest, err = field(rest) // source path
 			if err != nil {

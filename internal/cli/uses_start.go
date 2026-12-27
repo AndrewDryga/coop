@@ -486,10 +486,12 @@ func logTail(path string, lines int) string {
 	if err != nil {
 		return ""
 	}
-	all := strings.Split(strings.TrimRight(string(bytes.ToValidUTF8(body, []byte("?"))), "\n"), "\n")
-	if len(all) > lines {
-		all = all[len(all)-lines:]
+	body = bytes.TrimRight(body, "\n")
+	start := len(body)
+	for n := 0; n < lines && start > 0; n++ {
+		start = bytes.LastIndexByte(body[:start-1], '\n') + 1
 	}
+	all := strings.Split(strings.ToValidUTF8(string(body[start:]), "?"), "\n")
 	for i, line := range all {
 		all[i] = ui.SafeInline(line)
 	}

@@ -3,7 +3,7 @@ name: worker-connector
 description: the outbound worker journals every controller command before it runs, resends results until acknowledged, streams large API bodies under the same command identity, and never falls back to local execution
 subsystem: worker
 sources: [internal/session/quiescence.go, internal/cli/session_connect.go, internal/cli/session_cmd.go, internal/workerconnector/connector.go, internal/workerconnector/first_download_waits.go, internal/workerconnector/executor.go, internal/workerconnector/bodies.go, internal/workerconnector/journal.go, internal/workerconnector/receipt_page.go, internal/workerconnector/create_origins.go, internal/workerconnector/create_origin_retries.go, internal/workerconnector/acknowledged_results.go, internal/workerconnector/discarded_create.go, internal/workerconnector/http_transport.go, internal/workerconnector/identity.go, internal/workerconnector/redirect_test.go, internal/workerconnector/event_streams.go, internal/workerconnector/unixapi.go, internal/workerconnector/capabilities.go, internal/workerproto/protocol.go, internal/workerproto/job.go, internal/workerproto/checkpoint_manifest.go, internal/sessionsvc/checkpoint.go, internal/sessionsvc/checkpoint_repository.go, internal/sessionsvc/checkpoint_restore.go, internal/sessionsvc/checkpoint_storage.go, internal/workerconnector/temporary.go, internal/sessionsvc/http.go, internal/sessionsvc/review.go, internal/sessionsvc/worker_connector_test.go, docs/session-api.md, internal/workerconnector/storage.go, internal/workerproto/session_evidence.go, internal/sessionsvc/evidence.go, internal/sessionsvc/capacity.go, internal/sessionsvc/activity.go, internal/box/controller_runtime.go, .agent/kb/controller-project-runtime.md, internal/workerconnector/activity_narration.go, internal/workerconnector/job_sources.go]
-updated: 2026-12-24
+updated: 2026-12-26
 ---
 
 `coop sessions connect --controller <https-url> --token-file <path>` connects this machine to a fleet controller. Its
@@ -100,6 +100,10 @@ The traps the code does not make obvious:
   command identity and yield to healthy siblings. Arbitrary journal corruption still fails closed.
   Custody and HTTP share non-HTML-escaping JSON encoding so bounded raw payloads do not expand;
   command digests and replay comparison keep their original encoder for compatibility.
+  The poll starts with empty arrays for acknowledgements and results. The pager measures each
+  receipt against that same empty poll, then adds one comma for each array that already has
+  an item and receives another. Keep the exact-fit and one-byte-over tests when changing
+  the poll format or wire encoder.
 - **The poll clock belongs to send time, not capacity sampling.** Refresh only ClockAt after
   activity collection and fitting. UTC whole seconds keep it fresh within one second without
   expanding a fully budgeted receipt page. Never rebuild Hello at that boundary: receipts are
@@ -219,6 +223,8 @@ The traps the code does not make obvious:
   survives durable delivery.
 
 ## Changelog
+
+- 2026-12-26. Documented how the receipt pager counts encoded bytes without re-encoding earlier results.
 
 - 2026-12-24. Redact structured inputs after assembling progress and thought chunks and before clipping plan entries. Repeat on legacy model event replay. An isolated suffix from an already split legacy value has no field name to identify it.
 

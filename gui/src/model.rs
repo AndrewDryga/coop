@@ -1167,6 +1167,9 @@ pub struct LogTail {
 /// for a terminal.
 pub fn plain_line(raw: &str) -> String {
     let last = raw.rsplit('\r').find(|part| !part.is_empty()).unwrap_or("");
+    if last.bytes().all(|b| b.is_ascii_graphic() || b == b' ' || b == b'\t') {
+        return last.trim_end().to_owned();
+    }
     let mut out = String::new();
     let mut chars = last.chars();
     while let Some(c) = chars.next() {

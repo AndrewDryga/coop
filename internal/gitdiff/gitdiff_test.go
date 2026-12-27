@@ -63,7 +63,9 @@ func TestAddedLines(t *testing.T) {
 	if added, err := AddedLines(""); added != nil || err != nil {
 		t.Fatalf("empty patch = %v, %v", added, err)
 	}
-	if added, err := AddedLines("@@ -1 +x @@\n"); err == nil || added != nil {
-		t.Fatalf("malformed header = %v, %v; want a refusal", added, err)
+	for _, bad := range []string{"@@ -1 +x @@\n", patch + "+@@ text\n@@ invalid"} {
+		if added, err := AddedLines(bad); err == nil || added != nil {
+			t.Fatalf("malformed header = %v, %v; want a refusal", added, err)
+		}
 	}
 }

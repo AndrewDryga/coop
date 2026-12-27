@@ -213,6 +213,38 @@ func TestReceiptPagesRespectCountAndWireBytesAcrossRestart(t *testing.T) {
 	}
 }
 
+func TestReceiptPageFitsTheExactWireLimitWithMixedReceipts(t *testing.T) {
+	now := time.Now().UTC()
+	base := workerproto.Poll{Version: workerproto.Version, PollRef: "poll:1", Worker: hello(now),
+		AcknowledgedCommandIDs: []string{}, CommandResults: []workerproto.CommandResult{}, EventBatches: []workerproto.EventBatch{}}
+	j := journal{dir: t.TempDir()}
+	entries := []journalEntry{{CommandID: "received"}}
+	for _, id := range []string{"a", "b"} {
+		cmd := createCommand(now.Add(time.Minute))
+		cmd.CommandID = id
+		result := workerproto.CommandResult{CommandID: id, OperationKey: cmd.IdempotencyKey, State: "succeeded", Resource: json.RawMessage(`{"value":""}`)}
+		entries = append(entries, journalEntry{CommandID: id, Command: &cmd, Result: &result})
+	}
+	full := base
+	for _, entry := range entries {
+		full = appendReceipt(full, entry)
+	}
+	wire, err := encodeWireJSON(full)
+	if err != nil {
+		t.Fatal(err)
+	}
+	padding := workerproto.MaxDocumentBytes - len(wire)
+	for extra, want := range []int{3, 2} {
+		for i, n := range []int{padding / 2, padding - padding/2 + extra} {
+			entries[i+1].Result.Resource = json.RawMessage(`{"value":"` + strings.Repeat("x", n) + `"}`)
+		}
+		page, err := j.nextReceiptPage(base, entries)
+		if err != nil || page.issue != nil || len(page.poll.AcknowledgedCommandIDs) != want || page.cursor != entries[want-1].CommandID || !pollFits(page.poll) {
+			t.Fatalf("%d extra bytes: %d receipts, cursor %q, issue %v, err %v", extra, len(page.poll.AcknowledgedCommandIDs), page.cursor, page.issue, err)
+		}
+	}
+}
+
 func TestUnsendableReceiptDoesNotBlockSettlementOrCommands(t *testing.T) {
 	ctx := context.Background()
 	now := time.Date(2026, 9, 5, 18, 0, 0, 0, time.UTC)

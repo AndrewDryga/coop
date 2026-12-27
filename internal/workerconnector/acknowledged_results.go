@@ -38,9 +38,12 @@ func acknowledgedIdentity(entry journalEntry) (acknowledgedResult, bool) {
 }
 
 func (a acknowledgedResults) matches(entry journalEntry) bool {
-	identity, valid := acknowledgedIdentity(entry)
 	saved, exists := a[entry.CommandID]
-	return valid && exists && identity.commandDigest == saved.commandDigest && identity.resultDigest == saved.resultDigest
+	if !exists || entry.CommandDigest != saved.commandDigest {
+		return false
+	}
+	identity, valid := acknowledgedIdentity(entry)
+	return valid && identity.resultDigest == saved.resultDigest
 }
 
 func (a acknowledgedResults) deferResult(entry journalEntry, now time.Time) {
@@ -161,6 +164,9 @@ func conflictingFailedOrigin(current, incoming createOrigin) bool {
 
 // Only the exact results in this validated poll receive new transport authority.
 func (c *Connector) acceptAcknowledgements(poll workerproto.Poll, entries []journalEntry, ids []string) error {
+	if len(ids) == 0 {
+		return nil
+	}
 	byID := make(map[string]journalEntry, len(entries))
 	for _, entry := range entries {
 		byID[entry.CommandID] = entry

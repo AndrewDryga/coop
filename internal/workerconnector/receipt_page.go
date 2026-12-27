@@ -33,7 +33,8 @@ func (j *journal) nextReceiptPage(base workerproto.Poll, entries []journalEntry)
 	if err := base.Validate(); err != nil {
 		return page, fmt.Errorf("validate outbound worker hello: %w", err)
 	}
-	if !pollFits(base) {
+	hello, err := encodeWireJSON(base)
+	if err != nil || len(hello) > workerproto.MaxDocumentBytes {
 		return page, errors.New("worker hello exceeds transport bound")
 	}
 	if cursor, err := os.ReadFile(j.receiptScanPath()); err == nil {
@@ -45,6 +46,7 @@ func (j *journal) nextReceiptPage(base workerproto.Poll, entries []journalEntry)
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return page, fmt.Errorf("read worker receipt scan cursor: %w", err)
 	}
+	remaining := workerproto.MaxDocumentBytes - len(hello)
 	for index, entry := range entries {
 		if index == workerproto.MaxBatchItems {
 			break
@@ -59,13 +61,22 @@ func (j *journal) nextReceiptPage(base workerproto.Poll, entries []journalEntry)
 			page.cursor = entry.CommandID
 			continue
 		}
-		candidate := appendReceipt(page.poll, entry)
-		if !pollFits(candidate) {
+		// The wire poll starts with two empty arrays. Each receipt adds its
+		// own bytes and a comma for each array it extends past the first item.
+		extra := byteSize - len(hello)
+		if len(page.poll.AcknowledgedCommandIDs) > 0 {
+			extra++
+		}
+		if entry.Result != nil && len(page.poll.CommandResults) > 0 {
+			extra++
+		}
+		if extra > remaining {
 			// This unit fits a fresh page. Let it lead the next scan rather than
 			// continually filling around a large result with smaller later receipts.
 			break
 		}
-		page.poll, page.cursor = candidate, entry.CommandID
+		remaining -= extra
+		page.poll, page.cursor = appendReceipt(page.poll, entry), entry.CommandID
 	}
 	page.settlementPending = len(page.poll.CommandResults) > 0
 	if !page.settlementPending {

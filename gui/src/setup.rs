@@ -622,7 +622,9 @@ pub fn diff_text(change: &Change) -> String {
     // An instructions append can follow tens of thousands of short lines.
     // Keep unchanged ends out of the quadratic comparison.
     let prefix = before.iter().zip(&after).take_while(|(a, b)| a == b).count();
-    let mut ops: Vec<_> = before[..prefix].iter().map(|&l| (' ', l)).collect();
+    // Only the three lines next to a change can appear in a hunk.
+    let skipped = prefix.saturating_sub(3);
+    let mut ops: Vec<_> = before[skipped..prefix].iter().map(|&l| (' ', l)).collect();
     let (before, after) = (&before[prefix..], &after[prefix..]);
     let suffix = before.iter().rev().zip(after.iter().rev()).take_while(|(a, b)| a == b).count();
     let (n, m) = (before.len() - suffix, after.len() - suffix);
@@ -633,10 +635,10 @@ pub fn diff_text(change: &Change) -> String {
     } else {
         changed_lines(&before[..n], &after[..m], &mut ops);
     }
-    ops.extend(before[n..].iter().map(|&l| (' ', l)));
+    ops.extend(before[n..].iter().take(3).map(|&l| (' ', l)));
     // Hunks: each changed line with up to three unchanged lines on either side.
     let keep: Vec<bool> = (0..ops.len()).map(|k| ops[k.saturating_sub(3)..(k + 4).min(ops.len())].iter().any(|o| o.0 != ' ')).collect();
-    let (mut old, mut new) = (1u32, 1u32);
+    let (mut old, mut new) = (skipped + 1, skipped + 1);
     let mut k = 0;
     while k < ops.len() {
         if !keep[k] {

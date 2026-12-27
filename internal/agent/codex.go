@@ -211,6 +211,10 @@ func importCodexNative(data []byte) ([]byte, error) {
 	if json.Unmarshal(data, &source) != nil {
 		return nil, errors.New("invalid Codex credential")
 	}
+	return canonicalCodexCredential(source)
+}
+
+func canonicalCodexCredential(source codexSourceCredential) ([]byte, error) {
 	if source.AuthMode == "" {
 		if source.Tokens != nil {
 			source.AuthMode = "chatgpt"
