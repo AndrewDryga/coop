@@ -30,6 +30,7 @@ type attempt struct {
 	Name        string    `json:"name,omitempty"`
 	Peer        string    `json:"peer,omitempty"`
 	Port        int       `json:"port,omitempty"`
+	Request     string    `json:"request,omitempty"`
 	Destination string    `json:"destination_id,omitempty"`
 }
 
@@ -39,6 +40,7 @@ type connection struct {
 	Name       string    `json:"name,omitempty"`
 	Peer       string    `json:"peer,omitempty"`
 	Transport  string    `json:"transport"`
+	Failed     bool      `json:"failed,omitempty"`
 	Unexpected bool      `json:"unexpected,omitempty"`
 	Bytes      uint64    `json:"bytes,omitempty"`
 }
@@ -90,7 +92,7 @@ func (h *history) add(record networkstate.Execution, log sshagent.RunLogFile) {
 				if c.StartedAt != nil {
 					at = *c.StartedAt
 				}
-				row := connection{At: at, Name: c.Name, Peer: c.Peer, Transport: c.Transport, Unexpected: unexpected}
+				row := connection{At: at, Name: c.Name, Peer: c.Peer, Transport: c.Transport, Unexpected: unexpected, Failed: c.State == "failed"}
 				if c.SentBytes != nil {
 					row.Bytes += uint64(*c.SentBytes)
 				}
@@ -104,6 +106,9 @@ func (h *history) add(record networkstate.Execution, log sshagent.RunLogFile) {
 		r.Partial = s.Loss.Unknown || s.Loss.DetailTruncated || s.Loss.Records != 0 || s.Coverage.GuardDenials.Status != "exact"
 		for _, d := range s.Denials {
 			a := attempt{At: d.At, Kind: d.Kind, Reason: d.Reason, Name: d.Name, Peer: d.Peer, Destination: d.DestinationID}
+			if !d.Withheld && d.Name != "" && d.Kind == "admission_failed" {
+				a.Request = d.Request
+			}
 			if d.Port != nil {
 				a.Port = *d.Port
 			}

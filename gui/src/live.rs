@@ -617,6 +617,7 @@ struct ProjectPart {
 }
 
 struct Conn {
+    failed: bool,
     host: String,
     port: u16,
     proto: String,
@@ -630,6 +631,10 @@ struct Conn {
 type Endpoint = (String, u16, bool);
 
 impl Conn {
+    fn outcome(&self) -> String {
+        if self.failed { "Could not connect to the site".into() } else { String::new() }
+    }
+
     fn endpoint(&self) -> Endpoint {
         (self.host.clone(), self.port, self.attributed)
     }
@@ -1796,7 +1801,8 @@ fn publish(parts: &mut Parts, w: &mut World, change: Change) {
                     proto: c.proto.clone(),
                     verdict,
                     bytes: Some(c.sent + c.recv).filter(|b| *b > 0),
-                    note: String::new(),
+                    note: c.outcome(),
+                    request: String::new(),
                     unnamed: false,
                 });
             }
@@ -1823,6 +1829,7 @@ fn publish(parts: &mut Parts, w: &mut World, change: Change) {
                     verdict: Verdict::Blocked,
                     bytes: None,
                     note: reason,
+                    request: d.request.clone(),
                     unnamed: d.unnamed,
                 });
             }
@@ -1838,7 +1845,8 @@ fn publish(parts: &mut Parts, w: &mut World, change: Change) {
             .map(|p| p.project.name.clone())
             .or_else(|| parts.runs.find(&run.record).map(|r| r.project.clone()))
             .unwrap_or_else(|| owner_of(&run.path, ""));
-        let event = |at, host: &str, port, proto: &str, verdict, bytes, note: String, unnamed| NetEvent {
+        let event = |at, host: &str, port, proto: &str, verdict, bytes, note: String, request, unnamed| NetEvent {
+            request,
             aside: false,
             record: run.record.clone(),
             t: app_time(at),
@@ -1858,12 +1866,12 @@ fn publish(parts: &mut Parts, w: &mut World, change: Change) {
         for c in run.conns.iter().filter(|c| c.at.is_some_and(|at| at >= since)) {
             let verdict = if c.attributed { Verdict::Allowed } else { Verdict::Unknown };
             allowed += c.attributed as u64;
-            events.push(event(c.at.unwrap_or(since), &c.host, c.port, &c.proto, verdict, Some(c.sent + c.recv).filter(|b| *b > 0), String::new(), false));
+            events.push(event(c.at.unwrap_or(since), &c.host, c.port, &c.proto, verdict, Some(c.sent + c.recv).filter(|b| *b > 0), c.outcome(), String::new(), false));
         }
         let denials: Vec<Refused> = run.denials.iter().filter(|d| d.at.is_none_or(|at| at >= since)).cloned().collect();
         for d in &denials {
             if let Some(at) = d.at {
-                events.push(event(at, &d.host, d.port, &d.kind, Verdict::Blocked, None, plain_reason(&d.reason), d.unnamed));
+                events.push(event(at, &d.host, d.port, &d.kind, Verdict::Blocked, None, plain_reason(&d.reason), d.request.clone(), d.unnamed));
             }
         }
         if allowed == 0 && denials.is_empty() {
@@ -3494,6 +3502,7 @@ fn parse_record(v: &Value, project: &str) -> Option<Record> {
             host: if name.is_empty() { ip.to_string() } else { name },
             port: port.parse().unwrap_or(0),
             proto: text(c, "transport"),
+            failed: text(c, "state") == "failed",
             attributed: !unexpected,
             sent: number(c, "sent_bytes"),
             recv: number(c, "received_bytes"),
@@ -3545,7 +3554,17 @@ fn parse_refusal(d: &Value) -> Refused {
             "Unknown site".into()
         };
     }
-    Refused { name, host, unnamed, kind, reason, port, at: time_of(d, "at") }
+    // NativeRequestClass carries only a redacted route and query names. Never
+    // display a raw URL, query values or request content in its place.
+    let request = d["request"].as_str().filter(|s| {
+        !name.is_empty() && kind == "Admission" && !flag(d, "destination_withheld") && s.len() <= 160
+            && s.chars().all(|c| c.is_ascii_alphanumeric() || " /-_.?&*…".contains(c))
+    }).unwrap_or_default().to_string();
+    // serveNative accepts this route only through its HTTPS origin on 443.
+    if port == 0 && reason == "native_broker_request_refused" && !request.is_empty() {
+        port = 443;
+    }
+    Refused { name, host, unnamed, kind, reason, port, request, at: time_of(d, "at") }
 }
 
 /// One run of the last day, as the bundled reader lists it.
@@ -3578,6 +3597,7 @@ fn day_runs() -> Option<Vec<DayRun>> {
                     host: if name.is_empty() { ip.to_string() } else { name },
                     port: port.parse().unwrap_or(0),
                     proto: text(c, "transport"),
+                    failed: flag(c, "failed"),
                     attributed: !flag(c, "unexpected"),
                     sent: number(c, "bytes"),
                     recv: 0,
@@ -7488,6 +7508,7 @@ mod tests {
         let sample = |sent| Record {
             conns: [(443, true, sent), (8080, true, 42), (443, false, 15)]
                 .map(|(port, attributed, sent)| Conn {
+                    failed: false,
                     host: "example.org".into(),
                     port,
                     attributed,
@@ -7649,6 +7670,19 @@ mod tests {
         assert_eq!(p.queue_forks[".agent/tmp/x/tasks"], ["polish-x"]);
         assert_eq!(p.preferred_queue(Some(&"web/.agent/tasks".into())).as_deref(), Some("web/.agent/tasks"));
         assert_eq!(p.preferred_queue(Some(&"api/.agent/tasks".into())).as_deref(), Some(".agent/tasks"));
+    }
+
+    #[test]
+    fn sign_in_refusals_keep_redacted_routes_only_for_named_destinations() {
+        let mut d = json!({"kind":"admission_failed","name":"chatgpt.com","reason":"native_broker_request_refused","request":"POST /backend-api/wham/statsig/bootstrap?client&version"});
+        let attempt = parse_refusal(&d);
+        assert_eq!(attempt.request, d["request"]);
+        assert_eq!(attempt.port, 443);
+        d["request"] = json!("GET /items?token=private");
+        assert!(parse_refusal(&d).request.is_empty());
+        d["request"] = json!("GET /items");
+        d["destination_withheld"] = json!(true);
+        assert!(parse_refusal(&d).request.is_empty());
     }
 
     #[test]
@@ -9706,6 +9740,7 @@ mod tests {
             port: 443,
             proto: "tls".into(),
             attributed: true,
+            failed: false,
             sent: 1,
             recv: 1,
             at: Some(SystemTime::UNIX_EPOCH + Duration::from_secs(i)),

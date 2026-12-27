@@ -343,7 +343,7 @@ impl Results {
                 });
                 let why = reason(&e.reason);
                 if !remaining.is_empty() {
-                    let text = format!("{} {} {} {} {}", e.kind, e.host, e.port, why, e.reason).to_lowercase();
+                    let text = format!("{} {} {} {} {} {}", e.kind, e.host, e.port, why, e.reason, e.request).to_lowercase();
                     if !remaining.iter().all(|t| text.contains(t)) {
                         continue;
                     }
@@ -664,7 +664,12 @@ fn table_row(i: usize, results: &Results, hosts: bool, cx: &mut Context<Shell>) 
         None => vec![(run.path.clone(), run.home.clone(), e.port, run.record.clone(), 0)],
     };
     tried.sort_by_key(|t| t.4);
-    let opens = !e.unnamed && !run.setup;
+    let opens = !e.unnamed && !run.setup && !e.is_request();
+    let request = (!hosts && e.is_request()).then(|| NetEvent {
+        request: e.request.clone(), record: run.record.clone(), run: run.record.clone(), project: run.home.clone(),
+        source: run.agent.clone(), host: e.host.clone(), port: e.port, proto: e.kind.clone(), verdict: Verdict::Blocked,
+        note: row.reason.clone(), at: e.at.unwrap_or(SystemTime::UNIX_EPOCH), t: 0., aside: false, unnamed: e.unnamed, bytes: None,
+    });
     let site = e.host.clone();
     // A row can change under a stationary pointer when filtering.
     let id = if hosts { format!("blocked-host-{}", e.host) } else { format!("blocked-attempt-{}-{i}-{:?}", run.record, e.at) };
@@ -678,6 +683,9 @@ fn table_row(i: usize, results: &Results, hosts: bool, cx: &mut Context<Shell>) 
             true => d.tipped(format!("Shows every try to reach {}", e.host)),
             false => {
                 let mut details = run.details.clone();
+                if !e.request.is_empty() {
+                    details = details.pair("Request", vec![FactText::Mono(e.request.clone())]);
+                }
                 // What happened, in coop's own sentence, under the facts of the run.
                 if let Some(said) = live::reason_sentence(&e.reason) {
                     details.rows.push(Fact::Rule);
@@ -692,6 +700,9 @@ fn table_row(i: usize, results: &Results, hosts: bool, cx: &mut Context<Shell>) 
             }
         })
         .on_click(cx.listener(move |this, _, _, cx| {
+            if let Some(event) = &request {
+                return this.open_connection(event, 1, None, cx);
+            }
             let target = opens
                 .then(|| {
                     let w = this.shared().world.lock().unwrap_or_else(|e| e.into_inner());
@@ -776,7 +787,7 @@ pub struct RuleTarget {
 
 /// The project, and its fork, whose checkout is at `path`. Only simulated records are found by
 /// display name: an old checkout can share its folder's name with an unrelated project.
-fn checkout_at(w: &World, path: &str, home: &str) -> Option<(String, Option<String>)> {
+pub(super) fn checkout_at(w: &World, path: &str, home: &str) -> Option<(String, Option<String>)> {
     w.projects.iter().find_map(|p| {
         if w.demo {
             return (p.name == home).then(|| (p.name.clone(), None));

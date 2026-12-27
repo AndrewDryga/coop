@@ -1015,6 +1015,7 @@ pub struct Shell {
     pub secret_name: gpui::Entity<crate::input::TextInput>,
     /// The blocked host open beside the Network page, as (project, host), and what coop said.
     pub blocked: Option<(String, String)>,
+    pub connection: Option<views::network::SelectedConnection>,
     /// The fork whose box was refused, when it was not the project's own checkout.
     pub blocked_fork: Option<String>,
     pub blocked_info: Option<(String, String, Arc<Blocked>)>,
@@ -2586,6 +2587,7 @@ impl Shell {
             settings_search,
             secret_name,
             blocked: None,
+            connection: None,
             blocked_fork: None,
             blocked_info: None,
             blocked_revision: 0,
@@ -10454,6 +10456,7 @@ impl Shell {
             live::pin_record(None);
         }
         self.blocked = None;
+        self.connection = None;
         self.secret_form = None;
         self.secret_add = None;
         self.loadout.clear();

@@ -3316,6 +3316,23 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     check("the close button closes the detail", !state(cx).1);
     press_drawn(cx, "rail Network").await;
     check("a click on Network opens the Network page", state(cx).0 == Page::Network);
+    let inspected = window.update(cx, |s, _, cx| {
+        let event = model::NetEvent {
+            request: "POST /backend-api/wham/statsig/bootstrap?client&version".into(),
+            aside: false, record: "a41c".into(), t: 0., at: std::time::SystemTime::now(),
+            project: "atlas-api".into(), run: "a41c".into(), source: "codex".into(),
+            host: "chatgpt.com".into(), port: 443, proto: "Admission".into(), verdict: model::Verdict::Blocked,
+            bytes: None, note: model::reason_label("native_broker_request_refused"), unnamed: false,
+        };
+        s.open_connection(&event, 1, None, cx);
+        s.connection.as_ref().is_some_and(|c| !c.review && c.event.request == event.request) && s.blocked_info.is_none()
+    }).unwrap_or(false);
+    draw(cx);
+    snap(cx, "request-details");
+    key(cx, "escape");
+    check("a sign-in refusal shows the recorded request without offering a site rule",
+        inspected && window.update(cx, |s, _, _| s.connection.is_none() && s.blocked.is_none()).unwrap_or(false));
+
     let activity =
         |cx: &mut gpui::AsyncApp| window.update(cx, |s, _, _| s.showing_activity().then_some(s.activity.view.hosts)).ok().flatten();
     press_drawn(cx, "blocked-count").await;

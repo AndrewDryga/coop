@@ -203,6 +203,24 @@ fn demo_blocked(host: &str, port: Option<u16>) -> Blocked {
 }
 
 impl Shell {
+    /// Keep the selection stable while new events arrive. Only ordinary site
+    /// refusals have a rule to review, never a sign-in broker's decision.
+    pub fn open_connection(&mut self, event: &NetEvent, count: usize, target: Option<&RuleTarget>, cx: &mut Context<Self>) {
+        if let Some(target) = target {
+            self.open_blocked_target(&event.host, target, cx);
+        } else {
+            if !self.showing_activity() {
+                self.clear_network_panel();
+            }
+            self.blocked_revision += 1;
+            self.blocked = Some((event.project.clone(), event.host.clone()));
+            self.blocked_info = None;
+            self.blocked_fork = None;
+        }
+        self.connection = Some(views::network::SelectedConnection { event: event.clone(), count, review: target.is_some() });
+        cx.notify();
+    }
+
     /// Opens why a box was refused a host beside the Network page: `coop net blocked <host> --json`.
     /// `fork` names the fork whose box was refused: its folder has its own project file and its
     /// own approval, so the record is read there and the rule goes there.
@@ -245,6 +263,7 @@ impl Shell {
         self.read_activity(false, cx);
         self.page = Page::Network;
         let key = (project.to_string(), host.to_string());
+        self.connection = None;
         self.blocked = Some(key.clone());
         self.blocked_fork = fork.map(String::from);
         self.blocked_info = None;
@@ -597,6 +616,7 @@ impl Shell {
     pub fn close_blocked(&mut self, cx: &mut Context<Self>) {
         self.blocked_info = None;
         self.blocked = None;
+        self.connection = None;
         self.blocked_fork = None;
         cx.notify();
     }

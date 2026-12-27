@@ -829,6 +829,83 @@ impl PageRange {
     }
 }
 
+pub struct SelectedConnection {
+    pub event: NetEvent,
+    pub count: usize,
+    pub review: bool,
+}
+
+fn rule_target(w: &World, event: &NetEvent) -> Option<super::activity::RuleTarget> {
+    if event.verdict != Verdict::Blocked || event.unnamed || event.proto == "Admission" {
+        return None;
+    }
+    let (project, fork, path) = if let Some(saved) = w.net.past.iter().find(|s| s.record == event.record) {
+        let (project, fork) = super::activity::checkout_at(w, &saved.detail, &saved.project)?;
+        (project, fork, saved.detail.clone())
+    } else {
+        let (project, fork) = checkout_of_run(w, &event.run)?;
+        let p = w.project(&project)?;
+        let path = match &fork {
+            Some(name) => &p.forks.iter().find(|f| f.name == *name)?.path,
+            None => &p.path,
+        };
+        (project, fork, path.clone())
+    };
+    Some(super::activity::RuleTarget { project, fork, path, record: event.record.clone(), port: event.port })
+}
+
+fn connection_row(row: gpui::Stateful<Div>, w: &World, event: &NetEvent, count: usize, bytes: Option<u64>, cx: &mut Context<Shell>) -> gpui::Stateful<Div> {
+    let target = rule_target(w, event);
+    let mut event = event.clone();
+    event.bytes = bytes;
+    interactive(row)
+        .hover(|s| s.bg(theme::wash_hover()))
+        .tipped("Show connection details")
+        .on_click(cx.listener(move |this, _, _, cx| this.open_connection(&event, count, target.as_ref(), cx)))
+}
+
+impl NetEvent {
+    fn status(&self) -> (&'static str, gpui::Hsla) {
+        match self.verdict {
+            Verdict::Allowed if !self.note.is_empty() => ("Failed", theme::danger()),
+            Verdict::Allowed => ("Allowed", theme::success()),
+            Verdict::Blocked => ("Blocked", theme::danger()),
+            Verdict::Unknown => ("Seen", theme::muted()),
+        }
+    }
+
+    fn facts(&self) -> Vec<(&'static str, String)> {
+        let mut rows = Vec::new();
+        if self.at != std::time::UNIX_EPOCH {
+            rows.push(("When", weekday_time(self.at)));
+        }
+        if !self.note.is_empty() {
+            rows.push(("Reason", self.note.clone()));
+        }
+        if !self.request.is_empty() {
+            let (method, target) = self.request.split_once(' ').unwrap_or((&self.request, ""));
+            rows.push(("Method", method.into()));
+            if !target.is_empty() {
+                let (path, query) = target.split_once('?').unwrap_or((target, ""));
+                rows.push(("Path", path.into()));
+                if !query.is_empty() {
+                    rows.push(("Query keys", query.replace('&', ", ")));
+                }
+            }
+        } else if self.proto != "Admission" && !self.proto.is_empty() {
+            rows.push(("Protocol", self.proto.to_uppercase()));
+        }
+        if self.port != 0 {
+            rows.push(("Port", self.port.to_string()));
+        }
+        if let Some(bytes) = self.bytes {
+            rows.push(("Bytes", fmt_count(bytes)));
+        }
+        rows.push(("Run", self.record.clone()));
+        rows
+    }
+}
+
 fn log(shell: &Shell, w: &World, height: f32, cx: &mut Context<Shell>) -> Div {
     const ROW: f32 = 50.;
     let now_t = now();
@@ -857,24 +934,8 @@ fn log(shell: &Shell, w: &World, height: f32, cx: &mut Context<Shell>) -> Div {
         let e = &w.net.log[at];
         let age = (now_t - e.t) as f32;
         let fresh = (1.0 - age / 1.4).clamp(0.0, 1.0);
-        let (word, color) = match e.verdict {
-            Verdict::Allowed => ("Allowed", theme::success()),
-            Verdict::Blocked => ("Blocked", theme::danger()),
-            Verdict::Unknown => ("Seen", theme::muted()),
-        };
-        // A blocked connection opens why it was blocked, for the checkout whose box asked. A try
-        // with no site name has nothing to ask coop about: the row already says what is known.
-        let opens = (e.verdict == Verdict::Blocked && !e.unnamed).then(|| checkout_of_run(w, &e.run)).flatten();
-        div()
-            .id(("network-event", i))
-            .when(e.unnamed, |d| d.tipped("co:op recorded no site name for this try, so no rule can name it"))
-            .when_some(opens, |d, (project, fork)| {
-                let host = e.host.clone();
-                interactive(d)
-                    .hover(|s| s.bg(theme::wash_hover()))
-                    .tipped("Shows why it was blocked and how to allow it")
-                    .on_click(cx.listener(move |this, _, _, cx| this.open_blocked(&project, &host, fork.as_deref(), cx)))
-            })
+        let (word, color) = e.status();
+        connection_row(div().id(("network-event", i)), w, e, count, bytes, cx)
             .h(px(ROW))
             .flex_none()
             .px(px(theme::SPACE_16))
@@ -918,7 +979,7 @@ fn log(shell: &Shell, w: &World, height: f32, cx: &mut Context<Shell>) -> Div {
                     .gap(px(theme::SPACE_6))
                     .type_sm()
                     .text_color(theme::muted())
-                    .when(e.verdict != Verdict::Allowed, |d| d.child(div().flex_none().font_weight(FontWeight::MEDIUM).text_color(color).child(word)).child(dot_sep()))
+                    .when(e.verdict != Verdict::Allowed || !e.note.is_empty(), |d| d.child(div().flex_none().font_weight(FontWeight::MEDIUM).text_color(color).child(word)).child(dot_sep()))
                     .child(num(clock(e.at)).flex_none())
                     .child(dot_sep())
                     .child(div().flex_none().max_w(px(150.)).clipped(e.source.clone()))
@@ -1008,6 +1069,8 @@ impl RecordedRuns {
                         && first.verdict == event.verdict
                         && first.unnamed == event.unnamed
                         && first.note == event.note
+                        && first.request == event.request
+                        && first.record == event.record
                         && (first.t - event.t).abs() < 60.
                 });
                 match again {
@@ -2874,7 +2937,40 @@ pub fn blocked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Optio
     // The choice, pinned at the panel's foot: the rule Allow adds.
     let mut foot: Option<Div> = None;
     let mut body = div().id("blocked-body").flex_1().min_h_0().overflow_y_scroll().px(px(theme::SPACE_20)).pb(px(theme::SPACE_20)).flex().flex_col();
+    if let Some(selected) = &shell.connection {
+        let event = &selected.event;
+        let mut facts = event.facts();
+        if selected.count > 1 {
+            facts[0].0 = "Latest";
+            facts.insert(1, ("Attempts", fmt_count(selected.count as u64)));
+        }
+        let mut copy = format!("Host  {host}");
+        for (label, value) in &facts {
+            copy.push_str(&format!("\n{label}  {value}"));
+        }
+        let missing = if event.request.is_empty() {
+            "Only connection details were recorded."
+        } else {
+            "Query values and request bodies were not recorded."
+        };
+        body = body.child(
+            div().mt(px(theme::SPACE_16)).flex().flex_col().gap(px(theme::SPACE_12))
+                .children(facts.into_iter().map(|(label, value)| {
+                    div().flex().items_start().gap(px(theme::SPACE_8))
+                        .child(div().w(px(82.)).flex_none().type_base().text_color(theme::muted()).child(label))
+                        .child(div().flex_1().min_w_0().type_base().text_color(theme::body())
+                            .when(!matches!(label, "When" | "Reason"), |d| d.font_family(MONO)).child(value))
+                }))
+                .child(div().type_sm().text_color(theme::muted()).child(missing))
+                .child(div().flex().child(ghost_button("copy-connection", "Copy details", false)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(copy.clone()));
+                        this.say("Copied connection details", cx);
+                    })))),
+        );
+    }
     match info.as_deref() {
+        _ if shell.connection.as_ref().is_some_and(|selection| !selection.review) => {}
         None => body = body.child(div().mt(px(theme::SPACE_16)).child(scramble_rows(3, 70, 28.))),
         Some(b) if !b.host.is_empty() && !b.host.eq_ignore_ascii_case(&host) => {
             body = body.child(div().mt(px(theme::SPACE_16)).flex().flex_col().child(notice(Tone::Warn, "This record belongs to another site", "Reopen this request.")));
@@ -2967,7 +3063,7 @@ pub fn blocked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Optio
                                     .flex_col()
                                     .gap(px(theme::SPACE_4))
                                     .child(fact("When", text(crate::model::weekday_time(at))))
-                                    .child(fact("Request", text(how)))
+                                    .child(fact("Request", text(if e.request.is_empty() { how } else { e.request.clone() })))
                                     .child(fact("Reason", text(super::activity::reason(&e.reason))))
                                     .child(fact("Run", code(s.record.clone()))),
                             )
@@ -3125,7 +3221,7 @@ pub fn blocked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Optio
         }
     }
     // The title is the request as an address: its protocol and port when the record has them.
-    let address = match info.as_deref().filter(|b| b.failed.is_empty() && !b.unrecorded && (b.host.is_empty() || b.host.eq_ignore_ascii_case(&host))) {
+    let address = match info.as_deref().filter(|b| shell.connection.is_none() && b.failed.is_empty() && !b.unrecorded && (b.host.is_empty() || b.host.eq_ignore_ascii_case(&host))) {
         Some(b) => {
             let proto = if b.how.len() <= 4 && !b.how.contains(' ') { b.how.as_str() } else { "" };
             crate::approve::destination_line(&host, &b.port.into_iter().collect::<Vec<_>>(), proto)
@@ -3143,8 +3239,7 @@ pub fn blocked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Optio
             .border_color(theme::rule())
             .occlude()
             .child(side_panel_head(
-                // Red, as the map and the tables show a blocked host.
-                Some(("Blocked", theme::danger())),
+                Some(shell.connection.as_ref().map(|s| s.event.status()).unwrap_or(("Blocked", theme::danger()))),
                 Some(div().child(project.clone())),
                 div().font_family(MONO).child(address),
                 icon_button("close-blocked", Glyph::Close, "Closes the panel").on_click(cx.listener(|this, _, _, cx| this.close_blocked(cx))),
@@ -3235,13 +3330,8 @@ pub fn record_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option
     });
     let event_rows = (events_from..events_to).map(|i| {
         let e = &w.net.log[events[i]];
-        let (word, color) = match e.verdict {
-            Verdict::Allowed => ("Allowed", theme::success()),
-            Verdict::Blocked => ("Blocked", theme::danger()),
-            Verdict::Unknown => ("Seen", theme::muted()),
-        };
-        div()
-            .id(("record-event", i))
+        let (word, color) = e.status();
+        connection_row(div().id(("record-event", i)), w, e, 1, e.bytes, cx)
             .h(px(34.))
             .px(px(theme::SPACE_12))
             .flex()
@@ -3254,7 +3344,7 @@ pub fn record_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option
                 div().flex_1().min_w_0().font_family(MONO).type_sm().text_color(theme::text()).clipped(address(&e.host, e.port, &e.proto)),
             )
             .when_some(e.bytes, |d, b| d.child(num(fmt_bytes(b as f64)).type_sm().text_color(theme::body())))
-    });
+    }).collect::<Vec<_>>();
     let head = side_panel_head(
         Some(if live { ("Live", theme::working()) } else { ("Ended", theme::muted()) }),
         run.map(|r| div().child(ago_after("record-started", "started", r.started))),
@@ -3791,6 +3881,7 @@ mod tests {
     fn connection_pages_follow_the_selected_scope_and_keep_the_drawer_independent() {
         let event = |project: &str, aside| NetEvent {
             aside,
+            request: String::new(),
             record: project.into(),
             t: 0.,
             at: std::time::UNIX_EPOCH,
@@ -3805,6 +3896,29 @@ mod tests {
             note: String::new(),
             unnamed: false,
         };
+        let mut post = event("quiet", false);
+        post.verdict = Verdict::Blocked;
+        post.proto = "Admission".into();
+        post.request = "POST /items/*?page&size".into();
+        let facts = post.facts();
+        for row in [("Method", "POST"), ("Path", "/items/*"), ("Query keys", "page, size"), ("Port", "443")] {
+            assert!(facts.contains(&(row.0, row.1.into())));
+        }
+        let mut other = post.clone();
+        other.request = "POST /settings".into();
+        let mut view = RecordedRuns::default();
+        view.sync_connections(&Arc::new(VecDeque::from([post.clone(), post, other])), None, true);
+        assert_eq!(view.connections.iter().map(|r| r.count).collect::<Vec<_>>(), [2, 1]);
+        let mut w = World::default();
+        w.projects.push(Project { name: "quiet".into(), path: "/src/quiet".into(), ..Default::default() });
+        w.net.past.push(NetSource { record: "quiet".into(), detail: "/src/quiet".into(), ..Default::default() });
+        let mut e = event("quiet", false);
+        e.verdict = Verdict::Blocked;
+        e.port = 8443;
+        let target = rule_target(&w, &e).unwrap();
+        assert_eq!((target.path.as_str(), target.record.as_str(), target.port), ("/src/quiet", "quiet", 8443));
+        e.proto = "Admission".into();
+        assert!(rule_target(&w, &e).is_none());
         let mut log = VecDeque::from(vec![event("busy", false); 5000]);
         log.extend([event("quiet", false), event("drawer", true)]);
         let log = Arc::new(log);

@@ -20,13 +20,21 @@ func TestMain(m *testing.M) { os.Exit(teststate.Isolate(m.Run)) }
 func TestLocalHistory(t *testing.T) {
 	at := time.Date(2026, 12, 12, 18, 0, 5, 0, time.UTC)
 	record := networkstate.Execution{ID: "one", LaunchAgent: "codex", StartedAt: at.Add(-time.Minute), Endpoint: "private-endpoint"}
-	record.Snapshot.Denials = []networkview.Denial{{At: at, Kind: "dns_denied", Name: "docs.example"}}
+	record.Snapshot.Denials = []networkview.Denial{
+		{At: at, Kind: "admission_failed", Name: "docs.example", Request: "POST /docs?page"},
+		{At: at, Kind: "admission_failed", Withheld: true, Request: "GET /private-path"},
+	}
+	record.Snapshot.Connections = []networkview.Connection{{Name: "docs.example", State: "failed"}}
 	record.Snapshot.Coverage.GuardDenials.Status = "exact"
 	log := sshagent.RunLogFile{Run: "one", Started: at, Lines: []sshagent.LogLine{{Allowed: true, Host: "allowed.example"}, {At: at.Format(time.RFC3339), Host: "git.example", Key: "private-key"}}}
-	var h history
+	h := history{since: at.Add(-time.Hour)}
 	h.add(record, log)
-	if len(h.Runs) != 1 || h.Runs[0].Agent != "codex" || len(h.Runs[0].Denials) != 2 || h.Partial != 0 {
+	h.since = time.Time{}
+	if len(h.Runs) != 1 || h.Runs[0].Agent != "codex" || len(h.Runs[0].Denials) != 3 || h.Partial != 0 {
 		t.Fatalf("combined run: %+v", h)
+	}
+	if h.Runs[0].Denials[0].Request != "POST /docs?page" || !h.Runs[0].Connections[0].Failed {
+		t.Fatal("lost recorded request or upstream failure")
 	}
 	for _, d := range h.Runs[0].Denials {
 		if d.At != at {

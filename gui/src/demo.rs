@@ -1212,6 +1212,7 @@ impl Sim {
         let Net { sources, dests, links, log, blocks, .. } = &mut w.net;
         let event = |src: &NetSource, d: &Dest, verdict: Verdict, bytes: Option<u64>| NetEvent {
             aside: false,
+            request: String::new(),
             record: src.run.clone(),
             t,
             at: wall,
@@ -3602,6 +3603,7 @@ pub fn unread_destination(w: &mut World, project: &str) {
     // The connection list shows the try too, as live.rs lists it: its label, never a site.
     let s = &w.net.sources[src];
     let e = NetEvent {
+        request: String::new(),
         aside: false,
         record: s.run.clone(),
         t: now(),

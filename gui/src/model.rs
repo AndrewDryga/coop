@@ -1466,6 +1466,7 @@ pub struct Refusals {
 
 #[derive(Clone, Default, Hash)]
 pub struct Refused {
+    pub request: String,
     pub at: Option<SystemTime>,
     pub name: String,
     pub host: String,
@@ -1540,7 +1541,7 @@ pub fn reason_label(code: &str) -> String {
         "dns_ttl_expired" => "Address expired before use",
         "enforcement_unavailable" => "Network filter unavailable",
         "credential_broker_upstream_unavailable" => "Site not reached through co:op’s broker",
-        "native_broker_request_refused" => "Request the sign-in may not carry",
+        "native_broker_request_refused" => "This API route is outside the permissions for this sign-in.",
         "native_broker_account_refused" => "Request for another account",
         "native_broker_revoked" => "Sign-in stopped for this run",
         "secret_request_refused" => "Secret not listed for this site",
@@ -1666,6 +1667,7 @@ pub struct Link {
 
 #[derive(Clone)]
 pub struct NetEvent {
+    pub request: String,
     pub aside: bool,
     /// The id of the network record this came from.
     pub record: String,
