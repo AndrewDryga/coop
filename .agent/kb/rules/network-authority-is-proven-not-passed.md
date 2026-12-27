@@ -2,9 +2,9 @@
 name: network-authority-is-proven-not-passed
 description: a filtered child proves its network authority against the owner-private store; controller grants are admitted once, never passed to the child
 scope: security
-sources: [internal/box/run.go, internal/box/network_session.go, internal/box/authority_mounts.go, internal/networkstate/authority.go, internal/networkstate/job.go, internal/networkstate/approval_review.go, internal/sessionsvc/network.go, internal/sessionsvc/review.go, internal/forkctl/merge.go, internal/cli/net_approve.go, internal/cli/net_approve_json.go, internal/networkstate/approval_generation.go]
-check: "go test ./internal/box -run 'TestFilteredPublicLaunchRequiresCaptureAndRejectsExtraArgs|TestProjectFilteredLaunchRequiresCaptureBeforeRuntime|TestCapturedEgressFromEnvironmentAuthenticatesAgainstTheOwnerStore|TestControllerJobChildReprovesItsOwnSnapshot'"
-updated: 2026-12-11
+sources: [internal/box/run.go, internal/box/network_session.go, internal/box/controller_models.go, internal/box/authority_mounts.go, internal/networkstate/authority.go, internal/networkstate/job.go, internal/networkstate/approval_review.go, internal/sessionsvc/network.go, internal/sessionsvc/review.go, internal/forkctl/merge.go, internal/cli/net_approve.go, internal/cli/net_approve_json.go, internal/networkstate/approval_generation.go]
+check: "go test ./internal/box -run 'TestFilteredPublicLaunchRequiresCaptureAndRejectsExtraArgs|TestProjectFilteredLaunchRequiresCaptureBeforeRuntime|TestCapturedEgressFromEnvironmentAuthenticatesAgainstTheOwnerStore|TestControllerJobChildReprovesItsOwnSnapshot|TestFilteredController'"
+updated: 2026-12-27
 ---
 
 # Network authority is proven against the owner store, never accepted from its carrier
@@ -34,8 +34,10 @@ proves it.
 - Keep the carrier unforgeable by keeping it host-only. `COOP_NETWORK_CAPTURE` is set only by a
   host parent — the session daemon (`networkChildEnvironment` in internal/sessionsvc/network.go) or
   a `coop acp` supervisor for its own children (`acpChildCapture` in internal/cli/acp_cmd.go) — and
-  its value is read in exactly ONE function (`box.CapturedEgressFromEnvironment`); the daemon scrubs
-  every `COOP_*` from the environment it builds, so no box can set it.
+  only `box.sessionNetworkReference` reads its value. Both model selection and capture loading use
+  this decoder. A filtered job that needs a controller relay must refuse a missing or mismatched
+  relay before looking up a local profile. The daemon scrubs every `COOP_*` from the environment
+  it builds, so no box can set it.
 - Keep the capture off every wire shape. `RunSpec.CapturedEgress` is `json:"-"`; a DTO, a worker
   command or a session request that could carry one is the bug.
 - Local approvals have ONE host writer. `Store.Approve` is reached through `coop approve`
@@ -60,6 +62,7 @@ Background: [[restricted-networking]] (where authority lives), [[network-consume
 reference).
 
 ## Changelog
+- 2026-12-27 — Check the controller model relay against the same job and session capture before use.
 - 2026-12-11 — `coop approve` gained a program path (`--json`, then `--digest <d> --yes`); the
   single-writer rule holds: it reaches `Store.Approve` through the same commit as the terminal yes.
   Swept the KB and docs for "requires a terminal" about approval: this card was the one left.

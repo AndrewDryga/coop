@@ -78,6 +78,7 @@ const (
 // executionConfig is derived from one authenticated, immutable controller job.
 // It is never loaded from a local registry or persisted as a second authority.
 type executionConfig struct {
+	ControllerModels   bool
 	Repository         string
 	Companions         []executionCompanion
 	Targets            []agents.Target

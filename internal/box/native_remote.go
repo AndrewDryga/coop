@@ -17,6 +17,7 @@ import (
 	agents "github.com/AndrewDryga/coop/internal/agent"
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/networkgateway"
+	"github.com/AndrewDryga/coop/internal/networkstate"
 	"github.com/AndrewDryga/coop/internal/randid"
 	"github.com/AndrewDryga/coop/internal/workerproto"
 )
@@ -30,7 +31,16 @@ type remoteNativeAccount struct {
 }
 
 func planRemoteNativeAccounts(ctx context.Context, cfg *config.Config, spec RunSpec, persistent bool, source *ControllerModels) (*nativeRun, error) {
-	run := &nativeRun{cfg: cfg, source: source, runID: randid.Hex(16), filtered: cfg.Egress == "filtered"}
+	run := &nativeRun{cfg: cfg, source: source, filtered: cfg.Egress == "filtered"}
+	if run.filtered {
+		if spec.CapturedEgress == nil {
+			return nil, errors.New("controller models require the filtered job capture")
+		}
+		run.plannedID = networkstate.PlanExecutionID()
+		run.runID = run.plannedID.String()
+	} else {
+		run.runID = randid.Hex(16)
+	}
 	for _, provider := range credentialScope(cfg, spec) {
 		ag, ok := agents.Get(provider)
 		if !ok {
@@ -80,6 +90,22 @@ func planRemoteNativeAccounts(ctx context.Context, cfg *config.Config, spec RunS
 		return nil, errors.New("controller job selected no model account")
 	}
 	return run, nil
+}
+
+func (r *nativeRun) checkFilteredGrants() error {
+	for _, account := range r.accounts {
+		remote := account.remote
+		if remote == nil {
+			return errors.New("filtered controller job requires a remote grant")
+		}
+		grant := remote.grant
+		binding := workerproto.ModelGrantRequest{JobDigest: r.source.JobDigest, RunID: r.runID, Provider: account.agent.Name(), Account: account.account}
+		if grant.ModelGrantRequest != binding || grant.Validate(time.Now()) != nil ||
+			grant.Epoch != remote.epoch || grant.Selection != remote.selection || grant.AccountID != remote.accountID {
+			return errors.New("invalid controller grant at filtered launch")
+		}
+	}
+	return nil
 }
 
 func (r *nativeRun) publishRemote(account *nativeRunAccount, revoked bool) error {

@@ -33,6 +33,9 @@ type sessionNetworkBinding struct {
 }
 
 func (s *Service) admitControllerJobNetwork(jobDigest, sessionID string, policy executionConfig, workspace, forkName string, companions []session.CompanionRepository) (sessionNetworkBinding, error) {
+	if policy.Egress.Mode == egress.Filtered && policy.ControllerModels && !s.supportsControllerModels() {
+		return sessionNetworkBinding{}, errors.New("controller model relay unavailable")
+	}
 	if s.testAdmitNetwork != nil {
 		return s.testAdmitNetwork(jobDigest, sessionID, policy, workspace, forkName)
 	}
@@ -95,6 +98,9 @@ func sessionNetworkAdmissionSpec(cfg *config.Config, policy executionConfig, wor
 	return box.RunSpec{
 		Repo: workspace, Workdir: workspace, PolicyRepo: policy.Repository,
 		RepoReadOnly: policy.RepositoryReadOnly, ForkName: forkName,
+		// During admission only controller-managed accounts skip the worker's
+		// helper selection. Launch still binds every job to its own digest.
+		ControllerJob: policy.ControllerModels, ControllerModels: policy.ControllerModels,
 		Agent: lead, Peers: append([]agents.Target(nil), policy.Targets...),
 		Preset: policy.Preset, ConsultLead: consultLead,
 		NetworkClient:         egress.ClientACP,
@@ -122,8 +128,17 @@ func networkChildEnvironment(bound session.Session, runID string) ([]string, err
 	if mode != egress.Filtered {
 		return env, nil
 	}
+	var controllerModels bool
+	if sessionHasJobField(bound, "model_credentials") {
+		job, err := sessionJobSpec(bound)
+		if err != nil {
+			return nil, err
+		}
+		controllerModels = job.ModelCredentials == "controller"
+	}
 	capture, err := box.SessionNetworkCapture{
-		Project: bound.Repository, Fingerprint: bound.NetworkFingerprint,
+		ControllerModels: controllerModels,
+		Project:          bound.Repository, Fingerprint: bound.NetworkFingerprint,
 		Qualification: bound.NetworkQualification, SessionID: bound.ID, AttemptID: runID,
 		JobDigest: bound.JobDigest,
 	}.Encode()

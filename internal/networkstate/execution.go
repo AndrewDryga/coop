@@ -121,7 +121,15 @@ type ServiceAddress struct {
 	Address netip.Addr `json:"address"`
 }
 
+// PlannedExecutionID lets the worker bind a controller grant before it creates
+// the gateway. Only this package generates execution identities.
+type PlannedExecutionID struct{ value string }
+
+func PlanExecutionID() PlannedExecutionID    { return PlannedExecutionID{randomExecutionID()} }
+func (id PlannedExecutionID) String() string { return id.value }
+
 type ExecutionSpec struct {
+	PlannedID                                                             PlannedExecutionID `json:"-"`
 	LaunchAgent                                                           string
 	Host                                                                  string // the supervisor's host, as its labels name it
 	Project, PolicyFingerprint, Runtime, DaemonID, Endpoint, GatewayImage string
@@ -271,7 +279,10 @@ func (s *Store) createExecution(ctx context.Context, spec ExecutionSpec, smoke *
 	if (!apple && spec.Runtime != "docker") || spec.DaemonID == "" || len(spec.DaemonID) > 128 || !executionEndpoint(spec.Runtime, spec.Endpoint) || !strings.HasPrefix(spec.GatewayImage, "sha256:") || !lowerHex(strings.TrimPrefix(spec.GatewayImage, "sha256:"), 64) {
 		return Execution{}, errors.New("network execution requires exact daemon and helper image identity")
 	}
-	id := randomExecutionID()
+	id := spec.PlannedID.value
+	if id == "" {
+		id = randomExecutionID()
+	}
 	epoch := randomExecutionID()
 	owner := Supervisor{PID: os.Getpid(), StartToken: processidentity.StartToken(os.Getpid()), Host: spec.Host}
 	if !processidentity.Stable(owner.StartToken) {

@@ -35,7 +35,14 @@ func ControllerModelEnvironment(socket, session, digest string) (string, error) 
 }
 
 func controllerModels() (*ControllerModels, error) {
+	ref, err := sessionNetworkReference()
+	if err != nil {
+		return nil, err
+	}
 	raw := os.Getenv(ControllerModelsEnv)
+	if ref != nil && ref.ControllerModels != (raw != "") {
+		return nil, errors.New("controller model source does not match the filtered session")
+	}
 	if raw == "" {
 		return nil, nil
 	}
@@ -44,6 +51,9 @@ func controllerModels() (*ControllerModels, error) {
 	d.DisallowUnknownFields()
 	if len(raw) > 8192 || d.Decode(&b) != nil || d.Decode(new(any)) != io.EOF || b.JobDigest != os.Getenv(ControllerJobEnv) {
 		return nil, errors.New("controller model source does not match the job")
+	}
+	if ref != nil && (b.Session != ref.SessionID || b.JobDigest != ref.JobDigest) {
+		return nil, errors.New("controller model source does not match the filtered session")
 	}
 	if _, err := ControllerModelEnvironment(b.Socket, b.Session, b.JobDigest); err != nil {
 		return nil, err

@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/AndrewDryga/coop/internal/box"
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/session"
 	"github.com/AndrewDryga/coop/internal/workerproto"
@@ -139,5 +140,61 @@ func TestModelForwardFailureIsLogged(t *testing.T) {
 	if !strings.Contains(logs.String(), `"msg":"controller model forward failed"`) ||
 		!strings.Contains(logs.String(), "force closed via ClientConn.Close") || strings.Contains(logs.String(), grant) {
 		t.Fatalf("forward failure log = %s", logs.String())
+	}
+}
+
+// Filtered controller sessions used to fail here before a runtime existed,
+// because the worker looked up its own, often removed, provider account.
+func TestFilteredControllerAdmissionNeedsNeitherLocalLoginNorRuntimeGrant(t *testing.T) {
+	access := &scriptedModelAccess{}
+	cfg := &config.Config{ConfigDir: t.TempDir(), Egress: "filtered"}
+	f := newSessionFixture(t, Config{StateRoot: filepath.Join(t.TempDir(), "state"), SourceConfig: cfg,
+		ModelAccess: access, Runner: RunnerFunc(func(_ context.Context, _ session.Session, turn session.Turn) (session.Turn, error) { return turn, nil })}, "")
+	defer f.Stop()
+	f.Job.ModelCredentials = "controller"
+	f.Job.Egress.Mode = "filtered"
+	f.Job.Targets = []string{"codex:gpt-5@work"}
+	f.Job.RepositoryReadOnly = true
+	f.Job.Preset = &workerproto.JobPreset{Version: 1, Name: "review", Roles: []workerproto.JobPresetRole{
+		{Name: "reader", Mode: "consult", When: []string{}, Targets: []string{"claude:opus@review"}, Prompt: "Read the change."},
+	}}
+	policy, err := f.resolveJobExecution(t.Context(), f.Job)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec := sessionNetworkAdmissionSpec(cfg, policy, t.TempDir(), "review", nil)
+	if bundles, err := box.NetworkProviderBundles(t.Context(), cfg, spec); err != nil || len(bundles) != 0 {
+		t.Fatalf("broker-only admission produced direct grants or required a login: %v %v", bundles, err)
+	}
+	req := f.request(t, "central-job")
+	bound := session.Session{ID: "remote_one", Repository: policy.Repository, JobDigest: req.ExpectedJobDigest, JobDocument: req.Job, NetworkMode: "filtered",
+		NetworkFingerprint: strings.Repeat("a", 64), NetworkQualification: strings.Repeat("b", 64)}
+	env, err := networkChildEnvironment(bound, "turn_one")
+	if err != nil || len(env) != 3 {
+		t.Fatal("filtered controller child did not receive a capture", err)
+	}
+	var reference box.SessionNetworkCapture
+	if json.Unmarshal([]byte(strings.TrimPrefix(env[2], box.SessionNetworkCaptureEnv+"=")), &reference) != nil || !reference.ControllerModels ||
+		reference.JobDigest != bound.JobDigest || reference.SessionID != bound.ID {
+		t.Fatal("controller-only model authority lost in host handoff")
+	}
+	spec.Peers[0].Accounts = nil
+	if _, err := box.NetworkProviderBundles(t.Context(), cfg, spec); err == nil {
+		t.Fatal("controller job selected an implicit worker account")
+	}
+	if access.grants.Load() != 0 {
+		t.Fatal("network admission obtained a model token")
+	}
+	// Worker-managed accounts still need the preset's pinned helper. A
+	// missing helper must fail before an unrelated lead profile is checked.
+	f.Job.ModelCredentials = ""
+	f.Job.Targets = []string{"claude:opus@work"}
+	f.Job.Preset.Roles[0].Targets = []string{"codex:gpt-5@review"}
+	local, err := f.resolveJobExecution(t.Context(), f.Job)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := box.NetworkProviderBundles(t.Context(), cfg, sessionNetworkAdmissionSpec(cfg, local, t.TempDir(), "review", nil)); err == nil || !strings.Contains(err.Error(), "helper reader needs Codex account") {
+		t.Fatalf("local job skipped the pinned helper account check: %v", err)
 	}
 }

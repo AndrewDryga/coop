@@ -50,18 +50,22 @@ const sessionNetworkCaptureLimit = 4 << 10
 // attempt the run belongs to. The child proves it by reopening the owner-private
 // store and loading that exact snapshot; a forged reference cannot produce one.
 type SessionNetworkCapture struct {
-	Project       string `json:"project"`
-	Fingerprint   string `json:"fingerprint"`
-	Qualification string `json:"qualification"`
-	SessionID     string `json:"session_id"`
-	AttemptID     string `json:"attempt_id"`
-	JobDigest     string `json:"job_digest,omitempty"`
+	Project          string `json:"project"`
+	Fingerprint      string `json:"fingerprint"`
+	Qualification    string `json:"qualification"`
+	SessionID        string `json:"session_id"`
+	AttemptID        string `json:"attempt_id"`
+	JobDigest        string `json:"job_digest,omitempty"`
+	ControllerModels bool   `json:"controller_models,omitempty"`
 }
 
 // Encode renders the environment value for one child launch.
 func (c SessionNetworkCapture) Encode() (string, error) {
 	if c.Project == "" || c.Fingerprint == "" || c.Qualification == "" || c.SessionID == "" || c.AttemptID == "" {
 		return "", errors.New("this session's network details are incomplete")
+	}
+	if c.ControllerModels && c.JobDigest == "" {
+		return "", errors.New("controller model source needs a controller job")
 	}
 	if c.JobDigest != "" {
 		if err := (networkstate.JobSnapshotRef{JobDigest: c.JobDigest, SessionID: c.SessionID}).Validate(); err != nil {
@@ -193,6 +197,15 @@ func decodeSessionNetworkCapture(raw string) (SessionNetworkCapture, error) {
 	return reference, nil
 }
 
+func sessionNetworkReference() (*SessionNetworkCapture, error) {
+	raw := os.Getenv(SessionNetworkCaptureEnv)
+	if raw == "" {
+		return nil, nil
+	}
+	ref, err := decodeSessionNetworkCapture(raw)
+	return &ref, err
+}
+
 // CapturedEgressFromEnvironment re-authenticates the capture a session ACP child
 // was handed by its host parent. The environment names a snapshot; only the
 // owner-private store can produce it, so a child that cannot load the exact
@@ -201,19 +214,15 @@ func decodeSessionNetworkCapture(raw string) (SessionNetworkCapture, error) {
 // It returns nil for every ordinary launch, which is every launch with no
 // SessionNetworkCaptureEnv in the environment.
 func CapturedEgressFromEnvironment(cfg *config.Config, spec RunSpec) (*CapturedEgress, error) {
-	raw := os.Getenv(SessionNetworkCaptureEnv)
-	if raw == "" {
-		return nil, nil
-	}
-	reference, err := decodeSessionNetworkCapture(raw)
-	if err != nil {
+	reference, err := sessionNetworkReference()
+	if err != nil || reference == nil {
 		return nil, err
 	}
 	if (reference.JobDigest != "") != spec.ControllerJob ||
 		reference.JobDigest != "" && os.Getenv(ControllerJobEnv) != reference.JobDigest {
 		return nil, errors.New("controller job network reference does not match this child")
 	}
-	return CapturedEgressFromReference(cfg, spec, reference)
+	return CapturedEgressFromReference(cfg, spec, *reference)
 }
 
 // CapturedEgressFromReference reopens one saved owner-keyed snapshot without admitting or
@@ -229,6 +238,7 @@ func CapturedEgressFromReference(cfg *config.Config, spec RunSpec, reference Ses
 	if err != nil {
 		return nil, err
 	}
+	spec.ControllerModels = reference.ControllerModels
 	exposed, err := networkExposureRoots(cfg, spec)
 	if err != nil {
 		return nil, err
@@ -270,8 +280,8 @@ func CapturedEgressFromReference(cfg *config.Config, spec RunSpec, reference Ses
 	}
 	return &CapturedEgress{
 		Store: store, Project: reference.Project, Fingerprint: reference.Fingerprint,
-		QualificationID: reference.Qualification,
-		SessionID:       reference.SessionID, AttemptID: reference.AttemptID, JobDigest: reference.JobDigest,
+		QualificationID: reference.Qualification, controllerModels: reference.ControllerModels,
+		SessionID: reference.SessionID, AttemptID: reference.AttemptID, JobDigest: reference.JobDigest,
 	}, nil
 }
 

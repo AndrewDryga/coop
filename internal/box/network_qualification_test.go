@@ -155,6 +155,10 @@ func qualificationInventoryFixture(t *testing.T) (runtime.Runtime, *runtime.Dock
 	t.Setenv("DOCKER_CONTEXT", "")
 	images := t.TempDir()
 	t.Setenv("DOCKER_HOST", dockersock.ServeHandler(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/networks" {
+			_, _ = w.Write([]byte(`[{"Id":"fixture","Name":"bridge","Scope":"local","IPAM":{"Config":[{"Subnet":"192.0.2.0/24","Gateway":"192.0.2.1"}]}}]`))
+			return
+		}
 		if r.URL.Path == "/info" {
 			_ = json.NewEncoder(w).Encode(dockersock.Info{ID: "fixture-daemon", ServerVersion: "29.4.0", KernelVersion: "fixture", OSType: "linux", Architecture: "aarch64"})
 			return

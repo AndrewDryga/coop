@@ -205,8 +205,9 @@ func credentialScope(cfg *config.Config, spec RunSpec) []string {
 	// their (authed) agents join the scope. A native role runs in the lead's own session and adds
 	// nothing: a lead that could not host it was refused before this box.
 	if spec.Preset != nil {
+		remote := spec.ControllerJob && (spec.ControllerModels || spec.CapturedEgress != nil && spec.CapturedEgress.controllerModels)
 		for _, agent := range spec.Preset.RunnableRoleAgents() {
-			add(agent, ProfileAuthed(cfg, agent, cfg.ActiveProfile(agent)))
+			add(agent, remote || ProfileAuthed(cfg, agent, cfg.ActiveProfile(agent)))
 		}
 	}
 	return scope

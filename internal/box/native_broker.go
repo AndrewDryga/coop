@@ -28,6 +28,7 @@ import (
 	agents "github.com/AndrewDryga/coop/internal/agent"
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/networkgateway"
+	"github.com/AndrewDryga/coop/internal/networkstate"
 	"github.com/AndrewDryga/coop/internal/randid"
 	"github.com/AndrewDryga/coop/internal/runtime"
 	"github.com/AndrewDryga/coop/internal/safefile"
@@ -63,6 +64,7 @@ type nativeRunAccount struct {
 }
 
 type nativeRun struct {
+	plannedID     networkstate.PlannedExecutionID
 	source        *ControllerModels
 	relay         *http.Server
 	appleRelay    *appleListener
@@ -96,9 +98,16 @@ func planNativeAccounts(ctx context.Context, cfg *config.Config, rt runtime.Runt
 	if !spec.Homes || spec.Login || cfg.Egress == "none" {
 		return nil, nil
 	}
-	if source, err := controllerModels(); err != nil {
+	source, err := controllerModels()
+	if err != nil {
 		return nil, err
-	} else if source != nil {
+	}
+	if c := spec.CapturedEgress; c != nil && (c.controllerModels || source != nil) {
+		if !c.controllerModels || !spec.ControllerJob || source == nil || source.Session != c.SessionID || source.JobDigest != c.JobDigest || cfg.Egress != "filtered" {
+			return nil, errors.New("controller model source does not match the filtered capture")
+		}
+	}
+	if source != nil {
 		if len(runAccounts(cfg, spec, agents.ServerProvider)) > 1 {
 			return nil, errors.New("remote controller jobs require one Codex account")
 		}
@@ -836,6 +845,13 @@ func (r *nativeRun) selected(provider string) bool {
 func (r *nativeRun) prepare(ctx context.Context, parent string) error {
 	if r == nil {
 		return nil
+	}
+	// Setup may outlast a grant. Verify every binding before opening the relay
+	// or publishing even the first account to the guard.
+	if r.source != nil && r.filtered {
+		if err := r.checkFilteredGrants(); err != nil {
+			return err
+		}
 	}
 	dir, err := os.MkdirTemp(parent, "native-")
 	if err != nil {

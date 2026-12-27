@@ -25,6 +25,36 @@ func (s RunSpec) networkClient() egress.Client {
 	return s.NetworkClient
 }
 
+// No worker session exists at admission. Validate the full ladder and roles
+// without issuing a grant or adding a provider destination to the workload.
+// The reserved child will verify its selected accounts through the relay.
+func validateControllerModelScope(cfg *config.Config, spec RunSpec) error {
+	if cfg == nil || !spec.ControllerJob || !spec.Homes || spec.Login || spec.NetworkClient != egress.ClientACP ||
+		len(spec.Peers) == 0 || spec.Peers[0].Provider != spec.Agent || extraProviderCredential(cfg.ExtraRunArgs, spec.ExtraArgs) != "" {
+		return errors.New("invalid controller model scope")
+	}
+	targets := slices.Clone(spec.Peers)
+	if spec.Preset != nil {
+		for _, role := range spec.Preset.Roles {
+			targets = append(targets, role.Targets...)
+		}
+	}
+	for _, target := range targets {
+		ag, ok := agents.Get(target.Provider)
+		if !ok || len(target.Accounts) != 1 || target.Account() == "" {
+			return errors.New("controller models require one explicit account per target")
+		}
+		if key := ag.CredentialBroker().BaseURLEnv; key != "" && (extraEnvAssigns(cfg.ExtraRunArgs, key) || extraEnvAssigns(spec.ExtraArgs, key)) {
+			return errors.New("controller model broker requires original provider origins")
+		}
+		broker := ag.NativeCredentials().Broker
+		if broker.Seed == nil || broker.Routes == nil {
+			return errors.New("provider has no native proxy contract")
+		}
+	}
+	return nil
+}
+
 // NetworkProviderBundles derives the release-owned core endpoints for the
 // providers this run actually mounts credentials for — the lead plus the exact
 // peers and preset roles it may invoke, never every installed provider. A raw
@@ -33,6 +63,9 @@ func (s RunSpec) networkClient() egress.Client {
 // An unsupported provider fails admission here. Launching it under a policy
 // that cannot reach its API would only produce a confusing mid-session denial.
 func NetworkProviderBundles(ctx context.Context, cfg *config.Config, spec RunSpec) ([]egress.Bundle, error) {
+	if spec.ControllerModels {
+		return nil, validateControllerModelScope(cfg, spec)
+	}
 	cfg, err := helperConfig(cfg, spec)
 	if err != nil {
 		return nil, err

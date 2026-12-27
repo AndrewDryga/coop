@@ -132,7 +132,8 @@ func (s *Service) resolveJobExecution(ctx context.Context, job workerproto.JobSp
 		}
 	}
 	policy := executionConfig{
-		OmitEnv: true, OmitMCP: true,
+		ControllerModels: job.ModelCredentials == "controller",
+		OmitEnv:          true, OmitMCP: true,
 		RepositoryReadOnly: job.RepositoryReadOnly,
 		Egress:             executionNetwork{Mode: egress.Mode(job.Egress.Mode), ExportDestinations: job.Egress.ExportDestinations},
 		Environment:        job.Environment, Check: job.Check, Resources: job.Resources, Runtime: job.Runtime,

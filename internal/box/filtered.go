@@ -39,6 +39,7 @@ type CapturedEgress struct {
 	SSH                  string
 	SessionID, AttemptID string
 	JobDigest            string
+	controllerModels     bool
 	// ApprovalGeneration is the host's approval generation read just before this capture's
 	// approval was: a later change advances past it. Zero when it could not be read, which a
 	// supervisor treats as "check again".
@@ -266,6 +267,16 @@ func prepareFilteredExecution(ctx context.Context, cfg *config.Config, rt runtim
 		return nil, err
 	}
 	// Asked before Docker does any work; the gateway configuration is checked again once it is whole.
+	if capture.controllerModels {
+		if spec.native == nil || spec.native.source == nil || spec.native.source.JobDigest != capture.JobDigest || spec.native.source.Session != capture.SessionID {
+			return nil, errors.New("filtered controller job lacks its model relay")
+		}
+		for _, host := range spec.native.origins() {
+			if policy.Domain(host, 443).Allowed {
+				return nil, errors.New("controller model origin must not be directly accessible")
+			}
+		}
+	}
 	if capture.reachesNothing() && asksToReach(cfg, spec, policy) {
 		return nil, errReachesSomething
 	}
@@ -468,6 +479,9 @@ func prepareFilteredExecution(ctx context.Context, cfg *config.Config, rt runtim
 		QualificationID: qualificationID, ClientImage: candidate.ClientImage, ProjectImage: projectImage,
 		Runtime: "docker", DaemonID: docker.Info().ID, Endpoint: docker.Endpoint(), GatewayImage: candidate.GatewayImage,
 		SessionID: capture.SessionID, AttemptID: capture.AttemptID, JobDigest: capture.JobDigest, Protected: protected}
+	if f.native != nil && f.native.source != nil {
+		executionSpec.PlannedID = f.native.plannedID
+	}
 	// A `service:` rule names no address, so the record keeps the one each was
 	// bound to: a later `coop net check` answers what the gateway granted.
 	for _, binding := range f.services {
@@ -487,6 +501,9 @@ func prepareFilteredExecution(ctx context.Context, cfg *config.Config, rt runtim
 		smoke.registered(f.record)
 	}
 	if f.native != nil {
+		if f.native.source != nil && f.native.runID != f.record.ID {
+			return f, errors.New("controller model grant does not match filtered execution")
+		}
 		f.native.runID = f.record.ID
 	}
 	usesProducers, usesConsumers := f.uses.routes()

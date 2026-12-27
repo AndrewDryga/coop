@@ -108,6 +108,8 @@ type RunSpec struct {
 	// The host child sets this only from the daemon's session environment, never from a box.
 	ControllerJob     bool               `json:"-"`
 	ControllerRuntime *ControllerRuntime `json:"-"`
+	// Only a daemon planning a controller job can select this credential source.
+	ControllerModels bool `json:"-"`
 	// GradeSnapshot marks this launch as `coop eval`'s grader running against a trial snapshot, and
 	// turns OFF secret shadowing of the mounted tree — a grader must see what the candidate actually
 	// wrote, including a file named like a secret. It is refused together with Homes, so it can never
