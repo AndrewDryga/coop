@@ -905,6 +905,7 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
     for r in &w.runs {
         if let Some(started) = r.started {
             Arc::make_mut(&mut w.net.runs).push(NetRun {
+                path: String::new(),
                 id: r.id.clone(),
                 project: r.project.clone(),
                 started,
@@ -1169,6 +1170,7 @@ fn grow(w: &mut World, spec: Option<&str>) {
                 let runs = Arc::make_mut(&mut w.net.runs);
                 for n in 1..=40 {
                     runs.push(NetRun {
+                        path: String::new(),
                         id: format!("{n:02}e7c41a9d"),
                         ssh_only: (n == 34).then_some((2, 1)),
                         project: names[n % names.len()].clone(),

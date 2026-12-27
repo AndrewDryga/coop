@@ -839,19 +839,10 @@ fn rule_target(w: &World, event: &NetEvent) -> Option<super::activity::RuleTarge
     if event.verdict != Verdict::Blocked || event.unnamed || event.proto == "Admission" {
         return None;
     }
-    let (project, fork, path) = if let Some(saved) = w.net.past.iter().find(|s| s.record == event.record) {
-        let (project, fork) = super::activity::checkout_at(w, &saved.detail, &saved.project)?;
-        (project, fork, saved.detail.clone())
-    } else {
-        let (project, fork) = checkout_of_run(w, &event.run)?;
-        let p = w.project(&project)?;
-        let path = match &fork {
-            Some(name) => &p.forks.iter().find(|f| f.name == *name)?.path,
-            None => &p.path,
-        };
-        (project, fork, path.clone())
-    };
-    Some(super::activity::RuleTarget { project, fork, path, record: event.record.clone(), port: event.port })
+    let path = w.net.runs.find(&event.record).map(|r| &r.path)
+        .or_else(|| w.net.past.iter().find(|s| s.record == event.record).map(|s| &s.detail))?;
+    let (project, fork) = super::activity::checkout_at(w, path, &event.project)?;
+    Some(super::activity::RuleTarget { project, fork, path: path.clone(), record: event.record.clone(), port: event.port })
 }
 
 fn connection_row(row: gpui::Stateful<Div>, w: &World, event: &NetEvent, count: usize, bytes: Option<u64>, cx: &mut Context<Shell>) -> gpui::Stateful<Div> {
@@ -3917,6 +3908,18 @@ mod tests {
         e.port = 8443;
         let target = rule_target(&w, &e).unwrap();
         assert_eq!((target.path.as_str(), target.record.as_str(), target.port), ("/src/quiet", "quiet", 8443));
+        w.net.past.clear();
+        Arc::make_mut(&mut w.net.runs).push(NetRun {
+            id: e.record.clone(),
+            path: "/forks/old".into(),
+            project: "quiet".into(),
+            started: std::time::UNIX_EPOCH,
+            live: false,
+            ssh_only: None,
+        });
+        assert!(rule_target(&w, &e).is_none());
+        w.projects[0].forks.push(Fork { name: "old".into(), path: "/forks/old".into(), ..Default::default() });
+        assert_eq!(rule_target(&w, &e).unwrap().fork.as_deref(), Some("old"));
         e.proto = "Admission".into();
         assert!(rule_target(&w, &e).is_none());
         let mut log = VecDeque::from(vec![event("busy", false); 5000]);
@@ -3955,6 +3958,7 @@ mod tests {
         let mut view = RecordedRuns::default();
         let append = |index: &mut Arc<NetRuns>, n: usize| {
             Arc::make_mut(index).push(NetRun {
+                path: String::new(),
                 id: format!("r{n}"),
                 ssh_only: None,
                 project: ["p", "p-rollout", "q"][n % 3].into(),

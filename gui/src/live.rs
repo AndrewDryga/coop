@@ -687,7 +687,6 @@ struct Parts {
     total_why: String,
     usage_loaded: bool,
     runs: Arc<NetRuns>,
-    run_paths: HashMap<String, String>,
     records: HashMap<String, Record>,
     focus: Vec<String>,
     /// The runs of the last day, from coop's saved records.
@@ -3285,7 +3284,7 @@ fn projects_loop(live: Arc<Live>) {
             if parts.fixed_paths.is_empty() {
                 // A folder that is gone, such as a worktree that was removed, is not listed.
                 // A project with a box running is followed, so its box and what waits in it show.
-                let mut running: Vec<String> = parts.runs.live().filter_map(|r| parts.run_paths.get(&r.id)).cloned().collect();
+                let mut running: Vec<String> = parts.runs.live().map(|r| r.path.clone()).collect();
                 running.extend(parts.projects.iter().filter(|p| !p.running.is_empty()).map(|p| p.project.path.clone()));
                 let opened = opened_paths(&parts.projects, &recent);
                 let known = parts.known_paths.clone();
@@ -3838,15 +3837,12 @@ fn ended_records(parts: &Parts, focus: &[String]) -> Vec<String> {
 
 // JSON already supplies every summary, newest first. Keep only the detail
 // cache bounded so even the oldest row can still open by its full ID.
-fn network_runs(v: &Value) -> (NetRuns, HashMap<String, String>) {
+fn network_runs(v: &Value) -> NetRuns {
     let mut runs = NetRuns::default();
-    let mut paths = HashMap::new();
     for row in list(v, "runs") {
         let id = text(row, "id");
         let live = flag(row, "live");
-        if live {
-            paths.insert(id.clone(), text(row, "project_path"));
-        }
+        let path = text(row, "project_path");
         // Only SSH-only runs have a mode in the listing. They have no
         // network snapshot to inspect, even if they ran in filtered mode.
         let ssh_only = row.get("ssh").filter(|_| !text(row, "mode").is_empty()).map(|ssh| (number(ssh, "signed"), number(ssh, "refused")));
@@ -3854,12 +3850,13 @@ fn network_runs(v: &Value) -> (NetRuns, HashMap<String, String>) {
             id,
             ssh_only,
             // By folder: a run of another checkout with a project's folder name is not its run.
-            project: owner_of(&text(row, "project_path"), &text(row, "project_name")),
+            project: owner_of(&path, &text(row, "project_name")),
+            path,
             started: parse_time(&text(row, "started_at")).unwrap_or_else(SystemTime::now),
             live,
         });
     }
-    (runs, paths)
+    runs
 }
 
 fn network_loop(live: Arc<Live>) {
@@ -3898,10 +3895,9 @@ fn network_loop(live: Arc<Live>) {
             if let Some(v) =
                 live.coop(&["net", "runs", "--all-projects", "--json"], None).and_then(|out| serde_json::from_str::<Value>(&out).ok())
             {
-                let (runs, paths) = network_runs(&v);
+                let runs = network_runs(&v);
                 live.update_aux(|parts| {
                     parts.runs = Arc::new(runs);
-                    parts.run_paths = paths;
                     parts.note("coop", None);
                 });
             } else {
@@ -3916,7 +3912,7 @@ fn network_loop(live: Arc<Live>) {
         type RunLocation = (String, String, String);
         let (live_runs, candidates): (Vec<RunLocation>, Vec<RunLocation>) = {
             let parts = live.parts.lock().unwrap_or_else(|e| e.into_inner());
-            let row = |r: &NetRun| (r.id.clone(), r.project.clone(), parts.run_paths.get(&r.id).cloned().unwrap_or_default());
+            let row = |r: &NetRun| (r.id.clone(), r.project.clone(), r.path.clone());
             // The records the running sessions' containers name come first, and do not wait
             // for the listing: a session that just started shows its traffic at once.
             let mut live_runs: Vec<(String, String, String)> = Vec::new();
@@ -7534,7 +7530,7 @@ mod tests {
 
     #[test]
     fn only_runs_without_network_records_use_the_ssh_summary() {
-        let (runs, _) = network_runs(&serde_json::json!({"runs": [
+        let runs = network_runs(&serde_json::json!({"runs": [
             {"id": "a", "mode": "open", "ssh": {"signed": 4, "refused": 1}},
             {"id": "b", "ssh": {"signed": 4, "refused": 1}}
         ]}));
@@ -7551,11 +7547,11 @@ mod tests {
                 })
             })
             .collect();
-        let (mut runs, paths) = network_runs(&serde_json::json!({ "runs": rows }));
+        let mut runs = network_runs(&serde_json::json!({ "runs": rows }));
         assert_eq!(runs.rows.len(), 500);
         assert_eq!(runs.find("record-499").unwrap().project, "web");
-        assert_eq!(paths.len(), 1);
-        assert_eq!(paths["record-188"], "/web");
+        assert_eq!(runs.find("record-499").unwrap().path, "/web");
+        assert_eq!(runs.find("record-188").unwrap().path, "/web");
         assert_eq!(runs.live().next().unwrap().id, "record-188");
         runs.end("record-188");
         assert!(!runs.find("record-188").unwrap().live);
@@ -7718,6 +7714,7 @@ mod tests {
         let counts = w.network_counts(&scope, &sources);
         assert_eq!((counts.attempts.as_str(), counts.hosts.as_str()), ("6", "2"));
         Arc::make_mut(&mut w.net.runs).push(NetRun {
+            path: String::new(),
             ssh_only: None,
             id: "loading".into(),
             project: "p".into(),
@@ -9675,6 +9672,7 @@ mod tests {
         let id = "waiting-for-watch".to_string();
         let started = SystemTime::now() - Duration::from_secs(600);
         Arc::make_mut(&mut parts.runs).push(NetRun {
+            path: String::new(),
             ssh_only: None,
             id: id.clone(),
             project: "web".into(),

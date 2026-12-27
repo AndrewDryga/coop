@@ -1688,6 +1688,7 @@ pub struct NetEvent {
 
 #[derive(Clone)]
 pub struct NetRun {
+    pub path: String,
     pub id: String,
     pub project: String,
     pub started: SystemTime,
