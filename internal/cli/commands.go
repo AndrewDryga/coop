@@ -418,7 +418,7 @@ func (a *app) listCheckouts() (int, error) {
 		fmt.Println("No saved checkouts available in this project.")
 		return 0, nil
 	}
-	fmt.Println("Resume with coop shell --resume-checkout <key>.")
+	fmt.Println("Resume with coop shell --resume-checkout <key> or discard with coop shell --discard-checkout <key>.")
 	fmt.Println("Treat the private files as untrusted. Do not run their Git settings on the host.")
 	for _, row := range rows {
 		location := ui.SafeInline(row.Directory)

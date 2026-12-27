@@ -223,6 +223,15 @@ after resolving conflicts, run `coop run --resume-checkout <key> -- git rebase -
 If co:op stopped before printing the key, use `coop shell --list-checkouts`
 in the same project or fork. The list shows available keys, newest first.
 
+After recovering your work, run `coop shell --discard-checkout <key>`
+to delete that saved checkout. Confirm only if you can lose its unpublished
+files, commits and stashes. co:op keeps active checkouts and asks you to
+resume one first if its previous runtime might still be using it.
+
+New editor sessions leave wholly Git-ignored build folders named
+`target`, `build`, `_build`, `dist`, `coverage` and `.next` on the host.
+Tracked files and explicitly shared inputs stay available.
+
 On Docker Desktop for Mac, Git can pause a rebase because it sees a file
 as changed just after replacing it. Open `coop shell --resume-checkout <key>`
 and check `git status` and `git diff`. If the tree is clean and Git says

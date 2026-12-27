@@ -159,8 +159,8 @@ func newWorkerCheckout(cfg *config.Config, spec RunSpec, head, onto string, work
 		private = review.effective()
 	}
 	shares := &checkShares{source: ws}
-	populate := func(dir string) error {
-		if err := copyPrivateCheckout(spec.Ctx, ws, dir, head, queues, private, &withheld, shares, modules); err != nil || onto == "" {
+	populate := func(dir string, omitted []string) error {
+		if err := copyPrivateCheckout(spec.Ctx, ws, dir, head, queues, slices.Concat(private, omitted), &withheld, shares, modules); err != nil || onto == "" {
 			return err
 		}
 		// The controller fetches by object ID without creating FETCH_HEAD.
@@ -188,7 +188,7 @@ func newWorkerCheckout(cfg *config.Config, spec RunSpec, head, onto string, work
 			return nil, RunSpec{}, errors.Join(err, draft.close())
 		}
 	} else {
-		g, err = NewGateCheckout(cfg, parent, ws, ws, populate)
+		g, err = NewGateCheckout(cfg, parent, ws, ws, func(dir string) error { return populate(dir, nil) })
 	}
 	if err != nil {
 		return nil, RunSpec{}, err

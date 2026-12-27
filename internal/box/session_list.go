@@ -101,6 +101,133 @@ func savedCheckout(repo, key string) (SavedCheckout, bool) {
 	return row, true
 }
 
+// DiscardSavedCheckout is only for an owner-selected checkpoint. The checkout
+// and its edit stage stay exclusively leased through the confirmation. A clean
+// working tree alone would say nothing about stashes or private branches.
+func DiscardSavedCheckout(repo, key string, confirm func() error) error {
+	if len(key) != 32 || !lowerHex(key) {
+		return errors.New("invalid session checkout key")
+	}
+	state, err := forkspace.OpenStateRoot(repo, filepath.Join("local-sessions", key), false)
+	if err != nil {
+		return err
+	}
+	defer state.Close()
+	lock, err := state.Open(".")
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	if unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB) != nil {
+		return errors.New("this checkout is in use")
+	}
+	r, err := readSessionRecord(state, repo, key)
+	if err != nil {
+		return err
+	}
+	if r.Owner != [2]string{} || r.editsName() == "" {
+		return errors.New("resume this checkout to check its previous runtime first")
+	}
+	base, err := filepath.EvalSymlinks(state.Name())
+	if err != nil || !gateDirectoryMatches(base, lock) {
+		return ErrHostFilesChanged
+	}
+	stage, err := safefile.OpenRoot(filepath.Join(base, r.editsName()))
+	if err != nil {
+		return err
+	}
+	defer stage.Close()
+	if unix.Flock(int(stage.Fd()), unix.LOCK_EX|unix.LOCK_NB) != nil {
+		return errors.New("an editor still uses this checkout")
+	}
+	edits := sourceEdits{stage: stage}
+	p, err := edits.readPublication()
+	if errors.Is(err, os.ErrNotExist) {
+		if requests, err := edits.sessionTasks(); err != nil || len(requests) != 0 {
+			return ErrPendingSession
+		}
+	} else if err != nil || p.Phase != "installed" || !p.tasksFinished() {
+		return ErrPendingSession
+	}
+	// A failed live save can leave a displaced host file even in a
+	// previous turn's stage. Never discard that file with the agent's copy.
+	names, err := lock.Readdirnames(-1)
+	if err != nil {
+		return err
+	}
+	for _, name := range names {
+		if !strings.HasPrefix(name, r.Name+"-edits") {
+			continue
+		}
+		dir, err := safefile.OpenDir(lock, name)
+		if err != nil {
+			return err
+		}
+		entries, err := dir.Readdirnames(-1)
+		dir.Close()
+		if err != nil {
+			return err
+		}
+		for _, entry := range entries {
+			if strings.HasPrefix(entry, ".") && strings.Contains(entry, ".coop-") {
+				return errors.New("recover displaced host files from the checkout's edits folder first")
+			}
+		}
+	}
+	work, err := safefile.OpenDir(lock, r.Name)
+	if err != nil {
+		return err
+	}
+	defer work.Close()
+	if id, err := draftIdentity(work); err != nil || id != r.Root {
+		return ErrHostFilesChanged
+	}
+	var git *os.File
+	if !r.Session.Folder {
+		git, err = safefile.OpenDir(work, ".git")
+		if err != nil {
+			return err
+		}
+		defer git.Close()
+		if id, err := draftIdentity(git); err != nil || id != r.Git {
+			return ErrHostFilesChanged
+		}
+	}
+	if confirm == nil {
+		return errors.New("checkout kept")
+	}
+	if err := confirm(); err != nil {
+		return err
+	}
+	parent, ok := idleKey(repo, key, lock)
+	if !ok {
+		return ErrHostFilesChanged
+	}
+	defer parent.Close()
+	checkout := filepath.Join(base, r.Name)
+	if !gateDirectoryMatches(checkout, work) || !gateDirectoryMatches(stage.Name(), stage) ||
+		git != nil && !gateDirectoryMatches(filepath.Join(checkout, ".git"), git) {
+		return ErrHostFilesChanged
+	}
+	if err := state.Remove(workerDraftFile); err != nil {
+		return err
+	}
+	if err := lock.Sync(); err != nil {
+		return err
+	}
+	if err := forkspace.RemoveWorkerPolicies(state, r.Name); err != nil {
+		return err
+	}
+	for _, name := range names {
+		if name != workerDraftFile {
+			if err := state.RemoveAll(name); err != nil {
+				return err
+			}
+		}
+	}
+	return parent.Remove(key)
+}
+
 func validCheckoutName(name string) bool {
 	const prefix = "checkout-"
 	return len(name) == len(prefix)+8 && strings.HasPrefix(name, prefix) && lowerHex(name[len(prefix):])

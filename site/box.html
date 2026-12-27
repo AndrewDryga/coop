@@ -345,6 +345,13 @@ prints in the same project to finish it. For example, to continue a rebase
 after resolving conflicts, run <code>coop run --resume-checkout &lt;key&gt; -- git rebase --continue</code>.
 If co:op stopped before printing the key, use <code>coop shell --list-checkouts</code>
 in the same project or fork. The list shows available keys, newest first.</p>
+<p>After recovering your work, run <code>coop shell --discard-checkout &lt;key&gt;</code>
+to delete that saved checkout. Confirm only if you can lose its unpublished
+files, commits and stashes. co:op keeps active checkouts and asks you to
+resume one first if its previous runtime might still be using it.</p>
+<p>New editor sessions leave wholly Git-ignored build folders named
+<code>target</code>, <code>build</code>, <code>_build</code>, <code>dist</code>, <code>coverage</code> and <code>.next</code> on the host.
+Tracked files and explicitly shared inputs stay available.</p>
 <p>On Docker Desktop for Mac, Git can pause a rebase because it sees a file
 as changed just after replacing it. Open <code>coop shell --resume-checkout &lt;key&gt;</code>
 and check <code>git status</code> and <code>git diff</code>. If the tree is clean and Git says

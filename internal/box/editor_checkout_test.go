@@ -24,6 +24,66 @@ func editorFixture(t *testing.T) (*config.Config, runtime.Runtime, RunSpec) {
 	return &config.Config{ConfigDir: t.TempDir(), LocalDir: t.TempDir()}, runtime.Runtime{Name: script}, spec
 }
 
+func TestEditorSkipsIgnoredBuildTrees(t *testing.T) {
+	cfg, rt, spec := editorFixture(t)
+	host := spec.Repo
+	putHostFile(t, host, ".gitignore", "target/\ndist/\nbuild/\nlocal/\n", 0644)
+	putHostFile(t, host, "build/tracked", "source", 0644)
+	localFixtureGit(t, host, "add", "-f", "build/tracked", ".gitignore")
+	localFixtureGit(t, host, "commit", "-qm", "tracked build input")
+	putHostFile(t, host, "local/input", "ignored input", 0644)
+	putHostFile(t, host, "untracked", "work in progress", 0644)
+	putHostFile(t, host, "client/dist/bundle", "bundle", 0644)
+	const output = "nested/target/cache"
+	putHostFile(t, host, output, "", 0644)
+	const size = 100 << 20
+	if err := os.Truncate(filepath.Join(host, output), size); err != nil {
+		t.Fatal(err)
+	}
+	for _, cache := range []bool{false, true} {
+		cfg.Cache, spec.Cache = cache, cache
+		key := ""
+		for turn := range 2 {
+			e, err := OpenEditorCheckout(cfg, rt, spec, key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			key = e.Key()
+			work := e.Workspace()
+			if turn == 0 {
+				putHostFile(t, work, "nested/target/local", "private build", 0644)
+				putHostFile(t, work, "from-editor", "edit", 0644)
+				putHostFile(t, host, "from-host", "save", 0644)
+			}
+			g, err := e.Stop(t.Context(), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := g.Close(); err != nil {
+				t.Fatal(err)
+			}
+			assertSource(t, work, "build/tracked", "source")
+			assertSource(t, work, "local/input", "ignored input")
+			assertSource(t, host, "from-editor", "edit")
+			assertSource(t, work, "from-host", "save")
+			assertSource(t, work, "nested/target/local", "private build")
+			if _, err := os.Stat(filepath.Join(host, "nested/target/local")); !os.IsNotExist(err) {
+				t.Fatal("published private output")
+			}
+			assertSource(t, work, "untracked", "work in progress")
+			if info, err := os.Stat(filepath.Join(work, output)); !os.IsNotExist(err) {
+				t.Fatalf("turn %d copied ignored output: %v, %v", turn, info, err)
+			}
+			if _, err := os.Stat(filepath.Join(work, "client/dist")); !os.IsNotExist(err) {
+				t.Fatal("copied ignored distribution")
+			}
+			if info, err := os.Stat(filepath.Join(host, output)); err != nil || info.Size() != size {
+				t.Fatal("changed host output")
+			}
+		}
+	}
+}
+
 func TestEditorCheckoutHandoff(t *testing.T) {
 	cfg, rt, spec := editorFixture(t)
 	launch, cancel := context.WithCancel(t.Context())

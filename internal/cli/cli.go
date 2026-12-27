@@ -561,6 +561,25 @@ func (a *app) dispatch(argv []string) (int, error) {
 	if sub == "shell" && len(rest) == 1 && rest[0] == "--list-checkouts" {
 		return a.listCheckouts()
 	}
+	if sub == "shell" && len(rest) > 0 && rest[0] == "--discard-checkout" {
+		if len(rest) != 2 && (len(rest) != 3 || !ui.HasYes(rest[2:])) {
+			return 2, errors.New("usage: coop shell --discard-checkout KEY [--yes]")
+		}
+		repo, err := box.ResolveRepo(a.cfg.RepoOverride)
+		if err != nil {
+			return 1, err
+		}
+		if err := box.DiscardSavedCheckout(repo, rest[1], func() error {
+			fmt.Fprintf(os.Stderr, "This permanently deletes checkout %s and all its unpublished files, commits and stashes.\n", rest[1])
+			return ui.DestroyGate("Continue", ui.HasYes(rest[2:]))
+		}); err != nil {
+			if errors.Is(err, ui.ErrCancelled) {
+				return 1, errors.New("cancelled. The checkout was kept")
+			}
+			return ui.DeclineExit(err), err
+		}
+		return 0, nil
+	}
 	// These commands always run a container, so detect the runtime up front (fail fast with the
 	// actionable "runtime not found"). The mixed command fork (ls/path are local) and update
 	// (--self-only is local) — and every pure-local family detect lazily in their box-running paths

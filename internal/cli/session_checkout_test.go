@@ -12,8 +12,10 @@ import (
 	"github.com/AndrewDryga/coop/internal/box"
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/forkspace"
+	"github.com/AndrewDryga/coop/internal/runtime"
 	"github.com/AndrewDryga/coop/internal/taskmcp"
 	"github.com/AndrewDryga/coop/internal/tasks"
+	"github.com/AndrewDryga/coop/internal/ui"
 )
 
 func TestTakeSessionResume(t *testing.T) {
@@ -297,6 +299,35 @@ func TestSessionCheckoutLaunchLinked(t *testing.T) {
 	}
 }
 
+func TestDiscardCheckoutRequiresConfirmation(t *testing.T) {
+	repo, git := gitRepo(t)
+	git("commit", "-qm", "start", "--allow-empty")
+	a := &app{cfg: &config.Config{RepoOverride: repo, ConfigDir: t.TempDir(), LocalDir: t.TempDir()}}
+	spec := box.RunSpec{Ctx: t.Context(), Repo: repo, ActivityRepo: repo, ActivityKind: forkspace.ExecutionInteractive}
+	g, run, saved, err := box.OpenSessionCheckout(a.cfg, runtime.Runtime{}, spec, box.SessionCheckpoint{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := g.Close(); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", t.TempDir())
+	args := []string{"shell", "--discard-checkout", saved.Key}
+	defer ui.AnswerConfirmationsFrom(strings.NewReader("\n"))()
+	if code, err := a.dispatch(args); code != 1 || err == nil {
+		t.Fatalf("bare enter: %d %v", code, err)
+	}
+	if _, err := os.Stat(run.Repo); err != nil {
+		t.Fatal(err)
+	}
+	if code, err := a.dispatch(append(args, "--yes")); code != 0 || err != nil {
+		t.Fatalf("discard: %d %v", code, err)
+	}
+	if _, err := os.Stat(run.Repo); !os.IsNotExist(err) {
+		t.Fatal("checkout still exists")
+	}
+}
+
 func TestListCheckoutsWithoutRuntime(t *testing.T) {
 	repo, _ := gitRepo(t)
 	writeBrokenProjectFile(t, repo)
@@ -304,5 +335,8 @@ func TestListCheckoutsWithoutRuntime(t *testing.T) {
 	a := &app{cfg: &config.Config{RepoOverride: repo, ConfigDir: t.TempDir(), LocalDir: t.TempDir()}}
 	if code, err := a.dispatch([]string{"shell", "--list-checkouts"}); code != 0 || err != nil {
 		t.Fatalf("local recovery: %d, %v", code, err)
+	}
+	if code, err := a.dispatch([]string{"shell", "--discard-checkout", "../"}); code != 1 || err == nil || !strings.Contains(err.Error(), "invalid session checkout key") {
+		t.Fatalf("local discard: %d, %v", code, err)
 	}
 }

@@ -166,14 +166,13 @@ func (files commandTree) objectTimes(git *os.File, after bool) bool {
 }
 
 // Pin the session parent and compare the key itself against the lease.
-func (g *GateCheckout) idleKey() (*os.Root, bool) {
-	d := g.draft
-	parent, err := forkspace.OpenStateRoot(g.parent, "local-sessions", false)
+func idleKey(repo, key string, lock *os.File) (*os.Root, bool) {
+	parent, err := forkspace.OpenStateRoot(repo, "local-sessions", false)
 	if err != nil {
 		return nil, false
 	}
-	info, err := parent.Lstat(d.record.Session.Key)
-	held, statErr := d.lock.Stat()
+	info, err := parent.Lstat(key)
+	held, statErr := lock.Stat()
 	if err != nil || statErr != nil || !info.IsDir() || !os.SameFile(info, held) {
 		parent.Close()
 		return nil, false
@@ -195,7 +194,7 @@ func (g *GateCheckout) CloseIdleCommand(ctx context.Context) error {
 	if !gateDirectoryMatches(e.stage.Name(), e.stage) {
 		return nil
 	}
-	parent, ok := g.idleKey()
+	parent, ok := idleKey(g.parent, d.record.Session.Key, d.lock)
 	if !ok {
 		return nil
 	}

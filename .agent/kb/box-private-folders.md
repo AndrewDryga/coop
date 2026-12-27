@@ -2,8 +2,8 @@
 name: box-private-folders
 description: box.private volumes are per checkout, chowned by a root helper, mounted after secret protection plans its mounts, and refused on hidden folders under both backends
 subsystem: box
-sources: [internal/applevm/init/main_linux.go, internal/box/apple.go, internal/box/private_folders.go, internal/box/private_folder_review.go, internal/cli/private_folders_approve.go, internal/box/fork_approvals.go, internal/box/gone_checkouts.go, internal/cli/doctor.go, internal/box/run.go, internal/box/mounts.go, internal/box/authority_mounts.go, internal/project/project.go, internal/forkctl/rm.go, internal/box/private_folders_live_test.go]
-updated: 2026-12-25
+sources: [internal/box/rebase_checkout.go, internal/box/session_list.go, internal/box/worker_draft.go, internal/applevm/init/main_linux.go, internal/box/apple.go, internal/box/private_folders.go, internal/box/private_folder_review.go, internal/cli/private_folders_approve.go, internal/box/fork_approvals.go, internal/box/gone_checkouts.go, internal/cli/doctor.go, internal/box/run.go, internal/box/mounts.go, internal/box/authority_mounts.go, internal/project/project.go, internal/forkctl/rm.go, internal/box/private_folders_live_test.go]
+updated: 2026-12-27
 ---
 
 `box.private` (normalized by `NormalizePrivate` in project.go) names checkout folders that each box
@@ -27,6 +27,12 @@ list. The review digest binds the previous and requested lists. The desktop pass
 Check the previous list under the hidden-files lock before saving. An approved empty list
 keeps the volume cleanup signal. Old volume labels alone cannot tell which folders the last
 box kept private, so the first upgraded launch establishes the baseline.
+
+A fresh Git editor checkout also leaves wholly ignored build trees on the host.
+Keep this list in the draft record for copy, live saves and resume. It grants no mounts and
+does not depend on the cache setting. Existing drafts retain their original files. When
+retiring a stopped checkout, check its edit stage for pending publication and task requests.
+A live save may also have left a displaced host file in an earlier turn's stage.
 
 Traps behind the shape:
 
@@ -77,6 +83,7 @@ Keep the other children of an ignored parent hidden, including when one
 private folder is shared again.
 
 ## Changelog
+- 2026-12-27 — verified ignored output and stopped editor checkout recovery separately from mounts.
 
 - 2026-12-25 — recorded Apple private folder setup and the ignored directory mount order.
 - 2026-12-24 — Pin helper setup to the admitted Docker engine and image. Fence first use

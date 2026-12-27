@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/runtime"
@@ -37,6 +38,7 @@ type workerDraftRecord struct {
 	Declined                  string                    `json:",omitempty"`
 	Session                   *sessionBinding           `json:",omitempty"`
 	EditsID                   string                    `json:",omitempty"`
+	BuildOutput               []string                  `json:",omitempty"`
 	Modules                   []forkspace.ModuleSetting `json:",omitempty"`
 	Settings                  *gitSettingsStart         `json:",omitempty"`
 	InitialIndex              string                    `json:",omitempty"`
@@ -141,7 +143,32 @@ func draftIdentity(f *os.File) ([2]uint64, error) {
 	return [2]uint64{id.dev, id.ino}, nil
 }
 
-func (d *workerDraft) open(ctx context.Context, parent string, id forkspace.Identity, worker workerRequest, head string, private []string, withheld *[]string, shares *checkShares, populate func(string) error) (_ *GateCheckout, err error) {
+// Git collapses wholly ignored trees into directory entries. Leave tracked
+// descendants, explicitly shared inputs and arbitrary ignored files alone.
+// Persist these omissions for live saves and resume, separately from mounts.
+func editorBuildOutput(ctx context.Context, repo string) ([]string, error) {
+	out, err := forkspace.ObserveGit(ctx, repo, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z", "--")
+	if err != nil {
+		return nil, err
+	}
+	shared := sharedIgnoredFiles(repo)
+	var omit []string
+	for item := range strings.SplitSeq(string(out), "\x00") {
+		dir, ok := strings.CutSuffix(item, "/")
+		if !ok || !filepath.IsLocal(dir) {
+			continue
+		}
+		switch filepath.Base(dir) {
+		case "target", "build", "_build", "dist", "coverage", ".next":
+			if !slices.ContainsFunc(shared, func(name string) bool { return strings.HasPrefix(name, item) }) {
+				omit = append(omit, dir)
+			}
+		}
+	}
+	return omit, nil
+}
+
+func (d *workerDraft) open(ctx context.Context, parent string, id forkspace.Identity, worker workerRequest, head string, private []string, withheld *[]string, shares *checkShares, populate func(string, []string) error) (_ *GateCheckout, err error) {
 	data, err := forkspace.ReadRecordIn(d.state, workerDraftFile, "worker draft", workerDraftLimit)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
@@ -221,7 +248,13 @@ func (d *workerDraft) open(ctx context.Context, parent string, id forkspace.Iden
 		return nil, errors.Join(errors.New("worker draft was replaced"), err)
 	}
 	if !d.resumed {
-		if err := populate(dir); err != nil {
+		if worker.session != nil && editorKind(worker.session.Kind) && !g.FolderSession() {
+			d.record.BuildOutput, err = editorBuildOutput(ctx, parent)
+			if err != nil {
+				return nil, err
+			}
+		}
+		if err := populate(dir, d.record.BuildOutput); err != nil {
 			return nil, err
 		}
 	}
@@ -250,7 +283,7 @@ func (d *workerDraft) open(ctx context.Context, parent string, id forkspace.Iden
 			}
 			freshStage = stage
 		}
-		d.edits, err = openSourceBaseline(ctx, parent, dir, filepath.Join(base, stage), worker.views(), private, d.resumed, nil, g.FolderSession(), nil)
+		d.edits, err = openSourceBaseline(ctx, parent, dir, filepath.Join(base, stage), worker.views(), slices.Concat(private, d.record.BuildOutput), d.resumed, nil, g.FolderSession(), nil)
 		if err != nil {
 			return nil, err
 		}

@@ -28,7 +28,14 @@ func TestSavedCheckouts(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer g.Close()
+	stage := g.draft.edits.stage.Name()
 	putHostFile(t, run.Repo, "proof", "retained", 0644)
+	never := func() error { t.Fatal("offered to discard an unavailable checkout"); return nil }
+	for _, key := range []string{record.Key, "../", ""} {
+		if err := DiscardSavedCheckout(host, key, never); err == nil {
+			t.Fatal("discard accepted an active or invalid key")
+		}
+	}
 	list(0)
 	if err := g.Close(); err != nil {
 		t.Fatal(err)
@@ -38,6 +45,26 @@ func TestSavedCheckouts(t *testing.T) {
 	if row.Key != record.Key || row.Directory == "" || row.CheckRuntime {
 		t.Fatalf("unexpected record: %+v", row)
 	}
+	for _, pending := range []struct{ file, text string }{
+		{localJournal, `{"Phase":"prepared"}`},
+		{localJournal, `{"Phase":"installed","TaskRequests":[{}]}`},
+		{sessionTasksFile, "[{}]"},
+		{hostFileSlot("saved"), "host data"},
+	} {
+		file := filepath.Join(stage, pending.file)
+		if err := os.WriteFile(file, []byte(pending.text), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := DiscardSavedCheckout(host, record.Key, never); err == nil {
+			t.Fatal("discarded pending changes")
+		}
+		if err := os.Remove(file); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := DiscardSavedCheckout(host, record.Key, func() error { return os.ErrPermission }); err == nil {
+		t.Fatal("cancellation reported success")
+	}
 	assertSource(t, row.Directory, "proof", "retained")
 	if err := os.Rename(run.Repo, run.Repo+"-old"); err != nil {
 		t.Fatal(err)
@@ -46,6 +73,9 @@ func TestSavedCheckouts(t *testing.T) {
 		t.Fatal(err)
 	}
 	list(0)
+	if err := DiscardSavedCheckout(host, record.Key, never); err == nil {
+		t.Fatal("accepted a replaced root")
+	}
 	if err := os.Remove(run.Repo); err != nil {
 		t.Fatal(err)
 	}
@@ -53,6 +83,9 @@ func TestSavedCheckouts(t *testing.T) {
 		t.Fatal(err)
 	}
 	list(0)
+	if err := DiscardSavedCheckout(host, record.Key, never); err == nil {
+		t.Fatal("accepted a replaced root")
+	}
 	if err := os.Remove(run.Repo); err != nil {
 		t.Fatal(err)
 	}
@@ -60,6 +93,13 @@ func TestSavedCheckouts(t *testing.T) {
 		t.Fatal(err)
 	}
 	list(1)
+	if err := DiscardSavedCheckout(host, record.Key, func() error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	list(0)
+	if _, err := os.Lstat(run.Repo); !os.IsNotExist(err) {
+		t.Fatal("left a discarded checkout behind")
+	}
 	if _, err := os.Lstat(filepath.Join(host, "proof")); !os.IsNotExist(err) {
 		t.Fatal("discovery installed files")
 	}
@@ -81,6 +121,9 @@ func TestSavedCheckoutsAfterInterruption(t *testing.T) {
 	}
 	if err := g.Close(); err == nil {
 		t.Fatal("expected an unconfirmed shutdown")
+	}
+	if err := DiscardSavedCheckout(host, record.Key, func() error { return nil }); err == nil {
+		t.Fatal("discarded a checkout with an unconfirmed writer")
 	}
 	for range 2 {
 		rows, err := SavedCheckouts(host)
