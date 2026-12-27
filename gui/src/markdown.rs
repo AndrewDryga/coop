@@ -1,6 +1,8 @@
 //! Markdown as blocks to draw: writing with its marks taken out and kept as spans, headings,
 //! code, tables, quotes, check lists and rules. One parser for agent replies and task files.
 
+pub mod math;
+
 use std::ops::Range;
 use std::path::Path;
 
@@ -140,6 +142,7 @@ pub enum Block {
         depth: usize,
         alert: Option<&'static str>,
     },
+    Math { source: String, expr: math::Expr },
     Checks(Vec<(bool, Rich)>),
     Rule,
     /// Pictures in a row, each with its caption and its file on this Mac. Two or more can be
@@ -628,6 +631,17 @@ fn parse_blocks(text: &str, base: Option<&Path>) -> Vec<Block> {
         let indent = line.len() - trimmed.len();
         i += 1;
 
+        if let Some((source, consumed)) = math::display(trimmed, &lines[i..]) {
+            flush(&mut blocks, &mut run);
+            open = false;
+            if let Some(expr) = math::Expr::parse(&source) {
+                blocks.push(Block::Math { source, expr });
+            } else {
+                blocks.push(Block::Text(Rich { text: lines[i-1..i+consumed].join("\n"), ..Rich::default() }));
+            }
+            i += consumed;
+            continue;
+        }
         if let Some(fence) = code_fence_start(trimmed) {
             flush(&mut blocks, &mut run);
             open = false;
@@ -790,6 +804,7 @@ fn parse_blocks(text: &str, base: Option<&Path>) -> Vec<Block> {
                 // Keep each level selectable as one piece.
                 let piece = match block {
                     Block::Text(r) | Block::Heading(_, r) | Block::Quote { body: r, .. } => r,
+                    Block::Math { expr, source } => Rich { text: expr.inline().unwrap_or(source), ..Rich::default() },
                     Block::Code { body, .. } => Rich { spans: vec![(0..body.text.len(), MONO)], text: body.text, links: Vec::new() },
                     Block::Checks(items) => {
                         let mut all = Rich::default();
@@ -1066,6 +1081,26 @@ fn inline(src: &str, flags: u16, link: Option<&str>, out: &mut Rich, base: Optio
         let c = rest.chars().next().unwrap();
         let before = src[..i].chars().next_back();
         match c {
+            '$' if before != Some('$') && !rest.starts_with("$$") => {
+                if let Some((src, tail)) = rest[1..].split_once('$')
+                    && !src.is_empty() && src == src.trim()
+                    && !src.contains('`')
+                    && !(src.starts_with(|c: char| c.is_ascii_digit()) && src.contains(char::is_whitespace)
+                        && !src.contains(['+', '-', '=', '*', '/', '^', '_']))
+                    && !tail.starts_with(|c: char| c.is_ascii_digit() || c == '$')
+                    && !src.ends_with('\\')
+                {
+                    settle!();
+                    let raw = &rest[..src.len() + 2];
+                    if let Some(text) = math::Expr::parse(src).and_then(|e| e.inline()) {
+                        out.push(&text, flags | ITALIC, link);
+                    } else {
+                        out.push(raw, flags, link);
+                    }
+                    i += raw.len();
+                    continue;
+                }
+            }
             // An escaped picture mark still means the picture.
             '\\' if rest.starts_with("\\![")
                 && link.is_none()
@@ -1741,6 +1776,22 @@ fn a_mention_inside_a_file_target_is_not_a_second_tag() {
     let message = mentions("[@a]([@b](c)) tail", None);
     assert!(message.text.ends_with(" tail"));
     assert_eq!(message.spans.len(), 3);
+}
+
+#[test]
+fn math_keeps_money_code_and_unsupported_tex_literal() {
+    let example = parse(r"Energy $E = mc^2$ and $x_i$.
+$$ f(x) = \frac{1}{\sqrt{2\pi}} e^{-x^2/2} $$
+$$
+\frac{1}{2}
+$$", None);
+    assert!(matches!(&example[..], [Block::Text(r), Block::Math { .. }, Block::Math { .. }] if r.text == "Energy E = mc² and xᵢ."));
+    let text = r"Pay $5 or $10. Kept `$x^2$` and \$4, $\unknown{x_y}$.";
+    let [Block::Text(r)] = &parse(text, None)[..] else { panic!() };
+    assert_eq!(r.text, r"Pay $5 or $10. Kept $x^2$ and $4, $\unknown{x_y}$.");
+    for raw in [r"$$ \broken{a_b} $$", r"$$ \frac{x} $$", "$$ {a $$", "$$ {{ {{{{ {{{{ {{{{ x $$"] {
+        assert!(matches!(&parse(raw, None)[..], [Block::Text(r)] if r.text == raw));
+    }
 }
 
 #[test]

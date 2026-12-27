@@ -6068,6 +6068,24 @@ fn guard_offer(
     }
 }
 
+fn equation(expr: &crate::markdown::math::Expr) -> Div {
+    use crate::markdown::math::Expr;
+    let row = div().flex_none().flex().items_center().whitespace_nowrap();
+    match expr {
+        Expr::Text(text) => row.child(text.clone()),
+        Expr::Row(parts) => row.children(parts.iter().map(equation)),
+        Expr::Fraction(top, bottom) => row.flex_col().mx(px(theme::SPACE_4))
+            .child(equation(top).px(px(theme::SPACE_4)))
+            .child(div().h(px(1.)).w_full().bg(theme::body()))
+            .child(equation(bottom).px(px(theme::SPACE_4))),
+        Expr::Root(x) => row.child("√").child(equation(x).border_t_1().border_color(theme::body())),
+        Expr::Script(up, x) => row.type_sm()
+            .when(*up, |d| d.pb(px(theme::SPACE_12)))
+            .when(!up, |d| d.pt(px(theme::SPACE_12)))
+            .child(equation(x)),
+    }
+}
+
 fn quote_bar(color: gpui::Hsla) -> Div {
     div().w(px(3.)).flex_none().rounded(px(theme::RADIUS_2)).bg(color)
 }
@@ -6146,6 +6164,15 @@ pub(super) fn rich_view(
                     _ => theme::SPACE_2,
                 })))
                 .child(reader_with(part, rich, Replies::No, cx)),
+            Block::Math { source, expr } => {
+                let scroll = shell.scroll(&format!("math-{}-{uid}", key.0));
+                div().flex().items_center().max_w(px(theme::MEASURE)).gap(px(theme::SPACE_8))
+                    .child(div().id(("equation", uid)).flex_1().min_w_0().overflow_x_scroll().restrict_scroll_to_axis()
+                        .track_scroll(&scroll.handle)
+                        .child(div().flex().py(px(theme::SPACE_8)).type_xl().child(equation(expr).mx_auto()))
+                        .child(scroll.sideways_bar()))
+                    .child(code_copy(shell, ("math-copy", key.1 * 1000 + bi), (key.0, key.1, bi), source.clone(), cx))
+            }
             Block::Code { lang, body: rich } => {
                 let body = &rich.text;
                 let named = !lang.is_empty() && lang != "text";
