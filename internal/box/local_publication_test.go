@@ -1,6 +1,7 @@
 package box
 
 import (
+	"context"
 	"errors"
 	"os"
 	"os/exec"
@@ -292,7 +293,7 @@ func TestLocalWorkerPublication(t *testing.T) {
 }
 
 func TestParkedLocalWorker(t *testing.T) {
-	for _, kind := range []string{"resume", "overlap", "staged", "interrupted", "rollback", "paused"} {
+	for _, kind := range []string{"resume", "overlap", "staged", "interrupted", "rollback", "paused", "committed", "unfinished merge"} {
 		t.Run(kind, func(t *testing.T) {
 			spec, head, server := localCheckoutFixture(t)
 			host := spec.Repo
@@ -342,10 +343,30 @@ func TestParkedLocalWorker(t *testing.T) {
 					localFixtureGit(t, work, "update-ref", "HEAD", tip, head)
 				}
 			}
+			if kind == "committed" {
+				localFixtureGit(t, work, "add", "unsaved")
+				localFixtureGit(t, work, "commit", "-qm", "private", "--only", "unsaved")
+			}
+			if kind == "unfinished merge" {
+				putHostFile(t, work, ".git/MERGE_HEAD", head+"\n", 0644)
+			}
 			if err := g.ParkWorker(); err != nil {
 				t.Fatal(err)
 			}
 			g, err = open(tip)
+			parked := new(ParkedWork)
+			switch kind {
+			case "committed": // its own commit is a reason to set the task aside
+				if !errors.As(err, &parked) || parked.Dir != work || parked.Base != head || parked.Uncommit() == "" {
+					t.Fatalf("a draft with its own commit = %v (%+v), want ParkedWork with a command", err, parked)
+				}
+				return
+			case "unfinished merge": // Git state that fails its check still ends the run
+				if !errors.Is(err, ErrHostFilesChanged) || errors.As(err, &parked) {
+					t.Fatalf("a draft in an unfinished merge = %v, want ErrHostFilesChanged and no ParkedWork", err)
+				}
+				return
+			}
 			if kind == "rollback" || kind == "overlap" || kind == "staged" {
 				if err == nil || localFixtureGit(t, work, "rev-parse", "HEAD") != head {
 					t.Fatal("advanced over private work")
@@ -501,5 +522,34 @@ func TestLocalReplay(t *testing.T) {
 				t.Fatal("replay changed unrelated history or the draft")
 			}
 		})
+	}
+}
+
+// Ctrl-C while a parked draft follows the project fails whatever Git call was running. That says
+// nothing about the draft, so it is not reported as parked work.
+func TestAStoppedAdvanceIsNotParkedWork(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cause := errors.New("host history diverged")
+	if parked := new(ParkedWork); !errors.As(parkedWork(ctx, "/work", "base", cause), &parked) || !errors.Is(parked, cause) {
+		t.Fatal("a running advance lost its cause")
+	}
+	cancel()
+	if parked := new(ParkedWork); errors.As(parkedWork(ctx, "/work", "base", cause), &parked) {
+		t.Fatal("a stopped advance was reported as parked work")
+	}
+}
+
+func TestParkedWorkUncommitNeedsACommitIDAndAPlainPath(t *testing.T) {
+	id := strings.Repeat("a1", 20)
+	for _, tc := range []struct{ dir, base, want string }{
+		{"/work/it's", id, `git -C '/work/it'\''s' reset --soft ` + id},
+		{"/work", "main; touch /tmp/x", ""},
+		{"/work", "--hard", ""},
+		{"/work", "", ""},
+		{"/wo\nrk", id, ""},
+	} {
+		if got := (&ParkedWork{Dir: tc.dir, Base: tc.base}).Uncommit(); got != tc.want {
+			t.Errorf("Uncommit(%q, %q) = %q, want %q", tc.dir, tc.base, got, tc.want)
+		}
 	}
 }

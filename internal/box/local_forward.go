@@ -21,14 +21,23 @@ type ParkedWork struct {
 	Err       error
 }
 
+// parkedWork is err as a ParkedWork, unless it says nothing about whether the draft can follow: a
+// stop, or files or Git state that moved or failed their check. Those still end the run.
+func parkedWork(ctx context.Context, dir, base string, err error) error {
+	if ctx.Err() != nil || errors.Is(err, ErrHostFilesChanged) {
+		return err
+	}
+	return &ParkedWork{Dir: dir, Base: base, Err: err}
+}
+
 func (e *ParkedWork) Error() string { return e.Err.Error() }
 func (e *ParkedWork) Unwrap() error { return e.Err }
 
 // Uncommit is the command that turns the checkout's own commits back into staged changes, so the
 // next run can bring the checkout to the project's new commit. It is empty for a path that cannot
-// be shown as one line of shell.
+// be shown as one line of shell, or a Base that is no commit ID.
 func (e *ParkedWork) Uncommit() string {
-	if !shellPlain(e.Dir) {
+	if !shellPlain(e.Dir) || !forkspace.ValidObjectID(e.Base) {
 		return ""
 	}
 	return "git -C " + shellQuote(e.Dir) + " reset --soft " + e.Base
