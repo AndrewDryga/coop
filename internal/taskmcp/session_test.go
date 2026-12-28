@@ -95,6 +95,16 @@ func TestInteractiveSessionToolSet(t *testing.T) {
 	}
 }
 
+// tasks_list leaves finished tasks out unless asked, so the instructions must not promise it reads
+// every task, and must say how to reach the finished ones.
+func TestInstructionsSayHowToReachFinishedTasks(t *testing.T) {
+	for name, text := range map[string]string{"loop": serverInstructions, "session": sessionInstructions} {
+		if strings.Contains(text, "tasks_list / tasks_get read any task") || !strings.Contains(text, "state: done") || !strings.Contains(text, "query") {
+			t.Errorf("%s instructions = %q", name, text)
+		}
+	}
+}
+
 // A decision answered in chat travels with the task when the interactive agent returns it to Todo.
 func TestInteractiveSessionAppliesAnAnswerToABlockedTask(t *testing.T) {
 	root := queue(t, map[string]string{"picked": tasks.StateTodo})
