@@ -220,18 +220,25 @@ func TestSourceEditsAliasAndWithdrawal(t *testing.T) {
 	assertSource(t, work, "alias", "")
 }
 
-func TestSourceEditsResumeBriefJournal(t *testing.T) {
+func TestSourceEditsResumeJournal(t *testing.T) {
+	for name, format := range map[string]sourceDigestFormat{"brief": withBriefFiles, "hidden": withHiddenChildren} {
+		t.Run(name, func(t *testing.T) { testSourceEditsResumeJournal(t, format) })
+	}
+}
+
+func testSourceEditsResumeJournal(t *testing.T, format sourceDigestFormat) {
 	ctx := t.Context()
 	host, work, stage, _ := sourcePair(t)
 	putHostFile(t, host, desktopBrief+"/status.md", "ready", 0644)
+	putHostFile(t, host, ".private/run/log", "local", 0644)
 	e := seedSourcePair(t, host, work, stage)
 	snap, err := captureRememberedFilesystemSnapshot(ctx, host, ignoredProfile(host), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	e.Policy = sourceDigest(snap, e.authority, true)
+	e.Policy = sourceDigest(snap, e.authority, format)
 	if e.Policy == e.openPolicy {
-		t.Fatal("fixture has no legacy brief paths")
+		t.Fatal("fixture has no legacy paths")
 	}
 	if err := e.save(); err != nil {
 		t.Fatal(err)
@@ -362,6 +369,24 @@ func TestSourceEditsIndependentStaging(t *testing.T) {
 	git("commit", "-qm", "different tip")
 	if ready, _ := e.independentSaves(ctx, []string{"unrelated"}); len(ready) > 0 {
 		t.Fatal("crossed a new host commit")
+	}
+}
+
+func TestSourceHiddenFolderAuthority(t *testing.T) {
+	host, work, stage, _ := sourcePair(t)
+	const log = ".private/run/check.log"
+	putHostFile(t, host, log, "local", 0644)
+	e := seedSourcePair(t, host, work, stage)
+	e.close()
+	// A new name outside the hidden folder changes who can read the file.
+	if err := os.Link(filepath.Join(host, log), filepath.Join(host, "public")); err != nil {
+		t.Fatal(err)
+	}
+	if resumed, err := openSourceEdits(t.Context(), host, work, stage, nil, nil, true); err == nil {
+		resumed.close()
+		t.Fatal("ignored a new alias outside a hidden folder")
+	} else if !strings.Contains(err.Error(), "sharing rules changed") {
+		t.Fatal(err)
 	}
 }
 

@@ -223,6 +223,7 @@ func TestEditorCheckoutRequiresRetirement(t *testing.T) {
 func TestEditorLiveSaves(t *testing.T) {
 	cfg, rt, spec := editorFixture(t)
 	ctx, host := t.Context(), spec.Repo
+	putHostFile(t, host, ".private/first.log", "local", 0644)
 	head := localFixtureGit(t, host, "rev-parse", "HEAD")
 	e, err := OpenEditorCheckout(cfg, rt, spec, "")
 	if err != nil {
@@ -265,13 +266,19 @@ func TestEditorLiveSaves(t *testing.T) {
 	if err := g.Close(); err != nil {
 		t.Fatal(err)
 	}
+	// Project checks can create new logs while the editor reconnects.
+	log := ".private/run/check.log"
+	putHostFile(t, host, log, "local", 0644)
 	e, err = OpenEditorCheckout(cfg, rt, spec, key)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { stop().Close() }()
+	putHostFile(t, host, "source", "local after reconnect", 0644)
+	await(work, "local after reconnect")
 	putHostFile(t, work, "source", "another turn", 0644)
 	await(host, "another turn")
+	assertSource(t, work, log, "")
 	if localFixtureGit(t, host, "show", ":source") != "my draft" || localFixtureGit(t, host, "rev-parse", "HEAD") != head {
 		t.Fatal("live save changed the host index or branch")
 	}

@@ -3,7 +3,7 @@ name: trusted-git-view
 description: host git runs under a coop-owned GIT_DIR view with an allowlisted config, so a repository's filter/textconv/merge drivers never execute on the host; what the view carries, what must run on the real git dir, and the recovery consequences
 subsystem: forkspace
 sources: [internal/cli/acp_checkpoint.go, internal/forkspace/check_copy.go, internal/forkspace/maintenance.go, internal/box/gitenv.go, internal/box/gitsettings.go, internal/box/run.go, internal/forkspace/git_split_index_test.go, internal/box/local_publication.go, internal/box/session_publication.go, internal/box/source_edits.go, internal/box/hostfiles_test.go, internal/box/hostfiles.go, internal/forkspace/reviewed_index_test.go, internal/box/source_edits_test.go, internal/box/source_watch.go, internal/forkspace/gitfacts.go, internal/forkspace/execution.go, internal/forkspace/private_objects_test.go, internal/forkspace/private_objects.go, internal/forkctl/own_range.go, internal/forkctl/review.go, internal/forkspace/review_branch.go, internal/forkspace/git_split_index.go, gui/src/git.rs, gui/src/git/pull_request/publish.rs, gui/src/git/pull_request/sync.rs, internal/forkctl/desktop.go, gui/src/git/pull_request/evidence.rs, internal/forkspace/gitcommand.go, internal/forkspace/gitindex.go, internal/forkspace/reviewed_index.go, internal/forkspace/reviewed_recovery.go, internal/cli/init_recovery.go, internal/cli/init_commit.go, internal/forkspace/gitview_redirect_test.go, internal/forkspace/gitcommand_source_test.go, internal/forkspace/gitcommand_alias_test.go, tools/releasenotes/main.go, internal/forkctl/landed_cleanup_test.go, internal/sessionsvc/tracked_snapshot.go, internal/sessionsvc/storage.go, internal/forkspace/gitview.go, internal/forkspace/gitview_sweep.go, internal/box/authority_mounts.go, internal/cli/tempreap.go, internal/forkspace/gitview_config.go, internal/forkspace/gitfsck.go, internal/forkspace/git.go, internal/cli/util.go, internal/forkctl/git.go, internal/forkctl/merge.go, internal/forkctl/worktree_clean.go, internal/forkctl/rm.go, internal/cli/fork_cmd.go, internal/forkctl/land.go, internal/cli/sign.go, internal/sessionsvc/workspace.go, internal/sessionsvc/companion.go, internal/tasks/git.go, internal/tasks/audit.go, internal/tasks/pending_review_test.go, internal/loop/changes.go, internal/loop/review_packet.go, internal/loop/git_test.go, internal/loop/changes_submodule_test.go, internal/box/repo.go, internal/cli/net_cmd.go, internal/forkspace/exclude_unix.go, internal/forkspace/gitobserve.go, internal/forkspace/gitview_metadata_test.go, internal/shadowpath/shadowpath.go, internal/testutil/teststate/teststate.go, internal/forkspace/independent_tree.go, internal/forkspace/gitview_headwrite_test.go, internal/forkctl/candidate_drift.go, internal/forkctl/land_check.go, internal/loop/headcause.go, internal/applevm/kernel.sh, internal/box/filesystem_live_test.go]
-updated: 2026-12-27
+updated: 2026-12-28
 ---
 
 Every repository coop touches on the host is agent-writable (the box binds `.git` read-write), and
@@ -616,6 +616,12 @@ duration of the directory walk, with a 25 ms minimum. Other workers get one
 early scan for a formatter reply and wait the full elapsed time after a
 second transfer. Idle and failed scans keep the 150 ms minimum.
 
+The sharing fingerprint keeps the hidden folder and omits entries that
+only inherit its Secret flag. Always look up the parent in the full set of
+flags. The inventory still records every hidden object and its aliases.
+On resume, match older fingerprints exactly and keep the saved identity
+until the editor has finished any pending publication.
+
 Apple Container can cache the old path for a second after an exchange,
 even when the host editor saved in place. Keep the atomic exchange and
 conflict checks. An in-place copy can truncate a competing formatter save.
@@ -640,6 +646,7 @@ after relay selection and before launching the workload, with diagnostics on std
 
 ## Changelog
 
+- 2026-12-28 — Reproduced a failed Zed reload after two test runs wrote hidden logs. Kept the same checkout across these writes.
 - 2026-12-27 — Traced alternating Zed saves through the live watcher and removed the second delay after consecutive editor transfers.
 - 2026-12-27 — Verified editor saves across staging and same-branch commits, including a mid-transfer index change.
 

@@ -240,7 +240,7 @@ type sourceEdits struct {
 	roots          [2]*os.File
 	stage          *os.File
 	authority      sourcePolicy
-	openPolicy     string // Stable across desktop brief writes, even for a pre-upgrade journal.
+	openPolicy     string // Current identity even while a pre-upgrade journal holds Policy.
 	first          sourceCensus
 	conflicts      map[string]bool
 	pending        map[string]bool
@@ -269,11 +269,19 @@ func (e *sourceEdits) save() error {
 	return e.stage.Sync()
 }
 
+type sourceDigestFormat int
+
+const (
+	withBriefFiles sourceDigestFormat = iota
+	withHiddenChildren
+	currentSourceDigest
+)
+
 func sourceAuthority(s *filesystemSnapshot, p sourcePolicy) string {
-	return sourceDigest(s, p, false)
+	return sourceDigest(s, p, currentSourceDigest)
 }
 
-func sourceDigest(s *filesystemSnapshot, p sourcePolicy, legacyBrief bool) string {
+func sourceDigest(s *filesystemSnapshot, p sourcePolicy, format sourceDigestFormat) string {
 	// Starting a loop creates private telemetry between attempts.
 	// This subtree is always excluded, including before it exists.
 	flags := maps.Clone(p.flags)
@@ -283,9 +291,12 @@ func sourceDigest(s *filesystemSnapshot, p sourcePolicy, legacyBrief bool) strin
 		// The GUI writes status and conversation files after connecting.
 		// The entire brief stays frozen and excluded from source edits.
 		// Keep the root, aliases and any additional restrictions in the digest.
-		brief := !legacyBrief && (name == ".agent/tmp" && flag == fsfilter.Folder ||
+		brief := format != withBriefFiles && (name == ".agent/tmp" && flag == fsfilter.Folder ||
 			strings.HasPrefix(name, desktopBrief+"/") && flag == fsfilter.Frozen)
-		if !p.private[name] && (folder || brief || p.defaults[name] == flag) {
+		// A log created under a hidden folder inherits its parent's rule.
+		// Keep the boundary, stronger rules and aliases outside that tree.
+		inherited := format == currentSourceDigest && flag == fsfilter.Secret && p.flags[path.Dir(name)]&fsfilter.Secret != 0
+		if !p.private[name] && (folder || brief || inherited || p.defaults[name] == flag) {
 			delete(flags, name)
 			continue
 		}
@@ -366,9 +377,9 @@ func openSourceBaseline(ctx context.Context, host, work, stage string, views, pr
 	e.Policy = sourceAuthority(s, e.authority)
 	e.openPolicy = e.Policy
 	if resume {
-		// Keep the exact persisted identity for pending approvals. Older
-		// drafts also hashed the desktop's transient brief file names.
-		if saved.Policy != e.Policy && saved.Policy != sourceDigest(s, e.authority, true) {
+		// Match old journals exactly until any pending approval is resolved.
+		if saved.Policy != e.Policy && saved.Policy != sourceDigest(s, e.authority, withHiddenChildren) &&
+			saved.Policy != sourceDigest(s, e.authority, withBriefFiles) {
 			// Only a verified pending installation may change its own rules.
 			// It must finish before the checkout can run another command.
 			p, err := e.readPublication()
