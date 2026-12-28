@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -774,6 +775,81 @@ func TestIgnoredBuildPathsCoversEverythingBelowAnIgnoredFolder(t *testing.T) {
 		if got := ignored(path); got != want {
 			t.Errorf("ignored(%q) = %v, want %v", path, got, want)
 		}
+	}
+}
+
+// Git lists no ignored files inside a submodule, so its dependencies and build output were copied and
+// hashed on every build, and any change there asked for a new approval.
+func TestBuildContextLeavesOutASubmodulesIgnoredOutput(t *testing.T) {
+	pinHome(t)
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not available")
+	}
+	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(t.TempDir(), "noglobal"))
+	t.Setenv("GIT_CONFIG_SYSTEM", filepath.Join(t.TempDir(), "nosystem"))
+	git := func(dir string, args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", dir, "-c", "protocol.file.allow=always", "-c", "user.name=t", "-c", "user.email=t@t"}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	commit := func(dir string) {
+		t.Helper()
+		git(dir, "add", "-A")
+		git(dir, "commit", "-qm", "x")
+	}
+	inner, sub, repo := t.TempDir(), t.TempDir(), t.TempDir()
+	for dir, files := range map[string]map[string]string{
+		inner: {".gitignore": "out/\n", "lib.c": "x"},
+		sub:   {".gitignore": "node_modules/\n*.log\n", "index.js": "x"},
+		repo:  {".gitignore": "dist/\n", ".agent/Dockerfile": "FROM x\nCOPY . .\n"},
+	} {
+		git(dir, "init", "-q")
+		writeTree(t, dir, files)
+		commit(dir)
+	}
+	git(sub, "submodule", "add", "-q", inner, "inner")
+	commit(sub)
+	git(repo, "submodule", "add", "-q", sub, "libs/my sub")
+	git(repo, "submodule", "update", "-q", "--init", "--recursive")
+	commit(repo)
+	digest := func() (string, []string) {
+		t.Helper()
+		entries, err := buildContextSelection(t.Context(), repo)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sum, err := contextDigest(t.Context(), repo, entries, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var files []string
+		for _, entry := range entries {
+			if !entry.mode.IsDir() {
+				files = append(files, filepath.ToSlash(entry.rel))
+			}
+		}
+		return sum, files
+	}
+	before, _ := digest()
+	writeTree(t, repo, map[string]string{"libs/my sub/node_modules/a/index.js": "x", "libs/my sub/debug.log": "x", "libs/my sub/inner/out/lib.o": "x"})
+	after, files := digest()
+	want := []string{".agent/Dockerfile", ".gitignore", ".gitmodules", "libs/my sub/.gitignore", "libs/my sub/.gitmodules", "libs/my sub/index.js", "libs/my sub/inner/.gitignore", "libs/my sub/inner/lib.c"}
+	if after != before || !slices.Equal(files, want) {
+		t.Errorf("build files = %q, want %q (digest changed: %v)", files, want, after != before)
+	}
+	// A file the submodule does not ignore still counts, and so does everything in one whose Git folder
+	// is not its own.
+	writeTree(t, repo, map[string]string{"libs/my sub/new.js": "x"})
+	if changed, _ := digest(); changed == before {
+		t.Error("a new source file in the submodule did not change the digest")
+	}
+	if err := os.WriteFile(filepath.Join(repo, "libs", "my sub", ".git"), []byte("gitdir: "+filepath.Join(inner, ".git")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, files := digest(); !slices.Contains(files, "libs/my sub/debug.log") {
+		t.Errorf("a submodule that points at another repository still left files out: %q", files)
 	}
 }
 

@@ -998,7 +998,8 @@ func stageEntry(root *os.Root, entry contextEntry, content io.Reader) error {
 
 // ignoredBuildPaths returns a predicate over Git's ignored, untracked paths. A single
 // ls-files call avoids invoking Git once per entry while preserving tracked files that happen to
-// match an ignore rule. Non-Git repositories retain the previous copy-all-non-secret behavior.
+// match an ignore rule. Git does not look inside a submodule, so each checked-out one is asked for its
+// own. Non-Git repositories retain the previous copy-all-non-secret behavior.
 func ignoredBuildPaths(repo string) func(string) bool {
 	cmd := exec.Command("git", "-C", repo,
 		"-c", "core.fsmonitor=", "-c", "core.hooksPath=/dev/null",
@@ -1011,17 +1012,21 @@ func ignoredBuildPaths(repo string) func(string) bool {
 
 	files := make(map[string]struct{})
 	dirs := make(map[string]struct{})
-	for _, raw := range strings.Split(string(out), "\x00") {
-		path := filepath.ToSlash(strings.TrimPrefix(raw, "./"))
-		if path == "" {
-			continue
+	add := func(prefix, list string) {
+		for _, raw := range strings.Split(list, "\x00") {
+			path := filepath.ToSlash(strings.TrimPrefix(raw, "./"))
+			if path == "" {
+				continue
+			}
+			if strings.HasSuffix(path, "/") {
+				dirs[prefix+path] = struct{}{}
+				continue
+			}
+			files[prefix+path] = struct{}{}
 		}
-		if strings.HasSuffix(path, "/") {
-			dirs[path] = struct{}{}
-			continue
-		}
-		files[path] = struct{}{}
 	}
+	add("", string(out))
+	addSubmoduleIgnored(repo, "", 0, add)
 	return func(path string) bool {
 		path = filepath.ToSlash(strings.TrimPrefix(path, "./"))
 		if _, ok := files[path]; ok {
@@ -1037,6 +1042,38 @@ func ignoredBuildPaths(repo string) func(string) bool {
 			}
 		}
 		return false
+	}
+}
+
+// maxSubmoduleDepth ends a chain of submodules a box could nest without end.
+const maxSubmoduleDepth = 8
+
+// addSubmoduleIgnored gives add the ignored paths of repo's checked-out submodules, each list with its
+// submodule's path in the project before it. A box can write a submodule's Git folder, so Git runs
+// under that submodule's own trusted view. One that cannot be read leaves out nothing: its files stay
+// in the build and its digest.
+func addSubmoduleIgnored(repo, prefix string, depth int, add func(prefix, list string)) {
+	if info, err := os.Lstat(filepath.Join(repo, ".gitmodules")); err != nil || !info.Mode().IsRegular() || depth >= maxSubmoduleDepth {
+		return // most projects have none, and need no second look at the index
+	}
+	links, err := forkspace.IndexedGitlinks(context.Background(), repo)
+	if err != nil {
+		return
+	}
+	for path := range links {
+		dir, err := forkspace.SubmoduleDirectory(repo, path)
+		if err != nil {
+			continue
+		}
+		if _, err := os.Lstat(filepath.Join(dir, ".git")); err != nil {
+			continue // not checked out
+		}
+		list, err := forkspace.GitOutput(dir, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z", "--")
+		if err != nil {
+			continue
+		}
+		add(prefix+path+"/", list)
+		addSubmoduleIgnored(dir, prefix+path+"/", depth+1, add)
 	}
 }
 
