@@ -503,11 +503,19 @@ func (c *TaskCounts) count(state string) {
 }
 
 // CountTasks tallies the queues by state from folder names alone, the counts ReadTaskTree gives
-// without reading any task.md: coop prompt runs it on every shell prompt.
-func CountTasks(hosts []string) (TaskCounts, error) {
+// without reading any task.md.
+func CountTasks(hosts []string) (TaskCounts, error) { return countStates(hosts, TaskStates) }
+
+// CountOpenTasks is CountTasks without the archive, which it never lists, so Done stays 0: coop
+// prompt runs it on every shell prompt, and shows no done tasks.
+func CountOpenTasks(hosts []string) (TaskCounts, error) {
+	return countStates(hosts, []string{StateTodo, StateInProgress, StateBlocked})
+}
+
+func countStates(hosts, states []string) (TaskCounts, error) {
 	var total TaskCounts
 	for _, h := range hosts {
-		items, err := readTaskTree(h, TaskStates...)
+		items, err := readTree(h, states, states, false)
 		if err != nil {
 			return TaskCounts{}, err
 		}
@@ -535,17 +543,18 @@ func ParsedTask(t Item) (Item, error) {
 
 // readTaskTree reads the queue at root, knowing the tasks in the skim states by folder alone.
 func readTaskTree(root string, skim ...string) ([]Item, error) {
-	return readTree(root, skim, false)
+	return readTree(root, TaskStates, skim, false)
 }
 
 // readTaskTreeWithInstances also reads each task's identity while its folder is open.
 func readTaskTreeWithInstances(root string) ([]Item, error) {
-	return readTree(root, nil, true)
+	return readTree(root, TaskStates, nil, true)
 }
 
-func readTree(root string, skim []string, instances bool) ([]Item, error) {
+// readTree reads the tasks in the given states, listed in lifecycle order.
+func readTree(root string, states, skim []string, instances bool) ([]Item, error) {
 	for attempt := 0; attempt < 3; attempt++ {
-		items, retry, err := readTaskTreeOnce(root, skim, instances)
+		items, retry, err := readTaskTreeOnce(root, states, skim, instances)
 		if err != nil || !retry {
 			return items, err
 		}
@@ -647,7 +656,7 @@ func parseTaskEntryWithInstance(folder *os.Root, stateDir, name, state string) (
 // file calls per task; the tests hold a project snapshot to one read per queue with it.
 var taskTreeReads atomic.Int64
 
-func readTaskTreeOnce(root string, skim []string, instances bool) ([]Item, bool, error) {
+func readTaskTreeOnce(root string, states, skim []string, instances bool) ([]Item, bool, error) {
 	taskTreeReads.Add(1)
 	var items []Item
 	info, err := lstatTaskPath(root)
@@ -678,7 +687,7 @@ func readTaskTreeOnce(root string, skim []string, instances bool) ([]Item, bool,
 	// completed while the four directories were scanned.
 	seen := map[string]string{}
 	duplicates := map[string][]string{}
-	for _, state := range TaskStates {
+	for _, state := range states {
 		stateDir := filepath.Join(root, state)
 		info, err := queue.Lstat(state)
 		if errors.Is(err, os.ErrNotExist) {
@@ -721,7 +730,7 @@ func readTaskTreeOnce(root string, skim []string, instances bool) ([]Item, bool,
 			return nil, true, nil
 		}
 	}
-	// TaskStates is in lifecycle order and readStateEntries sorts each state by ID.
+	// states is in lifecycle order and readStateEntries sorts each state by ID.
 	return items, false, nil
 }
 

@@ -358,7 +358,7 @@ func ReadActiveProjectSnapshot(repo string, roots []string) (ProjectSnapshot, []
 	var ids []string
 	counts := map[string]int{}
 	snapshot, unmatched := readProjectSnapshot(repo, roots, func(root string) ([]Item, error) {
-		items, err := readTree(root, []string{StateDone}, true)
+		items, err := readTree(root, TaskStates, []string{StateDone}, true)
 		active := items[:0]
 		for _, item := range items {
 			if item.State == StateDone {

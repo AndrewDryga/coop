@@ -1068,7 +1068,7 @@ func (a *app) cmdPrompt(args []string) (int, error) {
 		for i, q := range queues {
 			hosts[i] = filepath.Join(repo, q)
 		}
-		c, _ = tasks.CountTasks(hosts)
+		c, _ = tasks.CountOpenTasks(hosts)
 	}
 	// Fork activity from a dir listing + pidfiles — no git, so it stays prompt-cheap.
 	names, _ := forkspace.Names(repo) // prompt decoration is deliberately best-effort

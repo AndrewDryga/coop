@@ -31,11 +31,21 @@ func BenchmarkQueueProgress(b *testing.B) {
 	}
 }
 
-// BenchmarkCountTasks is coop prompt's read, on every shell prompt, of the same queue.
+// BenchmarkCountTasks is the loop's count of the same queue between iterations.
 func BenchmarkCountTasks(b *testing.B) {
 	root := writeArchivedQueue(b, 1300)
 	for b.Loop() {
 		if counts, err := CountTasks([]string{root}); err != nil || counts.Done != 1300 {
+			b.Fatalf("counts = %+v, %v", counts, err)
+		}
+	}
+}
+
+// BenchmarkCountOpenTasks is coop prompt's read, on every shell prompt, of the same queue.
+func BenchmarkCountOpenTasks(b *testing.B) {
+	root := writeArchivedQueue(b, 1300)
+	for b.Loop() {
+		if counts, err := CountOpenTasks([]string{root}); err != nil || counts.Todo != 5 {
 			b.Fatalf("counts = %+v, %v", counts, err)
 		}
 	}
@@ -64,7 +74,35 @@ func writeArchivedQueue(tb testing.TB, done int) string {
 	return root
 }
 
-// coop prompt, coop tasks ls and completion know a done task by its folder: the counts match the
+// coop prompt counts the open tasks and never lists the archive: a done folder nobody can read
+// leaves its counts right.
+func TestCountOpenTasksNeverListsTheArchive(t *testing.T) {
+	root := writeArchivedQueue(t, 3)
+	writeTaskFile(t, filepath.Join(root, StateInProgress, "doing", "task.md"), "# Doing\n")
+	writeTaskFile(t, filepath.Join(root, StateBlocked, "stuck", "task.md"), "# Stuck\n")
+	want := TaskCounts{Todo: 5, Doing: 1, Blocked: 1}
+	if got, err := CountOpenTasks([]string{root}); err != nil || got != want {
+		t.Fatalf("CountOpenTasks = %+v, %v; want %+v", got, err, want)
+	}
+	done := filepath.Join(root, StateDone)
+	if err := os.Chmod(done, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(done, 0o755) })
+	if _, err := CountTasks([]string{root}); err == nil {
+		t.Skip("this user can list a mode-0 folder, so the test cannot tell a read")
+	}
+	if got, err := CountOpenTasks([]string{root}); err != nil || got != want {
+		t.Errorf("CountOpenTasks with an unreadable archive = %+v, %v; want %+v", got, err, want)
+	}
+	// The same task in two open states is a copy mistake, which no count hides.
+	writeTaskFile(t, filepath.Join(root, StateTodo, "stuck", "task.md"), "# Stuck\n")
+	if _, err := CountOpenTasks([]string{root}); err == nil {
+		t.Error("CountOpenTasks counted a task that is in two open states")
+	}
+}
+
+// coop tasks ls and completion know a done task by its folder, as the loop's counts do: they match the
 // whole read's on a 1,300-task archive, a folder with no task.md still counts as no task, and an
 // archived task.md nobody can read stops only the views that show it.
 func TestOpenTaskTreeReadsNoArchivedTask(t *testing.T) {
