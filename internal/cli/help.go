@@ -986,8 +986,8 @@ PROJECT BOX
   which shows where co:op saved them and gives a code that builds exactly
   those files. Unapproved network access needs coop approve, and a broken
   .agent/project.yaml needs fixing. A box that exits as it starts, or does
-  not answer within a minute, is tried again every 30 seconds. The agent
-  log says why.
+  not answer within a minute, is tried again after 30 seconds, then after
+  twice as long each time, up to 8 minutes. The agent log says why.
 
 TROUBLESHOOTING
   Set COOP_ACP_TRACE=1 in your editor's agent environment to record a trace.

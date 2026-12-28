@@ -468,8 +468,8 @@ until you do.</li>
 until you fix the file, and the session then continues without a reconnect. Anything new the
 file sets still waits for <code>coop approve</code>.</li>
 <li>If the box exits as it starts for any other reason, such as a service that changed since you
-approved it, the agent log has the reason. co:op tries again every 30 seconds and whenever the
-project changes.</li>
+approved it, the agent log has the reason. co:op tries again after 30 seconds, then waits twice as
+long after each failure, up to 8 minutes. It also tries whenever the project changes.</li>
 <li>If the box starts but doesn&#39;t answer within a minute, co:op stops the box and keeps trying.
 co:op also stops and retries a box that is still getting ready after 5 minutes, not counting the
 time it waits for another box.</li>
