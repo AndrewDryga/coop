@@ -1933,7 +1933,7 @@ const acpTaskChannelRemovalTimeout = 15 * time.Second
 func (a *app) removeACPTaskChannel(volume string) {
 	ctx, cancel := context.WithTimeout(context.Background(), acpTaskChannelRemovalTimeout)
 	defer cancel()
-	for a.rt.Silent("volume", "inspect", volume) {
+	for a.rt.SilentContext(ctx, "volume", "inspect", volume) {
 		if a.rt.RemoveVolume(ctx, volume) == nil {
 			return
 		}

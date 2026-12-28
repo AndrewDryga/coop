@@ -816,7 +816,9 @@ func ServiceVolumes(rt runtime.Runtime, workspace string, stderr io.Writer) ([]S
 	var out bytes.Buffer
 	// The runtime's own complaint goes straight to the terminal, where every other runtime
 	// diagnostic appears; the error below is what coop can say about it.
-	code, err := rt.Run(nil, &out, stderr, "volume", "ls", "--filter", "label="+composeProjectLabel+"="+project, "--format", "{{.Name}}")
+	ctx, cancel := context.WithTimeout(context.Background(), runtime.DockerCreateTimeout)
+	defer cancel()
+	code, err := rt.RunContext(ctx, nil, &out, stderr, "volume", "ls", "--filter", "label="+composeProjectLabel+"="+project, "--format", "{{.Name}}")
 	if err != nil || code != 0 {
 		return nil, ErrVolumesUnknown
 	}

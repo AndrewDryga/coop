@@ -572,6 +572,35 @@ func TestSilent(t *testing.T) {
 	}
 }
 
+// A daemon that takes a request and never answers must not hang a launch at `image inspect`: the
+// probe ends by itself, as a failure, and takes the helpers its client started with it.
+func TestSilentEndsWhenTheRuntimeHangs(t *testing.T) {
+	limit := silentTimeout
+	silentTimeout = 500 * time.Millisecond
+	t.Cleanup(func() { silentTimeout = limit })
+	dir := t.TempDir()
+	docker, pidFile := filepath.Join(dir, "docker"), filepath.Join(dir, "pid")
+	if err := os.WriteFile(docker, []byte("#!/bin/sh\nsleep 5 &\necho $! > '"+pidFile+"'\nwait\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	if (Runtime{Name: docker}).Silent("image", "inspect", "coop") {
+		t.Error("a runtime that never answered counted as success")
+	}
+	if took := time.Since(start); took > 4*time.Second {
+		t.Errorf("Silent took %s, past its limit of %s", took, silentTimeout)
+	}
+	data, err := os.ReadFile(pidFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(data)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wait.For(t, "the client's helper to end", func() bool { return errors.Is(syscall.Kill(pid, 0), syscall.ESRCH) })
+}
+
 // Canceling an error-reporting label reap kills the runtime CLI's whole process group, including
 // helpers it spawned. This keeps `fork stop` bounded without leaking a child behind its deadline.
 func TestRemoveByLabelCancellationKillsRuntimeGroup(t *testing.T) {

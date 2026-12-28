@@ -669,10 +669,15 @@ func exitCode(name string, err error) (int, error) {
 }
 
 // Silent reports whether an invocation succeeds, discarding its output. Used for
-// existence probes like `image inspect` and `network inspect`.
+// existence probes like `image inspect` and `network inspect`. A runtime that does not answer
+// within silentTimeout is a failed invocation.
 func (r Runtime) Silent(args ...string) bool {
 	return r.SilentContext(context.Background(), args...)
 }
+
+// silentTimeout bounds one Silent call. The calls are existence probes and creates or removals of
+// small volumes, so it is a create's minute. A var so a test need not wait this long.
+var silentTimeout = DockerCreateTimeout
 
 // SilentContext keeps setup commands inside the launch's cancellation boundary.
 func (r Runtime) SilentContext(ctx context.Context, args ...string) bool {
@@ -686,7 +691,9 @@ func (r Runtime) SilentContext(ctx context.Context, args ...string) bool {
 		defer cancel()
 		return d.helperCommand(ctx, args...).Run() == nil
 	}
-	return exec.CommandContext(ctx, r.Name, args...).Run() == nil
+	ctx, cancel := context.WithTimeout(ctx, silentTimeout)
+	defer cancel()
+	return contextCommand(ctx, r.Name, args...).Run() == nil
 }
 
 // ImageID is the id of the image a reference names now, or "" when it cannot be told — a missing
