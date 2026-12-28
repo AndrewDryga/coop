@@ -253,6 +253,10 @@ Compose 5.5, 2026-11-05; `TestRuntimeComposeTwoWorkspacesStartTheirServicesToget
 
 ## Changelog
 
+- 2026-12-28 — a box launch's `up -d --wait` stops at `serviceReadyLimit` (15 minutes, `upAndWait`); `coop up`
+  has no limit. Trap: Compose 5.5.0 sometimes exits 0 when `--wait-timeout` ends the wait of a start
+  that names services, so a start that took that long also checks that every one got ready. A service whose
+  dependency held it back for the whole limit stays `created`, which counts as not ready.
 - 2026-12-28 — a start of a protected service pulls its missing image (`pullServiceImage`), which the card denied.
 - 2026-12-25 — Docker subpath tests use a disposable labelled volume for the canary. An absolute macOS temporary path can be absent inside the daemon VM, hiding the reason for refusal.
 

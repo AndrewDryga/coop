@@ -1397,6 +1397,9 @@ run `coop up` again. If `coop up` can't read the service list from Compose, it s
 a service exits or fails its healthcheck, `coop up` reports the service and the last lines it
 printed.
 
+`coop up` waits until every service is ready. A box launch waits up to 15 minutes, then names the
+services that were not ready. An open box starts without them. A filtered box doesn't start.
+
 To delete the services' data too:
 
 | Command | What it does |

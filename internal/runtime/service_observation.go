@@ -312,13 +312,15 @@ const failedServiceFormat = `{"Service":{{json (index .Config.Labels "com.docker
 // FailedServices lists the project's service containers that exited with a nonzero status or
 // report unhealthy, each with the last tail lines it printed. A failed start reads them before its
 // cleanup can remove them, so coop up can name the service from the Compose file and show why it
-// stopped. Every call is bounded; a runtime frozen by FreezeCompose asks that daemon.
-func (r Runtime) FailedServices(ctx context.Context, project string, tail int) ([]FailedService, error) {
+// stopped. unready names the services still starting or restarting, and those created but never
+// started, whose dependencies did not get ready. Every call is bounded; a runtime frozen by
+// FreezeCompose asks that daemon.
+func (r Runtime) FailedServices(ctx context.Context, project string, tail int) (failed []FailedService, unready []string, err error) {
 	if r.kind() == runtimeAppleContainer {
-		return nil, errors.New("compose service observation is unsupported by Apple container")
+		return nil, nil, errors.New("compose service observation is unsupported by Apple container")
 	}
 	if ctx == nil || !dockerToken(project, 256) || tail < 1 || tail > 200 {
-		return nil, errors.New("invalid failed-service observation")
+		return nil, nil, errors.New("invalid failed-service observation")
 	}
 	output := func(limit int, combined bool, args ...string) ([]byte, error) {
 		return dockerCommandOutput(ctx, r.Name, nil, dockerControlTimeout, limit, combined, args...)
@@ -326,7 +328,7 @@ func (r Runtime) FailedServices(ctx context.Context, project string, tail int) (
 	if r.composeEndpoint != "" {
 		docker, err := bindDocker(ctx, r, r.composeEndpoint, r.composeDaemon, false)
 		if err != nil {
-			return nil, fmt.Errorf("bind the frozen Docker daemon: %w", err)
+			return nil, nil, fmt.Errorf("bind the frozen Docker daemon: %w", err)
 		}
 		defer docker.Close()
 		output = func(limit int, combined bool, args ...string) ([]byte, error) {
@@ -336,9 +338,8 @@ func (r Runtime) FailedServices(ctx context.Context, project string, tail int) (
 	}
 	out, err := output(64<<10, false, "ps", "-q", "-a", "--no-trunc", "--filter", "label="+composeProjectLabel+"="+project)
 	if err != nil {
-		return nil, errors.New("runtime service listing failed")
+		return nil, nil, errors.New("runtime service listing failed")
 	}
-	var failed []FailedService
 	for i, id := range strings.Fields(string(out)) {
 		if i == 32 || !dockerHexID(id) {
 			break
@@ -351,6 +352,10 @@ func (r Runtime) FailedServices(ctx context.Context, project string, tail int) (
 		if err != nil || json.Unmarshal(data, &state) != nil || state.Service == "" {
 			continue // removed since the listing, or not a Compose service: nothing to name
 		}
+		if state.Health == "starting" || state.Status == "restarting" || state.Status == "created" {
+			unready = append(unready, state.Service)
+			continue
+		}
 		exited := (state.Status == "exited" || state.Status == "dead") && state.ExitCode != 0
 		if !exited && state.Health != "unhealthy" {
 			continue
@@ -359,5 +364,6 @@ func (r Runtime) FailedServices(ctx context.Context, project string, tail int) (
 		failed = append(failed, FailedService{Service: state.Service, ExitCode: state.ExitCode, Unhealthy: !exited, Output: logs})
 	}
 	sort.Slice(failed, func(i, j int) bool { return failed[i].Service < failed[j].Service })
-	return failed, nil
+	sort.Strings(unready)
+	return failed, unready, nil
 }

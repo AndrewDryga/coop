@@ -2846,7 +2846,7 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 	if spec.ControllerRuntime != nil {
 		serviceCtx = context.WithValue(serviceCtx, controllerServiceJobKey{}, spec.ControllerRuntime.JobDigest)
 	}
-	serviceCtx = WithUsesEnvironment(serviceCtx, usesEnv)
+	serviceCtx = context.WithValue(WithUsesEnvironment(serviceCtx, usesEnv), boxLaunchStartKey{}, true)
 	stackSpec := spec.serviceLaunchSpec()
 	serviceCtx = context.WithValue(stackSpec.serviceDefinitionContext(serviceCtx), isolatedServiceParentKey{}, stackSpec.gateMounts())
 	services := serviceLaunchOutcome{state: servicesNotConfigured}

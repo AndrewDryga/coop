@@ -1700,6 +1700,8 @@ it published with the service and container port it reaches:</p>
 run <code>coop up</code> again. If <code>coop up</code> can&#39;t read the service list from Compose, it starts nothing. If
 a service exits or fails its healthcheck, <code>coop up</code> reports the service and the last lines it
 printed.</p>
+<p><code>coop up</code> waits until every service is ready. A box launch waits up to 15 minutes, then names the
+services that were not ready. An open box starts without them. A filtered box doesn&#39;t start.</p>
 <p>To delete the services&#39; data too:</p>
 <div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="Starting and stopping table"><table class="ref">
 <thead>

@@ -440,6 +440,7 @@ func (s *preparedFilteredServices) startOnce(ctx context.Context) (result error)
 		return err
 	}
 	ctx = context.WithValue(ctx, isolatedServiceParentKey{}, s.mountScope)
+	ctx = context.WithValue(ctx, boxLaunchStartKey{}, true)
 	ctx = context.WithValue(ctx, deferServiceShadowsKey{}, s.runtime.IsDocker() && filesystemProfileCandidate(s.repo))
 	ctx = withShadowPlans(ctx)
 	if err := refuseRunningServiceWriters(ctx, s.runtime, s.repo); err != nil {
@@ -501,12 +502,17 @@ func (s *preparedFilteredServices) startOnce(ctx context.Context) (result error)
 	}
 	upArgs := append(append([]string(nil), args...), "up", "-d", "--wait")
 	upArgs = append(upArgs, s.selected...)
+	names := slices.Sorted(maps.Keys(s.addresses)) // with what the granted services depend on
 	stderr.Reset()
 	if err := s.checkout.check(s.repo); err != nil {
 		return err
 	}
-	if err := runCompose(ctx, s.runtime, io.Discard, &stderr, "up", upArgs); err != nil {
-		return &ServicesNotStarted{Err: composeFailure("a filtered box needs this project's approved sidecars running, and starting them failed", err, stderr.String())}
+	if failed, err := upAndWait(ctx, s.runtime, ComposeProjectFor(s.repo, s.owner), names, upArgs, io.Discard, &stderr); err != nil {
+		err = composeFailure("a filtered box needs this project's approved sidecars running, and starting them failed", err, stderr.String())
+		if s.owner == "" { // coop up starts these same services; a loop's or editor session's own stack it does not
+			err = fmt.Errorf("%w (run 'coop up' to retry)", err)
+		}
+		return &ServicesNotStarted{Err: err, Failed: failed}
 	}
 	if err := filesystem.retain(); err != nil {
 		return err

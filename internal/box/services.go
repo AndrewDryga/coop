@@ -242,16 +242,8 @@ func startServicesFileOnce(ctx context.Context, rt runtime.Runtime, workspace, f
 	if err := checkout.check(workspace); err != nil {
 		return started, err
 	}
-	upCode, upErr := rt.RunComposeContext(ctx, nil, stdout, stderr, upArgs...)
-	if upErr == nil && upCode != 0 {
-		upErr = fmt.Errorf("compose up exited with status %d", upCode)
-	}
-	if err := upErr; err != nil {
-		// Read what failed now: the deferred abort removes a protected service's container, and
-		// with it the only copy of its output.
-		failedCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-		failed, _ := rt.FailedServices(failedCtx, ComposeProjectFor(workspace, owner), failedServiceTail)
-		cancel()
+	failed, err := upAndWait(ctx, rt, ComposeProjectFor(workspace, owner), services, upArgs, stdout, stderr)
+	if err != nil {
 		observed, observeErr := observedServicePorts(ctx, rt, workspace, file, owner, network, ports)
 		started.ports = observed
 		return started, &ServicesNotStarted{Err: errors.Join(err, observeErr), Failed: failed}
@@ -269,6 +261,59 @@ func startServicesFileOnce(ctx context.Context, rt runtime.Runtime, workspace, f
 	}
 	started.ports = ports
 	return started, nil
+}
+
+// serviceReadyLimit is how long a box launch waits for the services it starts to become ready.
+// Without it, a service that restarts forever, or whose healthcheck stays in its start period, holds
+// a loop for as long. Real services can need several minutes. A person's coop up has no limit: they
+// see it wait and can stop it.
+var serviceReadyLimit = 15 * time.Minute
+
+// boxLaunchStartKey marks a start made by a box launch, interactive or not, rather than by coop up.
+type boxLaunchStartKey struct{}
+
+func boxLaunchStart(ctx context.Context) bool {
+	launch, _ := ctx.Value(boxLaunchStartKey{}).(bool)
+	return launch
+}
+
+func servicesNotReady(names ...string) error {
+	return fmt.Errorf("not ready after %s: %s", ui.Duration(serviceReadyLimit), safeServicePaths(names))
+}
+
+// upAndWait runs one `compose up --wait` of project's services names. A box launch gives up
+// at serviceReadyLimit, which Compose counts from when the images are there and the containers run.
+// failed is what stopped the start, read before a caller's cleanup can remove a protected service's
+// container and with it the only copy of its output.
+func upAndWait(ctx context.Context, rt runtime.Runtime, project string, names, args []string, stdout, stderr io.Writer) (failed []runtime.FailedService, err error) {
+	limited := boxLaunchStart(ctx)
+	if limited {
+		args = append(args, "--wait-timeout", strconv.Itoa(int(serviceReadyLimit/time.Second)))
+	}
+	began := time.Now()
+	err = runCompose(ctx, rt, stdout, stderr, "up", args)
+	// Compose sometimes exits 0 when its limit ends the wait (seen with 5.5.0), so a start that
+	// took that long is believed only once every service got ready.
+	expired := limited && time.Since(began) >= serviceReadyLimit
+	if err == nil && !expired {
+		return nil, nil
+	}
+	observeCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	failed, unready, observeErr := rt.FailedServices(observeCtx, project, failedServiceTail)
+	if err == nil { // Compose said ready, so nothing else tells the caller about these
+		for _, service := range failed {
+			unready = append(unready, service.Service)
+		}
+	}
+	unready = slices.DeleteFunc(unready, func(name string) bool { return !slices.Contains(names, name) })
+	switch {
+	case expired && len(unready) > 0 && (err == nil || len(failed) == 0):
+		err = servicesNotReady(unready...)
+	case err == nil && observeErr != nil:
+		err = fmt.Errorf("confirm that services are ready: %w", observeErr)
+	}
+	return failed, err
 }
 
 // checkVolumeSubpaths refuses a start on a Docker that cannot mount a volume subpath, which every

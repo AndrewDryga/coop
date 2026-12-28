@@ -403,7 +403,7 @@ func TestFilteredStartupScopesComposeToGrantedServices(t *testing.T) {
 			up = call
 		}
 	}
-	if !strings.HasSuffix(up, " up -d --wait db") {
+	if !strings.HasSuffix(up, " up -d --wait db --wait-timeout 900") {
 		t.Fatalf("filtered startup was not scoped to the directly granted service: %q", up)
 	}
 	changed := strings.Replace(body, "redis:8", "redis:9", 1)
@@ -958,9 +958,9 @@ func TestFilteredServicesStartNamesComposesReason(t *testing.T) {
 	}
 	t.Cleanup(prepared.cleanup)
 	err = prepared.start(t.Context())
-	if err == nil || !strings.HasSuffix(err.Error(), "Error response from daemon: port 5432 is already allocated") ||
+	if err == nil || !strings.HasSuffix(err.Error(), "Error response from daemon: port 5432 is already allocated (run 'coop up' to retry)") ||
 		!strings.Contains(err.Error(), "starting them failed") {
-		t.Fatalf("start error = %v, want Compose's own reason", err)
+		t.Fatalf("start error = %v, want Compose's own reason and the next step", err)
 	}
 }
 

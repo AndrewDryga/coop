@@ -3,6 +3,7 @@ package runtime
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -123,10 +124,13 @@ func TestFailedServicesNamesWhatStoppedAndWhy(t *testing.T) {
 		"b": `{"Service":"migrate","Status":"exited","ExitCode":0,"Health":""}`,
 		"c": `{"Service":"db","Status":"running","ExitCode":0,"Health":"healthy"}`,
 		"d": `{"Service":"cache","Status":"running","ExitCode":0,"Health":"unhealthy"}`,
+		"e": `{"Service":"search","Status":"running","ExitCode":0,"Health":"starting"}`,
+		"f": `{"Service":"queue","Status":"restarting","ExitCode":1,"Health":""}`,
+		"0": `{"Service":"app","Status":"created","ExitCode":0,"Health":""}`,
 	}
 	var listed []string
 	arms := ""
-	for _, key := range []string{"a", "b", "c", "d"} {
+	for _, key := range []string{"a", "b", "c", "d", "e", "f", "0"} {
 		id := strings.Repeat(key, 64)
 		listed = append(listed, id)
 		arms += "  'inspect --format '*' " + id + "') echo '" + states[key] + "' ;;\n" +
@@ -139,9 +143,12 @@ func TestFailedServicesNamesWhatStoppedAndWhy(t *testing.T) {
 	if err := os.WriteFile(path, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	failed, err := (Runtime{Name: path}).FailedServices(t.Context(), "coop-shop-1234abcd", 20)
+	failed, unready, err := (Runtime{Name: path}).FailedServices(t.Context(), "coop-shop-1234abcd", 20)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if !slices.Equal(unready, []string{"app", "queue", "search"}) {
+		t.Fatalf("unready = %q, want what still starts, restarts or was never started", unready)
 	}
 	want := []FailedService{
 		{Service: "cache", Unhealthy: true, Output: []byte("out of d\nerr of d\n")},

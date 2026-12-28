@@ -244,9 +244,19 @@ func (p appleStep) delay(elapsed time.Duration) time.Duration {
 	return p.interval
 }
 
-func (p appleStep) wait(ctx context.Context, a *appleStack, id, instance string, reuse bool) error {
+func (p appleStep) wait(ctx context.Context, a *appleStack, id, instance string, reuse bool) (result error) {
 	if len(p.check) == 0 {
 		return nil
+	}
+	if parent := ctx; boxLaunchStart(ctx) {
+		limited, cancel := context.WithTimeout(ctx, serviceReadyLimit)
+		defer cancel()
+		ctx = limited
+		defer func() {
+			if result != nil && parent.Err() == nil && limited.Err() != nil {
+				result = servicesNotReady(p.name)
+			}
+		}()
 	}
 	// A reused VM is already past startup. Check immediately without
 	// granting it another grace period on every up.
