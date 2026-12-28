@@ -67,8 +67,14 @@ measured benefit earns the ongoing complexity without weakening correctness.
 - A numbered list of **small, independently verifiable steps**, each with its own
   done-condition (what gate proves it).
 - The tests each step needs — happy path **and** the failure/denial path.
-- Anything you're unsure of → a `/verify-api` to run, or a `decision.md` in the task folder
-  entry if it needs a human call.
+- Anything you're unsure of about an API → a `/verify-api` to run.
+- A diagram or a picture where it explains faster than a paragraph: a Mermaid flowchart, state
+  diagram or sequence diagram for a flow, a lifecycle or an exchange between parts, and a linked
+  picture for a layout. Keep each one small.
+- Open decisions: every question a worker could not answer from the task and the code, each
+  with its options and your recommendation. Explain each trade-off in simple English, with a
+  small example where it helps. Ask them together before the plan is approved. A plan with an
+  unasked question is not ready.
 
 Ask for approval when the plan needs a new product/security choice or authority. Existing
 approval covers its specified implementation; do not ask for it again. Do not build while the
