@@ -245,3 +245,25 @@ func TestUpdateFromTheHomeFolderPreparesTheSharedImage(t *testing.T) {
 		t.Fatalf("update reported an unprepared image:\n%s", out)
 	}
 }
+
+// With no runtime to build with, nothing was built: the update names what is missing, not a build.
+func TestUpdateWithoutARuntimeNamesTheRuntime(t *testing.T) {
+	for _, tc := range []struct{ setting, want string }{
+		{"", "No container runtime found — install Docker or Apple 'container' (macOS 26)."},
+		{"docker", `Runtime "docker" not found (from COOP_RUNTIME) — install it, or unset COOP_RUNTIME to auto-detect.`},
+	} {
+		cfg := freshConfig(t)
+		cfg.RepoOverride, cfg.RuntimeName = t.TempDir(), tc.setting
+		t.Setenv("PATH", t.TempDir())
+		var code int
+		out := captureStderr(t, func() {
+			var err error
+			code, err = (&app{cfg: cfg}).cmdUpdate([]string{"--box-only"})
+			code = reportExit(code, err)
+		})
+		if code != 1 || !strings.Contains(out, "Could not update the box image") || !strings.Contains(out, tc.want) ||
+			!strings.Contains(out, "Then run coop update --box-only.") || strings.Contains(out, "build error") {
+			t.Errorf("COOP_RUNTIME=%q: exit %d\n%s\nwant %q and no build error", tc.setting, code, out, tc.want)
+		}
+	}
+}

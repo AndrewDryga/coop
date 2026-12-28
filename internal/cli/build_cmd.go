@@ -458,7 +458,8 @@ func (a *app) cmdUpdate(args []string) (int, error) {
 		}
 	}
 	if err := a.ensureRuntime(); err != nil {
-		return 1, updateBoxFailure(err, a.rt.Name, selfFailed)
+		// Nothing was built. The error itself says to install a runtime, or how to correct COOP_RUNTIME.
+		return 1, updateBoxNotUpdated(sentence(firstLine(err)), "Then run coop update --box-only.", selfFailed)
 	}
 	filtered := false
 	if !home {
@@ -577,16 +578,21 @@ func updateBoxFailure(err error, runtimeName string, selfFailed bool) error {
 	if refused := reportUnreadableCoopignore(err, "coop update --box-only", ""); refused != nil {
 		return refused
 	}
-	actions := []string{"Fix the build error, then run coop update --box-only."}
+	action := "Fix the build error, then run coop update --box-only."
 	reason := sentence(firstLine(err))
 	var stage *box.StageError
 	switch {
 	case errors.As(err, &stage):
-		actions = []string{"Fix the path or permissions, then run coop update --box-only."}
+		action = "Fix the path or permissions, then run coop update --box-only."
 	case runtimeUnavailable(err):
 		reason = runtimeUnavailableReason(runtimeName, err)
-		actions = []string{runtimeUnavailableAction(runtimeName, err, "run coop update --box-only")}
+		action = runtimeUnavailableAction(runtimeName, err, "run coop update --box-only")
 	}
+	return updateBoxNotUpdated(reason, action, selfFailed)
+}
+
+func updateBoxNotUpdated(reason, action string, selfFailed bool) error {
+	actions := []string{action}
 	if !selfFailed && releaseVersion(resolveVersion()) {
 		actions = append(actions, fmt.Sprintf("co:op v%s is already installed.", normalizeVersion(resolveVersion())))
 	}
