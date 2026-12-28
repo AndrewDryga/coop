@@ -27,12 +27,18 @@ type filesystemInventory struct {
 }
 
 func filesystemObjects(root string) (*filesystemInventory, error) {
-	return inventoryFilesystem(root, true)
+	return inventoryFilesystem(root, true, nil)
 }
 
 // The APFS final check needs every name and every directory identity, but pinned
 // objects already protect new public aliases. Other backends use full metadata.
-func inventoryFilesystem(root string, fullMetadata bool) (*filesystemInventory, error) {
+func inventoryFilesystem(root string, fullMetadata bool, reuse *directoryListings) (*filesystemInventory, error) {
+	if reuse != nil {
+		if inventory := reuse.refresh(root); inventory != nil {
+			return inventory, nil
+		}
+		*reuse = directoryListings{}
+	}
 	info, err := os.Lstat(root)
 	if err != nil {
 		return nil, err
@@ -54,6 +60,7 @@ func inventoryFilesystem(root string, fullMetadata bool) (*filesystemInventory, 
 		entries []entry
 		err     error
 		last    bool
+		stamp   directoryStamp
 	}
 	jobs := make(chan entry)
 	results := make(chan result)
@@ -70,28 +77,26 @@ func inventoryFilesystem(root string, fullMetadata bool) (*filesystemInventory, 
 	}
 	readDirectory := func(directory entry) {
 		dir := directory.rel
-		f, err := os.Open(filepath.Join(root, dir))
+		name := filepath.Join(root, dir)
+		var stamp directoryStamp
+		if reuse != nil {
+			stamp = readDirectoryStamp(name, directory.id)
+		}
+		f, err := openInventoryDir(name, directory.id)
 		if err != nil {
 			emit(result{dir: dir, err: err, last: true})
 			return
 		}
 		defer f.Close()
-		opened, err := f.Stat()
-		if err != nil {
-			emit(result{dir: dir, err: err, last: true})
-			return
-		}
-		openedID, ok := identityOf(opened)
-		if !ok || !opened.IsDir() || openedID != directory.id {
-			emit(result{dir: dir, err: errors.New("filesystem directory changed during inventory"), last: true})
-			return
-		}
 		for {
 			// Bound each worker's retained metadata as well as the final map.
 			entries, err := f.ReadDir(256)
 			r := result{dir: dir, err: err, last: err != nil}
 			if errors.Is(err, io.EOF) {
 				r.err = nil
+				if reuse != nil && stamp == readDirectoryStamp(name, directory.id) {
+					r.stamp = stamp
+				}
 			} else if err != nil {
 				emit(r)
 				return
@@ -143,6 +148,12 @@ func inventoryFilesystem(root string, fullMetadata bool) (*filesystemInventory, 
 	children := map[string][]string{}
 	pending := []entry{{".", objects["."]}}
 	active := 0
+	var dirs []directoryListing
+	// Bound the extra state retained between saves even on a very deep tree.
+	const maxCachedObjects = 150_000
+	const maxCachedNames = 16 << 20
+	nameBytes := 0
+	cacheable := reuse != nil
 	for len(pending) > 0 || active > 0 {
 		var send chan entry
 		var next entry
@@ -156,6 +167,14 @@ func inventoryFilesystem(root string, fullMetadata bool) (*filesystemInventory, 
 		case r := <-results:
 			if r.last {
 				active--
+				if cacheable {
+					if r.stamp == (directoryStamp{}) || len(objects) > maxCachedObjects || nameBytes > maxCachedNames {
+						dirs = nil
+						cacheable = false
+					} else {
+						dirs = append(dirs, directoryListing{r.dir, r.stamp, len(children[r.dir])})
+					}
+				}
 			}
 			if r.err != nil {
 				return nil, r.err
@@ -167,6 +186,7 @@ func inventoryFilesystem(root string, fullMetadata bool) (*filesystemInventory, 
 				if len(objects) >= 1_000_000 {
 					return nil, errors.New("filesystem inventory exceeds admission bounds")
 				}
+				nameBytes += len(e.rel)
 				objects[e.rel] = e.filesystemObject
 				children[r.dir] = append(children[r.dir], e.rel)
 				if e.mode.IsDir() {
@@ -189,5 +209,27 @@ func inventoryFilesystem(root string, fullMetadata bool) (*filesystemInventory, 
 		}
 	}
 	visit(".")
-	return &filesystemInventory{objects: objects, paths: paths}, nil
+	inventory := &filesystemInventory{objects: objects, paths: paths}
+	if cacheable {
+		inventory.sorted = slices.Clone(paths)
+		slices.Sort(inventory.sorted)
+		*reuse = directoryListings{objects, paths, inventory.sorted, dirs}
+	}
+	return inventory, nil
+}
+
+func openInventoryDir(name string, expected fileIdentity) (*os.File, error) {
+	f, err := os.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	opened, err := f.Stat()
+	if err == nil {
+		if id, ok := identityOf(opened); ok && opened.IsDir() && id == expected {
+			return f, nil
+		}
+		err = errors.New("filesystem directory changed during inventory")
+	}
+	f.Close()
+	return nil, err
 }

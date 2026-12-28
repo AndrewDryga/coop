@@ -25,6 +25,9 @@ var deviceComparisons = map[string]string{
 	"opened.Dev == st.Dev": "copySourceInto compares an open descriptor with the directory entry just inspected during this copy",
 	"e.id.dev != id.dev": "one filesystem admission inventory refuses nested mounted filesystems; " +
 		"both device numbers are captured during the same live walk, not persisted identity authority",
+	"now.dev != id.dev": "a live editor rechecks the mount boundary when rereading a changed directory",
+	"uint64(stamp.device) != id.dev": "the APFS directory and its inventory must share a volume within one " +
+		"open editor session. Directory stamps never survive a restart",
 	"fingerprint.Device != task.Generation.Device": "two fields of one host-written pending-review record, " +
 		"always captured together: a corruption tripwire, not a comparison with the live filesystem",
 	"f.Dev == record.RootDev": "two fields of one host-written hidden-file record, written together: it finds the files " +

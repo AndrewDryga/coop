@@ -237,9 +237,10 @@ type saveRecord struct {
 }
 
 type sourceEdits struct {
-	service *serviceSources
-	editor  bool
-	nested  atomic.Bool
+	service  *serviceSources
+	editor   bool
+	listings directoryListings
+	nested   atomic.Bool
 	saveRecord
 	roots          [2]*os.File
 	stage          *os.File
@@ -252,6 +253,7 @@ type sourceEdits struct {
 }
 
 func (e *sourceEdits) close() {
+	e.listings = directoryListings{}
 	for _, r := range e.roots {
 		if r != nil {
 			r.Close()
@@ -610,7 +612,11 @@ func (e *sourceEdits) reconcileAt(ctx context.Context, names []string, observed 
 		}
 	}
 	host := e.roots[0].Name()
-	s, err := captureSourceSnapshot(ctx, host, e.authority.profile, e.views...)
+	scope := snapshotScope{sourceOnly: true}
+	if e.editor && useDirectoryListings(host) {
+		scope.listings = &e.listings
+	}
+	s, err := scope.remembered(ctx, host, e.authority.profile, nil, e.views...)
 	if err != nil {
 		return result, err
 	}

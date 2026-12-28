@@ -159,6 +159,7 @@ type filesystemObject struct {
 type snapshotScope struct {
 	shares           *checkShares
 	gateCheckout     *GateCheckout
+	listings         *directoryListings
 	sourceOnly       bool
 	service          bool
 	unmountedService bool
@@ -238,7 +239,7 @@ func (scope snapshotScope) capture(root string, profile fsfilter.Profile, grants
 	if s.protected == nil {
 		s.protected = map[fileIdentity]uint32{}
 	}
-	inventory, err := filesystemObjects(root)
+	inventory, err := inventoryFilesystem(root, true, scope.listings)
 	if err != nil {
 		return nil, err
 	}
@@ -550,7 +551,7 @@ func (s *filesystemSnapshot) revalidate() error {
 	if s.sourceOnly || !filesystemProfileCandidate(s.root) || !maps.Equal(loadHiddenFiles(s.root), s.origins) {
 		return s.revalidateFull()
 	}
-	inventory, err := inventoryFilesystem(s.root, false)
+	inventory, err := inventoryFilesystem(s.root, false, nil)
 	if err != nil {
 		return err
 	}

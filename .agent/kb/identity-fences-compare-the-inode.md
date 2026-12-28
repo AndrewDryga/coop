@@ -3,7 +3,7 @@ name: identity-fences-compare-the-inode
 description: inode and timestamp reuse is real; durable fork and network roots use private hardlink anchors, while tasks and destructive plans combine logical identity, semantic checks and live pins
 subsystem: security
 sources: [internal/fsidentity/ancestor.go, internal/fsidentity/anchor.go, internal/fsidentity/link_unix.go, internal/forkspace/generation.go, internal/networkstate/project_anchor.go, internal/networkstate/authority.go, internal/box/serviceanchor.go, internal/box/authority_mounts.go, internal/tasks/identity.go, internal/tasks/completion.go, internal/sessionsvc/workspace.go, internal/sessionsvc/service.go, internal/device_fence_test.go, internal/box/filesystem_snapshot.go, internal/box/filesystem_walk.go, internal/box/filesystem_probe.go, internal/box/hidden_files.go]
-updated: 2026-12-24
+updated: 2026-12-28
 ---
 
 co:op often needs to answer “is this still the object I authorized?” Linux overlayfs disproved the
@@ -33,7 +33,8 @@ Use the boundary's real authority instead of one universal tuple:
   still present. A replacement of either record is still stale, never cleanup permission.
 - **Live locks and scans may compare inode metadata.** A held file descriptor prevents that open
   inode from being recycled while a lock-name recheck runs. Storage hardlink accounting compares
-  device+inode only during one live walk. Neither case persists a future authorization decision.
+  device+inode only during one live walk. The editor checks directory and child devices against
+  its in-memory APFS inventory while the root stays open. Reopening starts with a full walk.
 
 The hardlink marker creates one extra sandbox boundary. A box may mount the exact anchored project,
 but not a source path below it: an existing writable box can swap that path after host validation
@@ -90,6 +91,7 @@ records directly. The relevant attacker is repository/model code confined to the
 
 ## Changelog
 
+- 2026-12-28 — Documented the lifetime of the editor's APFS mount checks.
 - 2026-12-24 — Bound duplicate path lookups during the final writable source comparison.
 - 2026-12-20 — records paragraph: generation records, reservations and network approvals are
   refused by version in plain words, with no older build named. Verified against
