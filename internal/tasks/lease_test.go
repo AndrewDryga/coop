@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -1052,6 +1053,41 @@ func TestLeaseAuthorityRootRejectsAFile(t *testing.T) {
 	registry, err := OpenLeaseAuthorityRoot()
 	if registry != nil || err == nil {
 		t.Fatalf("open file authority path = (%v, %v), want refusal", registry, err)
+	}
+}
+
+// A registry that cannot be opened names itself: the OS error alone reads as a stray mkdir.
+func TestLeaseAuthorityOpenErrorNamesTheRegistry(t *testing.T) {
+	root := filepath.Join(t.TempDir(), TasksRoot)
+	writeTaskFile(t, filepath.Join(root, StateDone, "shipped", "task.md"), "# Shipped\n")
+	items, err := ReadTaskTree(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	locked := t.TempDir()
+	if err := os.Chmod(locked, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o700) })
+	if os.Mkdir(filepath.Join(locked, "probe"), 0o700) == nil {
+		t.Skip("this user can write a read-only folder")
+	}
+	file := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for name, tc := range map[string]struct {
+		dir  string
+		want error
+	}{
+		"cannot be created": {filepath.Join(locked, LeaseAuthorityVersion), fs.ErrPermission},
+		"is a file":         {file, syscall.ENOTDIR},
+	} {
+		t.Setenv(TestLeaseAuthorityRootEnv, tc.dir)
+		_, err := completionFingerprints(root, items)
+		if !errors.Is(err, tc.want) || !strings.Contains(err.Error(), "open the task lease registry "+tc.dir) {
+			t.Errorf("%s: %v; want the registry named and %v kept", name, err, tc.want)
+		}
 	}
 }
 

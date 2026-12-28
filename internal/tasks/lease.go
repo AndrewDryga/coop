@@ -399,10 +399,14 @@ func OpenLeaseAuthorityRoot() (*os.Root, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return nil, err
+	err = os.MkdirAll(dir, 0o700)
+	if err == nil {
+		var registry *os.Root
+		if registry, err = os.OpenRoot(dir); err == nil {
+			return registry, nil
+		}
 	}
-	return os.OpenRoot(dir)
+	return nil, fmt.Errorf("open the task lease registry %s: %w", dir, err)
 }
 
 // readLeaseRecord decodes one of coop's own records in the host-only lease registry and reports
