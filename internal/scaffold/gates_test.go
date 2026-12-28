@@ -681,6 +681,41 @@ func TestOtherLanguagesGetTheirToolchain(t *testing.T) {
 	}
 }
 
+// A line such as "golang system" names a tool on the person's computer, and the box image installs
+// nothing for it. The language is still missing there, and its pin replaces that line, because asdf
+// reads a tool's first line. The box has a Python and a Node of its own to run for "system".
+func TestToolchainsNameTheLineThatInstallsNothing(t *testing.T) {
+	for name, tc := range map[string]struct {
+		files       map[string]string
+		pins, lines []string
+	}{
+		"a system version":        {map[string]string{"go.mod": "module x\ngo 1.26.5\n", ".tool-versions": "golang system # brew\n"}, []string{"golang 1.26.5"}, []string{"golang system"}},
+		"mise's name":             {map[string]string{"go.mod": "module x\n", ".tool-versions": "go system\n"}, []string{"golang <version>"}, []string{"go system"}},
+		"a path":                  {map[string]string{"Cargo.toml": "", ".tool-versions": "rust path:~/src/rust\n"}, []string{"rust <version>"}, []string{"rust path:~/src/rust"}},
+		"no version":              {map[string]string{"Gemfile": "", ".ruby-version": "3.3.6", ".tool-versions": "ruby\r\n"}, []string{"ruby 3.3.6"}, []string{"ruby"}},
+		"a version and system":    {map[string]string{"go.mod": "module x\n", ".tool-versions": "golang 1.26.5 system\n"}, nil, nil},
+		"the tool it chose":       {map[string]string{".tool-versions": "opentofu system\n"}, []string{"opentofu <version>"}, []string{"opentofu system"}},
+		"one of two":              {map[string]string{"mix.exs": "", ".tool-versions": "erlang system\nelixir 1.19.4\n"}, []string{"erlang <version>"}, []string{"erlang system"}},
+		"both of two":             {map[string]string{"mix.exs": "", ".tool-versions": "elixir system\nerlang system\n"}, []string{"erlang <version>", "elixir <version>"}, []string{"erlang system", "elixir system"}},
+		"one of two is installed": {map[string]string{"mix.exs": "", ".tool-versions": "erlang 28.1\n"}, []string{"elixir <version>"}, nil},
+		"the box has both":        {map[string]string{"setup.py": "", "package.json": "{}", ".tool-versions": "python system\nnodejs system\n"}, nil, nil},
+	} {
+		dir := t.TempDir()
+		for file, body := range tc.files {
+			if err := os.WriteFile(filepath.Join(dir, file), []byte(body), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		var pins, lines []string
+		for _, got := range Toolchains(dir, DetectStacks(dir)) {
+			pins, lines = append(pins, got.Pins...), append(lines, got.Lines...)
+		}
+		if !slices.Equal(pins, tc.pins) || !slices.Equal(lines, tc.lines) {
+			t.Errorf("%s: pins %q, lines %q, want %q, %q", name, pins, lines, tc.pins, tc.lines)
+		}
+	}
+}
+
 // A Rust project names its release in rust-toolchain.toml, or in the older file with no extension,
 // which rustup reads first.
 func TestRustToolchainFileNamesTheVersion(t *testing.T) {

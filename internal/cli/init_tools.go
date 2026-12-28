@@ -410,6 +410,7 @@ type toolAdvice struct {
 	ownsImage    bool                // that file exists: the project decides its tools there
 	toolVersions bool                // the project has a .tool-versions
 	pins         map[string][]string // by language name, the lines that add a toolchain .tool-versions lacks
+	edits        map[string]string   // by language name, the change to a line that installs nothing in the box
 	pinnable     bool                // every such line names its version, so --pin-tools can write them
 	build        string
 }
@@ -419,9 +420,14 @@ func (a *app) toolAdvice(repo, dockerfile, build string) toolAdvice {
 		override: a.cfg.ImageOverride != "", dockerfile: filepath.ToSlash(dockerfile), build: build,
 		ownsImage:    fileExists(filepath.Join(repo, dockerfile)),
 		toolVersions: fileExists(filepath.Join(repo, ".tool-versions")),
-		pins:         map[string][]string{}, pinnable: true,
+		pins:         map[string][]string{}, edits: map[string]string{}, pinnable: true,
 	}
 	for _, tc := range scaffold.Toolchains(repo, scaffold.DetectStacks(repo)) {
+		if len(tc.Lines) > 0 {
+			// Setup does not rewrite a line, so it pins nothing until the person changes this one.
+			advice.edits[tc.Name], advice.pinnable = "In .tool-versions, "+replaceLine(tc, `"`)+".", false
+			continue
+		}
 		advice.pins[tc.Name] = tc.Pins
 		for _, pin := range tc.Pins {
 			advice.pinnable = advice.pinnable && !strings.Contains(pin, "<version>")
@@ -440,6 +446,8 @@ func (v toolAdvice) fill(row *toolRowJSON) {
 		row.Reason = "COOP_IMAGE names this image, and co:op does not build it."
 	case v.ownsImage:
 		row.Dockerfile, row.Next = v.dockerfile, []string{v.build}
+	case v.edits[row.Name] != "":
+		row.Reason, row.Next = v.edits[row.Name], []string{"coop init --stack asdf", v.build}
 	case len(pins) > 0:
 		row.Pins = pins
 		if v.pinnable {

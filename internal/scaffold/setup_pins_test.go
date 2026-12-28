@@ -68,6 +68,12 @@ func TestSetupPinnedTools(t *testing.T) {
 	if SetupPinnedTools(dir, []string{"rust"}, nil, false) {
 		t.Error("a line without a version is read as setup's pin")
 	}
+	// Setup leaves a line that installs nothing to the person, so a pin after one is theirs.
+	dir = t.TempDir()
+	write(dir, map[string]string{"go.mod": "module x\n\ngo 1.26.5\n", ".tool-versions": "golang system\ngolang 1.26.5\n"})
+	if SetupPinnedTools(dir, langs, []byte("golang system\n"), true) {
+		t.Error("a pin added after a system line is read as setup's")
+	}
 	// A link is not a file setup added to.
 	dir = t.TempDir()
 	write(dir, map[string]string{"go.mod": "module x\n\ngo 1.26.5\n", "tv": "golang 1.26.5\n"})

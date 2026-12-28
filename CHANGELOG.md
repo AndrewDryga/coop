@@ -4,6 +4,7 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- **See every language your box lacks.** `coop init` now names the `.tool-versions` line to change when it installs nothing in the box, such as `golang system`, and lists a missing language in a project that already has the Dockerfile co:op wrote.
 - **Set up a project with one approval.** The Mac app's **Copy a setup prompt for your agent** now carries the agent through the whole setup. Its proposal covers the box image, services, merge gate, dev server, loop reviews and commits. After your approval the agent builds the box, runs the project's checks in it, files the failures it does not own as tasks and commits the setup. It used to stop after writing the first files. Access approvals, logins and pushes stay with you.
 - **Wait out an overloaded Claude API.** When Claude Code gives up because the API is at capacity, `coop loop` switches to another account or waits and retries, as it does for a usage limit. It used to stop after five quick retries.
 - **Skip limited accounts after a failed sign-in.** When an account's credential fails, `coop loop` moves to the next account that can run now instead of one still waiting for its usage limit to reset.

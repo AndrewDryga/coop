@@ -196,6 +196,18 @@ func TestCheckToolsNamesTheVersionLineItCannotWrite(t *testing.T) {
 	}
 }
 
+// A line that installs nothing in the box is named as the one to change, with no line to add.
+func TestCheckToolsNamesTheVersionLineToChange(t *testing.T) {
+	fake := &fakeToolBox{anyID: "sha256:one", stdout: "RESULT go 127 \n"}
+	a, _ := toolProject(t, fake, map[string]string{"go.mod": goAndNode["go.mod"], ".tool-versions": "golang system\n"})
+	out, _ := checkToolsJSON(t, a)
+	row := rowOf(t, out, "go")
+	if row.Reason != `In .tool-versions, change "golang system" to "golang 1.24.0".` || len(row.Pins) != 0 || row.Option != "" ||
+		!slices.Equal(row.Next, []string{"coop init --stack asdf", "coop build"}) {
+		t.Fatalf("go row = %+v", row)
+	}
+}
+
 func TestCheckToolsPointsAtTheBoxDockerfileWhereTheProjectHasOne(t *testing.T) {
 	fake := &fakeToolBox{anyID: "sha256:one", stdout: "RESULT go 127 \n"}
 	a, _ := toolProject(t, fake, map[string]string{"go.mod": goAndNode["go.mod"], ".agent/Dockerfile": "FROM coop-box\n"})

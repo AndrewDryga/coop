@@ -54,13 +54,14 @@ var otherLanguages = []struct {
 	pins    func(repo string) []string // the asdf tools that install it; nil when the box has it
 	version func(repo string) string   // the version the repository names for its first pin, or ""
 	probe   []string                   // the fixed command that prints the toolchain's version (toolprobe.go)
+	inBox   bool                       // Coop's box has a copy, which a "system" version runs
 }{
-	{"javascript", "JavaScript", []string{"package.json"}, nil, []string{"nodejs"}, nil, nil, []string{"node", "--version"}},
-	{"python", "Python", []string{"pyproject.toml", "requirements.txt", "setup.py", "Pipfile"}, nil, []string{"python"}, pin("python"), versionFile(".python-version", ""), []string{"python3", "--version"}},
-	{"ruby", "Ruby", []string{"Gemfile"}, nil, []string{"ruby"}, pin("ruby"), versionFile(".ruby-version", "ruby-"), []string{"ruby", "--version"}},
-	{"java", "Java", []string{"pom.xml", "build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts"}, nil, []string{"java"}, javaPins, nil, []string{"java", "-version"}},
-	{"php", "PHP", []string{"composer.json"}, nil, []string{"php"}, pin("php"), nil, []string{"php", "--version"}},
-	{"dotnet", ".NET", []string{"global.json"}, []string{"*.sln", "*.slnx", "*.csproj", "*.fsproj", "*.vbproj"}, []string{"dotnet", "dotnet-core"}, pin("dotnet"), dotnetVersion, []string{"dotnet", "--version"}},
+	{"javascript", "JavaScript", []string{"package.json"}, nil, []string{"nodejs"}, nil, nil, []string{"node", "--version"}, true},
+	{"python", "Python", []string{"pyproject.toml", "requirements.txt", "setup.py", "Pipfile"}, nil, []string{"python"}, pin("python"), versionFile(".python-version", ""), []string{"python3", "--version"}, true},
+	{"ruby", "Ruby", []string{"Gemfile"}, nil, []string{"ruby"}, pin("ruby"), versionFile(".ruby-version", "ruby-"), []string{"ruby", "--version"}, false},
+	{"java", "Java", []string{"pom.xml", "build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts"}, nil, []string{"java"}, javaPins, nil, []string{"java", "-version"}, false},
+	{"php", "PHP", []string{"composer.json"}, nil, []string{"php"}, pin("php"), nil, []string{"php", "--version"}, false},
+	{"dotnet", ".NET", []string{"global.json"}, []string{"*.sln", "*.slnx", "*.csproj", "*.fsproj", "*.vbproj"}, []string{"dotnet", "dotnet-core"}, pin("dotnet"), dotnetVersion, []string{"dotnet", "--version"}, false},
 }
 
 func pin(tools ...string) func(string) []string {
@@ -274,6 +275,19 @@ type Toolchain struct {
 	// one. With MajorFiles and no Major, the declarations differ or are computed.
 	Major      string
 	MajorFiles []string
+	// Lines are the .tool-versions lines that name its tools and install nothing in the box, such as
+	// "golang system". asdf reads a tool's first line, so Pins replace these and never follow them.
+	Lines []string
+}
+
+// CommitCheck reports whether setup writes a commit format check for the language.
+func (tc Toolchain) CommitCheck() bool {
+	for _, st := range knownStacks {
+		if st.name == tc.Name {
+			return true
+		}
+	}
+	return false
 }
 
 // The go.mod lines a Go version comes from. The go directive is the oldest release the module
@@ -285,51 +299,77 @@ const (
 )
 
 // Toolchains are the toolchains langs and the repo's other languages need that Coop's default box
-// lacks and .tool-versions does not pin, in GateLangs order and then otherLanguages order. On that box agents cannot build those languages, and the commit
-// format check skips them.
+// lacks and .tool-versions does not install, in GateLangs order and then otherLanguages order. On
+// that box agents cannot build those languages, and the commit format check skips them.
 func Toolchains(repo string, langs []string) []Toolchain {
 	// An unreadable .tool-versions pins nothing; init refuses it before getting here.
-	pinned, _ := toolVersions(repo)
-	return toolchainsLacking(repo, langs, pinned)
+	data, _ := readToolVersions(repo)
+	return toolchainsLacking(repo, langs, data)
 }
 
-// toolchainsLacking is Toolchains for a .tool-versions that pins the tools in pinned.
-func toolchainsLacking(repo string, langs []string, pinned map[string]bool) []Toolchain {
+// toolchainsLacking is Toolchains for a .tool-versions that holds toolVersions.
+func toolchainsLacking(repo string, langs []string, toolVersions []byte) []Toolchain {
+	installed, idle := installedTools(toolVersions), idleTools(toolVersions)
+	// lacking is what the box needs for a language that any one of tools provides and pins install:
+	// nothing when it is there, else the pins to add and the lines they replace.
+	lacking := func(tools, pins []string, version func() string) (missing, lines []string) {
+		provided := slices.ContainsFunc(tools, func(t string) bool { return installed[t] })
+		for i, tool := range pins {
+			line := idle[tool]
+			if len(pins) == 1 {
+				// OpenTofu for Terraform, say: the line keeps the tool the project chose.
+				for _, t := range tools {
+					if idle[t] != "" {
+						tool, line = t, idle[t]
+					}
+				}
+			}
+			if installed[tool] || provided && line == "" {
+				continue
+			}
+			v := ""
+			if i == 0 && version != nil {
+				v = version()
+			}
+			if v == "" {
+				v = "<version>"
+			}
+			missing = append(missing, tool+" "+v)
+			if line != "" {
+				lines = append(lines, line)
+			}
+		}
+		return missing, lines
+	}
 	var out []Toolchain
 	for _, st := range knownStacks {
-		if !slices.Contains(langs, st.lang) || slices.ContainsFunc(st.tools, func(t string) bool { return pinned[t] }) {
+		if !slices.Contains(langs, st.lang) {
 			continue
 		}
 		tc := Toolchain{Name: st.name}
-		for _, tool := range st.pins {
-			version := ""
-			if st.version != nil && len(st.pins) == 1 {
-				version, tc.Source = st.version(repo)
-			}
-			if version == "" {
-				version = "<version>"
-			}
-			tc.Pins = append(tc.Pins, tool+" "+version)
+		var version func() string
+		if st.version != nil {
+			version = func() (v string) { v, tc.Source = st.version(repo); return v }
 		}
-		out = append(out, tc)
+		if tc.Pins, tc.Lines = lacking(st.tools, st.pins, version); len(tc.Pins) > 0 {
+			out = append(out, tc)
+		}
 	}
 	languages := DetectLanguages(repo)
 	for _, l := range otherLanguages {
-		if l.pins == nil || !slices.Contains(languages, l.lang) || slices.ContainsFunc(l.tools, func(t string) bool { return pinned[t] }) {
+		if l.pins == nil || !slices.Contains(languages, l.lang) {
 			continue
 		}
 		tc := Toolchain{Name: l.name}
+		var version func() string
+		if l.version != nil {
+			version = func() string { return l.version(repo) }
+		}
+		if tc.Pins, tc.Lines = lacking(l.tools, l.pins(repo), version); len(tc.Pins) == 0 || l.inBox && len(tc.Lines) > 0 {
+			continue
+		}
 		if l.lang == "java" {
 			tc.Major, tc.MajorFiles = javaMajor(repo)
-		}
-		for i, tool := range l.pins(repo) {
-			version := "<version>"
-			if l.version != nil && i == 0 {
-				if v := l.version(repo); v != "" {
-					version = v
-				}
-			}
-			tc.Pins = append(tc.Pins, tool+" "+version)
 		}
 		out = append(out, tc)
 	}
@@ -457,8 +497,10 @@ func SetupPinnedTools(repo string, langs []string, committed []byte, tracked boo
 			continue
 		}
 		var pins []string
-		for _, tc := range toolchainsLacking(repo, langs, parseToolVersions([]byte(before))) {
-			pins = append(pins, tc.Pins...)
+		for _, tc := range toolchainsLacking(repo, langs, []byte(before)) {
+			if len(tc.Lines) == 0 { // a line that has to change is the person's to edit
+				pins = append(pins, tc.Pins...)
+			}
 		}
 		if len(pins) == added && strings.Join(pins, "\n")+"\n" == strings.Join(lines[len(lines)-added:], "") &&
 			!strings.Contains(strings.Join(pins, ""), "<version>") {
@@ -466,6 +508,19 @@ func SetupPinnedTools(repo string, langs []string, committed []byte, tracked boo
 		}
 	}
 	return false
+}
+
+// StockDockerfileFits reports whether the box Dockerfile setup would write once .tool-versions also
+// had pins is the one the project has now. When it is not, pins such as Python's need packages the
+// present file does not install.
+func StockDockerfileFits(repo string, pins []string) bool {
+	data, _ := readToolVersions(repo)
+	want, err := ToolchainDockerfile([]byte(string(data) + "\n" + strings.Join(pins, "\n") + "\n"))
+	if err != nil {
+		return false
+	}
+	have, err := initDockerfile(repo, "asdf")
+	return err == nil && have == want
 }
 
 // goVersion is the Go release go.mod names, the way asdf installs it, and the line it is from:
@@ -625,6 +680,24 @@ func installedTools(data []byte) map[string]bool {
 		f := strings.Fields(line)
 		if len(f) > 1 && slices.ContainsFunc(f[1:], func(v string) bool { return v != "system" && !strings.HasPrefix(v, "path:") }) {
 			out[asdfPlugin(strings.ToLower(f[0]))] = true
+		}
+	}
+	return out
+}
+
+// idleTools is the other tools a .tool-versions names, lowercased, each with its first line: it
+// says "system", a "path:" on the host or no version, so the box image installs nothing for it.
+func idleTools(data []byte) map[string]string {
+	installed, out := installedTools(data), map[string]string{}
+	for line := range strings.Lines(string(data)) {
+		line, _, _ = strings.Cut(line, "#")
+		f := strings.Fields(line)
+		if len(f) == 0 {
+			continue
+		}
+		tool := asdfPlugin(strings.ToLower(f[0]))
+		if _, seen := out[tool]; !seen && !installed[tool] {
+			out[tool] = strings.Join(f, " ")
 		}
 	}
 	return out

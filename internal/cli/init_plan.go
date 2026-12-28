@@ -817,13 +817,18 @@ func (a *app) planToolchains(repo string, plan *initPlanJSON, c *initChoices) *i
 	if fileExists(filepath.Join(repo, project.DockerfilePath(repo))) {
 		return nil
 	}
-	var names, pins []string
+	var names, pins, added, replaced []string
 	known, source, declared := true, "", ""
 	for _, tc := range scaffold.Toolchains(repo, c.langs) {
 		plan.Detected.Toolchains = append(plan.Detected.Toolchains, initToolchainJSON{Name: tc.Name, Pins: tc.Pins, Source: tc.Source, Major: tc.Major, MajorFiles: tc.MajorFiles})
 		names = append(names, tc.Name)
 		source += goPinSource(tc)
 		declared += javaDeclared(tc)
+		if len(tc.Lines) > 0 {
+			replaced = append(replaced, replaceLine(tc, "`"))
+		} else {
+			added = append(added, tc.Pins...)
+		}
 		for _, pin := range tc.Pins {
 			pins = append(pins, pin)
 			known = known && !strings.Contains(pin, "<version>")
@@ -833,6 +838,18 @@ func (a *app) planToolchains(repo string, plan *initPlanJSON, c *initChoices) *i
 	switch {
 	case len(names) == 0:
 		return nil
+	case len(replaced) > 0:
+		// asdf reads a tool's first line, so a pin added after this one would change nothing, and
+		// setup does not rewrite a line the project wrote.
+		edit := "In .tool-versions, " + ui.List(replaced, "and")
+		if len(added) > 0 {
+			edit += ", and add `" + strings.Join(added, "`, `") + "`"
+		}
+		return &initNoticeJSON{
+			Headline: "Agents cannot build " + ui.List(names, "or") + " in this project's box",
+			Reason:   "The box has no " + ui.List(names, "or") + " toolchain, and .tool-versions names a copy on your computer or no version." + declared,
+			Action:   edit + ". Then set the project up again.",
+		}
 	case !known:
 		return &initNoticeJSON{
 			Headline: "Agents cannot build " + ui.List(names, "or") + " in this project's box",

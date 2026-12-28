@@ -1053,6 +1053,32 @@ func TestInitPlanNamesOtherLanguagesAndTheirToolchains(t *testing.T) {
 	}
 }
 
+// "golang system" names the Go on the person's computer, so the plan names that line as the one to
+// change. A pin added after it would change nothing, so --pin-tools adds none.
+func TestInitPlanNamesTheToolVersionsLineToChange(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	hermeticGit(t)
+	a, repo := planFixture{agent: "claude", files: map[string]string{
+		"go.mod": "module x\n\ngo 1.26.5\n", "Gemfile": "", ".ruby-version": "3.3.6\n", ".tool-versions": "golang system\n",
+	}}.build(t)
+	projectGit(t, repo, "add", ".tool-versions")
+	projectGit(t, repo, "commit", "-qm", "Start")
+	var plan initPlanJSON
+	if code := runInitJSON(t, a, []string{"--plan", "--json", "--pin-tools"}, &plan); code != 0 {
+		t.Fatalf("plan exit = %d", code)
+	}
+	if len(plan.Questions) != 0 || len(plan.Notices) != 1 ||
+		plan.Notices[0].Reason != "The box has no Go or Ruby toolchain, and .tool-versions names a copy on your computer or no version." ||
+		plan.Notices[0].Action != "In .tool-versions, change `golang system` to `golang 1.26.5`, and add `ruby 3.3.6`. Then set the project up again." {
+		t.Fatalf("questions %+v, notices %+v", plan.Questions, plan.Notices)
+	}
+	for _, ch := range plan.Changes {
+		if ch.Path == ".tool-versions" {
+			t.Errorf("the plan writes .tool-versions: %+v", ch)
+		}
+	}
+}
+
 func TestInitPlanReviewedSandbox(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	hermeticGit(t)

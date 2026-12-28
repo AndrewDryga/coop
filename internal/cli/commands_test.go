@@ -1650,6 +1650,41 @@ func TestInitActions(t *testing.T) {
 	}
 }
 
+// Setup writes a box Dockerfile for any .tool-versions, so a language that file does not install is
+// missing from that box too. "golang system" is the line to change; a tool that builds with packages
+// the Dockerfile lacks needs the file written again.
+func TestInitActionsReadTheDockerfileSetupWrote(t *testing.T) {
+	cfg := &config.Config{ConfigDir: t.TempDir()}
+	for name, tc := range map[string]struct {
+		files map[string]string
+		want  initAction
+	}{
+		"a system version": {map[string]string{"go.mod": "module x\n\ngo 1.26.5\n", ".tool-versions": "golang system\n"}, initAction{
+			title: "Add Go to the box", note: "The box has no Go toolchain. Pin it, then build this project's box:",
+			actions: []string{`In .tool-versions, change "golang system" to "golang 1.26.5"`, "coop build"},
+			until:   "Until then, agents' commits skip the Go format check."}},
+		"a language with packages": {map[string]string{"setup.py": "", ".python-version": "3.12.4\n", ".tool-versions": "golang 1.26.5\n"}, initAction{
+			title: "Add Python to the box", note: "The box has no Python toolchain. Pin it, then build this project's box:",
+			actions: []string{`echo "python 3.12.4" >> .tool-versions`, "rm .agent/Dockerfile", "coop init --stack asdf", "coop build"}}},
+		"nothing missing": {map[string]string{"go.mod": "module x\n", ".tool-versions": "golang 1.26.5\n"}, initAction{
+			title: "Build the box", note: "Review .agent/Dockerfile, then run:", actions: []string{"coop build"}}},
+	} {
+		repo := t.TempDir()
+		for file, body := range tc.files {
+			writeSetupFile(t, repo, file, body)
+		}
+		recipe, err := scaffold.ToolchainDockerfile([]byte(tc.files[".tool-versions"]))
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeSetupFile(t, repo, ".agent/Dockerfile", recipe)
+		got := initActions(cfg, repo, scaffold.DetectStacks(repo), nil, []string{"codex"}, false)
+		if len(got) != 2 || got[1].title != tc.want.title || got[1].note != tc.want.note || !slices.Equal(got[1].actions, tc.want.actions) || got[1].until != tc.want.until {
+			t.Errorf("%s: actions = %+v, want sign-in then %+v", name, got, tc.want)
+		}
+	}
+}
+
 // The collapsed result names only the agents this project selected, and the vendor each of them
 // may reach — never every agent in a single-agent project.
 func TestInitResultSentences(t *testing.T) {

@@ -814,12 +814,25 @@ func initActions(cfg *config.Config, repo string, langs, services, agentDirs []s
 		out = append(out, signIn)
 	}
 	// box.dockerfile comes from project.yaml, which a box can write.
-	if dfRel := project.DockerfilePath(repo); fileExists(filepath.Join(repo, dfRel)) {
-		out = append(out, initAction{title: "Build the box", note: "Review " + ui.SafeInline(dfRel) + ", then run:", actions: []string{"coop build"}})
-	} else if missing := scaffold.Toolchains(repo, langs); len(missing) > 0 {
+	dfRel := project.DockerfilePath(repo)
+	ownImage := fileExists(filepath.Join(repo, dfRel))
+	var missing []scaffold.Toolchain
+	// Setup's own Dockerfile installs what .tool-versions lists, so a language that file lacks is
+	// missing from that box too. A Dockerfile the project wrote decides its tools itself.
+	if !ownImage || scaffold.Stock(repo, filepath.ToSlash(dfRel)) {
+		missing = scaffold.Toolchains(repo, langs)
+	}
+	switch {
+	case len(missing) > 0:
 		// The default box carries none of the languages the commit check formats, so without this
 		// agents cannot build the project and every commit skips its format check.
-		out = append(out, toolchainAction(missing))
+		action := toolchainAction(missing)
+		if ownImage {
+			action.keepDockerfile(repo, dfRel, missing)
+		}
+		out = append(out, action)
+	case ownImage:
+		out = append(out, initAction{title: "Build the box", note: "Review " + ui.SafeInline(dfRel) + ", then run:", actions: []string{"coop build"}})
 	}
 	if len(services) > 0 {
 		out = append(out, initAction{title: "Start " + ui.List(services, "and"), actions: []string{"coop up"}})
@@ -843,10 +856,18 @@ func toolchainAction(missing []scaffold.Toolchain) initAction {
 	names := make([]string, 0, len(missing))
 	var actions []string
 	declared := ""
+	var checked []string
 	for _, tc := range missing {
 		names = append(names, tc.Name)
+		if tc.CommitCheck() {
+			checked = append(checked, tc.Name)
+		}
 		// The terminal prints the note as it is, so the code marks the plan's JSON carries go.
 		declared += strings.ReplaceAll(javaDeclared(tc), "`", "")
+		if len(tc.Lines) > 0 {
+			actions = append(actions, "In .tool-versions, "+replaceLine(tc, `"`))
+			continue
+		}
 		for _, pin := range tc.Pins {
 			actions = append(actions, fmt.Sprintf("echo %q >> .tool-versions", pin))
 		}
@@ -855,14 +876,48 @@ func toolchainAction(missing []scaffold.Toolchain) initAction {
 	if len(missing) > 1 {
 		pronoun = "them"
 	}
-	return initAction{
+	action := initAction{
 		title:   "Add " + ui.List(names, "and") + " to the box",
 		note:    fmt.Sprintf("The default box has no %s toolchain.%s Pin %s, then build this project's box:", ui.List(names, "or"), declared, pronoun),
 		actions: append(actions, "coop init --stack asdf", "coop build"),
+	}
+	if len(checked) > 0 {
 		// The commit hook skips a language whose formatter is not installed, and agents commit in
 		// the box.
-		until: fmt.Sprintf("Until then, agents' commits skip the %s format %s.", ui.List(names, "and"), plural(len(names), "check")),
+		action.until = fmt.Sprintf("Until then, agents' commits skip the %s format %s.", ui.List(checked, "and"), plural(len(checked), "check"))
 	}
+	return action
+}
+
+// keepDockerfile fits the action to a project that already has the Dockerfile setup writes at dfRel.
+// Setup keeps a file that is there, so one that lacks the packages a new tool builds with has to go
+// first; one that fits needs only the build.
+func (g *initAction) keepDockerfile(repo, dfRel string, missing []scaffold.Toolchain) {
+	var pins []string
+	for _, tc := range missing {
+		pins = append(pins, tc.Pins...)
+	}
+	last := len(g.actions) - 2 // coop init --stack asdf, coop build
+	if scaffold.StockDockerfileFits(repo, pins) {
+		g.actions = append(g.actions[:last], g.actions[last+1:]...)
+	} else {
+		g.actions = slices.Insert(g.actions, last, "rm "+ui.SafeInline(filepath.ToSlash(dfRel)))
+	}
+	g.note = strings.Replace(g.note, "The default box", "The box", 1)
+}
+
+// replaceLine is the edit of .tool-versions lines that name a tool and install none, such as
+// "golang system", which names the copy on the person's own computer. quote goes around each line.
+// A box can write the file, so its lines are shown escaped.
+func replaceLine(tc scaffold.Toolchain, quote string) string {
+	quoted := func(lines []string) string {
+		out := make([]string, 0, len(lines))
+		for _, line := range lines {
+			out = append(out, quote+ui.SafeInline(line)+quote)
+		}
+		return ui.List(out, "and")
+	}
+	return "change " + quoted(tc.Lines) + " to " + quoted(tc.Pins)
 }
 
 // plural agrees a noun with a count that is not itself printed — the list under the headline is

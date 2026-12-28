@@ -910,9 +910,10 @@ asks for no new build. When you add a `COPY` to the Dockerfile, add a `!path` li
 `coop init` leaves an ignore file that exists as it is, and writes none beside a Dockerfile you
 wrote or changed.
 
-In a project without an `.agent/Dockerfile`, `coop init` prints these commands for each of those
-languages it finds unpinned, such as Go from a `go.mod`. Until the box has the language, the
-commit check skips its format check and prints a warning.
+`coop init` prints the commands for each language it finds unpinned, such as Go from a `go.mod`,
+unless you wrote the `.agent/Dockerfile` yourself. For a line that installs nothing in the box, such
+as `golang system`, it names the line to change. Until the box has Go, Terraform, Elixir or Rust,
+the commit check skips that language's format check and prints a warning.
 
 With open networking, a repo with a `.tool-versions` and no `.agent/Dockerfile` needs no other
 setup. A run builds the tools into an image for the project when that image is missing:

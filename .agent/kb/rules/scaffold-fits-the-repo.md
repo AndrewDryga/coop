@@ -4,7 +4,7 @@ description: "`coop init` generates for the detected stack and stays neutral whe
 scope: scaffold
 sources: [internal/scaffold/scaffold.go, internal/scaffold/gates.go, internal/scaffold/projectfile.go, internal/scaffold/gates_test.go, internal/scaffold/scaffold_test.go, gui/src/model.rs, internal/scaffold/templates/skills/coop-setup/SKILL.md]
 check: "go test ./internal/scaffold -run 'TestElixirRustGateListBased|TestGateWarnsWhenTheFormatterIsMissing|TestPreCommitHookStopsWhenTheFormatterFails|TestToolchains|TestInitSkillsSource|TestSkillsTemplatesMatchCanonical'"
-updated: 2026-12-18
+updated: 2026-12-28
 ---
 
 # coop init scaffolds what the repo uses — it never imposes a stack
@@ -25,8 +25,9 @@ terraform fmt stop the commit on one line naming the tool and its first complain
 project settings, so a failure (a shim with no version set, a file they cannot parse) means
 nothing was checked. mix format and rustfmt let the commit through on a failure, with one warning
 naming the tool, the files it could not check and its first complaint. A detected language the
-project's box lacks (no project Dockerfile, not pinned in `.tool-versions`) gets init's exact next
-step: the `.tool-versions` pin and `coop init --stack asdf` (`scaffold.Toolchains`).
+project's box lacks (no Dockerfile the project wrote, nothing `.tool-versions` installs) gets init's
+exact next step: the `.tool-versions` pin and `coop init --stack asdf`, or the line to change when it
+installs nothing, such as `golang system` (`scaffold.Toolchains`).
 
 **Preserve Git hook composition.** A repo-local `core.hooksPath` overrides the box's global path,
 so the tracked hook directory also carries `.githooks/prepare-commit-msg`: a no-op-on-host shim that
@@ -74,6 +75,8 @@ blocks. Guessing wrong is worse than doing nothing.
   exception: preserve it and print chaining guidance.
 
 ## Changelog
+- 2026-12-28 — init reports `.tool-versions` lines that install nothing, and reads setup's own
+  Dockerfile as decided by `.tool-versions`.
 - 2026-12-16 — Checked the desktop task generator, the host preview guide and the
   box's browser help. Only the task checklist forced a browser install. Covered
   skill delivery for fresh scaffolds and project-owned skill directories.

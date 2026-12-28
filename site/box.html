@@ -1167,9 +1167,10 @@ only the <code>.tool-versions</code> at the repository root.</p>
 asks for no new build. When you add a <code>COPY</code> to the Dockerfile, add a <code>!path</code> line for that file.
 <code>coop init</code> leaves an ignore file that exists as it is, and writes none beside a Dockerfile you
 wrote or changed.</p>
-<p>In a project without an <code>.agent/Dockerfile</code>, <code>coop init</code> prints these commands for each of those
-languages it finds unpinned, such as Go from a <code>go.mod</code>. Until the box has the language, the
-commit check skips its format check and prints a warning.</p>
+<p><code>coop init</code> prints the commands for each language it finds unpinned, such as Go from a <code>go.mod</code>,
+unless you wrote the <code>.agent/Dockerfile</code> yourself. For a line that installs nothing in the box, such
+as <code>golang system</code>, it names the line to change. Until the box has Go, Terraform, Elixir or Rust,
+the commit check skips that language&#39;s format check and prints a warning.</p>
 <p>With open networking, a repo with a <code>.tool-versions</code> and no <code>.agent/Dockerfile</code> needs no other
 setup. A run builds the tools into an image for the project when that image is missing:</p>
 <div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Toolchain: .tool-versions code example" tabindex="0"><code class="language-bash">cd ~/code/phoenix-app       # has a .tool-versions
