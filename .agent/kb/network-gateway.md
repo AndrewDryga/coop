@@ -280,6 +280,9 @@ Facts the code cannot say twice, all still true:
   silently stops line intake (the access log's `inline_string` in `EnvoyBootstrap`).
 - Envoy's `idle_timeout` on both `tcp_proxy` listeners counts time with no byte in either direction,
   not a dead peer. It is one hour, so quiet SSH, WebSocket and tool-call connections stay open.
+- An MCP route pings its HTTP/2 connection after a quiet minute and gives it up after five more
+  without an answer (`setTransport`): shorter would cut a server busy in one tool, and the agent
+  would repeat a change. An HTTP/1 MCP connection has no such check.
 - An admitted AAAA question gets a local NOERROR/NODATA answer, never REFUSED: refusing makes a
   dual-stack musl client (the Codex image) discard its valid A answer (`Resolver.Answer`). HTTPS,
   SVCB and SRV questions get the same (`answeredEmpty`), so an approved host is not listed as denied.

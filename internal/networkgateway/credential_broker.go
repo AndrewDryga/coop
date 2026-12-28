@@ -167,11 +167,15 @@ func providerConnectionHealth() *http.HTTP2Config {
 func (b *credentialBroker) setTransport(dial func(context.Context, string, string) (net.Conn, error)) {
 	// A provider streams its headers at once. An MCP server answering a tool call with JSON sends
 	// them only when the tool finishes — minutes for a long runbook — and a 502 there makes the
-	// agent retry a mutation, so only the run's own lifetime bounds that wait.
+	// agent retry a mutation, so while the connection lives only the run's lifetime bounds that wait.
 	headerTimeout, health := credentialBrokerTimeout, providerConnectionHealth()
-	if b.route.Kind == CredentialBrokerMCP || b.route.Kind == CredentialBrokerMCPSSE || b.route.Kind == CredentialBrokerControllerTools {
-		// A server busy inside one tool may not answer a ping either.
-		headerTimeout, health = 0, nil
+	switch b.route.Kind {
+	case CredentialBrokerMCP, CredentialBrokerMCPSSE:
+		// A server busy inside one tool may leave a ping waiting as well, so a connection counts as
+		// dead only after minutes without a byte. A call on a path that died otherwise never ends.
+		headerTimeout, health = 0, &http.HTTP2Config{SendPingTimeout: time.Minute, PingTimeout: 5 * time.Minute}
+	case CredentialBrokerControllerTools:
+		headerTimeout, health = 0, nil // a local socket: no path to lose
 	}
 	transport := &http.Transport{
 		Proxy:                  nil,

@@ -169,3 +169,72 @@ func TestProviderBrokersLeaveAConnectionWhosePathDied(t *testing.T) {
 		})
 	})
 }
+
+// holdingUpstream answers GET at once and holds a POST, as a server does while a tool runs. held
+// receives each POST that arrived.
+func holdingUpstream(t *testing.T) (handler http.HandlerFunc, held chan struct{}) {
+	t.Helper()
+	held, release := make(chan struct{}, 8), make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.ProtoMajor != 2 {
+			t.Errorf("upstream connection speaks %s", r.Proto)
+		}
+		if r.Method == http.MethodPost {
+			held <- struct{}{}
+			<-release
+		}
+	}, held
+}
+
+// failsInFlight sends one request that the upstream holds, cuts the path under it, and wants the
+// caller told instead of left waiting, without the request being sent a second time.
+func failsInFlight(t *testing.T, relay *deadPathRelay, held chan struct{}, request func() int) {
+	t.Helper()
+	status := make(chan int, 1)
+	go func() { status <- request() }()
+	receiveFixture(t, "the request reached the upstream", held)
+	relay.breakPath()
+	if got := receiveFixture(t, "the caller was told", status); got != http.StatusBadGateway {
+		t.Fatalf("request whose connection died = %d", got)
+	}
+	select {
+	case <-held:
+		t.Fatal("the request was sent again")
+	default:
+	}
+}
+
+func TestMCPBrokerEndsACallWhoseConnectionDied(t *testing.T) {
+	for _, kind := range []string{CredentialBrokerMCP, CredentialBrokerMCPSSE} {
+		t.Run(kind, func(t *testing.T) {
+			handler, held := holdingUpstream(t)
+			upstream := httptest.NewUnstartedServer(handler)
+			upstream.EnableHTTP2 = true
+			upstream.StartTLS()
+			t.Cleanup(upstream.Close)
+			relay := startDeadPathRelay(t, upstream.Listener.Addr().String())
+			b, _ := testCredentialBroker(t, nil)
+			b.route.Kind, b.route.Upstream = kind, "example.com"
+			b.setTransport(func(ctx context.Context, network, _ string) (net.Conn, error) {
+				return (&net.Dialer{}).DialContext(ctx, network, relay.Addr().String())
+			})
+			t.Cleanup(b.transport.CloseIdleConnections)
+			b.transport.TLSClientConfig.RootCAs = x509.NewCertPool()
+			b.transport.TLSClientConfig.RootCAs.AddCert(upstream.Certificate())
+			// A server busy in one tool may leave a ping waiting too: cutting a live call makes the
+			// agent repeat a change.
+			if health := b.transport.HTTP2; health == nil || health.PingTimeout < 5*time.Minute || b.transport.ResponseHeaderTimeout != 0 {
+				t.Fatalf("health check = %+v, header timeout = %s", health, b.transport.ResponseHeaderTimeout)
+			}
+			shortenHealthCheck(t, b.transport)
+			failsInFlight(t, relay, held, func() int {
+				ctx, cancel := context.WithTimeout(t.Context(), wait.Deadline)
+				defer cancel()
+				response := httptest.NewRecorder()
+				b.proxy.ServeHTTP(response, brokerRequest("{}").WithContext(ctx))
+				return response.Code
+			})
+		})
+	}
+}
