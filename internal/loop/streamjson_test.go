@@ -150,7 +150,7 @@ func TestNDJSONDecoderBoundsAndReportsStreamProblems(t *testing.T) {
 	}{
 		{name: "truncated json", write: []byte(`{"type":"result"`), malformed: true},
 		{name: "malformed json", write: []byte("{not-json}\n"), malformed: true},
-		{name: "oversized event", write: bytes.Repeat([]byte("x"), maxStreamEventBytes+1)},
+		{name: "oversized event", write: bytes.Repeat([]byte("x"), maxProviderEventBytes+1)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var out, tail bytes.Buffer
@@ -171,7 +171,7 @@ func TestNDJSONDecoderBoundsAndReportsStreamProblems(t *testing.T) {
 
 	var successOut, successTail bytes.Buffer
 	success := newStreamDecoder(&successOut, &successTail, "")
-	_, _ = success.Write(bytes.Repeat([]byte("x"), maxStreamEventBytes+1))
+	_, _ = success.Write(bytes.Repeat([]byte("x"), maxProviderEventBytes+1))
 	_, _ = success.Write([]byte("\n" + `{"type":"result","subtype":"success","num_turns":1,"duration_ms":1,"total_cost_usd":0.01}` + "\n"))
 	success.flush()
 	if got := success.streamOutcome(); got != streamSucceeded {

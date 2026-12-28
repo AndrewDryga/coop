@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"slices"
 	"strings"
 	"testing"
@@ -337,8 +338,8 @@ func TestClaudeLargeImageResultClosesOnlyItsMatchingTool(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(frame) <= maxStreamEventBytes || len(frame) > maxClaudeStreamEventBytes {
-		t.Fatalf("Claude image fixture size = %d, want (%d, %d]", len(frame), maxStreamEventBytes, maxClaudeStreamEventBytes)
+	if len(frame) <= maxStreamEventBytes || len(frame) > maxProviderEventBytes {
+		t.Fatalf("Claude image fixture size = %d, want (%d, %d]", len(frame), maxStreamEventBytes, maxProviderEventBytes)
 	}
 	for len(frame) > 0 {
 		n := min(8191, len(frame))
@@ -368,6 +369,34 @@ func TestClaudeLargeImageResultClosesOnlyItsMatchingTool(t *testing.T) {
 	}
 }
 
+// Every provider's closing event carries the tool's output, so one past a megabyte still closes its
+// tool. Dropped, it would leave the idle deadline suspended until the tool cap stopped the attempt.
+func TestLargeToolResultClosesTheTool(t *testing.T) {
+	large := strings.Repeat(`x\n`, maxStreamEventBytes/2)
+	for name, tc := range map[string]struct {
+		decoder    iterationStreamDecoder
+		start, end string
+	}{
+		"codex": {newCodexStreamDecoder(io.Discard, io.Discard, "", "m"),
+			`{"type":"item.started","item":{"id":"1","type":"command_execution","command":"make check"}}`,
+			`{"type":"item.completed","item":{"id":"1","type":"command_execution","exit_code":0,"aggregated_output":"` + large + `"}}`},
+		"grok": {newGrokStreamDecoder(io.Discard, io.Discard, "", "m"),
+			`{"type":"tool_call","toolCallId":"1","toolName":"run_terminal_command","kind":"execute","status":"pending","rawInput":{"command":"make check"}}`,
+			`{"type":"tool_call_update","toolCallId":"1","status":"completed","rawOutput":{"type":"Bash","exit_code":0,"output":"` + large + `"}}`},
+		"antigravity": {newAntigravityStreamDecoder(io.Discard, io.Discard, "", "m"),
+			`{"event":"step_update","step_update":{"step_index":1,"state":"ACTIVE","step_type":"tool","tool_name":"run_command","tool_info":{"parameters":{"CommandLine":"make check"}}}}`,
+			`{"event":"step_update","step_update":{"step_index":1,"state":"DONE","step_type":"tool","tool_name":"run_command","tool_info":{"output":"` + large + `"}}}`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			rec := &activityRecorder{}
+			feedActivityLines(t, tc.decoder, rec, []string{tc.start, tc.end})
+			if !slices.Contains(rec.events, "tool_start:1") || !slices.Contains(rec.events, "tool_end:1") {
+				t.Fatalf("activity = %v, want the tool opened and closed", rec.events)
+			}
+		})
+	}
+}
+
 func TestClaudeLargeMalformedAndOverCapEventsDoNotCloseTools(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -380,7 +409,7 @@ func TestClaudeLargeMalformedAndOverCapEventsDoNotCloseTools(t *testing.T) {
 		},
 		{
 			name:  "beyond Claude envelope",
-			frame: bytes.Repeat([]byte("x"), maxClaudeStreamEventBytes+1),
+			frame: bytes.Repeat([]byte("x"), maxProviderEventBytes+1),
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -423,7 +452,7 @@ func TestRawAndRepaintOutputNeverResetsActivity(t *testing.T) {
 	_, _ = d.Write([]byte("\x1b[2K\x1b[1Gredraw\n"))
 	_, _ = d.Write([]byte(`{"type":"assistant","message":`))
 	_, _ = d.Write([]byte("\n"))
-	_, _ = d.Write(append(bytes.Repeat([]byte("x"), maxStreamEventBytes+1), '\n'))
+	_, _ = d.Write(append(bytes.Repeat([]byte("x"), maxProviderEventBytes+1), '\n'))
 	d.flush()
 	if len(rec.events) != 0 {
 		t.Errorf("untrusted output produced activity: %v", rec.events)

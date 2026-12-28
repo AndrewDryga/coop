@@ -3,7 +3,7 @@ name: loop-provider-watchdog
 description: built-in attempts always stream; the watchdog is ARMED by default (10m/30m/2h) and trusts only decoder events, and the box's own process group makes redirected loops handle stop signals themselves
 subsystem: loop
 sources: [internal/loop/watchdog.go, internal/loop/watchdog_test.go, internal/box/supervisor/main.go, internal/loop/streamjson.go, internal/loop/streamjson_providers.go, internal/loop/streamjson_antigravity.go, internal/loop/loop.go, internal/loop/iteration.go, internal/loop/ratelimit.go, internal/agent/agent.go, internal/agent/grok.go, internal/box/run.go, internal/runtime/runtime.go, internal/cli/testdata/providerfixture/loop.go, internal/cli/scripted_loop_watchdog_process_e2e_test.go]
-updated: 2026-12-05
+updated: 2026-12-28
 ---
 
 Every built-in loop/review/preflight attempt requests the provider's structured stream —
@@ -54,9 +54,9 @@ with three layers, in this order:
    2026-08-09.
 2. **Bounded state** — everything the attempt retains per provider-supplied id is capped:
    `maxOpenTools` (64) in the watchdog, `maxStreamTrackedIDs` (256) for decoder labels and
-   show-once markers, plus the shared 1 MiB event / 64 KiB narration / 64 KiB tail bounds. Claude
-   alone has a 24 MiB complete-event envelope because its native `toolUseResult` can duplicate a
-   supported base64 image; malformed or over-envelope bytes never become activity.
+   show-once markers, plus the shared 24 MiB event / 64 KiB narration / 64 KiB tail bounds. An event is
+   that large because the one that closes a tool carries its output or a base64 image, which Claude
+   repeats; malformed or over-envelope bytes never become activity.
    Overflow is DROPPED, never evicted — evicting the oldest open tool would re-anchor the absolute
    tool cap to a younger one and sell an endless extension for one forged start per interval.
 3. **The attempt ceiling** — the honest admission that 1 and 2 cannot make a stream truthful. A
@@ -124,6 +124,8 @@ Traps the code doesn't obviously carry:
   an interrupted run stays `interrupted`, never a provider timeout.
 
 ## Changelog
+- 2026-12-28 — One 24 MiB event bound for every provider: a Codex result over 1 MiB was dropped and its
+  tool stayed open until the tool cap.
 - 2026-12-05 — Gemini CLI replaced by Antigravity CLI; recorded the antigravity decoder's validity rules
   (`antigravityStreamDecoder.step`).
 - 2026-11-29 — Grok watchdog fixtures arm idle before opening a tool; pinned the false-positive trap against the decoder and process test.

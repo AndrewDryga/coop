@@ -51,10 +51,6 @@ type streamDecoder struct {
 func newStreamDecoder(out, tail io.Writer, root string) *streamDecoder {
 	d := &streamDecoder{root: root}
 	d.ndjsonDecoder = newNDJSONDecoder(out, tail, d.event)
-	// Claude can repeat one base64 image in both message.content and tool_use_result. Keep the
-	// complete typed event so its tool_use_id can close exactly one watchdog lifecycle, but bound
-	// that provider-specific envelope independently from every other stream.
-	d.maxEventBytes = maxClaudeStreamEventBytes
 	return d
 }
 
@@ -154,20 +150,19 @@ func newIterationStreamDecoder(agent string, out, tail, diagnostic io.Writer, ro
 // Writes, final-line flushing, and raw passthrough for diagnostics that are not JSON events.
 // Provider decoders only handle complete, valid JSON values.
 type ndjsonDecoder struct {
-	out           io.Writer
-	tail          io.Writer
-	diagnostic    io.Writer
-	buf           []byte
-	dropping      bool
-	malformed     bool
-	event         func(json.RawMessage)
-	beforeRaw     func()
-	activity      streamActivity
-	displayWidth  func() int
-	identity      func(model string)
-	palette       ui.Palette
-	plainCopy     io.Writer
-	maxEventBytes int
+	out          io.Writer
+	tail         io.Writer
+	diagnostic   io.Writer
+	buf          []byte
+	dropping     bool
+	malformed    bool
+	event        func(json.RawMessage)
+	beforeRaw    func()
+	activity     streamActivity
+	displayWidth func() int
+	identity     func(model string)
+	palette      ui.Palette
+	plainCopy    io.Writer
 	// final is the agent's last message, as the provider's own message events carry it, so a reader
 	// of the reply never mistakes tool output or stderr for the agent's words.
 	final string
@@ -177,9 +172,12 @@ type ndjsonDecoder struct {
 func (d *ndjsonDecoder) finalMessage() string { return d.final }
 
 const (
-	maxStreamEventBytes       = 1 << 20
-	maxClaudeStreamEventBytes = 24 << 20
-	maxStreamNarrationBytes   = 64 << 10
+	maxStreamEventBytes = 1 << 20 // one line of plain output
+	// maxProviderEventBytes bounds one provider event. The event that closes a tool carries what the
+	// tool returned: a base64 image, which Claude repeats, or a command's whole output, which JSON
+	// escaping makes longer. Dropping it would leave the tool open to the watchdog until its cap.
+	maxProviderEventBytes   = 24 << 20
+	maxStreamNarrationBytes = 64 << 10
 	// maxStreamTrackedIDs bounds every per-attempt map keyed by a PROVIDER-SUPPLIED id — tool
 	// labels, shown-once markers. Those ids arrive on the box's own stdout, so unique ones are free
 	// to forge, and an uncapped map is host memory the box decides the size of. Past the cap a new
@@ -242,7 +240,7 @@ func (b *boundedLabels) mark(id string) bool {
 }
 
 func newNDJSONDecoder(out, tail io.Writer, event func(json.RawMessage)) *ndjsonDecoder {
-	return &ndjsonDecoder{out: out, tail: tail, event: event, maxEventBytes: maxStreamEventBytes}
+	return &ndjsonDecoder{out: out, tail: tail, event: event}
 }
 
 func (d *ndjsonDecoder) Write(p []byte) (int, error) {
@@ -262,7 +260,7 @@ func (d *ndjsonDecoder) Write(p []byte) (int, error) {
 			d.appendFragment(p)
 			break
 		}
-		if len(d.buf) == 0 && i <= d.maxEventBytes {
+		if len(d.buf) == 0 && i <= maxProviderEventBytes {
 			d.line(p[:i])
 		} else {
 			d.appendFragment(p[:i])
@@ -278,11 +276,7 @@ func (d *ndjsonDecoder) Write(p []byte) (int, error) {
 }
 
 func (d *ndjsonDecoder) appendFragment(p []byte) {
-	limit := d.maxEventBytes
-	if limit <= 0 {
-		limit = maxStreamEventBytes
-	}
-	if len(d.buf)+len(p) <= limit {
+	if len(d.buf)+len(p) <= maxProviderEventBytes {
 		d.buf = append(d.buf, p...)
 		return
 	}
