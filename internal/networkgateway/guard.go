@@ -257,6 +257,15 @@ func (c *prefixedConn) Read(data []byte) (int, error) {
 	return c.Conn.Read(data)
 }
 
+// CloseWrite passes on a finished peer's half-close. Embedding net.Conn hides the inner method, and
+// closing the whole client instead cuts its upload and can lose the response it has not read yet.
+func (c *prefixedConn) CloseWrite() error {
+	if half, ok := c.Conn.(interface{ CloseWrite() error }); ok {
+		return half.CloseWrite()
+	}
+	return c.Conn.Close()
+}
+
 func (g *Guard) serviceProxy(ctx context.Context, client net.Conn, dataSocket string) {
 	service, ok := g.serviceProxyClient(client.RemoteAddr())
 	if !ok {

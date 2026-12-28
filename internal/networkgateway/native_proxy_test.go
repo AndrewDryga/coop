@@ -185,3 +185,50 @@ func TestNativeOrdinaryFilteredProxyRefusesBeforeResolving(t *testing.T) {
 		t.Fatalf("proxy refusals recorded %v, want %v", got, want)
 	}
 }
+
+// A server may finish its response and close its half while the client is still sending, as a refused
+// upload does. The proxied client reads the whole response, and what it sends still arrives.
+func TestNativeOrdinaryProxyKeepsTheClientOpenAfterTheUpstreamHalfCloses(t *testing.T) {
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	proxy := newNativeOrdinaryProxy(t.Context(), nil)
+	defer proxy.close()
+	server := httptest.NewServer(proxy)
+	defer server.Close()
+	client := guardClient(t, strings.TrimPrefix(server.URL, "http://"))
+	if _, err := fmt.Fprintf(client, "CONNECT %s HTTP/1.1\r\nHost: %s\r\n\r\n", listener.Addr(), listener.Addr()); err != nil {
+		t.Fatal(err)
+	}
+	reader := bufio.NewReader(client)
+	response, err := http.ReadResponse(reader, &http.Request{Method: http.MethodConnect})
+	if err != nil || response.StatusCode != http.StatusOK {
+		t.Fatalf("CONNECT=%+v %v", response, err)
+	}
+	upstream, err := listener.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer upstream.Close()
+	_ = upstream.SetDeadline(time.Now().Add(wait.Deadline))
+	if err := writeAll(upstream, []byte("early response")); err != nil {
+		t.Fatal(err)
+	}
+	if err := upstream.(*net.TCPConn).CloseWrite(); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := io.ReadAll(reader); err != nil || string(got) != "early response" {
+		t.Fatalf("response before the upstream's half-close = %q, %v", got, err)
+	}
+	if err := writeAll(client, []byte("rest of the upload")); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.CloseWrite(); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := io.ReadAll(upstream); err != nil || string(got) != "rest of the upload" {
+		t.Fatalf("upload after the upstream's half-close = %q, %v", got, err)
+	}
+}
