@@ -26,7 +26,14 @@ type projectBuildRecord struct {
 	// Project is the directory the build was for, so the cleanup knows whose record it is. It approves
 	// nothing. A record of co:op's own Apple images, or of an older co:op, has none.
 	Project string `json:"project,omitempty"`
+	// Daemon is the ID of the Docker daemon that holds Image, the only one whose listing can show that
+	// Image is gone.
+	Daemon string `json:"daemon,omitempty"`
 }
+
+// BuildOwner says whose build a record is of: the project's directory, and the Docker daemon that
+// built it, "" where the runtime has none.
+type BuildOwner struct{ Project, Daemon string }
 
 // projectBuildID names a record by its tag. Like every record name here it is a plain hash: what
 // keeps a planted record out is that only coop writes the store, which no box can reach.
@@ -74,12 +81,12 @@ func (s *Store) ProjectBuildStatus(tag, inputs string) (image, reason string) {
 // ApproveProjectBuild records a build that belongs to no project, such as co:op's own Apple image,
 // as ApproveBuildOf does.
 func (s *Store) ApproveProjectBuild(tag, inputs, image string) error {
-	return s.ApproveBuildOf("", tag, inputs, image)
+	return s.ApproveBuildOf(BuildOwner{}, tag, inputs, image)
 }
 
-// ApproveBuildOf records a build of project after its proofs, replacing the tag's previous approval.
+// ApproveBuildOf records a build of owner's project after its proofs, replacing the tag's previous approval.
 // Callers must report publication failure: an image built without this record is not ready.
-func (s *Store) ApproveBuildOf(project, tag, inputs, image string) error {
+func (s *Store) ApproveBuildOf(owner BuildOwner, tag, inputs, image string) error {
 	if err := s.intactAuthority(); err != nil {
 		return err
 	}
@@ -90,7 +97,7 @@ func (s *Store) ApproveBuildOf(project, tag, inputs, image string) error {
 	if !lowerHex(inputs, 64) || !imageDigest(image) {
 		return errors.New("a project build record needs an inputs digest and an image id")
 	}
-	data, err := json.Marshal(projectBuildRecord{Version: 2, ID: id, Tag: tag, Inputs: inputs, Image: image, Project: project})
+	data, err := json.Marshal(projectBuildRecord{Version: 2, ID: id, Tag: tag, Inputs: inputs, Image: image, Project: owner.Project, Daemon: owner.Daemon})
 	if err != nil {
 		return err
 	}

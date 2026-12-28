@@ -329,7 +329,7 @@ func buildPreparedFilteredProject(ctx context.Context, rt runtime.Runtime, cfg *
 	// Bind what was actually staged, not a later read of a concurrently edited checkout. Only a
 	// person's build can change what counts as approved: an automatic one matched it above, so writing
 	// it again only tells a waiting editor session that a build finished (EditorBoxStamp).
-	err = store.ApproveBuildOf(project, tag, inputs, built)
+	err = store.ApproveBuildOf(networkstate.BuildOwner{Project: project, Daemon: candidate.Runtime.DaemonID}, tag, inputs, built)
 	if err == nil {
 		err = store.RecordProjectBuildReview(project, review, prepared.files)
 		if err == nil {

@@ -157,6 +157,11 @@ func TestNetworkBuildRecordsGoWithTheirImageOrProject(t *testing.T) {
 	if err := os.Remove(deleted); err != nil {
 		t.Fatal(err)
 	}
+	// The live project's build on an earlier client image, which this daemon no longer has.
+	superseded := filteredProjectTag(live, gone)
+	if err := store.ApproveBuildOf(networkstate.BuildOwner{Project: live, Daemon: "daemon-a"}, superseded, inputs, gone); err != nil {
+		t.Fatal(err)
+	}
 	later := time.Now().Add(networkstate.ExecutionRetention + time.Hour)
 	broken, _ := imageAnswersRuntime(t, map[string]string{"image ls --all --quiet --no-trunc": "!fail"})
 	if removed, err := SweepGoneNetworkRecords(t.Context(), broken, later); err == nil || removed != 1 {
@@ -165,9 +170,15 @@ func TestNetworkBuildRecordsGoWithTheirImageOrProject(t *testing.T) {
 	if _, ok := store.ImageTreeDigest(gone, "/opt/client"); !ok {
 		t.Fatal("a memo went without a listing of the images")
 	}
-	rt, _ := imageAnswersRuntime(t, map[string]string{"image ls --all --quiet --no-trunc": kept + "\n" + kept})
-	if removed, err := SweepGoneNetworkRecords(t.Context(), rt, later); err != nil || removed != 1 {
-		t.Fatalf("SweepGoneNetworkRecords = %d, %v, want the gone image's memo", removed, err)
+	if store.ApprovedProjectBuild(superseded, inputs) == "" {
+		t.Fatal("a live project's build record went without a listing of the images")
+	}
+	rt, _ := imageAnswersRuntime(t, map[string]string{"info --format {{.ID}}": "daemon-a", "image ls --all --quiet --no-trunc": kept + "\n" + kept})
+	if removed, err := SweepGoneNetworkRecords(t.Context(), rt, later); err != nil || removed != 2 {
+		t.Fatalf("SweepGoneNetworkRecords = %d, %v, want the gone image's memo and build record", removed, err)
+	}
+	if store.ApprovedProjectBuild(superseded, inputs) != "" {
+		t.Error("the live project kept the build record of an image that is gone")
 	}
 	_, goneKept := store.ImageTreeDigest(gone, "/opt/client")
 	if _, ok := store.ImageTreeDigest(kept, "/opt/client"); !ok || goneKept {

@@ -3,6 +3,7 @@ package networkstate
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -130,7 +131,7 @@ func TestBuildRecordsWithNoApprovalGoWithTheProjectTheyName(t *testing.T) {
 	}
 	build := func(project string) []string {
 		apple, refused := "apple-coop-box-"+filepath.Base(project), testBuildImage(project)+":0123456789abcdef"
-		if err := s.ApproveBuildOf(project, apple, inputs, image); err != nil {
+		if err := s.ApproveBuildOf(BuildOwner{Project: project}, apple, inputs, image); err != nil {
 			t.Fatal(err)
 		}
 		if err := s.RecordProjectBuildRefusal(project, refused, inputs, "refused"); err != nil {
@@ -226,6 +227,57 @@ func TestBuildRecordsStayWhenTwoProjectsShareTheirImageName(t *testing.T) {
 	}
 	if s.ApprovedProjectBuild(tag, inputs) != image || s.ProjectBuildReviewed(gone, inputs) {
 		t.Error("the live project lost its approved build, or the gone one kept its review")
+	}
+}
+
+// Each co:op upgrade gives a project one more record. Those whose image its own daemon no longer has go.
+func TestBuildRecordsOfALiveProjectGoWithTheirImage(t *testing.T) {
+	s := openStore(t)
+	evidence := retentionEvidence(t, s)
+	project, inputs := t.TempDir(), strings.Repeat("a", 64)
+	held, gone := "sha256:"+strings.Repeat("1", 64), "sha256:"+strings.Repeat("2", 64)
+	busy := t.TempDir()
+	records := []struct {
+		why, image string
+		owner      BuildOwner
+		old, kept  bool
+	}{
+		{"image gone", gone, BuildOwner{project, "daemon-a"}, true, false},
+		{"image here", held, BuildOwner{project, "daemon-a"}, true, true},
+		{"recent", gone, BuildOwner{project, "daemon-a"}, false, true},
+		{"another daemon", gone, BuildOwner{project, "daemon-b"}, true, true},
+		{"no daemon, an older co:op", gone, BuildOwner{Project: project}, true, true},
+		{"no project", gone, BuildOwner{Daemon: "daemon-a"}, true, true},
+		{"project being built", gone, BuildOwner{busy, "daemon-a"}, true, true},
+	}
+	tag := func(i int) string { return "coop-app-filtered:" + strings.Repeat("0", 15) + strconv.Itoa(i) }
+	for i, record := range records {
+		if err := s.ApproveBuildOf(record.owner, tag(i), inputs, record.image); err != nil {
+			t.Fatal(err)
+		}
+		if id, _ := s.projectBuildID(tag(i)); record.old {
+			ageRecord(t, s, projectBuildRecordName(id))
+		}
+	}
+	if n, err := evidence.RemoveBuildsWithoutImages(t.Context(), "daemon-a", nil, time.Now()); err == nil || n != 0 {
+		t.Fatalf("with no listing = %d, %v, want an error and nothing removed", n, err)
+	}
+	if n, err := evidence.RemoveBuildsWithoutImages(t.Context(), "", map[string]bool{held: true}, time.Now()); err == nil || n != 0 {
+		t.Fatalf("with no daemon = %d, %v, want an error and nothing removed", n, err)
+	}
+	err := s.LockProjectBuild(t.Context(), busy, nil, func() error {
+		if n, err := evidence.RemoveBuildsWithoutImages(t.Context(), "daemon-a", map[string]bool{held: true}, time.Now()); err != nil || n != 1 {
+			t.Errorf("RemoveBuildsWithoutImages = %d, %v, want the one gone image's record", n, err)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, record := range records {
+		if kept := s.ApprovedProjectBuild(tag(i), inputs) == record.image; kept != record.kept {
+			t.Errorf("%s: kept = %v, want %v", record.why, kept, record.kept)
+		}
 	}
 }
 

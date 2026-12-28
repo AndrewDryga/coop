@@ -32,7 +32,7 @@ func TestUnretainedFilesCountsOnlyWhatNoRuleRemoves(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(s.Path(), "projectbuild-lock-"+strings.Repeat("3", 32)), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.ApproveBuildOf(t.TempDir(), "apple-coop-box-app", strings.Repeat("a", 64), image); err != nil {
+	if err := s.ApproveBuildOf(BuildOwner{Project: t.TempDir()}, "apple-coop-box-app", strings.Repeat("a", 64), image); err != nil {
 		t.Fatal(err)
 	}
 	for name, size := range planted {

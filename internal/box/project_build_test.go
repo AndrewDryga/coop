@@ -2,6 +2,7 @@ package box
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"io/fs"
@@ -538,6 +539,16 @@ func TestFilteredProjectImageReusesAnUnchangedBuild(t *testing.T) {
 	}
 	deny("the first launch", true, 0)
 	build()
+	// The daily cleanup finds a record's project and daemon in the record itself.
+	records, err := filepath.Glob(filepath.Join(f.store.Path(), "projectbuild-*.json"))
+	if err != nil || len(records) != 1 {
+		t.Fatalf("build records = %v, %v, want one", records, err)
+	}
+	var owner struct{ Project, Daemon string }
+	if data, err := os.ReadFile(records[0]); err != nil || json.Unmarshal(data, &owner) != nil ||
+		owner.Project != canonicalWorkspace(repo) || owner.Daemon == "" || owner.Daemon != fixtureCandidate().Runtime.DaemonID {
+		t.Errorf("the build record names %+v, want %s and the daemon that built it", owner, repo)
+	}
 	expect("an unchanged tree", true, fixtureBuiltImage, 1)
 	write("docs/new/source.txt", "authored after the build\n")
 	expect("new Docker-excluded source", true, fixtureBuiltImage, 1)

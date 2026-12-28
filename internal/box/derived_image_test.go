@@ -38,7 +38,7 @@ func resetPinnedDigests(t *testing.T) {
 // fixture daemon: this host's locked client image, on linux/arm64.
 func fixtureCandidate() networkstate.CandidateSpec {
 	return networkstate.CandidateSpec{
-		Runtime:     networkstate.RuntimeBinding{OS: "linux", Architecture: "arm64"},
+		Runtime:     networkstate.RuntimeBinding{OS: "linux", Architecture: "arm64", DaemonID: "fixture-daemon"},
 		ClientImage: fixtureLockedImage, Libc: "glibc"}
 }
 

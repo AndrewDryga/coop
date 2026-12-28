@@ -129,6 +129,60 @@ func (e *Evidence) RemoveGoneProjectBuilds(ctx context.Context, imageOf func(pro
 	return removed, errors.Join(failures...)
 }
 
+// RemoveBuildsWithoutImages removes the build records of any project whose image is not in present,
+// every image id daemon holds, once the record is older than ExecutionRetention. A project gets a
+// record for each client image it was built on, and one without its image starts no box: a launch
+// builds again with or without it. Only a record that names daemon is judged. It reports how many it
+// removed.
+func (e *Evidence) RemoveBuildsWithoutImages(ctx context.Context, daemon string, present map[string]bool, now time.Time) (int, error) {
+	if daemon == "" || present == nil {
+		return 0, errors.New("no listing of the images of a named daemon")
+	}
+	s := e.files
+	names, err := s.recordNames()
+	if err != nil {
+		return 0, err
+	}
+	removed := 0
+	var failures []error
+	for _, name := range names {
+		if !strings.HasPrefix(name, "projectbuild-") || !strings.HasSuffix(name, ".json") || !s.recordExpired(name, now) {
+			continue
+		}
+		if err := ctx.Err(); err != nil {
+			return removed, err
+		}
+		unused := func() (project string, ok bool) {
+			var record projectBuildRecord
+			data, err := s.read(name)
+			if err != nil || json.Unmarshal(data, &record) != nil {
+				return "", false
+			}
+			return record.Project, name == projectBuildRecordName(record.ID) && record.Daemon == daemon &&
+				filepath.IsAbs(record.Project) && imageDigest(record.Image) && !present[record.Image]
+		}
+		project, ok := unused()
+		if !ok {
+			continue
+		}
+		// Under the project's lock, as a build may be replacing this record: then it is recent.
+		err := s.lockFileMode(ctx, projectBuildLockName(project), false, func() error {
+			if _, ok := unused(); !ok || !s.recordExpired(name, now) {
+				return nil
+			}
+			if err := s.root.Remove(name); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				return err
+			}
+			removed++
+			return nil
+		})
+		if !errors.Is(err, errLockBusy) {
+			failures = append(failures, err)
+		}
+	}
+	return removed, errors.Join(failures...)
+}
+
 var projectLockName = regexp.MustCompile(`^projectbuild-lock-[0-9a-f]{32}$`)
 
 // projectBuildFiles finds the build records each project owns. First comes one that names the

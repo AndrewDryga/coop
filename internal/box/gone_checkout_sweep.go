@@ -195,8 +195,8 @@ func removeGoneServiceApproval(path string, now time.Time) (bool, error) {
 }
 
 // SweepGoneNetworkRecords removes the network store's build records of projects that no longer exist
-// and its memos of images rt no longer has, both once networkstate.ExecutionRetention has passed. A
-// runtime that cannot list its images keeps every memo.
+// and its build records and memos of images rt no longer has, all once networkstate.ExecutionRetention
+// has passed. A runtime that cannot list its images keeps every record of a live project and every memo.
 func SweepGoneNetworkRecords(ctx context.Context, rt runtime.Runtime, now time.Time) (int, error) {
 	root, err := NetworkStatePath()
 	if err != nil {
@@ -211,6 +211,10 @@ func SweepGoneNetworkRecords(ctx context.Context, rt runtime.Runtime, now time.T
 	}
 	defer evidence.Close()
 	removed, buildErr := evidence.RemoveGoneProjectBuilds(ctx, FilteredProjectImageName, now)
+	daemon, err := rt.DaemonID(ctx)
+	if err != nil {
+		return removed, errors.Join(buildErr, err)
+	}
 	ids, err := rt.LocalImageIDs(ctx)
 	if err != nil {
 		return removed, errors.Join(buildErr, err)
@@ -218,6 +222,10 @@ func SweepGoneNetworkRecords(ctx context.Context, rt runtime.Runtime, now time.T
 	present := make(map[string]bool, len(ids))
 	for _, id := range ids {
 		present[id] = true
+	}
+	if daemon != "" { // Podman and Apple Container have none
+		builds, err := evidence.RemoveBuildsWithoutImages(ctx, daemon, present, now)
+		removed, buildErr = removed+builds, errors.Join(buildErr, err)
 	}
 	memos, err := evidence.RemoveGoneImageRecords(ctx, present, now)
 	return removed + memos, errors.Join(buildErr, err)
