@@ -833,6 +833,7 @@ selected agents to that folder:
 
 | Skill | What it's for |
 |---|---|
+| `/coop-setup` | setting up and checking the project in its box after `coop init` |
 | `/spec` | writing a spec for a multi-file change |
 | `/work` | carrying out that change step by step against the gate |
 | `/sweep` | working through every task in `.agent/tasks/` |
