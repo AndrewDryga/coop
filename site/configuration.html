@@ -1081,7 +1081,7 @@ its own state folder, outside the fork, and removes it with the fork.</p>
 </tr>
 <tr>
 <td><code>attention</code></td>
-<td><code>merge_<wbr/>blocked</code>: what the merge policy refuses. <code>review</code>: the changed <a href="forks.html#files-that-run-on-your-computer">files that run on your computer</a>, each with <code>path</code>, <code>reason</code> (a sentence that says when it runs) and <code>when</code> (the short name of what runs it, such as <code>Git hook</code>, <code>make</code> or <code>npm scripts</code>).</td>
+<td><code>merge_<wbr/>blocked</code>: what the merge policy refuses. <code>review</code>: the changed <a href="forks.html#files-that-run-on-your-computer">files that run on your computer</a>, each with <code>path</code>, <code>reason</code> (a sentence that says when it runs) and <code>when</code> (the short name of what runs it, such as <code>Git hook</code>, <code>make</code> or <code>npm scripts</code>). <code>local</code>: the same for files that can run when you work in the fork itself, outside the committed diff. <code>local_<wbr/>truncated</code> is true when that list is partial.</td>
 </tr>
 <tr>
 <td><code>uncommitted</code></td>
