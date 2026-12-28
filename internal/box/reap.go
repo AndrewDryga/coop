@@ -29,8 +29,8 @@ const reapMinimumAge = time.Hour
 
 // tempPrefixes are the temp entries this sweep may remove: kinds no box mounts. It is not every
 // name coop creates in the temp directory: a staged build context (coop-buildctx-) and a fork
-// review or gate clone are removed only by their own deferred cleanup, so a killed coop leaves them until the OS clears temp. Anything not listed is never
-// touched. That includes a run folder there: it does not say which daemon its box ran on, so no
+// review or gate clone are removed only by their own deferred cleanup, so a killed coop leaves them
+// until the OS clears temp. Anything not listed is never touched. That includes a run folder there: it does not say which daemon its box ran on, so no
 // listing can prove it unused (see runDirPrefix).
 var tempPrefixes = []string{
 	"coop-audit-trees-",
@@ -40,11 +40,16 @@ var tempPrefixes = []string{
 	// lives for that one command, well inside the hour of grace.
 	"coop-compose-client-",
 	// One Compose command's or build's private inputs: the compose snapshot and its overrides,
-	// the approved service image pins, and a toolchain build's context. Each lives for its command
+	// the approved service image pins, a filtered, protected or controller start's own Compose
+	// document (a protected one holds the services' resolved environment), and a toolchain build's
+	// context. Each lives for its command
 	// or build and no container binds from it (the .coopignore copies a sidecar binds are kept in
 	// the durable service state instead), so one an hour old is a killed coop's leftover.
 	"coop-compose-",
 	"coop-service-images-",
+	"coop-filtered-services-",
+	"coop-service-filesystem-",
+	"coop-controller-services-",
 	"coop-toolchain-",
 }
 

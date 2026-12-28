@@ -590,7 +590,8 @@ func TestReapTempLeavesDockerClientConfigs(t *testing.T) {
 func TestReapTempRemovesKilledCommandInputs(t *testing.T) {
 	dir := t.TempDir()
 	var old []string
-	for _, name := range []string{"coop-compose-1", "coop-service-images-2", "coop-toolchain-3"} {
+	for _, name := range []string{"coop-compose-1", "coop-service-images-2", "coop-toolchain-3",
+		"coop-filtered-services-5", "coop-service-filesystem-6", "coop-controller-services-7"} {
 		old = append(old, writeDirEntry(t, dir, name, 3*time.Hour))
 	}
 	fresh := writeDirEntry(t, dir, "coop-compose-4", time.Minute)
