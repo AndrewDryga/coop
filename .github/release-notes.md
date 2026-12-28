@@ -6,7 +6,7 @@
 
 **Run tasks in parallel.** In **Tasks → Forks**, name a fork, drag in Todo tasks and press **Start**. Or turn on **Auto forks** in a project chat’s **Quick settings**. The Super Agent can run independent groups and merge them locally after review and project checks pass. It never pushes.
 
-**Get back to work faster.** Boxes start faster on large projects, and **Start fresh** can reuse an idle checkout while leaving earlier messages out of the new conversation. **Boxes** shows saved and reclaimable storage. You can also follow subagents in chat and choose different Codex accounts or OpenRouter models for preset helpers.
+**Get back to work faster.** Boxes start faster on large projects, and **Start fresh** can reuse an idle checkout while leaving earlier messages out of the new conversation. In **Boxes**, hover over **Containers** for storage estimates. You can also follow subagents in chat and choose different Codex accounts or OpenRouter models for preset helpers.
 
 **After upgrading**, each project’s Super Agent works only inside that project. Older chats stay visible, but the agent starts with fresh context. Restate anything it needs. Use **All projects** to coordinate work across included projects.
 

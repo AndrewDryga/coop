@@ -1,9 +1,5 @@
 # Changelog
 
-## Unreleased
-
-<!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
-
 ## 20.1.0
 
 - **Plan parallel work in Tasks → Forks.** Name a fork, drag in Todo tasks from the same project and press **Start** to run its loop. You can rearrange a draft until you start it. Running forks and forks under review keep their task lists.
@@ -12,7 +8,7 @@
 - **Start fresh without rebuilding an idle box.** Project and task chats can reuse the private checkout when ownership and permissions still match. Earlier messages stay on screen and out of the new conversation, even if you switch agents later. Ordinary project edits and commits are less likely to interrupt active work.
 - **Spend less time waiting for boxes.** co:op prioritizes the selected project, prepares independent parts of a box in parallel and does less copying for large task archives. Editor sessions can prepare Git history in the background. Apple Container and Docker load filesystem protections in parallel. The Startup log shows local and elapsed time for each step.
 - **Keep build output out of private copies.** New editor checkouts leave wholly Git-ignored folders named `target`, `build`, `_build`, `dist`, `coverage` and `.next` on the host. Tracked files and explicitly shared inputs stay available. The Mac app waits for disk space before starting a box in anticipation of a message.
-- **See how much storage you can reclaim.** Boxes shows estimates for saved and reclaimable checkouts. co:op cleans up abandoned preparations and can remove a stopped checkout after verifying that nothing changed. It keeps uncertain copies. After recovering your work, you can discard a stopped checkout with `coop shell --discard-checkout <key>`. Confirming deletes any unpublished work in that copy.
+- **See how much storage you can reclaim.** In **Boxes**, hover over **Containers** to see saved and reclaimable checkout storage across all projects. co:op cleans up abandoned preparations and can remove a stopped checkout after verifying that nothing changed. It keeps uncertain copies. After recovering your work, you can discard a stopped checkout with `coop shell --discard-checkout <key>`. Confirming deletes any unpublished work in that copy.
 - **Start Docker boxes on more Linux hosts.** On older kernels, co:op loads filesystem checks one at a time to stay within the controller’s memory limit. All filesystem checks stay in place.
 - **Start services in more existing projects.** co:op handles more nested Git ignore rules and generated directory links under hidden build folders. Docker services that mount no project files can start even when unrelated files in the project would prevent a workspace mount. Refusals list the links that need attention.
 - **Choose models and accounts for preset helpers.** In **Loadout → Presets**, give Codex helpers different sign-ins or use a configured model server such as OpenRouter. **Join the lead** uses the lead’s client and account. The chat picker explains when each role is used and opens the preset editor.
