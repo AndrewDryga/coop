@@ -24,7 +24,19 @@ import (
 	"github.com/AndrewDryga/coop/internal/workerproto"
 )
 
+// Enrollment and renewal each make an RSA key, so every status runs beside the others on its own
+// controller.
 func TestProductionWorkerRequestsRefuseRedirects(t *testing.T) {
+	for _, status := range []int{301, 302, 303, 307, 308} {
+		t.Run(fmt.Sprint(status), func(t *testing.T) {
+			t.Parallel()
+			testWorkerRequestsRefuseRedirect(t, status)
+		})
+	}
+}
+
+func testWorkerRequestsRefuseRedirect(t *testing.T, status int) {
+	t.Helper()
 	f := newWorkerRedirectFixture(t)
 	ctx := context.Background()
 	now := time.Now().UTC()
@@ -58,44 +70,42 @@ func TestProductionWorkerRequestsRefuseRedirects(t *testing.T) {
 		}},
 	} {
 		t.Run(operation.name, func(t *testing.T) {
-			for _, status := range []int{301, 302, 303, 307, 308} {
-				for _, destination := range []struct{ name, url string }{
-					{"plaintext", f.plaintext}, {"other_tls", f.otherTLS},
-					{"same_origin", f.base.BaseURL + "/redirected"}, {"relative", "/redirected"},
-					{"malformed_escape", "/%zz"}, {"malformed_port", "https://redirect.invalid:bad/"},
-					{"missing", ""},
-				} {
-					t.Run(fmt.Sprintf("%d/%s", status, destination.name), func(t *testing.T) {
-						current := configuration
-						if operation.name == "enroll" {
-							current = f.configuration(t)
+			for _, destination := range []struct{ name, url string }{
+				{"plaintext", f.plaintext}, {"other_tls", f.otherTLS},
+				{"same_origin", f.base.BaseURL + "/redirected"}, {"relative", "/redirected"},
+				{"malformed_escape", "/%zz"}, {"malformed_port", "https://redirect.invalid:bad/"},
+				{"missing", ""},
+			} {
+				t.Run(destination.name, func(t *testing.T) {
+					current := configuration
+					if operation.name == "enroll" {
+						current = f.configuration(t)
+					}
+					location := destination.url
+					if location != "" {
+						location += "?private-location-canary"
+					}
+					f.rule.Store(&workerRedirect{method: operation.method, path: operation.path, status: status, destination: location})
+					hits, requests, handshakes := f.redirects.Load(), f.destinations.Load(), f.handshakes.Load()
+					err := operation.call(f.transport(t, current))
+					if err == nil || !strings.Contains(err.Error(), fmt.Sprintf("HTTP %d", status)) || strings.Contains(err.Error(), "private-location-canary") {
+						t.Errorf("redirect must return only the original bounded status error: %v", err)
+					}
+					if f.redirects.Load() != hits+1 || f.destinations.Load() != requests || f.handshakes.Load() != handshakes {
+						t.Errorf("redirect boundary: source=%d destination_requests=%d destination_handshakes=%d", f.redirects.Load()-hits, f.destinations.Load()-requests, f.handshakes.Load()-handshakes)
+					}
+					if operation.name == "enroll" {
+						if _, err := os.Stat(current.IdentityFile); !errors.Is(err, os.ErrNotExist) {
+							t.Errorf("redirected enrollment published identity: %v", err)
 						}
-						location := destination.url
-						if location != "" {
-							location += "?private-location-canary"
+						if string(readRedirectFixtureFile(t, current.EnrollmentTokenFile)) != f.token {
+							t.Error("redirected enrollment consumed or changed token")
 						}
-						f.rule.Store(&workerRedirect{method: operation.method, path: operation.path, status: status, destination: location})
-						hits, requests, handshakes := f.redirects.Load(), f.destinations.Load(), f.handshakes.Load()
-						err := operation.call(f.transport(t, current))
-						if err == nil || !strings.Contains(err.Error(), fmt.Sprintf("HTTP %d", status)) || strings.Contains(err.Error(), "private-location-canary") {
-							t.Errorf("redirect must return only the original bounded status error: %v", err)
-						}
-						if f.redirects.Load() != hits+1 || f.destinations.Load() != requests || f.handshakes.Load() != handshakes {
-							t.Errorf("redirect boundary: source=%d destination_requests=%d destination_handshakes=%d", f.redirects.Load()-hits, f.destinations.Load()-requests, f.handshakes.Load()-handshakes)
-						}
-						if operation.name == "enroll" {
-							if _, err := os.Stat(current.IdentityFile); !errors.Is(err, os.ErrNotExist) {
-								t.Errorf("redirected enrollment published identity: %v", err)
-							}
-							if string(readRedirectFixtureFile(t, current.EnrollmentTokenFile)) != f.token {
-								t.Error("redirected enrollment consumed or changed token")
-							}
-						} else if !bytes.Equal(identity, readRedirectFixtureFile(t, current.IdentityFile)) {
-							t.Error("redirect changed the saved identity")
-						}
-						f.rule.Store(nil)
-					})
-				}
+					} else if !bytes.Equal(identity, readRedirectFixtureFile(t, current.IdentityFile)) {
+						t.Error("redirect changed the saved identity")
+					}
+					f.rule.Store(nil)
+				})
 			}
 		})
 	}
