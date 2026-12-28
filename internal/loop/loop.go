@@ -2588,8 +2588,8 @@ reviewAgain:
 			case actRetry:
 				ui.Alert("Task attempt failed",
 					wrappedLoopText(attemptCause(attemptSubject(agent, custom), code, runErr), 6)+"\n"+
-						fmt.Sprintf("Retrying in 10 seconds · attempt %d of %d.", fails+1, maxLoopFailures))
-				ladder.SleepOrWake(10*time.Second, wake)
+						retryNotice(wait, fails))
+				waitToRetry(wait, wake)
 			case actLimitStop:
 				ui.Failure(fmt.Sprintf("Stopped after %d usage-limit waits", maxLimitWaits),
 					"Every configured agent was still rate limited.",

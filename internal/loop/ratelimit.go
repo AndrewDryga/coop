@@ -1,6 +1,7 @@
 package loop
 
 import (
+	"fmt"
 	"sync"
 	"time"
 
@@ -115,7 +116,7 @@ type loopAction int
 const (
 	actContinue   loopAction = iota // success — advance to the next item
 	actWait                         // rate/usage limited — pause, then retry this item
-	actRetry                        // other failure — short backoff, then retry this item
+	actRetry                        // other failure — a growing wait, then retry this item
 	actRetryNow                     // output/token limit — immediately resume this item
 	actStop                         // the failure cap tripped — give up
 	actAuthStop                     // provider authentication failed — stop with login recovery
@@ -123,12 +124,16 @@ const (
 	actLimitStop                    // consecutive rate/usage-limit waits hit their cap
 )
 
+// failureWaits is how long the loop waits before it retries after each ordinary failure. The waits
+// grow so an unattended run outlives a network outage of about twenty minutes.
+var failureWaits = [...]time.Duration{10 * time.Second, time.Minute, 5 * time.Minute, 15 * time.Minute}
+
 const (
-	// maxLoopFailures is how many non-rate-limit iteration failures the loop tolerates before
-	// giving up (e.g. a wedged image or broken repo). Counted since the last successful iteration;
-	// a rate-limit wait in between doesn't reset it (the build is still failing), so the failures
-	// aren't necessarily back-to-back.
-	maxLoopFailures = 5
+	// maxLoopFailures is how many non-rate-limit iteration failures end the run: the one after the
+	// last of failureWaits (e.g. a wedged image or broken repo). Counted since the last successful
+	// iteration; a rate-limit wait in between doesn't reset it (the build is still failing), so the
+	// failures aren't necessarily back-to-back.
+	maxLoopFailures = len(failureWaits) + 1
 	// maxLimitWaits is how many consecutive rate-limit pauses to ride out before
 	// giving up — a backstop against a misfiring detector or a suspended account,
 	// set far above the handful of resets a real long run hits.
@@ -197,7 +202,7 @@ const outputRetryBackoff = 5 * time.Second
 
 // decideIteration interprets one iteration's result, updates the failure/wait/retry
 // counters in place, and returns the action Run should take (with the pause and
-// reset time for actWait, or the backoff for actRetryNow). Output/token limits are a
+// reset time for actWait, or the pause for actRetry and actRetryNow). Output/token limits are a
 // separate retry action with their OWN cap, so an unbroken run of them gives up instead
 // of resuming forever. Keeping the cap-and-counter logic here, pure and unit-tested,
 // separates it from the container run and the actual sleeps. retries counts consecutive
@@ -234,7 +239,22 @@ func decideIteration(classification iterationClassification, now time.Time, fail
 	if *fails++; *fails >= maxLoopFailures {
 		return actStop, 0, time.Time{}
 	}
-	return actRetry, 0, time.Time{}
+	return actRetry, failureWaits[*fails-1], time.Time{}
+}
+
+// retryNotice says when the attempt after failure number fails starts.
+func retryNotice(wait time.Duration, fails int) string {
+	in := humanWait(wait)
+	if wait < time.Minute {
+		in = ui.Count(int(wait/time.Second), "second")
+	}
+	return fmt.Sprintf("Retrying in %s · attempt %d of %d.", in, fails+1, maxLoopFailures)
+}
+
+// waitToRetry pauses before a retry on the wall clock, so a laptop that slept through the wait
+// retries when it wakes. It reports false when wake ended the wait.
+func waitToRetry(wait time.Duration, wake <-chan struct{}) bool {
+	return ladder.WaitUntilWall(time.Now().Add(wait), ladder.LimitTickCap, nil, wake, nil)
 }
 
 // progressStall tracks whether the loop is still moving tasks OUT of the actionable set. Given the

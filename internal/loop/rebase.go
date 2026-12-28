@@ -134,8 +134,8 @@ func (c *Control) runRebasePass(ctx context.Context, rebase RebaseSpec, p rebase
 		case actRetry:
 			ui.Alert(what+" attempt failed",
 				wrappedLoopText(attemptCause(attemptSubject(agent, nil), code, runErr), 6)+"\n"+
-					fmt.Sprintf("Retrying in 10 seconds · attempt %d of %d.", fails+1, maxLoopFailures))
-			ladder.SleepOrWake(10*time.Second, p.wake)
+					retryNotice(wait, fails))
+			waitToRetry(wait, p.wake)
 		case actAuthStop:
 			if p.rot.Rotates() && p.rot.OnAuthFailure() {
 				ui.Alert(authHeadline(target),

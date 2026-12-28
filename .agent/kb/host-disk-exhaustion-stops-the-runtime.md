@@ -3,12 +3,12 @@ name: host-disk-exhaustion-stops-the-runtime
 description: a host out of disk OR memory kills the container runtime mid-run; both surface as unexplained "unexpected EOF" failures, never as a resource error
 subsystem: loop
 sources: [Makefile, internal/box/run.go, internal/box/project_limits.go, internal/runtime/capacity.go, internal/sessionsvc/capacity.go, internal/loop/loop.go, internal/cli/commands.go, internal/acpproxy/proxy.go]
-updated: 2026-12-24
+updated: 2026-12-28
 ---
 A long loop can fill the host disk, and when it does the failure does NOT look like a disk problem.
 It looks like the loop breaking: `error waiting for container: unexpected EOF`, then
-`⚠ Task attempt failed` with `Retrying in 10 seconds · attempt n of 5.` until the run gives up with
-`✗ Stopped after 5 failed attempts`.
+`⚠ Task attempt failed` with `Retrying in 10 seconds · attempt 2 of 5.`, then after 1, 5 and
+15 minutes, until the run gives up with `✗ Stopped after 5 failed attempts`.
 
 Observed 2026-08-03. The runtime's own log named the real cause:
 
@@ -95,6 +95,7 @@ A bound native or kernel client uses its own inventory instead.
 
 - 2026-12-24 — Reuse the controller memory budget for oversized project defaults before computing shared memory and VM limits.
 
+- 2026-12-28 — the loop waits 10 s, 1, 5 and 15 minutes between failed attempts; it was 10 s each.
 - 2026-12-23 — checked the worker budget, project defaults and host overrides against runtime selection.
 - 2026-11-03 — recorded the gate cache trim and why its floor is 180 minutes, after a 19.5 GB cache
   and a worker build burst stopped OrbStack; a manual run freed 6 GB under a running gate.

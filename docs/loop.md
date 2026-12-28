@@ -116,6 +116,10 @@ When the agent reaches a rate or usage limit, the loop switches to the next conf
 every target is limited, the loop waits with a countdown until one can run, then retries the same
 task. A rate limit doesn't count as a failed attempt.
 
+After any other failed attempt, such as one during a network outage, the loop waits and tries again:
+10 seconds after the first failure, then 1, 5 and 15 minutes. The fifth failure since the last
+success ends the run.
+
 To run a custom command for each task, set `work.command` in `.agent/loop.yaml`. That command
 replaces the whole iteration command and turns off every other step: preflight, the review after
 each task, the final review and verify. Pass an agent or preset anyway: the box starts with that

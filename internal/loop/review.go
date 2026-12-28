@@ -347,8 +347,8 @@ func (c *Control) runReview(ctx context.Context, repo, img string, rev *ladder.R
 			totalRetries++
 			ui.Alert("Review attempt failed",
 				wrappedLoopText(attemptCause(attemptSubject(agent, nil), code, runErr), 6)+"\n"+
-					fmt.Sprintf("Retrying in 10 seconds · attempt %d of %d.", fails+1, maxLoopFailures))
-			if !ladder.SleepOrWake(10*time.Second, wake) {
+					retryNotice(wait, fails))
+			if !waitToRetry(wait, wake) {
 				return interruptedReviewResult(last, totalRetries), errReviewInterrupted
 			}
 		case actStop:

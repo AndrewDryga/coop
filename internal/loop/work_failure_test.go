@@ -146,6 +146,7 @@ func TestFailedTaskAttemptsNameTheirCause(t *testing.T) {
 			}
 			c := New(openConfig(&config.Config{RepoOverride: repo, ConfigDir: t.TempDir()}), runtime.Runtime{Name: "true"}, "test", Host{})
 			attempts := 0
+			var starts []time.Time
 			var code int
 			var runErr error
 			// Captured outside the bubble: the capture's pipe reader would stop virtual time.
@@ -155,6 +156,7 @@ func TestFailedTaskAttemptsNameTheirCause(t *testing.T) {
 						if attempts++; attempts > maxLoopFailures {
 							t.Fatalf("unexpected attempt %d", attempts)
 						}
+						starts = append(starts, time.Now())
 						if spec.OnRuntimeLaunch != nil && !tc.beforeLaunch {
 							spec.OnRuntimeLaunch()
 						}
@@ -169,8 +171,13 @@ func TestFailedTaskAttemptsNameTheirCause(t *testing.T) {
 			if code != 1 || !errors.Is(runErr, ui.ErrReported) || attempts != maxLoopFailures {
 				t.Fatalf("run = (%d, %v) after %d attempts, want exit 1 after %d\n%s", code, runErr, attempts, maxLoopFailures, output)
 			}
-			for attempt := 2; attempt <= maxLoopFailures; attempt++ {
-				retry := fmt.Sprintf("\n⚠ Task attempt failed\n\n      %s\n      Retrying in 10 seconds · attempt %d of %d.\n", tc.cause, attempt, maxLoopFailures)
+			waits := []time.Duration{10 * time.Second, time.Minute, 5 * time.Minute, 15 * time.Minute}
+			for attempt := 2; attempt <= 5; attempt++ {
+				if got := starts[attempt-1].Sub(starts[attempt-2]); got.Round(time.Second) != waits[attempt-2] {
+					t.Errorf("attempt %d started %v after the last, want %v", attempt, got, waits[attempt-2])
+				}
+				in := []string{"10 seconds", "1 minute", "5 minutes", "15 minutes"}[attempt-2]
+				retry := fmt.Sprintf("\n⚠ Task attempt failed\n\n      %s\n      Retrying in %s · attempt %d of 5.\n", tc.cause, in, attempt)
 				if !strings.Contains(output, retry) {
 					t.Errorf("attempt %d does not say why it failed; want\n%s\ngot\n%s", attempt-1, retry, output)
 				}
