@@ -25,6 +25,7 @@
 - **Get slow DNS answers over TCP.** In a filtered box, a lookup over TCP that took almost three seconds closed the connection without an answer. The answer now has its own three seconds.
 - **Reach an approved host behind a CDN name with an underscore.** A host whose DNS alias looks like `_x.cdn.example` could not be reached from a filtered box, even when approved. The final address is still checked as before.
 - **See only real denials in network reports.** A browser or `curl` that also asks for an approved host's HTTPS record now gets an empty answer. co:op used to refuse the lookup and list the host as denied.
+- **Start each `coop loop` task sooner in a project with many finished tasks.** The check that no finished task changed reads the archive in less than half the time.
 - **Find out that Apple Container is too old.** A release that cannot report its status is no longer called stopped. The error shows what it said and names the release to install.
 - **Read the runtime's own error.** When Docker or Apple Container fails to list, create or remove something, the message includes what it said instead of only `exit status 1`.
 - **Stop boxes and services that are already ending.** A container that exits by itself during `coop down`, `coop fork stop` or cleanup no longer fails the command and leaves the other containers running.

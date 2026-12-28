@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -160,7 +159,9 @@ func doneTasks(root, only string) ([]Item, error) {
 		}
 		return []Item{task}, nil
 	}
-	items, err := ReadTaskTree(root)
+	// Known by folder alone: a fingerprint binds task.md by its metadata and reads no text, so a pass
+	// over the archive opens no archived task.md. changedDoneCompletions parses the ones it returns.
+	items, err := ReadOpenTaskTree(root)
 	if err != nil {
 		return nil, err
 	}
@@ -185,15 +186,24 @@ func snapshotDoneCompletions(root, only string) (map[string]CompletionFingerprin
 
 // completionFingerprints is CompletionFingerprintFor of each of items, in their order, a few at a
 // time: a window opens and closes over every archived task, and each one costs its receipt's lock
-// and a walk of its folder.
+// and a walk of its folder. items are all in done, which is opened once for the pass.
 func completionFingerprints(root string, items []Item) ([]CompletionFingerprint, error) {
+	if len(items) == 0 {
+		return nil, nil
+	}
+	done, err := openStateFolder(filepath.Join(root, StateDone))
+	if err != nil {
+		return nil, err
+	}
+	defer done.Close()
 	fingerprints, errs := make([]CompletionFingerprint, len(items)), make([]error, len(items))
 	var readers sync.WaitGroup
 	const workers = 4
 	for start := range workers {
 		readers.Go(func() {
 			for i := start; i < len(items); i += workers {
-				fingerprints[i], errs[i] = CompletionFingerprintFor(root, items[i])
+				receipt, busy := completionReceiptNonce(root, items[i])
+				fingerprints[i], errs[i] = completionFingerprintIn(done, items[i], receipt, busy)
 			}
 		})
 	}
@@ -207,11 +217,18 @@ func completionFingerprints(root string, items []Item) ([]CompletionFingerprint,
 }
 
 func CompletionFingerprintFor(root string, task Item) (CompletionFingerprint, error) {
+	receipt, busy := completionReceiptNonce(root, task)
+	return completionFingerprintWithReceipt(task, receipt, busy)
+}
+
+// completionReceiptNonce returns the nonce of task's receipt, empty when it has no valid one, and
+// whether another process held its lock.
+func completionReceiptNonce(root string, task Item) (nonce string, busy bool) {
 	accepted, valid, busy := inspectTaskCompletionReceipt(root, task)
 	if !valid {
-		accepted.Nonce = ""
+		return "", busy
 	}
-	return completionFingerprintWithReceipt(task, accepted.Nonce, busy)
+	return accepted.Nonce, busy
 }
 
 // PendingTaskFingerprint binds the task itself while the local loop is
@@ -221,18 +238,47 @@ func PendingTaskFingerprint(item Item) (CompletionFingerprint, error) {
 }
 
 func completionFingerprintWithReceipt(task Item, receipt string, receiptBusy bool) (CompletionFingerprint, error) {
-	info, err := lstatTaskPath(task.Dir)
+	if task.Dir == "" {
+		return CompletionFingerprint{}, errors.New("fingerprint task: no folder given") // never the working directory
+	}
+	state, err := openStateFolder(filepath.Dir(task.Dir))
 	if err != nil {
 		return CompletionFingerprint{}, err
+	}
+	defer state.Close()
+	return completionFingerprintIn(state, task, receipt, receiptBusy)
+}
+
+// openStateFolder opens the state folder dir of a queue, a real folder and not a link, as
+// OpenTaskMetadataRoot opens the task folders in it.
+func openStateFolder(dir string) (*os.Root, error) {
+	queue, err := openQueueRoot(filepath.Dir(dir))
+	if err != nil {
+		return nil, fmt.Errorf("open task state folder %s: %w", dir, err)
+	}
+	defer queue.Close()
+	state, err := openRealSubroot(queue, filepath.Base(dir))
+	if err != nil {
+		return nil, fmt.Errorf("open task state folder %s: %w", dir, err)
+	}
+	return state, nil
+}
+
+// completionFingerprintIn is completionFingerprintWithReceipt for a task in the open folder state.
+func completionFingerprintIn(state *os.Root, task Item, receipt string, receiptBusy bool) (CompletionFingerprint, error) {
+	name := filepath.Base(task.Dir)
+	info, err := state.Lstat(name)
+	if err != nil {
+		return CompletionFingerprint{}, fmt.Errorf("task completion path %q: %w", task.Dir, err)
 	}
 	stat, ok := info.Sys().(*syscall.Stat_t)
 	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || !ok {
 		return CompletionFingerprint{}, fmt.Errorf("task completion path %q is not a real directory", task.Dir)
 	}
 	sec, nsec := statChangeTime(stat)
-	walk, err := walkCompletionTree(task.Dir)
+	walk, err := walkCompletionTree([]completionTreeEntry{}, state, name, "", info) // non-nil: see CompletionFingerprint.walk
 	if err != nil {
-		return CompletionFingerprint{}, err
+		return CompletionFingerprint{}, fmt.Errorf("read task folder %s: %w", task.Dir, err)
 	}
 	return CompletionFingerprint{
 		Device: uint64(stat.Dev), Inode: uint64(stat.Ino), ChangeSec: sec, ChangeNsec: nsec,
@@ -253,34 +299,44 @@ func completionFingerprintLocked(task Item, lock crashCompletionLock) (Completio
 // reading task contents. File ctime cannot be restored by the boxed provider, while sorted relative
 // paths and inode/type/size metadata also bind adds, removals, replacements, links, and nested
 // artifacts.
-func walkCompletionTree(taskDir string) ([]completionTreeEntry, error) {
-	walk := []completionTreeEntry{} // non-nil even when empty: a walk marks a fingerprint as live
-	root, err := OpenTaskMetadataRoot(taskDir)
+//
+// It appends the entries below dir, a folder in state that listed described, to walk, each named by
+// prefix and its name. Entries are looked up in the open folder that listed them, so a task costs
+// one open for each folder in it and one lookup for each entry.
+func walkCompletionTree(walk []completionTreeEntry, state *os.Root, dir, prefix string, listed os.FileInfo) ([]completionTreeEntry, error) {
+	// O_NONBLOCK: a box can put a FIFO in a folder's place, and an open must not wait on it.
+	folder, err := state.OpenFile(dir, os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NONBLOCK, 0)
 	if err != nil {
-		return walk, err
+		return nil, err
 	}
-	defer root.Close()
-	err = fs.WalkDir(root.FS(), ".", func(rel string, entry fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-		if rel == "." {
-			return nil
-		}
-		info, err := root.Lstat(rel)
-		if err != nil {
-			return err
-		}
+	opened, err := folder.Stat()
+	if err == nil && !os.SameFile(listed, opened) {
+		err = fmt.Errorf("%s changed while it was read", dir)
+	}
+	var entries []os.FileInfo
+	if err == nil {
+		entries, err = folder.Readdir(-1)
+	}
+	if err := errors.Join(err, folder.Close()); err != nil {
+		return nil, err
+	}
+	slices.SortFunc(entries, func(a, b os.FileInfo) int { return strings.Compare(a.Name(), b.Name()) })
+	for _, info := range entries {
+		rel := prefix + info.Name()
 		stat, ok := info.Sys().(*syscall.Stat_t)
 		if !ok {
-			return fmt.Errorf("task completion child %q has unsupported file metadata", filepath.Join(taskDir, rel))
+			return nil, fmt.Errorf("task completion child %q has unsupported file metadata", filepath.Join(dir, info.Name()))
 		}
 		sec, nsec := statChangeTime(stat)
 		walk = append(walk, completionTreeEntry{rel: rel, mode: uint32(info.Mode()), size: info.Size(),
 			inode: uint64(stat.Ino), sec: sec, nsec: nsec})
-		return nil
-	})
-	return walk, err
+		if info.IsDir() {
+			if walk, err = walkCompletionTree(walk, state, filepath.Join(dir, info.Name()), rel+"/", info); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return walk, nil
 }
 
 func completionTreeDigest(walk []completionTreeEntry) string {
@@ -304,6 +360,9 @@ func changedDoneCompletions(root string, baseline map[string]CompletionFingerpri
 	for i, task := range items {
 		before, existed := baseline[task.ID]
 		if !existed || completionFingerprintChanged(before, fingerprints[i]) {
+			if task, err = ParsedTask(task); err != nil {
+				return nil, err
+			}
 			changed = append(changed, QueuedTask{Root: root, Item: task})
 		}
 	}

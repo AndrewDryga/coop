@@ -3,7 +3,7 @@ name: task-authority-registry-is-durable-state
 description: host-global task ownership and completion trust live in ~/.local/state/coop/task-leases; records are read plainly; completion-window locks and daily gone queues' locks are unlinked under an inode re-check
 subsystem: tasks
 sources: [internal/tasks/lease.go, internal/tasks/lease_sweep.go, internal/tasks/loop_note.go, internal/tasks/completion.go, internal/tasks/audit.go, internal/tasks/candidate.go, internal/tasks/committed_block.go, internal/tasks/owner.go, internal/tasks/assignment_registry.go, internal/tasks/main_test.go, internal/tasks/pending_review.go, internal/tasks/pending_review_board.go, internal/cli/session_cmd.go, internal/testutil/teststate/teststate.go]
-updated: 2026-12-21
+updated: 2026-12-28
 ---
 Everything that decides whether a task is *really* finished lives OUTSIDE the repo, in one
 host-global registry: the `<sha>.lock` files whose kernel flock makes one controller the single
@@ -38,6 +38,15 @@ moves one task too and opens the same one-task window, closed when it is refused
 write (`syncProjectionTree`): its window went from 1.11 s to 12 ms with 2,300 archived tasks. A
 close walks the trailer history once (`closeHistory`), for the binding count and the host's proof
 of the binding (`hostCommit`) alike.
+
+**A window's pass costs one lookup per archived file, and that is its floor.** A fingerprint holds
+metadata only: inode, change time, size and mode of the task folder and of every path below it. The
+pass opens no `task.md`; only a task it returns is parsed. Never skip a folder because an earlier
+pass saw the same folder times: writing into an existing file changes that file's change time and
+not its folder's, so the only proof that nothing below changed is the lookup of every file, which is
+the fingerprint. Fingerprinting only folders that moved into done misses the same write. Loop boxes
+mount the queue read-only, but a review with a writable repository can reach it through its project
+services, and so can anyone on the host.
 
 Typed v2 owner records and their generation reverse indexes now live in this same authority root.
 A human claim and a fork assignment are two kinds of the same durable ownership boundary; an old
@@ -137,6 +146,9 @@ completion-window scan treat that task as changed, which can move it out of done
 2026-10-05-task-lease-authority-keeps-every-lock-file-it-ev.
 
 ## Changelog
+- 2026-12-28 — a window's pass opens no archived task.md and walks each folder through one handle;
+  recorded why an earlier fingerprint cannot be reused (task
+  2026-12-28-every-attempt-fingerprints-the-whole-archive).
 - 2026-12-21 — removed `coop tasks rm --old-locks` and the run-lock mark: no unnamed empty lock is
   created any more (checked on the owner's registry: 0 of 29,538 files).
 - 2026-12-14 — `coop tasks rm --old-locks`, the person-run removal of old locks no record names,
