@@ -32,6 +32,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"github.com/AndrewDryga/coop/internal/mcp"
 )
@@ -1538,6 +1539,7 @@ func (p *proxy) pumpChild(child *Child, br *bufio.Reader) {
 			return nil
 		}
 		traceLine("box→editor", line)
+		line = wholeTextLine(line)
 		// Before anything keeps or forwards the line: a held line is released as it was read here.
 		if line = reserveHostFields(line); len(line) == 0 {
 			Trace("dropped a box line with ambiguous host fields")
@@ -3329,6 +3331,19 @@ func (p *proxy) answerInitialize(id string, result json.RawMessage) {
 	}
 }
 
+// wholeTextLine makes a box's line one an editor can read. An editor reads its input as UTF-8 text and
+// may end the session at any other byte, and a last line that a box ended without a newline would run
+// into the next message.
+func wholeTextLine(line []byte) []byte {
+	if !utf8.Valid(line) {
+		line = bytes.ToValidUTF8(line, []byte("\uFFFD"))
+	}
+	if line[len(line)-1] != '\n' {
+		line = append(line, '\n')
+	}
+	return line
+}
+
 // readLineCtx reads one newline-terminated line from br, returning errReplayTimeout if d elapses
 // first. On a timeout the blocked read is abandoned: its goroutine sends into a buffered channel and
 // exits once the child is stopped (which EOFs the reader), so the caller MUST tear the child down
@@ -3339,7 +3354,13 @@ func readLineCtx(br *bufio.Reader, d time.Duration) ([]byte, error) {
 		err  error
 	}
 	ch := make(chan res, 1)
-	go func() { line, err := br.ReadBytes('\n'); ch <- res{line, err} }()
+	go func() {
+		line, err := br.ReadBytes('\n')
+		if len(line) > 0 {
+			line = wholeTextLine(line)
+		}
+		ch <- res{line, err}
+	}()
 	t := time.NewTimer(d)
 	defer t.Stop()
 	select {

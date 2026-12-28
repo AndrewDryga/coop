@@ -10,6 +10,7 @@
 - **Keep a worker busy when a transfer stalls.** When a file transfer with the controller stops moving for a minute, the worker now gives it up and tries again. It used to hold every later change for that worker.
 - **Reconnect a worker after sleep or a network change.** `coop sessions connect` drops a connection that stopped working within 30 seconds. It used to keep polling on it until the system gave up, which can take many minutes.
 - **Start Claude with an MCP server whose `headers` is `null`.** A server in `mcp.json` with a `bearer_token_env_var` and `"headers": null` no longer crashes `coop claude`.
+- **Keep an editor session when an agent prints broken text.** A byte that isn't valid UTF-8, or a last line an agent left without a newline, now shows as text instead of making the editor's message stream unreadable.
 - **Let a delegate run noisy commands.** `coop-delegate` no longer reports a finished task as failed because the commands it ran, such as a test suite, printed more than 1 MiB. Only the reply and diagnostics count toward the limit.
 - **See how to sign in again when Antigravity's login is refused.** In the editor, a rejected Antigravity key or sign-in now shows the `coop login` command to run, or moves an automatic account to the next one, as it does for the other agents.
 - **Get an answer to every message you send.** In the editor, when two messages waited in one thread and the first failed on a usage limit or an expired sign-in, its turn never ended. It now shows the error, and the second message moves to your next account as before.

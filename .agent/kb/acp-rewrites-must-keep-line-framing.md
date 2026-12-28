@@ -3,7 +3,7 @@ name: acp-rewrites-must-keep-line-framing
 description: an ACP line rewrite that drops the trailing newline hangs the session silently — no error, no timeout, and unit tests that parse the line still pass
 subsystem: acp
 sources: [internal/acpctl/control.go, internal/acpproxy/proxy.go]
-updated: 2026-11-04
+updated: 2026-12-28
 ---
 ACP is newline-delimited JSON. Every line builder `internal/acpctl/control.go` uses therefore ends
 with `append(out, '\n')` — `acpproxy.SessionMessageLine`, `wrapPromptLine`, `canonicalCwd`, the lot.
@@ -32,7 +32,11 @@ takes the SAME path but skips the rewrite (here: a cwd already spelled canonical
 in seconds, the box is healthy and the rewrite is the whole story. See [[acp-scripted-e2e]] for
 driving the real supervisor/control/proxy path when a unit test cannot reach the bug.
 
+The other direction needs no care per rewrite: `wholeTextLine` (internal/acpproxy/proxy.go) ends every
+line a box wrote with a newline and replaces bytes that are not UTF-8 before anything reads it.
+
 ## Changelog
+- 2026-12-28 — a box's own lines are framed and made valid UTF-8 where they are read.
 - 2026-11-04 — `sessionMessage` is `acpproxy.SessionMessageLine` now (internal/acpproxy/proxy.go);
   the body names it. Verified it ends with `append(b, '\n')`.
 - 2026-08-24 — created after a cwd-normalizing rewrite in `fromEditor` shipped without its trailing
