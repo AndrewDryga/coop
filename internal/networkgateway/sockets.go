@@ -21,7 +21,9 @@ import (
 
 const (
 	MaxSocketInventory = 4096
-	MaxSocketBytes     = 1 << 20
+	// MaxSocketBytes bounds the table a sample reads, one row at a time: room for the kernel's usual
+	// ceiling of 262,144 TIME_WAIT rows, which a busy local test suite leaves by the ten thousand.
+	MaxSocketBytes = 64 << 20
 )
 
 type SocketTuple struct{ Local, Peer netip.AddrPort }
@@ -80,19 +82,41 @@ func parseSocketTables(tables []socketTable, b boundary) ([]SocketRow, error) {
 }
 
 func parseSocketTable(table socketTable, b boundary, retained [3][]SocketRow) ([3][]SocketRow, uint64, error) {
-	reader := table.reader
-	data, err := io.ReadAll(io.LimitReader(reader, MaxSocketBytes+1))
-	if err != nil || len(data) > MaxSocketBytes || len(data) == 0 || data[len(data)-1] != '\n' {
-		return retained, 0, Failure("socket_inventory_invalid")
+	limited := &io.LimitedReader{R: table.reader, N: MaxSocketBytes + 1}
+	reader := bufio.NewReader(limited)
+	// next is one whole row. A last row without its newline, or a table past the bound, was cut short.
+	next := func() (string, bool, error) {
+		line, err := reader.ReadSlice('\n')
+		if err == io.EOF && len(line) == 0 && limited.N > 0 {
+			return "", false, nil
+		}
+		if err != nil {
+			return "", false, Failure("socket_inventory_invalid")
+		}
+		return string(line), true, nil
 	}
-	scanner := bufio.NewScanner(strings.NewReader(string(data)))
-	if !scanner.Scan() || !strings.Contains(scanner.Text(), "local_address") || !strings.Contains(scanner.Text(), "inode") {
+	header, _, err := next()
+	if err != nil || !strings.Contains(header, "local_address") || !strings.Contains(header, "inode") {
 		return retained, 0, Failure("socket_inventory_invalid")
 	}
 	var omitted uint64
-	for scanner.Scan() {
-		fields := strings.Fields(scanner.Text())
-		if len(fields) < 10 {
+	for {
+		line, more, err := next()
+		if err != nil {
+			return retained, 0, err
+		}
+		if !more {
+			return retained, omitted, nil
+		}
+		var fields [10]string
+		count := 0
+		for field := range strings.FieldsSeq(line) {
+			fields[count] = field
+			if count++; count == len(fields) {
+				break
+			}
+		}
+		if count < len(fields) {
 			return retained, 0, Failure("socket_inventory_invalid")
 		}
 		local, err := procSocketAddress(fields[1], table.ipv6)
@@ -154,10 +178,6 @@ func parseSocketTable(table socketTable, b boundary, retained [3][]SocketRow) ([
 		}
 		retained[priority] = append(retained[priority], row)
 	}
-	if scanner.Err() != nil {
-		return retained, 0, Failure("socket_inventory_invalid")
-	}
-	return retained, omitted, nil
 }
 
 // boundary is everything the inventory needs to recognize a socket this

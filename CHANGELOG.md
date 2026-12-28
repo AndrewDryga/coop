@@ -4,6 +4,7 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- **Keep the network record during heavy local tests.** A test suite that opens thousands of short local connections in a filtered box no longer makes co:op lose track of the box’s live connections and mark the record incomplete.
 - **Get a clear answer for a mistyped host name.** In a filtered box, looking up an approved name that doesn’t exist now fails at once as an unknown host, instead of retrying and reporting a temporary DNS failure.
 - **Install many packages at once in a filtered box.** When a package manager opened hundreds of connections together, some to approved hosts failed. They now all get through, and a burst of 32 connects about twice as fast.
 - **See why a download was refused.** When the network filter blocks a host, tools such as pip, Go, gem and Java now show `coop: pypi.org:443 is not in the approved network rules` instead of `Forbidden`.

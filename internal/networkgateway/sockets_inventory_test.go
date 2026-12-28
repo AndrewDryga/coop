@@ -61,3 +61,36 @@ func TestSocketInventoryCombinedBoundPrioritizesLiveServiceOverRemnants(t *testi
 		}
 	}
 }
+
+// Local test suites leave tens of thousands of TIME_WAIT rows, over a megabyte of table. They count
+// for nothing, and must not cost the run its record of the live connections beside them.
+func TestSocketInventorySurvivesManyClosedConnections(t *testing.T) {
+	table := procHeader + strings.Repeat(procRow(0, "06", 0), 30_000) + procRow(65532, "01", 7)
+	rows, err := parseSocketInventory(strings.NewReader(table), boundary{})
+	if err != nil || len(rows) != 1 || rows[0].Inode != 7 {
+		t.Fatalf("inventory beside %d bytes of closed connections = %v, %v", len(table), rows, err)
+	}
+}
+
+func TestSocketInventoryRefusesATableCutAtItsBound(t *testing.T) {
+	// Padding the header puts the bound between two rows, so only the bytes read show the cut.
+	row := procRow(0, "06", 0)
+	padding := (MaxSocketBytes + 1 - len(procHeader)) % len(row)
+	table := strings.Repeat(" ", padding) + procHeader + strings.Repeat(row, MaxSocketBytes/len(row)+1)
+	if table[MaxSocketBytes] != '\n' {
+		t.Fatal("the bound does not fall between two rows")
+	}
+	if rows, err := parseSocketInventory(strings.NewReader(table), boundary{}); err == nil || rows != nil {
+		t.Fatalf("a table past the bound was read as complete: %d rows", len(rows))
+	}
+}
+
+func BenchmarkSocketInventory(b *testing.B) {
+	table := procHeader + strings.Repeat(procRow(0, "06", 0), 5_000) + strings.Repeat(procRow(65532, "01", 7), 100)
+	b.ReportAllocs()
+	for b.Loop() {
+		if rows, err := parseSocketInventory(strings.NewReader(table), boundary{}); err != nil || len(rows) != 100 {
+			b.Fatal(len(rows), err)
+		}
+	}
+}
