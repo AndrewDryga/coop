@@ -595,9 +595,9 @@ func (c *Control) advanceTaskLand(repo, ws, name string, plan gatePlan, intent l
 					return intent, false, err
 				}
 			}
-			if err := forkspace.GitRun(repo, "merge", "--ff-only", intent.RebasedHead); err != nil {
+			if err := fastForward(repo, ws, name, intent.ParentBefore, intent.RebasedHead); err != nil {
 				release()
-				return intent, false, fmt.Errorf("%s: parent fast-forward failed; nothing landed", name)
+				return intent, false, err
 			}
 			if c.afterLandFastForward != nil {
 				if err := c.afterLandFastForward(); err != nil {
@@ -606,6 +606,7 @@ func (c *Control) advanceTaskLand(repo, ws, name string, plan gatePlan, intent l
 				}
 			}
 		}
+		hydrateLanded(repo, intent.ParentBefore, intent.RebasedHead) // also after a crash right behind the merge
 		intent.Phase = landLanded
 		writeErr := writeLandIntent(repo, intent)
 		release()

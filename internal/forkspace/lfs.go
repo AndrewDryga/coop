@@ -75,6 +75,127 @@ func PublishChangedLFS(ctx context.Context, source, repository, tree string, nam
 	})
 }
 
+// CopyLandedLFS gives repository its own copy of each Git LFS payload that the commits from..to add
+// and source holds, for a land that brings those commits by Git's object transfer alone: Git moves
+// the pointers, and the payloads would go with the fork. It covers every version the commits add,
+// since a later push sends them all. A payload neither store has is left to Git LFS, whose server
+// may have it. Blobs are read as pointers whatever the attributes say, and each payload is checked
+// against its pointer's hash and size. A source with no LFS store costs one look at its folder.
+func CopyLandedLFS(ctx context.Context, source, repository, from, to string) error {
+	if !ValidObjectID(from) || !ValidObjectID(to) {
+		return errors.New("invalid LFS landing range")
+	}
+	payloads, err := openLFSMetadata(source)
+	if err != nil {
+		return err
+	}
+	defer payloads.Close()
+	if _, err := payloads.Lstat(filepath.Join("lfs", "objects")); errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	store, err := openLFSMetadata(repository)
+	if err != nil {
+		return err
+	}
+	defer store.Close()
+	blobs, err := startLFSReader(ctx, repository, "cat-file", "--batch")
+	if err != nil {
+		return err
+	}
+	defer blobs.close()
+	log, err := GitCommand(ctx, repository, "log", "-m", "--raw", "-z", "--no-abbrev", "--no-renames", "--format=", from+".."+to, "--")
+	if err != nil {
+		return err
+	}
+	seen := map[string]bool{}
+	header := ""
+	err = VisitGitRecords(log, func(record string) error {
+		if header == "" {
+			header = record // or nothing: an empty format still ends a commit's entry
+			return nil
+		}
+		fields := strings.Fields(header)
+		header = ""
+		if len(fields) != 5 || !strings.HasPrefix(fields[0], ":") {
+			return errors.New("malformed LFS landing change")
+		}
+		mode, blob := fields[1], fields[3]
+		if mode != "100644" && mode != "100755" || seen[blob] {
+			return nil
+		}
+		seen[blob] = true
+		data, _, err := blobs.pointerCandidate(blob)
+		if err != nil {
+			return err
+		}
+		oid, size, ok := ParseLFSPointer(data)
+		if !ok {
+			return nil
+		}
+		if _, err := payloads.Lstat(lfsMetadataObjectPath(oid)); errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return ensureLFSObject(ctx, store, LFSPointer{OID: oid, Size: size}, []string{source})
+	})
+	return errors.Join(err, ctx.Err())
+}
+
+// HydrateLandedLFS replaces the pointers that a checkout from one commit to the other wrote into
+// repository's files with their payloads from its own store, and returns the paths that stay
+// pointers because the store lacks theirs. Host Git runs under a view, where Git LFS finds no store
+// and its filter fails, so the caller runs that checkout with GIT_LFS_SKIP_SMUDGE=1. Only a file that
+// still is exactly its committed pointer is written: anything else in its place stays.
+func HydrateLandedLFS(ctx context.Context, repository, from, to string) (missing []string, err error) {
+	names, entries := map[string]bool{}, map[string]string{}
+	if err := VisitTreeDelta(ctx, repository, from, to, func(header, name string) error {
+		if fields := strings.Fields(header); len(fields) == 5 {
+			names[name], entries[name] = true, fields[1]+" "+fields[3]
+		}
+		return nil
+	}); err != nil || len(names) == 0 {
+		return nil, err
+	}
+	files, err := os.OpenRoot(repository)
+	if err != nil {
+		return nil, err
+	}
+	defer files.Close()
+	store, err := openLFSMetadata(repository)
+	if err != nil {
+		return nil, err
+	}
+	defer store.Close()
+	var written strings.Builder
+	err = visitSelectedLFSPointers(ctx, repository, to, names, func(pointer LFSPointer) error {
+		info, err := files.Lstat(pointer.Path)
+		if err != nil || requireLFSPointer(files, pointer, info) != nil {
+			return nil
+		}
+		object := lfsMetadataObjectPath(pointer.OID)
+		if !lfsFileMatches(ctx, store, object, pointer) {
+			missing = append(missing, pointer.Path)
+			return nil
+		}
+		if err := copyLFSFile(ctx, store, object, files, pointer.Path, pointer.Mode, pointer,
+			func() error { return requireLFSPointer(files, pointer, info) }); err != nil {
+			return err
+		}
+		written.WriteString(entries[pointer.Path] + "\t" + pointer.Path + "\x00")
+		return nil
+	})
+	if written.Len() == 0 {
+		return missing, err
+	}
+	// The index recorded each pointer's file size, and git calls a file of another size changed without
+	// reading it. The same entry without a size makes git read the file, and stages no edit made since.
+	index, indexErr := GitCommand(ctx, repository, "update-index", "-z", "--index-info")
+	if indexErr == nil {
+		index.Stdin = strings.NewReader(written.String())
+		indexErr = index.Run()
+	}
+	return missing, errors.Join(err, indexErr)
+}
+
 func visitTreeLFSPointers(ctx context.Context, repository, commit string, visit func(LFSPointer) error) error {
 	return visitSelectedLFSPointers(ctx, repository, commit, nil, visit)
 }
@@ -134,29 +255,17 @@ func visitSelectedLFSPointers(ctx context.Context, repository, commit string, na
 		if attribute != "lfs\x00" {
 			continue
 		}
-		if _, err := fmt.Fprintln(blobs.input, fields[2]); err != nil {
+		data, length, err := blobs.pointerCandidate(fields[2])
+		if err != nil {
 			return err
 		}
-		blobHeader, err := blobs.output.ReadString('\n')
-		if err != nil || blobHeader != fields[2]+" blob "+strconv.Itoa(size)+"\n" {
+		if length != size {
 			return errors.New("LFS source blob identity changed")
-		}
-		// Inspect a bounded prefix even outside canonical pointer sizes. Otherwise
-		// truncated or extended pointers silently become the supposed file payload.
-		data := make([]byte, min(size, 1025))
-		if _, err := io.ReadFull(blobs.output, data); err != nil {
-			return err
-		}
-		if _, err := io.CopyN(io.Discard, blobs.output, int64(size-len(data))); err != nil {
-			return err
-		}
-		if end, err := blobs.output.ReadByte(); err != nil || end != '\n' {
-			return errors.New("incomplete LFS source blob")
 		}
 		if !looksLikeLFSPointer(data) {
 			continue
 		}
-		oid, length, ok := ParseLFSPointer(data)
+		oid, payload, ok := ParseLFSPointer(data)
 		if !ok || size > 1024 {
 			return fmt.Errorf("unsupported LFS pointer at %q", path)
 		}
@@ -164,7 +273,7 @@ func visitSelectedLFSPointers(ctx context.Context, repository, commit string, na
 		if fields[0] == "100755" {
 			mode = 0755
 		}
-		if err := visit(LFSPointer{Path: path, OID: oid, Size: length, Mode: mode, data: data}); err != nil {
+		if err := visit(LFSPointer{Path: path, OID: oid, Size: payload, Mode: mode, data: data}); err != nil {
 			return err
 		}
 	}
@@ -226,6 +335,35 @@ func startLFSReaderAt(ctx context.Context, repository, commit string, args ...st
 	}
 	started = true
 	return &lfsReader{command: command, input: input, output: bufio.NewReaderSize(output, 16<<10), cleanup: cleanup}, nil
+}
+
+// pointerCandidate reads the start of a blob from a `cat-file --batch`, with the blob's whole size.
+// It inspects a bounded prefix even outside canonical pointer sizes. Otherwise truncated or
+// extended pointers silently become the supposed file payload.
+func (reader *lfsReader) pointerCandidate(blob string) (data []byte, size int, err error) {
+	if _, err := fmt.Fprintln(reader.input, blob); err != nil {
+		return nil, 0, err
+	}
+	header, err := reader.output.ReadString('\n')
+	if err != nil {
+		return nil, 0, err
+	}
+	number, ok := strings.CutPrefix(strings.TrimSuffix(header, "\n"), blob+" blob ")
+	size, err = strconv.Atoi(number)
+	if !ok || err != nil || size < 0 {
+		return nil, 0, errors.New("LFS source blob identity changed")
+	}
+	data = make([]byte, min(size, 1025))
+	if _, err := io.ReadFull(reader.output, data); err != nil {
+		return nil, 0, err
+	}
+	if _, err := io.CopyN(io.Discard, reader.output, int64(size-len(data))); err != nil {
+		return nil, 0, err
+	}
+	if end, err := reader.output.ReadByte(); err != nil || end != '\n' {
+		return nil, 0, errors.New("incomplete LFS source blob")
+	}
+	return data, size, nil
 }
 
 func (reader *lfsReader) close() {

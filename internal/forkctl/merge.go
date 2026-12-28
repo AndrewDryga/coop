@@ -1053,6 +1053,7 @@ func (c *Control) mergeOneMode(repo string, plan gatePlan, name string, force, s
 	if err := c.FastForwardParent(repo, ws, name, update); err != nil {
 		return mergeOutcome{}, err
 	}
+	hydrateLanded(repo, parentHead, landedHead)
 	// The parent has the fork's work, so a fork kept after the merge has changed nothing yet.
 	_ = forkspace.SetWorkspaceBase(ws, landedHead)
 	// A fork with no task candidate lands Git only. Canonical task completion is never inferred from
@@ -1379,10 +1380,48 @@ func (c *Control) FastForwardParent(repo, ws, name string, update ForkUpdate) er
 	if err := checkParentOperation(repo, update.ParentRef, false); err != nil {
 		return err
 	}
-	if err := forkspace.GitRun(repo, "merge", "--ff-only", checked); err != nil {
+	return fastForward(repo, ws, name, update.ParentHead, checked)
+}
+
+// fastForward moves the parent's branch and files from one commit to the fork's landing head, and
+// brings the Git LFS payloads those commits name, which no Git transfer carries: the fork goes after
+// the merge, and its copy was the only one. The caller holds ref authority and just saw the parent
+// at from.
+func fastForward(repo, ws, name, from, head string) error {
+	ctx := context.Background()
+	if err := forkspace.CopyLandedLFS(ctx, ws, repo, from, head); err != nil {
+		return fmt.Errorf("%s: could not copy the fork's Git LFS files into %s — nothing landed: %w", name, repo, err)
+	}
+	// Under the trusted view Git LFS finds no payload and fails the checkout partway, so it leaves the
+	// pointers and hydrateLanded writes the files.
+	merge, err := forkspace.GitCommandWithEnv(ctx, repo, append(os.Environ(), "GIT_LFS_SKIP_SMUDGE=1"), "merge", "--ff-only", head)
+	if err != nil {
+		return err
+	}
+	out, err := merge.CombinedOutput()
+	if err = forkspace.GitStalled(merge, err); err == nil {
+		return nil
+	}
+	if forkspace.GitOut(repo, "rev-parse", "HEAD") != from {
 		return fmt.Errorf("%s: the parent advanced during the merge — nothing landed; re-run to rebase onto the new HEAD", name)
 	}
-	return nil
+	return fmt.Errorf("%s: git could not update the files in %s, and the branch did not move: %w: %s — check git status there, since some files may have changed, then merge again", name, repo, err, strings.TrimSpace(string(out)))
+}
+
+// hydrateLanded writes the Git LFS files a land left as pointers in the parent checkout, as the
+// person's own Git would have. The commits are already in the branch, so a file it cannot write is
+// named with the command that does, and never fails the land. Without an lfs filter in the global or
+// system config the trusted view would count the written files as changes, so they stay pointers.
+func hydrateLanded(repo, from, head string) {
+	if forkspace.GitOut(repo, "config", "--get", "filter.lfs.clean") == "" {
+		return
+	}
+	left, err := forkspace.HydrateLandedLFS(context.Background(), repo, from, head)
+	if err != nil {
+		ui.Warn("could not write every Git LFS file the merge changed (%v) — run git lfs checkout in %s", err, repo)
+	} else if len(left) > 0 {
+		ui.Warn("%s still Git LFS pointers — run git lfs pull in %s: %s", ui.Count(len(left), "merged file is", "merged files are"), repo, fileList(left))
+	}
 }
 
 // mergeNeedsConfirmation refuses a merge nothing could confirm, as ui.ConfirmationRequired refuses

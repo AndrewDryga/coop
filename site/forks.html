@@ -841,6 +841,8 @@ although the box created them unsigned. Afterwards, run <code>git push</code> yo
 <div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Land it code example" tabindex="0"><code class="language-bash">coop fork merge api
 git push
 </code></pre></div>
+<p>The merge also copies the Git LFS files that the fork&#39;s commits add or change into your
+checkout&#39;s <code>.git/lfs</code>, so <code>git lfs push</code> can send them.</p>
 <h3 id="files-that-run-on-your-computer">Files that run on your computer</h3>
 <p>Some files run a command on your computer the next time you do something routine. Before it asks,
 <code>coop fork merge</code> lists the ones the fork&#39;s commits add or change, each with what runs it:</p>

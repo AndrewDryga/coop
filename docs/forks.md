@@ -758,6 +758,9 @@ coop fork merge api
 git push
 ```
 
+The merge also copies the Git LFS files that the fork's commits add or change into your
+checkout's `.git/lfs`, so `git lfs push` can send them.
+
 ### Files that run on your computer
 
 Some files run a command on your computer the next time you do something routine. Before it asks,

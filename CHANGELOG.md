@@ -11,6 +11,7 @@
 - **Keep a worker working under a newer controller.** A command this worker does not know now fails on its own, with `update co:op on the worker` as the reason. It used to stop every other command until the worker was updated.
 - **Start a worker while its controller is being updated.** A first `coop sessions connect` now waits and tries again when the controller or its proxy answers that it is not ready (HTTP 502, 503 or 504) or asks it to slow down (429). It used to stop, although it already waited for a controller it could not reach.
 - **Keep a worker session's activity flowing.** When a worker may not send what one activity event holds, the controller now gets the event without its content and the ones after it. That session's activity used to stop there for good.
+- **Merge forks that change Git LFS files.** `coop fork merge` now brings the fork's Git LFS files into your checkout. Before, the merge failed and left files missing, or landed only the pointers and deleted the fork with the files.
 - **Find out that Apple Container is too old.** A release that cannot report its status is no longer called stopped. The error shows what it said and names the release to install.
 - **Read the runtime's own error.** When Docker or Apple Container fails to list, create or remove something, the message includes what it said instead of only `exit status 1`.
 - **Stop boxes and services that are already ending.** A container that exits by itself during `coop down`, `coop fork stop` or cleanup no longer fails the command and leaves the other containers running.
