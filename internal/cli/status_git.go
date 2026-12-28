@@ -191,9 +191,7 @@ func countClosingLines(repo string, log closingAt, ids []string) {
 	stats := readNumstats(repo, missing)
 	statusGitCache.Lock()
 	defer statusGitCache.Unlock()
-	for _, sha := range missing {
-		statusGitCache.stats[sha] = stats[sha] // a commit git did not list counts as no lines
-	}
+	maps.Copy(statusGitCache.stats, stats) // a commit git did not list, after a failure, is asked for again
 }
 
 // readClosingLog lists the newest closingCommitScan commits with a Coop-Task trailer reachable from

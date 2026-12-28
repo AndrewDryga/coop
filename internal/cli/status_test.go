@@ -787,6 +787,29 @@ func TestReadNumstatsMatchesOneCall(t *testing.T) {
 	}
 }
 
+// A count git could not make is asked for again at the next read, not kept as no lines.
+func TestStatusCountsClosingLinesAgainAfterAFailure(t *testing.T) {
+	repo := initRepo(t)
+	if err := os.WriteFile(filepath.Join(repo, "retry.txt"), []byte("1\n2\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git(t, repo, "add", "retry.txt")
+	git(t, repo, "commit", "-qm", "Add retry\n\nCoop-Task: the-task")
+	head := forkspace.GitOut(repo, "rev-parse", "HEAD")
+	log := closingAt{head: head, byTask: map[string][]tasks.ClosingCommit{"the-task": {{SHA: head, Subject: "Add retry"}}}, order: []string{"the-task"}}
+	added := func(repo string) int {
+		list := []tasks.ProjectTaskSnapshot{{ID: "the-task", State: "done"}}
+		statusClosingCommits(repo, log, list)
+		return list[0].ClosingCommits[0].Added
+	}
+	if got := added(t.TempDir()); got != 0 { // git fails here
+		t.Fatalf("lines counted outside the repository: %d", got)
+	}
+	if got := added(repo); got != 2 {
+		t.Errorf("lines after a failed count = %d, want 2", got)
+	}
+}
+
 // The network part names the services a filtered box of the project would be refused for, as
 // coop approve finds them, from the one reading of the project's network access.
 func TestStatusNetworkNamesServicesThatNeedRules(t *testing.T) {
