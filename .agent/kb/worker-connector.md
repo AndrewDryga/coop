@@ -231,11 +231,15 @@ The traps the code does not make obvious:
   `{"error":{"code","detail"}}`; the transport prints it (`controllerReason`), and `internal/fleet`
   sends it. `errClockAhead` does the same for a worker clock past a lease the controller calls live.
 - **Event acknowledgements settle per session.** One refused acknowledgement does not stop the others.
-  An event the worker may not send holds its session's stream there; earlier events still go out, and
-  the poll error names the session and event.
+  An event whose payload `publicActivityPayload` refuses crosses in its place with no payload, first in
+  its batch, because a controller may require that kind's payload and refuses a batch whole (Ryker does
+  for tool, permission, elided and peer events); the poll error then names the event the session waits
+  on. Only an event out of place in its stream still holds it. `UnixAPI.ListEvents` checks identity
+  only, or one bad payload fails the whole page.
 
 ## Changelog
 
+- 2026-12-28 — an activity event the worker cannot narrate crosses without its payload instead of holding its session (owner decision A).
 - 2026-12-28 — connection pings, the body stall limit, mismatch and clock messages, per-session event acknowledgements.
 - 2026-12-26. Documented how the receipt pager counts encoded bytes without re-encoding earlier results.
 

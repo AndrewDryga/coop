@@ -75,6 +75,8 @@ func (a *UnixAPI) ListEvents(ctx context.Context, sessionID string, after int64,
 		return nil, errors.New("private co:op session event page has trailing data")
 	}
 	for index, event := range events {
+		// Only who and which event it is: collectActivity decides what of the payload may leave.
+		event.Payload = nil
 		if event.SessionID != sessionID || event.Sequence != after+int64(index)+1 || event.Validate() != nil {
 			return nil, errors.New("private co:op session event identity is invalid")
 		}

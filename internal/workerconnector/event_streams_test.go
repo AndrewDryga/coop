@@ -31,17 +31,77 @@ func TestARefusedEventAcknowledgementDoesNotHoldTheOthers(t *testing.T) {
 	}
 }
 
-// An event the worker may not send stops that session's activity for good, so a person must hear of
-// it, and what came before it must still go out.
-func TestAnEventTheWorkerCannotSendIsReported(t *testing.T) {
+// An event whose payload the worker may not narrate once stopped its session's activity for good. It
+// now crosses in its place with no payload, and what follows it flows.
+func TestAnEventTheWorkerCannotNarrateCrossesWithoutItsPayload(t *testing.T) {
+	for name, payload := range map[string]string{
+		"refused by the projection": `{"version":2,"run_id":"private-run"}`,
+		"not an object":             `["private-run"]`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			executor, api, _ := newOriginFixture(t)
+			second, third := api.events[0], api.events[0]
+			second.ID, second.Sequence, second.TurnID, second.Type, second.Payload = "evt-2", 2, "turn-1", "network", json.RawMessage(payload)
+			third.ID, third.Sequence = "evt-3", 3
+			api.events = append(api.events, second, third)
+			bindStreamUnderOrigin(t, executor, eventStream{SessionRef: "session", PlacementGeneration: 1, CoopSessionID: "coop-session-1"})
+			for _, want := range []string{
+				`[{"session_ref":"session","placement_generation":1,"after_sequence":0,"events":[` +
+					`{"sequence":1,"kind":"session_event","payload":{"id":"evt-1","session_id":"coop-session-1","sequence":1,"type":"session.created","version":1,"occurred_at":"2026-09-05T18:00:00Z"}}]}]`,
+				`[{"session_ref":"session","placement_generation":1,"after_sequence":1,"events":[` +
+					`{"sequence":2,"kind":"session_event","payload":{"id":"evt-2","session_id":"coop-session-1","sequence":2,"turn_id":"turn-1","type":"network","version":1,"occurred_at":"2026-09-05T18:00:00Z"}},` +
+					`{"sequence":3,"kind":"session_event","payload":{"id":"evt-3","session_id":"coop-session-1","sequence":3,"type":"session.created","version":1,"occurred_at":"2026-09-05T18:00:00Z"}}]}]`,
+			} {
+				batches, err := executor.collectActivity(context.Background(), maximumPollBytes)
+				if err != nil {
+					t.Fatal(err)
+				}
+				wire, err := encodeWireJSON(batches)
+				if err != nil || string(wire) != want {
+					t.Fatalf("wire (%v)\n got %s\nwant %s", err, wire, want)
+				}
+				poll := workerproto.Poll{Version: workerproto.Version, PollRef: "poll:1", Worker: hello(executor.now()), EventBatches: batches}
+				if err := poll.Validate(); err != nil {
+					t.Fatalf("a controller refuses the poll: %v", err)
+				}
+				last := batches[0].Events[len(batches[0].Events)-1].Sequence
+				if err := executor.journal.acknowledgeEvents([]workerproto.EventAcknowledgement{{SessionRef: "session", PlacementGeneration: 1, Sequence: last}}); err != nil {
+					t.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
+// A controller may require a payload for some kinds and refuse the event without one, so the worker
+// says which event its session waits on.
+func TestAnEventTheControllerWillNotTakeWithoutItsPayloadIsReported(t *testing.T) {
 	executor, api, _ := newOriginFixture(t)
-	unsendable := api.events[0]
-	unsendable.ID, unsendable.Sequence, unsendable.Type, unsendable.Payload = "evt-2", 2, "network", json.RawMessage(`{"version":2}`)
-	api.events = append(api.events, unsendable)
+	api.events[0].Type, api.events[0].Payload = "preset.peer", json.RawMessage(`{"role":"private-role"}`)
+	bindStreamUnderOrigin(t, executor, eventStream{SessionRef: "waiting", PlacementGeneration: 1, CoopSessionID: "coop-session-1"})
+	if _, err := executor.collectActivity(context.Background(), maximumPollBytes); err != nil {
+		t.Fatalf("first send = %v", err)
+	}
+	batches, err := executor.collectActivity(context.Background(), maximumPollBytes)
+	if err == nil || err.Error() != "the controller has not accepted event 1 (preset.peer) of session waiting, sent without its content" {
+		t.Fatalf("second send = %v, want it reported", err)
+	}
+	if len(batches) != 1 || strings.Contains(string(batches[0].Events[0].Payload), "private-role") {
+		t.Fatalf("batches = %+v, want the event again without its content", batches)
+	}
+}
+
+// An event that is not the next one of the session has no place in its stream. A person must hear
+// that the activity stopped, and what came before must still go out.
+func TestAnEventOutOfPlaceHoldsTheStreamAndIsReported(t *testing.T) {
+	executor, api, _ := newOriginFixture(t)
+	gap := api.events[0]
+	gap.ID, gap.Sequence = "evt-3", 3
+	api.events = append(api.events, gap)
 	bindStreamUnderOrigin(t, executor, eventStream{SessionRef: "held", PlacementGeneration: 1, CoopSessionID: "coop-session-1"})
 	batches, err := executor.collectActivity(context.Background(), maximumPollBytes)
-	if err == nil || err.Error() != "activity of session held is held at event 2 (network): the worker cannot send it" {
-		t.Fatalf("unsendable event = %v, want it reported", err)
+	if err == nil || err.Error() != "activity of session held is held at event 2 (session.created): the worker cannot send it" {
+		t.Fatalf("event out of place = %v, want it reported", err)
 	}
 	if len(batches) != 1 || len(batches[0].Events) != 1 || batches[0].Events[0].Sequence != 1 {
 		t.Fatalf("batches = %+v, want the event before it", batches)

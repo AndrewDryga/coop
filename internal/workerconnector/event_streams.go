@@ -248,37 +248,43 @@ func (e *Executor) collectActivity(ctx context.Context, maximumBytes int) ([]wor
 		batchBytes := 0
 		terminalSequence := stream.TerminalSequence
 		for _, event := range events {
-			// An event the worker may not send holds the session's activity there, since a stream
-			// has no gaps. What came before it still goes out, and a person is told.
-			held := func() {
+			next := stream.AcknowledgedSequence + int64(len(batchEvents)) + 1
+			payload := event.Payload
+			event.Payload = nil
+			if event.SessionID != stream.CoopSessionID || event.Sequence != next || event.Validate() != nil {
+				// A stream has no gaps, so an event that is not the next one of this session holds
+				// it here. What came before still goes out, and a person is told.
 				issues = errors.Join(issues, fmt.Errorf("activity of session %s is held at event %d (%s): the worker cannot send it",
-					stream.SessionRef, stream.AcknowledgedSequence+int64(len(batchEvents))+1, event.Type))
-			}
-			if event.SessionID != stream.CoopSessionID || event.Sequence != stream.AcknowledgedSequence+int64(len(batchEvents))+1 || event.Validate() != nil {
-				held()
+					stream.SessionRef, next, event.Type))
 				break
 			}
 			if operatorActivityEvent(event.Type) {
-				payload, ok := publicActivityPayload(event.Type, event.Payload)
-				if !ok {
-					held()
-					break
+				if public, ok := publicActivityPayload(event.Type, payload); ok {
+					event.Payload = public
+				} else {
+					// A payload the worker may not narrate stays here and the event crosses without
+					// it, as in publicEventPage, so what comes after still flows. It starts a batch
+					// of its own: a controller that requires the payload refuses the batch whole.
+					if len(batchEvents) > 0 {
+						break
+					}
+					if event.Sequence <= stream.LastPublishedSequence {
+						issues = errors.Join(issues, fmt.Errorf("the controller has not accepted event %d (%s) of session %s, sent without its content",
+							event.Sequence, event.Type, stream.SessionRef))
+					}
 				}
-				event.Payload = payload
-			} else {
-				event.Payload = nil
 			}
-			payload, err := encodeWireJSON(event)
-			if err != nil || batchBytes+len(payload) > remainingBytes {
+			encoded, err := encodeWireJSON(event)
+			if err != nil || batchBytes+len(encoded) > remainingBytes {
 				break
 			}
 			batchEvents = append(batchEvents, workerproto.Event{
-				Sequence: event.Sequence, Kind: workerproto.SessionEventKind, Payload: payload,
+				Sequence: event.Sequence, Kind: workerproto.SessionEventKind, Payload: encoded,
 			})
 			if terminalSessionEvent(event.Type) {
 				terminalSequence = event.Sequence
 			}
-			batchBytes += len(payload)
+			batchBytes += len(encoded)
 		}
 		if len(batchEvents) == 0 {
 			continue

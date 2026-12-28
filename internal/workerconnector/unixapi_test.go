@@ -121,7 +121,9 @@ func TestUnixAPIReadsTheBoundedPublicSessionEventPage(t *testing.T) {
 			t.Errorf("request = %s %s", request.Method, request.URL.String())
 		}
 		response.Header().Set("Content-Type", "application/json")
-		_, _ = response.Write([]byte(`[{"id":"evt-5","session_id":"session-1","sequence":5,"turn_id":"turn-1","type":"model.thought","version":1,"occurred_at":"` + now.Format(time.RFC3339Nano) + `","payload":{"text":"Inspect the exact runtime."}}]`))
+		_, _ = response.Write([]byte(`[{"id":"evt-5","session_id":"session-1","sequence":5,"turn_id":"turn-1","type":"model.thought","version":1,"occurred_at":"` + now.Format(time.RFC3339Nano) + `","payload":{"text":"Inspect the exact runtime."}},` +
+			// One payload the worker cannot use must not fail the page: collectActivity withholds it.
+			`{"id":"evt-6","session_id":"session-1","sequence":6,"type":"model.thought","version":1,"occurred_at":"` + now.Format(time.RFC3339Nano) + `","payload":["text"]}]`))
 	})}
 	go server.Serve(listener)
 	t.Cleanup(func() { _ = server.Close() })
@@ -131,7 +133,7 @@ func TestUnixAPIReadsTheBoundedPublicSessionEventPage(t *testing.T) {
 		t.Fatal(err)
 	}
 	events, err := api.ListEvents(context.Background(), "session-1", 4, 20)
-	if err != nil || len(events) != 1 || events[0].ID != "evt-5" || events[0].Sequence != 5 ||
+	if err != nil || len(events) != 2 || events[0].ID != "evt-5" || events[0].Sequence != 5 || events[1].Sequence != 6 ||
 		!bytes.Contains(events[0].Payload, []byte("exact runtime")) {
 		t.Fatalf("events = %+v, %v", events, err)
 	}

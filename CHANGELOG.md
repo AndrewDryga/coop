@@ -5,6 +5,7 @@
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
 - **Read a task on the whole page.** In the Mac app, the panel button beside the **Tasks** title (⌘\\) hides the board and shows the open task's file in the centre: **Task**, **Plan**, **Log**, **State**, **Decision** or **Screens**, with the task's panel and message box on the right. A reply mark on each paragraph of a task's text quotes it into the message box. Task files now draw code with its colours, tables, equations, pictures from the task's folder and Mermaid diagrams, and a Mermaid state diagram is drawn wherever a flowchart is.
+- **Keep a worker session's activity flowing.** When a worker may not send what one activity event holds, the controller now gets the event without its content and the ones after it. That session's activity used to stop there for good.
 - **Find out that Apple Container is too old.** A release that cannot report its status is no longer called stopped. The error shows what it said and names the release to install.
 - **Read the runtime's own error.** When Docker or Apple Container fails to list, create or remove something, the message includes what it said instead of only `exit status 1`.
 - **Stop boxes and services that are already ending.** A container that exits by itself during `coop down`, `coop fork stop` or cleanup no longer fails the command and leaves the other containers running.
