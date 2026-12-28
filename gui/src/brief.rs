@@ -980,7 +980,11 @@ mod tests {
         write(&outputs[0], "two", source, "abc-", &mut wrote);
         assert!(!copy.exists());
         assert_eq!(std::fs::read_to_string(active.join(FOLDER).join("status.md")).unwrap(), "two");
+        // A concurrently spawned child can hold a duplicate until exec.
+        let duplicate = owner.try_clone().unwrap();
         drop(owner);
+        assert_eq!(live_outputs(h, d), outputs);
+        duplicate.unlock().unwrap();
         assert!(live_outputs(h, d).is_empty());
         std::fs::remove_dir_all(&active).unwrap();
         std::fs::remove_dir_all(home).unwrap();
