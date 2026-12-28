@@ -174,6 +174,15 @@ func runFleet(args []string) (int, error) {
 		c.ReportRefused = func(worker, reason string) {
 			ui.Warn("Refused a report from worker %s: %s", ui.SafeInline(worker), ui.SafeInline(reason))
 		}
+		// The controller refuses connections until this ends, which can take minutes on a large database.
+		size, e := c.DatabaseBytes()
+		if e != nil {
+			return 1, e
+		}
+		ui.Note("Compacting the fleet database (%s)…", ui.Bytes(size))
+		if e := c.Compact(); e != nil {
+			ui.Warn("Could not shrink the fleet database: %v", e) // it only holds more than it needs
+		}
 		err = c.Server(args[2]).ListenAndServeTLS(args[3], args[4])
 	case "invite":
 		var token string

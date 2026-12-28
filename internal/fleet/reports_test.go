@@ -271,6 +271,71 @@ func TestSupersededStatusReadsLeaveTheDatabase(t *testing.T) {
 	}
 }
 
+// Reads stored before they were deleted as they are superseded have no mark in their id. Compact drops
+// their answers and shrinks the file; a copy the worker sends late is still acknowledged.
+func TestCompactShrinksADatabaseOfOldStatusReads(t *testing.T) {
+	w := newReportingWorker(t)
+	big := strings.Repeat("x", 128<<10)
+	stored := map[string][]byte{}
+	add := func(id, job, method, path, resource string) {
+		t.Helper()
+		result := must(json.Marshal(succeeded(id, resource)))
+		stored[id] = result
+		w.exec(t, "INSERT INTO commands(id,job,worker,payload,result) VALUES(?,?,'host',?,?)", id, job, must(json.Marshal(workerproto.APIRequest{Method: method, Path: path})), result)
+		w.exec(t, "INSERT INTO bodies VALUES(?,?,?)", id, fingerprint([]byte(id)), []byte(big))
+	}
+	for _, job := range []string{"finished", "running"} {
+		w.exec(t, "INSERT INTO jobs(id,pool,spec,prompt,worker,stage) VALUES(?,'linux','{}','hello','host',?)", job, map[string]string{"finished": "completed", "running": "running"}[job])
+		add(job+"-create", job, "POST", "/v1/sessions", `{"status":202}`)
+		add(job+"-operation", job, "GET", "/v1/operations/op", `{"status":200,"body":"`+big+`"}`)
+		add(job+"-session", job, "GET", "/v1/sessions/s", `{"status":200}`)
+		for i := range 30 {
+			add(fmt.Sprintf("%s-read-%02d", job, i), job, "GET", "/v1/sessions/s/turns/t", `{"status":200,"body":"`+big+`"}`)
+		}
+		w.exec(t, "INSERT INTO commands(id,job,worker,payload) VALUES(?,?,'host','{}')", job+"-waiting", job)
+	}
+	size := func() (n int) {
+		t.Helper()
+		if err := w.c.db.QueryRow("SELECT page_count*page_size FROM pragma_page_count, pragma_page_size").Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	before := size()
+	for range 2 {
+		if err := w.c.Compact(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Logf("%d bytes before, %d after", before, size())
+	if after := size(); after > before/8 {
+		t.Errorf("the database went from %d to %d bytes", before, after)
+	}
+	for id, result := range stored {
+		superseded := strings.Contains(id, "-operation") || strings.Contains(id, "-read-") && !strings.HasSuffix(id, "-29")
+		var got []byte
+		var body bool
+		if err := w.c.db.QueryRow("SELECT result,EXISTS(SELECT 1 FROM bodies WHERE command=commands.id) FROM commands WHERE id=?", id).Scan(&got, &body); err != nil {
+			t.Fatalf("%s: %v", id, err)
+		}
+		if superseded != bytes.Equal(got, supersededResult) || !superseded && !bytes.Equal(got, result) || body == superseded {
+			t.Errorf("%s = %.80s, body %t; superseded %t", id, got, body, superseded)
+		}
+	}
+	status, err := w.c.Status("finished")
+	if err != nil || !strings.Contains(string(status.Result), "finished-read-29") {
+		t.Errorf("status = %.120s, %v; want the last answer", status.Result, err)
+	}
+	var late workerproto.CommandResult
+	if err := json.Unmarshal(stored["running-read-28"], &late); err != nil {
+		t.Fatal(err)
+	}
+	response := w.poll(t, []workerproto.CommandResult{late})
+	if response.Code != http.StatusOK || response.Header().Get(workerproto.ReportConflictHeader) != "" || !strings.Contains(response.Body.String(), `"acknowledged_result_command_ids":["running-read-28"]`) {
+		t.Errorf("late copy = %d %q %s, want it acknowledged", response.Code, response.Header().Get(workerproto.ReportConflictHeader), response.Body)
+	}
+}
+
 func must(data []byte, err error) []byte {
 	if err != nil {
 		panic(err)

@@ -346,7 +346,7 @@ func recordResult(tx *sql.Tx, worker string, receipt workerproto.CommandResult) 
 		return err
 	}
 	if prior != nil {
-		if !bytes.Equal(raw, prior) {
+		if !bytes.Equal(prior, supersededResult) && !bytes.Equal(raw, prior) {
 			return reportConflict("the result of command " + receipt.CommandID + " differs from the one already recorded")
 		}
 		return nil
@@ -517,6 +517,49 @@ func dropSupersededReads(tx *sql.Tx, job, latest string) error {
 		return err
 	}
 	_, err := tx.Exec("DELETE FROM commands WHERE id IN ("+superseded+")", job, latest)
+	return err
+}
+
+// supersededResult stands in for the answer of an old status read whose content Compact removed. Its id
+// has no statusReadPrefix, so the row stays: it is what tells a late copy from an unknown result.
+var supersededResult = []byte(`"superseded"`)
+
+// DatabaseBytes is how large the database file is.
+func (c *Controller) DatabaseBytes() (size uint64, err error) {
+	err = c.db.QueryRow("SELECT page_count*page_size FROM pragma_page_count, pragma_page_size").Scan(&size)
+	return size, err
+}
+
+// Compact removes the content of every superseded status read stored before statusReadPrefix, which
+// kept one every two seconds for as long as a job ran, and gives the freed space back to the disk. It
+// locks the database for as long as it takes, so it runs before the controller serves.
+func (c *Controller) Compact() error {
+	tx, err := c.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	const old = `SELECT id FROM commands c WHERE result IS NOT NULL AND id NOT LIKE '` + statusReadPrefix + `%'
+		AND rowid<(SELECT rowid FROM commands WHERE job=c.job AND result IS NOT NULL ORDER BY rowid DESC LIMIT 1)
+		AND json_extract(CAST(payload AS TEXT),'$.method')='GET'
+		AND (json_extract(CAST(payload AS TEXT),'$.path') LIKE '%/turns/%' OR json_extract(CAST(payload AS TEXT),'$.path') LIKE '/v1/operations/%')
+		AND result!=?`
+	if _, err := tx.Exec("DELETE FROM bodies WHERE command IN ("+old+")", supersededResult); err != nil {
+		return err
+	}
+	if _, err := tx.Exec("UPDATE commands SET result=? WHERE id IN ("+old+")", supersededResult, supersededResult); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	// SQLite reuses freed pages but never returns them. Rewriting the file costs as much as what is
+	// left in it, so it waits until most of the file is free.
+	var mostlyFree bool
+	if err := c.db.QueryRow("SELECT freelist_count*2>page_count FROM pragma_freelist_count, pragma_page_count").Scan(&mostlyFree); err != nil || !mostlyFree {
+		return err
+	}
+	_, err = c.db.Exec("VACUUM")
 	return err
 }
 
