@@ -79,6 +79,72 @@ esac
 	}
 }
 
+// Listing the mounts or images of many boxes is one inspect, not one per box: a cleanup and a rebuild
+// both ask with every box running. An answer that does not name each listed box in turn is not
+// believed, since cleanup deletes what no box mounts: each box is then asked on its own.
+func TestListedContainersAreInspectedTogether(t *testing.T) {
+	for _, tc := range []struct {
+		name, together string
+		calls          int
+	}{
+		{name: "complete", together: "answer aaa; answer bbb; answer ccc", calls: 2},
+		{name: "one missing", together: "answer aaa; answer ccc", calls: 5},
+		{name: "out of order", together: "answer bbb; answer aaa; answer ccc", calls: 5},
+		{name: "another container", together: "answer aaa; answer ddd; answer ccc", calls: 5},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			cli, recorder := filepath.Join(dir, "docker"), filepath.Join(dir, "commands")
+			script := `#!/bin/sh
+echo call >> ` + strconv.Quote(recorder) + `
+for last; do :; done
+answer() {
+	case "$kind" in
+	mounts) echo "{\"ID\":\"$1-full\",\"Name\":\"/box-$1\",\"WorkingDir\":\"/repo\",\"Mounts\":[{\"Source\":\"/src-$1\"}]}" ;;
+	*) echo "[\"$1-full\",\"sha256:$1\"]" ;;
+	esac
+}
+case "$*" in
+*Mounts*) kind=mounts ;;
+*) kind=images ;;
+esac
+case "$*" in
+"ps -q"*) printf 'aaa\nbbb\nccc\n' ;;
+*"inspect --format "*" aaa bbb ccc") ` + tc.together + ` ;;
+*"inspect --format "*) answer "$last" ;;
+*) exit 99 ;;
+esac
+`
+			if err := os.WriteFile(cli, []byte(script), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			calls := func() int {
+				data, _ := os.ReadFile(recorder)
+				_ = os.Remove(recorder)
+				return strings.Count(string(data), "call")
+			}
+			sources, err := (Runtime{Name: cli}).MountSourcesByLabel(t.Context(), "coop", "box")
+			want := map[string]MountHolder{}
+			for _, id := range []string{"aaa", "bbb", "ccc"} {
+				want["/src-"+id] = MountHolder{Container: "box-" + id, WorkingDir: "/repo"}
+			}
+			if err != nil || !reflect.DeepEqual(sources, want) {
+				t.Errorf("mount sources = %v, %v; want %v", sources, err, want)
+			}
+			if got := calls(); got != tc.calls {
+				t.Errorf("mounts took %d runtime calls, want %d", got, tc.calls)
+			}
+			containers, err := (Runtime{Name: cli}).RunningContainerImages(t.Context(), "coop", "box")
+			if err != nil || len(containers) != 3 || containers[0].ID != "aaa-full" || containers[1].Image != "sha256:bbb" || containers[2].ID != "ccc-full" {
+				t.Errorf("running images = %+v, %v", containers, err)
+			}
+			if got := calls(); got != tc.calls {
+				t.Errorf("images took %d runtime calls, want %d", got, tc.calls)
+			}
+		})
+	}
+}
+
 // The host-wide bind inventory inspects every listed container in one call, which fails as a whole
 // when one of them is removed after the listing. It relists and inspects the ones still there, so a
 // moment of churn does not cost the day's orphan-controller sweep.

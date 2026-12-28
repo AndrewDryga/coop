@@ -1275,26 +1275,11 @@ func (r Runtime) RunningContainerImages(ctx context.Context, key, value string, 
 	}
 	format := "[" + strings.Join(fields, ",") + "]"
 	containers := make([]Container, 0, len(ids))
-	for _, id := range ids {
-		args := []string{"container", "inspect", "--format", format, id}
-		out, err := contextCommand(ctx, r.Name, args...).Output()
-		if err != nil {
-			if ctx.Err() != nil {
-				err = ctx.Err()
-			} else {
-				// The inspect's wording proves nothing (Docker 29 changed it); see MountSourcesByLabel.
-				remaining, listErr := r.containerIDsContext(ctx, false, filter)
-				if listErr == nil && !slices.Contains(remaining, id) {
-					continue
-				}
-				err = errors.Join(err, listErr)
-			}
-			return nil, fmt.Errorf("run: %s %s: %w", r.Name, strings.Join(args, " "), commandOutputError(err, nil))
-		}
+	add := func(id string, line []byte) error {
 		var values []string
-		if err := json.Unmarshal(bytes.TrimSpace(out), &values); err != nil || len(values) != len(names)+2 ||
+		if err := json.Unmarshal(line, &values); err != nil || len(values) != len(names)+2 ||
 			values[0] == "" || values[1] == "" {
-			return nil, fmt.Errorf("unreadable inspection of container %s from %s", id, r.Name)
+			return fmt.Errorf("unreadable inspection of container %s from %s", id, r.Name)
 		}
 		labels := make(map[string]string, len(names))
 		for i, name := range names {
@@ -1303,6 +1288,25 @@ func (r Runtime) RunningContainerImages(ctx context.Context, key, value string, 
 			}
 		}
 		containers = append(containers, Container{ID: values[0], Image: values[1], Labels: labels})
+		return nil
+	}
+	inspect := func(args ...string) ([]byte, error) {
+		out, err := contextCommand(ctx, r.Name, args...).Output()
+		if err != nil {
+			return nil, err // Docker still prints a blank line, which would hide its reason on stderr
+		}
+		return out, nil
+	}
+	list := func() ([]string, error) { return r.containerIDsContext(ctx, false, filter) }
+	idOf := func(line []byte) string {
+		var values []string
+		if json.Unmarshal(line, &values) != nil || len(values) == 0 {
+			return ""
+		}
+		return values[0]
+	}
+	if err := r.inspectListed(ctx, ids, []string{"container", "inspect", "--format", format}, list, inspect, idOf, add); err != nil {
+		return nil, err
 	}
 	return containers, nil
 }

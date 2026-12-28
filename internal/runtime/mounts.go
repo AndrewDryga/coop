@@ -33,7 +33,74 @@ type MountHolder struct {
 }
 
 // mountHolderFormat is what MountSourcesByLabel inspects of each container.
-const mountHolderFormat = `{"Name":{{json .Name}},"WorkingDir":{{json .Config.WorkingDir}},"Mounts":{{json .Mounts}}}`
+const mountHolderFormat = `{"ID":{{json .Id}},"Name":{{json .Name}},"WorkingDir":{{json .Config.WorkingDir}},"Mounts":{{json .Mounts}}}`
+
+// inspectBatch is how many containers one inspect names, which bounds its arguments and its output.
+const inspectBatch = 32
+
+// inspectListed hands add the line args' --format prints for each container of ids, which list has
+// just listed. It inspects them together, and one by one when that fails or its answer is not one
+// line for each id, in order, that idOf says is that container's: a container removed since the
+// listing fails the whole call, and only asking in turn tells that from a failure.
+//
+// A container that cannot be inspected is an error, unless it is gone. The inspect's wording proves
+// nothing (Docker 29 changed it), so only the same listing, run again and no longer showing its id,
+// does. Another container that shares the short id stays listed and keeps the error.
+func (r Runtime) inspectListed(ctx context.Context, ids, args []string, list func() ([]string, error),
+	inspect func(args ...string) ([]byte, error), idOf func(line []byte) string, add func(id string, line []byte) error) error {
+	for batch := range slices.Chunk(ids, inspectBatch) {
+		if lines := inspectTogether(batch, args, inspect, idOf); lines != nil {
+			for i, line := range lines {
+				if err := add(batch[i], line); err != nil {
+					return err
+				}
+			}
+			continue
+		}
+		for _, id := range batch {
+			one := append(slices.Clone(args), id)
+			out, err := inspect(one...)
+			if err != nil {
+				if ctx.Err() != nil {
+					err = ctx.Err()
+				} else {
+					remaining, listErr := list()
+					if listErr == nil && !slices.Contains(remaining, id) {
+						continue
+					}
+					err = errors.Join(err, listErr)
+				}
+				return fmt.Errorf("run: %s %s: %w", r.Name, strings.Join(one, " "), commandOutputError(err, out))
+			}
+			if err := add(id, bytes.TrimSpace(out)); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// inspectTogether returns each container's line from one inspect of ids, or nil when they must be
+// asked one by one.
+func inspectTogether(ids, args []string, inspect func(args ...string) ([]byte, error), idOf func(line []byte) string) [][]byte {
+	if len(ids) < 2 {
+		return nil
+	}
+	out, err := inspect(append(slices.Clone(args), ids...)...)
+	if err != nil {
+		return nil
+	}
+	lines := bytes.Split(bytes.TrimSpace(out), []byte("\n"))
+	if len(lines) != len(ids) {
+		return nil
+	}
+	for i, line := range lines {
+		if ids[i] == "" || !strings.HasPrefix(idOf(line), ids[i]) { // a listing prints short ids
+			return nil
+		}
+	}
+	return lines
+}
 
 // MountSourcesByLabel returns the host paths mounted into every container
 // matching key=value, running or stopped, each with one container that mounts it.
@@ -72,43 +139,25 @@ func (r Runtime) MountSourcesByLabel(
 			out, err := docker.output(ctx, 1<<20, "ps", "-q", "-a", "--filter", filter)
 			return strings.Fields(string(out)), err
 		}
-		inspect = func(args ...string) ([]byte, error) { return docker.output(ctx, 1<<20, args...) }
+		inspect = func(args ...string) ([]byte, error) { return docker.output(ctx, 4<<20, args...) }
 	}
 	ids, err := list()
 	if err != nil {
 		return nil, fmt.Errorf("list matching containers: %w", err)
 	}
+	type holderRecord struct {
+		ID         string `json:"ID"`
+		Name       string `json:"Name"`
+		WorkingDir string `json:"WorkingDir"`
+		Mounts     []struct {
+			Source string `json:"Source"`
+		} `json:"Mounts"`
+	}
 	sources := make(map[string]MountHolder)
-	for _, id := range ids {
-		args := []string{"inspect", "--format", mountHolderFormat, id}
-		out, err := inspect(args...)
-		if err != nil {
-			if ctx.Err() != nil {
-				err = ctx.Err()
-			} else {
-				// Boxes come and go while this runs. The inspect's wording proves nothing (Docker
-				// 29 changed it), so only the same listing, run again and no longer showing this
-				// id, proves the box gone. Another box that shares the short id stays listed and
-				// keeps the error.
-				remaining, listErr := list()
-				if listErr == nil && !slices.Contains(remaining, id) {
-					continue
-				}
-				err = errors.Join(err, listErr)
-			}
-			return nil, fmt.Errorf(
-				"run: %s %s: %w", r.Name, strings.Join(args, " "), commandOutputError(err, out),
-			)
-		}
-		var record struct {
-			Name       string `json:"Name"`
-			WorkingDir string `json:"WorkingDir"`
-			Mounts     []struct {
-				Source string `json:"Source"`
-			} `json:"Mounts"`
-		}
-		if err := json.Unmarshal(bytes.TrimSpace(out), &record); err != nil {
-			return nil, fmt.Errorf("decode mounts for container %s: %w", id, err)
+	add := func(id string, line []byte) error {
+		var record holderRecord
+		if err := json.Unmarshal(line, &record); err != nil {
+			return fmt.Errorf("decode mounts for container %s: %w", id, err)
 		}
 		holder := MountHolder{Container: strings.TrimPrefix(record.Name, "/"), WorkingDir: record.WorkingDir}
 		for _, mount := range record.Mounts {
@@ -118,6 +167,15 @@ func (r Runtime) MountSourcesByLabel(
 				sources[DockerHostPath(mount.Source)] = holder
 			}
 		}
+		return nil
+	}
+	idOf := func(line []byte) string {
+		var record holderRecord
+		_ = json.Unmarshal(line, &record)
+		return record.ID
+	}
+	if err := r.inspectListed(ctx, ids, []string{"inspect", "--format", mountHolderFormat}, list, inspect, idOf, add); err != nil {
+		return nil, err
 	}
 	if docker != nil {
 		if err := docker.Verify(ctx); err != nil {
