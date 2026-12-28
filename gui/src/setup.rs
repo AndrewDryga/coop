@@ -940,7 +940,7 @@ const SETUP_GUIDE: &str = include_str!("../../skills/coop/references/setup.md");
 fn setup_prompt(dir: &str, executable: &str, choices: &Choices) -> String {
     let project = Value::String(dir.to_string());
     let mut prompt = format!(
-        "Use the guide below to prepare my project for co:op. Stop at the proposal for my review.\nProject folder (JSON string)\n{project}\n\n"
+        "Use the guide below to prepare my project for co:op. Stop once, at the proposal, for my review. After I approve it, finish the whole setup.\nProject folder (JSON string)\n{project}\n\n"
     );
     let cli = crate::model::shell_quote(executable);
     let options = choices.args();

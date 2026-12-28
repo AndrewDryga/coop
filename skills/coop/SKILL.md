@@ -20,9 +20,11 @@ For a request to prepare, initialize or adapt a repository for co:op, read
 discovery, toolchains, Compose, secret handling, network access and review
 of the exact file changes. Work on the host with the supplied executable.
 Start with a read-only `coop init --plan --json` preview after static inspection.
-Wait for approval of the exact digest before applying it. If the plan goes
-stale, review the replacement with the user. Setup consent covers only that
-plan. Leave builds, permission grants and commits for separate decisions.
+Show one proposal that covers the plan and the follow-up work: box image,
+services, gate, dev server, loop reviews and commits. Wait for its approval,
+then finish all of it. If the plan goes stale, review the replacement with
+the user. Access approvals, logins, secret values and pushes stay with the user:
+ask once for `coop approve` when the setup adds access.
 
 For installation questions see the [installation guide](https://coop.dryga.com/install.html).
 Login is interactive. Never collect credentials in chat.

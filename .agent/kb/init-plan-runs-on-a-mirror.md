@@ -3,7 +3,7 @@ name: init-plan-runs-on-a-mirror
 description: coop init --plan runs the real setup on a mirror of the project and reports the difference; what the mirror holds, why a recording dry run was rejected, what the digest binds, and what --apply checks afterwards
 subsystem: cli
 sources: [internal/scaffold/hooks.go, internal/scaffold/gate_settings.go, internal/box/setup_review.go, internal/box/setup_review_test.go, internal/forkspace/hook_worktrees.go, internal/cli/init_hooks_test.go, internal/cli/init_hooks.go, internal/cli/init_recovery.go, internal/cli/init_recovery_test.go, gui/src/model.rs, internal/scaffold/stock.go, internal/scaffold/templates/skills/coop-setup/SKILL.md, internal/cli/build_cmd.go, internal/box/project_preparation.go, skills/coop/SKILL.md, skills/coop/references/setup.md, gui/src/onboard.rs, gui/src/views/setup.rs, gui/src/setup.rs, internal/cli/init_plan.go, internal/cli/init_commit.go, internal/forkspace/gitindex.go, internal/forkspace/reviewed_index.go, internal/cli/init_cmd.go, internal/scaffold/mirror.go, internal/scaffold/scaffold.go, internal/scaffold/instructions.go, internal/cli/init_plan_test.go, internal/cli/init_instructions_test.go, internal/cli/init_tools.go, internal/scaffold/toolprobe.go, internal/scaffold/gates.go, internal/box/network_admission.go, internal/box/derived_image.go, internal/box/filtered.go, internal/box/run.go]
-updated: 2026-12-24
+updated: 2026-12-28
 ---
 
 `coop init --plan --json` shows what setup would change, for a program that shows it to a person
@@ -14,7 +14,11 @@ first (the desktop app, a setup agent). `--apply <digest> --json` makes those ch
 The app embeds the same guide at compile time so an external agent needs no skill install.
 Keep both `coop init` commands on their own lines in the guide. `setup_prompt` substitutes
 the executable and appends `Choices::args()` to each. Its test checks the preview and apply
-commands together. The agent obtains a fresh digest in the selected folder.
+commands together, and they must stay the guide's only `sh` blocks. The agent obtains a
+fresh digest in the selected folder. The guide stops once, at a proposal that also covers the
+follow-up work (box image, gate, dev server, loop reviews, context routes, commits), then
+finishes all of it. On 2026-12-28 the earlier guide ended after `--apply`, and the owner needed
+six more messages on one project to get those parts.
 
 **After onboarding.** The first desktop task reads the in-box `coop-setup` skill.
 A project keeping its own Claude skills gets the same text at `.agent/kb/coop-setup.md`.
@@ -291,6 +295,8 @@ and returns a notice with the lines to add to the link's target.
   failing the plan (task 2026-12-14-report-a-linked-agents-md-in-the-setup-plan-inst).
 - 2026-12-14: a filtered project's tools are checked in its filtered image through
   `box.AdmitNoDestinations` (task 2026-12-14-check-the-tools-of-a-restricted-network-project).
+- 2026-12-28: the setup guide stops once and finishes the whole setup (task
+  `2026-12-28-make-the-copied-setup-prompt-finish-the-whole-se`).
 - 2026-12-14: `--check-tools` and `tool_check` (task
   2026-12-13-check-project-tools-inside-the-sandbox-after-def).
 - 2026-12-14: `git.uncommitted` and `coop init --commit` (task

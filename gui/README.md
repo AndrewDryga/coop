@@ -331,8 +331,11 @@ with the host action and checks still to run.
 Use **Copy a setup prompt for your agent** (it reads Copied for two seconds) to get help with a project's toolchain, services or
 network requirements. Paste the message into your coding agent. It includes the
 [setup guide](../skills/coop/references/setup.md), project folder, path to `coop` and your
-selected options. The agent can work offline without installing a skill. It should show you
-the file changes, explain its choices and wait for your approval. If the plan changes before
+selected options. The agent can work offline without installing a skill. It shows you one proposal: the file
+changes, the box image, checks, dev server and loop reviews it will add, and the commands it
+will run. After your approval it builds the box, runs the project's checks in it and commits
+the setup. Access approvals, logins and pushes stay with you: when the setup adds network
+rules or services, the agent pauses once and asks you to run `coop approve`. If the plan changes before
 it can apply it, you get the new plan to review.
 
 ## The app as it ships
