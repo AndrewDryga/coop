@@ -137,6 +137,54 @@ func TestEditorLeavingEndsAnAdapterItIsHeldBackFrom(t *testing.T) {
 	}
 }
 
+func shrinkChildReadWindow(t *testing.T, window time.Duration) {
+	was := childReadWindow
+	childReadWindow = window
+	t.Cleanup(func() { childReadWindow = was })
+}
+
+// sendBigPrompts sends prompts of over 200 bytes in S1, the last of them after what the proxy reads ahead.
+func sendBigPrompts(h *proxyHarness, n int) {
+	h.t.Helper()
+	for i := range n {
+		writeLine(h.t, h.clientIn, fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":"session/prompt","params":{"sessionId":"S1","prompt":[%q]}}`, 20+i, strings.Repeat("x", 200)))
+	}
+}
+
+// The editor's end is behind more than the proxy reads ahead, so only ending the box can show it.
+func TestEditorLeavingEndsABoxThatReadNoneOfALotOfInput(t *testing.T) {
+	shrinkQueuedInput(t, 200)
+	shrinkChildReadWindow(t, 100*time.Millisecond)
+	h := newProxyHarness(t, 1, nil)
+	openTwoThreads(h)
+	go func() { _, _ = io.Copy(io.Discard, h.clientOut) }() // the box's end answers what it was asked
+	go func() {
+		sendBigPrompts(h, 4)
+		_ = h.clientIn.Close()
+	}()
+	select {
+	case <-h.runDone:
+	case <-time.After(3 * time.Second):
+		t.Fatal("the box outlived the editor, whose end it hid by reading nothing")
+	}
+}
+
+func TestBoxThatReadsSlowlyKeepsRunning(t *testing.T) {
+	shrinkQueuedInput(t, 200)
+	shrinkChildReadWindow(t, time.Second)
+	h := newProxyHarness(t, 1, nil)
+	openTwoThreads(h)
+	const prompts = 6
+	go sendBigPrompts(h, prompts)
+	for i := range prompts {
+		time.Sleep(300 * time.Millisecond)
+		if got := parse(readLine(t, h.childIn[0])); string(got.ID) != fmt.Sprint(20+i) {
+			t.Fatalf("the box read %+v, want prompt %d", got, 20+i)
+		}
+	}
+	_ = h.shutdown()
+}
+
 // A box that asks for what it may not have and never reads the answers must not fill the host's memory.
 func TestBoxThatReadsNoAnswersIsHeldBack(t *testing.T) {
 	for name, tc := range map[string]struct {

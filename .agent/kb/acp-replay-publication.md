@@ -84,8 +84,11 @@ writes stdout synchronously stops reading until its output is taken, and forward
 controlMu. Instead, without controlMu, the editor is held back once a child is 64 MiB behind (it is still
 read ahead by as much, so its end shows: `readEditor`), and the box once it left 64 MiB of answers to
 its own requests unread (`answerChild`).
+An editor that sent more than both limits may have left unseen, so a child that then reads nothing for a
+minute is stopped like a box that exited (`stopUnread`).
 
 ## Changelog
+- 2026-12-28 - a child that reads nothing while the editor is past both limits is stopped
 - 2026-12-28 - child input is queued, so a write no longer blocks under controlMu; a large prompt
   during another thread's output used to stop the whole session
 - 2026-11-28 - new threads wait through replacement replay with typed queue keys, shared limits,
