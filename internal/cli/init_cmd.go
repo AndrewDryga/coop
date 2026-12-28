@@ -267,7 +267,7 @@ func (a *app) cmdInit(args []string) (int, error) {
 	if addServicesAfter {
 		services = nil
 	}
-	// A re-init asks nothing. Every scaffold write is no-clobber, so on an already-initialized repo
+	// A re-init asks neither of the questions below. Every scaffold write is no-clobber, so on an already-initialized repo
 	// an answer to either prompt below could not take effect — and `coop init` is run from inside a
 	// repo often enough (after a coop upgrade, or just from a subdirectory) that interrogating the
 	// user each time is pure friction. --services / --stack still work explicitly.
@@ -363,6 +363,13 @@ func (a *app) cmdInit(args []string) (int, error) {
 	addedInstructions := offeredInstructions && confirmInstructions(ask, instructions)
 	if !addedInstructions {
 		instructions = scaffold.InstructionsProposal{}
+	}
+	// Setup keeps a Dockerfile that is there, so an earlier co:op's recipe goes only on a yes. Without
+	// one, a notice in the result gives the commands.
+	if atTerminal && scaffold.DockerfileOutdated(repo) && confirmDockerfile(ask) {
+		if err := scaffold.RewriteDockerfile(repo); err != nil {
+			return 1, setupFailure(repo, err)
+		}
 	}
 	// Without an explicit --agents list, scaffold dirs for the signed-in agents. Others aren't
 	// clutter you delete later — a box synthesizes a missing agent's skills from the repo's shared
@@ -492,6 +499,15 @@ func confirmInstructions(ask *bufio.Scanner, p scaffold.InstructionsProposal) bo
 		ui.Note("  %s", line)
 	}
 	answer, ok := askOneOK(ask, fmt.Sprintf("\nAdd these %d lines to AGENTS.md? [y/N]: ", len(lines)))
+	return ok && ui.ConfirmationResponse(answer, false)
+}
+
+// confirmDockerfile asks before the recipe an earlier co:op wrote is replaced by this one's.
+func confirmDockerfile(ask *bufio.Scanner) bool {
+	ui.Note("")
+	ui.Note("An earlier co:op wrote %s, and it has no edits of yours.", project.DefaultDockerfile)
+	ui.Note("This co:op's version has later fixes to how the box installs tools.")
+	answer, ok := askOneOK(ask, "\nWrite "+project.DefaultDockerfile+" again? [y/N]: ")
 	return ok && ui.ConfirmationResponse(answer, false)
 }
 

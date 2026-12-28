@@ -1231,8 +1231,10 @@ RUN apt-get update \
 USER node
 </code></pre></div>
 <p>After you change <code>.agent/Dockerfile</code> or <code>.tool-versions</code>, run <code>coop build</code>.</p>
-<p>co:op never changes an <code>.agent/Dockerfile</code> that exists, so a newer co:op&#39;s fixes to how a tool
-installs don&#39;t reach it. To get them, remove the file, write it again and add your own changes back:</p>
+<p>co:op keeps an <code>.agent/Dockerfile</code> that exists, so a newer co:op&#39;s fixes to how a tool installs
+don&#39;t reach it. When co:op 10.1.2 to 20.1.0 wrote the file and nobody edited it, <code>coop init</code> in a
+terminal offers to write it again, and <code>coop doctor</code> names it. To get the fixes in a file with your
+own changes, remove it, write it again and add the changes back:</p>
 <div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Your own image: .agent/Dockerfile code example" tabindex="0"><code class="language-bash">rm .agent/Dockerfile
 coop init --stack asdf
 coop build

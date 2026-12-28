@@ -73,8 +73,13 @@ blocks. Guessing wrong is worse than doing nothing.
   `coop init` never overwrites a gate the user has since customized or follows a repository-owned
   link. The documented project-owned `prepare-commit-msg` composition path is the deliberate
   exception: preserve it and print chaining guidance.
+- Setup keeps `.agent/Dockerfile` too. `coop init` replaces one only when it is byte for byte a recipe
+  an earlier release wrote (`internal/scaffold/oldrecipe.go`), at a terminal and on a yes. When a
+  release changes the recipe, add the released one there, or projects set up before it keep it unseen.
 
 ## Changelog
+- 2026-12-28 — `coop init` offers to replace a box Dockerfile that co:op 10.1.2 to 20.1.0 wrote and
+  nobody edited. All 2,048 files those releases render for nine tools are recognized.
 - 2026-12-28 — init reports `.tool-versions` lines that install nothing, and reads setup's own
   Dockerfile as decided by `.tool-versions`.
 - 2026-12-16 — Checked the desktop task generator, the host preview guide and the

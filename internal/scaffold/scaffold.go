@@ -218,7 +218,7 @@ func initProject(repo, stack string, gateLangs, agentDirs []string, configure bo
 	if _, err := WriteProject(repo, subs, services...); err != nil {
 		return s.notices, err
 	}
-	s.notices = append(s.notices, PrivateFolderNotices(repo)...)
+	s.notices = append(s.notices, ProjectNotices(repo)...)
 	if _, err := s.updateGitignore(agentDirs, "", writeAndSync); err != nil {
 		return s.notices, err
 	}

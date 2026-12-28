@@ -231,7 +231,7 @@ func (a *app) cmdDoctor(args []string) (int, error) {
 	doctorSSHHost(sshSection, original, sshRepo)
 	reportLaunchProblems(report, problems)
 	if repo != "" {
-		reportPrivateFolders(report, repo)
+		reportProjectSetup(report, repo)
 	}
 	reportDiskSpace(report, localDockerData(a.rt))
 	reportSyncedSettings(report, a.cfg.BoxHome)
@@ -346,10 +346,15 @@ func reportLaunchProblems(report *doctorReport, problems []error) {
 	}
 }
 
-// reportPrivateFolders names the build folders repo's box needs in box.private and does not have there.
-func reportPrivateFolders(report *doctorReport, repo string) {
-	for _, notice := range scaffold.PrivateFolderNotices(repo) {
-		report.section("Private folders").add(doctorRow{outcome: doctorNote, label: notice.Headline, reason: notice.Reason, footer: notice.Action})
+// reportProjectSetup names what the files setup keeps in repo lack, for a project an earlier co:op set up.
+func reportProjectSetup(report *doctorReport, repo string) {
+	notices := scaffold.ProjectNotices(repo)
+	if len(notices) == 0 {
+		return
+	}
+	section := report.section("Project setup")
+	for _, notice := range notices {
+		section.add(doctorRow{outcome: doctorNote, label: notice.Headline, reason: notice.Reason, footer: notice.Action})
 	}
 }
 

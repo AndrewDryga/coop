@@ -991,8 +991,10 @@ USER node
 
 After you change `.agent/Dockerfile` or `.tool-versions`, run `coop build`.
 
-co:op never changes an `.agent/Dockerfile` that exists, so a newer co:op's fixes to how a tool
-installs don't reach it. To get them, remove the file, write it again and add your own changes back:
+co:op keeps an `.agent/Dockerfile` that exists, so a newer co:op's fixes to how a tool installs
+don't reach it. When co:op 10.1.2 to 20.1.0 wrote the file and nobody edited it, `coop init` in a
+terminal offers to write it again, and `coop doctor` names it. To get the fixes in a file with your
+own changes, remove it, write it again and add the changes back:
 
 ```bash
 rm .agent/Dockerfile

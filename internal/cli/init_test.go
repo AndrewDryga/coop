@@ -1059,3 +1059,49 @@ func TestInitFailsBesideABrokenProjectFile(t *testing.T) {
 		t.Errorf("the project file changed: %q, %v", got, err)
 	}
 }
+
+// A project an earlier co:op set up keeps that recipe until its owner says yes to this one's. Any other
+// answer, or nobody to ask, leaves the file and gives the commands.
+func TestInitOffersToWriteAnEarlierDockerfileAgain(t *testing.T) {
+	old, err := os.ReadFile("../scaffold/testdata/oldrecipe/v20.1.0-php")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, tc := range map[string]struct {
+		answer   string
+		terminal bool
+		rewrite  bool
+	}{
+		"yes":         {"y\n", true, true},
+		"enter":       {"\n", true, false},
+		"no terminal": {"", false, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			repo := reinitProject(t)
+			for rel, body := range map[string]string{".tool-versions": "php 8.4.1\n", ".agent/Dockerfile": string(old)} {
+				if err := os.WriteFile(filepath.Join(repo, rel), []byte(body), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.terminal {
+				initInput = strings.NewReader(tc.answer)
+				t.Cleanup(func() { initInput = nil })
+			}
+			a, _ := initApp(t, repo)
+			out, code, err := runInit(t, a)
+			if code != 0 || err != nil {
+				t.Fatalf("init = (%d, %v)\n%s", code, err, out)
+			}
+			got, err := os.ReadFile(filepath.Join(repo, ".agent/Dockerfile"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if scaffold.Stock(repo, ".agent/Dockerfile") != tc.rewrite || (string(got) == string(old)) == tc.rewrite {
+				t.Errorf("rewritten = %v, want %v:\n%s", string(got) != string(old), tc.rewrite, got)
+			}
+			if want := "run rm .agent/Dockerfile && coop init --stack asdf && coop build."; strings.Contains(out, want) == tc.rewrite {
+				t.Errorf("the result names the commands: %v, want %v:\n%s", tc.rewrite, !tc.rewrite, out)
+			}
+		})
+	}
+}

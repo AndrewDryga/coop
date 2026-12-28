@@ -939,7 +939,7 @@ func TestDoctorNamesAMissingPrivateFolder(t *testing.T) {
 		write(project.File, body)
 		report := &doctorReport{}
 		report.section(sectionClone).pass("ok")
-		reportPrivateFolders(report, repo)
+		reportProjectSetup(report, repo)
 		var code int
 		out := captureStderr(t, func() { code = report.print() })
 		if got := strings.Contains(out, "Add private: [target] under box in .agent/project.yaml."); got != want || code != 0 {
