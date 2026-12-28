@@ -1,0 +1,148 @@
+package scaffold
+
+import (
+	"os"
+	"regexp"
+	"slices"
+	"strings"
+
+	"github.com/pelletier/go-toml/v2"
+)
+
+// The box installs tools from the root .tool-versions alone. A project that pins its tools for mise,
+// nvm or nodenv instead ran whatever the box had, so setup reads those files too, to
+// offer the same pins as .tool-versions lines. They are read and never run.
+
+// BoxNodeMajor is the Node.js release line in Coop's box. internal/box pins the image, and a test
+// there holds the two equal.
+const BoxNodeMajor = "26"
+
+// NamedVersion is what a version file other than .tool-versions says about a tool, named as in asdf.
+type NamedVersion struct {
+	File    string // ".nvmrc"
+	Tool    string // "nodejs"
+	Version string // "20.11.1", or what the file says when that is no exact release: "20"
+}
+
+// namedVersion is a version safe to show and to compare. A box can write the files.
+var namedVersion = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+/-]{0,63}$`)
+
+// asdfRelease is an exact version of release's shape, or an Elixir build for one Erlang release.
+var asdfRelease = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+(-otp-[0-9]+)?$`)
+
+// miseFile is the tools table of the project's mise configuration.
+type miseFile struct {
+	name  string            // "mise.toml", or "" when the project has none
+	tools map[string]string // by asdf name, the version; "" where the entry is more than one version
+	bad   bool              // the file is there and its tools could not be read
+}
+
+// readMise reads the tools table and nothing else of mise's configuration: its settings, templates
+// and tasks are mise's own.
+func readMise(repo string) miseFile {
+	root, err := os.OpenRoot(repo)
+	if err != nil {
+		return miseFile{}
+	}
+	defer root.Close()
+	for _, name := range []string{"mise.toml", ".mise.toml"} {
+		data, err := readRegular(root, name, name)
+		if os.IsNotExist(err) {
+			continue
+		}
+		var config struct {
+			Tools map[string]any `toml:"tools"`
+		}
+		if err != nil || toml.Unmarshal(data, &config) != nil {
+			return miseFile{name: name, bad: true}
+		}
+		out := miseFile{name: name, tools: map[string]string{}}
+		for tool, value := range config.Tools {
+			version, _ := value.(string)
+			if !namedVersion.MatchString(version) {
+				version = ""
+			}
+			out.tools[asdfPlugin(strings.TrimPrefix(strings.ToLower(tool), "core:"))] = version
+		}
+		return out
+	}
+	return miseFile{}
+}
+
+// release is the version of tool when the file names an exact one, which asdf installs as written.
+func (m miseFile) release(tool string) string {
+	if v := m.tools[tool]; asdfRelease.MatchString(v) {
+		return v
+	}
+	return ""
+}
+
+// MiseLeftovers are the tools in the project's mise file that .tool-versions lacks and no Toolchain
+// offers, sorted, with the file's name. unreadable is a file whose tools co:op could not read. A name
+// is mise's own and may be no asdf plugin, so setup lists it and offers no pin.
+func MiseLeftovers(repo string, offered []Toolchain) (file string, tools []string, unreadable bool) {
+	mise := readMise(repo)
+	data, _ := readToolVersions(repo)
+	installed, idle := installedTools(data), idleTools(data)
+	for tool, version := range mise.tools {
+		pinned := func(tc Toolchain) bool {
+			return slices.ContainsFunc(tc.Pins, func(pin string) bool { return strings.HasPrefix(pin, tool+" ") })
+		}
+		// A Node.js version is offered, or is of the box's own line.
+		if tool == "nodejs" && version != "" || installed[tool] || idle[tool] != "" || slices.ContainsFunc(offered, pinned) {
+			continue
+		}
+		tools = append(tools, tool)
+	}
+	slices.Sort(tools)
+	return mise.name, tools, mise.bad
+}
+
+// nodeTool is a Node.js version the project names and the box lacks.
+type nodeTool struct {
+	name string // as coop init names it: "Node.js 20"
+	NamedVersion
+}
+
+// nodeTools lists them.
+func nodeTools(repo string, mise miseFile) []nodeTool {
+	var out []nodeTool
+	if node := nodeVersion(repo, mise); node.Version != "" {
+		out = append(out, nodeTool{"Node.js " + node.Version, node})
+	}
+	return out
+}
+
+// nodeRelease is a Node.js version as nvm and nodenv write it, in whole or in part, and nodeCodename
+// the name of one long-term release line. Every other alias, such as lts/* or node, asks for a
+// current release, which the box has.
+var (
+	nodeRelease  = regexp.MustCompile(`^v?([0-9]+)((?:\.[0-9]+){0,2})$`)
+	nodeCodename = regexp.MustCompile(`^lts/[a-z]+$`)
+)
+
+// nodeVersion is the Node.js version the project names when it is of another release line than the
+// box's. A project on the box's own line runs on the box's Node.js.
+func nodeVersion(repo string, mise miseFile) NamedVersion {
+	named := []NamedVersion{
+		{".nvmrc", "nodejs", versionLine(repo, ".nvmrc")},
+		{".node-version", "nodejs", versionLine(repo, ".node-version")},
+		{mise.name, "nodejs", mise.tools["nodejs"]},
+	}
+	for _, v := range named {
+		if m := nodeRelease.FindStringSubmatch(v.Version); m != nil {
+			if m[1] == BoxNodeMajor {
+				return NamedVersion{}
+			}
+			v.Version = m[1] + m[2]
+			return v
+		}
+		if nodeCodename.MatchString(v.Version) {
+			return v
+		}
+		if v.Version != "" {
+			return NamedVersion{}
+		}
+	}
+	return NamedVersion{}
+}

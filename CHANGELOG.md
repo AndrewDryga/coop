@@ -4,6 +4,7 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- **Use your mise, nvm or nodenv versions in the box.** `coop init` reads `mise.toml`, `.nvmrc` and `.node-version`, and offers the versions they name as `.tool-versions` lines the box installs. A project pinned to Node.js 20 no longer runs on the box's Node.js 26 without a word.
 - **See every language your box lacks.** `coop init` now names the `.tool-versions` line to change when it installs nothing in the box, such as `golang system`, and lists a missing language in a project that already has the Dockerfile co:op wrote.
 - **Set up a project with one approval.** The Mac app's **Copy a setup prompt for your agent** now carries the agent through the whole setup. Its proposal covers the box image, services, merge gate, dev server, loop reviews and commits. After your approval the agent builds the box, runs the project's checks in it, files the failures it does not own as tasks and commits the setup. It used to stop after writing the first files. Access approvals, logins and pushes stay with you.
 - **Wait out an overloaded Claude API.** When Claude Code gives up because the API is at capacity, `coop loop` switches to another account or waits and retries, as it does for a usage limit. It used to stop after five quick retries.

@@ -801,6 +801,9 @@ func (a *app) initPlan(repo string, c initChoices) (*initPlanJSON, error) {
 	if unpinned != nil {
 		plan.Notices = append(plan.Notices, *unpinned)
 	}
+	if !fileExists(filepath.Join(repo, project.DockerfilePath(repo))) {
+		plan.Notices = append(plan.Notices, toolsBesideToolVersions(repo, scaffold.Toolchains(repo, c.langs))...)
+	}
 	plan.Git.Uncommitted, plan.Git.UncommittedDigest = orEmpty(setup.paths), setup.digest
 	plan.Digest = plan.digest(c)
 	plan.ToolCheck = a.currentToolCheck(repo)
@@ -817,13 +820,13 @@ func (a *app) planToolchains(repo string, plan *initPlanJSON, c *initChoices) *i
 	if fileExists(filepath.Join(repo, project.DockerfilePath(repo))) {
 		return nil
 	}
-	var names, pins, added, replaced []string
+	missing := scaffold.Toolchains(repo, c.langs)
+	var pins, added, replaced []string
 	known, source, declared := true, "", ""
-	for _, tc := range scaffold.Toolchains(repo, c.langs) {
+	for _, tc := range missing {
 		plan.Detected.Toolchains = append(plan.Detected.Toolchains, initToolchainJSON{Name: tc.Name, Pins: tc.Pins, Source: tc.Source, Major: tc.Major, MajorFiles: tc.MajorFiles})
-		names = append(names, tc.Name)
-		source += goPinSource(tc)
-		declared += javaDeclared(tc)
+		source += goPinSource(tc) + versionsNamed(tc)
+		declared += javaDeclared(tc) + versionsNamed(tc)
 		if len(tc.Lines) > 0 {
 			replaced = append(replaced, replaceLine(tc, "`"))
 		} else {
@@ -835,8 +838,9 @@ func (a *app) planToolchains(repo string, plan *initPlanJSON, c *initChoices) *i
 		}
 	}
 	lines := "`" + strings.Join(pins, "`, `") + "`"
+	headline, lacked := lacksHeadline(missing), lackedTools(missing)
 	switch {
-	case len(names) == 0:
+	case len(missing) == 0:
 		return nil
 	case len(replaced) > 0:
 		// asdf reads a tool's first line, so a pin added after this one would change nothing, and
@@ -846,22 +850,22 @@ func (a *app) planToolchains(repo string, plan *initPlanJSON, c *initChoices) *i
 			edit += ", and add `" + strings.Join(added, "`, `") + "`"
 		}
 		return &initNoticeJSON{
-			Headline: "Agents cannot build " + ui.List(names, "or") + " in this project's box",
-			Reason:   "The box has no " + ui.List(names, "or") + " toolchain, and .tool-versions names a copy on your computer or no version." + declared,
+			Headline: headline,
+			Reason:   "The box has no " + lacked + ", and .tool-versions names a copy on your computer or no version." + declared,
 			Action:   edit + ". Then set the project up again.",
 		}
 	case !known:
 		return &initNoticeJSON{
-			Headline: "Agents cannot build " + ui.List(names, "or") + " in this project's box",
-			Reason:   "The box has no " + ui.List(names, "or") + " toolchain, and the project does not name the exact version to install." + declared,
+			Headline: headline,
+			Reason:   "The box has no " + lacked + ", and the project does not name the exact version to install." + declared,
 			Action:   "Add " + lines + " to .tool-versions with the versions you use, then set the project up again.",
 		}
 	case scaffold.ToolVersionsLinked(repo):
 		// Setup adds lines only to a regular file, with or without --pin-tools: a write through
 		// the link would change a file the project did not name.
 		return &initNoticeJSON{
-			Headline: "Agents cannot build " + ui.List(names, "or") + " in this project's box",
-			Reason:   "The box has no " + ui.List(names, "or") + " toolchain, and .tool-versions is a link, which co:op does not write through.",
+			Headline: headline,
+			Reason:   "The box has no " + lacked + ", and .tool-versions is a link, which co:op does not write through.",
 			Action:   "Add " + lines + " to the file .tool-versions links to, then set the project up again.",
 		}
 	case c.pinTools:
@@ -869,12 +873,90 @@ func (a *app) planToolchains(repo string, plan *initPlanJSON, c *initChoices) *i
 	default:
 		plan.Questions = append(plan.Questions, initQuestionJSON{
 			ID:       "tools",
-			Headline: "Agents cannot build " + ui.List(names, "or") + " in this project's box",
-			Detail:   "The box has no " + ui.List(names, "or") + " toolchain. co:op can add " + lines + " to .tool-versions and write the box's Dockerfile, which coop build then builds." + source,
+			Headline: headline,
+			Detail:   "The box has no " + lacked + ". co:op can add " + lines + " to .tool-versions and write the box's Dockerfile, which coop build then builds." + source,
 			Option:   "--pin-tools",
 		})
 	}
 	return nil
+}
+
+// lackedTools names what the box lacks, after "no": "Go or Rust toolchain", "pnpm".
+func lackedTools(missing []scaffold.Toolchain) string {
+	var languages, tools []string
+	for _, tc := range missing {
+		if tc.Tool {
+			tools = append(tools, tc.Name)
+		} else {
+			languages = append(languages, tc.Name)
+		}
+	}
+	if len(languages) > 0 {
+		tools = append([]string{ui.List(languages, "or") + " toolchain"}, tools...)
+	}
+	return ui.List(tools, "or")
+}
+
+// lacksHeadline says what agents cannot do for lack of it.
+func lacksHeadline(missing []scaffold.Toolchain) string {
+	names := make([]string, 0, len(missing))
+	for _, tc := range missing {
+		if tc.Tool {
+			return "This project's box has no " + lackedTools(missing)
+		}
+		names = append(names, tc.Name)
+	}
+	return "Agents cannot build " + ui.List(names, "or") + " in this project's box"
+}
+
+// versionsNamed says which version file names a tool's version, for the files beside .tool-versions.
+func versionsNamed(tc scaffold.Toolchain) string {
+	out := ""
+	for _, v := range tc.Named {
+		if v.Version == "" {
+			out += " " + v.File + " names the version of `" + v.Tool + "`."
+			continue
+		}
+		out += " " + v.File + " names `" + v.Tool + " " + v.Version + "`."
+		if v.Tool == "nodejs" {
+			out += " The box has Node.js " + scaffold.BoxNodeMajor + "."
+		}
+	}
+	return out
+}
+
+// toolsBesideToolVersions is the notice for tools the project names where setup offers no pin: the
+// rest of its mise file. A box can write the file, so the names are shown escaped.
+func toolsBesideToolVersions(repo string, offered []scaffold.Toolchain) []initNoticeJSON {
+	file, tools, unreadable := scaffold.MiseLeftovers(repo, offered)
+	reason := ""
+	switch {
+	case unreadable:
+		reason = "co:op could not read the tools in " + file + "."
+	case len(tools) > 0:
+		reason = file + " names " + codeList(tools) + ", which .tool-versions does not."
+	default:
+		return nil
+	}
+	return []initNoticeJSON{{
+		Headline: "The box installs tools only from .tool-versions",
+		Reason:   reason,
+		Action:   "Add a line to .tool-versions for each tool your agents need.",
+	}}
+}
+
+// maxListed bounds how many names from a project's file one notice lists.
+const maxListed = 8
+
+func codeList(items []string) string {
+	var out []string
+	for _, item := range items[:min(len(items), maxListed)] {
+		out = append(out, "`"+ui.SafeInline(item)+"`")
+	}
+	if more := len(items) - maxListed; more > 0 {
+		out = append(out, fmt.Sprintf("%d more", more))
+	}
+	return ui.List(out, "and")
 }
 
 // goPinSource says which go.mod line a proposed Go version comes from and how to choose another,

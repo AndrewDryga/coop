@@ -192,31 +192,34 @@ func regularFile(repo, name string) bool {
 // anything but plain digits and dots names nothing.
 var release = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`)
 
-// versionFile reads a version file such as .python-version: its first line that is not blank or a
-// comment, without prefix.
+// versionFile reads the release a version file such as .python-version names, without prefix.
 func versionFile(name, prefix string) func(string) string {
 	return func(repo string) string {
-		root, err := os.OpenRoot(repo)
-		if err != nil {
-			return ""
-		}
-		defer root.Close()
-		data, err := readRegular(root, name, name)
-		if err != nil {
-			return ""
-		}
-		for line := range strings.Lines(string(data)) {
-			line, _, _ = strings.Cut(line, "#")
-			if line = strings.TrimSpace(line); line == "" {
-				continue
-			}
-			if v := strings.TrimPrefix(line, prefix); release.MatchString(v) {
-				return v
-			}
-			break
+		if v := strings.TrimPrefix(versionLine(repo, name), prefix); release.MatchString(v) {
+			return v
 		}
 		return ""
 	}
+}
+
+// versionLine is a version file's first line that is not blank or a comment.
+func versionLine(repo, name string) string {
+	root, err := os.OpenRoot(repo)
+	if err != nil {
+		return ""
+	}
+	defer root.Close()
+	data, err := readRegular(root, name, name)
+	if err != nil {
+		return ""
+	}
+	for line := range strings.Lines(string(data)) {
+		line, _, _ = strings.Cut(line, "#")
+		if line = strings.TrimSpace(line); line != "" {
+			return line
+		}
+	}
+	return ""
 }
 
 // dotnetVersion is the SDK version global.json names.
@@ -245,7 +248,7 @@ func dotnetVersion(repo string) string {
 // marker file at its root, in a fixed order. They are for telling the person what Coop found
 // and for Toolchains; no commit check is written for them.
 func DetectLanguages(repo string) []string {
-	tools, _ := toolVersions(repo)
+	tools := namedTools(repo)
 	var out []string
 	for _, l := range otherLanguages {
 		present := slices.ContainsFunc(l.markers, func(m string) bool { return regularFile(repo, m) }) ||
@@ -278,6 +281,11 @@ type Toolchain struct {
 	// Lines are the .tool-versions lines that name its tools and install nothing in the box, such as
 	// "golang system". asdf reads a tool's first line, so Pins replace these and never follow them.
 	Lines []string
+	// Tool is set for a tool or version the box lacks beside a language it has: pnpm, Node.js 20.
+	Tool bool
+	// Named are the versions that version files other than .tool-versions give its tools. A Version
+	// is "" where a mise file writes more than one plain version.
+	Named []NamedVersion
 }
 
 // CommitCheck reports whether setup writes a commit format check for the language.
@@ -310,9 +318,11 @@ func Toolchains(repo string, langs []string) []Toolchain {
 // toolchainsLacking is Toolchains for a .tool-versions that holds toolVersions.
 func toolchainsLacking(repo string, langs []string, toolVersions []byte) []Toolchain {
 	installed, idle := installedTools(toolVersions), idleTools(toolVersions)
+	mise := readMise(repo)
 	// lacking is what the box needs for a language that any one of tools provides and pins install:
-	// nothing when it is there, else the pins to add and the lines they replace.
-	lacking := func(tools, pins []string, version func() string) (missing, lines []string) {
+	// nothing when it is there, else the pins to add and the lines they replace. mise pins the release
+	// a project builds with, so its version goes before the one a language's own file names.
+	lacking := func(tc *Toolchain, tools, pins []string, version func() string) bool {
 		provided := slices.ContainsFunc(tools, func(t string) bool { return installed[t] })
 		for i, tool := range pins {
 			line := idle[tool]
@@ -328,18 +338,24 @@ func toolchainsLacking(repo string, langs []string, toolVersions []byte) []Toolc
 				continue
 			}
 			v := ""
-			if i == 0 && version != nil {
+			if !tc.Tool { // nodeTools has read the mise file with the others
+				v = mise.release(tool)
+				if named, ok := mise.tools[tool]; ok {
+					tc.Named = append(tc.Named, NamedVersion{mise.name, tool, named})
+				}
+			}
+			if v == "" && i == 0 && version != nil {
 				v = version()
 			}
 			if v == "" {
 				v = "<version>"
 			}
-			missing = append(missing, tool+" "+v)
+			tc.Pins = append(tc.Pins, tool+" "+v)
 			if line != "" {
-				lines = append(lines, line)
+				tc.Lines = append(tc.Lines, line)
 			}
 		}
-		return missing, lines
+		return len(tc.Pins) > 0
 	}
 	var out []Toolchain
 	for _, st := range knownStacks {
@@ -351,7 +367,7 @@ func toolchainsLacking(repo string, langs []string, toolVersions []byte) []Toolc
 		if st.version != nil {
 			version = func() (v string) { v, tc.Source = st.version(repo); return v }
 		}
-		if tc.Pins, tc.Lines = lacking(st.tools, st.pins, version); len(tc.Pins) > 0 {
+		if lacking(&tc, st.tools, st.pins, version) {
 			out = append(out, tc)
 		}
 	}
@@ -365,13 +381,23 @@ func toolchainsLacking(repo string, langs []string, toolVersions []byte) []Toolc
 		if l.version != nil {
 			version = func() string { return l.version(repo) }
 		}
-		if tc.Pins, tc.Lines = lacking(l.tools, l.pins(repo), version); len(tc.Pins) == 0 || l.inBox && len(tc.Lines) > 0 {
+		if !lacking(&tc, l.tools, l.pins(repo), version) || l.inBox && len(tc.Lines) > 0 {
 			continue
 		}
 		if l.lang == "java" {
 			tc.Major, tc.MajorFiles = javaMajor(repo)
 		}
 		out = append(out, tc)
+	}
+	for _, t := range nodeTools(repo, mise) {
+		tc := Toolchain{Name: t.name, Tool: true}
+		if t.Version != "" {
+			tc.Named = []NamedVersion{t.NamedVersion}
+		}
+		version := func() string { return release.FindString(t.Version) }
+		if lacking(&tc, []string{t.Tool}, []string{t.Tool}, version) && (t.Tool != "nodejs" || len(tc.Lines) == 0) {
+			out = append(out, tc)
+		}
 	}
 	return out
 }
@@ -596,9 +622,7 @@ var goRelease = regexp.MustCompile(`^[0-9]+\.[0-9]+(\.[0-9]+)?$`)
 // DetectStacks reports which gate languages the repo uses, by marker file, *.tf presence, or
 // .tool-versions — in GateLangs order, so the generated gate is deterministic.
 func DetectStacks(repo string) []string {
-	// A .tool-versions coop cannot read adds no stack here: CheckStack and Init read it too, and
-	// refuse it with a message naming it.
-	tools, _ := toolVersions(repo)
+	tools := namedTools(repo)
 	var out []string
 	for _, st := range knownStacks {
 		present := false
@@ -622,6 +646,18 @@ func DetectStacks(repo string) []string {
 	return out
 }
 
+// namedTools are the tools the project's .tool-versions and mise file name, lowercased. A
+// .tool-versions coop cannot read adds none here: CheckStack and Init read it too, and refuse it with
+// a message naming it.
+func namedTools(repo string) map[string]bool {
+	data, _ := readToolVersions(repo)
+	out := parseToolVersions(data)
+	for tool := range readMise(repo).tools {
+		out[tool] = true
+	}
+	return out
+}
+
 // ToolVersionsUnreadable is a .tool-versions coop found but cannot read: not a regular file, larger
 // than 1 MiB, or refused by the system. That is the file's own problem whichever --stack was asked
 // for, so coop init names the file, not the stack.
@@ -630,19 +666,9 @@ type ToolVersionsUnreadable struct{ Err error }
 func (e ToolVersionsUnreadable) Error() string { return e.Err.Error() }
 func (e ToolVersionsUnreadable) Unwrap() error { return e.Err }
 
-// toolVersions returns the set of tool names declared in the repo's .tool-versions (the
-// first field of each non-comment line, lowercased). Missing file → empty set. A box can leave a
-// FIFO, a device or a link there, so it reads only a regular file of at most 1 MiB, without
+// readToolVersions is the bytes of the repo's .tool-versions, none when it has no such file. A box can
+// leave a FIFO, a device or a link there, so it reads only a regular file of at most 1 MiB, without
 // waiting, and refuses anything else with a message naming .tool-versions.
-func toolVersions(repo string) (map[string]bool, error) {
-	data, err := readToolVersions(repo)
-	if err != nil {
-		return nil, err
-	}
-	return parseToolVersions(data), nil
-}
-
-// readToolVersions is the bytes of the repo's .tool-versions, none when it has no such file.
 func readToolVersions(repo string) ([]byte, error) {
 	root, err := os.OpenRoot(repo)
 	if err != nil {

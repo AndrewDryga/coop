@@ -22,7 +22,7 @@ type ToolProbe struct {
 // repo, in their order. coop init --check-tools runs them in the project's box.
 func ToolProbes(repo string) []ToolProbe {
 	stacks, languages := DetectStacks(repo), DetectLanguages(repo)
-	pinned, _ := toolVersions(repo)
+	pinned := namedTools(repo)
 	var out []ToolProbe
 	for _, st := range knownStacks {
 		if !slices.Contains(stacks, st.lang) {

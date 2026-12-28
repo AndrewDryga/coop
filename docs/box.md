@@ -915,6 +915,10 @@ unless you wrote the `.agent/Dockerfile` yourself. For a line that installs noth
 as `golang system`, it names the line to change. Until the box has Go, Terraform, Elixir or Rust,
 the commit check skips that language's format check and prints a warning.
 
+The box installs nothing from `mise.toml`, `.nvmrc` or `.node-version`. `coop init` reads those files
+and offers the exact versions they name as `.tool-versions` lines. A Node.js version is offered when
+the box's Node.js is of another major version.
+
 With open networking, a repo with a `.tool-versions` and no `.agent/Dockerfile` needs no other
 setup. A run builds the tools into an image for the project when that image is missing:
 

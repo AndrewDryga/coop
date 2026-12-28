@@ -446,6 +446,7 @@ func (a *app) cmdInit(args []string) (int, error) {
 	}
 	a.reportUnfilteredRuntime(repo)
 	reportDockerSetup(repo)
+	reportOtherTools(repo, langs)
 	for _, g := range initActions(a.cfg, repo, langs, services, agentDirs, !already) {
 		g.print()
 	}
@@ -761,6 +762,19 @@ func reportDockerSetup(repo string) {
 	}
 }
 
+// reportOtherTools prints the tools the project names for a box that installs only .tool-versions, in
+// a project whose box is the default one or setup's own.
+func reportOtherTools(repo string, langs []string) {
+	if dfRel := project.DockerfilePath(repo); fileExists(filepath.Join(repo, dfRel)) && !scaffold.Stock(repo, filepath.ToSlash(dfRel)) {
+		return
+	}
+	for _, notice := range toolsBesideToolVersions(repo, scaffold.Toolchains(repo, langs)) {
+		ui.Note("")
+		// The terminal prints the notice as it is, so the code marks the plan's JSON carries go.
+		warnBlock(notice.Headline, strings.ReplaceAll(notice.Reason, "`", ""), notice.Action)
+	}
+}
+
 // initAction is one job the user still has to do, with the commands that do it and — when the
 // commands alone would not be enough — the one sentence that frames them and the one that says
 // what stays true until they are done.
@@ -863,7 +877,7 @@ func toolchainAction(missing []scaffold.Toolchain) initAction {
 			checked = append(checked, tc.Name)
 		}
 		// The terminal prints the note as it is, so the code marks the plan's JSON carries go.
-		declared += strings.ReplaceAll(javaDeclared(tc), "`", "")
+		declared += strings.ReplaceAll(javaDeclared(tc)+versionsNamed(tc), "`", "")
 		if len(tc.Lines) > 0 {
 			actions = append(actions, "In .tool-versions, "+replaceLine(tc, `"`))
 			continue
@@ -878,7 +892,7 @@ func toolchainAction(missing []scaffold.Toolchain) initAction {
 	}
 	action := initAction{
 		title:   "Add " + ui.List(names, "and") + " to the box",
-		note:    fmt.Sprintf("The default box has no %s toolchain.%s Pin %s, then build this project's box:", ui.List(names, "or"), declared, pronoun),
+		note:    fmt.Sprintf("The default box has no %s.%s Pin %s, then build this project's box:", lackedTools(missing), declared, pronoun),
 		actions: append(actions, "coop init --stack asdf", "coop build"),
 	}
 	if len(checked) > 0 {

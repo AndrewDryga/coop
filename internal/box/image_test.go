@@ -19,6 +19,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/gatewayimage"
 	"github.com/AndrewDryga/coop/internal/project"
 	"github.com/AndrewDryga/coop/internal/runtime"
+	"github.com/AndrewDryga/coop/internal/scaffold"
 )
 
 func TestStageBaseImageFilesKeepsSystemPathsReadableUnderPrivateUmask(t *testing.T) {
@@ -862,6 +863,16 @@ func TestPlanBuildReadsTheBaseFromInstructions(t *testing.T) {
 		}
 		if plan.BaseFirst != want || plan.CarriesQualifiedClients() != want {
 			t.Errorf("%q: base first %v, qualified clients %v, want %v", dockerfile, plan.BaseFirst, plan.CarriesQualifiedClients(), want)
+		}
+	}
+}
+
+// coop init offers a Node.js pin to a project on another release line than the box's.
+func TestScaffoldKnowsTheBoxesNodeRelease(t *testing.T) {
+	for _, image := range []string{pinnedNodeImage, floatingNodeImage} {
+		tag := strings.TrimPrefix(image, "node:")
+		if major, _, _ := strings.Cut(strings.SplitN(tag, "-", 2)[0], "."); major != scaffold.BoxNodeMajor {
+			t.Errorf("the box is built from %s, and coop init says it has Node.js %s", image, scaffold.BoxNodeMajor)
 		}
 	}
 }

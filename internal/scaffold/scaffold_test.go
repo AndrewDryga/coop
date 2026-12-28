@@ -1309,7 +1309,7 @@ func TestReadsRefuseAFIFODeviceOrLinkOutAtOnce(t *testing.T) {
 						t.Errorf("reading %s = %v, want %q", file, err, want)
 					}
 				}
-				_, err := toolVersions(dir)
+				_, err := readToolVersions(dir)
 				refused(err, ".tool-versions")
 				refused(CheckStack(dir, ""), ".tool-versions")
 				if got := DetectStacks(dir); got != nil {
@@ -1352,8 +1352,8 @@ func TestReadsFollowALinkThatStaysInTheProject(t *testing.T) {
 	if err := os.Symlink("../shared/compose.yml", filepath.Join(repo, ".agent", "compose.yml")); err != nil {
 		t.Fatal(err)
 	}
-	if tools, err := toolVersions(repo); err != nil || !tools["golang"] {
-		t.Errorf("toolVersions through an in-project link = %v, %v; want golang", tools, err)
+	if data, err := readToolVersions(repo); err != nil || !parseToolVersions(data)["golang"] {
+		t.Errorf("readToolVersions through an in-project link = %v, %v; want golang", data, err)
 	}
 	if names, err := ComposeServiceNames(repo, ".agent/compose.yml"); err != nil || !slices.Equal(names, []string{"db"}) {
 		t.Errorf("ComposeServiceNames through an in-project link = %v, %v; want [db]", names, err)
@@ -1376,8 +1376,8 @@ func TestReadsRefuseAFileOverOneMiB(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := toolVersions(repo); err == nil || err.Error() != ".tool-versions is larger than 1 MiB" {
-		t.Errorf("toolVersions = %v, want the 1 MiB refusal", err)
+	if _, err := readToolVersions(repo); err == nil || err.Error() != ".tool-versions is larger than 1 MiB" {
+		t.Errorf("readToolVersions = %v, want the 1 MiB refusal", err)
 	}
 	if _, err := ComposeServiceNames(repo, ".agent/compose.yml"); err == nil || err.Error() != ".agent/compose.yml is larger than 1 MiB" {
 		t.Errorf("ComposeServiceNames = %v, want the 1 MiB refusal", err)

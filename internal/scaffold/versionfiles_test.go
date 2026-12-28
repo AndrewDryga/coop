@@ -1,0 +1,86 @@
+package scaffold
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// Projects that pin their tools for mise, nvm or nodenv get the same offer as a
+// .tool-versions line, because the box installs nothing from those files.
+func TestToolchainsReadOtherVersionFiles(t *testing.T) {
+	for name, tc := range map[string]struct {
+		files map[string]string
+		want  []string // each Toolchain as "name: pins", then what the files say
+	}{
+		"nvmrc, exact":              {map[string]string{"package.json": "{}", ".nvmrc": "v20.11.1\n"}, []string{"Node.js 20.11.1: nodejs 20.11.1 (.nvmrc nodejs 20.11.1)"}},
+		"nvmrc, a release line":     {map[string]string{".nvmrc": "# nvm\n20\n"}, []string{"Node.js 20: nodejs <version> (.nvmrc nodejs 20)"}},
+		"nvmrc, a codename":         {map[string]string{".nvmrc": "lts/iron"}, []string{"Node.js lts/iron: nodejs <version> (.nvmrc nodejs lts/iron)"}},
+		"nvmrc, any current one":    {map[string]string{".nvmrc": "lts/*\n"}, nil},
+		"nvmrc, the box's own line": {map[string]string{".nvmrc": "v" + BoxNodeMajor + ".1.0\n"}, nil},
+		"node-version":              {map[string]string{".node-version": "22.11.0\r\n"}, []string{"Node.js 22.11.0: nodejs 22.11.0 (.node-version nodejs 22.11.0)"}},
+		"nvmrc goes first":          {map[string]string{".nvmrc": "20.11.1", "mise.toml": "[tools]\nnode = \"22.11.0\"\n"}, []string{"Node.js 20.11.1: nodejs 20.11.1 (.nvmrc nodejs 20.11.1)"}},
+		"a hostile version":         {map[string]string{".nvmrc": "20.11.1\x1b[31m\n"}, nil},
+		"already pinned":            {map[string]string{".nvmrc": "20.11.1", ".tool-versions": "nodejs 20.11.1\n"}, nil},
+		"the box's own by choice":   {map[string]string{".nvmrc": "20.11.1", ".tool-versions": "nodejs system\n"}, nil},
+		"mise": {map[string]string{"mise.toml": "min_version = '2026.1.1'\n[tools]\ngo = \"1.26.5\"\nnode = '20.11.1'\npython = \"3.12\"\n[env]\nA = \"{{ x }}\"\n"},
+			[]string{"Go: golang 1.26.5 (mise.toml golang 1.26.5)", "Python: python <version> (mise.toml python 3.12)", "Node.js 20.11.1: nodejs 20.11.1 (mise.toml nodejs 20.11.1)"}},
+		"mise goes before go.mod":    {map[string]string{"go.mod": "module x\ngo 1.21\n", ".mise.toml": "[tools]\n\"core:go\" = \"1.26.5\"\n"}, []string{"Go: golang 1.26.5 (.mise.toml golang 1.26.5)"}},
+		"go.mod where mise is loose": {map[string]string{"go.mod": "module x\ngo 1.26.1\n", "mise.toml": "[tools]\ngo = \"1.26\"\n"}, []string{"Go: golang 1.26.1 (mise.toml golang 1.26)"}},
+		"mise lists several":         {map[string]string{"mise.toml": "[tools]\npython = [\"3.12.4\", \"3.11.9\"]\n"}, []string{"Python: python <version> (mise.toml python )"}},
+		"an Elixir build":            {map[string]string{"mix.exs": "", "mise.toml": "[tools]\nelixir = \"1.19.4-otp-28\"\nerlang = \"28.1\"\n"}, []string{"Elixir: erlang <version>, elixir 1.19.4-otp-28 (mise.toml erlang 28.1) (mise.toml elixir 1.19.4-otp-28)"}},
+	} {
+		dir := t.TempDir()
+		for file, body := range tc.files {
+			if err := os.WriteFile(filepath.Join(dir, file), []byte(body), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		var got []string
+		for _, tc := range Toolchains(dir, DetectStacks(dir)) {
+			line := tc.Name + ": " + strings.Join(tc.Pins, ", ")
+			for _, v := range tc.Named {
+				line += " (" + v.File + " " + v.Tool + " " + v.Version + ")"
+			}
+			if len(tc.Lines) > 0 {
+				line += " [" + strings.Join(tc.Lines, ", ") + "]"
+			}
+			got = append(got, line)
+		}
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("%s:\n got %q\nwant %q", name, got, tc.want)
+		}
+	}
+}
+
+// What setup cannot offer as a pin is listed: tools it knows no asdf plugin for, and a file it could
+// not read.
+func TestMiseLeftovers(t *testing.T) {
+	for name, tc := range map[string]struct {
+		mise, toolVersions string
+		tools              []string
+		unreadable         bool
+	}{
+		"no file":        {},
+		"all offered":    {mise: "[tools]\ngo = \"1.26.5\"\nnode = \"20.11.1\"\n"},
+		"others":         {mise: "[tools]\ngo = \"1.26.5\"\n\"npm:prettier\" = \"3\"\nkubectl = \"1.30.0\"\njq = \"1.7\"\n", toolVersions: "kubectl 1.30.0\n", tools: []string{"jq", "npm:prettier"}},
+		"two nodes":      {mise: "[tools]\nnode = [\"20\", \"22\"]\n", tools: []string{"nodejs"}},
+		"no tools table": {mise: "[env]\nA = \"b\"\n"},
+		"not TOML":       {mise: "[tools\n", unreadable: true},
+		"another shape":  {mise: "tools = 3\n", unreadable: true},
+	} {
+		dir := t.TempDir()
+		for file, body := range map[string]string{"mise.toml": tc.mise, ".tool-versions": tc.toolVersions} {
+			if body != "" {
+				if err := os.WriteFile(filepath.Join(dir, file), []byte(body), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		if _, tools, unreadable := MiseLeftovers(dir, Toolchains(dir, DetectStacks(dir))); !slices.Equal(tools, tc.tools) || unreadable != tc.unreadable {
+			t.Errorf("%s: leftovers %q, unreadable %v, want %q, %v", name, tools, unreadable, tc.tools, tc.unreadable)
+		}
+	}
+}
