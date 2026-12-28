@@ -925,7 +925,7 @@ box:
   # join it: they reach a service only through its rule in egress_rules.
   # network: false
 
-  # Resource limits for Docker; not applied by Apple container.
+  # Memory and CPU limits for each box.
   # memory: 4g
   # cpus: "4"
 
