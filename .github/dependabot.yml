@@ -3,7 +3,9 @@
 # security patches. Version updates come in monthly batches: each ecosystem opens
 # one grouped PR a month instead of one per dependency. Security updates are not
 # grouped, so a fix still arrives on its own right away. Gate-tool and GoReleaser
-# pins are bumped deliberately because they define released tooling.
+# pins are bumped deliberately because they define released tooling. So are the agent clients in
+# internal/agent/locked-clients: their pins move with each adapter's LockedClients, after the new
+# clients are qualified, and a PR that changed only the lock file would break that.
 version: 2
 updates:
   - package-ecosystem: github-actions
@@ -17,6 +19,15 @@ updates:
       prefix: ci
   - package-ecosystem: gomod
     directory: /
+    schedule:
+      interval: monthly
+    groups:
+      all:
+        patterns: ["*"]
+    commit-message:
+      prefix: deps
+  - package-ecosystem: cargo
+    directory: /gui
     schedule:
       interval: monthly
     groups:

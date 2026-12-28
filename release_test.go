@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"reflect"
 	"regexp"
@@ -631,6 +632,47 @@ func TestWorkflowsRunTestsThroughMake(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// Every lock file gets Dependabot's monthly update proposals, except the agent clients': their pins
+// move together with each adapter's LockedClients, after the clients are qualified.
+func TestDependabotCoversEveryLockFile(t *testing.T) {
+	ecosystems := map[string]string{"go.mod": "gomod", "Cargo.lock": "cargo", "package-lock.json": "npm"}
+	data, err := os.ReadFile(".github/dependabot.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var config struct {
+		Updates []struct {
+			Ecosystem string `yaml:"package-ecosystem"`
+			Directory string `yaml:"directory"`
+		} `yaml:"updates"`
+	}
+	if err := yaml.Unmarshal(data, &config); err != nil {
+		t.Fatal(err)
+	}
+	covered := map[string]bool{"npm /internal/agent/locked-clients": true}
+	for _, update := range config.Updates {
+		covered[update.Ecosystem+" "+update.Directory] = true
+	}
+	out, err := exec.Command("git", "ls-files", "-z").Output()
+	if err != nil {
+		t.Fatalf("git ls-files: %v", err)
+	}
+	locks := 0
+	for _, file := range strings.Split(string(out), "\x00") {
+		ecosystem, ok := ecosystems[path.Base(file)]
+		if !ok {
+			continue
+		}
+		locks++
+		if key := ecosystem + " " + path.Join("/", path.Dir(file)); !covered[key] {
+			t.Errorf(".github/dependabot.yml has no entry for %s: want %s", file, key)
+		}
+	}
+	if locks < 3 {
+		t.Fatalf("found %d lock files, want go.mod, Cargo.lock and package-lock.json at least", locks)
 	}
 }
 
