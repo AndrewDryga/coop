@@ -3251,10 +3251,11 @@ func removeReappearedDoneTmp(doneDir, except string) {
 			continue
 		}
 		taskDir := filepath.Join(doneDir, entry.Name())
-		if info, err := os.Lstat(taskDir); err != nil || time.Since(info.ModTime()) < doneTmpQuietFor {
+		// tmp/ first: almost no archived task has one, so each costs a single look.
+		if _, err := os.Lstat(filepath.Join(taskDir, "tmp")); err != nil {
 			continue
 		}
-		if _, err := os.Lstat(filepath.Join(taskDir, "tmp")); err != nil {
+		if info, err := os.Lstat(taskDir); err != nil || time.Since(info.ModTime()) < doneTmpQuietFor {
 			continue
 		}
 		if removeTaskTmp(taskDir) == nil {
