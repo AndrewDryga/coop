@@ -796,12 +796,14 @@ func TestARefusedPollSaysWhatTheControllerAnswered(t *testing.T) {
 	const status = "controller worker control plane returned HTTP 400"
 	for answer, want := range map[string]string{
 		`{"error":{"code":"invalid_poll","detail":"the worker speaks worker protocol 2 and the controller speaks 3: update co:op on the worker"}}`: status + ": the worker speaks worker protocol 2 and the controller speaks 3: update co:op on the worker",
-		`{"error":{"code":"unauthorized"}}`:                     status + ": unauthorized",
-		`{"error":{"code":"x","detail":"clear\u001b[2J"}}`:      status,
-		`{"error":"` + strings.Repeat("x", 600) + `"}`:          status,
-		`{"error":{"code":"` + strings.Repeat("x", 600) + `"}}`: status,
-		`<html>bad gateway</html>`:                              status,
-		"":                                                      status,
+		`{"error":{"code":"unauthorized"}}`:                                             status + ": unauthorized",
+		`{"error":{"code":"invalid_poll","detail":"clear\u001b[2J"}}`:                   status + ": invalid_poll",
+		`{"error":{"code":"invalid_poll","detail":"` + strings.Repeat("x", 600) + `"}}`: status + ": invalid_poll",
+		`{"error":{"code":"clear\u001b[2J","detail":"clear\u001b[2J"}}`:                 status,
+		`{"error":"` + strings.Repeat("x", 600) + `"}`:                                  status,
+		`{"error":{"code":"` + strings.Repeat("x", 600) + `"}}`:                         status,
+		`<html>bad gateway</html>`:                                                      status,
+		"":                                                                              status,
 	} {
 		body.Store(answer)
 		_, err := transport.Poll(t.Context(), workerproto.Poll{Version: workerproto.Version, PollRef: "poll:worker-a:1", Worker: hello(time.Now())})

@@ -191,14 +191,13 @@ func controllerReason(body []byte) string {
 	if json.Unmarshal(body, &document) != nil {
 		return ""
 	}
-	reason := document.Error.Detail
-	if reason == "" {
-		reason = document.Error.Code
+	// The code is short and still says something when the detail cannot be printed.
+	for _, reason := range []string{document.Error.Detail, document.Error.Code} {
+		if reason != "" && len(reason) <= 512 && !strings.ContainsFunc(reason, func(r rune) bool { return r < ' ' || r > '~' }) {
+			return ": " + reason
+		}
 	}
-	if reason == "" || len(reason) > 512 || strings.ContainsFunc(reason, func(r rune) bool { return r < ' ' || r > '~' }) {
-		return ""
-	}
-	return ": " + reason
+	return ""
 }
 
 // FetchJobSourceGrant obtains an uncached, job-bound Contents:read grant. The response

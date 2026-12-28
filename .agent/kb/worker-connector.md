@@ -225,11 +225,12 @@ The traps the code does not make obvious:
 - **A quiet network path is bounded on its own, not by the lease.** Every poll renews the lease, so
   it never ends dead work. The HTTP/2 connection is pinged after 15 s of silence and dropped after 15 s
   more (`identity.go`), because a timed-out request does not retire an HTTP/2 connection. A body
-  transfer has no total limit, but one minute without a byte ends it (`watchStall`, `bodies.go`).
+  transfer has no total limit, but the transport timeout (a minute unless configured) without a byte
+  ends it (`watchStall`, `bodies.go`).
 - **A mismatch names the side to update.** `workerproto` words version and unknown-field errors as
   `update co:op on the worker` or `update the controller`. A controller's 400 may carry
-  `{"error":{"code","detail"}}`; the transport prints it (`controllerReason`), and `internal/fleet`
-  sends it. `errClockAhead` does the same for a worker clock past a lease the controller calls live.
+  `{"error":{"code","detail"}}`; the transport prints the detail, or the code when the detail is
+  missing, too long or not plain ASCII (`controllerReason`), and `internal/fleet` sends it. `errClockAhead` does the same for a worker clock past a lease the controller calls live.
 - **Event acknowledgements settle per session.** One refused acknowledgement does not stop the others.
   An event whose payload `publicActivityPayload` refuses crosses in its place with no payload, first in
   its batch, because a controller may require that kind's payload and refuses a batch whole (Ryker does
