@@ -84,31 +84,32 @@ func PublishChangedLFS(ctx context.Context, source, repository, tree string, nam
 // since a later push sends them all. A payload neither store has is left to Git LFS, whose server
 // may have it. Blobs are read as pointers whatever the attributes say, and each payload is checked
 // against its pointer's hash and size. A source with no LFS store costs one look at its folder.
-func CopyLandedLFS(ctx context.Context, source, repository, from, to string) error {
+// elsewhere is the storage the project's Git LFS reads when payloads could not go there (landedLFS).
+func CopyLandedLFS(ctx context.Context, source, repository, from, to string) (elsewhere string, err error) {
 	if !ValidObjectID(from) || !ValidObjectID(to) {
-		return errors.New("invalid LFS landing range")
+		return "", errors.New("invalid LFS landing range")
 	}
 	payloads, err := openLFSMetadata(source)
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer payloads.Close()
 	if _, err := payloads.Lstat(filepath.Join("lfs", "objects")); errors.Is(err, os.ErrNotExist) {
-		return nil
+		return "", nil
 	}
-	store, err := openLFSMetadata(repository)
+	store, err := openLandedLFS(ctx, repository)
 	if err != nil {
-		return err
+		return "", err
 	}
-	defer store.Close()
+	defer store.root.Close()
 	blobs, err := startLFSReader(ctx, repository, "cat-file", "--batch")
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer blobs.close()
 	log, err := GitCommand(ctx, repository, "log", "-m", "--raw", "-z", "--no-abbrev", "--no-renames", "--format=", from+".."+to, "--")
 	if err != nil {
-		return err
+		return "", err
 	}
 	seen := map[string]bool{}
 	header := ""
@@ -138,9 +139,10 @@ func CopyLandedLFS(ctx context.Context, source, repository, from, to string) err
 		if _, err := payloads.Lstat(lfsMetadataObjectPath(oid)); errors.Is(err, os.ErrNotExist) {
 			return nil
 		}
-		return ensureLFSObject(ctx, store, LFSPointer{OID: oid, Size: size}, []string{source})
+		elsewhere = store.elsewhere
+		return ensureLFSObjectAt(ctx, store.root, store.object(oid), LFSPointer{OID: oid, Size: size}, []string{source})
 	})
-	return errors.Join(err, ctx.Err())
+	return elsewhere, errors.Join(err, ctx.Err())
 }
 
 // HydrateLandedLFS replaces the pointers that a checkout from one commit to the other wrote into
@@ -163,23 +165,29 @@ func HydrateLandedLFS(ctx context.Context, repository, from, to string) (missing
 		return nil, err
 	}
 	defer files.Close()
-	store, err := openLFSMetadata(repository)
-	if err != nil {
-		return nil, err
-	}
-	defer store.Close()
+	var store landedLFS // opened at the first pointer: storage on a disk that is away matters to no other merge
+	defer func() {
+		if store.root != nil {
+			_ = store.root.Close()
+		}
+	}()
 	var written strings.Builder
 	err = visitSelectedLFSPointers(ctx, repository, to, names, func(pointer LFSPointer) error {
 		info, err := files.Lstat(pointer.Path)
 		if err != nil || requireLFSPointer(files, pointer, info) != nil {
 			return nil
 		}
-		object := lfsMetadataObjectPath(pointer.OID)
-		if !lfsFileMatches(ctx, store, object, pointer) {
+		if store.root == nil {
+			if store, err = openLandedLFS(ctx, repository); err != nil {
+				return err
+			}
+		}
+		object := store.object(pointer.OID)
+		if !lfsFileMatches(ctx, store.root, object, pointer) {
 			missing = append(missing, pointer.Path)
 			return nil
 		}
-		if err := copyLFSFile(ctx, store, object, files, pointer.Path, pointer.Mode, pointer,
+		if err := copyLFSFile(ctx, store.root, object, files, pointer.Path, pointer.Mode, pointer,
 			func() error { return requireLFSPointer(files, pointer, info) }); err != nil {
 			return err
 		}
@@ -467,7 +475,12 @@ func CopyLFSObjects(ctx context.Context, repository, commit string, sources ...s
 }
 
 func ensureLFSObject(ctx context.Context, root *os.Root, pointer LFSPointer, sources []string) error {
-	object := lfsMetadataObjectPath(pointer.OID)
+	return ensureLFSObjectAt(ctx, root, lfsMetadataObjectPath(pointer.OID), pointer, sources)
+}
+
+// ensureLFSObjectAt is ensureLFSObject for a payload kept at object in root; the sources use Git
+// LFS's own layout.
+func ensureLFSObjectAt(ctx context.Context, root *os.Root, object string, pointer LFSPointer, sources []string) error {
 	if lfsFileMatches(ctx, root, object, pointer) {
 		return nil
 	}
@@ -480,7 +493,7 @@ func ensureLFSObject(ctx context.Context, root *os.Root, pointer LFSPointer, sou
 		if err != nil {
 			return err
 		}
-		err = copyLFSFile(ctx, sourceRoot, object, root, object, 0600, pointer, nil)
+		err = copyLFSFile(ctx, sourceRoot, lfsMetadataObjectPath(pointer.OID), root, object, 0600, pointer, nil)
 		_ = sourceRoot.Close()
 		if err == nil {
 			return nil
@@ -513,8 +526,10 @@ func VerifyLFS(ctx context.Context, repository, commit string) error {
 	})
 }
 
-func lfsMetadataObjectPath(oid string) string {
-	return filepath.Join("lfs", "objects", oid[:2], oid[2:4], oid)
+func lfsMetadataObjectPath(oid string) string { return lfsStoredObject("lfs", oid) }
+
+func lfsStoredObject(storage, oid string) string {
+	return filepath.Join(storage, "objects", oid[:2], oid[2:4], oid)
 }
 
 // Native gitfiles and linked worktrees keep LFS in the common metadata store.

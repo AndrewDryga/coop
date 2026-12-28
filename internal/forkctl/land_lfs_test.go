@@ -147,6 +147,53 @@ func viewLFSPayloads(t *testing.T, repo string) []string {
 	return nil
 }
 
+// A project whose Git LFS keeps its files outside .git/lfs finds the merged ones there when the
+// person's global config says so. The project's own config, which a box can write, chooses no folder
+// for co:op to write to: the merge names it instead.
+func TestMergePutsLFSPayloadsInTheTrustedStorage(t *testing.T) {
+	for _, scope := range []string{"--global", "--local"} {
+		t.Run(scope, func(t *testing.T) {
+			repo := initRepo(t)
+			ws, err := forkspace.Setup(repo, "art")
+			if err != nil {
+				t.Fatal(err)
+			}
+			pointer, object := lfsPointer("payload")
+			writeTaskFile(t, filepath.Join(ws, object), "payload")
+			writeTaskFile(t, filepath.Join(ws, ".gitattributes"), "*.bin filter=lfs -text\n")
+			writeTaskFile(t, filepath.Join(ws, "art.bin"), pointer)
+			git(t, ws, "add", ".gitattributes", "art.bin")
+			git(t, ws, "commit", "-qm", "art")
+			installLFSFilter(t, repo)
+			storage := filepath.Join(t.TempDir(), "store")
+			git(t, repo, "config", scope, "lfs.storage", storage)
+
+			said := captureStderr(t, func() {
+				if landed, err := mergeOneForTest(t, &Control{cfg: &config.Config{}}, repo, "", "art", true); err != nil || !landed {
+					t.Fatalf("merge = %v, %v", landed, err)
+				}
+			})
+			inDefault, inStorage := filepath.Join(repo, object), filepath.Join(storage, strings.TrimPrefix(object, filepath.Join(".git", "lfs")))
+			want, none := inStorage, inDefault
+			if scope == "--local" {
+				want, none = inDefault, storage
+			}
+			if got := readLanded(t, want); got != "payload" {
+				t.Errorf("%s holds %q", want, got)
+			}
+			if _, err := os.Lstat(none); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("the merge also wrote %s: %v", none, err)
+			}
+			if got := readLanded(t, filepath.Join(repo, "art.bin")); got != "payload" {
+				t.Errorf("the merged file holds %q, not its payload", got)
+			}
+			if warned := strings.Contains(said, storage); warned != (scope == "--local") {
+				t.Errorf("the merge said:\n%s", said)
+			}
+		})
+	}
+}
+
 // Without an lfs filter in a config Coop trusts the files stay pointers, but the payloads must not
 // go with the fork.
 func TestMergeKeepsLFSPayloadsWithoutAGlobalFilter(t *testing.T) {

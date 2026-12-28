@@ -845,7 +845,9 @@ git push
 <p>If a merge commit in the fork holds a change that is in none of its other commits, such as an edit
 made while resolving a conflict, the merge stops and says how to keep it.</p>
 <p>The merge also copies the Git LFS files that the fork&#39;s commits add or change into your
-checkout&#39;s <code>.git/lfs</code>, so <code>git lfs push</code> can send them.</p>
+checkout&#39;s <code>.git/lfs</code>, so <code>git lfs push</code> can send them. If your global Git config sets
+<code>lfs.storage</code>, they go there. co:op doesn&#39;t write to an <code>lfs.storage</code> set in the project&#39;s own config,
+because a box can change that file. The merge names the folder, and you copy the files there.</p>
 <h3 id="files-that-run-on-your-computer">Files that run on your computer</h3>
 <p>Some files run a command on your computer the next time you do something routine. Before it asks,
 <code>coop fork merge</code> lists the ones the fork&#39;s commits add or change, each with what runs it:</p>

@@ -54,6 +54,43 @@ func QualifyDefaultLFSStorage(ctx context.Context, repository string) error {
 	return fmt.Errorf("isolated forks require the default common-directory LFS cache; %s selects lfs.storage — existing work is unchanged", canonical)
 }
 
+// landedLFS is where a merge puts the Git LFS payloads it brings: storage inside root. elsewhere is
+// the lfs.storage the project's Git LFS reads instead, when co:op does not write there.
+type landedLFS struct {
+	root               *os.Root
+	storage, elsewhere string
+}
+
+func (s landedLFS) object(oid string) string { return lfsStoredObject(s.storage, oid) }
+
+// openLandedLFS opens the storage repository's own Git LFS uses, so it finds the payloads a merge
+// brings. A box can write the repository's config, so it must not choose where co:op writes: only
+// an lfs.storage from the person's global config is followed, and one that leads anywhere the
+// checkout holds is not. Any other custom storage leaves the payloads in the default place.
+func openLandedLFS(ctx context.Context, repository string) (landedLFS, error) {
+	store := landedLFS{storage: "lfs"}
+	used, _, err := gitConfigContext(ctx, repository, "lfs.storage")
+	if err != nil {
+		return store, fmt.Errorf("read lfs.storage: %w", err)
+	}
+	trusted := used != "" && used == GlobalGitConfig("--get", "lfs.storage")
+	switch {
+	case trusted && filepath.IsAbs(used) && !within(used, repository):
+		if err := os.MkdirAll(used, 0o700); err != nil {
+			return store, err
+		}
+		store.storage = "."
+		store.root, err = os.OpenRoot(used)
+		return store, err
+	case trusted && filepath.IsLocal(used): // Git LFS resolves it in the git dir
+		store.storage = used
+	case filepath.Clean(used) != "lfs":
+		store.elsewhere = used
+	}
+	store.root, err = openLFSMetadata(repository)
+	return store, err
+}
+
 type lfsConfigOutput struct{ bytes.Buffer }
 
 func (output *lfsConfigOutput) Write(data []byte) (int, error) {

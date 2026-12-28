@@ -763,7 +763,9 @@ If a merge commit in the fork holds a change that is in none of its other commit
 made while resolving a conflict, the merge stops and says how to keep it.
 
 The merge also copies the Git LFS files that the fork's commits add or change into your
-checkout's `.git/lfs`, so `git lfs push` can send them.
+checkout's `.git/lfs`, so `git lfs push` can send them. If your global Git config sets
+`lfs.storage`, they go there. co:op doesn't write to an `lfs.storage` set in the project's own config,
+because a box can change that file. The merge names the folder, and you copy the files there.
 
 ### Files that run on your computer
 

@@ -1407,7 +1407,8 @@ func (c *Control) FastForwardParent(repo, ws, name string, update ForkUpdate) er
 // at from.
 func fastForward(repo, ws, name, from, head string) error {
 	ctx := context.Background()
-	if err := forkspace.CopyLandedLFS(ctx, ws, repo, from, head); err != nil {
+	elsewhere, err := forkspace.CopyLandedLFS(ctx, ws, repo, from, head)
+	if err != nil {
 		return fmt.Errorf("%s: could not copy the fork's Git LFS files into %s — nothing landed: %w", name, repo, err)
 	}
 	// Under the trusted view Git LFS finds no payload and fails the checkout partway, so it leaves the
@@ -1419,6 +1420,10 @@ func fastForward(repo, ws, name, from, head string) error {
 	}
 	out, err := merge.CombinedOutput()
 	if err = forkspace.GitStalled(merge, err); err == nil {
+		if elsewhere != "" {
+			ui.Warn("the fork's Git LFS files are in the project's .git/lfs, not in its lfs.storage (%s): co:op follows only the one in your global Git config, since a box can change the project's — copy .git/lfs/objects there before git lfs push",
+				ui.SafeInline(elsewhere))
+		}
 		return nil
 	}
 	if forkspace.GitOut(repo, "rev-parse", "HEAD") != from {
