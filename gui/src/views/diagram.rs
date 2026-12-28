@@ -1,4 +1,4 @@
-//! Mermaid flowcharts and sequence diagrams, drawn. Any other diagram, and one that uses more of
+//! Mermaid flowcharts, state diagrams and sequence diagrams, drawn. Any other diagram, and one that uses more of
 //! the language than is read here, stays the code it was written as.
 
 use gpui::{Bounds, Div, FontWeight, Hsla, PathBuilder, Pixels, Point, Window, canvas, div, point, prelude::*, px};
@@ -19,6 +19,9 @@ enum Shape {
     Round,
     Pill,
     Diamond,
+    /// Where a state diagram starts, a filled dot, and where it ends, a dot in a ring.
+    Start,
+    End,
 }
 
 #[derive(Clone, Debug)]
@@ -193,6 +196,81 @@ impl Flow {
     }
 }
 
+/// A state diagram as the flowchart it is: states in rounded boxes, a transition as an arrow with
+/// its event. One with states inside a state, notes, forks or parallel parts stays code.
+fn states(text: &str) -> Option<Flow> {
+    let mut lines = statements(text);
+    if !matches!(lines.next()?, "stateDiagram" | "stateDiagram-v2") {
+        return None;
+    }
+    let mut flow = Flow::default();
+    // A state by its name, and the two marks `[*]` stands for by where it is written.
+    fn state(flow: &mut Flow, name: &str, from: bool) -> Option<usize> {
+        let name = name.split(":::").next()?.trim();
+        let (id, shape) = match (name, from) {
+            ("[*]", true) => ("[*] start", Shape::Start),
+            ("[*]", false) => ("[*] end", Shape::End),
+            _ if name.starts_with(char::is_alphanumeric) && name.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '-') => (name, Shape::Round),
+            _ => return None,
+        };
+        Some(flow.nodes.iter().position(|n| n.id == id).unwrap_or_else(|| {
+            let lines = if shape == Shape::Round { vec![id.to_string()] } else { Vec::new() };
+            flow.nodes.push(Node { id: id.into(), lines, shape });
+            flow.nodes.len() - 1
+        }))
+    }
+    for line in lines {
+        let first = line.split_whitespace().next()?;
+        if matches!(first, "classDef" | "class" | "hide") {
+            continue;
+        }
+        if first == "direction" {
+            (flow.sideways, flow.flipped) = match line.split_whitespace().nth(1)? {
+                "TB" | "TD" => (false, false),
+                "BT" => (false, true),
+                "LR" => (true, false),
+                "RL" => (true, true),
+                _ => return None,
+            };
+        } else if let Some((from, rest)) = line.split_once("-->") {
+            let (to, says) = rest.split_once(':').unwrap_or((rest, ""));
+            let (a, b) = (state(&mut flow, from, true)?, state(&mut flow, to, false)?);
+            let says = wrapped(says).join(" ");
+            if a == b {
+                // A state that leads to itself says so on a line of its own: no arrow turns back.
+                flow.nodes[a].lines.push(format!("↻ {says}").trim_end().to_string());
+            } else {
+                flow.links.push(Link { from: a, to: b, says, arrow: true, back: false, dotted: false, thick: false });
+            }
+        } else if first == "state" {
+            // `state "Words" as name`, and a choice, drawn as the diamond a flowchart has.
+            let rest = line["state".len()..].trim();
+            if let Some(rest) = rest.strip_prefix('"') {
+                // text: Mermaid's own syntax, `state "Words" as name`
+                let (words, name) = rest.split_once("\" as ")?;
+                let at = state(&mut flow, name, true)?;
+                flow.nodes[at].lines = wrapped(words);
+            } else if let Some(name) = rest.strip_suffix("<<choice>>") {
+                let at = state(&mut flow, name, true)?;
+                (flow.nodes[at].lines, flow.nodes[at].shape) = (vec![String::new()], Shape::Diamond);
+            } else {
+                return None;
+            }
+        } else if let Some((name, words)) = line.split_once(':') {
+            // `name : words` is what the state's box says.
+            let at = state(&mut flow, name, true)?;
+            flow.nodes[at].lines = wrapped(words);
+        } else {
+            // A bare name is a state with nothing leading to it yet; anything else is not read.
+            state(&mut flow, line, true).filter(|at| flow.nodes[*at].shape == Shape::Round)?;
+        }
+        if flow.nodes.len() > MOST_NODES || flow.links.len() > MOST_LINES {
+            return None;
+        }
+    }
+    (!flow.links.is_empty()).then_some(flow)
+}
+
 /// The arrow between two nodes, with its label.
 fn link(rest: &mut &str) -> Option<Link> {
     let text = rest.trim_start();
@@ -245,6 +323,7 @@ impl Node {
         match self.shape {
             Shape::Diamond => (w * 1.3 + 16., h * 1.5 + 8.),
             Shape::Pill => (w + 12., h),
+            Shape::Start | Shape::End => (16., 16.),
             _ => (w.max(48.), h),
         }
     }
@@ -632,7 +711,16 @@ fn draw_flow(flow: &Flow) -> Div {
     }
     for (node, &(x, y, w, h)) in flow.nodes.iter().zip(&placed.nodes) {
         let label = words(&node.lines, x, y, w, h);
-        if node.shape == Shape::Diamond {
+        if matches!(node.shape, Shape::Start | Shape::End) {
+            let dot = |size: f32| div().absolute().left(px(x - size / 2.)).top(px(y - size / 2.)).size(px(size)).rounded_full();
+            over.push(match node.shape {
+                Shape::Start => dot(12.).bg(ink()),
+                _ => dot(16.).border_1().border_color(ink()),
+            });
+            if node.shape == Shape::End {
+                over.push(dot(8.).bg(ink()));
+            }
+        } else if node.shape == Shape::Diamond {
             let corners = vec![(x, y - h / 2.), (x + w / 2., y), (x, y + h / 2.), (x - w / 2., y)];
             let mut edge = corners.clone();
             edge.push(corners[0]);
@@ -765,7 +853,7 @@ pub fn draw(text: &str) -> Option<Div> {
     if text.len() > MOST_TEXT {
         return None;
     }
-    Flow::parse(text).map(|f| draw_flow(&f)).or_else(|| Sequence::parse(text).map(|s| draw_sequence(&s)))
+    Flow::parse(text).or_else(|| states(text)).map(|f| draw_flow(&f)).or_else(|| Sequence::parse(text).map(|s| draw_sequence(&s)))
 }
 
 #[cfg(test)]
@@ -814,6 +902,24 @@ mod tests {
                 let (from, end) = (placed.nodes[l.from], points[0]);
                 assert!((from.0 - end.0).abs() <= from.2 / 2. + 15. && (from.1 - end.1).abs() <= from.3 / 2. + 15., "{text}: a link starts at its node");
             }
+        }
+    }
+
+    #[test]
+    fn a_state_diagram_is_read_as_a_flowchart() {
+        let f = states("stateDiagram-v2\n  direction LR\n  %% the task's life\n  [*] --> Todo\n  Todo --> InProgress: claim\n  state \"Waits for an answer\" as Blocked\n  InProgress --> Blocked : block\n  Blocked --> Todo: unblock\n  InProgress --> InProgress: retry\n  InProgress --> Done\n  Done --> [*]").expect("read");
+        assert!(f.sideways);
+        let names: Vec<(&str, Shape)> = f.nodes.iter().map(|n| (n.id.as_str(), n.shape)).collect();
+        assert_eq!(names, [("[*] start", Shape::Start), ("Todo", Shape::Round), ("InProgress", Shape::Round), ("Blocked", Shape::Round), ("Done", Shape::Round), ("[*] end", Shape::End)]);
+        assert_eq!(f.nodes[3].lines, ["Waits for an answer"]);
+        // A state that leads to itself keeps the event in its box.
+        assert_eq!(f.nodes[2].lines, ["InProgress", "↻ retry"]);
+        let links: Vec<(usize, usize, &str)> = f.links.iter().map(|l| (l.from, l.to, l.says.as_str())).collect();
+        assert_eq!(links, [(0, 1, ""), (1, 2, "claim"), (2, 3, "block"), (3, 1, "unblock"), (2, 4, ""), (4, 5, "")]);
+        assert!(draw("stateDiagram\nA --> B").is_some());
+        // What is not read whole stays the code it was written as.
+        for text in ["stateDiagram-v2", "stateDiagram-v2\nstate A {\n  B --> C\n}", "stateDiagram-v2\nA --> B\nnote right of A: why", "stateDiagram-v2\nstate f <<fork>>\nA --> f", "stateDiagram-v2\nA --> B\n--\nC --> D", "stateDiagram-v2\nMy state --> B"] {
+            assert!(draw(text).is_none(), "{text}");
         }
     }
 

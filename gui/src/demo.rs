@@ -71,6 +71,24 @@ fn task(day: &str, title: &str, state: TaskState, done: u32, total: u32) -> Task
     }
 }
 
+/// A plan as an agent writes one for a task: what the person gets, what is decided, the steps
+/// and what stays open.
+fn plan_for(title: &str) -> String {
+    format!(
+        "# {title}\n\n## What the person gets\n\nThe behavior the task names, on the page where they look for it, with nothing to set up first.\n\n\
+         ## Decisions made\n\n- The change stays inside the owning package. Nothing outside it learns a new rule.\n\
+         - The old behavior is not kept behind an option. Nobody asked for both.\n\
+         - A failure says what the person can do next, in one sentence.\n\n\
+         ## Steps\n\n- Write the test that fails today for the reported case.\n\
+         - Make the change with the helper the package already has.\n\
+         - Cover the failure path: bad input, a missing record, a person who may not read it.\n\
+         - Run the owner's checks and update the page that names the old behavior.\n\n\
+         ## Open question\n\nA large account can hold 200,000 records. Reading them all first is simpler and takes about 40 MB. \
+         Handling them one at a time uses almost no memory, but a failure halfway leaves half a result.\n\n\
+         ## Not in this task\n\n- A setting to turn it off.\n- The same change for archived records.\n"
+    )
+}
+
 fn docs_for(t: &Task, project: &str) -> TaskDocs {
     let mut subtasks = String::new();
     let steps = [
@@ -107,11 +125,14 @@ fn docs_for(t: &Task, project: &str) -> TaskDocs {
         _ => String::new(),
     };
     TaskDocs {
+        folder: String::new(),
         task: body,
+        spec: plan_for(&t.title),
         state,
         decision: String::new(),
         decision_key: String::new(),
         log: Vec::new(),
+        log_text: String::new(),
         shots: Vec::new(),
         files: Vec::new(),
     }
@@ -2007,16 +2028,19 @@ pub fn add_task(w: &mut World, project: &str, argv: &[String]) -> String {
     }
     t.subtasks = subtasks.lines().filter_map(|s| s.strip_prefix("- [ ] ").map(|s| (false, s.to_string()))).collect();
     t.docs = Some(TaskDocs {
+        folder: String::new(),
         task: format!(
             "# {title}\n\n**Context:** {}\n\n**Acceptance criteria:** {}\n\n**Approach:** {}\n\n## Subtasks\n\n{subtasks}",
             context.join("\n\n"),
             acceptance.join("\n\n"),
             approach.join("\n\n")
         ),
+        spec: String::new(),
         state: String::new(),
         decision: String::new(),
         decision_key: String::new(),
         log: Vec::new(),
+        log_text: String::new(),
         shots: Vec::new(),
         files: Vec::new(),
     });
@@ -3052,11 +3076,14 @@ pub fn describe(w: &mut World, project: &str, id: &str) {
     (t.done, t.total) = (0, steps.len() as u32);
     let list: String = steps.iter().map(|s| format!("- [ ] {s}\n")).collect();
     let mut docs = t.docs.take().unwrap_or(TaskDocs {
+        folder: String::new(),
         task: String::new(),
+        spec: String::new(),
         state: String::new(),
         decision: String::new(),
         decision_key: String::new(),
         log: Vec::new(),
+        log_text: String::new(),
         shots: Vec::new(),
         files: Vec::new(),
     });

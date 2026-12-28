@@ -64,15 +64,22 @@ impl TaskState {
 #[derive(Clone, Default)]
 pub struct TaskDocs {
     pub task: String,
+    /// The task's spec.md: its plan, when it has one. Read with the page that shows the task alone.
+    pub spec: String,
     pub state: String,
     pub decision: String,
     pub decision_key: String,
     /// The task's log.md: what its agents noted as they worked, as `log_entries`, oldest first.
     pub log: Vec<String>,
+    /// The log as written, without its template's comments: the page that shows the task alone
+    /// reads it with its headings and lists, as an agent's plan is often written there.
+    pub log_text: String,
     /// The image files in the task's screenshots/ folder, as paths, in name order.
     pub shots: Vec<String>,
     /// The files in the task's artifacts/ folder, in name order.
     pub files: Vec<Artifact>,
+    /// The task's folder on this Mac: a picture its text names is looked up from here.
+    pub folder: String,
 }
 
 /// A file of a task's or a fork's artifacts, with its size and change time read once with the
@@ -6831,6 +6838,58 @@ fn only_task_derived_fork_names_drop_the_date() {
     assert_eq!(fork_name(dated), dated);
     assert_eq!(fork_name_from_task(dated), "release");
     assert_eq!(fork_name_from_task("auth-cleanup"), "auth-cleanup");
+}
+
+/// Which file of the open task the Tasks page shows while the board is hidden.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum TaskFile {
+    #[default]
+    Task,
+    Plan,
+    Log,
+    State,
+    Decision,
+    Screens,
+}
+
+impl TaskFile {
+    pub const ALL: [TaskFile; 6] =
+        [TaskFile::Task, TaskFile::Plan, TaskFile::Log, TaskFile::State, TaskFile::Decision, TaskFile::Screens];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            TaskFile::Task => "Task",
+            TaskFile::Plan => "Plan",
+            TaskFile::Log => "Log",
+            TaskFile::State => "State",
+            TaskFile::Decision => "Decision",
+            TaskFile::Screens => "Screens",
+        }
+    }
+
+    /// The file's name in the task's folder, as the segment's tooltip says it.
+    pub fn file(self) -> &'static str {
+        match self {
+            TaskFile::Task => "task.md",
+            TaskFile::Plan => "spec.md",
+            TaskFile::Log => "log.md",
+            TaskFile::State => "state.md",
+            TaskFile::Decision => "decision.md",
+            TaskFile::Screens => "screenshots/",
+        }
+    }
+
+    /// Whether the task has this file with something in it. Every task has its task.md.
+    pub fn has(self, docs: &TaskDocs) -> bool {
+        match self {
+            TaskFile::Task => true,
+            TaskFile::Plan => !docs.spec.trim().is_empty(),
+            TaskFile::Log => !docs.log.is_empty() || !docs.log_text.trim().is_empty(),
+            TaskFile::State => !docs.state.trim().is_empty(),
+            TaskFile::Decision => !docs.decision.trim().is_empty(),
+            TaskFile::Screens => !docs.shots.is_empty(),
+        }
+    }
 }
 
 /// How the Tasks board is arranged: a column per state, per project or per label.

@@ -485,6 +485,28 @@ Search covers the whole task archive, including cards beyond the first page. Whe
 queues use the same task ID, the cards show their queue and actions use that queue.
 If a selection would still be ambiguous, run the queues separately.
 
+A paragraph or list item of the open task's text has the reply mark an agent's message has, after
+its last line. A press quotes it above the draft in the message box at the panel's foot and moves
+the keyboard there; nothing is sent. Words selected in the text are quoted with Return or
+**Reply to selection**, as in a conversation.
+
+While a task is open, the button beside the page title (⌘\, the one that hides Review's list)
+hides the board. The task's file takes its place as a page, under a switch that picks **Task**
+(task.md), **Plan** (spec.md), **Log**, **State**, **Decision** or **Screens**; a file the task
+does not have has no segment. **Screens** shows the task's screenshots large, a view's before and
+after picture side by side. The task's panel stays on the right with its conversation and message
+box. Its text and its screenshots move to the page, so the panel's first section is **Details**;
+its **Subtasks** stay in the panel whichever file the page shows. A task's text, in the panel and on the page, draws what an agent's
+message draws: a fenced block with its language's colours and a copy button, a ```` ```mermaid ````
+flowchart, state diagram or sequence diagram as a drawing, a table, an equation between `$$`, and a line of
+pictures such as `![caption](artifacts/plan.png)`, looked up from the task's folder and shown only
+from inside the project's checkout. On the page a line of pictures fills the column, each at its own
+shape and no larger than it is; in the panel and in a message they are small tiles. An `ask`, `actions` or `review` fence in a task file is text:
+only a conversation makes those live. The button again, or
+Escape, brings the board back with the task still open. With no task open the button cannot be
+pressed and says why. `COOP_GUI_TASKS` step `task-page` (or `task-page=plan`) after `open=<title>`
+shows it for `--shot`.
+
 A blocked task's open question (the picked one when there are several) ends with its own answer
 field and **Send answer**, inside the question's card. With several questions the others stay as
 rows above and below the open one. The message box to the task's agent, with the agent row and

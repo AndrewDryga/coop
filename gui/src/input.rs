@@ -410,6 +410,11 @@ impl TextInput {
         self
     }
 
+    /// Which parts of this reader carry a reply mark.
+    pub fn replies(&self) -> Replies {
+        self.replies
+    }
+
     /// Sets which parts of this reader carry a reply mark.
     pub fn set_replies(&mut self, replies: Replies, cx: &mut Context<Self>) {
         if self.replies != replies {

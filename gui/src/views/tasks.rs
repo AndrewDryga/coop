@@ -165,18 +165,55 @@ struct Doc<'a> {
     kind: usize,
     slot: usize,
     next: std::cell::Cell<usize>,
+    /// Whether its paragraphs carry the reply mark an agent's message has: the open task's files
+    /// do, and the quote goes to the message box at the panel's foot.
+    replies: bool,
+    /// The widest a block of its text runs: the panel's measure, or a page's.
+    measure: f32,
+    /// The folder a picture its text names is looked up from, and the checkout that picture
+    /// must stay within. Empty for text that shows no pictures.
+    dir: String,
+    root: String,
 }
+
+/// The measure of a task's file with the Tasks page to itself: wider than a panel's text, and
+/// still a line a person reads without losing its start.
+const PAGE_MEASURE: f32 = 680.;
+/// The width of the column a task's pictures have on that page.
+const SCREENS_MEASURE: f32 = 880.;
+/// A screenshot tile's height and the views a row holds: in a side panel, in the Screens view,
+/// and on the page an open task has to itself, where a view's two pictures fill the row.
+pub const SHOTS_PANEL: (f32, u16) = (128., 1);
+const SHOTS_FEED: (f32, u16) = (170., 2);
+const SHOTS_PAGE: (f32, u16) = (250., 1);
 
 impl<'a> Doc<'a> {
     /// A document of the open task: `part` is which one, such as its description.
     fn of_task(shell: &'a Shell, project: &str, id: &str, part: &str) -> Self {
         shell.keep_doc_readers(project, id);
-        Doc { shell, kind: crate::ui::DOC_READERS, slot: Self::slot(&(project, id, part)), next: Default::default() }
+        Doc { shell, kind: crate::ui::DOC_READERS, slot: Self::slot(&(project, id, part)), next: Default::default(), replies: true, measure: theme::MEASURE, dir: String::new(), root: String::new() }
+    }
+
+    /// The document as a page of its own, not a panel's section: a wider measure, and a fact's
+    /// key set as the heading it is in the file.
+    fn page(mut self) -> Self {
+        self.measure = PAGE_MEASURE;
+        self
+    }
+
+    /// The task's folder and its project's checkout: its text then shows the pictures it names.
+    fn within(mut self, folder: &str, checkout: &str) -> Self {
+        (self.dir, self.root) = (folder.to_string(), checkout.to_string());
+        self
+    }
+
+    fn is_page(&self) -> bool {
+        self.measure > theme::MEASURE
     }
 
     /// A note in a conversation, which stays as long as the conversation's own messages do.
     fn of_note(shell: &'a Shell, thread: usize, ix: usize) -> Self {
-        Doc { shell, kind: thread, slot: ix + (1 << 41), next: Default::default() }
+        Doc { shell, kind: thread, slot: ix + (1 << 41), next: Default::default(), replies: false, measure: theme::MEASURE, dir: String::new(), root: String::new() }
     }
 
     fn slot(of: &impl std::hash::Hash) -> usize {
@@ -187,8 +224,22 @@ impl<'a> Doc<'a> {
     }
 
     fn read(&self, rich: &crate::markdown::Rich, cx: &mut Context<Shell>) -> gpui::Entity<crate::input::TextInput> {
+        self.read_as(rich, crate::input::Replies::No, cx)
+    }
+
+    /// `read` for a paragraph or a list item: where the document takes replies, it carries the mark.
+    fn para(&self, rich: &crate::markdown::Rich, cx: &mut Context<Shell>) -> gpui::Entity<crate::input::TextInput> {
+        self.read_as(rich, crate::input::Replies::Lines, cx)
+    }
+
+    fn read_as(&self, rich: &crate::markdown::Rich, marks: crate::input::Replies, cx: &mut Context<Shell>) -> gpui::Entity<crate::input::TextInput> {
         let at = self.next.replace(self.next.get() + 1);
-        self.shell.reader((self.kind, self.slot, at), rich, cx)
+        let field = self.shell.reader((self.kind, self.slot, at), rich, cx);
+        // A run keeps its field while the file changes under it, so every run is told each time.
+        if self.replies {
+            field.update(cx, |f, cx| f.set_replies(marks, cx));
+        }
+        field
     }
 
     /// A line of a task file with its marks taken out and what they marked set apart.
@@ -246,6 +297,17 @@ fn starts_block(line: &str) -> bool {
         || t.starts_with('|')
         || t.ends_with(':') && t.len() < 41
         || field_of(t).is_some()
+        || numbered(t)
+        // A line of pictures and an equation are blocks of their own.
+        || t.starts_with("![")
+        || t.starts_with("\\![")
+        || t.starts_with("$$")
+}
+
+/// Whether a line is an item of a numbered list, "1. First" or "2) Second": up to three digits.
+fn numbered(line: &str) -> bool {
+    let digits = line.chars().take_while(char::is_ascii_digit).count();
+    (1..=3).contains(&digits) && (line[digits..].starts_with(". ") || line[digits..].starts_with(") "))
 }
 
 /// `first` with the lines after `*i` that carry it on, as files wrapped at a fixed width have.
@@ -269,8 +331,9 @@ fn stacks(key: &str, value: &str) -> bool {
 /// One block of a task document as it is drawn, with its marks already read.
 #[derive(Debug, PartialEq)]
 pub enum Prose {
-    /// A line of a fenced block.
-    Code(Rich),
+    /// Markdown that is drawn as an agent's message draws it: a fenced block with its fences,
+    /// so code has its colours and a Mermaid diagram is drawn; a line of pictures; an equation.
+    Markdown(String),
     Table { head: Vec<Rich>, rows: Vec<Vec<Rich>>, right: Vec<bool> },
     Quote(Rich),
     Para(Rich),
@@ -297,7 +360,6 @@ fn parse_prose(text: &str, skip_title: bool) -> Vec<Prose> {
             out.push(Prose::Para(line(&std::mem::take(para))));
         }
     };
-    let mut code = false;
     let all: Vec<&str> = text.lines().collect();
     // One file reads one way: its facts sit beside their keys only when every one of them is
     // short. A mix of the two layouts looks like a mistake.
@@ -316,16 +378,36 @@ fn parse_prose(text: &str, skip_title: bool) -> Vec<Prose> {
     while i < all.len() {
         let text = all[i].trim_end();
         i += 1;
-        if text.trim_start().starts_with("```") {
-            flush(&mut out, &mut para);
-            code = !code;
-            continue;
-        }
-        if code {
-            out.push(Prose::Code(Rich::plain(text)));
-            continue;
-        }
         let trimmed = text.trim_start();
+        // A fenced block whole, to its closing fence or the text's end.
+        if trimmed.starts_with("```") {
+            flush(&mut out, &mut para);
+            let from = i - 1;
+            while i < all.len() && !all[i].trim_start().starts_with("```") {
+                i += 1;
+            }
+            i = (i + 1).min(all.len());
+            out.push(Prose::Markdown(all[from..i].join("\n")));
+            continue;
+        }
+        // An equation on lines of its own, and a line that is only pictures.
+        if trimmed.starts_with("$$") {
+            flush(&mut out, &mut para);
+            let from = i - 1;
+            if !(trimmed.len() > 2 && trimmed.trim_end().ends_with("$$")) {
+                while i < all.len() && !all[i].trim_end().ends_with("$$") {
+                    i += 1;
+                }
+                i = (i + 1).min(all.len());
+            }
+            out.push(Prose::Markdown(all[from..i].join("\n")));
+            continue;
+        }
+        if (trimmed.starts_with("![") || trimmed.starts_with("\\![")) && trimmed.trim_end().ends_with(')') {
+            flush(&mut out, &mut para);
+            out.push(Prose::Markdown(trimmed.to_string()));
+            continue;
+        }
         // A table and a quote are drawn as an agent's reply draws them.
         if trimmed.contains('|') && all.get(i).is_some_and(|next| crate::markdown::is_table_rule(next)) {
             flush(&mut out, &mut para);
@@ -375,6 +457,10 @@ fn parse_prose(text: &str, skip_title: bool) -> Vec<Prose> {
         } else if let Some(rest) = trimmed.strip_prefix("- ").or_else(|| trimmed.strip_prefix("* ")) {
             flush(&mut out, &mut para);
             out.push(Prose::Bullet(line(&carried(rest, &all, &mut i))));
+        } else if numbered(trimmed) {
+            // A step of a numbered list is a block of its own, with its number as written.
+            flush(&mut out, &mut para);
+            out.push(Prose::Para(line(&carried(trimmed, &all, &mut i))));
         } else if let Some(heading) = trimmed.strip_suffix(':').filter(|h| h.len() < 40 && !h.contains(": ")) {
             // A line that is only "Options:" heads what follows.
             flush(&mut out, &mut para);
@@ -414,20 +500,25 @@ fn parse_prose(text: &str, skip_title: bool) -> Vec<Prose> {
 /// A task document's blocks, each run of text in a field that can be selected and copied.
 fn draw_prose(blocks: &[Prose], doc: &Doc, cx: &mut Context<Shell>) -> Div {
     let mut out = div().flex().flex_col().font_features(theme::features_read());
-    let mut tables = 0;
+    let (mut tables, mut marked) = (0, 0usize);
+    let measure = px(doc.measure);
     for block in blocks {
         out = match block {
-            Prose::Code(rich) => out.child(
-                div()
-                    .px(px(theme::SPACE_12))
-                    .py(px(theme::SPACE_1))
-                    .bg(theme::inset())
-                    .font_family(MONO)
-                    .type_base()
-                    .line_height(px(theme::LINE_MD)) // looser: code reads line by line
-                    .text_color(theme::body())
-                    .child(doc.read(rich, cx)),
-            ),
+            Prose::Markdown(text) => {
+                use std::hash::{Hash, Hasher};
+                marked += 1;
+                // Fences a conversation turns into questions and buttons are only text here.
+                let text = super::document::plain(text);
+                let mut hash = std::collections::hash_map::DefaultHasher::new();
+                (&text, &doc.dir, &doc.root).hash(&mut hash);
+                // A place of its own among the documents' readers: this document's, then the block's.
+                let key = (doc.kind, (1 << 24) + (doc.slot % (1 << 20)) * 256 + marked % 256);
+                let version = hash.finish();
+                let root = (!doc.root.is_empty()).then_some(doc.root.as_str());
+                let blocks = doc.shell.blocks_in(key, version, &text, &doc.dir, root);
+                let from = root.unwrap_or(&doc.dir);
+                out.child(rich_view(doc.shell, (key, version), &blocks, from, None, None, doc.replies, doc.is_page().then_some(doc.measure), cx).max_w(measure).my(px(theme::SPACE_4)))
+            }
             Prose::Table { head, rows, right } => {
                 tables += 1;
                 let key = format!("doc-table-{}-{}-{tables}", doc.kind, doc.slot);
@@ -437,24 +528,24 @@ fn draw_prose(blocks: &[Prose], doc: &Doc, cx: &mut Context<Shell>) -> Div {
             Prose::Quote(rich) => out.child(
                 div()
                     .mt(px(theme::SPACE_8))
-                    .max_w(px(theme::MEASURE))
+                    .max_w(measure)
                     .flex()
                     .gap(px(theme::SPACE_12))
                     .child(div().w(px(3.)).flex_none().rounded(px(theme::RADIUS_2)).bg(theme::white(0.16))) // wash: a quote's bar
-                    .child(div().flex_1().min_w_0().type_read().text_color(theme::muted()).child(doc.read(rich, cx))),
+                    .child(div().flex_1().min_w_0().type_read().text_color(theme::muted()).child(doc.para(rich, cx))),
             ),
-            Prose::Para(rich) => out.child(div().mt(px(theme::SPACE_8)).max_w(px(theme::MEASURE)).type_read().text_color(theme::body()).child(doc.read(rich, cx))),
+            Prose::Para(rich) => out.child(div().mt(px(theme::SPACE_8)).max_w(measure).type_read().text_color(theme::body()).child(doc.para(rich, cx))),
             Prose::Title(rich) => {
                 let h = doc.read(rich, cx);
-                out.child(reading_heading(1).mt(px(theme::SPACE_6)).child(h))
+                out.child(reading_heading(1).max_w(measure).mt(px(theme::SPACE_6)).child(h))
             }
             Prose::Heading(rich) => {
                 let h = doc.read(rich, cx);
-                out.child(reading_heading(2).mt(px(theme::SPACE_16)).child(h))
+                out.child(reading_heading(2).max_w(measure).mt(px(theme::SPACE_16)).child(h))
             }
             Prose::Subheading(rich) => {
                 let h = doc.read(rich, cx);
-                out.child(reading_heading(3).mt(px(theme::SPACE_12)).child(h))
+                out.child(reading_heading(3).max_w(measure).mt(px(theme::SPACE_12)).child(h))
             }
             Prose::Label(rich) => out.child(
                 div()
@@ -464,23 +555,24 @@ fn draw_prose(blocks: &[Prose], doc: &Doc, cx: &mut Context<Shell>) -> Div {
                     .text_color(theme::muted())
                     .child(doc.read(rich, cx)),
             ),
-            Prose::Check(done, rich) => out.child(subtask_row(*done, doc.read(rich, cx))),
-            Prose::Bullet(rich) => out.child(bullet(doc.read(rich, cx))),
+            Prose::Check(done, rich) => out.child(subtask_row(*done, doc.para(rich, cx)).max_w(measure)),
+            Prose::Bullet(rich) => out.child(bullet(doc.para(rich, cx)).max_w(measure)),
             Prose::Field { key, value, item, stacked } => {
-                let label = section_label(key.clone(), None).flex_none();
-                let value = value.as_ref().map(|v| doc.read(v, cx));
+                // On a page a fact's key is the heading it is in the file, as "Context" in a task.
+                let label = if doc.is_page() && *stacked { reading_heading(2).max_w(measure).child(key.clone()) } else { section_label(key.clone(), None).flex_none() };
+                let value = value.as_ref().map(|v| doc.para(v, cx));
                 if *stacked {
-                    let item = item.as_ref().map(|item| bullet(doc.read(item, cx)));
+                    let item = item.as_ref().map(|item| bullet(doc.para(item, cx)).max_w(measure));
                     out.child(label.mt(px(theme::SPACE_16)))
                         .when_some(value, |d, value| {
-                            d.child(div().mt(px(theme::SPACE_4)).max_w(px(theme::MEASURE)).type_read().text_color(theme::body()).child(value))
+                            d.child(div().mt(px(theme::SPACE_4)).max_w(measure).type_read().text_color(theme::body()).child(value))
                         })
                         .when_some(item, |d, item| d.child(item))
                 } else {
                     out.child(
                         div()
                             .mt(px(theme::SPACE_6))
-                            .max_w(px(theme::MEASURE))
+                            .max_w(measure)
                             .flex()
                             .items_start()
                             .gap(px(theme::SPACE_12))
@@ -1037,6 +1129,12 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
         let rev = th.rev();
         shell.scroll("task-body").follow_chat(&shell.thread_follow, shell.thread_drawn.replace(rev) != rev);
     }
+    // A reply to a paragraph of the task's files, or to words selected in one, is quoted in the
+    // message box at the panel's foot, as a reply to an agent's message is in its conversation.
+    shell.composers.borrow_mut().insert(crate::ui::DOC_READERS, shell.thread_input.clone());
+    if shell.passage.filter(|p| p.0 == crate::ui::DOC_READERS).is_some_and(|p| shell.readers.borrow().get(&p).is_some_and(|(field, _)| field.read(cx).has_selection())) {
+        *shell.passage_box.borrow_mut() = Some(shell.thread_input.clone());
+    }
     let question_ready = !decision_text.trim().is_empty();
     let waiting = t.state == TaskState::Blocked && shell.docs.is_none() && !question_ready;
     // While a question is open the one box at the panel's foot answers it, unless the person
@@ -1104,7 +1202,7 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
             let open_questions = if blocked { decision.map_or(1, |d| d.total.max(1).saturating_sub(d.answered)) } else { 0 };
             let mut parts: Vec<(&'static str, gpui::AnyElement)> = Vec::new();
             // Parsed once for each version of a file, not on every frame.
-            let task_doc = Doc::of_task(shell, &project.name, &t.id, "task");
+            let task_doc = Doc::of_task(shell, &project.name, &t.id, "task").within(&docs.folder, &project.path);
             let task_text = kept_prose(&task_doc, &docs.task, true, |text| split_subtasks(text).0);
             let subtasks_doc = Doc::of_task(shell, &project.name, &t.id, "subtasks");
             let subtasks = kept_prose(&subtasks_doc, &docs.task, false, |text| split_subtasks(text).1);
@@ -1270,13 +1368,14 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
                         .into_any_element(),
                 ));
             }
-            if !docs.shots.is_empty() && t.state == TaskState::Done {
-                let shots = screenshots(shell, &docs.shots, &opened_paths(shell, t), None, cx);
+            // While the task has the page, its pictures are the page's Screens, larger.
+            if !docs.shots.is_empty() && t.state == TaskState::Done && !shell.task_has_page() {
+                let shots = screenshots(shell, &docs.shots, &opened_paths(shell, t), None, SHOTS_PANEL, cx);
                 parts.push(("Screenshots", shots.into_any_element()));
             }
             parts.push((
                 // With nothing written the section holds only the ID and the labels.
-                if task_text.is_empty() { "Details" } else { "The task" },
+                if task_text.is_empty() || shell.task_has_page() { "Details" } else { "The task" },
                 div()
                     .child(
                         action("copy-id")
@@ -1291,14 +1390,14 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
                     )
                     .child(label_field(shell, w, &t.more.labels, false, window, cx).mt(px(theme::SPACE_12)))
                     .children(task_facts(&docs.task).map(|f| f.mt(px(theme::SPACE_12))))
-                    .when(!task_text.is_empty(), |d| d.child(draw_prose(&task_text, &task_doc, cx).mt(px(theme::SPACE_16))))
+                    .when(!task_text.is_empty() && !shell.task_has_page(), |d| d.child(draw_prose(&task_text, &task_doc, cx).mt(px(theme::SPACE_16))))
                     .into_any_element(),
             ));
             if !subtasks.is_empty() {
                 parts.push(("Subtasks", draw_prose(&subtasks, &subtasks_doc, cx).into_any_element()));
             }
-            if !docs.shots.is_empty() && t.state != TaskState::Done {
-                let shots = screenshots(shell, &docs.shots, &opened_paths(shell, t), None, cx);
+            if !docs.shots.is_empty() && t.state != TaskState::Done && !shell.task_has_page() {
+                let shots = screenshots(shell, &docs.shots, &opened_paths(shell, t), None, SHOTS_PANEL, cx);
                 parts.push(("Screenshots", shots.into_any_element()));
             }
             if !docs.files.is_empty() {
@@ -1309,7 +1408,7 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
                 let blocks = kept_prose(&doc, decision_text, false, without_blocks);
                 parts.push(("Decision, answered", draw_prose(&blocks, &doc, cx).into_any_element()));
             }
-            let state_doc = Doc::of_task(shell, &project.name, &t.id, "state");
+            let state_doc = Doc::of_task(shell, &project.name, &t.id, "state").within(&docs.folder, &project.path);
             let state = kept_prose(&state_doc, &docs.state, false, |text| match says_something(text) {
                 true => text.to_string(),
                 false => String::new(),
@@ -1714,7 +1813,7 @@ fn screens_feed(
                         )
                     }),
             )
-            .child(screenshots(shell, &paths, &opened_paths(shell, t), Some((project, id, &t.more.shots, near)), cx).pt(px(theme::SPACE_4)))
+            .child(screenshots(shell, &paths, &opened_paths(shell, t), Some((project, id, &t.more.shots, near)), SHOTS_FEED, cx).pt(px(theme::SPACE_4)))
     });
     div()
         .id("screens-feed")
@@ -2838,6 +2937,9 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
             "A project is a folder with a Git repository. Its tasks show here once you add it.");
         return page_state(none.child(div().mt(px(theme::SPACE_12)).child(add))).into_any_element();
     }
+    if let Some(page) = task_page(shell, w, cx) {
+        return page;
+    }
     if projects.iter().all(|p| !p.loaded) {
         if w.projects_interrupted || projects.iter().any(|p| p.task_warning.is_some()) {
             return page_state(empty_state(Glyph::Failed, "Tasks unavailable",
@@ -3535,6 +3637,89 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
         // The open task's panel is drawn by the window, over its full height (open_detail).
         .when(has_detail(shell, w), |d| d.child(div().w(px(PANEL_WIDTH)).flex_none()))
         .into_any_element()
+}
+
+/// Whether the page that shows a task alone has this file to show. A state.md nobody filled in
+/// says nothing, as in the panel.
+fn page_has(docs: &TaskDocs, file: TaskFile) -> bool {
+    file.has(docs) && (file != TaskFile::State || says_something(&docs.state))
+}
+
+/// The file the Tasks page shows while the open task has it: the picked one, or the task itself
+/// when the task has no such file. `None` while the board is shown.
+fn page_file(shell: &Shell, docs: &TaskDocs) -> Option<TaskFile> {
+    shell.task_has_page().then(|| Some(shell.task_file).filter(|f| page_has(docs, *f)).unwrap_or_default())
+}
+
+/// The open task with the page to itself, in the board's place: one of its files as a page, at
+/// the width text is read at, under a switch that picks the file. Its panel stays on the right
+/// (`open_detail`), with the conversation and the message box a reply here is quoted in.
+fn task_page(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option<gpui::AnyElement> {
+    if !shell.task_has_page() {
+        return None;
+    }
+    let (project, id) = shell.task.as_ref()?;
+    let checkout = w.projects.iter().find(|p| p.name == *project)?;
+    let t = checkout.find_task(id)?;
+    let empty = TaskDocs::default();
+    let docs = shell.docs.as_ref().unwrap_or(&empty);
+    // A file the task does not have has no segment, and the page falls back to the task itself.
+    let has = |f: &TaskFile| page_has(docs, *f);
+    let shown = page_file(shell, docs)?;
+    let files = TaskFile::ALL.into_iter().filter(has).map(|f| {
+        segment(("task-file", f as usize), f.label(), f == shown).tipped(f.file()).on_click(cx.listener(move |this, _, _, cx| {
+            this.task_file = f;
+            this.scroll("task-page").handle.set_offset(point(px(0.), px(0.)));
+            cx.notify();
+        }))
+    });
+    let files: Vec<_> = files.collect();
+    let doc = Doc::of_task(shell, project, id, shown.file()).page().within(&docs.folder, &checkout.path);
+    let log = if docs.log_text.trim().is_empty() { docs.log.join("\n\n") } else { docs.log_text.clone() };
+    let blocks = match shown {
+        // Without its subtasks: the panel beside the page lists them, with their count.
+        TaskFile::Task => kept_prose(&doc, &docs.task, false, |text| split_subtasks(text).0),
+        TaskFile::Screens => Rc::default(),
+        TaskFile::Plan => kept_prose(&doc, &docs.spec, false, str::to_string),
+        TaskFile::Log => kept_prose(&doc, &log, false, str::to_string),
+        TaskFile::State => kept_prose(&doc, &docs.state, false, str::to_string),
+        TaskFile::Decision => kept_prose(&doc, &docs.decision, false, str::to_string),
+    };
+    // The pictures, two views a row as the Screens view draws them, in a wider column than text.
+    let (body, measure) = if shown == TaskFile::Screens {
+        (screenshots(shell, &docs.shots, &opened_paths(shell, t), None, SHOTS_PAGE, cx).into_any_element(), SCREENS_MEASURE)
+    } else {
+        (draw_prose(&blocks, &doc, cx).into_any_element(), PAGE_MEASURE)
+    };
+    Some(
+        div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .flex()
+                    .flex_col()
+                    .px(px(theme::SPACE_28))
+                    // The row the board's own switch has, so the page's top does not move.
+                    .child(div().flex_none().mb(px(theme::SPACE_12)).flex().items_center().child(segmented(files)))
+                    .child(
+                        div()
+                            .id("task-page")
+                            .flex_1()
+                            .min_h_0()
+                            .overflow_y_scroll()
+                            .child(div().pr(px(theme::SPACE_16)).child(div().w_full().max_w(px(measure)).mx_auto().pb(px(theme::SPACE_28)).child(body)))
+                            .scrolled(&shell.scroll("task-page")),
+                    ),
+            )
+            // The open task's panel is drawn by the window, over its full height (open_detail).
+            .child(div().w(px(PANEL_WIDTH)).flex_none())
+            .into_any_element(),
+    )
 }
 
 /// The open task's panel, for the window to place on its right edge from the very top.
@@ -4794,7 +4979,7 @@ fn chosen_pair(shell: &Shell, group: Div) -> Div {
 
 /// A task's screenshots as tiles: each view's picture before the change beside its latest, then
 /// the loose pictures, with an eye on each one opened. A tile opens the viewer on its view's whole
-/// history. `feed` is the Screens view's task, by project and id, with its shots and their seen
+/// history. The tiles have the given height, in that many columns of views. `feed` is the Screens view's task, by project and id, with its shots and their seen
 /// keys: its larger tiles, two views a row, are drawn from small copies of the pictures made for
 /// them as they are now, and the viewer's comments go to the project's agent; a feed row far from
 /// the view draws marks in place of its pictures.
@@ -4803,6 +4988,7 @@ pub fn screenshots(
     shots: &[String],
     opened: &std::collections::HashSet<String>,
     feed: Option<(String, String, &[Shot], bool)>,
+    (tall, columns): (f32, u16),
     cx: &mut Context<Shell>,
 ) -> Div {
     let (views, alone) = shot_views(shots);
@@ -4830,7 +5016,7 @@ pub fn screenshots(
         // A picture the app does not decode says why in its tile. One only waiting for its
         // thumbnail shows the mark alone.
         let refused = if source.is_none() { crate::picture::check(std::path::Path::new(path)).err() } else { None };
-        screenshot_tile(id, source, if feed.is_some() { 170. } else { 128. })
+        screenshot_tile(id, source, tall)
             .when_some(refused, |d, why| d.child(picture_refused(why).absolute().top_0().left_0()))
             .on_click(cx.listener(move |this, _, _, cx| match &of {
                 Some((project, id)) => {
@@ -4859,7 +5045,7 @@ pub fn screenshots(
                 )
             })
     };
-    let mut out = div().pt(px(theme::SPACE_12)).gap_x(px(theme::SPACE_32)).gap_y(px(theme::SPACE_16)).map(|d| if feed.is_some() { d.grid().grid_cols(2) } else { d.flex().flex_col() });
+    let mut out = div().pt(px(theme::SPACE_12)).gap_x(px(theme::SPACE_32)).gap_y(px(theme::SPACE_16)).map(|d| if columns > 1 { d.grid().grid_cols(columns) } else { d.flex().flex_col() });
     for (i, view) in views.iter().enumerate() {
         let set = Rc::new(view.all());
         // The current result on the right; on the left what it replaced: the picture from
@@ -4875,7 +5061,6 @@ pub fn screenshots(
         let compare = from.is_some().then(|| {
             let right = (1..set.len()).find(|at| !opened.contains(&set[*at])).unwrap_or(last);
             let (set, of, what) = (set.clone(), feed.as_ref().map(|(project, id, ..)| (project.clone(), id.clone())), view.what.clone());
-            let tall = if feed.is_some() { 170. } else { 128. };
             crate::controls::icon_button(SharedString::from(format!("shot-compare-{i}")), Glyph::Diff, "Compare before and after")
                 .flex_none()
                 .mt(px((tall - theme::HEIGHT_REGULAR) / 2.))
@@ -6207,6 +6392,9 @@ fn quote_bar(color: gpui::Hsla) -> Div {
 
 /// Markdown blocks as they are read: writing that can be selected, headings by size, framed
 /// code with a copy button, tables as a grid, quotes behind a bar, check lists and rules.
+/// With `column`, on a page of its own, a line of pictures fills that width, each at its own
+/// shape and no larger than it is, where a message shows small tiles.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn rich_view(
     shell: &Shell,
     (key, version): ((usize, usize), u64),
@@ -6215,6 +6403,7 @@ pub(super) fn rich_view(
     asking: Option<&std::sync::Arc<crate::acp::Thread>>,
     answered: Option<&[crate::markdown::Answer]>,
     reply: bool,
+    column: Option<f32>,
     cx: &mut Context<Shell>,
 ) -> Div {
     use crate::input::Replies;
@@ -6614,10 +6803,19 @@ pub(super) fn rich_view(
                 for (k, (((caption, file), why), picture)) in shots.iter().zip(&held).zip(&read).enumerate() {
                     let all = files.clone();
                     let at = all.iter().position(|f| f == file).unwrap_or(0);
-                    let frame = div().w_full().h(px(112.)).rounded(px(theme::RADIUS_8)).overflow_hidden().border_1().border_color(theme::ring()).bg(theme::inset());
+                    // On a page the pictures of a line share the column; in a message each is a small tile.
+                    let (wide, tall) = match (column, picture) {
+                        (Some(column), Ok(picture)) => {
+                            let (w, h) = (picture.measured.size.0.max(1) as f32, picture.measured.size.1 as f32);
+                            let share = ((column - (shots.len() as f32 - 1.) * theme::SPACE_12) / shots.len() as f32).floor().min(w).max(176.);
+                            (share, (share * h / w).clamp(112., 460.))
+                        }
+                        _ => (176., 112.),
+                    };
+                    let frame = div().w_full().h(px(tall)).rounded(px(theme::RADIUS_8)).overflow_hidden().border_1().border_color(theme::ring()).bg(theme::inset());
                     row = row.child(
                         action_if(("reply-shot", uid + k), why.is_none())
-                            .w(px(176.))
+                            .map(|d| if column.is_some() { d.flex_1().min_w(px(176.)).max_w(px(wide)) } else { d.w(px(wide)) })
                             .flex()
                             .flex_col()
                             .gap(px(theme::SPACE_6))
@@ -7911,7 +8109,7 @@ pub fn said(
                     *shell.passage_box.borrow_mut() = Some(composer.clone());
                 }
                 shell.composers.borrow_mut().insert(key, composer.clone());
-                rich_view(shell, ((key, ix), version), &blocks, &thread.spec.dir, asking, answered.get(&ix).map(|a| a.as_slice()), true, cx)
+                rich_view(shell, ((key, ix), version), &blocks, &thread.spec.dir, asking, answered.get(&ix).map(|a| a.as_slice()), true, None, cx)
                     // A message that offers its own answer already has the button for it.
                     .when(blocked && !busy && !blocks.iter().any(|b| matches!(b, crate::markdown::Block::Actions(o) if o.iter().any(|(kind, _)| kind == "answer"))), |d| d.child(as_answer(ix, text, cx)))
                     .into_any_element()
@@ -7997,7 +8195,7 @@ pub fn said(
                                     .border_l_1()
                                     .border_color(theme::white(0.10)) // wash: the line that ties a step's detail to it
                                     .type_base()
-                                    .child(rich_view(shell, (dkey, version), &blocks, &thread.spec.dir, None, None, false, cx)),
+                                    .child(rich_view(shell, (dkey, version), &blocks, &thread.spec.dir, None, None, false, None, cx)),
                             );
                         }
                     }
@@ -11568,6 +11766,7 @@ impl Shell {
         self.label_input.update(cx, |i, cx| i.set_text("", cx));
         self.task = None;
         self.docs = None;
+        self.task_wide = false;
         self.keep_doc_readers("", "");
         cx.notify();
     }
@@ -11783,6 +11982,21 @@ mod prose_tests {
         // Another document of the same task keeps its own blocks.
         kept(&cache, 8, &changed, true, |text| split_subtasks(text).0);
         assert!(std::rc::Rc::ptr_eq(&now, &kept(&cache, 7, &changed, false, made)));
+    }
+
+    #[test]
+    fn a_fence_a_picture_line_and_an_equation_are_kept_whole_for_the_markdown_view() {
+        let text = "Before\n```mermaid\nflowchart TD\n  A --> B\n```\n1. First step\n2. Second step\n![The page](artifacts/page.png)\n$$ a = b $$\n$$\nc = d\n$$\nAfter";
+        let blocks = parse_prose(text, false);
+        let whole: Vec<&str> = blocks.iter().filter_map(|b| if let Prose::Markdown(text) = b { Some(text.as_str()) } else { None }).collect();
+        assert_eq!(whole, ["```mermaid\nflowchart TD\n  A --> B\n```", "![The page](artifacts/page.png)", "$$ a = b $$", "$$\nc = d\n$$"]);
+        // The text around them stays in its own blocks, and each numbered step is one block.
+        let lines: Vec<String> = blocks.iter().filter_map(|b| if let Prose::Para(rich) = b { Some(rich.text.clone()) } else { None }).collect();
+        assert_eq!(lines, ["Before", "1. First step", "2. Second step", "After"]);
+        // A fence nobody closed runs to the end and loses nothing.
+        assert_eq!(parse_prose("```\nlet a = 1;", false), [Prose::Markdown("```\nlet a = 1;".into())]);
+        // A question or a button in a task file is text: only a conversation makes them live.
+        assert!(crate::views::document::plain("```ask\nShip it?\n- yes\n```").starts_with("```text"));
     }
 
     #[test]

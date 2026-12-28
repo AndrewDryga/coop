@@ -37,7 +37,7 @@ pub fn is_markdown(path: &str) -> bool {
 }
 
 /// Fences that a conversation turns into questions and buttons are only text in a document.
-fn plain(text: &str) -> String {
+pub(super) fn plain(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for line in text.split_inclusive('\n') {
         let t = line.trim_start();
@@ -70,7 +70,7 @@ pub fn page(shell: &Shell, place: usize, text: &str, dir: &str, checkout: Option
     (&text, dir, checkout).hash(&mut hash);
     let (key, version) = ((DOC_READERS, place), hash.finish());
     let blocks = shell.blocks_in(key, version, &text, dir, checkout);
-    super::tasks::rich_view(shell, (key, version), &blocks, checkout.unwrap_or(dir), None, None, false, cx)
+    super::tasks::rich_view(shell, (key, version), &blocks, checkout.unwrap_or(dir), None, None, false, None, cx)
 }
 
 impl Shell {

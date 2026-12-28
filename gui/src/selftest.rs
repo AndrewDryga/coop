@@ -7586,6 +7586,74 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         println!("     caret: end {end}, after a click at 1040 {near}, at 1090 {far}");
         check("a click in a task's message box moves the caret there", laid_out && near > 0 && near < far && far < end);
     }
+    // A paragraph of the open task's own text carries the reply mark an agent's message has: a
+    // press quotes it above the draft in the task's message box and sends nothing. The list
+    // button then hides the board, the task's file takes its place, and Escape brings it back.
+    {
+        let _ = window.update(cx, |shell, _, cx| {
+            shell.thread_input.update(cx, |i, cx| i.set_text("", cx));
+            cx.notify();
+        });
+        send(cx, Vec::new());
+        let marked = |cx: &mut gpui::AsyncApp| {
+            window
+                .update(cx, |shell, _, cx| {
+                    let readers = shell.readers.borrow();
+                    let mut marked: Vec<_> = readers
+                        .iter()
+                        .filter(|(key, (field, _))| key.0 == crate::ui::DOC_READERS && field.read(cx).replies() != crate::input::Replies::No)
+                        .map(|(key, (field, _))| (*key, field.clone()))
+                        .collect();
+                    marked.sort_by_key(|(key, _)| *key);
+                    marked.into_iter().map(|(_, field)| field).find(|field| field.read(cx).text().split_whitespace().count() > 3)
+                })
+                .ok()
+                .flatten()
+        };
+        let para = marked(cx);
+        let text = para.as_ref().map(|field| cx.update(|cx| field.read(cx).text())).unwrap_or_default();
+        let sent_before = window.update(cx, |shell, _, _| shell.open_thread().map_or(0, |t| t.items().len())).unwrap_or(0);
+        if let Some(field) = &para {
+            let _ = field.update(cx, |_, cx| cx.emit(crate::input::ReplyPara(text.clone())));
+        }
+        send(cx, Vec::new());
+        send(cx, Vec::new());
+        let (draft, sent_after) =
+            window.update(cx, |shell, _, cx| (shell.thread_input.read(cx).text(), shell.open_thread().map_or(0, |t| t.items().len()))).unwrap_or_default();
+        snap(cx, "task-text-reply");
+        println!("     the paragraph is {text:?}; the draft is {draft:?}");
+        check(
+            "the reply mark on a paragraph of the task's text quotes it above the draft and sends nothing",
+            !text.is_empty() && draft == format!("> {text}\n\n") && sent_before == sent_after,
+        );
+        let _ = window.update(cx, |shell, _, cx| {
+            shell.thread_input.update(cx, |i, cx| i.set_text("", cx));
+            shell.task_file = crate::model::TaskFile::Plan;
+            cx.notify();
+        });
+        key(cx, "cmd-\\");
+        send(cx, Vec::new());
+        send(cx, Vec::new());
+        snap(cx, "task-page");
+        let (wide, plan) = window
+            .update(cx, |shell, _, cx| {
+                let plan = shell.readers.borrow().iter().any(|(key, (field, _))| key.0 == crate::ui::DOC_READERS && field.read(cx).text() == "Decisions made");
+                (shell.task_has_page(), plan)
+            })
+            .unwrap_or_default();
+        // The reply left the keyboard in the message box, where Escape first leaves the field.
+        let _ = window.update(cx, |_, window, cx| window.blur(cx));
+        key(cx, "escape");
+        send(cx, Vec::new());
+        let back = window.update(cx, |shell, _, _| !shell.task_wide && shell.task.is_some()).unwrap_or(false);
+        println!("     wide {wide}, the plan drawn {plan}, back with the task open {back}");
+        check("the list button hides the Tasks board for the open task's file, and Escape brings the board back with the task open", wide && plan && back);
+        let _ = window.update(cx, |shell, _, cx| {
+            shell.task_file = crate::model::TaskFile::Task;
+            cx.notify();
+        });
+        send(cx, Vec::new());
+    }
     // Words selected with a drag in an agent's message: Return quotes exactly them above the
     // draft, which keeps its own text, and the composer takes the keyboard.
     {

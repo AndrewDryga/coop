@@ -979,7 +979,7 @@ const TASK_STEPS: &[&str] = &[
     "approval-mcp", "approval-skills", "approval-worker", "approval-local", "approval-session", "approval-setup", "approval-all", "approval-roles", "approval-accounts", "approval-folders", "approval-fork", "approval-ssh", "approval-ssh-keys", "services", "services-files",
     "services-started", "serve", "serve-restart", "serve-started", "serve-uses", "serve-downloading",
     "preview", "preview-starting", "preview-running", "preview-failed", "services-refused", "services-in",
-    "approval-terminal", "stuck", "new", "opening", "opening-late", "open", "folder", "attach",
+    "approval-terminal", "stuck", "new", "opening", "opening-late", "open", "task-page", "folder", "attach",
     "tag", "run-as", "search", "title", "context", "described", "details", "subtask", "typing", "create",
     "idea", "investigate", "create-menu", "hide", "discard-form", "discard-draft", "activity", "lightbox",
     "update", "warn", "say", "note", "shots", "compare", "swipe", "run-menu", "change", "files",
@@ -3119,6 +3119,12 @@ fn main() {
                                 (shell.opening_title, shell.opening_late) = (title.to_string(), late);
                             }
                             ("open", title) => shell.open_task_titled(title, cx),
+                            // "task-page" after "open=<title>": the board hidden and the task's file in its
+                            // place; "task-page=plan", "log", "state" or "decision" picks the file.
+                            ("task-page", file) => {
+                                shell.task_wide = true;
+                                shell.task_file = model::TaskFile::ALL.into_iter().find(|f| f.label().eq_ignore_ascii_case(file)).unwrap_or_default();
+                            }
                             // "folder=<path>": a real task folder's files in the panel, to see how they read.
                             ("folder", path) => shell.show_task_folder(path, cx),
                             ("attach", list) => shell.attach(list.split(';').map(std::path::PathBuf::from).collect(), cx),
