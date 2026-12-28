@@ -7,6 +7,7 @@ import (
 	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -213,5 +214,71 @@ func TestARefusedPollNamesTheSideToUpdate(t *testing.T) {
 	c.Server("").Handler.ServeHTTP(response, request)
 	if response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), "the worker speaks worker protocol 3 and the controller speaks 2: update the controller") {
 		t.Fatalf("refused poll = %d %s", response.Code, response.Body)
+	}
+}
+
+// A worker started during a controller update asks to enroll again after a 502, 503 or 504, so its single-use token
+// must survive a failed try, and a try that succeeded behind a lost answer must end in a plain refusal.
+func TestEnrollmentTokenSurvivesATryTheControllerCouldNotFinish(t *testing.T) {
+	for name, test := range map[string]struct {
+		reachesController bool
+		second            int // the second try's refusal, or 0 when it enrolls
+	}{
+		"failed before the controller": {false, 0},
+		"answer lost on the way back":  {true, http.StatusForbidden},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := filepath.Join(t.TempDir(), "controller")
+			c, err := fleet.Open(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer c.Close()
+			server, tries := c.Server(""), 0
+			ca := workertls.NewCA(t)
+			srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if tries++; tries > 1 {
+					server.Handler.ServeHTTP(w, r)
+					return
+				}
+				if test.reachesController {
+					server.Handler.ServeHTTP(httptest.NewRecorder(), r)
+				}
+				w.WriteHeader(http.StatusBadGateway)
+			}))
+			srv.TLS = server.TLSConfig
+			srv.TLS.Certificates = []tls.Certificate{ca.ServerCertificate(t)}
+			srv.StartTLS()
+			defer srv.Close()
+			token, err := c.Invite("worker", "test", true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			state := t.TempDir()
+			caFile, tokenFile := filepath.Join(state, "ca.crt"), filepath.Join(state, "token")
+			if err := errors.Join(os.WriteFile(caFile, ca.PEM, 0600), os.WriteFile(tokenFile, []byte(token), 0600)); err != nil {
+				t.Fatal(err)
+			}
+			transport, err := workerconnector.NewHTTPTransport(workerconnector.HTTPTransportConfig{
+				BaseURL: srv.URL, CAFile: caFile, EnrollmentTokenFile: tokenFile, IdentityFile: filepath.Join(state, "identity.json")})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var refused *workerconnector.IdentityStatusError
+			if _, err := transport.Identity(t.Context()); !errors.As(err, &refused) || !refused.Temporary() {
+				t.Fatalf("first try = %v, want a temporary answer", err)
+			}
+			if saved, err := os.ReadFile(tokenFile); err != nil || string(saved) != token {
+				t.Fatalf("the token file did not survive the failed try: %v", err)
+			}
+			identity, err := transport.Identity(t.Context())
+			if test.second == 0 {
+				if err != nil || identity.ID != "worker" {
+					t.Fatalf("second try = (%+v, %v), want it enrolled", identity, err)
+				}
+			} else if !errors.As(err, &refused) || refused.Status != test.second || refused.Temporary() || !refused.TokenRefused() {
+				t.Fatalf("second try = %v, want HTTP %d, which stops the worker", err, test.second)
+			}
+		})
 	}
 }

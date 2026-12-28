@@ -77,7 +77,9 @@ The traps the code does not make obvious:
   a wrong host name or an expired certificate is not fixed by `--ca-file`; macOS's untyped "certificate is not trusted" refusal counts too) end `coop sessions
   connect` in the shared refusal block (`identityRefusal`), with the status kept. `--ca-file`
   replaces the system roots, so when it is given the block says that file lacks the authority.
-  Any other status stays `worker identity endpoint returned HTTP n`. A state folder with no saved
+  A 429, 502, 503 or 504 (`IdentityStatusError.Temporary`) is waited out like an unreachable controller: both
+  controllers consume the token in the transaction that issues the certificate, so a failed try leaves
+  it valid. Any other status stays `worker identity endpoint returned HTTP n`. A state folder with no saved
   identity and no `--token-file` is refused earlier still (`firstConnectionRefusal`), before the
   service starts or the controller is contacted, with the command to run; a saved identity needs
   no token. A saved identity that cannot be used (`SavedIdentityError` from `loadIdentity`) gets a

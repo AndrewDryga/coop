@@ -667,6 +667,29 @@ func TestWaitForIdentityRetriesOnlyAnUnreachableController(t *testing.T) {
 		t.Errorf("retry = (%+v, %v), %d calls, %d warnings", id, err, calls, warned)
 	}
 
+	// A controller being updated answers through its proxy, or refuses for now.
+	for _, status := range []int{http.StatusTooManyRequests, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout} {
+		calls = 0
+		id, err := waitForIdentity(context.Background(), func(context.Context) (workerconnector.WorkerIdentity, error) {
+			if calls++; calls == 1 {
+				return workerconnector.WorkerIdentity{}, &workerconnector.IdentityStatusError{Path: "/v1/coop-workers/enroll", Status: status}
+			}
+			return workerconnector.WorkerIdentity{ID: "worker"}, nil
+		}, warn, now)
+		if err != nil || id.ID != "worker" || calls != 2 {
+			t.Errorf("HTTP %d = (%+v, %v) after %d calls, want a second try", status, id, err, calls)
+		}
+	}
+	for _, status := range []int{http.StatusBadRequest, http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound, http.StatusInternalServerError} {
+		calls = 0
+		if _, err := waitForIdentity(context.Background(), func(context.Context) (workerconnector.WorkerIdentity, error) {
+			calls++
+			return workerconnector.WorkerIdentity{}, &workerconnector.IdentityStatusError{Path: "/v1/coop-workers/enroll", Status: status}
+		}, warn, now); err == nil || calls != 1 {
+			t.Errorf("HTTP %d = %v after %d calls, want one try", status, err, calls)
+		}
+	}
+
 	refused := errors.New("the controller refused this token")
 	calls = 0
 	if _, err := waitForIdentity(context.Background(), func(context.Context) (workerconnector.WorkerIdentity, error) {

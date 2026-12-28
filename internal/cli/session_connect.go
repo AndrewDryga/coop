@@ -298,18 +298,25 @@ func runSessionConnect(cfg *config.Config, options sessionConnectOptions) (int, 
 	return 1, err
 }
 
-// waitForIdentity keeps a first connection going while the controller cannot be reached, as the
-// connector does afterwards, so a worker can start before its controller. Everything else, such as a
-// refused token or a certificate it does not trust, stops the command: waiting cannot fix those.
+// waitForIdentity keeps a first connection going while the controller cannot be reached or is not
+// ready to answer, as the connector does afterwards, so a worker can start before its controller or
+// during its update. Everything else, such as a refused token or a certificate it does not trust,
+// stops the command: waiting cannot fix those.
 func waitForIdentity(ctx context.Context, identity func(context.Context) (workerconnector.WorkerIdentity, error),
 	warn func(string, ...any), after func(time.Duration) <-chan time.Time) (workerconnector.WorkerIdentity, error) {
 	wait := 2 * time.Second
 	for {
 		id, err := identity(ctx)
-		if err == nil || !workerconnector.ControllerUnreachable(err) || ctx.Err() != nil {
+		var status *workerconnector.IdentityStatusError
+		notReady := errors.As(err, &status) && status.Temporary()
+		if err == nil || !notReady && !workerconnector.ControllerUnreachable(err) || ctx.Err() != nil {
 			return id, err
 		}
-		warn("Could not reach the controller (%s). Trying again in %s.", ui.SafeInline(err.Error()), wait)
+		problem := "Could not reach the controller"
+		if notReady {
+			problem = "The controller is not ready"
+		}
+		warn(problem+" (%s). Trying again in %s.", ui.SafeInline(err.Error()), wait)
 		select {
 		case <-ctx.Done():
 			return id, ctx.Err()

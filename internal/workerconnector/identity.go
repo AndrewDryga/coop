@@ -434,6 +434,19 @@ func (e *IdentityStatusError) TokenRefused() bool {
 	return e.Path == enrollPath && (e.Status == http.StatusUnauthorized || e.Status == http.StatusForbidden)
 }
 
+// Temporary reports an answer a later try may change: a controller, or the proxy in front of it, that
+// is starting, overloaded or being replaced. A 500 is a fault of the controller's own, so it is not
+// one. Asking to enroll again is safe. A controller consumes the
+// token in the transaction that issues the certificate, so a try that failed there left it valid, and
+// one whose success was lost on the way back gets TokenRefused next.
+func (e *IdentityStatusError) Temporary() bool {
+	switch e.Status {
+	case http.StatusTooManyRequests, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+		return true
+	}
+	return false
+}
+
 // SavedIdentityError is a saved worker identity this worker cannot use, and which field is set says
 // why: Controller, it was saved for another controller; Expired, its certificate ended then; Mode,
 // other users can open the file; otherwise the file is damaged and Problem says how. None is
