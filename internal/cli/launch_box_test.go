@@ -333,6 +333,18 @@ func TestLaunchesBuildThisCoopsBaseAfterAnUpgrade(t *testing.T) {
 	}
 }
 
+// A launch on a base that is there asks the runtime about it once.
+func TestRequireLaunchImageChecksAPresentBaseOnce(t *testing.T) {
+	a, recorder := tagShimApp(t, newerBase, newerBase)
+	if err := a.requireLaunchImage(t.TempDir(), newerBase); err != nil {
+		t.Fatal(err)
+	}
+	calls, err := os.ReadFile(recorder)
+	if err != nil || strings.TrimSpace(string(calls)) != "image inspect "+newerBase {
+		t.Errorf("runtime calls = %q (%v), want one image inspect", calls, err)
+	}
+}
+
 // Acceptance: a stopped daemon reads as a missing image, and must not be narrated as an update:
 // the launch reports the daemon, as before the tag named the definition.
 func TestEnsureManagedBaseLeavesAStoppedDaemonToTheLaunch(t *testing.T) {

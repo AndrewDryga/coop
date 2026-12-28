@@ -73,7 +73,8 @@ func (a *app) resolveLaunchImage() (repo, img string, err error) {
 // Offline runs need this check too: Docker's implicit pull uses host networking. An open-network
 // launch builds a missing toolchain image for repo first.
 func (a *app) requireLaunchImage(repo, img string) error {
-	if img == a.cfg.BaseImage {
+	present := img == a.cfg.BaseImage && box.ImageExists(a.rt, img)
+	if img == a.cfg.BaseImage && !present {
 		if err := a.ensureManagedBase(); err != nil {
 			return err
 		}
@@ -81,7 +82,7 @@ func (a *app) requireLaunchImage(repo, img string) error {
 	if err := box.EnsureToolchainImage(a.rt, a.cfg, repo, img, resolveVersion(), os.Stderr); err != nil {
 		return err
 	}
-	if !box.ImageExists(a.rt, img) {
+	if !present && !box.ImageExists(a.rt, img) {
 		// `image inspect` fails the same way whether the image is missing or the daemon is gone, so
 		// probe the daemon before blaming the image — a Docker restart otherwise tells every box
 		// command to run a build that would not have helped. Only on this branch: the happy path

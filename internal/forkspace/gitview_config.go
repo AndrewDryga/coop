@@ -109,7 +109,7 @@ type configRecordsKey struct{}
 const maxCachedConfig = 32 << 10
 
 // A command reads a few configs. A box chooses the bytes, so the count is bounded
-// too: a context can live as long as its process.
+// too: the cache lives as long as its process.
 const maxConfigRecords = 4
 
 type configRecordsCache struct {
@@ -117,9 +117,13 @@ type configRecordsCache struct {
 	values map[string][]byte
 }
 
-// WithConfigRecords reuses only Git's parsing of exact byte sequences while
-// ctx is in use, up to maxConfigRecords of them. Each view reads its own files
-// and filters anew.
+// processConfigRecords reuses only Git's parsing of exact byte sequences, up to
+// maxConfigRecords of them. Each view reads its own files and filters anew. What Git
+// lists depends on the bytes alone: configFileCommand gives it no other config, no
+// repository and no includes.
+var processConfigRecords = &configRecordsCache{values: make(map[string][]byte)}
+
+// WithConfigRecords gives ctx a cache of its own instead of the process's.
 func WithConfigRecords(ctx context.Context) context.Context {
 	return context.WithValue(ctx, configRecordsKey{}, &configRecordsCache{values: make(map[string][]byte)})
 }
@@ -131,7 +135,10 @@ func gitConfigRecords(ctx context.Context, data []byte) ([][]byte, error) {
 		return nil, nil
 	}
 	cache, _ := ctx.Value(configRecordsKey{}).(*configRecordsCache)
-	if cache != nil && len(data) <= maxCachedConfig {
+	if cache == nil {
+		cache = processConfigRecords
+	}
+	if len(data) <= maxCachedConfig {
 		cache.Lock()
 		out, hit := cache.values[string(data)]
 		cache.Unlock()
@@ -155,7 +162,7 @@ func gitConfigRecords(ctx context.Context, data []byte) ([][]byte, error) {
 		}
 		return nil, fmt.Errorf("read repository config: %w", err)
 	}
-	if cache != nil && len(data) <= maxCachedConfig && len(out) <= 2*maxCachedConfig {
+	if len(data) <= maxCachedConfig && len(out) <= 2*maxCachedConfig {
 		cache.Lock()
 		if len(cache.values) >= maxConfigRecords {
 			for old := range cache.values { // any one: a config still in use is parsed again

@@ -1,6 +1,7 @@
 package forkctl
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -88,7 +89,7 @@ func unpublishedSubmodules(repo, ws string, depth int) ([]string, error) {
 	if depth > 16 {
 		return nil, errors.New("too many nested submodules")
 	}
-	links, err := forkspace.IndexedGitlinks(observeContext, ws)
+	links, err := forkspace.IndexedGitlinks(context.Background(), ws)
 	if err != nil {
 		return nil, fmt.Errorf("list the fork's submodules: %w", err)
 	}

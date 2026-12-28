@@ -22,10 +22,11 @@ copy; `GIT_INDEX_FILE` naming the real index; no `hooks`, `info/attributes`, `co
 `modules`. Git reads exactly the bytes coop wrote, so there is no enumerate-then-execute race.
 `GitOut`, `GitOutErr`, `GitOutput` (untrimmed) and `GitRun` are the one shared set of read/run
 helpers over it.
-A CLI session checkout reads Git state several times. Each read still opens and
+A launch or CLI session checkout reads Git state several times. Each read still opens and
 checks the current files. Only the result of parsing identical local config
-bytes with includes disabled is reused during that command. The limit is four
-small inputs. Each projection filters a fresh copy. No ref, index, file identity
+bytes with includes disabled is reused, for the whole process. The limit is four
+small inputs, and a new one replaces an old one. Editor checkouts keep a cache of
+their own (`WithConfigRecords`). Each projection filters a fresh copy. No ref, index, file identity
 or approval result is cached here.
 
 Read-only verbs (`gitReadVerbs`: status, diff, rev-parse, ls-files, log and the like) run with
@@ -649,6 +650,7 @@ after relay selection and before launching the workload, with diagnostics on std
 
 ## Changelog
 
+- 2026-12-28 — One parse per config and process: a `coop run` started nine config parses for two configs, now two. Only editor checkouts still keep a cache of their own.
 - 2026-12-28 — Measured both directions of ACP sync with a staged draft. Checked that the draft survives further saves before either side commits.
 
 - 2026-12-28 — Reproduced a failed Zed reload after two test runs wrote hidden logs. Kept the same checkout across these writes.

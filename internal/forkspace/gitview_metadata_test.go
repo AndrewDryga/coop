@@ -347,6 +347,7 @@ func TestGitViewStalledRefreshNeverHoldsUpAnotherView(t *testing.T) {
 		t.Run("from "+from, func(t *testing.T) {
 			stalled, run := viewTestRepo(t)
 			run("config", "cooptest.stall", "true")
+			run("config", "cooptest.from", from) // config bytes parsed before start no Git to hold
 			other, _ := viewTestRepo(t)
 			if from != "the test folder" {
 				t.Chdir(fifoHeadRepo(t))

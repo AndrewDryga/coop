@@ -35,7 +35,7 @@ func gitFetchInto(repo, ws, name string) error {
 	if err != nil {
 		return err
 	}
-	ctx := observeContext
+	ctx := context.Background()
 	if err := forkspace.GitFetchPinnedContext(ctx, ws, repo, tip); err != nil {
 		return err
 	}

@@ -3,6 +3,7 @@ package forkspace
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -181,6 +182,48 @@ func TestTrustedGitConfigProjectsOnlyOperationalData(t *testing.T) {
 	}
 	if _, err := trustedGitConfig(context.Background(), local); err == nil || !strings.Contains(err.Error(), "reftable") {
 		t.Fatalf("reftable config error = %v; want a refusal", err)
+	}
+}
+
+// Views that carry no cache of their own share one for the process, so a launch that opens a
+// repository's view again and again parses its config once. Only bytes already parsed are reused.
+func TestGitConfigRecordsForOneProcess(t *testing.T) {
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	shim, calls := t.TempDir(), filepath.Join(t.TempDir(), "calls")
+	script := fmt.Sprintf("#!/bin/sh\necho x >> '%s'\nexec '%s' \"$@\"\n", calls, realGit)
+	if err := os.WriteFile(filepath.Join(shim, "git"), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", shim+string(os.PathListSeparator)+os.Getenv("PATH"))
+	read := func(name string) {
+		t.Helper()
+		config := []byte("[user]\nname = " + t.Name() + name + "\n")
+		records, err := gitConfigRecords(t.Context(), config)
+		if err != nil || len(records) != 2 || string(records[0]) != "user.name\n"+t.Name()+name {
+			t.Fatalf("records of %s = %q: %v", name, records, err)
+		}
+		records[0][0] = 'x' // a caller's copy is its own
+	}
+	parses := func() int {
+		data, _ := os.ReadFile(calls)
+		return strings.Count(string(data), "x")
+	}
+	read("a")
+	read("a")
+	if got := parses(); got != 1 {
+		t.Errorf("one config read twice started %d parses, want 1", got)
+	}
+	for _, name := range []string{"b", "c", "d", "e", "e"} {
+		read(name)
+	}
+	if got := parses(); got != 5 {
+		t.Errorf("five configs started %d parses, want 5: the newest is kept", got)
+	}
+	if got := len(processConfigRecords.values); got > maxConfigRecords {
+		t.Errorf("the process keeps %d configs, want at most %d", got, maxConfigRecords)
 	}
 }
 
