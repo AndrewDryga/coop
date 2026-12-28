@@ -54,8 +54,23 @@ func TestTaskLookupRefusalsAreRejectedInput(t *testing.T) {
 		t.Errorf("lookupExit(missing task) = %d, want 2", lookupExit(err))
 	}
 	_, err = findBacklogTask(root, "absent")
-	if got, want := refusal(t, err).Rows, [][2]string{{"Ideas:", "coop backlog"}}; !slices.Equal(got, want) {
-		t.Errorf("missing idea rows = %q, want %q", got, want)
+	if got, want := refusal(t, err).Render(ui.Palette{}), "\n✗ No idea matching \"absent\"\n\n  Ideas: coop backlog\n"; got != want {
+		t.Errorf("missing idea block:\n%q\nwant\n%q", got, want)
+	}
+	writeTaskFile(t, filepath.Join(root, StateBacklog, "2026-01-04-idea-two", "task.md"), "# idea two\n")
+	if _, err = findBacklogTask(root, "ide"); refusal(t, err).Headline != `2 ideas match "ide"` {
+		t.Errorf("ambiguous idea headline = %q", refusal(t, err).Headline)
+	}
+	repo := t.TempDir()
+	rels := []string{"a", "b"}
+	for _, rel := range rels {
+		writeTaskFile(t, filepath.Join(repo, rel, StateBacklog, "2026-01-05-shared", "task.md"), "# shared\n")
+	}
+	if _, err = queueOfBacklogTask(repo, rels, "absent"); refusal(t, err).Headline != `No idea matching "absent" in 2 task queues` {
+		t.Errorf("missing idea across queues = %q", refusal(t, err).Headline)
+	}
+	if _, err = queueOfBacklogTask(repo, rels, "shared"); refusal(t, err).Headline != `2 ideas match "shared" across the task queues` {
+		t.Errorf("ambiguous idea across queues = %q", refusal(t, err).Headline)
 	}
 
 	_, err = FindTask(root, "fix")

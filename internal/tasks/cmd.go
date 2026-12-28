@@ -375,17 +375,17 @@ func MatchTask(items []Item, id, listCmd string) (Item, error) {
 	if id == "" {
 		// An empty fragment would substring-match every task ("" is in everything); refuse it
 		// instead of silently acting on the first/only one.
-		return Item{}, taskLookupRefusal("Missing task ID", listCmd)
+		return Item{}, taskLookupRefusal("Missing "+lookupNoun(listCmd)+" ID", listCmd)
 	}
 	hits := bestMatches(items, id)
 	switch len(hits) {
 	case 1:
 		return hits[0], nil
 	case 0:
-		return Item{}, taskLookupRefusal(fmt.Sprintf("No task matching %q", id), listCmd)
+		return Item{}, taskLookupRefusal(fmt.Sprintf("No %s matching %q", lookupNoun(listCmd), id), listCmd)
 	default:
 		refusal := &ui.UsageError{
-			Headline: fmt.Sprintf("%d tasks match %q", len(hits), id),
+			Headline: fmt.Sprintf("%s match %q", ui.Count(len(hits), lookupNoun(listCmd)), id),
 			Rows:     [][2]string{{"", "Use one of these IDs."}},
 		}
 		for _, h := range hits {
@@ -395,7 +395,15 @@ func MatchTask(items []Item, id, listCmd string) (Item, error) {
 	}
 }
 
-// taskLookupRefusal refuses an ID that names no task, pointing at the listing that shows the IDs.
+// lookupNoun is what the listing listCmd names holds: the backlog keeps ideas, the queue tasks.
+func lookupNoun(listCmd string) string {
+	if listCmd == "coop backlog" {
+		return "idea"
+	}
+	return "task"
+}
+
+// taskLookupRefusal refuses an ID that names no task or idea, pointing at the listing that shows the IDs.
 func taskLookupRefusal(headline, listCmd string) *ui.UsageError {
 	label := "Tasks:"
 	if listCmd == "coop backlog" {

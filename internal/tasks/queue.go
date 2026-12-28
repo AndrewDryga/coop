@@ -891,7 +891,7 @@ func findTaskAcrossQueuesWith(repo string, rels []string, id, listCommand string
 	case 1:
 		return pick[0], nil
 	case 0:
-		headline := fmt.Sprintf("No task matching %q in %s", id, ui.Count(len(rels), "task queue"))
+		headline := fmt.Sprintf("No %s matching %q in %s", lookupNoun(listCommand), id, ui.Count(len(rels), "task queue"))
 		if listCommand == "coop tasks" {
 			roots := make([]string, len(rels))
 			for i, rel := range rels {
@@ -910,7 +910,7 @@ func findTaskAcrossQueuesWith(repo string, rels []string, id, listCommand string
 		width = max(width, len([]rune(ui.SafeInline(h.rel))))
 	}
 	refusal := &ui.UsageError{
-		Headline: fmt.Sprintf("%d tasks match %q across the task queues", len(pick), id),
+		Headline: fmt.Sprintf("%s match %q across the task queues", ui.Count(len(pick), lookupNoun(listCommand)), id),
 		Rows:     [][2]string{{"", "Pick the queue with --tasks <path>."}},
 	}
 	for _, h := range pick {
