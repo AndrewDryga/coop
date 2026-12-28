@@ -181,7 +181,6 @@ func Main(argv []string) int {
 	}
 	jsonErrors = wantsJSON(argv)
 	useServerAccounts(cfg)
-	box.ResolveBaseImage(cfg)
 	cfg.EnsureSettingsGitignore()
 	if !detachedWorkerReexec(argv) {
 		// Once a day, check for a newer coop in the background and mention it as the command's
@@ -232,6 +231,14 @@ func Main(argv []string) int {
 	// required arguments, because nothing is being run.
 	if helpAsked(argv) {
 		return reportExit(helpForPath(helpPath(argv), cfg, false))
+	}
+
+	// Naming the base hashes the whole box definition, about a millisecond. What a shell runs at every
+	// Tab or prompt, like the help and the version above, never names an image.
+	switch argv[0] {
+	case "completion", "__complete", "__complete-zsh", "prompt":
+	default:
+		box.ResolveBaseImage(cfg)
 	}
 
 	// The runtime is detected lazily (a.ensureRuntime), only by box-running commands — so pure-local
