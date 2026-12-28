@@ -365,13 +365,19 @@ func TestListAndGet(t *testing.T) {
 	sess := newSession(t, newServer(t, root, "b-doing"))
 	var listing struct {
 		Tasks []listedTask `json:"tasks"`
+		Done  int          `json:"done"`
+		Hint  string       `json:"hint"`
 	}
 	if err := json.Unmarshal([]byte(sess.mustCall("tasks_list", nil)), &listing); err != nil {
 		t.Fatal(err)
 	}
-	if len(listing.Tasks) != 3 || listing.Tasks[0].ID != "a-todo" || listing.Tasks[0].State != "todo" ||
+	// With no state, finished tasks are counted, not listed: an archive holds thousands.
+	if listing.Done != 1 || !strings.Contains(listing.Hint, "state: done") {
+		t.Fatalf("tasks_list counted %d finished tasks, hint %q", listing.Done, listing.Hint)
+	}
+	if len(listing.Tasks) != 2 || listing.Tasks[0].ID != "a-todo" || listing.Tasks[0].State != "todo" ||
 		!listing.Tasks[1].Assigned || listing.Tasks[1].Subtasks.Done != 1 || listing.Tasks[1].Subtasks.Total != 2 ||
-		listing.Tasks[2].Queue != root {
+		listing.Tasks[1].Queue != root {
 		t.Fatalf("tasks_list = %+v", listing.Tasks)
 	}
 	if err := json.Unmarshal([]byte(sess.mustCall("tasks_list", map[string]any{"state": "done"})), &listing); err != nil {
@@ -381,7 +387,7 @@ func TestListAndGet(t *testing.T) {
 		t.Fatalf("filtered tasks_list = %+v", listing.Tasks)
 	}
 	sess.mustRefuse("tasks_list", map[string]any{"state": "shipped"})
-	// A list of an open state opens no archived task.md, so one nobody can read does not stop it.
+	// A list of open tasks opens no archived task.md, so one nobody can read does not stop it.
 	if err := os.MkdirAll(filepath.Join(root, tasks.StateDone, "broken", "task.md"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -391,6 +397,7 @@ func TestListAndGet(t *testing.T) {
 	if len(listing.Tasks) != 1 || listing.Tasks[0].ID != "a-todo" {
 		t.Fatalf("tasks_list of todo = %+v", listing.Tasks)
 	}
+	sess.mustCall("tasks_list", nil)
 	sess.mustRefuse("tasks_list", map[string]any{"state": "done"})
 	if err := os.RemoveAll(filepath.Join(root, tasks.StateDone, "broken")); err != nil {
 		t.Fatal(err)

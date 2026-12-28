@@ -176,7 +176,7 @@ func TestTaskSearchBoundsAndUnfilteredList(t *testing.T) {
 		t.Fatalf("wrong deterministic prefix: matched=%d returned=%d", got.Matched, got.Returned)
 	}
 	var unfiltered map[string]json.RawMessage
-	if err := json.Unmarshal([]byte(sess.mustCall("tasks_list", nil)), &unfiltered); err != nil || len(unfiltered) != 1 {
+	if err := json.Unmarshal([]byte(sess.mustCall("tasks_list", map[string]any{"state": "done"})), &unfiltered); err != nil || len(unfiltered) != 1 {
 		t.Fatal("no-query response shape changed")
 	}
 	var all []listedTask
@@ -227,7 +227,7 @@ func TestTaskSearchKeepsDistinctQueuesForTheSameID(t *testing.T) {
 		t.Fatal("same ID in distinct authorized queues was merged or reordered")
 	}
 	if sess.mustCall("tasks_list", nil) != sess.mustCall("tasks_list", map[string]any{"state": ""}) {
-		t.Fatal("an empty state filter did not list every state")
+		t.Fatal("an empty state filter did not list what an omitted one does")
 	}
 }
 

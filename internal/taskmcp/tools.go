@@ -45,9 +45,9 @@ type tool struct {
 var toolTable = []tool{
 	{
 		name:        "tasks_list",
-		description: "List task summaries by state. To find related work without reading the whole archive, use query for a literal ID/title search. Searches return at most 20 complete summaries within 64 KiB, with total match and returned counts; narrow the query when truncated. Omit query to list all tasks as before. unreadable_queues names a queue whose tasks are missing from the answer because it could not be read.",
+		description: "List task summaries by state. Without state or query it lists the open tasks (todo, in_progress, blocked) and counts the finished ones in done; state: done lists those. To find related work without reading the whole archive, use query for a literal ID/title search, which covers every state unless state narrows it. Searches return at most 20 complete summaries within 64 KiB, with total match and returned counts; narrow the query when truncated. unreadable_queues names a queue whose tasks are missing from the answer because it could not be read.",
 		schema: withExample(object(map[string]any{
-			"state": enumProp("Only tasks in this state. Omit or use an empty string for every lifecycle state.", "", "todo", "in_progress", "blocked", "done"),
+			"state": enumProp("Only tasks in this state. Omitted or empty: the open tasks when listing, every state when searching with query.", "", "todo", "in_progress", "blocked", "done"),
 			"query": textProp("Optional case-insensitive literal substring of task ID or title, not a regex. Surrounding spaces are trimmed; omit rather than sending an empty query.", false, searchQueryLimit),
 		}), map[string]any{"query": "retry", "state": "todo"}),
 		run: (*Server).list,
@@ -532,7 +532,7 @@ func (s *Server) locate(id string) (located, *toolResult) {
 		}
 		return hits[0], nil
 	case 0:
-		return located{}, refusal(fmt.Sprintf("no task with id %q in the queue — tasks_list shows every id", id))
+		return located{}, refusal(fmt.Sprintf("no task with id %q in the queue — tasks_list shows the open tasks, and its query finds finished ones too", id))
 	default:
 		return located{}, refusal(fmt.Sprintf("task id %q exists in %d queues — the queues must be repaired before it can be touched", id, len(hits)))
 	}
@@ -687,11 +687,14 @@ func (s *Server) list(_ context.Context, args json.RawMessage) *toolResult {
 			return refusal(fmt.Sprintf("unknown state %q — one of todo, in_progress, blocked, done", in.State))
 		}
 	}
-	// A list of one open state opens no archived task: the archive only grows.
+	// Finished tasks are listed only when asked for, by state or by a search of every state, and only
+	// then read: the archive only grows.
+	openOnly := in.State == "" && query == ""
 	read := tasks.ReadTaskTreeBelow
-	if in.State != "" && string(in.State) != tasks.StateLabel(tasks.StateDone) {
+	if openOnly || in.State != "" && string(in.State) != tasks.StateLabel(tasks.StateDone) {
 		read = tasks.ReadOpenTaskTreeBelow
 	}
+	done := 0
 	out := []listedTask{}
 	matched := 0
 	extra := map[string]any{} // what the answer says beside its tasks
@@ -704,6 +707,10 @@ func (s *Server) list(_ context.Context, args json.RawMessage) *toolResult {
 		}
 		for _, item := range items {
 			if in.State != "" && tasks.StateLabel(item.State) != string(in.State) {
+				continue
+			}
+			if openOnly && item.State == tasks.StateDone {
+				done++
 				continue
 			}
 			if query != "" && !strings.Contains(strings.ToLower(item.ID), query) && !strings.Contains(strings.ToLower(item.Title), query) {
@@ -732,6 +739,12 @@ func (s *Server) list(_ context.Context, args json.RawMessage) *toolResult {
 	}
 	if query != "" {
 		return searchedTasks(out, matched, extra)
+	}
+	if openOnly {
+		extra["done"] = done
+		if done > 0 {
+			extra["hint"] = "Finished tasks are only counted here. List them with state: done."
+		}
 	}
 	extra["tasks"] = out
 	return jsonResult(extra)
