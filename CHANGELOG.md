@@ -5,6 +5,7 @@
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
 - **Keep an editor agent's work when someone else commits.** A commit by you or another agent, or co:op signing your commits, used to leave an editor or `coop shell` session's own commits and its finished task on hold in a private checkout. The session now continues from the new commit by itself: its commits land on top, the task completes, and its agent sees the project's latest files. Only a change to the same lines, or to a file the agent has edited and not committed, waits, and the thread says what to ask the agent. A message to an agent is also no longer refused with `could not reopen the private checkout` after someone committed between its replies.
+- **See everything `coop down` could not stop.** When it cannot stop both the services and a dev server or dependency that `coop up` started, it shows both reasons.
 - **Know that a runtime is missing.** `coop update` without Docker or Apple Container tells you to install one. It used to tell you to fix a build error.
 - **Check the box in less time.** `coop doctor` runs two of its checks at a time, which takes about 12 seconds where it took 19. The report is the same.
 - **List forks with services faster.** `coop fork ls --json` asks the runtime about the services of eight workspaces at a time instead of one after another.

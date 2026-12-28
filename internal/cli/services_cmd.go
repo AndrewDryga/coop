@@ -789,7 +789,7 @@ func (a *app) cmdDown(args []string) (int, error) {
 		rerr = errors.Join(a.stopServesStartedForUses(repo), a.stopStartedProducers(repo))
 	case rerr == nil:
 		rerr = a.stopServesStartedForUses(repo)
-	case !withDeps:
+	default:
 		rerr = nil // downServices already reported the folder it could not use
 	}
 	if repo != "" {
@@ -799,6 +799,12 @@ func (a *app) cmdDown(args []string) (int, error) {
 	}
 	if rerr != nil && code == 0 {
 		code = 1
+	}
+	if err != nil && rerr != nil && (errors.Is(err, ui.ErrReported) || asUsage(err) != nil) {
+		// The dispatcher draws nothing for a joined error whose one part is on screen already, and only
+		// the usage block for one that holds a refusal.
+		ui.Error("%s", safeErrorText(rerr))
+		return code, err
 	}
 	return code, errors.Join(err, rerr)
 }

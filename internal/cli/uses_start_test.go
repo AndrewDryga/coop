@@ -20,6 +20,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/processidentity"
 	"github.com/AndrewDryga/coop/internal/project"
+	"github.com/AndrewDryga/coop/internal/runtime"
 	"github.com/AndrewDryga/coop/internal/ui"
 )
 
@@ -821,5 +822,52 @@ func TestUpReviewKeepsReadinessLiveAndBindsTheProducerPort(t *testing.T) {
 	}
 	if code, out := upStart(t, a, "--digest", doc.Digest, "--yes"); code != 1 || len(*dirs) != 0 || !strings.Contains(out, "review changed") {
 		t.Fatalf("stale review after approval = %d, started %v: %s", code, *dirs, out)
+	}
+}
+
+// Stopping the services and stopping what coop up started can both fail. The first failure draws
+// its own block, and the second is still shown.
+func TestDownShowsBothFailures(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	repo, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := box.RecordStartedProducer(repo, box.StartedProducer{Name: "api", Path: t.TempDir(), PID: 1, Start: "token", StartedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	records, err := filepath.Glob(filepath.Join(os.Getenv("XDG_STATE_HOME"), "coop", "uses", "*.json"))
+	if err != nil || len(records) != 1 {
+		t.Fatalf("records = %v, %v", records, err)
+	}
+	if err := os.WriteFile(records[0], []byte("not JSON"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stopped := filepath.Join(t.TempDir(), "docker")
+	if err := os.WriteFile(stopped, []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	a := &app{cfg: &config.Config{RepoOverride: repo, ConfigDir: t.TempDir()}, rt: runtime.Runtime{Name: stopped}, rtSet: true}
+	var code int
+	out := captureStderr(t, func() { code = reportExit(a.cmdDown([]string{"--with-deps"})) })
+	if code != 1 {
+		t.Errorf("exit code = %d, want 1", code)
+	}
+	for _, want := range []string{"Could not stop services", "dependencies (" + records[0] + ") can't be read"} {
+		if strings.Count(out, want) != 1 {
+			t.Errorf("%q is not shown once:\n%s", want, out)
+		}
+	}
+}
+
+// In a folder co:op refuses as a project, coop down --with-deps says why once.
+func TestDownWithDepsReportsARefusedFolderOnce(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Chdir(home)
+	a := &app{cfg: &config.Config{ConfigDir: t.TempDir()}, rt: runtime.Runtime{Name: "true"}, rtSet: true}
+	code, err := a.cmdDown([]string{"--with-deps"})
+	if _, want := box.ResolveRepo(""); want == nil || err == nil || code == 0 || err.Error() != want.Error() {
+		t.Errorf("coop down --with-deps = (%d, %v), want only %v", code, err, want)
 	}
 }
