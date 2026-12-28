@@ -354,9 +354,14 @@ func Load() (*Config, error) {
 			return nil, err
 		}
 	}
-	c.defaultProfiles = loadDefaultsFile(c.DefaultsFile())
+	if c.defaultProfiles, err = loadDefaultsFile(c.DefaultsFile()); err != nil {
+		return nil, err
+	}
 	if c.nativeAuthorityDir != "" && (!filepath.IsAbs(c.nativeAuthorityDir) || filepath.Clean(c.nativeAuthorityDir) != c.nativeAuthorityDir) {
 		return nil, fmt.Errorf("invalid native account authority root")
+	}
+	if err := c.checkAuthorityDefaults(); err != nil {
+		return nil, err
 	}
 	return c, nil
 }
@@ -444,7 +449,13 @@ func (c *Config) NativeAuthorityConfig() *Config {
 	out.nativeAuthorityDir = ""
 	out.nativeHomes = nil
 	out.nativeSettings = nil
-	out.defaultProfiles = loadDefaultsFile(out.DefaultsFile())
+	// checkAuthorityDefaults read this file when the root was set. If it cannot be read any more, the
+	// marks this process already has are nearer the truth than none.
+	if marked, err := loadDefaultsFile(out.DefaultsFile()); err == nil {
+		out.defaultProfiles = marked
+	} else if out.defaultProfiles == nil {
+		out.defaultProfiles = map[string]string{}
+	}
 	for agent, name := range c.pinnedDefaults {
 		out.defaultProfiles[agent] = name
 	}
@@ -457,7 +468,20 @@ func (c *Config) WithNativeAuthorityRoot(root string) (*Config, error) {
 	}
 	out := c.Clone()
 	out.nativeAuthorityDir = root
+	if err := out.checkAuthorityDefaults(); err != nil {
+		return nil, err
+	}
 	return out, nil
+}
+
+// checkAuthorityDefaults refuses an account authority whose defaults file cannot be read, while the
+// caller can still report it; NativeAuthorityConfig, which reads it again, returns no error.
+func (c *Config) checkAuthorityDefaults() error {
+	if c.nativeAuthorityDir == "" {
+		return nil
+	}
+	_, err := loadDefaultsFile((&Config{ConfigDir: c.nativeAuthorityDir}).DefaultsFile())
+	return err
 }
 
 // NativeHome refuses an absent selection instead of exposing the account's host profile.
@@ -1464,19 +1488,23 @@ func decimalDigits(value string) bool {
 
 // loadDefaultsFile parses the small agent=profile defaults file. It is provider-owned advisory
 // state, not the operator policy in coop.conf; a missing file or malformed entry is skipped while
-// the main config reader above stays strict.
-func loadDefaultsFile(path string) map[string]string {
+// the main config reader above stays strict. A file that is there but cannot be read is an error:
+// taking it as empty would run every agent on the account named "default" instead of the marked one.
+func loadDefaultsFile(path string) (map[string]string, error) {
 	out := map[string]string{}
 	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return out, nil
+	}
 	if err != nil {
-		return out
+		return nil, settingsError(path, 0, fileReason(err), "Make that file readable. It names the default account of each agent.")
 	}
 	for line := range strings.Lines(string(data)) {
 		if key, val, ok := defaultsEntry(line); ok {
 			out[key] = val
 		}
 	}
-	return out
+	return out, nil
 }
 
 // defaultsEntry is the agent and profile one line of the defaults file marks; a blank line, a

@@ -324,7 +324,7 @@ func TestSettingsFilesMayStartWithAByteOrderMark(t *testing.T) {
 	if err := os.WriteFile(c.DefaultsFile(), []byte("\ufeffclaude=work\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if m := loadDefaultsFile(c.DefaultsFile()); m["claude"] != "work" {
+	if m, err := loadDefaultsFile(c.DefaultsFile()); err != nil || m["claude"] != "work" {
 		t.Errorf("defaults = %v, want claude=work", m)
 	}
 }
@@ -695,7 +695,7 @@ func TestDefaultProfileMark(t *testing.T) {
 		t.Errorf("AgentDir = %q, want the override's dir %q", got, want)
 	}
 	// The mark is persisted to DefaultsFile (read back by a fresh load).
-	if m := loadDefaultsFile(c.DefaultsFile()); m["claude"] != "personal" {
+	if m, err := loadDefaultsFile(c.DefaultsFile()); err != nil || m["claude"] != "personal" {
 		t.Errorf("DefaultsFile not persisted: %v", m)
 	}
 }
@@ -1112,9 +1112,66 @@ func TestPinnedDefaultHoldsInTheNativeAuthority(t *testing.T) {
 	if got := c.NativeAuthorityConfig().DefaultProfileOf("codex"); got != "marked" {
 		t.Errorf("a clone's pin reached the original: %q", got)
 	}
-	if got := loadDefaultsFile((&Config{ConfigDir: authority}).DefaultsFile())["claude"]; got != "personal" {
-		t.Fatalf("the pin reached the file: %q", got)
+	if got, err := loadDefaultsFile((&Config{ConfigDir: authority}).DefaultsFile()); err != nil || got["claude"] != "personal" {
+		t.Fatalf("the pin reached the file: %v, %v", got, err)
 	}
+}
+
+// A defaults file that is there but cannot be read stops the command: read as empty, it would run
+// the agent on the account named "default" instead of the marked one.
+func TestUnreadableDefaultsFileIsRefused(t *testing.T) {
+	refused := func(t *testing.T, path string, err error) {
+		t.Helper()
+		var failure *Failure
+		if !errors.As(err, &failure) || failure.Where != path || !strings.Contains(failure.Action, "default account") {
+			t.Fatalf("err = %#v, want a settings failure for %s", err, path)
+		}
+	}
+	t.Run("own file", func(t *testing.T) {
+		clearAgentEnv(t)
+		home := t.TempDir()
+		t.Setenv("XDG_CONFIG_HOME", home)
+		c := &Config{ConfigDir: filepath.Join(home, "coop", "agents")}
+		if err := c.SetDefaultProfile("claude", "work"); err != nil {
+			t.Fatal(err)
+		}
+		// Load makes the file owner-readable first, so only a rule its mode does not show, as a sync
+		// client or macOS privacy control applies, still stops the read.
+		if out, err := exec.Command("chmod", "+a", "everyone deny read", c.DefaultsFile()).CombinedOutput(); err != nil {
+			t.Skipf("no access rules here: %v: %s", err, out)
+		}
+		_, err := Load()
+		refused(t, c.DefaultsFile(), err)
+	})
+	t.Run("account authority", func(t *testing.T) {
+		clearAgentEnv(t)
+		t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+		authority := &Config{ConfigDir: t.TempDir()}
+		if err := os.Mkdir(authority.DefaultsFile(), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		_, err := (&Config{ConfigDir: t.TempDir()}).WithNativeAuthorityRoot(authority.ConfigDir)
+		refused(t, authority.DefaultsFile(), err)
+		t.Setenv("COOP_NATIVE_AUTHORITY_DIR", authority.ConfigDir)
+		_, err = Load()
+		refused(t, authority.DefaultsFile(), err)
+	})
+	t.Run("account authority later", func(t *testing.T) {
+		authority := &Config{ConfigDir: t.TempDir()}
+		own := &Config{ConfigDir: t.TempDir()}
+		own.PinDefaultProfile("codex", "admitted")
+		own.defaultProfiles["claude"] = "work"
+		c, err := own.WithNativeAuthorityRoot(authority.ConfigDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Mkdir(authority.DefaultsFile(), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if got := c.NativeAuthorityConfig(); got.DefaultProfileOf("claude") != "work" || got.DefaultProfileOf("codex") != "admitted" {
+			t.Errorf("defaults = %v, want the marks this process holds", got.defaultProfiles)
+		}
+	})
 }
 
 func TestSyncServiceFollowsLinks(t *testing.T) {
