@@ -248,14 +248,20 @@ func (e *Executor) collectActivity(ctx context.Context, maximumBytes int) ([]wor
 		batchBytes := 0
 		terminalSequence := stream.TerminalSequence
 		for _, event := range events {
+			// An event the worker may not send holds the session's activity there, since a stream
+			// has no gaps. What came before it still goes out, and a person is told.
+			held := func() {
+				issues = errors.Join(issues, fmt.Errorf("activity of session %s is held at event %d (%s): the worker cannot send it",
+					stream.SessionRef, stream.AcknowledgedSequence+int64(len(batchEvents))+1, event.Type))
+			}
 			if event.SessionID != stream.CoopSessionID || event.Sequence != stream.AcknowledgedSequence+int64(len(batchEvents))+1 || event.Validate() != nil {
-				batchEvents = nil
+				held()
 				break
 			}
 			if operatorActivityEvent(event.Type) {
 				payload, ok := publicActivityPayload(event.Type, event.Payload)
 				if !ok {
-					batchEvents = nil
+					held()
 					break
 				}
 				event.Payload = payload

@@ -1,6 +1,8 @@
 package workerconnector
 
 import (
+	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -26,5 +28,22 @@ func TestARefusedEventAcknowledgementDoesNotHoldTheOthers(t *testing.T) {
 		if err != nil || stream.AcknowledgedSequence != want {
 			t.Fatalf("%s acknowledged to %d (%v), want %d", ref, stream.AcknowledgedSequence, err, want)
 		}
+	}
+}
+
+// An event the worker may not send stops that session's activity for good, so a person must hear of
+// it, and what came before it must still go out.
+func TestAnEventTheWorkerCannotSendIsReported(t *testing.T) {
+	executor, api, _ := newOriginFixture(t)
+	unsendable := api.events[0]
+	unsendable.ID, unsendable.Sequence, unsendable.Type, unsendable.Payload = "evt-2", 2, "network", json.RawMessage(`{"version":2}`)
+	api.events = append(api.events, unsendable)
+	bindStreamUnderOrigin(t, executor, eventStream{SessionRef: "held", PlacementGeneration: 1, CoopSessionID: "coop-session-1"})
+	batches, err := executor.collectActivity(context.Background(), maximumPollBytes)
+	if err == nil || err.Error() != "activity of session held is held at event 2 (network): the worker cannot send it" {
+		t.Fatalf("unsendable event = %v, want it reported", err)
+	}
+	if len(batches) != 1 || len(batches[0].Events) != 1 || batches[0].Events[0].Sequence != 1 {
+		t.Fatalf("batches = %+v, want the event before it", batches)
 	}
 }
