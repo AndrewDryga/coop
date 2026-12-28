@@ -73,6 +73,29 @@ if curl -q --proxy '' --noproxy '*' --silent --max-time 3 http://169.254.169.254
 if getent hosts example.org >/dev/null 2>&1; then exit 36; fi
 `
 
+// networkSetupDirPrefix names a setup's folder in the temp directory: its owner record and the
+// empty project its smoke box mounts.
+const networkSetupDirPrefix = "coop-net-setup-"
+
+// newNetworkSetupDir makes a setup's folder and the project inside it. Image builds and another
+// setup's lock can hold a setup for long, so the folder names its owner for the daily sweep.
+func newNetworkSetupDir() (scratch, project string, err error) {
+	scratch, err = os.MkdirTemp("", networkSetupDirPrefix)
+	if err != nil {
+		return "", "", err
+	}
+	recordRunOwner(scratch, supervisorLabelValue(supervisorScope(RunSpec{Repo: scratch}), os.Getpid()))
+	project, err = filepath.EvalSymlinks(scratch)
+	if err == nil {
+		project = filepath.Join(project, "project")
+		err = os.Mkdir(project, 0o700)
+	}
+	if err != nil {
+		return "", "", errors.Join(err, os.RemoveAll(scratch))
+	}
+	return scratch, project, nil
+}
+
 // SetupNetwork is the per-host qualification behind `coop net setup`, and the
 // one an ordinary filtered launch performs itself when this host has no current
 // proof: it builds (or reuses) the pinned gateway and locked client images for
@@ -107,15 +130,11 @@ func SetupNetwork(ctx context.Context, cfg *config.Config, rt runtime.Runtime, o
 	if err != nil {
 		return networkstate.Qualification{}, err
 	}
-	scratch, err := os.MkdirTemp("", "coop-net-setup-")
+	scratch, project, err := newNetworkSetupDir()
 	if err != nil {
 		return networkstate.Qualification{}, err
 	}
 	defer os.RemoveAll(scratch)
-	project, err := filepath.EvalSymlinks(scratch)
-	if err != nil {
-		return networkstate.Qualification{}, err
-	}
 	exposed := append([]string{project}, ConfigExposureRoots(cfg)...)
 	store, err := networkstate.Open(root, exposed)
 	if err != nil {

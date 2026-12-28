@@ -86,7 +86,7 @@ func (b *appleBridge) listener(routes map[string]any, kind byte, port int) net.L
 
 // The Apple guest uses the same substituted MCP config as the filtered
 // gateway. Register one listener per route, with credentials kept on Mac.
-func (b *appleBridge) mcpListeners(routes map[string]any, open *openBroker, meter *networkgateway.AppleMeter) error {
+func (b *appleBridge) mcpListeners(routes map[string]any, open *openBroker, meter *networkgateway.AppleMeter, parent string) error {
 	if open == nil {
 		return nil
 	}
@@ -98,7 +98,9 @@ func (b *appleBridge) mcpListeners(routes map[string]any, open *openBroker, mete
 	for i := range listeners {
 		listeners[i] = b.listener(routes, byte(128+i), networkgateway.CredentialBrokerPort+i)
 	}
-	usageDir, err := os.MkdirTemp("", "coop-mcp-usage-") // this process is the broker, so it stays owner-only
+	// This process is the broker, so the folder stays owner-only. It lasts as long as the box, in the
+	// run's own folder: a killed run's goes with that.
+	usageDir, err := os.MkdirTemp(parent, "coop-mcp-usage-")
 	if err != nil {
 		return err
 	}

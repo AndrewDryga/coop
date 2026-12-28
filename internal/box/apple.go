@@ -252,7 +252,7 @@ while [ ! -f "$ready" ]; do
 done
 exec "$@"`
 
-func startAppleBridge(ctx context.Context, spec *RunSpec, policy *egress.Snapshot, open *openBroker) (string, func(), error) {
+func startAppleBridge(ctx context.Context, spec *RunSpec, policy *egress.Snapshot, open *openBroker, parent string) (string, func(), error) {
 	// macOS Unix socket names have a 104-byte limit. The usual per-user
 	// temporary directory plus the launch ID is already longer than that.
 	dir, err := os.MkdirTemp("/private/tmp", "coop-socket-")
@@ -309,7 +309,7 @@ func startAppleBridge(ctx context.Context, spec *RunSpec, policy *egress.Snapsho
 			channels.Local = spec.native.appleLocal.dial
 		}
 	}
-	if err := b.mcpListeners(routes, open, spec.appleMeter); err != nil {
+	if err := b.mcpListeners(routes, open, spec.appleMeter, parent); err != nil {
 		if spec.ssh.active() {
 			_ = os.Remove(spec.ssh.appleSocketDir)
 		}

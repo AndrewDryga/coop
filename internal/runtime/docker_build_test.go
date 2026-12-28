@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/testutil/dockersock"
 )
 
@@ -186,6 +187,14 @@ func TestDockerBuildBindsImageAndCleansOnlyItsPrivateState(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join(root, "built"))
 	if err != nil {
 		t.Fatal(err)
+	}
+	runfiles, err := config.PrivateRunfiles(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The daily sweep clears a killed build's client config only where no other user can recreate it.
+	if parent := filepath.Dir(filepath.Dir(string(data))); parent != runfiles {
+		t.Fatalf("build scratch was in %s, want co:op's private %s", parent, runfiles)
 	}
 	if _, err := os.Stat(filepath.Dir(string(data))); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("build scratch retained", err)

@@ -13,6 +13,8 @@ import (
 	"slices"
 	"strings"
 	"syscall"
+
+	"github.com/AndrewDryga/coop/internal/config"
 )
 
 // DockerBuild describes an explicit local candidate build, not a qualification.
@@ -60,7 +62,13 @@ func (d *Docker) BuildImage(ctx context.Context, spec DockerBuild, contextTar []
 	if err != nil {
 		return result, err
 	}
-	scratch, err := os.MkdirTemp("", "coop-docker-build-")
+	// It holds a Docker client config, so it lives where the daily sweep may clear a killed build's
+	// and no other user can recreate one (see bindDocker).
+	runfiles, err := config.PrivateRunfiles(nil)
+	if err != nil {
+		return result, fmt.Errorf("private Docker build state unavailable: %w", err)
+	}
+	scratch, err := os.MkdirTemp(runfiles, "coop-docker-build-")
 	if err != nil {
 		return result, errors.New("private Docker build state unavailable")
 	}

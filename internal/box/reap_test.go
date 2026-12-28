@@ -543,16 +543,19 @@ func TestReapRunfilesCoversCoopClientConfigs(t *testing.T) {
 	starting := writeDirEntry(t, root, "coop-docker-client-012", time.Minute)
 	notOurs := writeDirEntry(t, root, "someone-elses-dir", 3*time.Hour)
 
+	build := writeDirEntry(t, root, "coop-docker-build-345", 25*time.Hour)
+	building := writeDirEntry(t, root, "coop-docker-build-678", 3*time.Hour)
+
 	removed, _, err := ReapOrphanRunfiles(context.Background(), fakeMounts{daemon: "daemon-a", sources: map[string]runtime.MountHolder{}}, cfg, time.Now())
-	if err != nil || removed != 3 {
-		t.Fatalf("reap = %d, %v; want 3", removed, err)
+	if err != nil || removed != 4 {
+		t.Fatalf("reap = %d, %v; want 4", removed, err)
 	}
-	for name, path := range map[string]string{"Docker client": docker, "Compose client": compose, "run": run} {
+	for name, path := range map[string]string{"Docker client": docker, "Docker build": build, "Compose client": compose, "run": run} {
 		if _, err := os.Stat(path); !os.IsNotExist(err) {
 			t.Errorf("the old %s directory survived: %v", name, err)
 		}
 	}
-	for name, path := range map[string]string{"a client directory younger than an hour": starting, "another program's directory": notOurs} {
+	for name, path := range map[string]string{"a client directory younger than an hour": starting, "a build that runs for hours": building, "another program's directory": notOurs} {
 		if _, err := os.Stat(path); err != nil {
 			t.Errorf("%s was removed: %v", name, err)
 		}
@@ -593,7 +596,8 @@ func TestReapTempRemovesKilledCommandInputs(t *testing.T) {
 	dir := t.TempDir()
 	var old []string
 	for _, name := range []string{"coop-compose-1", "coop-service-images-2", "coop-toolchain-3",
-		"coop-filtered-services-5", "coop-service-filesystem-6", "coop-controller-services-7"} {
+		"coop-filtered-services-5", "coop-service-filesystem-6", "coop-controller-services-7",
+		"coop-image-check-8", "coop-fs-build-9.log"} {
 		old = append(old, writeDirEntry(t, dir, name, 3*time.Hour))
 	}
 	fresh := writeDirEntry(t, dir, "coop-compose-4", time.Minute)
@@ -608,6 +612,29 @@ func TestReapTempRemovesKilledCommandInputs(t *testing.T) {
 	}
 	if !exists(fresh) {
 		t.Error("the sweep removed a running command's snapshot")
+	}
+}
+
+// A network setup can wait for hours, on image builds or another setup, before its box mounts the
+// folder it made. So its owner decides: a live setup's stays, however old, and a killed one's goes.
+func TestReapTempJudgesANetworkSetupFolderByItsOwner(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("TMPDIR", dir)
+	live, project, err := newNetworkSetupDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if left, err := os.ReadDir(project); err != nil || len(left) != 0 {
+		t.Fatalf("the smoke box's project is not empty: %v %v", left, err)
+	}
+	when := time.Now().Add(-72 * time.Hour)
+	if err := os.Chtimes(live, when, when); err != nil {
+		t.Fatal(err)
+	}
+	killed := runFolderBy(t, dir, networkSetupDirPrefix+"2", goneSupervisorLabel(t, dir), false, "", 3*time.Hour)
+	removed, err := ReapOrphanTempEntries(context.Background(), fakeMounts{sources: map[string]runtime.MountHolder{}}, dir, time.Now())
+	if err != nil || removed != 1 || exists(killed) || !exists(live) {
+		t.Fatalf("reap = %d, %v (killed left: %v, live left: %v)", removed, err, exists(killed), exists(live))
 	}
 }
 

@@ -3279,7 +3279,7 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 	}
 	if rt.IsApple() && (spec.appleGateCache != "" || len(spec.appleUses) > 0 || spec.native != nil || spec.TaskTools != nil || spec.ssh.active() || open != nil || appleNetwork != nil) {
 		var cleanup func()
-		appleDir, cleanup, err = startAppleBridge(stepCtx, &spec, appleNetwork, open)
+		appleDir, cleanup, err = startAppleBridge(stepCtx, &spec, appleNetwork, open, artifacts.parent)
 		if err != nil {
 			return finish(-1, err)
 		}

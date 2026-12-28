@@ -207,7 +207,7 @@ Apple's container sweeps nothing at all: `FreezeCompose` returns it unchanged, i
 `MountSourcesByLabel` fails, and the TMPDIR pass stops on `ErrMountsUnknown` before it removes or
 stamps anything. The ID, not the endpoint: `default` and `orbstack` reach one daemon on the
 developer's Mac, and Docker Desktop and OrbStack take turns behind /var/run/docker.sock. The
-TMPDIR pass sweeps only kinds no box mounts (audit snapshots, test leases, earlier versions' broker
+TMPDIR pass sweeps only kinds no box mounts, and a host network setup's folder by its owner record (audit snapshots, test leases, earlier versions' broker
 and Compose client folders); the box files earlier versions left there name no daemon, so the
 sweep leaves them.
 
@@ -324,7 +324,9 @@ Traps:
 ## Changelog
 
 - 2026-12-28 — an editor child's container ID and refusal folders moved from TMPDIR to the runfiles root,
-  with an owner record.
+  with an owner record. The sweep also takes a killed command's `coop-net-setup-*` (by its owner), `coop-image-check-*`,
+  `coop-fs-build-*` and `coop-docker-build-*`; the last holds a Docker client config, so it moved to the runfiles
+  root, and goes after a day, not an hour, because a running build writes its image ID there. An Apple box's `coop-mcp-usage-*` moved into its run folder.
 - 2026-12-25 — Preserve both records after partial teardown and remove other temporary files immediately.
 
 - 2026-12-24 — Read capacity with the final CLI daemon ID after setup. Direct process counts stay unchanged.
