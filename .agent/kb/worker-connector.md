@@ -2,8 +2,8 @@
 name: worker-connector
 description: the outbound worker journals every controller command before it runs, resends results until acknowledged, streams large API bodies under the same command identity, and never falls back to local execution
 subsystem: worker
-sources: [internal/session/quiescence.go, internal/cli/session_connect.go, internal/cli/session_cmd.go, internal/workerconnector/connector.go, internal/workerconnector/first_download_waits.go, internal/workerconnector/executor.go, internal/workerconnector/bodies.go, internal/workerconnector/journal.go, internal/workerconnector/receipt_page.go, internal/workerconnector/create_origins.go, internal/workerconnector/create_origin_retries.go, internal/workerconnector/acknowledged_results.go, internal/workerconnector/discarded_create.go, internal/workerconnector/http_transport.go, internal/workerconnector/identity.go, internal/workerconnector/redirect_test.go, internal/workerconnector/event_streams.go, internal/workerconnector/unixapi.go, internal/workerconnector/capabilities.go, internal/workerproto/protocol.go, internal/workerproto/job.go, internal/workerproto/checkpoint_manifest.go, internal/sessionsvc/checkpoint.go, internal/sessionsvc/checkpoint_repository.go, internal/sessionsvc/checkpoint_restore.go, internal/sessionsvc/checkpoint_storage.go, internal/workerconnector/temporary.go, internal/sessionsvc/http.go, internal/sessionsvc/review.go, internal/sessionsvc/worker_connector_test.go, docs/session-api.md, internal/workerconnector/storage.go, internal/workerproto/session_evidence.go, internal/sessionsvc/evidence.go, internal/sessionsvc/capacity.go, internal/sessionsvc/activity.go, internal/box/controller_runtime.go, .agent/kb/controller-project-runtime.md, internal/workerconnector/activity_narration.go, internal/workerconnector/job_sources.go]
-updated: 2026-12-26
+sources: [internal/session/quiescence.go, internal/cli/session_connect.go, internal/cli/session_cmd.go, internal/workerconnector/connector.go, internal/workerconnector/dead_connection_test.go, internal/workerconnector/first_download_waits.go, internal/workerconnector/executor.go, internal/workerconnector/bodies.go, internal/workerconnector/journal.go, internal/workerconnector/receipt_page.go, internal/workerconnector/create_origins.go, internal/workerconnector/create_origin_retries.go, internal/workerconnector/acknowledged_results.go, internal/workerconnector/discarded_create.go, internal/workerconnector/http_transport.go, internal/workerconnector/identity.go, internal/workerconnector/redirect_test.go, internal/workerconnector/event_streams.go, internal/workerconnector/unixapi.go, internal/workerconnector/capabilities.go, internal/workerproto/protocol.go, internal/workerproto/job.go, internal/workerproto/checkpoint_manifest.go, internal/sessionsvc/checkpoint.go, internal/sessionsvc/checkpoint_repository.go, internal/sessionsvc/checkpoint_restore.go, internal/sessionsvc/checkpoint_storage.go, internal/workerconnector/temporary.go, internal/sessionsvc/http.go, internal/sessionsvc/review.go, internal/sessionsvc/worker_connector_test.go, docs/session-api.md, internal/workerconnector/storage.go, internal/workerproto/session_evidence.go, internal/sessionsvc/evidence.go, internal/sessionsvc/capacity.go, internal/sessionsvc/activity.go, internal/box/controller_runtime.go, .agent/kb/controller-project-runtime.md, internal/workerconnector/activity_narration.go, internal/workerconnector/job_sources.go]
+updated: 2026-12-28
 ---
 
 `coop sessions connect --controller <https-url> --token-file <path>` connects this machine to a fleet controller. Its
@@ -222,8 +222,21 @@ The traps the code does not make obvious:
   completion, not a rewritten start event. The reconnect/ACK regression proves this metadata
   survives durable delivery.
 
+- **A quiet network path is bounded on its own, not by the lease.** Every poll renews the lease, so
+  it never ends dead work. The HTTP/2 connection is pinged after 15 s of silence and dropped after 15 s
+  more (`identity.go`), because a timed-out request does not retire an HTTP/2 connection. A body
+  transfer has no total limit, but one minute without a byte ends it (`watchStall`, `bodies.go`).
+- **A mismatch names the side to update.** `workerproto` words version and unknown-field errors as
+  `update co:op on the worker` or `update the controller`. A controller's 400 may carry
+  `{"error":{"code","detail"}}`; the transport prints it (`controllerReason`), and `internal/fleet`
+  sends it. `errClockAhead` does the same for a worker clock past a lease the controller calls live.
+- **Event acknowledgements settle per session.** One refused acknowledgement does not stop the others.
+  An event the worker may not send holds its session's stream there; earlier events still go out, and
+  the poll error names the session and event.
+
 ## Changelog
 
+- 2026-12-28 — connection pings, the body stall limit, mismatch and clock messages, per-session event acknowledgements.
 - 2026-12-26. Documented how the receipt pager counts encoded bytes without re-encoding earlier results.
 
 - 2026-12-24. Redact structured inputs after assembling progress and thought chunks and before clipping plan entries. Repeat on legacy model event replay. An isolated suffix from an already split legacy value has no field name to identify it.
