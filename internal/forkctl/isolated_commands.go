@@ -159,7 +159,7 @@ func (c *Control) forkMergeIsolatedBatch(repo string, names []string, force, yes
 // ordinaryForkHasNothingToLand is mergeOneMode's skipEmpty test for an ordinary fork: no commit
 // the parent lacks, no interrupted land, and no task records left to finish.
 func ordinaryForkHasNothingToLand(repo, name string) (bool, error) {
-	if ForkUnmerged(repo, forkspace.Workspace(repo, name)) {
+	if merged, _, _ := forkWork(repo, forkspace.Workspace(repo, name)); !merged {
 		return false, nil
 	}
 	identity, hasGeneration, err := forkspace.ReadGeneration(repo, name)

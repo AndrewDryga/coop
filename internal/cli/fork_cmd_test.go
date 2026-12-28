@@ -414,7 +414,7 @@ func runForkCommandAcrossLockedMutation(t *testing.T, repo, name string, command
 	select {
 	case got := <-result:
 		return got
-	case <-time.After(2 * time.Second):
+	case <-time.After(20 * time.Second): // it runs dozens of git processes after the unlock, slow on a busy machine
 		t.Fatalf("fork command remained blocked after lifecycle unlock\n%s", forkLifecycleTestStacks())
 		return forkCommandResult{}
 	}

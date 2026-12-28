@@ -762,15 +762,23 @@ func (f *landedFork) validateRemoval(repo, name string) error {
 	if err := f.validateLand(repo, name); err != nil {
 		return err
 	}
+	ws := forkspace.Workspace(repo, name)
 	if f.publishedHead != "" {
-		ws := forkspace.Workspace(repo, name)
 		if _, err := captureIsolatedCheckout(ws, true, 0); err != nil {
 			return err
 		}
 		remaining := 1024
-		return isolatedSourceUntracked(ws, 0, &remaining)
+		if err := isolatedSourceUntracked(ws, 0, &remaining); err != nil {
+			return err
+		}
+	} else if err := ForkWorktreeClean(ws); err != nil {
+		return err
 	}
-	return ForkWorktreeClean(forkspace.Workspace(repo, name))
+	work, err := otherWork(repo, ws, f.head)
+	if err == nil && len(work) > 0 {
+		err = fmt.Errorf("the fork has commits that were not merged: %s", ui.List(work, "and"))
+	}
+	return err
 }
 
 // destroyLanded deletes a landed fork on this command's runtime, detected first: a merge with no
@@ -1130,6 +1138,11 @@ func (c *Control) rebaseForkOntoParent(repo, ws, name, head string, candidate *t
 	// would keep it to itself) and only on a clean tree; the rebase then runs under the view, where
 	// the repository's config can name no filter, merge, or diff driver for it to run.
 	if current := strings.TrimPrefix(forkspace.GitOut(ws, "symbolic-ref", "--quiet", "HEAD"), "refs/heads/"); current != name {
+		if current == "" {
+			if err := refuseUnheldCommits(ws, name); err != nil {
+				return err
+			}
+		}
 		if gitDirty(ws) {
 			return fmt.Errorf("%s: the fork has %q checked out with uncommitted changes — commit or discard them, then re-run", name, current)
 		}
@@ -1627,6 +1640,13 @@ func (c *Control) mergeSelected(repo, name string, all, force, yes bool, gate se
 			[2]string{"Open it:", "coop fork open " + name})
 		return 0, nil
 	}
+	if work, _ := otherWork(repo, ws, result.approval.head); len(work) > 0 {
+		ui.Alert("The fork still has commits that were not merged",
+			"A merge takes only the fork's branch "+name+". Not merged: "+ui.List(work, "and")+".\nThe fork was kept.",
+			[2]string{"Open it:", "coop fork open " + name},
+			[2]string{"Or delete it:", "coop fork rm " + name + " --force"})
+		return 0, nil
+	}
 	// Default-No delete confirm (the land above was the default-Yes step); --yes is already required
 	// for a non-interactive run, so this only prompts at a TTY. Declining just keeps the landed fork.
 	ui.Note("")
@@ -1742,7 +1762,9 @@ func (c *Control) forkMergeAll(repo string, names []string, plan gatePlan, force
 			if gitDirty(ws) {
 				ui.Note("Kept fork %s — it still has uncommitted changes.", n)
 			} else if err == nil {
-				if destroyErr := c.destroyLanded(repo, n, result.approval); destroyErr != nil {
+				if work, _ := otherWork(repo, ws, result.approval.head); len(work) > 0 {
+					ui.Note("Kept fork %s — it still has commits that were not merged: %s.", n, ui.List(work, "and"))
+				} else if destroyErr := c.destroyLanded(repo, n, result.approval); destroyErr != nil {
 					ui.Alert("Merged fork "+n+", but its cleanup is incomplete", destroyErr.Error())
 					cleanupErrors = append(cleanupErrors, fmt.Errorf("cleanup fork %s: %w", n, destroyErr))
 				} else {

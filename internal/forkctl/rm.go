@@ -344,8 +344,13 @@ func rmGuardRefusal(repo, name string, unmerged, dirty bool) error {
 		return ui.CommandFailed(fmt.Sprintf("Fork %q has uncommitted changes", name),
 			"Deleting it would discard them.", [2]string{"Review it:", "coop fork review " + name}, anyway)
 	default:
-		return ui.CommandFailed(fmt.Sprintf("Fork %q has unmerged commits", name),
-			"Deleting it would discard them.", mergeIt, anyway)
+		cause := "Deleting it would discard them."
+		// A merge takes the fork's own branch alone, so it is no way on for commits held elsewhere.
+		if _, work, err := forkWork(repo, forkspace.Workspace(repo, name)); err == nil && len(work) > 0 {
+			cause = "Deleting it would discard what is in " + ui.List(work, "and") + "."
+			mergeIt = [2]string{"Open it:", "coop fork open " + name}
+		}
+		return ui.CommandFailed(fmt.Sprintf("Fork %q has unmerged commits", name), cause, mergeIt, anyway)
 	}
 }
 
@@ -529,28 +534,36 @@ func PrintForkDestroyPreview(heading, path string, p ForkDestroyPreview) {
 	ui.Note("")
 }
 
-// ForkUnmerged reports whether the fork's branch tip is NOT yet an ancestor of the
-// parent repo's HEAD (unknown-to-parent counts as unmerged, which is the safe side).
+// ForkUnmerged reports whether the fork holds commits the parent repo's HEAD does not: its checked
+// out commit is NOT yet an ancestor of it (unknown-to-parent counts as unmerged, which is the safe
+// side), or another branch, a stash or a submodule holds some (otherWork).
 func ForkUnmerged(repo, ws string) bool {
+	merged, work, err := forkWork(repo, ws)
+	return err != nil || !merged || len(work) > 0
+}
+
+// forkWork reports whether the parent has the work of the fork's checked out commit, and when it
+// does, what else the fork holds (otherWork).
+func forkWork(repo, ws string) (merged bool, work []string, err error) {
 	identity, present, err := forkspace.ReadGeneration(repo, filepath.Base(ws))
 	if err != nil {
-		return true
+		return false, nil, err
 	}
+	isolated := false
 	if present {
-		isolated, err := forkspace.IsolatedGeneration(repo, identity)
-		if err != nil {
-			return true
-		}
-		if isolated {
-			return !isolatedSourcePublished(repo, ws, identity)
+		if isolated, err = forkspace.IsolatedGeneration(repo, identity); err != nil {
+			return false, nil, err
 		}
 	}
 	sha, err := observed(ws, "rev-parse", "--verify", "HEAD^{commit}")
 	if err != nil || sha == "" {
-		return true
+		return false, nil, err
 	}
-	_, err = observed(repo, "merge-base", "--is-ancestor", sha, "HEAD")
-	return err != nil
+	if isolated && !isolatedSourcePublished(repo, ws, identity) || !isolated && !parentHas(repo, sha) {
+		return false, nil, nil
+	}
+	work, err = otherWork(repo, ws, sha)
+	return true, work, err
 }
 
 func (c *Control) ForkRm(args []string) (int, error) {

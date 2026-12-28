@@ -905,7 +905,10 @@ have uncommitted changes to tracked files when you merge: the merge of an ordina
 and changes nothing. An untracked file stops the merge only
 when the fork adds a file at the same path.
 
-A merge never deletes a fork that still has uncommitted changes.
+A merge takes only the branch named after the fork, and never deletes a fork that still has
+uncommitted changes or commits it did not take: on another branch, in a stash, or in a submodule
+whose remote and whose copy in your checkout don't have them. co:op names what is left. If the
+fork's commits are on no branch at all, the merge stops before it changes anything.
 
 | Flag | What it does |
 |---|---|
