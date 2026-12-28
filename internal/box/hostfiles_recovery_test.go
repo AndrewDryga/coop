@@ -292,3 +292,40 @@ func TestHostFilesRefreshKeepsBothBoxSaves(t *testing.T) {
 		}
 	}
 }
+
+// Only a reviewed regular file may be removed. Anything else goes back.
+func TestRemoveReviewedPutsBackWhatIsNotAFile(t *testing.T) {
+	repo := t.TempDir()
+	putHostFile(t, repo, "folder/file", "kept", 0644)
+	if err := os.Symlink("folder", filepath.Join(repo, "link")); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Mkfifo(filepath.Join(repo, "pipe"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	held, err := os.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Close()
+	dir, err := os.Open(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dir.Close()
+	for _, name := range []string{"folder", "link", "pipe"} {
+		before, err := os.Lstat(filepath.Join(repo, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := removeReviewed(held, dir, name, "", 0); !errors.Is(err, ErrHostFilesChanged) {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if after, err := os.Lstat(filepath.Join(repo, name)); err != nil || !os.SameFile(before, after) {
+			t.Fatalf("%s did not come back: %v", name, err)
+		}
+	}
+	if left, err := os.ReadDir(held.Name()); err != nil || len(left) != 0 {
+		t.Fatalf("left in staging: %v, %v", left, err)
+	}
+}

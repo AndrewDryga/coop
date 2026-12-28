@@ -810,6 +810,80 @@ func TestSourceEditsStagingKeepsOtherSideSkipped(t *testing.T) {
 	}
 }
 
+// A module that grows into a package keeps its name: source becomes source/a.
+func TestSourceWatchFileBecomesFolder(t *testing.T) {
+	for _, direction := range []string{"to host", "to work"} {
+		t.Run(direction, func(t *testing.T) {
+			host, work, stage, _ := sourcePair(t)
+			e := seedSourcePair(t, host, work, stage)
+			e.editor, e.conflicts = true, map[string]bool{}
+			w := sourceWatch{edits: e, last: e.first, pending: map[string]bool{}}
+			from, to := work, host
+			if direction == "to work" {
+				from, to = host, work
+			}
+			become := func(name string) {
+				t.Helper()
+				if err := os.Remove(filepath.Join(from, name)); err != nil {
+					t.Fatal(err)
+				}
+				putHostFile(t, from, name+"/a", "part a", 0644)
+				putHostFile(t, from, name+"/deep/b", "part b", 0644)
+			}
+			become("source")
+			if err := w.scan(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			assertSource(t, to, "source/a", "part a")
+			assertSource(t, to, "source/deep/b", "part b")
+			if len(e.conflicts) != 0 || e.Common["source"].Sum != "" {
+				t.Fatal("kept the replaced file", e.conflicts)
+			}
+			// An edit on the other side keeps its file, and says so.
+			putHostFile(t, to, "src/gone", "edited", 0644)
+			become("src/gone")
+			if err := w.scan(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			assertSource(t, to, "src/gone", "edited")
+			for _, name := range []string{"src/gone", "src/gone/a", "src/gone/deep/b"} {
+				if !e.conflicts[name] {
+					t.Fatalf("%s is not held: %v", name, e.conflicts)
+				}
+			}
+			if err := os.Remove(filepath.Join(to, "src/gone")); err != nil {
+				t.Fatal(err)
+			}
+			for range 2 {
+				if err := w.scan(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			assertSource(t, to, "src/gone/a", "part a")
+			assertSource(t, to, "src/gone/deep/b", "part b")
+			if len(e.conflicts) != 0 {
+				t.Fatalf("a settled folder stayed held: %v", e.conflicts)
+			}
+			// A link at the name is still never followed or replaced.
+			other := t.TempDir()
+			if err := os.Remove(filepath.Join(to, "src/draft")); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(other, filepath.Join(to, "src/draft")); err != nil {
+				t.Fatal(err)
+			}
+			become("src/draft")
+			if err := w.scan(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			assertSource(t, other, "a", "")
+			if _, err := os.Readlink(filepath.Join(to, "src/draft")); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
 // One redirected path must not become a write to its target or stop
 // ordinary saves beside it, whichever checkout is receiving an edit.
 func TestSourceWatchKeepsLinksPrivate(t *testing.T) {

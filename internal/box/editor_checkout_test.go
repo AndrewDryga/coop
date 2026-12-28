@@ -308,6 +308,36 @@ func TestEditorLiveSaves(t *testing.T) {
 	}
 }
 
+func TestEditorCommitsFileThatBecameFolder(t *testing.T) {
+	cfg, rt, spec := editorFixture(t)
+	ctx, host := t.Context(), spec.Repo
+	localFixtureGit(t, host, "reset", "-q", "--hard")
+	e, err := OpenEditorCheckout(cfg, rt, spec, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	work := e.Workspace()
+	if err := os.Remove(filepath.Join(work, "source")); err != nil {
+		t.Fatal(err)
+	}
+	putHostFile(t, work, "source/part", "moved", 0644)
+	localFixtureGit(t, work, "add", "-A", "source")
+	localFixtureGit(t, work, "commit", "-qm", "split source")
+	tip := localFixtureGit(t, work, "rev-parse", "HEAD")
+	g, err := e.Stop(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer g.Close()
+	if err := g.PublishSession(ctx); err != nil {
+		t.Fatal(err)
+	}
+	assertSource(t, host, "source/part", "moved")
+	if localFixtureGit(t, host, "rev-parse", "HEAD") != tip || localFixtureGit(t, host, "status", "--porcelain", "--", "source") != "" {
+		t.Fatal("the project did not receive the commit")
+	}
+}
+
 func TestEditorLiveSaveBoundaries(t *testing.T) {
 	ctx := t.Context()
 	host, work, stage, git := sourcePair(t)

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -152,6 +153,16 @@ func hasNestedStore(root *os.File, name string) bool {
 		dir.Close()
 		if !errors.Is(err, os.ErrNotExist) {
 			return true
+		}
+	}
+	return false
+}
+
+// belowFile reports whether a regular file occupies a folder name needs.
+func belowFile(root *os.File, name string) bool {
+	for rel := path.Dir(name); rel != "."; rel = path.Dir(rel) {
+		if st, found, err := lstatSource(root, rel); err == nil && found {
+			return st.Mode&unix.S_IFMT == unix.S_IFREG
 		}
 	}
 	return false
@@ -432,6 +443,17 @@ func (w *sourceWatch) exchange(ctx context.Context) error {
 	if w.edits.service != nil {
 		for _, name := range result.Private {
 			w.edits.conflicts[name] = true
+		}
+	}
+	// A settled file can be what kept the files of a folder with its name.
+	for _, name := range names {
+		if slices.Contains(result.Conflicts, name) {
+			continue
+		}
+		for held := range w.edits.conflicts {
+			if strings.HasPrefix(held, name+"/") {
+				w.pending[held] = true
+			}
 		}
 	}
 	for _, name := range result.Conflicts {

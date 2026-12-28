@@ -50,6 +50,11 @@ func checkDisplaced(stage *os.File, held string, dir *os.File, name, expected st
 	if err := publishStep("displaced", dir, name); err != nil {
 		return err
 	}
+	// A folder here reads as no file, which an empty digest would match.
+	var st unix.Stat_t
+	if err := unix.Fstatat(int(stage.Fd()), held, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil || st.Mode&unix.S_IFMT != unix.S_IFREG {
+		return ErrHostFilesChanged
+	}
 	file, ok := readSourceInto(stage, held, io.Discard)
 	if !ok || !file.matches(expected, mode) {
 		return ErrHostFilesChanged

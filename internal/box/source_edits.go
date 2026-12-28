@@ -590,7 +590,9 @@ func copySourceLimited(root *os.File, name string, out io.Writer, limit int64) (
 	}
 	defer dir.Close()
 	err = unix.Fstatat(int(dir.Fd()), leaf, &st, unix.AT_SYMLINK_NOFOLLOW)
-	if errors.Is(err, os.ErrNotExist) {
+	// A folder at this name holds no file here. Creating one still fails on
+	// the folder, and what the folder contains has its own names.
+	if errors.Is(err, os.ErrNotExist) || err == nil && st.Mode&unix.S_IFMT == unix.S_IFDIR {
 		return hostFileState{}, nil
 	}
 	if err != nil || st.Nlink != 1 || st.Mode&unix.S_IFMT != unix.S_IFREG || st.Mode&07000 != 0 || st.Size < 0 || limit >= 0 && st.Size > limit {
@@ -686,8 +688,17 @@ func (e *sourceEdits) reconcileAt(ctx context.Context, names []string, observed 
 			return result, err
 		}
 		others := spellings[name]
-		if !allowed(name) || slices.ContainsFunc(others, func(at string) bool { return !allowed(at) }) || hasNestedStore(e.roots[0], name) || hasNestedStore(e.roots[1], name) {
+		if !allowed(name) || slices.ContainsFunc(others, func(at string) bool { return !allowed(at) }) {
 			result.Private = append(result.Private, name)
+			continue
+		}
+		if hasNestedStore(e.roots[0], name) || hasNestedStore(e.roots[1], name) {
+			if belowFile(e.roots[0], name) || belowFile(e.roots[1], name) {
+				// One side still has a file where the other has a folder.
+				result.Conflicts = append(result.Conflicts, name)
+			} else {
+				result.Private = append(result.Private, name)
+			}
 			continue
 		}
 		// A service's mounted single file keeps the name its mount has.
