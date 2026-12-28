@@ -99,6 +99,53 @@ func MiseLeftovers(repo string, offered []Toolchain) (file string, tools []strin
 	return mise.name, tools, mise.bad
 }
 
+// NestedTools is a .tool-versions below the root with versions the box image lacks.
+type NestedTools struct {
+	File     string
+	Versions []string // "golang 1.25.1"
+}
+
+// NestedToolVersions lists, for files as SurveyFolders finds them, the versions that neither the root
+// .tool-versions nor a pin in offered installs. In such a folder asdf looks for that very version, so
+// the root's own does not stand in for it. A file that cannot be read is left out.
+func NestedToolVersions(repo string, files []string, offered []Toolchain) []NestedTools {
+	if len(files) == 0 {
+		return nil
+	}
+	root, err := os.OpenRoot(repo)
+	if err != nil {
+		return nil
+	}
+	defer root.Close()
+	data, _ := readToolVersions(repo)
+	installed := map[string]bool{}
+	for _, v := range installedVersions(data) {
+		installed[v] = true
+	}
+	for _, tc := range offered {
+		for _, pin := range tc.Pins {
+			installed[pin] = true
+		}
+	}
+	var out []NestedTools
+	for _, file := range files {
+		data, err := readRegular(root, file, file)
+		if err != nil {
+			continue
+		}
+		nested := NestedTools{File: file}
+		for _, v := range installedVersions(data) {
+			if !installed[v] && !slices.Contains(nested.Versions, v) {
+				nested.Versions = append(nested.Versions, v)
+			}
+		}
+		if len(nested.Versions) > 0 {
+			out = append(out, nested)
+		}
+	}
+	return out
+}
+
 // nodeTool is a Node.js version or package manager the project names and the box lacks.
 type nodeTool struct {
 	name string // as coop init names it: "Node.js 20", "pnpm"

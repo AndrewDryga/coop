@@ -4,6 +4,7 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- **Find the versions a monorepo's box lacks.** `coop init` lists each `.tool-versions` below the root that names a version the root file does not.
 - **Get pnpm and Yarn in the box.** The box has npm alone. `coop init` offers the exact version `packageManager` in `package.json` names, or says that a project with a pnpm or Yarn lock file needs one.
 - **Use your mise, nvm or nodenv versions in the box.** `coop init` reads `mise.toml`, `.nvmrc` and `.node-version`, and offers the versions they name as `.tool-versions` lines the box installs. A project pinned to Node.js 20 no longer runs on the box's Node.js 26 without a word.
 - **See every language your box lacks.** `coop init` now names the `.tool-versions` line to change when it installs nothing in the box, such as `golang system`, and lists a missing language in a project that already has the Dockerfile co:op wrote.

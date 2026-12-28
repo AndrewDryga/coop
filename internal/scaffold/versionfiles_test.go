@@ -91,3 +91,43 @@ func TestMiseLeftovers(t *testing.T) {
 		}
 	}
 }
+
+// The box installs the root .tool-versions alone, and in a folder with its own file asdf wants the
+// version that file names, so each version the root lacks is listed.
+func TestNestedToolVersions(t *testing.T) {
+	repo := t.TempDir()
+	for file, body := range map[string]string{
+		".tool-versions":                       "golang 1.26.5 1.24.0\n",
+		"go.mod":                               "module x\n",
+		".ruby-version":                        "3.3.6",
+		"Gemfile":                              "",
+		"backend/.tool-versions":               "go 1.25.1 # old\ngolang 1.25.1\npython system\n",
+		"backend/tools/.tool-versions":         "golang 1.24.0\nruby 3.3.6\n",
+		"web/.tool-versions":                   "nodejs 20.11.1\r\nyarn 4.5.3\r\n",
+		"web/node_modules/x/.tool-versions":    "nodejs 4.0.0\n",
+		"web/.cache/.tool-versions":            "nodejs 4.0.0\n",
+		"folder/.tool-versions/not-a-file.txt": "",
+	} {
+		path := filepath.Join(repo, filepath.FromSlash(file))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink("../.tool-versions", filepath.Join(repo, "folder", "link")); err != nil {
+		t.Fatal(err)
+	}
+	folders, err := SurveyFolders(repo)
+	if err != nil || !slices.Equal(folders.ToolVersions, []string{"backend/.tool-versions", "backend/tools/.tool-versions", "web/.tool-versions"}) {
+		t.Fatalf("SurveyFolders = %+v, %v", folders, err)
+	}
+	var got []string
+	for _, n := range NestedToolVersions(repo, folders.ToolVersions, Toolchains(repo, DetectStacks(repo))) {
+		got = append(got, n.File+": "+strings.Join(n.Versions, ", "))
+	}
+	if want := []string{"backend/.tool-versions: golang 1.25.1", "web/.tool-versions: nodejs 20.11.1, yarn 4.5.3"}; !slices.Equal(got, want) {
+		t.Errorf("nested versions = %q, want %q", got, want)
+	}
+}

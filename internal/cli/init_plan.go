@@ -58,6 +58,7 @@ type initChoices struct {
 type initDone struct {
 	notices                        []scaffold.Notice
 	subs, registered, unregistered []string
+	toolVersions                   []string // the .tool-versions files below the root
 }
 
 // scaffoldProject makes every change `coop init` makes inside the project folder.
@@ -99,10 +100,11 @@ func (a *app) scaffoldProject(repo string, c initChoices) (initDone, error) {
 	}
 	// Monorepo: Init already wrote the root .agent/project.yaml with the members it found (never
 	// clobbering one); give each member its task queue and register any the file lacks.
-	done.subs, err = scaffold.DetectSubprojects(repo)
+	folders, err := scaffold.SurveyFolders(repo)
 	if err != nil {
 		return done, err
 	}
+	done.subs, done.toolVersions = folders.Subprojects, folders.ToolVersions
 	for _, s := range done.subs {
 		// Members get only the minimal set — their own task queue (plus a backlog drawer on demand)
 		// — since they share the root's AGENTS.md, skills, rules, hooks, box, and its single
@@ -746,14 +748,14 @@ func (a *app) initPlan(repo string, c initChoices) (*initPlanJSON, error) {
 		plan.Fork = &initForkJSON{Name: fork.Name, Checkout: checkout}
 	}
 	c.langs = scaffold.DetectStacks(repo)
-	subs, err := scaffold.DetectSubprojects(repo)
+	folders, err := scaffold.SurveyFolders(repo)
 	if err != nil {
 		return nil, setupFailure(repo, err)
 	}
 	_, toolErr := os.Stat(filepath.Join(repo, ".tool-versions"))
 	plan.Detected = initDetectedJSON{
 		Stacks: orEmpty(c.langs), Languages: append(slices.Clone(orEmpty(c.langs)), scaffold.DetectLanguages(repo)...),
-		ToolVersions: toolErr == nil, Subprojects: orEmpty(subs), Toolchains: []initToolchainJSON{},
+		ToolVersions: toolErr == nil, Subprojects: orEmpty(folders.Subprojects), Toolchains: []initToolchainJSON{},
 	}
 	if docker := scaffold.DetectDockerSetup(repo); docker != nil {
 		plan.Detected.Dockerfile, plan.Detected.Compose = filepath.ToSlash(docker.Dockerfile), filepath.ToSlash(docker.Compose)
@@ -802,7 +804,7 @@ func (a *app) initPlan(repo string, c initChoices) (*initPlanJSON, error) {
 		plan.Notices = append(plan.Notices, *unpinned)
 	}
 	if !fileExists(filepath.Join(repo, project.DockerfilePath(repo))) {
-		plan.Notices = append(plan.Notices, toolsBesideToolVersions(repo, scaffold.Toolchains(repo, c.langs))...)
+		plan.Notices = append(plan.Notices, toolsBesideToolVersions(repo, folders.ToolVersions, scaffold.Toolchains(repo, c.langs))...)
 	}
 	plan.Git.Uncommitted, plan.Git.UncommittedDigest = orEmpty(setup.paths), setup.digest
 	plan.Digest = plan.digest(c)
@@ -925,24 +927,40 @@ func versionsNamed(tc scaffold.Toolchain) string {
 	return out
 }
 
-// toolsBesideToolVersions is the notice for tools the project names where setup offers no pin: the
-// rest of its mise file. A box can write the file, so the names are shown escaped.
-func toolsBesideToolVersions(repo string, offered []scaffold.Toolchain) []initNoticeJSON {
-	file, tools, unreadable := scaffold.MiseLeftovers(repo, offered)
+// toolsBesideToolVersions are notices for tools the project names where the box installs nothing from
+// and setup offers no pin: the .tool-versions files below the root, nested, and the rest of its mise
+// file. A box can write the files, so their names and contents are shown escaped.
+func toolsBesideToolVersions(repo string, nested []string, offered []scaffold.Toolchain) []initNoticeJSON {
+	var out []initNoticeJSON
+	files := scaffold.NestedToolVersions(repo, nested, offered)
 	reason := ""
+	for _, f := range files[:min(len(files), maxListed)] {
+		reason += ui.SafeInline(f.File) + " names " + codeList(f.Versions) + ". "
+	}
+	if more := len(files) - maxListed; more > 0 {
+		reason += fmt.Sprintf("%s more name others. ", ui.Count(more, "file"))
+	}
+	if reason != "" {
+		out = append(out, initNoticeJSON{
+			Headline: "The box installs only the versions in the root .tool-versions",
+			Reason:   reason + "The box does not install these versions, so the tools do not run in those folders.",
+			Action:   "Add each version to the root .tool-versions. A tool's line can list several, such as `golang 1.26.5 1.25.1`.",
+		})
+	}
+	file, tools, unreadable := scaffold.MiseLeftovers(repo, offered)
 	switch {
 	case unreadable:
 		reason = "co:op could not read the tools in " + file + "."
 	case len(tools) > 0:
 		reason = file + " names " + codeList(tools) + ", which .tool-versions does not."
 	default:
-		return nil
+		return out
 	}
-	return []initNoticeJSON{{
+	return append(out, initNoticeJSON{
 		Headline: "The box installs tools only from .tool-versions",
 		Reason:   reason,
 		Action:   "Add a line to .tool-versions for each tool your agents need.",
-	}}
+	})
 }
 
 // maxListed bounds how many names from a project's file one notice lists.

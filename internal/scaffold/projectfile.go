@@ -100,12 +100,26 @@ func (s *scaffolder) initQueueFolder(queue string) (bool, error) {
 // open or list for another reason is skipped: it holds no member coop could use. The repository
 // folder itself must be a real folder too, opened without waiting.
 func DetectSubprojects(repo string) ([]string, error) {
+	folders, err := SurveyFolders(repo)
+	return folders.Subprojects, err
+}
+
+// Folders is what one walk of a repository finds below its root: walking a large one again for each
+// question would double the wait. Paths are repo-relative, slash-separated and sorted.
+type Folders struct {
+	Subprojects []string // see DetectSubprojects
+	// ToolVersions are the .tool-versions files below the root.
+	ToolVersions []string
+}
+
+// SurveyFolders is the walk DetectSubprojects describes.
+func SurveyFolders(repo string) (Folders, error) {
 	root, err := safefile.OpenRoot(repo)
 	if err != nil {
-		return nil, err
+		return Folders{}, err
 	}
 	defer root.Close()
-	var subs []string
+	var found Folders
 	var walk func(dir *os.File, rel string) error
 	walk = func(dir *os.File, rel string) error {
 		entries, err := dir.ReadDir(-1)
@@ -114,6 +128,9 @@ func DetectSubprojects(repo string) ([]string, error) {
 		}
 		afterListed(rel)
 		for _, e := range entries {
+			if e.Name() == ".tool-versions" && rel != "" && e.Type().IsRegular() {
+				found.ToolVersions = append(found.ToolVersions, path.Join(rel, e.Name()))
+			}
 			if !e.IsDir() || strings.HasPrefix(e.Name(), ".") || subprojectSkipDirs[e.Name()] {
 				continue
 			}
@@ -128,7 +145,7 @@ func DetectSubprojects(repo string) ([]string, error) {
 				continue
 			}
 			if mode, err := safefile.LstatMode(child, ".agent"); err == nil && mode.IsDir() {
-				subs = append(subs, childRel) // a member — and it may hold members of its own
+				found.Subprojects = append(found.Subprojects, childRel) // a member — and it may hold members of its own
 			}
 			err = walk(child, childRel)
 			_ = child.Close()
@@ -139,10 +156,11 @@ func DetectSubprojects(repo string) ([]string, error) {
 		return nil
 	}
 	if err := walk(root, ""); err != nil {
-		return nil, err
+		return Folders{}, err
 	}
-	sort.Strings(subs)
-	return subs, nil
+	sort.Strings(found.Subprojects)
+	sort.Strings(found.ToolVersions)
+	return found, nil
 }
 
 // maxWalkPath bounds how deep the subproject walk goes, by a folder's path inside the repository.

@@ -1160,8 +1160,10 @@ coop init --stack asdf
 coop build
 </code></pre></div>
 <p><code>coop init --stack asdf</code> writes an <code>.agent/Dockerfile</code> that installs the pinned versions, unless
-the file exists. Plain <code>coop init</code> does the same in a repo that has a <code>.tool-versions</code>. co:op reads
-only the <code>.tool-versions</code> at the repository root.</p>
+the file exists. Plain <code>coop init</code> does the same in a repo that has a <code>.tool-versions</code>. The box
+installs only the <code>.tool-versions</code> at the repository root. When a file below it, such as
+<code>backend/.tool-versions</code>, names other versions, <code>coop init</code> lists them: add them to the root file,
+where one line can hold several versions (<code>golang 1.26.5 1.25.1</code>).</p>
 <p>Beside it, <code>coop init</code> writes <code>.agent/Dockerfile.dockerignore</code>, which limits the build to
 <code>.tool-versions</code>, the one file that Dockerfile copies. An edit to any other file, such as a test,
 asks for no new build. When you add a <code>COPY</code> to the Dockerfile, add a <code>!path</code> line for that file.

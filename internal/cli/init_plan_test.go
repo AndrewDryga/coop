@@ -1113,6 +1113,31 @@ func TestInitPlanOffersPinsFromOtherVersionFiles(t *testing.T) {
 	}
 }
 
+// In a monorepo, a .tool-versions below the root names versions the box does not install. The plan
+// lists them and changes nothing for them.
+func TestInitPlanListsNestedToolVersions(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	hermeticGit(t)
+	a, repo := planFixture{agent: "claude", files: map[string]string{
+		".tool-versions": "golang 1.26.5\n", "backend/.tool-versions": "golang 1.25.1\n", "api/.tool-versions": "golang 1.26.5\n",
+	}}.build(t)
+	projectGit(t, repo, "add", ".")
+	projectGit(t, repo, "commit", "-qm", "Start")
+	var plan initPlanJSON
+	if code := runInitJSON(t, a, []string{"--plan", "--json"}, &plan); code != 0 {
+		t.Fatalf("plan exit = %d", code)
+	}
+	want := "backend/.tool-versions names `golang 1.25.1`. The box does not install these versions, so the tools do not run in those folders."
+	if len(plan.Questions) != 0 || len(plan.Notices) != 1 || plan.Notices[0].Reason != want {
+		t.Errorf("questions %+v, notices %+v, want the reason %q", plan.Questions, plan.Notices, want)
+	}
+	for _, ch := range plan.Changes {
+		if strings.HasSuffix(ch.Path, ".tool-versions") {
+			t.Errorf("the plan writes %s", ch.Path)
+		}
+	}
+}
+
 func TestInitPlanReviewedSandbox(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	hermeticGit(t)

@@ -446,7 +446,7 @@ func (a *app) cmdInit(args []string) (int, error) {
 	}
 	a.reportUnfilteredRuntime(repo)
 	reportDockerSetup(repo)
-	reportOtherTools(repo, langs)
+	reportOtherTools(repo, done.toolVersions, langs)
 	for _, g := range initActions(a.cfg, repo, langs, services, agentDirs, !already) {
 		g.print()
 	}
@@ -764,14 +764,14 @@ func reportDockerSetup(repo string) {
 
 // reportOtherTools prints the tools the project names for a box that installs only .tool-versions, in
 // a project whose box is the default one or setup's own.
-func reportOtherTools(repo string, langs []string) {
+func reportOtherTools(repo string, nested, langs []string) {
 	if dfRel := project.DockerfilePath(repo); fileExists(filepath.Join(repo, dfRel)) && !scaffold.Stock(repo, filepath.ToSlash(dfRel)) {
 		return
 	}
-	for _, notice := range toolsBesideToolVersions(repo, scaffold.Toolchains(repo, langs)) {
+	for _, notice := range toolsBesideToolVersions(repo, nested, scaffold.Toolchains(repo, langs)) {
 		ui.Note("")
 		// The terminal prints the notice as it is, so the code marks the plan's JSON carries go.
-		warnBlock(notice.Headline, strings.ReplaceAll(notice.Reason, "`", ""), notice.Action)
+		warnBlock(notice.Headline, strings.ReplaceAll(notice.Reason, "`", ""), strings.ReplaceAll(notice.Action, "`", ""))
 	}
 }
 

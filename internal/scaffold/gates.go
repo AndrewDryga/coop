@@ -701,11 +701,26 @@ func parseToolVersions(data []byte) map[string]bool {
 // drops the same entries before it installs.
 func installedTools(data []byte) map[string]bool {
 	out := map[string]bool{}
+	for _, v := range installedVersions(data) {
+		tool, _, _ := strings.Cut(v, " ")
+		out[tool] = true
+	}
+	return out
+}
+
+// installedVersions is each version installedTools counts, with its tool: "golang 1.26.5".
+func installedVersions(data []byte) []string {
+	var out []string
 	for line := range strings.Lines(string(data)) {
 		line, _, _ = strings.Cut(line, "#")
 		f := strings.Fields(line)
-		if len(f) > 1 && slices.ContainsFunc(f[1:], func(v string) bool { return v != "system" && !strings.HasPrefix(v, "path:") }) {
-			out[asdfPlugin(strings.ToLower(f[0]))] = true
+		if len(f) == 0 {
+			continue
+		}
+		for _, v := range f[1:] {
+			if v != "system" && !strings.HasPrefix(v, "path:") {
+				out = append(out, asdfPlugin(strings.ToLower(f[0]))+" "+v)
+			}
 		}
 	}
 	return out
