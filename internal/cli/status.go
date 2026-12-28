@@ -321,11 +321,11 @@ type statusWatched struct {
 	reading bool      // a read is under way; the next waits for it
 
 	dockerfile  string   // Only the configured path. Each tick still checks its file.
-	queues      []string // statusQueues at queuesStamp, for the tick's stamp check
+	queues      []string // queueRoots at queuesStamp, for the tick's stamp check
 	queuesStamp string   // projectFileStamp those queues were listed under; empty holds none
 }
 
-// tickQueues is statusQueues for the tick's stamp check. The list comes from .agent/project.yaml,
+// tickQueues is queueRoots for the tick's stamp check. The list comes from .agent/project.yaml,
 // so it is listed again only when that file changed: parsing the file for every project at every
 // tick was most of an idle watch's cost.
 func (a *app) tickQueues(repo string, w *statusWatched) []string {
@@ -333,7 +333,7 @@ func (a *app) tickQueues(repo string, w *statusWatched) []string {
 	if stamp != "" && stamp == w.queuesStamp {
 		return w.queues
 	}
-	queues, err := a.statusQueues(repo)
+	queues, err := a.queueRoots(repo)
 	w.queues, w.queuesStamp = queues, ""
 	p, loadErr := project.Load(repo)
 	w.dockerfile = project.DefaultDockerfile
@@ -523,7 +523,7 @@ func (a *app) watchStatus(ctx context.Context, projects func() []string, every t
 					if read.gitDir == "" {
 						read.gitDir = w.gitDir // keep watching refs across a transient Git failure
 					}
-					queues, err := a.statusQueues(repo)
+					queues, err := a.queueRoots(repo)
 					read.stamp = statusStamp(repo, queues, read.gitDir, a.desktopStatus) + a.secretsStamp()
 					var preview func(statusJSON)
 					if a.desktopStatus && w.readAt.IsZero() && err == nil && os.Getenv("COOP_DESKTOP_PROGRESSIVE") == "1" && slices.ContainsFunc(queues, tasks.LargeArchive) {
@@ -567,14 +567,6 @@ const (
 	statusRefreshQuiet = 5 * time.Minute
 )
 
-// statusStamp is the modification times of what a change to the status touches: the task queue
-// folders (a task added or moved), each open task's task.md and decision.md (a ticked subtask, an
-// answer), the fork records and running-box folders (a fork or box starting or ending), each
-// fork's own Git log (its commits), the branch's Git refs and log (a commit, a sign, a push), the
-// project file (its checks and network rules), the box Dockerfile and the record of its last build
-// (box_build), and the project's network approval records and its uses: and mcp: approval (an
-// approve or a forget, which change no file in the project but its marker). Only a reader starts
-// Git, even when the last lookup failed and gitDir is empty.
 // secretsStamp is the part of a desktop watch's stamp that sees a secret saved, removed or asked
 // for: those records are machine-wide, outside every project folder.
 func (a *app) secretsStamp() string {
@@ -590,6 +582,14 @@ func (a *app) secretsStamp() string {
 	return b.String()
 }
 
+// statusStamp is the modification times of what a change to the status touches: the task queue
+// folders (a task added or moved), each open task's task.md and decision.md (a ticked subtask, an
+// answer), the fork records and running-box folders (a fork or box starting or ending), each
+// fork's own Git log (its commits), the branch's Git refs and log (a commit, a sign, a push), the
+// project file (its checks and network rules), the box Dockerfile and the record of its last build
+// (box_build), and the project's network approval records and its uses: and mcp: approval (an
+// approve or a forget, which change no file in the project but its marker). Only a reader starts
+// Git, even when the last lookup failed and gitDir is empty.
 func statusStamp(repo string, roots []string, gitDir string, desktop bool) string {
 	return statusStampForBuild(repo, roots, gitDir, desktop, project.DockerfilePath(repo))
 }
@@ -644,20 +644,16 @@ func statusStampForBuild(repo string, roots []string, gitDir string, desktop boo
 	return b.String()
 }
 
-// statusQueues is the queue folders coop tasks watch reads: COOP_TASKS, else the project's own
-// and its subprojects'.
-func (a *app) statusQueues(repo string) ([]string, error) {
+// queueRoots is the project's task queue folders, as coop tasks reads them: COOP_TASKS, else the
+// project's own and its subprojects'.
+func (a *app) queueRoots(repo string) ([]string, error) {
 	rels, err := tasks.TaskQueues(a.cfg, repo, nil)
 	if err != nil {
 		return nil, err
 	}
-	roots := make([]string, 0, len(rels))
-	for _, rel := range rels {
-		if filepath.IsAbs(rel) {
-			roots = append(roots, filepath.Clean(rel))
-		} else {
-			roots = append(roots, filepath.Join(repo, rel))
-		}
+	roots := make([]string, len(rels))
+	for i, rel := range rels {
+		roots[i] = filepath.Join(repo, rel)
 	}
 	return roots, nil
 }
@@ -690,7 +686,7 @@ func checkoutStatus(repo string) (statusJSON, error) {
 // a few hundred milliseconds, so the parts that need nothing from the task read are read beside it,
 // each in a goroutine of its own, and joined in the order the document lists them.
 func (a *app) statusDocument(repo string) statusJSON {
-	queues, err := a.statusQueues(repo)
+	queues, err := a.queueRoots(repo)
 	return a.readStatus(repo, queues, err)
 }
 

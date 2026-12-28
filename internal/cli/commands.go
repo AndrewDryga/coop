@@ -1063,12 +1063,8 @@ func (a *app) cmdPrompt(args []string) (int, error) {
 		return 0, nil // not in a resolvable repo → stay quiet
 	}
 	var c tasks.TaskCounts
-	if queues, qerr := tasks.TaskQueues(a.cfg, repo, nil); qerr == nil {
-		hosts := make([]string, len(queues))
-		for i, q := range queues {
-			hosts[i] = filepath.Join(repo, q)
-		}
-		c, _ = tasks.CountOpenTasks(hosts)
+	if queues, err := a.queueRoots(repo); err == nil {
+		c, _ = tasks.CountOpenTasks(queues)
 	}
 	// Fork activity from a dir listing + pidfiles — no git, so it stays prompt-cheap.
 	names, _ := forkspace.Names(repo) // prompt decoration is deliberately best-effort

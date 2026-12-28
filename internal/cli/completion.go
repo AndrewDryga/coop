@@ -2,7 +2,6 @@ package cli
 
 import (
 	"fmt"
-	"path/filepath"
 	"slices"
 	"strings"
 	"unicode"
@@ -686,13 +685,13 @@ func (a *app) taskIDs(states ...string) []string {
 	if err != nil {
 		return nil
 	}
-	rels, err := tasks.TaskQueues(a.cfg, repo, nil)
+	queues, err := a.queueRoots(repo)
 	if err != nil {
 		return nil
 	}
 	var ids []string
-	for _, rel := range rels {
-		items, err := tasks.ReadOpenTaskTree(filepath.Join(repo, rel))
+	for _, queue := range queues {
+		items, err := tasks.ReadOpenTaskTree(queue)
 		if err != nil {
 			return nil
 		}
@@ -729,13 +728,13 @@ func (a *app) backlogIDs() []string {
 	if err != nil {
 		return nil
 	}
-	rels, err := tasks.TaskQueues(a.cfg, repo, nil)
+	queues, err := a.queueRoots(repo)
 	if err != nil {
 		return nil
 	}
 	var ids []string
-	for _, rel := range rels {
-		items, err := tasks.ReadBacklog(filepath.Join(repo, rel))
+	for _, queue := range queues {
+		items, err := tasks.ReadBacklog(queue)
 		if err != nil {
 			return nil
 		}
