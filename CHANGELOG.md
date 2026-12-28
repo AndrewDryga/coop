@@ -33,7 +33,7 @@
 - **Reach an approved host behind a CDN name with an underscore.** A host whose DNS alias looks like `_x.cdn.example` could not be reached from a filtered box, even when approved. The final address is still checked as before.
 - **See only real denials in network reports.** A browser or `curl` that also asks for an approved host's HTTPS record now gets an empty answer. co:op used to refuse the lookup and list the host as denied.
 - **Read a long task without filling the agent's context.** `tasks_get` returns the newest 32 KB of a longer `log.md` and says where the rest is.
-- **Keep finished tasks out of an agent's context.** `tasks_list` in the box lists the open tasks and counts the finished ones. `state: done` lists those, and a search still finds them.
+- **Keep finished tasks out of an agent's context.** `tasks_list` in the box lists the open tasks and counts the finished ones. `state: done` lists the 20 finished last, and a search finds older ones.
 - **Create a fork when a finished task cannot be read.** `coop fork` no longer refuses a project because of an archived task's damaged `task.md`, and starts sooner in a project with thousands of finished tasks. `coop tasks lint` names the damaged task.
 - **Wait for a task in another queue.** In a monorepo, `coop tasks edit <id> --waits-on <id>` takes a task from any of the project's queues, as the loop and agents already did. It used to accept only the same queue.
 - **List tasks in the box when one queue is broken.** In a monorepo, `tasks_list` lists the other queues' tasks and names the queue it could not read. It used to refuse the whole list.

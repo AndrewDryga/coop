@@ -343,10 +343,12 @@ input is validated before trimming (nonempty, control-free UTF-8, at most 256 by
 Searched calls return a complete prefix of at most 20 summaries and 64 KiB of serialized
 MCP result, with matched/returned counts and explicit truncation/narrow-query guidance.
 If any matching summary cannot fit on its own, the tool refuses with its ID for `tasks_get`;
-titles are never silently shortened. Without a query the list is unbounded; without a state
-too it holds the open tasks, and the finished ones only as a count (`done`) with a `hint` that
-`state: done` lists them, because an archive of thousands filled an agent's context. A search with
-no state still covers finished tasks. A queue that cannot be read is left out and named in `unreadable_queues`, so
+titles are never silently shortened. Without a query, `state: done` returns the tasks finished
+last, newest first across the queues, within the same two bounds and with the same counts; a summary
+too big for any answer is left out and counted there, not refused. The other lists are unbounded.
+Without a state the list holds the open tasks, and the finished ones only as a count (`done`) with a
+`hint`, because an archive of thousands filled an agent's context. A search with no state still
+covers finished tasks. A queue that cannot be read is left out and named in `unreadable_queues`, so
 one damaged member of a monorepo hides only its own tasks; with no readable queue the call is
 refused. The fork proposal outbox and backlog are never searched.
 
@@ -393,6 +395,8 @@ through files opened before the move. The archived folder keeps its prior bytes.
 
 ## Changelog
 
+- 2026-12-28 — `tasks_list` with `state: done` returns the newest 20 and the total (task
+  2026-12-28-tasks-list-with-state-done-has-no-bound).
 - 2026-12-28 — `tasks_get` returns the newest 32 KiB of a long log.md (task
   2026-12-28-tasks-get-returns-the-whole-log-md).
 - 2026-12-28 — `tasks_list` without a state lists open tasks and counts finished ones (task

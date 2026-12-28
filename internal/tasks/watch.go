@@ -203,7 +203,7 @@ func mergeTasks(snapshot ProjectSnapshot, board []mergedTask) taskMerge {
 			// When it was blocked, as its open period says; a task blocked before Coop noted the
 			// time has only its folder's.
 			if m.since = openBlockedSince(task.BlockedPeriods); m.since.IsZero() {
-				m.since = folderChanged(task.Item.Dir)
+				m.since = FolderChanged(task.Item.Dir)
 			}
 			m.answered = answeredDecision(task.Item)
 		}
@@ -402,13 +402,13 @@ func claimRanks(tasks []ProjectTaskSnapshot, roots []string) (ranks map[string]i
 // since t. The move into done updates the folder's change time, not its modification time, and
 // completion does not always write inside it, so the later of the two is when it finished.
 func changedSince(dir string, t time.Time) bool {
-	at := folderChanged(dir)
+	at := FolderChanged(dir)
 	return !at.IsZero() && !at.Before(t)
 }
 
-// folderChanged is when a task folder last arrived in its state directory or changed: the later of
+// FolderChanged is when a task folder last arrived in its state directory or changed: the later of
 // its modification and change times. Zero when it cannot be read.
-func folderChanged(dir string) time.Time {
+func FolderChanged(dir string) time.Time {
 	info, err := os.Stat(dir)
 	if err != nil {
 		return time.Time{}
@@ -440,7 +440,7 @@ func goneWorker(item Item) (string, time.Time) {
 // lastTouched is when anyone last worked on a task by its own files: its folder or the files a
 // worker writes, whichever changed last.
 func lastTouched(item Item) time.Time {
-	last := folderChanged(item.Dir)
+	last := FolderChanged(item.Dir)
 	for _, name := range []string{"task.md", "state.md", "log.md"} {
 		if info, err := os.Lstat(filepath.Join(item.Dir, name)); err == nil && info.ModTime().After(last) {
 			last = info.ModTime()

@@ -48,7 +48,7 @@ type tool struct {
 var toolTable = []tool{
 	{
 		name:        "tasks_list",
-		description: "List task summaries by state. Without state or query it lists the open tasks (todo, in_progress, blocked) and counts the finished ones in done; state: done lists those. To find related work without reading the whole archive, use query for a literal ID/title search, which covers every state unless state narrows it. Searches return at most 20 complete summaries within 64 KiB, with total match and returned counts; narrow the query when truncated. unreadable_queues names a queue whose tasks are missing from the answer because it could not be read.",
+		description: "List task summaries by state. Without state or query it lists the open tasks (todo, in_progress, blocked) and counts the finished ones in done; state: done lists the 20 finished last, newest first, with the total in matched. To find related work without reading the whole archive, use query for a literal ID/title search, which covers every state unless state narrows it. Searches and state: done return at most 20 complete summaries within 64 KiB, with total match and returned counts; narrow the query when truncated. unreadable_queues names a queue whose tasks are missing from the answer because it could not be read.",
 		schema: withExample(object(map[string]any{
 			"state": enumProp("Only tasks in this state. Omitted or empty: the open tasks when listing, every state when searching with query.", "", "todo", "in_progress", "blocked", "done"),
 			"query": textProp("Optional case-insensitive literal substring of task ID or title, not a regex. Surrounding spaces are trimmed; omit rather than sending an empty query.", false, searchQueryLimit),
@@ -693,6 +693,7 @@ func (s *Server) list(_ context.Context, args json.RawMessage) *toolResult {
 	// Finished tasks are listed only when asked for, by state or by a search of every state, and only
 	// then read: the archive only grows.
 	openOnly := in.State == "" && query == ""
+	archive := string(in.State) == tasks.StateLabel(tasks.StateDone) && query == ""
 	read := tasks.ReadTaskTreeBelow
 	if openOnly || in.State != "" && string(in.State) != tasks.StateLabel(tasks.StateDone) {
 		read = tasks.ReadOpenTaskTreeBelow
@@ -700,7 +701,8 @@ func (s *Server) list(_ context.Context, args json.RawMessage) *toolResult {
 	done := 0
 	out := []listedTask{}
 	matched := 0
-	extra := map[string]any{} // what the answer says beside its tasks
+	finished := map[string]time.Time{} // when each task of an archive listing finished, by its folder
+	extra := map[string]any{}          // what the answer says beside its tasks
 	var unreadable []string
 	for _, root := range s.authority.QueueRoots {
 		items, err := read(s.authority.Workspace, root)
@@ -724,9 +726,12 @@ func (s *Server) list(_ context.Context, args json.RawMessage) *toolResult {
 			if query != "" {
 				// Even a match beyond the returned prefix needs a useful refusal
 				// if no narrower query could ever return its whole summary.
-				if r := searchedTasks([]listedTask{summary}, 1, nil); r.IsError {
+				if r := boundedTasks([]listedTask{summary}, 1, searchHint, nil); r.IsError {
 					return r
 				}
+			}
+			if archive {
+				finished[filepath.Join(root, item.ID)] = tasks.FolderChanged(item.Dir)
 			}
 			if query == "" || len(out) < searchResultLimit {
 				out = append(out, summary)
@@ -741,26 +746,42 @@ func (s *Server) list(_ context.Context, args json.RawMessage) *toolResult {
 		extra["unreadable_queues"] = unreadable
 	}
 	if query != "" {
-		return searchedTasks(out, matched, extra)
+		return boundedTasks(out, matched, searchHint, extra)
+	}
+	if archive {
+		at := func(t listedTask) time.Time { return finished[filepath.Join(t.Queue, t.ID)] }
+		slices.SortStableFunc(out, func(a, b listedTask) int { return at(b).Compare(at(a)) })
+		out = out[:min(len(out), searchResultLimit)]
+		// Nobody asked for one task here, so a summary too big for any answer is left out and counted.
+		out = slices.DeleteFunc(out, func(t listedTask) bool {
+			return boundedTasks([]listedTask{t}, 1, archiveHint, nil).IsError
+		})
+		return boundedTasks(out, matched, archiveHint, extra)
 	}
 	if openOnly {
 		extra["done"] = done
 		if done > 0 {
-			extra["hint"] = "Finished tasks are only counted here. List them with state: done."
+			extra["hint"] = "Finished tasks are only counted here. List the newest with state: done, or find one with query."
 		}
 	}
 	extra["tasks"] = out
 	return jsonResult(extra)
 }
 
+// What a bounded listing says about the tasks it leaves out.
+const (
+	searchHint  = "Narrow query or select a state to see omitted matches."
+	archiveHint = "These tasks finished last. Find an older one with query, a part of its ID (which starts with its date) or title."
+)
+
 // Fit a complete deterministic prefix; count omissions even after the result cap.
 // Measure the actual MCP result because escaping titles and text can expand it.
-func searchedTasks(out []listedTask, matched int, extra map[string]any) *toolResult {
+func boundedTasks(out []listedTask, matched int, hint string, extra map[string]any) *toolResult {
 	for {
 		result := map[string]any{"tasks": out, "matched": matched, "returned": len(out), "truncated": len(out) < matched}
 		maps.Copy(result, extra)
 		if len(out) < matched {
-			result["hint"] = "Narrow query or select a state to see omitted matches."
+			result["hint"] = hint
 		}
 		reply := jsonResult(result)
 		data, err := json.Marshal(reply)

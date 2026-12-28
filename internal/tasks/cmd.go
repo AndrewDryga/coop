@@ -3929,12 +3929,12 @@ func countDone(root string) (int, error) {
 }
 
 // byCompletion orders done tasks by when they finished, the last one last: when each folder arrived
-// in 99_done/ (folderChanged), then by id. A task created weeks ago and finished today is news. No
+// in 99_done/ (FolderChanged), then by id. A task created weeks ago and finished today is news. No
 // record keeps a completion time, so a later file added in the folder itself counts as a finish.
 func byCompletion(done []Item) []Item {
 	at := make(map[string]time.Time, len(done))
 	for _, t := range done {
-		at[t.ID] = folderChanged(t.Dir)
+		at[t.ID] = FolderChanged(t.Dir)
 	}
 	done = slices.Clone(done)
 	slices.SortStableFunc(done, func(a, b Item) int { return at[a.ID].Compare(at[b.ID]) })

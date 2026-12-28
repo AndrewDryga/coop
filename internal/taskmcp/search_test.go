@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/AndrewDryga/coop/internal/tasks"
 )
@@ -161,7 +162,7 @@ func TestTaskSearchReusesExistingOwnerWithoutRewritingAcceptance(t *testing.T) {
 	}
 }
 
-func TestTaskSearchBoundsAndUnfilteredList(t *testing.T) {
+func TestTaskSearchBounds(t *testing.T) {
 	root := queue(t, nil)
 	sess := newSession(t, newServer(t, root, ""))
 	if got := searchTasks(t, sess, map[string]any{"query": "archive"}); got.Matched != 0 {
@@ -175,16 +176,65 @@ func TestTaskSearchBoundsAndUnfilteredList(t *testing.T) {
 	if got.Matched != 300 || got.Returned != 20 || got.Tasks[0].ID != "archive-000" || got.Tasks[19].ID != "archive-019" {
 		t.Fatalf("wrong deterministic prefix: matched=%d returned=%d", got.Matched, got.Returned)
 	}
-	var unfiltered map[string]json.RawMessage
-	if err := json.Unmarshal([]byte(sess.mustCall("tasks_list", map[string]any{"state": "done"})), &unfiltered); err != nil || len(unfiltered) != 1 {
-		t.Fatal("no-query response shape changed")
-	}
-	var all []listedTask
-	if err := json.Unmarshal(unfiltered["tasks"], &all); err != nil || len(all) != 300 {
-		t.Fatal("no-query response was capped")
-	}
 	if got := searchTasks(t, sess, map[string]any{"query": "archive-299"}); got.Returned != 1 || got.Tasks[0].ID != "archive-299" {
 		t.Fatal("search did not examine later tasks")
+	}
+}
+
+// An archive holds thousands of tasks, so state: done lists the ones finished last across every
+// queue, says how many there are, and leaves the rest to a search.
+func TestFinishedListIsBoundedNewestFirst(t *testing.T) {
+	first := queue(t, nil)
+	second := queueIn(t, filepath.Dir(filepath.Dir(first)), filepath.Join("second", ".agent", "tasks"), nil)
+	server := newServer(t, first, "")
+	server.authority.QueueRoots = []string{first, second}
+	sess := newSession(t, server)
+	list := func() searchListing {
+		t.Helper()
+		text := sess.mustCall("tasks_list", map[string]any{"state": "done"})
+		var got searchListing
+		if err := json.Unmarshal([]byte(text), &got); err != nil {
+			t.Fatal(err)
+		}
+		if len(text) > searchByteLimit || got.Returned != len(got.Tasks) || got.Truncated != (got.Returned < got.Matched) {
+			t.Fatalf("invalid bounded list: bytes=%d returned=%d matched=%d truncated=%v", len(text), got.Returned, got.Matched, got.Truncated)
+		}
+		return got
+	}
+	if got := list(); got.Matched != 0 || got.Hint != "" {
+		t.Fatalf("empty archive = %+v", got)
+	}
+	// A folder's change time cannot be set back, so the modification times lie ahead of it.
+	ahead := time.Now().Add(time.Hour)
+	finish := func(root, id, title string, at time.Duration) {
+		t.Helper()
+		dir := filepath.Join(root, tasks.StateDone, id)
+		writeTask(t, dir, id)
+		if title != "" {
+			if err := os.WriteFile(filepath.Join(dir, "task.md"), []byte("# "+title+"\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.Chtimes(dir, ahead.Add(at), ahead.Add(at)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := range 30 {
+		finish([]string{first, second}[i%2], fmt.Sprintf("archive-%03d", i), "", time.Duration(-i)*time.Minute)
+	}
+	got := list()
+	if got.Matched != 30 || got.Returned != 20 || !strings.Contains(got.Hint, "query") {
+		t.Fatalf("matched=%d returned=%d hint=%q", got.Matched, got.Returned, got.Hint)
+	}
+	for i, task := range got.Tasks {
+		if task.ID != fmt.Sprintf("archive-%03d", i) || task.Queue != []string{first, second}[i%2] {
+			t.Fatalf("task %d = %s in %s, want the newest first across queues", i, task.ID, task.Queue)
+		}
+	}
+	// A summary no answer can hold does not refuse the list.
+	finish(first, "huge", strings.Repeat("<", searchByteLimit), time.Minute)
+	if got := list(); got.Matched != 31 || got.Tasks[0].ID != "archive-000" || !got.Truncated {
+		t.Fatalf("beside a huge title: matched=%d first=%s", got.Matched, got.Tasks[0].ID)
 	}
 }
 
