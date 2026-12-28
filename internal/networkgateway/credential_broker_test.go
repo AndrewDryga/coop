@@ -810,3 +810,32 @@ func TestCredentialBrokerRunbookInputsStayWithSelectedServer(t *testing.T) {
 		t.Fatal("sensitive event record")
 	}
 }
+
+func TestControllerToolsStayOnPrivateRelay(t *testing.T) {
+	cfg := testLaunch(t)
+	cfg.Brokers = []CredentialBrokerRoute{{Name: "mcp-0", Kind: CredentialBrokerControllerTools, Methods: []string{"POST"}, Path: ControllerToolsPath, Header: "authorization", HeaderPrefix: "Bearer "}}
+	clock := testBootClock()
+	secret := CredentialBrokerSecret{Name: "mcp-0", Substitute: strings.Repeat("s", 64), Credential: strings.Repeat("a", 64)}
+	b, err := newCredentialBroker(cfg, 0, secret, clock, &DoH{}, NewGuardEvents(clock), ControllerClient{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b.resolver != nil || b.transport.ResponseHeaderTimeout != 0 {
+		t.Fatal("expected a local, lifetime-bound route")
+	}
+	b.setProxy(roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if r.URL.String() != "http://localhost"+ControllerToolsPath || r.Header.Get("Authorization") != "" || r.Header.Get("X-Coop-Controller-Tools-Digest") != secret.Credential || r.Header.Get("X-Coop-Controller-Tools-Run") != "" {
+			t.Error("unexpected controller binding")
+		}
+		return &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(strings.NewReader("ok"))}, nil
+	}))
+	req := httptest.NewRequest("POST", ControllerToolsPath, strings.NewReader("{}"))
+	req.Host = b.address
+	req.Header.Set("Authorization", "Bearer "+secret.Substitute)
+	req.Header.Set("X-Coop-Controller-Tools-Run", "ignored")
+	w := httptest.NewRecorder()
+	b.handler().ServeHTTP(w, req)
+	if w.Code != 200 {
+		t.Fatalf("tools route: %d", w.Code)
+	}
+}

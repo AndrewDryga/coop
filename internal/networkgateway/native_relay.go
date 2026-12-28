@@ -33,10 +33,14 @@ func (t *nativeRelayTransport) RoundTrip(in *http.Request) (*http.Response, erro
 		if t.dial != nil {
 			return t.dial(ctx)
 		}
-		return (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, "unix", filepath.Join(NativePrivateDirectory, "relay.sock"))
+		return dialNativeRelay(ctx, "", "")
 	}}
 	// A per-request connection makes teardown and revoked-stream cancellation
 	// independent of an idle pool living beyond the run.
 	transport.DisableKeepAlives = true
 	return transport.RoundTrip(out)
+}
+
+func dialNativeRelay(ctx context.Context, _, _ string) (net.Conn, error) {
+	return (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, "unix", filepath.Join(NativePrivateDirectory, "relay.sock"))
 }

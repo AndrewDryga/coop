@@ -52,7 +52,11 @@ const (
 const (
 	CredentialBrokerProvider = "provider"
 	CredentialBrokerMCP      = "mcp"
-	CredentialBrokerDownload = "download"
+	// Controller tools have no TCP destination. Only the guard can reach
+	// the per-run socket serving this one POST.
+	CredentialBrokerControllerTools = "controller-tools"
+	ControllerToolsPath             = "/v1/state-tools/mcp"
+	CredentialBrokerDownload        = "download"
 	// CredentialBrokerMCPSSE is the legacy SSE transport, which cannot take an exact route: the
 	// server names its own message endpoint at runtime, on a path (and query) only that connection
 	// knows. Its route admits GET on the stream's own path and POST anywhere on the SAME host, so
@@ -174,9 +178,16 @@ type BrokerRequestLine struct {
 }
 
 func (r CredentialBrokerRoute) valid() bool {
+	if r.Name == "" || len(r.Name) > 32 || strings.Trim(r.Name, "abcdefghijklmnopqrstuvwxyz0123456789-") != "" {
+		return false
+	}
+	if r.Kind == CredentialBrokerControllerTools {
+		return r.Upstream == "" && r.Port == 0 && r.Path == ControllerToolsPath &&
+			r.Header == "authorization" && r.HeaderPrefix == "Bearer " &&
+			!r.PathPrefix && !r.AllowQuery && len(r.Allow) == 0 && slices.Equal(r.Methods, []string{http.MethodPost})
+	}
 	name, err := egress.NormalizeDomain(r.Upstream, false)
-	if err != nil || name != r.Upstream || r.Name == "" || len(r.Name) > 32 ||
-		strings.Trim(r.Name, "abcdefghijklmnopqrstuvwxyz0123456789-") != "" || r.Port != 443 {
+	if err != nil || name != r.Upstream || r.Port != 443 {
 		return false
 	}
 	if r.Kind == CredentialBrokerDownload {

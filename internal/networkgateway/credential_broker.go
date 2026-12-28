@@ -117,6 +117,12 @@ func newCredentialBroker(config LaunchConfig, index int, secret CredentialBroker
 		return nil, Failure("credential_broker_configuration_invalid")
 	}
 	route := config.Brokers[index]
+	b := &credentialBroker{route: route, address: CredentialBrokerAddress(index), secret: secret, clock: clock,
+		controller: controller, events: events, slots: make(chan struct{}, maxCredentialBrokerFlows)}
+	if route.Kind == CredentialBrokerControllerTools {
+		b.setTransport(dialNativeRelay)
+		return b, nil
+	}
 	var key [32]byte
 	_, _ = rand.Read(key[:])
 	rule := egress.Rule{To: egress.Destination{Domain: route.Upstream}, Protocol: "tls", Ports: []int{route.Port}}
@@ -128,8 +134,7 @@ func newCredentialBroker(config LaunchConfig, index int, secret CredentialBroker
 	if err != nil {
 		return nil, Failure("credential_broker_configuration_invalid")
 	}
-	b := &credentialBroker{route: route, address: CredentialBrokerAddress(index), secret: secret, clock: clock, resolver: resolver,
-		controller: controller, events: events, slots: make(chan struct{}, maxCredentialBrokerFlows)}
+	b.resolver = resolver
 	b.setTransport(b.dial)
 	return b, nil
 }
@@ -157,7 +162,7 @@ func (b *credentialBroker) setTransport(dial func(context.Context, string, strin
 	// them only when the tool finishes — minutes for a long runbook — and a 502 there makes the
 	// agent retry a mutation, so only the run's own lifetime bounds that wait.
 	headerTimeout := credentialBrokerTimeout
-	if b.route.Kind == CredentialBrokerMCP || b.route.Kind == CredentialBrokerMCPSSE {
+	if b.route.Kind == CredentialBrokerMCP || b.route.Kind == CredentialBrokerMCPSSE || b.route.Kind == CredentialBrokerControllerTools {
 		headerTimeout = 0
 	}
 	transport := &http.Transport{
@@ -183,6 +188,12 @@ func (b *credentialBroker) setProxy(transport http.RoundTripper) {
 		Transport: transport,
 		Rewrite: func(proxyRequest *httputil.ProxyRequest) {
 			request := proxyRequest.Out
+			if b.route.Kind == CredentialBrokerControllerTools {
+				request.URL.Scheme, request.URL.Host, request.Host = "http", "localhost", "localhost"
+				request.Header = http.Header{"Content-Type": {"application/json"}}
+				request.Header.Set("X-Coop-Controller-Tools-Digest", b.secret.Credential)
+				return
+			}
 			request.URL.Scheme = "https"
 			request.URL.Host = b.route.Upstream
 			request.Host = b.route.Upstream

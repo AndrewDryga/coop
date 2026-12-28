@@ -17,6 +17,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/egress"
 	"github.com/AndrewDryga/coop/internal/mcp"
 	"github.com/AndrewDryga/coop/internal/networkgateway"
+	"github.com/AndrewDryga/coop/internal/session"
 )
 
 // A run brokers at most this many provider routes, one per provider; its MCP routes, one per
@@ -63,6 +64,7 @@ type mcpRoute struct {
 	header, headerKey string
 	prefix            string
 	bearer            bool
+	controller        bool
 	// sse marks the legacy transport, whose message endpoint the server names at runtime: its
 	// route admits POST anywhere on the SAME host (see CredentialBrokerMCPSSE), which is wider
 	// than every other MCP route and exists only until that server offers a streamable HTTP url.
@@ -86,7 +88,7 @@ func planMCPRoutes(cfg *config.Config, spec RunSpec, snapshot []byte, plan *cred
 	}
 	values := effectiveMCPEnv(cfg, spec)
 	for _, server := range servers {
-		route, reason, err := mcpRouteFor(server, values, cfg.EnvFile())
+		route, reason, err := runMCPRoute(spec, server, values, cfg.EnvFile())
 		if err != nil {
 			return nil, err
 		}
@@ -99,6 +101,31 @@ func planMCPRoutes(cfg *config.Config, spec RunSpec, snapshot []byte, plan *cred
 		plan.mcp = append(plan.mcp, route)
 	}
 	return plan, nil
+}
+
+// A filtered controller job cannot reach its private controller using
+// public DNS. Its relay holds a digest of the exact binding. Only the
+// worker transport can turn that digest back into an authenticated POST.
+func runMCPRoute(spec RunSpec, server mcp.SecretServer, values map[string]string, envFile string) (*mcpRoute, string, error) {
+	c := spec.CapturedEgress
+	if server.Name != mcp.ControllerToolsServer || !spec.ControllerJob || c == nil || !c.controllerModels {
+		return mcpRouteFor(server, values, envFile)
+	}
+	binding := &session.ControllerTools{Endpoint: server.URL, Token: values[server.Variable]}
+	if spec.native == nil || spec.native.source == nil || c.AttemptID == "" || c.SessionID == "" ||
+		c.JobDigest == "" || spec.native.source.Session != c.SessionID || spec.native.source.JobDigest != c.JobDigest ||
+		!server.Bearer || server.Transport != "http" || server.Variable != mcp.ControllerToolsTokenEnv ||
+		session.ValidateControllerTools(binding) != nil {
+		return nil, "", errors.New("filtered controller tools require the active session binding")
+	}
+	endpoint, err := url.Parse(binding.Endpoint)
+	if err != nil || endpoint.EscapedPath() != networkgateway.ControllerToolsPath || endpoint.ForceQuery {
+		return nil, "", errors.New("filtered controller tools require the controller MCP endpoint")
+	}
+	digest := session.ControllerToolsDigest(binding)
+	spec.native.toolsDigest, spec.native.toolsRun = digest, c.AttemptID
+	return &mcpRoute{server: server.Name, controller: true, path: networkgateway.ControllerToolsPath,
+		header: server.Header, headerKey: server.HeaderKey, prefix: server.Prefix, bearer: true, variable: server.Variable, token: digest}, "", nil
 }
 
 // mcpRouteFor is the route for one secret-bearing server, or the sentence saying why no route can

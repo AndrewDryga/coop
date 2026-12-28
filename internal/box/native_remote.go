@@ -181,6 +181,24 @@ func (r *nativeRun) serveModelRelay(ctx context.Context, listener net.Listener) 
 	client := r.source.client()
 	context.AfterFunc(ctx, client.CloseIdleConnections)
 	r.relay = &http.Server{ReadHeaderTimeout: 5 * time.Second, MaxHeaderBytes: 64 << 10, Handler: http.HandlerFunc(func(w http.ResponseWriter, in *http.Request) {
+		if in.URL.Path == networkgateway.ControllerToolsPath {
+			if r.toolsDigest == "" || r.toolsRun == "" || in.Method != http.MethodPost || in.URL.RequestURI() != networkgateway.ControllerToolsPath ||
+				in.Header.Get("X-Coop-Controller-Tools-Digest") != r.toolsDigest {
+				http.Error(w, "controller tools unavailable", http.StatusForbidden)
+				return
+			}
+			proxy := &httputil.ReverseProxy{Transport: client.Transport, Rewrite: func(p *httputil.ProxyRequest) {
+				p.Out.URL.Scheme, p.Out.URL.Host, p.Out.Host = "http", "localhost", "localhost"
+				p.Out.URL.Path = "/v1/model-access/" + r.source.Session + "/controller-tools"
+				p.Out.URL.RawPath = ""
+				p.Out.Header = http.Header{"Content-Type": {"application/json"}}
+				p.Out.Header.Set("X-Coop-Controller-Tools-Digest", r.toolsDigest)
+				p.Out.Header.Set("X-Coop-Controller-Tools-Run", r.toolsRun)
+			}}
+			in.Body = http.MaxBytesReader(w, in.Body, 1<<20)
+			proxy.ServeHTTP(w, in)
+			return
+		}
 		parts := strings.SplitN(strings.TrimPrefix(in.URL.Path, "/"), "/", 3)
 		if len(parts) != 3 {
 			http.Error(w, "model route refused", http.StatusForbidden)

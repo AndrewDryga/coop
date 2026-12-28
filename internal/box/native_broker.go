@@ -77,6 +77,9 @@ type nativeRun struct {
 	publicFiles   []string
 	cancel        context.CancelFunc
 	workers       sync.WaitGroup
+	// Only a filtered controller launch carries a tools binding.
+	toolsDigest, toolsRun string
+
 	// A filtered box can never reach what a Dropped query asks for, so only it drops the query.
 	filtered bool
 	// secrets are the project's approved box.secrets (attachProjectSecrets), and pins the exact hosts

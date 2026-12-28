@@ -356,12 +356,15 @@ func (p *credentialPlan) gatewayRoutes() []networkgateway.CredentialBrokerRoute 
 			decoded = r.path // planMCPRoutes took it from a parsed URL, so this cannot happen
 		}
 		kind, methods := networkgateway.CredentialBrokerMCP, []string{"POST", "GET", "DELETE"}
-		if r.sse {
+		port := 443
+		if r.controller {
+			kind, methods, port = networkgateway.CredentialBrokerControllerTools, []string{"POST"}, 0
+		} else if r.sse {
 			kind, methods = networkgateway.CredentialBrokerMCPSSE, []string{"GET", "POST"}
 		}
 		routes = append(routes, networkgateway.CredentialBrokerRoute{Name: "mcp-" + strconv.Itoa(p.mcpListener(j)),
 			Kind: kind, Upstream: r.upstream, Header: r.header, HeaderPrefix: r.prefix,
-			Methods: methods, Path: decoded, Port: 443})
+			Methods: methods, Path: decoded, Port: port})
 	}
 	for _, download := range p.downloads {
 		allow := make([]networkgateway.BrokerRequestLine, 0, len(download.spec.Allow))
