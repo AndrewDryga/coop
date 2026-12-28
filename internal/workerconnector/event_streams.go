@@ -135,31 +135,39 @@ func (j *journal) acknowledgeEvents(acknowledgements []workerproto.EventAcknowle
 	return j.withActivityLock(func() error { return j.acknowledgeEventsLocked(acknowledgements) })
 }
 
+// acknowledgeEventsLocked settles each session on its own: one refused acknowledgement, such as one
+// for a stream a newer placement replaced while the poll was away, must not replay every other
+// session's events.
 func (j *journal) acknowledgeEventsLocked(acknowledgements []workerproto.EventAcknowledgement) error {
+	var failures error
 	for _, acknowledgement := range acknowledgements {
-		path := j.eventStreamPath(acknowledgement.SessionRef)
-		stream, err := j.readEventStream(path)
-		if err != nil {
-			return err
-		}
-		if stream.PlacementGeneration != acknowledgement.PlacementGeneration ||
-			!j.eventStreamAuthorized(stream) ||
-			acknowledgement.Sequence < stream.AcknowledgedSequence ||
-			acknowledgement.Sequence > stream.LastPublishedSequence {
-			return errors.New("worker event acknowledgement conflicts with published custody")
-		}
-		stream.AcknowledgedSequence = acknowledgement.Sequence
-		if stream.TerminalSequence > 0 && acknowledgement.Sequence >= stream.TerminalSequence {
-			if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
-				return fmt.Errorf("remove terminal worker event stream: %w", err)
-			}
-			continue
-		}
-		if err := j.writeEventStream(path, stream); err != nil {
-			return err
+		if err := j.acknowledgeEventLocked(acknowledgement); err != nil {
+			failures = errors.Join(failures, fmt.Errorf("session %s: %w", acknowledgement.SessionRef, err))
 		}
 	}
-	return nil
+	return failures
+}
+
+func (j *journal) acknowledgeEventLocked(acknowledgement workerproto.EventAcknowledgement) error {
+	path := j.eventStreamPath(acknowledgement.SessionRef)
+	stream, err := j.readEventStream(path)
+	if err != nil {
+		return err
+	}
+	if stream.PlacementGeneration != acknowledgement.PlacementGeneration ||
+		!j.eventStreamAuthorized(stream) ||
+		acknowledgement.Sequence < stream.AcknowledgedSequence ||
+		acknowledgement.Sequence > stream.LastPublishedSequence {
+		return errors.New("worker event acknowledgement conflicts with published custody")
+	}
+	stream.AcknowledgedSequence = acknowledgement.Sequence
+	if stream.TerminalSequence > 0 && acknowledgement.Sequence >= stream.TerminalSequence {
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("remove terminal worker event stream: %w", err)
+		}
+		return nil
+	}
+	return j.writeEventStream(path, stream)
 }
 
 func (j *journal) readEventStream(path string) (eventStream, error) {
