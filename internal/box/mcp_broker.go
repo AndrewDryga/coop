@@ -17,7 +17,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/egress"
 	"github.com/AndrewDryga/coop/internal/mcp"
 	"github.com/AndrewDryga/coop/internal/networkgateway"
-	"github.com/AndrewDryga/coop/internal/session"
+	"github.com/AndrewDryga/coop/internal/workerproto"
 )
 
 // A run brokers at most this many provider routes, one per provider; its MCP routes, one per
@@ -111,18 +111,17 @@ func runMCPRoute(spec RunSpec, server mcp.SecretServer, values map[string]string
 	if server.Name != mcp.ControllerToolsServer || !spec.ControllerJob || c == nil || !c.controllerModels {
 		return mcpRouteFor(server, values, envFile)
 	}
-	binding := &session.ControllerTools{Endpoint: server.URL, Token: values[server.Variable]}
+	digest, err := workerproto.ControllerToolsDigest(server.URL, values[server.Variable])
 	if spec.native == nil || spec.native.source == nil || c.AttemptID == "" || c.SessionID == "" ||
 		c.JobDigest == "" || spec.native.source.Session != c.SessionID || spec.native.source.JobDigest != c.JobDigest ||
 		!server.Bearer || server.Transport != "http" || server.Variable != mcp.ControllerToolsTokenEnv ||
-		session.ValidateControllerTools(binding) != nil {
+		err != nil {
 		return nil, "", errors.New("filtered controller tools require the active session binding")
 	}
-	endpoint, err := url.Parse(binding.Endpoint)
+	endpoint, err := url.Parse(server.URL)
 	if err != nil || endpoint.EscapedPath() != networkgateway.ControllerToolsPath || endpoint.ForceQuery {
 		return nil, "", errors.New("filtered controller tools require the controller MCP endpoint")
 	}
-	digest := session.ControllerToolsDigest(binding)
 	spec.native.toolsDigest, spec.native.toolsRun = digest, c.AttemptID
 	return &mcpRoute{server: server.Name, controller: true, path: networkgateway.ControllerToolsPath,
 		header: server.Header, headerKey: server.HeaderKey, prefix: server.Prefix, bearer: true, variable: server.Variable, token: digest}, "", nil

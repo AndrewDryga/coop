@@ -687,6 +687,16 @@ func (s JobSpec) CanonicalDocument() ([]byte, error) {
 	return json.Marshal(value)
 }
 
+// ControllerToolsDigest validates the private binding for one worker relay.
+// The box and the session daemon must identify the same endpoint and token.
+func ControllerToolsDigest(endpoint, token string) (string, error) {
+	binding := &session.ControllerTools{Endpoint: endpoint, Token: token}
+	if err := session.ValidateControllerTools(binding); err != nil {
+		return "", err
+	}
+	return session.ControllerToolsDigest(binding), nil
+}
+
 // Digest identifies one complete immutable job, independent of its incoming JSON key order.
 func (s JobSpec) Digest() (string, error) {
 	canonical, err := s.CanonicalDocument()
