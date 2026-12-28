@@ -84,4 +84,4 @@ verify:
 # Variables available in review prompts:
 # {loop.changes}   completed tasks, commits and changed files
 # {loop.tasks}     completed task IDs
-# {loop.affected}  top-level folders changed by this run
+# {loop.affected}  areas changed by this run, such as docs or internal/box
