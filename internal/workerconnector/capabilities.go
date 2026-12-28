@@ -98,8 +98,8 @@ func readCapabilities(ctx context.Context, api API) ([]workerproto.Capability, b
 	if proves(document.ControllerToolsVersions, 1) {
 		result = append(result, workerproto.Capability{Name: "controller-tools", Version: "1"})
 	}
-	if proves(document.ControllerToolsRelayVersions, 1) {
-		result = append(result, workerproto.Capability{Name: "controller-tools-relay", Version: "1"})
+	if proves(document.ControllerToolsRelayVersions, 2) {
+		result = append(result, workerproto.Capability{Name: "controller-tools-relay", Version: "2"})
 	}
 	if proves(document.ProjectSecretsVersions, 1) {
 		result = append(result, workerproto.Capability{Name: "project-secrets", Version: "1"})

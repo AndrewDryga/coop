@@ -541,6 +541,10 @@ func NewGuardRuntime(config LaunchConfig) (*GuardRuntime, error) {
 	if err != nil {
 		return nil, err
 	}
+	return newGuardRuntime(config, clock, CredentialBrokerPath)
+}
+
+func newGuardRuntime(config LaunchConfig, clock *BootClock, brokerPath string) (*GuardRuntime, error) {
 	var peers []netip.AddrPort
 	for _, resolver := range maintenanceResolvers() {
 		peers = append(peers, netip.AddrPortFrom(resolver, 443))
@@ -574,7 +578,7 @@ func NewGuardRuntime(config LaunchConfig) (*GuardRuntime, error) {
 	var brokers []*credentialBroker
 	var brokerResolvers []*Resolver
 	if len(config.Brokers) != 0 {
-		file, openErr := os.Open(CredentialBrokerPath)
+		file, openErr := os.Open(brokerPath)
 		if openErr != nil {
 			doh.Close()
 			return nil, Failure("credential_broker_configuration_invalid")
@@ -593,7 +597,10 @@ func NewGuardRuntime(config LaunchConfig) (*GuardRuntime, error) {
 				return nil, err
 			}
 			brokers = append(brokers, broker)
-			brokerResolvers = append(brokerResolvers, broker.resolver)
+			// The controller relay only dials the run's Unix socket.
+			if broker.route.Kind != CredentialBrokerControllerTools {
+				brokerResolvers = append(brokerResolvers, broker.resolver)
+			}
 		}
 	}
 	runtime := &GuardRuntime{Identity: identity, GuardEvents: events, EnvoyEvents: envoyEvents, guard: guard, brokers: brokers, doh: doh}

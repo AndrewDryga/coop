@@ -129,7 +129,7 @@ func TestControllerToolsRelayVersionRequiresWorkerTransport(t *testing.T) {
 	for _, tc := range []struct {
 		access ModelAccess
 		want   string
-	}{{nil, ""}, {&scriptedModelAccess{}, ""}, {&scriptedControllerTools{}, "[1]"}} {
+	}{{nil, ""}, {&scriptedModelAccess{}, ""}, {&scriptedControllerTools{}, "[2]"}} {
 		f.modelAccess = tc.access
 		w := httptest.NewRecorder()
 		NewHTTPHandler(f.Service).ServeHTTP(w, httptest.NewRequest("GET", "/v1/capabilities", nil))

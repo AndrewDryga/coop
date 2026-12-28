@@ -10,8 +10,10 @@ import (
 	"net/http/httputil"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	agents "github.com/AndrewDryga/coop/internal/agent"
@@ -167,10 +169,24 @@ func (r *nativeRun) startModelRelay(ctx context.Context) error {
 		return r.serveModelRelay(ctx, r.appleRelay)
 	}
 	socket := filepath.Join(r.dir, "relay.sock")
-	listener, err := net.Listen("unix", socket)
+	address := socket
+	if runtime.GOOS == "linux" && len(socket) >= len(syscall.RawSockaddrUnix{}.Path) {
+		// Bind in the same private guard mount, even when the host artifact
+		// path is too long for sockaddr_un. Only bind needs the short name.
+		dir, err := os.Open(r.dir)
+		if err != nil {
+			return err
+		}
+		defer dir.Close()
+		address = fmt.Sprintf("/proc/self/fd/%d/relay.sock", dir.Fd())
+	}
+	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: address, Net: "unix"})
 	if err != nil {
 		return err
 	}
+	// Never unlink through a recycled descriptor. The run owns and removes
+	// the entire guard directory after the guard unmounts it.
+	listener.SetUnlinkOnClose(address == socket)
 	if err = os.Chmod(socket, 0666); err != nil {
 		listener.Close()
 		return err

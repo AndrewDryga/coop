@@ -8,13 +8,14 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/AndrewDryga/coop/internal/config"
-	"github.com/AndrewDryga/coop/internal/runtime"
+	boxruntime "github.com/AndrewDryga/coop/internal/runtime"
 	"github.com/AndrewDryga/coop/internal/workerproto"
 )
 
@@ -66,14 +67,23 @@ func TestRemoteNativeRunKeepsProviderCredentialsAtController(t *testing.T) {
 	t.Setenv(ControllerModelsEnv, encoded)
 	t.Setenv(ControllerJobEnv, digest)
 	cfg := &config.Config{ConfigDir: t.TempDir(), Egress: "open", HomeInBox: "/home/node"}
-	run, err := planNativeAccounts(t.Context(), cfg, runtime.Runtime{}, RunSpec{Agent: "claude", Homes: true, Repo: t.TempDir()}, false)
+	run, err := planNativeAccounts(t.Context(), cfg, boxruntime.Runtime{}, RunSpec{Agent: "claude", Homes: true, Repo: t.TempDir()}, false)
 	if err != nil || run == nil {
 		t.Fatal(err)
 	}
 	if run.accounts[0].record != nil {
 		t.Fatal("created a local canonical credential")
 	}
-	if err = run.prepare(t.Context(), root); err != nil {
+	// Filtered workers stopped before the guard could start because the
+	// private artifact path exceeded Linux's Unix socket address limit.
+	parent := root
+	if runtime.GOOS == "linux" {
+		parent = filepath.Join(root, ".local/state/coop/network", "artifacts-"+strings.Repeat("a", 32), "files")
+		if err := os.MkdirAll(parent, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err = run.prepare(t.Context(), parent); err != nil {
 		t.Fatal(err)
 	}
 	defer run.close()
@@ -85,7 +95,12 @@ func TestRemoteNativeRunKeepsProviderCredentialsAtController(t *testing.T) {
 	if err != nil || !strings.Contains(string(snapshot), token) {
 		t.Fatal("guard capability missing", err)
 	}
-	client := (&ControllerModels{Socket: filepath.Join(run.dir, "relay.sock")}).client()
+	// The guard sees the same socket through its short private mount.
+	guard := filepath.Join(root, "guard")
+	if err := os.Symlink(run.dir, guard); err != nil {
+		t.Fatal(err)
+	}
+	client := (&ControllerModels{Socket: filepath.Join(guard, "relay.sock")}).client()
 	defer client.CloseIdleConnections()
 	req, err := http.NewRequestWithContext(t.Context(), "POST", "http://localhost/claude/api.anthropic.com/v1/messages", strings.NewReader(`{"model":"claude-sonnet-4-5","messages":[]}`))
 	if err != nil {

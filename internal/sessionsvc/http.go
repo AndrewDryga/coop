@@ -361,7 +361,7 @@ func (h *sessionHTTPHandler) capabilities() sessionCapabilitiesDTO {
 	if h.service.supportsControllerModels() {
 		models = []int{1}
 		if _, ok := h.service.modelAccess.(controllerToolsTransport); ok {
-			toolsRelay = []int{1}
+			toolsRelay = []int{2}
 		}
 	}
 	var inputs []int

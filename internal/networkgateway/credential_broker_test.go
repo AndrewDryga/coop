@@ -813,13 +813,35 @@ func TestCredentialBrokerRunbookInputsStayWithSelectedServer(t *testing.T) {
 
 func TestControllerToolsStayOnPrivateRelay(t *testing.T) {
 	cfg := testLaunch(t)
-	cfg.Brokers = []CredentialBrokerRoute{{Name: "mcp-0", Kind: CredentialBrokerControllerTools, Methods: []string{"POST"}, Path: ControllerToolsPath, Header: "authorization", HeaderPrefix: "Bearer "}}
-	clock := testBootClock()
+	provider, _ := testCredentialBroker(t, nil)
+	cfg.Brokers = []CredentialBrokerRoute{
+		{Name: "mcp-0", Kind: CredentialBrokerControllerTools, Methods: []string{"POST"}, Path: ControllerToolsPath, Header: "authorization", HeaderPrefix: "Bearer "},
+		provider.route,
+	}
+	if err := cfg.Validate(); err != nil {
+		t.Fatal(err)
+	}
 	secret := CredentialBrokerSecret{Name: "mcp-0", Substitute: strings.Repeat("s", 64), Credential: strings.Repeat("a", 64)}
-	b, err := newCredentialBroker(cfg, 0, secret, clock, &DoH{}, NewGuardEvents(clock), ControllerClient{})
+	provider.secret.Name, provider.secret.Substitute = provider.route.Name, strings.Repeat("p", 64)
+	data, err := json.Marshal(CredentialBrokerSecrets{Version: 2, RunID: cfg.RunID, Epoch: cfg.Epoch, Routes: []CredentialBrokerSecret{secret, provider.secret}})
 	if err != nil {
 		t.Fatal(err)
 	}
+	file := filepath.Join(t.TempDir(), "brokers.json")
+	if err := os.WriteFile(file, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	// A nil resolver for the private socket kept the guard from starting.
+	// The collector still needs every real resolver, including the provider's.
+	g, err := newGuardRuntime(cfg, testBootClock(), file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer g.doh.Close()
+	if !slices.Equal(g.collector.resolvers, []*Resolver{g.guard.resolver, g.brokers[1].resolver}) {
+		t.Fatal("collector lost a network resolver or counted the private socket")
+	}
+	b := g.brokers[0]
 	if b.resolver != nil || b.transport.ResponseHeaderTimeout != 0 {
 		t.Fatal("expected a local, lifetime-bound route")
 	}

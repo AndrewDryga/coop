@@ -61,9 +61,9 @@ func TestControllerToolsRelayRequiresExactDaemonProof(t *testing.T) {
 	for _, tc := range []struct {
 		versions string
 		want     int
-	}{{"[1]", 1}, {"[2]", 0}, {"[1,2]", 0}, {"[]", 0}} {
+	}{{"[1]", 0}, {"[2]", 1}, {"[1,2]", 0}, {"[]", 0}} {
 		result := LiveCapabilities(t.Context(), &capabilityAPI{response: []byte(`{"controller_tools_relay_versions":` + tc.versions + `}`)})
-		if len(result) != tc.want || tc.want == 1 && (result[0].Name != "controller-tools-relay" || result[0].Version != "1") {
+		if len(result) != tc.want || tc.want == 1 && (result[0].Name != "controller-tools-relay" || result[0].Version != "2") {
 			t.Fatalf("%s: %+v", tc.versions, result)
 		}
 	}
