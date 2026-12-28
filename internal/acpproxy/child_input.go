@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"io"
+	"math"
 	"sync"
 )
 
@@ -176,7 +177,7 @@ func (p *proxy) readEditor(in io.Reader) {
 	)
 	editor, gone := context.WithCancel(context.Background())
 	go func() {
-		_ = readLines(bufio.NewReaderSize(in, readBuf), func(line []byte) error {
+		_ = readLines(bufio.NewReaderSize(in, readBuf), math.MaxInt, func(line []byte) error {
 			mu.Lock()
 			defer mu.Unlock()
 			ahead, size = append(ahead, line), size+len(line)

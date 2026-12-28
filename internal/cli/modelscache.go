@@ -509,7 +509,7 @@ func readACPLine(ctx context.Context, r *bufio.Reader) ([]byte, error) {
 	}
 	done := make(chan result, 1)
 	go func() {
-		line, err := r.ReadBytes('\n')
+		line, err := acpproxy.ReadBoxLine(r)
 		done <- result{line: line, err: err}
 	}()
 	select {

@@ -140,7 +140,7 @@ func newHoldingHandoffRun(t *testing.T, old *holdingHandoffChild, opts RunOpts, 
 	go func() {
 		defer h.readers.Done()
 		defer close(h.editor)
-		_ = readLines(bufio.NewReader(clientOutR), func(line []byte) error {
+		_ = readLines(bufio.NewReader(clientOutR), maxBoxLine, func(line []byte) error {
 			h.editor <- clone(line)
 			return nil
 		})

@@ -233,6 +233,12 @@ const (
 	maxRestartHeldBytes   = readBuf
 )
 
+// maxBoxLine is the longest line co:op reads from a box: far above any real message, and the end of a
+// box that prints without a newline before it fills the host's memory. A var, so tests can shrink it.
+var maxBoxLine = 256 << 20
+
+var errBoxLineTooLong = errors.New("the box sent a line longer than co:op reads")
+
 const maxRapidFails = 5 // give up after this many rapid failures in a row
 
 // Vars, not consts, so tests can shrink them.
@@ -1526,7 +1532,7 @@ func (p *proxy) pumpChild(child *Child, br *bufio.Reader) {
 	p.mu.Lock()
 	generation := p.generation
 	p.mu.Unlock()
-	_ = readLines(br, func(line []byte) error {
+	err := readLines(br, maxBoxLine, func(line []byte) error {
 		p.mu.Lock()
 		active := p.child == child && p.generation == generation
 		p.mu.Unlock()
@@ -1787,6 +1793,10 @@ func (p *proxy) pumpChild(child *Child, br *bufio.Reader) {
 		}
 		return nil
 	})
+	if errors.Is(err, errBoxLineTooLong) {
+		Trace("%v; ending the box", err)
+		fmt.Fprintf(warnOut, "⚠ The agent sent a line over %d MiB\n\n      co:op is restarting its box.\n", maxBoxLine>>20)
+	}
 	p.sendHeldText()
 }
 
@@ -3351,7 +3361,7 @@ func readLineCtx(br *bufio.Reader, d time.Duration) ([]byte, error) {
 	}
 	ch := make(chan res, 1)
 	go func() {
-		line, err := br.ReadBytes('\n')
+		line, err := ReadBoxLine(br)
 		if len(line) > 0 {
 			line = wholeTextLine(line)
 		}
@@ -3890,10 +3900,10 @@ func rewriteLines(lines []byte, rewrite func([]byte) []byte) []byte {
 	return out
 }
 
-// readLines calls fn for each newline-terminated message read from br.
-func readLines(br *bufio.Reader, fn func([]byte) error) error {
+// readLines calls fn for each newline-terminated message of at most limit bytes read from br.
+func readLines(br *bufio.Reader, limit int, fn func([]byte) error) error {
 	for {
-		line, err := br.ReadBytes('\n')
+		line, err := readLineWithin(br, limit)
 		if len(line) > 0 {
 			if e := fn(line); e != nil {
 				return e
@@ -3901,6 +3911,27 @@ func readLines(br *bufio.Reader, fn func([]byte) error) error {
 		}
 		if err != nil {
 			return err
+		}
+	}
+}
+
+// ReadBoxLine reads one line a box printed. The box's output is over after an error, so a line that is
+// too long ends it like a box that exited: the caller must stop the box.
+func ReadBoxLine(br *bufio.Reader) ([]byte, error) {
+	return readLineWithin(br, maxBoxLine)
+}
+
+// readLineWithin is br.ReadBytes('\n') that gives up on a line longer than limit.
+func readLineWithin(br *bufio.Reader, limit int) ([]byte, error) {
+	var line []byte
+	for {
+		part, err := br.ReadSlice('\n')
+		if len(line)+len(part) > limit {
+			return nil, errBoxLineTooLong
+		}
+		line = append(line, part...)
+		if err != bufio.ErrBufferFull {
+			return line, err
 		}
 	}
 }

@@ -38,6 +38,7 @@
 - **Download only over HTTPS.** With `curl`, `install.sh` refuses a redirect to plain HTTP instead of following it.
 - **Learn that a download stalled.** `install.sh` stops with an error when the server sends nothing for a minute, or for three tries of a minute with `wget`. It used to wait forever.
 - **Install only a real release version.** `install.sh` refuses a version with characters no release tag has, whether it comes from `COOP_VERSION` or the release's checksums.
+- **Keep your computer's memory when an agent prints without end.** In the editor, a box that sends one line over 256 MB is now restarted instead of filling the computer's memory.
 - **Do not take Antigravity's error for its answer.** When Antigravity reports a usage limit in a `coop sessions` turn, the turn now moves to the next account or agent. A refused sign-in or another failure fails the turn instead of completing it with the error text as the reply.
 - **Find out that Apple Container is too old.** A release that cannot report its status is no longer called stopped. The error shows what it said and names the release to install.
 - **Read the runtime's own error.** When Docker or Apple Container fails to list, create or remove something, the message includes what it said instead of only `exit status 1`.
