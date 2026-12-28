@@ -315,6 +315,7 @@ type sessionCapabilitiesDTO struct {
 	ProjectRuntimeVersions             []int `json:"project_runtime_versions"`
 	JobPresetVersions                  []int `json:"job_preset_versions"`
 	ControllerToolsVersions            []int `json:"controller_tools_versions"`
+	ControllerToolsRelayVersions       []int `json:"controller_tools_relay_versions,omitempty"`
 	RepositoryFreshnessReceiptVersions []int `json:"repository_freshness_receipt_versions"`
 	// ProjectSecretsVersions proves a job may carry secrets and its create request their values.
 	ProjectSecretsVersions []int `json:"project_secrets_versions,omitempty"`
@@ -356,9 +357,12 @@ func NewHTTPHandler(service *Service) http.Handler {
 }
 
 func (h *sessionHTTPHandler) capabilities() sessionCapabilitiesDTO {
-	var models []int
+	var models, toolsRelay []int
 	if h.service.supportsControllerModels() {
 		models = []int{1}
+		if _, ok := h.service.modelAccess.(controllerToolsTransport); ok {
+			toolsRelay = []int{1}
+		}
 	}
 	var inputs []int
 	if h.service.workspaceInputFetcher != nil {
@@ -374,6 +378,7 @@ func (h *sessionHTTPHandler) capabilities() sessionCapabilitiesDTO {
 		ProjectServiceBudgetVersions:       []int{1},
 		ProjectServiceMemoryVersions:       []int{1},
 		ModelProxyVersions:                 models,
+		ControllerToolsRelayVersions:       toolsRelay,
 		JobSpecVersions:                    []int{2},
 		ProjectRuntimeVersions:             []int{1},
 		JobPresetVersions:                  []int{1},

@@ -19,6 +19,7 @@ type sessionCapabilities struct {
 	ProjectRuntimeVersions             []int `json:"project_runtime_versions,omitempty"`
 	JobPresetVersions                  []int `json:"job_preset_versions,omitempty"`
 	ControllerToolsVersions            []int `json:"controller_tools_versions"`
+	ControllerToolsRelayVersions       []int `json:"controller_tools_relay_versions,omitempty"`
 	RepositoryFreshnessReceiptVersions []int `json:"repository_freshness_receipt_versions"`
 	// SessionEvidenceVersions proves the daemon serves the session evidence read this connector
 	// forwards an api_request GET to.
@@ -96,6 +97,9 @@ func readCapabilities(ctx context.Context, api API) ([]workerproto.Capability, b
 	}
 	if proves(document.ControllerToolsVersions, 1) {
 		result = append(result, workerproto.Capability{Name: "controller-tools", Version: "1"})
+	}
+	if proves(document.ControllerToolsRelayVersions, 1) {
+		result = append(result, workerproto.Capability{Name: "controller-tools-relay", Version: "1"})
 	}
 	if proves(document.ProjectSecretsVersions, 1) {
 		result = append(result, workerproto.Capability{Name: "project-secrets", Version: "1"})

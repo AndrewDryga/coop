@@ -60,6 +60,8 @@ func (h *sessionHTTPHandler) modelAccess(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	switch parts[1] {
+	case "controller-tools":
+		h.relayControllerTools(w, r, bound, job)
 	case "grant":
 		if len(parts) != 2 || r.Method != "POST" {
 			http.Error(w, "model grant refused", 400)
