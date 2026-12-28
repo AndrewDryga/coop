@@ -86,7 +86,11 @@ func RefuseOwnReviewBranch(repo, name, ws string) error {
 func ownReviewBranchError(name string) error {
 	return ui.CommandFailed("Your branch review/"+name+" has commits of its own",
 		"co:op puts fork "+name+"'s commits on a branch with that name and deletes it with the fork, so yours would be lost. Nothing changed.",
-		[2]string{"Rename your branch, then try again:", "git branch -m review/" + name + " " + name + "-mine"})
+		[2]string{"Rename your branch, then try again:", renameReviewBranch(name)})
+}
+
+func renameReviewBranch(name string) string {
+	return "git branch -m review/" + name + " " + name + "-mine"
 }
 
 // reviewRefBlocker names the branch Git cannot hold beside review/<name>: one named review, or one

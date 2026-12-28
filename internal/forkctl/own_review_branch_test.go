@@ -52,7 +52,7 @@ func TestForkNeverDiscardsAPersonsReviewBranch(t *testing.T) {
 	}
 	defer pinned.Close()
 	out := captureStderr(t, func() { err = destroyForkWorkspace(runtime.Runtime{}, repo, "api", info) })
-	if err != nil || pathExists(ws) || review(repo) != mine || !strings.Contains(out, "Kept the branch review/api") {
+	if err != nil || pathExists(ws) || review(repo) != mine || !strings.Contains(out, "Kept the branch review/api") || !strings.Contains(out, "git branch -m review/api api-mine") {
 		t.Fatalf("rm = %v, branch %s, want %s\n%s", err, review(repo), mine, out)
 	}
 	if err := RefuseOwnReviewBranch(repo, "api", ""); err == nil {

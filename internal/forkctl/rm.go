@@ -161,7 +161,7 @@ func destroyForkWorkspace(rt runtime.Runtime, repo, name string, pinned os.FileI
 		return err
 	}
 	if forkspace.GitOut(repo, "rev-parse", "--verify", "--quiet", "refs/heads/review/"+name) != "" {
-		ui.Note("Kept the branch review/%s: it is checked out or has commits the fork did not.", name)
+		ui.Note("Kept the branch review/%s: it is checked out or has commits the fork did not. Rename it before you make another fork %s: %s", name, name, renameReviewBranch(name))
 	}
 	if !private {
 		return nil
