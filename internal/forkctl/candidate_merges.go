@@ -134,22 +134,38 @@ func RefuseCandidateMergeCommits(repo string, identity forkspace.Identity, head 
 }
 
 // refuseLostMergeWork refuses to land an ordinary fork, one with no reviewed candidate, whose merge
-// commit held a change the rebase left out or undid: a resolution, or an edit made as part of the
-// merge, is in no commit the rebase replays. tip is the fork's branch before the rebase onto parent
-// and rebased after it. A merge that only joined two lines lands the same change, and passes. A
-// refusal puts the branch back on tip, the only commit that has the work.
+// commit held a change the rebase left out or undid. tip is the fork's branch before the rebase onto
+// parent and rebased after it, which is checked out. A refusal puts the branch back on tip, the only
+// commit that has the work.
 func refuseLostMergeWork(ws, name, parent, tip, rebased string) error {
-	if tip == rebased {
+	base, merges, err := lostMergeWork(ws, name, parent, tip, rebased)
+	if err == nil && len(merges) == 0 {
 		return nil
 	}
-	merges, err := ownMergeCommits(ws, parent, tip)
+	if resetErr := forkspace.GitRun(ws, "reset", "--hard", "--quiet", tip); resetErr != nil {
+		return errors.Join(fmt.Errorf("%s: the rebase changed what its merge commit holds, and its branch could not go back to %s: %w", name, tip, resetErr), err)
+	}
 	if err != nil {
-		return fmt.Errorf("%s: check its commits for merge commits: %w", name, err)
+		return err
+	}
+	return lostMergeWorkError(name, base, merges)
+}
+
+// lostMergeWork is the fork's own merge commits when they held a change the rebase left out or undid,
+// and none otherwise: a resolution, or an edit made as part of the merge, is in no commit the rebase
+// replays. A merge that only joined two lines lands the same change. base is the commit the fork's
+// change starts from.
+func lostMergeWork(ws, name, parent, tip, rebased string) (base string, merges []string, err error) {
+	if tip == rebased {
+		return "", nil, nil
+	}
+	if merges, err = ownMergeCommits(ws, parent, tip); err != nil {
+		return "", nil, fmt.Errorf("%s: check its commits for merge commits: %w", name, err)
 	}
 	if len(merges) == 0 {
-		return nil
+		return "", nil, nil
 	}
-	base, err := forkspace.GitOutErr(ws, "merge-base", parent, tip)
+	base, err = forkspace.GitOutErr(ws, "merge-base", parent, tip)
 	var before, after string
 	if err == nil {
 		before, err = lineEdits(ws, base, tip)
@@ -157,16 +173,75 @@ func refuseLostMergeWork(ws, name, parent, tip, rebased string) error {
 	if err == nil {
 		after, err = lineEdits(ws, parent, rebased)
 	}
-	if err == nil && before == after {
+	if err != nil {
+		return "", nil, fmt.Errorf("%s: compare the fork's change before and after the rebase: %w", name, err)
+	}
+	if before == after {
+		return "", nil, nil
+	}
+	return base, merges, nil
+}
+
+// checkInterruptedRebase does what a merge killed right after its rebase did not get to:
+// refuseLostMergeWork, against the commit the branch had before. A fork with commits on top of that
+// rebase keeps them: its refusal moves nothing and is given once, as only the person can put the
+// change back.
+func checkInterruptedRebase(repo, ws, name string) error {
+	started, ok, err := forkspace.ReadUncheckedRebase(repo, name)
+	if err != nil {
+		return fmt.Errorf("%s: read the record of its interrupted merge: %w", name, err)
+	}
+	if !ok {
 		return nil
 	}
-	if resetErr := forkspace.GitRun(ws, "reset", "--hard", "--quiet", tip); resetErr != nil {
-		return errors.Join(fmt.Errorf("%s: the rebase changed what its merge commit holds, and its branch could not go back to %s: %w", name, tip, resetErr), err)
-	}
+	branch, rebased, err := interruptedRebaseResult(ws, name, started)
 	if err != nil {
-		return fmt.Errorf("%s: compare the fork's change before and after the rebase: %w", name, err)
+		return fmt.Errorf("%s: find what its interrupted merge did: %w", name, err)
 	}
-	return lostMergeWorkError(name, base, merges)
+	if rebased != "" {
+		if branch == rebased && forkspace.GitOut(ws, "symbolic-ref", "--quiet", "HEAD") == "refs/heads/"+name {
+			if err := refuseLostMergeWork(ws, name, started.Onto, started.Tip, rebased); err != nil {
+				return err
+			}
+		} else if _, merges, lostErr := lostMergeWork(ws, name, started.Onto, started.Tip, rebased); lostErr != nil {
+			return lostErr
+		} else if len(merges) > 0 {
+			err = ui.CommandFailed("Fork "+name+" lost changes in an interrupted merge",
+				mergeCommitsSubject(merges)+" two lines of history and held changes of its own. The interrupted merge rebased the fork without them, and the fork has changed since. Nothing was merged.",
+				[2]string{"Open the fork:", "coop fork open " + name},
+				[2]string{"See those changes and commit what is missing:", "git show " + strings.Join(merges, " ")},
+				[2]string{"Then merge it:", "coop fork merge " + name})
+		}
+	}
+	return errors.Join(err, forkspace.RemoveUncheckedRebase(repo, name))
+}
+
+// interruptedRebaseResult is the fork's branch, and the commit the recorded rebase left it on while
+// the branch still has that commit: "" when the rebase never finished, or the branch was moved off
+// its result. Only the branch's reflog has that commit, which later work can cover.
+func interruptedRebaseResult(ws, name string, started forkspace.UncheckedRebase) (branch, rebased string, err error) {
+	ref := "refs/heads/" + name
+	if branch, err = forkspace.GitOutErr(ws, "rev-parse", "--verify", ref+"^{commit}"); err != nil {
+		return "", "", err
+	}
+	out, err := forkspace.GitOutErr(ws, "log", "--walk-reflogs", "--format=%H %gs", ref, "--")
+	if err != nil {
+		return "", "", err
+	}
+	lines := strings.Split(out, "\n")
+	for i, line := range lines[:len(lines)-1] {
+		commit, message, _ := strings.Cut(line, " ")
+		before, _, _ := strings.Cut(lines[i+1], " ")
+		if before != started.Tip || !strings.HasPrefix(message, "rebase") || !strings.HasSuffix(message, started.Onto) {
+			continue
+		}
+		gone, err := observed(ws, "rev-list", "--max-count=1", branch+".."+commit)
+		if err != nil || gone != "" {
+			return branch, "", err
+		}
+		return branch, commit, nil
+	}
+	return branch, "", nil
 }
 
 // refuseLostIsolatedMergeWork is refuseLostMergeWork for an isolated fork without a reviewed

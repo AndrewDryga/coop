@@ -3,6 +3,7 @@ package forkctl
 import (
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -317,6 +318,143 @@ func TestOrdinaryForkMergeCommitNeverLosesItsOwnChange(t *testing.T) {
 		if landed, err := mergeOneForTest(t, c, repo, "", "api", false); err != nil || !landed || !pathExists(filepath.Join(repo, "fixup.txt")) {
 			t.Fatalf("merge of the straightened fork = %v, %v", landed, err)
 		}
+	}
+}
+
+// A co:op killed between its rebase and its check leaves a straight line without the edit. The next
+// merge still finds the commit the branch had, and gives the work back.
+func TestMergeKilledAfterItsRebaseStillFindsTheLostMergeEdit(t *testing.T) {
+	commit := func(t *testing.T, dir, file string) {
+		t.Helper()
+		writeFile(t, filepath.Join(dir, file), file+"\n")
+		git(t, dir, "add", file)
+		git(t, dir, "commit", "-qm", file)
+	}
+	for _, test := range []struct {
+		name    string
+		since   func(t *testing.T, ws, tip string) // what happened to the fork after the kill
+		edited  bool
+		refusal string // "" when the merge lands
+	}{
+		{name: "nothing", edited: true, refusal: "would be lost"},
+		{name: "a merge with no edit"},
+		{name: "a commit on top", edited: true, refusal: "lost changes in an interrupted merge",
+			since: func(t *testing.T, ws, _ string) { commit(t, ws, "more.txt") }},
+		{name: "a straight line made by hand", edited: true,
+			since: func(t *testing.T, ws, tip string) {
+				git(t, ws, "reset", "-q", "--hard", tip)
+				git(t, ws, "reset", "-q", "--soft", "origin/main")
+				git(t, ws, "commit", "-qm", "one commit")
+			}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			repo := initRepo(t)
+			ws, err := forkspace.Setup(repo, "api")
+			if err != nil {
+				t.Fatal(err)
+			}
+			commit(t, ws, "own.txt")
+			commit(t, repo, "parent.txt")
+			git(t, ws, "fetch", "-q", "origin")
+			git(t, ws, "merge", "-q", "--no-commit", "origin/main")
+			if test.edited {
+				writeFile(t, filepath.Join(ws, "fixup.txt"), "made in the merge\n")
+				git(t, ws, "add", "fixup.txt")
+			}
+			git(t, ws, "commit", "-qm", "merge the parent")
+			commit(t, repo, "later.txt")
+			tip, parent := forkspace.GitOut(ws, "rev-parse", "HEAD"), forkspace.GitOut(repo, "rev-parse", "HEAD")
+
+			// What the killed merge had done.
+			if err := forkspace.WriteUncheckedRebase(repo, "api", forkspace.UncheckedRebase{Tip: tip, Onto: parent}); err != nil {
+				t.Fatal(err)
+			}
+			c := &Control{cfg: &config.Config{}}
+			if err := c.rebaseForkOntoParent(repo, ws, "api", parent, nil); err != nil {
+				t.Fatal(err)
+			}
+			if test.since != nil {
+				test.since(t, ws, tip)
+			}
+			before := forkspace.GitOut(ws, "rev-parse", "HEAD")
+			commit(t, repo, "latest.txt") // the parent moves on before the next merge
+			parent = forkspace.GitOut(repo, "rev-parse", "HEAD")
+
+			landed, err := mergeOneForTest(t, c, repo, "", "api", false)
+			if test.refusal == "" {
+				if err != nil || !landed || pathExists(filepath.Join(repo, "fixup.txt")) != test.edited {
+					t.Fatalf("merge = %v, %v", landed, err)
+				}
+				return
+			}
+			var refusal *ui.UsageError
+			if landed || !errors.As(err, &refusal) || !strings.Contains(refusal.Headline, test.refusal) {
+				t.Fatalf("merge = %v, %v", landed, err)
+			}
+			if now := forkspace.GitOut(repo, "rev-parse", "HEAD"); now != parent {
+				t.Fatalf("the refused merge moved the parent to %s", now)
+			}
+			want := tip
+			if test.since != nil {
+				want = before // later commits are never dropped
+			}
+			if now := forkspace.GitOut(ws, "rev-parse", "refs/heads/api"); now != want || gitDirty(ws) {
+				t.Fatalf("the refused merge left the fork at %s, want %s", now, want)
+			}
+		})
+	}
+}
+
+// A conflict refuses the merge and names the rebase to run by hand. The next merge lands that rebase
+// with its resolution, and never takes it for one of co:op's that was interrupted.
+func TestMergeLandsAMergeCommitForkRebasedByHandAfterAConflict(t *testing.T) {
+	repo := initRepo(t)
+	ws, err := forkspace.Setup(repo, "api")
+	if err != nil {
+		t.Fatal(err)
+	}
+	commit := func(dir, file, body string) {
+		t.Helper()
+		writeFile(t, filepath.Join(dir, file), body)
+		git(t, dir, "add", file)
+		git(t, dir, "commit", "-qm", file)
+	}
+	git(t, ws, "checkout", "-qb", "side")
+	commit(ws, "side.txt", "side\n")
+	git(t, ws, "checkout", "-q", "api")
+	commit(ws, "shared.txt", "the fork's\n")
+	git(t, ws, "merge", "-q", "--no-ff", "-m", "merge side", "side")
+	commit(repo, "shared.txt", "the project's\n")
+	tip, parent := forkspace.GitOut(ws, "rev-parse", "HEAD"), forkspace.GitOut(repo, "rev-parse", "HEAD")
+
+	c := &Control{cfg: &config.Config{}}
+	landed, err := mergeOneForTest(t, c, repo, "", "api", false)
+	var failed *rebaseFailedError
+	if landed || !errors.As(err, &failed) || len(failed.conflicts) != 1 || forkspace.GitOut(ws, "rev-parse", "HEAD") != tip {
+		t.Fatalf("merge = %v, %v", landed, err)
+	}
+
+	// The commands the refusal prints, as the person runs them.
+	run := func(args ...string) error {
+		cmd := exec.Command("git", forkspace.PersonGitArgs(ws, args...)[1:]...)
+		cmd.Env = append(os.Environ(), "GIT_EDITOR=true")
+		out, err := cmd.CombinedOutput()
+		t.Logf("%s", out)
+		return err
+	}
+	if run("rebase", parent, "api") == nil {
+		t.Fatal("the rebase by hand did not conflict")
+	}
+	const resolved = "the project's and the fork's\n"
+	writeFile(t, filepath.Join(ws, "shared.txt"), resolved)
+	if err := errors.Join(run("add", "-u"), run("rebase", "--continue")); err != nil {
+		t.Fatal(err)
+	}
+
+	landed, err = mergeOneForTest(t, c, repo, "", "api", false)
+	got, _ := os.ReadFile(filepath.Join(repo, "shared.txt"))
+	if err != nil || !landed || string(got) != resolved || !pathExists(filepath.Join(repo, "side.txt")) {
+		t.Fatalf("merge after the rebase by hand = %v, %v; shared.txt = %q", landed, err, got)
 	}
 }
 

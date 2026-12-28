@@ -743,6 +743,11 @@ func ReadCheckRun(repo, name string) ([]byte, error) {
 // RemoveCheckRun removes that record; one that is not there is no error. A fork made new starts
 // without one, so the checks of an earlier fork of the same name never read as its own.
 func RemoveCheckRun(repo, name string) error {
+	return removeStateFile(repo, name+checkRunSuffix)
+}
+
+// removeStateFile removes one record of repo's private state; one that is not there is no error.
+func removeStateFile(repo, base string) error {
 	dir, err := openExistingStateDir(repo)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -751,8 +756,8 @@ func RemoveCheckRun(repo, name string) error {
 		return err
 	}
 	defer dir.Close()
-	if err := unix.Unlinkat(int(dir.Fd()), name+checkRunSuffix, 0); err != nil && !errors.Is(err, unix.ENOENT) {
-		return &os.PathError{Op: "remove", Path: filepath.Join(StateDir(repo), name+checkRunSuffix), Err: err}
+	if err := unix.Unlinkat(int(dir.Fd()), base, 0); err != nil && !errors.Is(err, unix.ENOENT) {
+		return &os.PathError{Op: "remove", Path: filepath.Join(StateDir(repo), base), Err: err}
 	}
 	return nil
 }
@@ -795,9 +800,9 @@ func RemoveWorkerState(repo, name string) error {
 
 // leftoverRecordSuffixes end the names of fork name's records that only it can use: its log, attempt
 // marks, continue note (which only repeats a stopped worker's start command), last check run,
-// request for changes and unfinished creation. RemoveLeftoverRecordsLocked removes them and
-// HasRemains counts them.
-var leftoverRecordSuffixes = []string{".log", ".attempts", ".continue", checkRunSuffix, requestSuffix, creatingSuffix}
+// request for changes, unfinished creation and unchecked rebase. RemoveLeftoverRecordsLocked removes
+// them and HasRemains counts them.
+var leftoverRecordSuffixes = []string{".log", ".attempts", ".continue", checkRunSuffix, requestSuffix, creatingSuffix, rebaseSuffix}
 
 // WorkerDraftKey names only one generation, including its recoverable private work.
 func WorkerDraftKey(id Identity) string { return "worker-drafts-" + string(id.Generation) }

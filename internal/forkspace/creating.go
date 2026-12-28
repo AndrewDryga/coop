@@ -2,11 +2,7 @@ package forkspace
 
 import (
 	"encoding/json"
-	"errors"
-	"os"
 	"path/filepath"
-
-	"golang.org/x/sys/unix"
 )
 
 // creatingSuffix ends the name of the record that fork <name> is being made. It is there from before
@@ -26,18 +22,7 @@ func BeginCreation(repo, name string) error {
 
 // FinishCreation removes that record: the workspace is complete, or its failed creation removed it.
 func FinishCreation(repo, name string) error {
-	dir, err := openExistingStateDir(repo)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	defer dir.Close()
-	if err := unix.Unlinkat(int(dir.Fd()), name+creatingSuffix, 0); err != nil && !errors.Is(err, unix.ENOENT) {
-		return &os.PathError{Op: "remove", Path: filepath.Join(StateDir(repo), name+creatingSuffix), Err: err}
-	}
-	return nil
+	return removeStateFile(repo, name+creatingSuffix)
 }
 
 // CreationUnfinished reports whether fork name has a workspace whose creation did not finish: it was

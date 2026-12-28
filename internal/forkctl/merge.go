@@ -963,6 +963,9 @@ func (c *Control) mergeOneMode(repo string, plan gatePlan, name string, force, s
 	if err := requireTrackedClean(ws, name); err != nil {
 		return mergeOutcome{}, err
 	}
+	if err := checkInterruptedRebase(repo, ws, name); err != nil {
+		return mergeOutcome{}, err
+	}
 	// Say which branch we're landing onto — merge rebases onto your *current* branch,
 	// so this is your chance to notice you're on the wrong one. Said only once a rebase does start,
 	// not above a refusal that never rebases.
@@ -1035,7 +1038,17 @@ func (c *Control) mergeOneMode(repo string, plan gatePlan, name string, force, s
 			return mergeOutcome{}, err
 		}
 	}
+	if forkspace.ValidObjectID(tip) && forkspace.ValidObjectID(parentHead) { // else the rebase refuses
+		if err := forkspace.WriteUncheckedRebase(repo, name, forkspace.UncheckedRebase{Tip: tip, Onto: parentHead}); err != nil {
+			return mergeOutcome{}, err
+		}
+	}
 	if err := c.rebaseForkOntoParent(repo, ws, name, parentHead, nil); err != nil {
+		// The rebase moved nothing. The person may now do it by hand, which leaves the same reflog line,
+		// and the next merge must not take that for this one's and reset the branch.
+		if forkspace.GitOut(ws, "rev-parse", "--verify", "refs/heads/"+name) == tip {
+			err = errors.Join(err, forkspace.RemoveUncheckedRebase(repo, name))
+		}
 		return mergeOutcome{}, err
 	}
 	landedHead, err := forkspace.GitOutErr(ws, "rev-parse", "--verify", "HEAD^{commit}")
@@ -1043,6 +1056,9 @@ func (c *Control) mergeOneMode(repo string, plan gatePlan, name string, force, s
 		return mergeOutcome{}, fmt.Errorf("inspect candidate before land: %w", err)
 	}
 	if err := refuseLostMergeWork(ws, name, parentHead, tip, landedHead); err != nil {
+		return mergeOutcome{}, err
+	}
+	if err := forkspace.RemoveUncheckedRebase(repo, name); err != nil {
 		return mergeOutcome{}, err
 	}
 	// Gate the CANDIDATE (the rebased fork), never the live parent — with the parent's own gate
