@@ -666,6 +666,7 @@ func (c *Control) maybeRecoverAuthentication(line []byte) (out []byte, restart, 
 	accounts := slices.Clone(c.accounts)
 	session := c.promptSession[string(response.ID)]
 	delete(c.promptSession, string(response.ID))
+	superseded := c.supersededLocked(session, response.ID)
 	canResend := session != "" && len(c.lastPrompt[session]) > 0
 	if session != "" {
 		delete(c.heldChunk, session)
@@ -691,7 +692,7 @@ func (c *Control) maybeRecoverAuthentication(line []byte) (out []byte, restart, 
 		currentAccount = c.cfg.ActiveProfile(provider)
 	}
 
-	if sel.Preset != "" {
+	if sel.Preset != "" || superseded {
 		return rewriteAuthenticationRecovery(line, provider, currentAccount), false, true
 	}
 
@@ -741,6 +742,20 @@ func (c *Control) maybeRecoverAuthentication(line []byte) (out []byte, restart, 
 		}
 	}
 	return rewriteAuthenticationRecovery(line, provider, currentAccount), false, true
+}
+
+// supersededLocked reports whether session has a newer prompt than the one that just failed. Only the
+// newest can be sent again, so the older one's failure is its answer, and the newest one's own outcome
+// decides whether to move to another account. Called with c.mu held.
+func (c *Control) supersededLocked(session string, id json.RawMessage) bool {
+	last := c.lastPrompt[session]
+	if len(last) == 0 {
+		return false
+	}
+	var newest struct {
+		ID json.RawMessage `json:"id"`
+	}
+	return json.Unmarshal(last, &newest) == nil && !bytes.Equal(newest.ID, id)
 }
 
 func loginTarget(provider, account string) string {
@@ -1138,6 +1153,10 @@ func (c *Control) maybeRotate(line []byte) (out []byte, rotated bool) {
 	// prompt transparently. Drop the buffered rate-limit notice for this turn either way (never flush it).
 	c.mu.Lock()
 	session := c.promptSession[string(h.ID)]
+	if c.supersededLocked(session, h.ID) {
+		c.mu.Unlock()
+		return nil, false
+	}
 	delete(c.promptSession, string(h.ID))
 	canResend := session != "" && c.lastPrompt[session] != nil
 	if session != "" {
