@@ -14,6 +14,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"golang.org/x/sys/unix"
 )
 
 type LFSPointer struct {
@@ -402,7 +404,7 @@ func hydrateLFS(ctx context.Context, repository, commit string, publication bool
 		if lfsFileMatches(ctx, root, pointer.Path, pointer) {
 			return nil
 		}
-		file, err := root.Open(pointer.Path)
+		file, err := openLFSFile(root, pointer.Path)
 		if err != nil {
 			return err
 		}
@@ -509,7 +511,7 @@ func requireLFSPointer(root *os.Root, pointer LFSPointer, original os.FileInfo) 
 	if err != nil || !os.SameFile(info, original) || info.Mode() != original.Mode() {
 		return errors.Join(fmt.Errorf("LFS publication target %q changed while staging", pointer.Path), err)
 	}
-	file, err := root.Open(pointer.Path)
+	file, err := openLFSFile(root, pointer.Path)
 	if err != nil {
 		return err
 	}
@@ -590,7 +592,7 @@ func lfsFileMatches(ctx context.Context, root *os.Root, name string, pointer LFS
 	if err != nil || !info.Mode().IsRegular() {
 		return false
 	}
-	file, err := root.Open(name)
+	file, err := openLFSFile(root, name)
 	if err != nil {
 		return false
 	}
@@ -609,15 +611,36 @@ func sameLFSFile(before, after os.FileInfo) bool {
 		before.Mode() == after.Mode() && before.Size() == after.Size() && before.ModTime() == after.ModTime()
 }
 
+// openLFSFile opens a regular file for reading. A box can leave a FIFO or a device at any name in
+// its store, now or between the two checks, and a plain open of a FIFO waits for a writer.
+func openLFSFile(root *os.Root, name string) (*os.File, error) {
+	info, err := root.Lstat(name)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("the Git LFS file %q is not a regular file", name)
+	}
+	file, err := root.OpenFile(name, os.O_RDONLY|unix.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	if info, err = file.Stat(); err != nil || !info.Mode().IsRegular() {
+		_ = file.Close()
+		return nil, errors.Join(fmt.Errorf("the Git LFS file %q is not a regular file", name), err)
+	}
+	return file, nil
+}
+
 func copyLFSFile(ctx context.Context, source *os.Root, from string, destination *os.Root, to string, mode os.FileMode, pointer LFSPointer, beforeRename func() error) error {
-	file, err := source.Open(from)
+	file, err := openLFSFile(source, from)
 	if err != nil {
 		return err
 	}
 	defer file.Close()
 	info, err := file.Stat()
-	if err != nil || !info.Mode().IsRegular() || info.Size() != pointer.Size {
-		return errors.New("LFS object is not a regular file of the expected size")
+	if err != nil || info.Size() != pointer.Size {
+		return errors.New("LFS object does not have the expected size")
 	}
 	return writeLFSFile(ctx, destination, to, mode, file, pointer, beforeRename)
 }

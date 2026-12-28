@@ -8,7 +8,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/forkspace"
@@ -161,5 +163,49 @@ func TestMergeReportsWhatGitSaidWhenTheParentCheckoutFails(t *testing.T) {
 	landed, err := mergeOneForTest(t, &Control{cfg: &config.Config{}}, repo, "", "broken", true)
 	if landed || err == nil || strings.Contains(err.Error(), "parent advanced") || !strings.Contains(err.Error(), "smudge filter sealed failed") {
 		t.Fatalf("merge = %v, %v", landed, err)
+	}
+}
+
+// The box can put anything at a payload's place in its store. A host open of a FIFO there waits for a
+// writer that never comes.
+func TestMergeRefusesAnLFSPayloadThatIsNoFile(t *testing.T) {
+	repo := initRepo(t)
+	ws, err := forkspace.Setup(repo, "art")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pointer, object := lfsPointer("a picture")
+	writeTaskFile(t, filepath.Join(ws, "art.bin"), pointer)
+	git(t, ws, "add", "art.bin")
+	git(t, ws, "commit", "-qm", "art")
+	fifo := filepath.Join(ws, object)
+	if err := os.MkdirAll(filepath.Dir(fifo), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Mkfifo(fifo, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	head := forkspace.GitOut(repo, "rev-parse", "HEAD")
+	type result struct {
+		landed bool
+		err    error
+	}
+	done := make(chan result, 1)
+	go func() {
+		landed, err := mergeOneForTest(t, &Control{cfg: &config.Config{}}, repo, "", "art", false)
+		done <- result{landed, err}
+	}()
+	select {
+	case got := <-done:
+		if got.landed || got.err == nil || !strings.Contains(got.err.Error(), "not a regular file") || forkspace.GitOut(repo, "rev-parse", "HEAD") != head {
+			t.Fatalf("merge = %v, %v", got.landed, got.err)
+		}
+	case <-time.After(30 * time.Second):
+		// Free the blocked open, so the test ends instead of hanging too.
+		if writer, err := os.OpenFile(fifo, os.O_WRONLY|syscall.O_NONBLOCK, 0); err == nil {
+			_ = writer.Close()
+		}
+		<-done
+		t.Fatal("the merge waits on a FIFO the fork put in its Git LFS store")
 	}
 }
