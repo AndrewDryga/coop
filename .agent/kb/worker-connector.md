@@ -236,10 +236,16 @@ The traps the code does not make obvious:
   `update co:op on the worker` or `update the controller`. A controller's 400 may carry
   `{"error":{"code","detail"}}`; the transport prints the detail, or the code when the detail is
   missing, too long or not plain ASCII (`controllerReason`), and `internal/fleet` sends it.
-  `internal/fleet` also answers 409 with a detail for a result or event that contradicts what it keeps
-  (`reportConflict`), and 503 for its own store. A worker keeps its receipts and tries again after any
-  status but 200, so neither loses one.
-  `errClockAhead` does the same for a worker clock past a lease the controller calls live.
+  `errClockAhead` names the worker's clock when a lease the controller calls live is already past.
+  `internal/fleet` answers 503 for its own store; a worker keeps its receipts and tries again after any
+  status but 200, so none is lost.
+- **One conflicting report holds nothing else.** `internal/fleet` leaves a result or event batch that
+  contradicts what it keeps (`reportConflict`) unacknowledged, records the others in the poll and still
+  sends the next command. The reason crosses in the `X-Coop-Report-Conflict` response header, never in
+  the body, because a worker refuses a response field it does not know. The worker sends that report
+  again on every poll and prints the reason; `fleet serve` prints it too, once per worker and reason
+  (`Controller.ReportRefused`), because an older worker ignores the header. Later batches of a session
+  whose batch was refused in the same poll are skipped, so no acknowledgement passes the conflict.
 - **One command the worker does not know holds nothing else.** `Response.Validate` skips commands; the
   executor validates each and settles an unknown kind, another command version or a malformed payload
   as `failed` / `invalid_command`, journaled like any result, with the side to update in the detail. A
@@ -254,6 +260,7 @@ The traps the code does not make obvious:
 
 ## Changelog
 
+- 2026-12-28 — a conflicting report stays unacknowledged on its own; its reason moved from a 409 body to a response header.
 - 2026-12-28 — a command the worker cannot run is answered as failed on its own instead of refusing the whole response.
 - 2026-12-28 — an activity event the worker cannot narrate crosses without its payload instead of holding its session (owner decision A).
 - 2026-12-28 — connection pings, the body stall limit, mismatch and clock messages, per-session event acknowledgements.

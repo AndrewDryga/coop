@@ -223,84 +223,70 @@ type reportConflict string
 
 func (e reportConflict) Error() string { return string(e) }
 
-func dispatch(tx *sql.Tx, p workerproto.Poll) (workerproto.Response, error) {
-	now := time.Now().UTC()
-	out := workerproto.Response{Version: workerproto.Version, PollRef: p.PollRef, ServerTime: now, Commands: []workerproto.Command{}, AcknowledgedResultCommandIDs: []string{}, EventAcknowledgements: []workerproto.EventAcknowledgement{}}
-	if err := observeQuota(tx, p.Worker.AccountUsage, now); err != nil {
-		return out, err
+// maxRefusedReports bounds the reasons noteRefused remembers. Past it, it forgets them all, and a
+// conflict that lasts is named again.
+const maxRefusedReports = 1024
+
+func (c *Controller) noteRefused(worker string, conflicts []string) {
+	if c.ReportRefused == nil {
+		return
 	}
-	for _, receipt := range p.CommandResults {
-		var job string
-		var prior []byte
-		err := tx.QueryRow("SELECT job,result FROM commands WHERE id=? AND worker=?", receipt.CommandID, p.Worker.ID).Scan(&job, &prior)
-		if errors.Is(err, sql.ErrNoRows) && receipt.OperationKey == receipt.CommandID && strings.HasPrefix(receipt.CommandID, statusReadPrefix) {
-			// Recorded before and superseded since: the worker never read that answer.
-			var kept bool
-			if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM commands WHERE id=?)", receipt.CommandID).Scan(&kept); err != nil {
-				return out, err
-			}
-			if kept {
-				return out, reportConflict("the result of command " + receipt.CommandID + " is for another worker's command")
-			}
-			out.AcknowledgedResultCommandIDs = append(out.AcknowledgedResultCommandIDs, receipt.CommandID)
+	c.refusedMu.Lock()
+	defer c.refusedMu.Unlock()
+	for _, reason := range conflicts {
+		key := [2]string{worker, reason}
+		if c.refused[key] {
 			continue
 		}
-		if errors.Is(err, sql.ErrNoRows) || err == nil && receipt.OperationKey != receipt.CommandID {
-			return out, reportConflict("the result of command " + receipt.CommandID + " is for a command this controller did not send to this worker")
+		if c.refused == nil || len(c.refused) >= maxRefusedReports {
+			c.refused = map[[2]string]bool{}
+		}
+		c.refused[key] = true
+		c.ReportRefused(worker, reason)
+	}
+}
+
+// dispatch records a poll's reports and picks the worker's next command. conflicts says why each
+// report it refused is not acknowledged.
+func dispatch(tx *sql.Tx, p workerproto.Poll) (out workerproto.Response, conflicts []string, err error) {
+	now := time.Now().UTC()
+	out = workerproto.Response{Version: workerproto.Version, PollRef: p.PollRef, ServerTime: now, Commands: []workerproto.Command{}, AcknowledgedResultCommandIDs: []string{}, EventAcknowledgements: []workerproto.EventAcknowledgement{}}
+	if err := observeQuota(tx, p.Worker.AccountUsage, now); err != nil {
+		return out, conflicts, err
+	}
+	// A conflicting report is left unacknowledged and named; the others and the commands go on. Each
+	// recorder makes every check that can refuse a report before its first write, so nothing of a
+	// refused one is kept.
+	refused := func(err error) bool {
+		var conflict reportConflict
+		if !errors.As(err, &conflict) {
+			return false
+		}
+		conflicts = append(conflicts, conflict.Error())
+		return true
+	}
+	for _, receipt := range p.CommandResults {
+		err := recordResult(tx, p.Worker.ID, receipt)
+		if refused(err) {
+			continue
 		}
 		if err != nil {
-			return out, err
-		}
-		raw, err := json.Marshal(receipt)
-		if err != nil {
-			return out, err
-		}
-		if prior == nil {
-			if _, err = tx.Exec("UPDATE commands SET result=? WHERE id=?", raw, receipt.CommandID); err != nil {
-				return out, err
-			}
-			if err = advance(tx, job, p.Worker.ID, receipt); err != nil {
-				return out, err
-			}
-			if err = dropSupersededReads(tx, job, receipt.CommandID); err != nil {
-				return out, err
-			}
-		} else if !bytes.Equal(raw, prior) {
-			return out, reportConflict("the result of command " + receipt.CommandID + " differs from the one already recorded")
+			return out, conflicts, err
 		}
 		out.AcknowledgedResultCommandIDs = append(out.AcknowledgedResultCommandIDs, receipt.CommandID)
 	}
+	held := map[string]bool{} // sessions with a refused batch: a later one would acknowledge past it
 	for _, batch := range p.EventBatches {
-		var last int64
-		if err := tx.QueryRow("SELECT coalesce((SELECT max(sequence) FROM events WHERE job=jobs.id),0) FROM jobs WHERE id=? AND worker=?", batch.SessionRef, p.Worker.ID).Scan(&last); errors.Is(err, sql.ErrNoRows) {
-			return out, reportConflict("session " + batch.SessionRef + " does not belong to this worker")
-		} else if err != nil {
-			return out, err
+		if held[batch.SessionRef] {
+			continue
 		}
-		if batch.PlacementGeneration != 1 {
-			return out, reportConflict(fmt.Sprintf("events of session %s name placement %d, but this controller made only the first", batch.SessionRef, batch.PlacementGeneration))
+		err := recordEvents(tx, p.Worker.ID, batch)
+		if refused(err) {
+			held[batch.SessionRef] = true
+			continue
 		}
-		if batch.AfterSequence > last {
-			return out, reportConflict(fmt.Sprintf("events of session %s start after %d, but this controller has them up to %d", batch.SessionRef, batch.AfterSequence, last))
-		}
-		for _, ev := range batch.Events {
-			raw, err := json.Marshal(ev)
-			if err != nil {
-				return out, err
-			}
-			if ev.Sequence <= last {
-				var saved []byte
-				if err = tx.QueryRow("SELECT data FROM events WHERE job=? AND sequence=?", batch.SessionRef, ev.Sequence).Scan(&saved); err != nil {
-					return out, err
-				}
-				if !bytes.Equal(saved, raw) {
-					return out, reportConflict(fmt.Sprintf("event %d of session %s differs from the one already recorded", ev.Sequence, batch.SessionRef))
-				}
-				continue
-			}
-			if _, err = tx.Exec("INSERT INTO events VALUES(?,?,?)", batch.SessionRef, ev.Sequence, raw); err != nil {
-				return out, err
-			}
+		if err != nil {
+			return out, conflicts, err
 		}
 		if n := len(batch.Events); n > 0 {
 			out.EventAcknowledgements = append(out.EventAcknowledgements, workerproto.EventAcknowledgement{SessionRef: batch.SessionRef, PlacementGeneration: 1, Sequence: batch.Events[n-1].Sequence})
@@ -311,25 +297,104 @@ func dispatch(tx *sql.Tx, p workerproto.Poll) (workerproto.Response, error) {
 	find := func() error {
 		return tx.QueryRow("SELECT id,job,payload FROM commands WHERE worker=? AND ready_at<=? AND result IS NULL ORDER BY rowid LIMIT 1", p.Worker.ID, now.UnixMilli()).Scan(&id, &job, &payload)
 	}
-	err := find()
+	err = find()
 	if errors.Is(err, sql.ErrNoRows) && p.Worker.State == "eligible" && p.Worker.Capacity.State == "eligible" && p.Worker.Capacity.TurnSlotsFree > 0 {
 		if err = place(tx, p.Worker); err != nil {
-			return out, err
+			return out, conflicts, err
 		}
 		err = find()
 	}
 	if errors.Is(err, sql.ErrNoRows) {
-		return out, nil
+		return out, conflicts, nil
 	}
 	if err != nil {
-		return out, err
+		return out, conflicts, err
 	}
 	cmd := workerproto.Command{WorkerID: p.Worker.ID, SessionRef: job, CommandID: id, IdempotencyKey: id, PlacementGeneration: 1, CommandVersion: workerproto.Version, Kind: "api_request", Payload: payload, LeaseRef: id, LeaseExpiresAt: now.Add(time.Minute)}
 	if err = cmd.Validate(); err != nil {
-		return out, err
+		return out, conflicts, err
 	}
 	out.Commands = append(out.Commands, cmd)
-	return out, nil
+	return out, conflicts, nil
+}
+
+// recordResult keeps a command's result and moves its job on. A copy of a result already kept changes
+// nothing.
+func recordResult(tx *sql.Tx, worker string, receipt workerproto.CommandResult) error {
+	var job string
+	var prior []byte
+	err := tx.QueryRow("SELECT job,result FROM commands WHERE id=? AND worker=?", receipt.CommandID, worker).Scan(&job, &prior)
+	if errors.Is(err, sql.ErrNoRows) && receipt.OperationKey == receipt.CommandID && strings.HasPrefix(receipt.CommandID, statusReadPrefix) {
+		// Recorded before and superseded since: the worker never read that answer.
+		var kept bool
+		if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM commands WHERE id=?)", receipt.CommandID).Scan(&kept); err != nil {
+			return err
+		}
+		if kept {
+			return reportConflict("the result of command " + receipt.CommandID + " is for another worker's command")
+		}
+		return nil
+	}
+	if errors.Is(err, sql.ErrNoRows) || err == nil && receipt.OperationKey != receipt.CommandID {
+		return reportConflict("the result of command " + receipt.CommandID + " is for a command this controller did not send to this worker")
+	}
+	if err != nil {
+		return err
+	}
+	raw, err := json.Marshal(receipt)
+	if err != nil {
+		return err
+	}
+	if prior != nil {
+		if !bytes.Equal(raw, prior) {
+			return reportConflict("the result of command " + receipt.CommandID + " differs from the one already recorded")
+		}
+		return nil
+	}
+	if _, err = tx.Exec("UPDATE commands SET result=? WHERE id=?", raw, receipt.CommandID); err != nil {
+		return err
+	}
+	if err = advance(tx, job, worker, receipt); err != nil {
+		return err
+	}
+	return dropSupersededReads(tx, job, receipt.CommandID)
+}
+
+// recordEvents keeps a session's new events. A batch's sequences have no gaps (EventBatch.validate),
+// so the events already kept, which are only compared, come before the first new one.
+func recordEvents(tx *sql.Tx, worker string, batch workerproto.EventBatch) error {
+	var last int64
+	if err := tx.QueryRow("SELECT coalesce((SELECT max(sequence) FROM events WHERE job=jobs.id),0) FROM jobs WHERE id=? AND worker=?", batch.SessionRef, worker).Scan(&last); errors.Is(err, sql.ErrNoRows) {
+		return reportConflict("session " + batch.SessionRef + " does not belong to this worker")
+	} else if err != nil {
+		return err
+	}
+	if batch.PlacementGeneration != 1 {
+		return reportConflict(fmt.Sprintf("events of session %s name placement %d, but this controller made only the first", batch.SessionRef, batch.PlacementGeneration))
+	}
+	if batch.AfterSequence > last {
+		return reportConflict(fmt.Sprintf("events of session %s start after %d, but this controller has them up to %d", batch.SessionRef, batch.AfterSequence, last))
+	}
+	for _, ev := range batch.Events {
+		raw, err := json.Marshal(ev)
+		if err != nil {
+			return err
+		}
+		if ev.Sequence <= last {
+			var saved []byte
+			if err = tx.QueryRow("SELECT data FROM events WHERE job=? AND sequence=?", batch.SessionRef, ev.Sequence).Scan(&saved); err != nil {
+				return err
+			}
+			if !bytes.Equal(saved, raw) {
+				return reportConflict(fmt.Sprintf("event %d of session %s differs from the one already recorded", ev.Sequence, batch.SessionRef))
+			}
+			continue
+		}
+		if _, err = tx.Exec("INSERT INTO events VALUES(?,?,?)", batch.SessionRef, ev.Sequence, raw); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func place(tx *sql.Tx, w workerproto.WorkerHello) error {

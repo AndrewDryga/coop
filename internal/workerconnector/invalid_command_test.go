@@ -125,3 +125,26 @@ func TestAnInvalidCommandIsAnsweredOnceAndNeverRuns(t *testing.T) {
 		t.Fatalf("another worker's command = %v", err)
 	}
 }
+
+// A controller that refused one report still took the poll, so its command runs, and a person learns
+// what it refused.
+func TestARefusedReportIsReportedAndTheCommandsRun(t *testing.T) {
+	executor, api, command := newOriginFixture(t)
+	now := executor.now()
+	transport := &scriptedTransport{responses: []workerproto.Response{{
+		Version: workerproto.Version, PollRef: "poll:worker-a:1", ServerTime: now,
+		Commands: []workerproto.Command{command}, ReportConflict: "session other does not belong to this worker",
+	}}}
+	connector, err := NewConnector(ConnectorConfig{Executor: executor, Now: executor.now, Transport: transport,
+		Hello: func(_ context.Context, clock time.Time) workerproto.WorkerHello { return hello(clock) }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = connector.PollOnce(t.Context())
+	if err == nil || err.Error() != "the controller refused one of this worker's reports: session other does not belong to this worker" {
+		t.Fatalf("report = %v, want the controller's reason", err)
+	}
+	if len(api.requests) != 1 {
+		t.Fatalf("%d local requests, want the command run", len(api.requests))
+	}
+}

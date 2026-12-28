@@ -130,7 +130,13 @@ type Response struct {
 	AcknowledgedResultCommandIDs []string               `json:"acknowledged_result_command_ids"`
 	Commands                     []Command              `json:"commands"`
 	EventAcknowledgements        []EventAcknowledgement `json:"event_acknowledgements"`
+	// ReportConflict crosses in ReportConflictHeader: a worker refuses a response field it does not know.
+	ReportConflict string `json:"-"`
 }
+
+// ReportConflictHeader says why the controller did not acknowledge one report of a poll it otherwise
+// took. A controller need not send it, and a worker may ignore it.
+const ReportConflictHeader = "X-Coop-Report-Conflict"
 
 type Command struct {
 	CommandID           string          `json:"command_id"`

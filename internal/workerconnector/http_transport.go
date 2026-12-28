@@ -178,6 +178,9 @@ func (t *HTTPTransport) poll(ctx context.Context, poll workerproto.Poll) (worker
 	reply, err := workerproto.DecodeResponse(body)
 	if err == nil && reply.PollRef == poll.PollRef {
 		t.machineReports.Store(response.Header.Get("X-Coop-Machine-Report") == "1")
+		if conflict := response.Header.Get(workerproto.ReportConflictHeader); plainLine(conflict) {
+			reply.ReportConflict = conflict
+		}
 	}
 	return reply, err
 }
@@ -193,11 +196,16 @@ func controllerReason(body []byte) string {
 	}
 	// The code is short and still says something when the detail cannot be printed.
 	for _, reason := range []string{document.Error.Detail, document.Error.Code} {
-		if reason != "" && len(reason) <= 512 && !strings.ContainsFunc(reason, func(r rune) bool { return r < ' ' || r > '~' }) {
+		if plainLine(reason) {
 			return ": " + reason
 		}
 	}
 	return ""
+}
+
+// plainLine reports a controller's text that is short and safe to print on a terminal.
+func plainLine(text string) bool {
+	return text != "" && len(text) <= 512 && !strings.ContainsFunc(text, func(r rune) bool { return r < ' ' || r > '~' })
 }
 
 // FetchJobSourceGrant obtains an uncached, job-bound Contents:read grant. The response

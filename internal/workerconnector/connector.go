@@ -123,6 +123,9 @@ func (c *Connector) pollOnce(ctx context.Context, dispatch func(workerproto.Comm
 	// acknowledged receipts from freeing space or discard newly delivered commands.
 	pollErr := errors.Join(page.issue, activityErr, c.executor.journal.advanceReceiptScan(page.cursor))
 	pollErr = errors.Join(pollErr, c.acceptAcknowledgements(poll, entries, response.AcknowledgedResultCommandIDs))
+	if response.ReportConflict != "" {
+		pollErr = errors.Join(pollErr, fmt.Errorf("the controller refused one of this worker's reports: %s", response.ReportConflict))
+	}
 	if clockAhead(poll.Worker.ClockAt, response) {
 		pollErr = errors.Join(pollErr, errClockAhead)
 	}

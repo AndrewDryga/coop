@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -64,12 +65,14 @@ func succeeded(id, resource string) workerproto.CommandResult {
 	return workerproto.CommandResult{CommandID: id, OperationKey: id, State: "succeeded", Resource: json.RawMessage(resource)}
 }
 
-// The worker prints what a refused poll answers, so a report this controller can never accept says why.
-// A failure of the store may pass, and stays 503.
+// A report this controller can never accept stays unacknowledged and keeps nothing, and the answer says
+// why, because the worker prints it. The good reports in the same poll are kept and the next command
+// still goes out. A failure of the store may pass, and stays 503.
 func TestAConflictingReportSaysWhatConflicts(t *testing.T) {
 	w := newReportingWorker(t)
 	w.exec(t, "INSERT INTO jobs(id,pool,spec,prompt,worker,stage) VALUES('job','linux','{}','hello','host','failed')")
 	w.exec(t, "INSERT INTO commands(id,job,worker,payload) VALUES('sent','job','host','{}')")
+	w.exec(t, "INSERT INTO jobs(id,pool,spec,prompt,worker,stage) VALUES('good','linux','{}','hello','host','failed')")
 	event := func(sequence int64, id string) workerproto.Event {
 		payload, _ := json.Marshal(workerproto.SessionEvent{ID: id, SessionID: "remote", Sequence: sequence, Type: "session.created", Version: 1, OccurredAt: time.Unix(1, 0).UTC()})
 		return workerproto.Event{Sequence: sequence, Kind: workerproto.SessionEventKind, Payload: payload}
@@ -80,25 +83,98 @@ func TestAConflictingReportSaysWhatConflicts(t *testing.T) {
 	if response := w.poll(t, []workerproto.CommandResult{succeeded("sent", `{"status":500}`)}, batch("job", 1, 0, "evt-1")); response.Code != 200 {
 		t.Fatalf("first report = %d %s", response.Code, response.Body)
 	}
-	for name, test := range map[string]struct {
-		response *httptest.ResponseRecorder
-		want     string
+	kept := func(query string) (n int) {
+		t.Helper()
+		if err := w.c.db.QueryRow(query).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	bad := func(session string, generation int, after int64, id string) []workerproto.EventBatch {
+		return []workerproto.EventBatch{batch(session, generation, after, id)}
+	}
+	changed := batch("job", 1, 0, "evt-other")
+	changed.Events = append(changed.Events, event(2, "evt-2"))
+	w.exec(t, "INSERT INTO commands(id,job,worker,payload) VALUES('next','good','host',?)", []byte(`{"path":"/v1/sessions/s","method":"GET"}`))
+	for i, test := range []struct {
+		name    string
+		results []workerproto.CommandResult
+		batches []workerproto.EventBatch
+		want    string
 	}{
-		"unknown command":   {w.poll(t, []workerproto.CommandResult{succeeded("never", `{"status":200}`)}), "the result of command never is for a command this controller did not send to this worker"},
-		"changed result":    {w.poll(t, []workerproto.CommandResult{succeeded("sent", `{"status":200}`)}), "the result of command sent differs from the one already recorded"},
-		"another's session": {w.poll(t, nil, batch("other", 1, 0, "evt-1")), "session other does not belong to this worker"},
-		"placement":         {w.poll(t, nil, batch("job", 2, 1, "evt-2")), "events of session job name placement 2, but this controller made only the first"},
-		"gap":               {w.poll(t, nil, batch("job", 1, 7, "evt-8")), "events of session job start after 7, but this controller has them up to 1"},
-		"changed event":     {w.poll(t, nil, batch("job", 1, 0, "evt-other")), "event 1 of session job differs from the one already recorded"},
+		{"unknown command", []workerproto.CommandResult{succeeded("never", `{"status":200}`)}, nil, "the result of command never is for a command this controller did not send to this worker"},
+		{"changed result", []workerproto.CommandResult{succeeded("sent", `{"status":200}`)}, nil, "the result of command sent differs from the one already recorded"},
+		{"another's session", nil, bad("other", 1, 0, "evt-1"), "session other does not belong to this worker"},
+		{"placement", nil, bad("job", 2, 1, "evt-2"), "events of session job name placement 2, but this controller made only the first"},
+		{"gap", nil, bad("job", 1, 7, "evt-8"), "events of session job start after 7, but this controller has them up to 1"},
+		{"changed event", nil, []workerproto.EventBatch{changed}, "event 1 of session job differs from the one already recorded"},
 	} {
-		want := `{"error":{"code":"report_conflict","detail":` + string(must(json.Marshal(test.want))) + `}}`
-		if test.response.Code != http.StatusConflict || strings.TrimSpace(test.response.Body.String()) != want {
-			t.Errorf("%s = %d %s, want 409 %s", name, test.response.Code, test.response.Body, want)
+		id := fmt.Sprintf("good-%d", i)
+		w.exec(t, "INSERT INTO commands(id,job,worker,payload) VALUES(?,'good','host','{}')", id)
+		answer := w.poll(t, append(test.results, succeeded(id, `{"status":500}`)), append(test.batches, batch("good", 1, int64(i), "evt-"+id))...)
+		if answer.Code != http.StatusOK || answer.Header().Get(workerproto.ReportConflictHeader) != test.want {
+			t.Fatalf("%s = %d %q %s, want 200 with %q", test.name, answer.Code, answer.Header().Get(workerproto.ReportConflictHeader), answer.Body, test.want)
+		}
+		// The strict decoder every worker uses takes the answer: the reason is not a field of it.
+		response, err := workerproto.DecodeResponse(answer.Body.Bytes())
+		if err != nil {
+			t.Fatalf("%s: %v", test.name, err)
+		}
+		if !slices.Equal(response.AcknowledgedResultCommandIDs, []string{id}) ||
+			!slices.Equal(response.EventAcknowledgements, []workerproto.EventAcknowledgement{{SessionRef: "good", PlacementGeneration: 1, Sequence: int64(i) + 1}}) ||
+			len(response.Commands) != 1 || response.Commands[0].CommandID != "next" {
+			t.Errorf("%s: answer = %+v, want only the good reports acknowledged and the next command", test.name, response)
+		}
+		if kept("SELECT count(*) FROM events WHERE job='job'") != 1 || kept("SELECT count(*) FROM events WHERE job='good'") != i+1 ||
+			kept("SELECT count(*) FROM commands WHERE id='sent' AND CAST(result AS TEXT) LIKE '%500%'") != 1 {
+			t.Errorf("%s: the store kept part of the conflict or lost a good report", test.name)
 		}
 	}
 	w.exec(t, "DROP TABLE events")
 	if response := w.poll(t, nil, batch("job", 1, 1, "evt-2")); response.Code != http.StatusServiceUnavailable {
 		t.Errorf("store failure = %d, want 503", response.Code)
+	}
+}
+
+// The operator hears of a conflict too, since the poll it came in succeeds: one line for each worker and
+// reason, however often the worker sends that report again.
+func TestTheControllerNamesEachConflictOnce(t *testing.T) {
+	w := newReportingWorker(t)
+	var lines []string
+	w.c.ReportRefused = func(worker, reason string) { lines = append(lines, worker+": "+reason) }
+	one, two := succeeded("one", `{"status":200}`), succeeded("two", `{"status":200}`)
+	for _, results := range [][]workerproto.CommandResult{nil, {one}, {one}, {one, two}, {two, one}, nil, {one}} {
+		if response := w.poll(t, results); response.Code != http.StatusOK {
+			t.Fatalf("poll = %d %s", response.Code, response.Body)
+		}
+	}
+	const reason = " is for a command this controller did not send to this worker"
+	if want := []string{"host: the result of command one" + reason, "host: the result of command two" + reason}; !slices.Equal(lines, want) {
+		t.Errorf("controller lines = %q, want %q", lines, want)
+	}
+}
+
+// Once a session's batch is refused, a later one in the same poll must not move its acknowledgement past
+// the event that differs: the worker would drop that event and the conflict with it.
+func TestARefusedBatchHoldsTheRestOfItsSession(t *testing.T) {
+	w := newReportingWorker(t)
+	w.exec(t, "INSERT INTO jobs(id,pool,spec,prompt,worker,stage) VALUES('job','linux','{}','hello','host','failed'),('good','linux','{}','hello','host','failed')")
+	batch := func(session string, after int64, id string) workerproto.EventBatch {
+		payload := must(json.Marshal(workerproto.SessionEvent{ID: id, SessionID: "remote", Sequence: after + 1, Type: "session.created", Version: 1, OccurredAt: time.Unix(1, 0).UTC()}))
+		return workerproto.EventBatch{SessionRef: session, PlacementGeneration: 1, AfterSequence: after,
+			Events: []workerproto.Event{{Sequence: after + 1, Kind: workerproto.SessionEventKind, Payload: payload}}}
+	}
+	if response := w.poll(t, nil, batch("job", 0, "evt-1")); response.Code != http.StatusOK {
+		t.Fatalf("first report = %d %s", response.Code, response.Body)
+	}
+	answer := w.poll(t, nil, batch("job", 0, "evt-other"), batch("job", 1, "evt-2"), batch("good", 0, "evt-1"))
+	response, err := workerproto.DecodeResponse(answer.Body.Bytes())
+	if err != nil || !slices.Equal(response.EventAcknowledgements, []workerproto.EventAcknowledgement{{SessionRef: "good", PlacementGeneration: 1, Sequence: 1}}) {
+		t.Errorf("acknowledged %+v, %v; want only the other session", response.EventAcknowledgements, err)
+	}
+	var kept int
+	if err := w.c.db.QueryRow("SELECT count(*) FROM events WHERE job='job'").Scan(&kept); err != nil || kept != 1 {
+		t.Errorf("%d events kept, %v; want none after the refused one", kept, err)
 	}
 }
 
@@ -180,8 +256,8 @@ func TestSupersededStatusReadsLeaveTheDatabase(t *testing.T) {
 		t.Fatalf("late copy = %d %s, want it only acknowledged", response.Code, response.Body)
 	}
 	w.exec(t, "INSERT INTO commands(id,job,worker,payload) VALUES('status-read:theirs','sibling','other','{}')")
-	if response := w.poll(t, []workerproto.CommandResult{succeeded("status-read:theirs", `{"status":200}`)}); response.Code != http.StatusConflict {
-		t.Fatalf("another worker's read = %d, want 409", response.Code)
+	if response := w.poll(t, []workerproto.CommandResult{succeeded("status-read:theirs", `{"status":200}`)}); response.Header().Get(workerproto.ReportConflictHeader) != "the result of command status-read:theirs is for another worker's command" || strings.Contains(response.Body.String(), "status-read:theirs") {
+		t.Fatalf("another worker's read = %d %s, want it refused", response.Code, response.Body)
 	}
 	last := answerRead("running", "completed")
 	for range 2 {

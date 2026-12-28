@@ -812,3 +812,38 @@ func TestARefusedPollSaysWhatTheControllerAnswered(t *testing.T) {
 		}
 	}
 }
+
+// A controller that takes a poll but refuses one report in it says why in a header. The answer still
+// counts: its acknowledgements and commands are used, and the reason is printed when it is plain text.
+func TestARefusedReportIsPrintedAndTheAnswerUsed(t *testing.T) {
+	var reason atomic.Value
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+		var poll workerproto.Poll
+		if err := json.NewDecoder(request.Body).Decode(&poll); err != nil {
+			t.Error(err)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set(workerproto.ReportConflictHeader, reason.Load().(string))
+		_ = json.NewEncoder(w).Encode(workerproto.Response{
+			Version: workerproto.Version, PollRef: poll.PollRef, ServerTime: time.Now(), Commands: []workerproto.Command{},
+			AcknowledgedResultCommandIDs: []string{"done"}, EventAcknowledgements: []workerproto.EventAcknowledgement{},
+		})
+	}))
+	defer server.Close()
+	transport, err := newHTTPTransport(server.URL, server.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for header, want := range map[string]string{
+		"session other does not belong to this worker": "session other does not belong to this worker",
+		"":                       "",
+		"caf\u00e9":              "",
+		strings.Repeat("x", 600): "",
+	} {
+		reason.Store(header)
+		reply, err := transport.Poll(t.Context(), workerproto.Poll{Version: workerproto.Version, PollRef: "poll:worker-a:1", Worker: hello(time.Now())})
+		if err != nil || reply.ReportConflict != want || len(reply.AcknowledgedResultCommandIDs) != 1 {
+			t.Errorf("header %.40q: reply = %+v, %v; want the answer with reason %q", header, reply, err, want)
+		}
+	}
+}

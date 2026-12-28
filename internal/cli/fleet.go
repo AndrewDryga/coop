@@ -171,6 +171,9 @@ func runFleet(args []string) (int, error) {
 				return 1, e
 			}
 		}
+		c.ReportRefused = func(worker, reason string) {
+			ui.Warn("Refused a report from worker %s: %s", ui.SafeInline(worker), ui.SafeInline(reason))
+		}
 		err = c.Server(args[2]).ListenAndServeTLS(args[3], args[4])
 	case "invite":
 		var token string

@@ -18,6 +18,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sync"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -28,6 +29,11 @@ type Controller struct {
 	db          *sql.DB
 	ca          *x509.Certificate
 	key         *ecdsa.PrivateKey
+	// ReportRefused, when set before serving, hears each worker report this controller refused, once for
+	// each worker and reason.
+	ReportRefused func(worker, reason string)
+	refusedMu     sync.Mutex
+	refused       map[[2]string]bool
 }
 
 const schema = `
