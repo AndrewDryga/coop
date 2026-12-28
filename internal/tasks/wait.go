@@ -667,7 +667,11 @@ func withFrontmatterField(content, key, value string) string {
 		if value == "" {
 			return content
 		}
-		return "---\n" + key + ": " + value + "\n---\n\n" + content
+		header := "---\n" + key + ": " + value + "\n---\n\n"
+		if text, marked := strings.CutPrefix(content, utf8BOM); marked {
+			return utf8BOM + header + text
+		}
+		return header + content
 	}
 	out := append([]string{}, all[:start+1]...)
 	written := false

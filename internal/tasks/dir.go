@@ -287,7 +287,7 @@ func frontmatterLines(content string) (lines []string, body string, ok bool) {
 	all := strings.Split(content, "\n")
 	start, end, ok := frontmatterFences(all)
 	if !ok {
-		return nil, content, false
+		return nil, strings.TrimPrefix(content, utf8BOM), false
 	}
 	// Slice off the header without copying the whole body.
 	for range end + 1 {
@@ -297,8 +297,13 @@ func frontmatterLines(content string) (lines []string, body string, ok bool) {
 }
 
 // frontmatterFences finds the indexes of the opening and closing `---` lines frontmatterLines reads
-// between, so a writer edits exactly the block a reader parses.
+// between, so a writer edits exactly the block a reader parses. A byte order mark an editor wrote is
+// no part of the first line; a writer keeps it with that line.
 func frontmatterFences(all []string) (start, end int, ok bool) {
+	if first, marked := strings.CutPrefix(all[0], utf8BOM); marked {
+		all = slices.Clone(all)
+		all[0] = first
+	}
 	start = 0
 	for start < len(all) && strings.TrimSpace(all[start]) == "" {
 		start++

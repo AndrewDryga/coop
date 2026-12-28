@@ -29,6 +29,41 @@ func TestSplitFrontmatterSkipsLeadingComment(t *testing.T) {
 	}
 }
 
+// A task.md saved with a byte order mark (Windows editors write one) or CRLF line ends keeps its
+// header: without it the loop starts a task that waits, or one held for the host, and lists it by its
+// folder name. A writer keeps the mark as the file's first character.
+func TestTaskFileWithByteOrderMarkKeepsItsHeader(t *testing.T) {
+	const header = "---\ntitle: Marked\npriority: high\nwaits_on: 2026-01-01-first\nneeds_host: signing\nlabels: [ui]\n---\n\n# Marked\n\n- [x] one\n"
+	for name, content := range map[string]string{
+		"mark":          utf8BOM + header,
+		"mark and CRLF": utf8BOM + strings.ReplaceAll(header, "\n", "\r\n"),
+		"CRLF":          strings.ReplaceAll(header, "\n", "\r\n"),
+		"mark, comment": utf8BOM + "<!-- note -->\n" + header,
+	} {
+		root := filepath.Join(t.TempDir(), "tasks")
+		dir := filepath.Join(root, StateTodo, "marked")
+		writeTaskFile(t, filepath.Join(dir, "task.md"), content)
+		item, _, err := CurrentTask(root, "marked")
+		if err != nil || item.Title != "Marked" || item.Priority != "high" || item.WaitsOn != "2026-01-01-first" ||
+			item.NeedsHost != "signing" || len(item.Labels) != 1 || item.doneSubtasks() != 1 {
+			t.Errorf("%s: %+v, %v", name, item, err)
+		}
+		if err := setTaskWaitsOn(dir, ""); err != nil {
+			t.Fatal(err)
+		}
+		if want := strings.Replace(strings.Replace(content, "waits_on: 2026-01-01-first\r\n", "", 1), "waits_on: 2026-01-01-first\n", "", 1); readFileString(filepath.Join(dir, "task.md")) != want {
+			t.Errorf("%s: a removed line left %q", name, readFileString(filepath.Join(dir, "task.md")))
+		}
+	}
+	// With no header the first heading is still the title, and an added header goes after the mark.
+	if fields, body := SplitFrontmatter(utf8BOM + "# Bare\n"); len(fields) != 0 || firstH1(body) != "Bare" {
+		t.Errorf("a marked file with no header = %v, %q", fields, body)
+	}
+	if got := withFrontmatterField(utf8BOM+"# Bare\n", "waits_on", "x"); got != utf8BOM+"---\nwaits_on: x\n---\n\n# Bare\n" {
+		t.Errorf("header added to a marked file = %q", got)
+	}
+}
+
 // TestSanitizeCell: a task title/decision can be agent-authored, so whatever a terminal would act on
 // or a reader could not see is dropped before printing — no escape injection into a pipe, no
 // spoofing the colored UI on a TTY, no row turned around or split, nothing hidden in a title — and
