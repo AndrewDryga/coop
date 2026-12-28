@@ -333,7 +333,6 @@ func (c *Control) ForkStatuses(repo string, services bool) (map[string]any, erro
 			problems = append(problems, "uses: "+err.Error())
 		}
 	}
-	out := []workspace{{Name: "root", Path: repo, Serve: serveURLs(repo), Services: svcURLs(repo), Uses: uses, DevServer: p.Serve.Command != ""}}
 	projectSnapshot := tasks.ReadProjectSnapshot(repo, nil)
 	nameSet := map[string]bool{}
 	lifecycleNames, err := forkspace.LifecycleNames(repo)
@@ -351,6 +350,16 @@ func (c *Control) ForkStatuses(repo string, services bool) (map[string]any, erro
 		names = append(names, name)
 	}
 	sort.Strings(names)
+	// One runtime call per workspace with a compose file, side by side: the root's, then each fork's.
+	serviceURLs := make([]map[string]string, 1+len(names))
+	readSideBySide(len(serviceURLs), func(i int) {
+		if i == 0 {
+			serviceURLs[0] = svcURLs(repo)
+		} else {
+			serviceURLs[i] = svcURLs(forkspace.Workspace(repo, names[i-1]))
+		}
+	})
+	out := []workspace{{Name: "root", Path: repo, Serve: serveURLs(repo), Services: serviceURLs[0], Uses: uses, DevServer: p.Serve.Command != ""}}
 	for i, s := range c.gatherForkStatuses(repo, names, projectSnapshot) {
 		n := names[i]
 		ws := forkspace.Workspace(repo, n)
@@ -395,7 +404,7 @@ func (c *Control) ForkStatuses(repo string, services bool) (map[string]any, erro
 		} else {
 			status.LastChecks = last
 		}
-		out = append(out, workspace{Name: n, Path: ws, Serve: serveURLs(ws), Services: svcURLs(ws), Uses: uses, Status: status, DevServer: devServer(ws)})
+		out = append(out, workspace{Name: n, Path: ws, Serve: serveURLs(ws), Services: serviceURLs[i+1], Uses: uses, Status: status, DevServer: devServer(ws)})
 		for _, problem := range status.Problems {
 			problems = append(problems, "fork "+n+": "+problem)
 		}

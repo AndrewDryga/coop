@@ -66,6 +66,61 @@ func TestForkLsJSON(t *testing.T) {
 	}
 }
 
+// The service URLs of the workspaces are read side by side and stay each workspace's own: the runtime
+// answers here only once every workspace has asked it.
+func TestForkLsJSONReadsServicesSideBySide(t *testing.T) {
+	repo := initRepo(t)
+	workspaces := []string{repo}
+	for _, name := range []string{"a", "b", "c"} {
+		forkFolder(t, repo, name)
+		workspaces = append(workspaces, forkspace.Workspace(repo, name))
+	}
+	for _, ws := range workspaces {
+		writeTaskFile(t, filepath.Join(ws, ".agent", "compose.yml"), "services:\n  db:\n    image: example/db\n    expose: [\"5432\"]\n")
+	}
+	asked := t.TempDir()
+	cli := filepath.Join(t.TempDir(), "stubruntime")
+	script := fmt.Sprintf(`#!/bin/sh
+case "$*" in *"config --format json"*) ;; *) exit 0 ;; esac
+: > %[1]q/$$
+i=0
+while [ "$(ls %[1]q | wc -l)" -lt %[2]d ]; do
+  i=$((i+1)); [ $i -lt 100 ] || exit 1
+  sleep 0.1
+done
+echo '{"services":{"db":{"image":"example/db","expose":["5432"]}}}'
+`, asked, len(workspaces))
+	if err := os.WriteFile(cli, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	c := &Control{cfg: &config.Config{RepoOverride: repo, ConfigDir: t.TempDir()}, host: Host{EnsureRuntime: func() (runtime.Runtime, error) {
+		return runtime.Runtime{Name: cli}, nil
+	}}}
+	var got struct {
+		Workspaces []struct {
+			Name     string            `json:"name"`
+			Services map[string]string `json:"services"`
+		} `json:"workspaces"`
+	}
+	out := captureStdout(t, func() {
+		if code, err := c.ForkLs([]string{"--json"}); code != 0 || err != nil {
+			t.Fatalf("fork ls --json: (%d, %v)", code, err)
+		}
+	})
+	if err := json.Unmarshal([]byte(out), &got); err != nil {
+		t.Fatalf("bad json: %v\n%s", err, out)
+	}
+	if len(got.Workspaces) != len(workspaces) {
+		t.Fatalf("workspaces = %+v", got.Workspaces)
+	}
+	for i, ws := range workspaces {
+		want := fmt.Sprintf("://localhost:%d", project.HostPortFor(ws, "db:5432"))
+		if url := got.Workspaces[i].Services["db:5432"]; !strings.HasSuffix(url, want) {
+			t.Errorf("%s has the service URL %q, want one ending in %s", got.Workspaces[i].Name, url, want)
+		}
+	}
+}
+
 // Outside Git the empty fork list points at Git, not at a fork that cannot be made there; in a
 // project it offers the fork.
 func TestForkLsEmptyOutsideGitPointsAtGit(t *testing.T) {

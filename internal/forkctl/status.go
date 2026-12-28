@@ -53,8 +53,22 @@ type forkStatus struct {
 	Request *forkspace.ChangeRequest
 }
 
-// forkReaders bounds how many forks gatherForkStatuses reads at once.
+// forkReaders bounds how many forks a listing reads at once.
 const forkReaders = 8
+
+// readSideBySide calls read with each index below n, forkReaders at a time, and waits for them all.
+func readSideBySide(n int, read func(i int)) {
+	slots := make(chan struct{}, forkReaders)
+	var wg sync.WaitGroup
+	for i := range n {
+		wg.Go(func() {
+			slots <- struct{}{}
+			defer func() { <-slots }()
+			read(i)
+		})
+	}
+	wg.Wait()
+}
 
 // gatherForkStatuses is gatherForkStatus for each of names, in their order. One fork's read is a
 // handful of Git calls and record files of its own, about a tenth of a second, so forks are read
@@ -62,16 +76,9 @@ const forkReaders = 8
 func (c *Control) gatherForkStatuses(repo string, names []string, projectSnapshot tasks.ProjectSnapshot) []forkStatus {
 	statuses := make([]forkStatus, len(names))
 	head := forkspace.GitOut(repo, "rev-parse", "HEAD")
-	slots := make(chan struct{}, forkReaders)
-	var wg sync.WaitGroup
-	for i, name := range names {
-		wg.Go(func() {
-			slots <- struct{}{}
-			defer func() { <-slots }()
-			statuses[i] = c.gatherForkStatusOver(repo, head, name, projectSnapshot)
-		})
-	}
-	wg.Wait()
+	readSideBySide(len(names), func(i int) {
+		statuses[i] = c.gatherForkStatusOver(repo, head, names[i], projectSnapshot)
+	})
 	return statuses
 }
 
