@@ -319,45 +319,60 @@ func TestInstallReportsAnUnusableResult(t *testing.T) {
 	}
 }
 
-// Ctrl-C during the download removes the installer's temporary folder. dash, which is sh on Debian
-// and Ubuntu, skips an EXIT trap when a signal ends the shell, so the script traps INT and TERM too.
-func TestInstallInterruptRemovesTemporaryFolder(t *testing.T) {
+// Ctrl-C or a closed terminal leaves no file of the installer behind, neither its temporary folder
+// during the download nor the staged copy in the install folder. dash, which is sh on Debian and
+// Ubuntu, skips an EXIT trap when a signal ends the shell, so the script traps each signal too.
+func TestInstallInterruptLeavesNoFiles(t *testing.T) {
 	for _, shell := range []string{"sh", "dash", "bash"} {
 		path, err := exec.LookPath(shell)
 		if err != nil {
 			continue
 		}
-		t.Run(shell, func(t *testing.T) {
-			root := t.TempDir()
-			bin := installerFixture(t, root)
-			// The fake download notes the folder it writes into, then interrupts the installer's
-			// whole process group, as Ctrl-C does.
-			writeFixture(t, filepath.Join(bin, "curl"), `#!/bin/sh
-prev=
+		for _, tc := range []struct{ signal, during string }{
+			{"INT", "curl"}, {"HUP", "curl"}, {"INT", "install"},
+		} {
+			t.Run(shell+"/"+tc.signal+" during "+tc.during, func(t *testing.T) {
+				root := t.TempDir()
+				bin := installerFixture(t, root)
+				bindir := filepath.Join(root, "installed")
+				// The fake command leaves a partial file where it writes, its last argument or the one
+				// after -o, and notes the path: macOS's mktemp does not use TMPDIR. Then it signals the
+				// installer's whole process group, as the terminal does.
+				if err := os.RemoveAll(filepath.Join(bin, tc.during)); err != nil {
+					t.Fatal(err)
+				}
+				writeFixture(t, filepath.Join(bin, tc.during), `#!/bin/sh
+prev= out=
 for arg; do
-  test "$prev" = -o && dirname "$arg" > "$TEST_ROOT/folder"
+  test "$prev" = -o && out=$arg
   prev=$arg
 done
-kill -INT 0
+printf partial > "${out:-$prev}" && printf %s "${out:-$prev}" > "$TEST_ROOT/partial"
+kill -`+tc.signal+` 0
 sleep 5
 `, 0o755)
-			cmd := exec.Command(path, "./install.sh")
-			cmd.Env = []string{"PATH=" + bin, "HOME=" + root, "TMPDIR=" + root, "SHELL=/bin/sh",
-				"COOP_VERSION=v9.9.9", "COOP_NO_BUILD=1", "COOP_BIN_DIR=" + filepath.Join(root, "installed"), "TEST_ROOT=" + root}
-			cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-			out, err := cmd.CombinedOutput()
-			if err == nil {
-				t.Fatalf("an interrupted install succeeded:\n%s", out)
-			}
-			folder, readErr := os.ReadFile(filepath.Join(root, "folder"))
-			if readErr != nil {
-				t.Fatalf("the download never started: %v\n%s", readErr, out)
-			}
-			if _, err := os.Stat(strings.TrimSpace(string(folder))); !os.IsNotExist(err) {
-				_ = os.RemoveAll(strings.TrimSpace(string(folder)))
-				t.Errorf("interrupted install left its temporary folder %s (%v):\n%s", folder, err, out)
-			}
-		})
+				cmd := exec.Command(path, "./install.sh")
+				cmd.Env = []string{"PATH=" + bin, "HOME=" + root, "TMPDIR=" + root, "SHELL=/bin/sh",
+					"COOP_VERSION=v9.9.9", "COOP_NO_BUILD=1", "COOP_BIN_DIR=" + bindir, "TEST_ROOT=" + root}
+				cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+				out, err := cmd.CombinedOutput()
+				if err == nil {
+					t.Fatalf("an interrupted install succeeded:\n%s", out)
+				}
+				partial, err := os.ReadFile(filepath.Join(root, "partial"))
+				if err != nil {
+					t.Fatalf("%s never wrote its file: %v\n%s", tc.during, err, out)
+				}
+				left := string(partial)
+				if tc.during == "curl" {
+					left = filepath.Dir(left)
+				}
+				if _, err := os.Stat(left); !os.IsNotExist(err) {
+					_ = os.RemoveAll(left)
+					t.Errorf("interrupted install left %s (%v):\n%s", left, err, out)
+				}
+			})
+		}
 	}
 }
 

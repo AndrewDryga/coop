@@ -133,8 +133,10 @@ if ! command -v tar >/dev/null 2>&1; then
 fi
 
 tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
+# The second path is atomic_install's staged copy.
+trap 'rm -rf "$tmp" "$bindir/.coop.new.$$"' EXIT
 # dash, sh on Debian and Ubuntu, skips the EXIT trap when a signal ends it; exiting runs it.
+trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
