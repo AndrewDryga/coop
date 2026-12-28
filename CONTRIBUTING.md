@@ -161,7 +161,8 @@ artifacts even on failure.
 
 The image check fails on:
 
-- HIGH/CRITICAL findings with a published fixed version
+- HIGH/CRITICAL findings with a published fixed version, except the ones `tools/imagevuln/waivers.go`
+  accepts until a set date
 - build, scanner or database errors
 - missing expected package inventories
 
