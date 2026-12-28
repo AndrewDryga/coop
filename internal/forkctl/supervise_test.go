@@ -1206,6 +1206,9 @@ while :; do sleep 10 & wait $!; done
 			if tc.containerID != "" && tc.failure != "ps" {
 				wantRuntime += rmCall
 			}
+			if tc.failure == "rm" {
+				wantRuntime += psCall // a failed remove asks once more whether the container is gone
+			}
 			if tc.failure != "" {
 				// The failed stop left the dead worker's record unchanged: it is the retry handle, and a
 				// new start refuses it until the box cleanup has run.
