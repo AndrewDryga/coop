@@ -87,9 +87,10 @@ atomic_install() {
 # fetch URL DEST — download URL to DEST with curl, or with wget on systems that ship only that, such
 # as Alpine. The tool's own messages go to $tmp/fetch.err, so the caller decides what to show. Alone,
 # curl waits forever on a server that stops answering, and wget 15 minutes on each of 20 tries.
+# --proto keeps a redirect on HTTPS too; wget has no such setting.
 fetch() {
   if command -v curl >/dev/null 2>&1; then
-    curl -fsSL --connect-timeout 30 --speed-limit 1 --speed-time 60 -o "$2" "$1" 2>"$tmp/fetch.err"
+    curl -fsSL --proto '=https' --connect-timeout 30 --speed-limit 1 --speed-time 60 -o "$2" "$1" 2>"$tmp/fetch.err"
   else
     wget -T 60 -t 3 -O "$2" "$1" 2>"$tmp/fetch.err"
   fi

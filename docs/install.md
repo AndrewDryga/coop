@@ -168,6 +168,9 @@ and stops if the file or the tool is missing. If [cosign](https://github.com/sig
 installed, it also verifies the release signature, which proves `checksums.txt` came from the
 release workflow for that tag, and stops if the signature is missing or does not match.
 
+`curl` refuses a redirect to plain HTTP. `wget` cannot refuse one, so on a system without `curl`,
+install cosign first to be sure of the files.
+
 To verify a release yourself before you run anything, download the release files. Set `VER` to a
 tag from the [releases page](https://github.com/AndrewDryga/coop/releases). The Mac example is for
 Apple silicon and the Linux one for Intel or AMD. Switch `arm64` and `amd64` to match your machine:

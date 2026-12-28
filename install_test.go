@@ -6,8 +6,11 @@ import (
 	"compress/gzip"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/pem"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -488,6 +491,48 @@ func TestInstallSurvivesACommandThatReadsItsInput(t *testing.T) {
 	}
 }
 
+// A redirect cannot move a download to plain HTTP, where anyone on the network could replace it.
+func TestInstallRefusesARedirectToPlainHTTP(t *testing.T) {
+	curl, err := exec.LookPath("curl")
+	if err != nil {
+		t.Skip("curl not available")
+	}
+	plain := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("plain")) }))
+	defer plain.Close()
+	secure := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/to-http":
+			http.Redirect(w, r, plain.URL, http.StatusFound)
+		case "/to-https":
+			http.Redirect(w, r, "/file", http.StatusFound)
+		default:
+			_, _ = w.Write([]byte("secure"))
+		}
+	}))
+	defer secure.Close()
+	root := t.TempDir()
+	ca := filepath.Join(root, "ca.pem")
+	writeFixture(t, ca, string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: secure.Certificate().Raw})), 0o600)
+	fetch := func(url string) (string, error) {
+		dest := filepath.Join(root, "download")
+		_ = os.Remove(dest)
+		cmd := exec.Command("sh", "-c", `. ./install.sh; tmp=$1; fetch "$2" "$3" || { cat "$tmp/fetch.err"; exit 1; }`, "sh", root, url, dest)
+		cmd.Env = []string{"PATH=" + filepath.Dir(curl) + ":" + os.Getenv("PATH"), "HOME=" + root, "COOP_INSTALL_LIB=1", "CURL_CA_BUNDLE=" + ca}
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			return string(out), err
+		}
+		got, err := os.ReadFile(dest)
+		return string(got), err
+	}
+	if got, err := fetch(secure.URL + "/to-https"); err != nil || got != "secure" {
+		t.Fatalf("an HTTPS redirect failed: %v %q", err, got)
+	}
+	if got, err := fetch(secure.URL + "/to-http"); err == nil || !strings.Contains(got, "http") {
+		t.Errorf("a redirect to plain HTTP gave %v %q, want curl to refuse it", err, got)
+	}
+}
+
 // installStub is the coop binary in the fixture release: it prints its version, and records the
 // build and doctor calls with the exit codes the test chose.
 const installStub = `#!/bin/sh
@@ -546,7 +591,7 @@ func installerFixture(t *testing.T, root string) string {
 out= url= limits= tool=${0##*/}
 while [ "$#" -gt 0 ]; do
   case "$tool $1" in
-    'curl -fsSL') ;;
+    'curl -fsSL' | 'curl --proto' | 'curl =https') ;;
     'curl --connect-timeout' | 'curl --speed-limit' | 'curl --speed-time' | 'wget -T' | 'wget -t')
       limits="$limits $1 $2"; shift ;;
     'curl -o' | 'wget -O') out=$2; shift ;;

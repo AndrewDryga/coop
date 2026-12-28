@@ -268,6 +268,8 @@ fetch it from <code>https://raw.githubusercontent.com/AndrewDryga/coop/main/inst
 and stops if the file or the tool is missing. If <a href="https://github.com/sigstore/cosign" target="_blank" rel="nofollow noopener">cosign</a> is
 installed, it also verifies the release signature, which proves <code>checksums.txt</code> came from the
 release workflow for that tag, and stops if the signature is missing or does not match.</p>
+<p><code>curl</code> refuses a redirect to plain HTTP. <code>wget</code> cannot refuse one, so on a system without <code>curl</code>,
+install cosign first to be sure of the files.</p>
 <p>To verify a release yourself before you run anything, download the release files. Set <code>VER</code> to a
 tag from the <a href="https://github.com/AndrewDryga/coop/releases" target="_blank" rel="nofollow noopener">releases page</a>. The Mac example is for
 Apple silicon and the Linux one for Intel or AMD. Switch <code>arm64</code> and <code>amd64</code> to match your machine:</p>
