@@ -60,7 +60,8 @@ var toolSystemDeps = map[string][]string{
 //
 // A box keeps only ~/.cache between runs, and these tools put the packages a project downloads
 // elsewhere: in the image's own tool folder, ~/.nuget, ~/.yarn, ~/.gradle or ~/.m2. Each run would
-// download them again, which a filtered or offline one may not be allowed to.
+// download them again, which a filtered or offline one may not be allowed to. Cargo's are in
+// toolchainSeed.
 var toolchainEnv = map[string][]string{
 	"golang": {`GOMODCACHE=/home/node/.cache/go-mod`},
 	"ruby":   {`BUNDLE_PATH=/home/node/.cache/bundle`},
@@ -102,6 +103,13 @@ func eachRelease(tool, name, step string) string {
 }
 
 var toolchainSeed = map[string]string{
+	// The plugin sets CARGO_HOME to its own install folder whenever cargo runs, so the crates, their
+	// index and the locks and record that guard them are links into the cache. The cache can be a volume
+	// older than this image, so the plugin also makes the folders the links lead to.
+	"rust": `find .asdf/installs/rust -mindepth 1 -maxdepth 1 -type d | while read -r home; do \
+      for name in registry git .package-cache .package-cache-mutate .global-cache; do \
+      rm -rf "$home/$name" && ln -s "/home/node/.cache/cargo/$name" "$home/$name" || exit 1; done; done \
+ && printf '\nmkdir -p /home/node/.cache/cargo/registry /home/node/.cache/cargo/git\n' >> .asdf/plugins/rust/bin/exec-env`,
 	"elixir": `{ command -v mix >/dev/null 2>&1 && mix local.hex --force && mix local.rebar --force || true; }`,
 	// pnpm keeps its store on the project's own disk, and a checkout mounted into a box is another disk
 	// than the home folder: without a setting it writes .pnpm-store into the checkout. pnpm 10 and older

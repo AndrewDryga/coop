@@ -248,9 +248,9 @@ func runAsdfInstall(t *testing.T, toolVersions string) (out, home string, err er
 // fakeAsdf records the plugins it adds, knows one newest release and one for 1.30, and makes the
 // folders asdf install makes.
 const fakeAsdf = `case "$1 $2" in
-"plugin add") printf '%s\n' "$3" >> plugins ;;
+"plugin add") printf '%s\n' "$3" >> plugins; mkdir -p ".asdf/plugins/$3/bin" ;;
 latest*) case "$3" in "") echo 9.9.9 ;; 1.30) echo 1.30.9 ;; *) echo "No compatible versions available" >&2; exit 1 ;; esac ;;
-install*) while read -r tool version; do mkdir -p ".asdf/installs/$tool"; done < .tool-versions ;;
+install*) while read -r tool version; do mkdir -p ".asdf/installs/$tool"; for v in $version; do mkdir -p ".asdf/installs/$tool/$v"; done; done < .tool-versions ;;
 esac
 exit 0`
 
@@ -302,6 +302,28 @@ func TestAsdfDockerfileInstallsYarnAfterVersionOne(t *testing.T) {
 	got, _ := os.ReadFile(filepath.Join(home, "npm"))
 	if want := "install --global --ignore-scripts --prefix .asdf/installs/yarn/4.9.2 @yarnpkg/cli-dist@4.9.2\n"; string(got) != want {
 		t.Errorf("npm ran with %q, want %q", got, want)
+	}
+}
+
+// asdf's rust plugin sets CARGO_HOME to its own folder for every command, so each box downloaded the
+// crates again. Each release's downloads are links into the cache, with the locks that guard them, and
+// the plugin makes the folders they lead to: a cache volume can be older than the image.
+func TestAsdfDockerfileKeepsCratesInTheCache(t *testing.T) {
+	out, home, err := runAsdfInstall(t, "rust 1.92.0 stable\n")
+	if err != nil {
+		t.Fatalf("install step: %v\n%s", err, out)
+	}
+	for _, release := range []string{"1.92.0", "stable"} {
+		for _, name := range []string{"registry", "git", ".package-cache", ".package-cache-mutate", ".global-cache"} {
+			got, err := os.Readlink(filepath.Join(home, ".asdf/installs/rust", release, name))
+			if want := "/home/node/.cache/cargo/" + name; err != nil || got != want {
+				t.Errorf("%s of Rust %s links to %q (%v), want %q", name, release, got, err, want)
+			}
+		}
+	}
+	got, _ := os.ReadFile(filepath.Join(home, ".asdf/plugins/rust/bin/exec-env"))
+	if want := "\nmkdir -p /home/node/.cache/cargo/registry /home/node/.cache/cargo/git\n"; string(got) != want {
+		t.Errorf("the plugin's exec-env gained %q, want %q", got, want)
 	}
 }
 
