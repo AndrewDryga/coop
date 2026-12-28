@@ -314,6 +314,17 @@ func TestLoopChangesFromGit(t *testing.T) {
 		!slices.Equal(one.forTasks([]string{"task-a"}).gateFiles(), cs.forTasks([]string{"task-a"}).gateFiles()) {
 		t.Errorf("task-a alone = %+v", one.tasks)
 	}
+	if cs.stat == "" || one.stat != "" {
+		t.Errorf("diffstat of the run = %q, of one task's list = %q, want only the run's", cs.stat, one.stat)
+	}
+	// A range that lost the tree at its end is not readable, whichever task is listed.
+	tree := forkspace.GitOut(repo, "rev-parse", "HEAD^{tree}")
+	if err := os.Remove(filepath.Join(repo, ".git", "objects", tree[:2], tree[2:])); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := loopChangesFor(repo, base, forkspace.GitOut(repo, "rev-parse", "HEAD"), nil, []string{"task-a"}); err == nil {
+		t.Error("a range with a missing tree was read as one task's changes")
+	}
 }
 
 // A task another session committed before the loop started is reviewed at that commit. The run's
