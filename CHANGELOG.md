@@ -49,7 +49,7 @@
 - **Start boxes faster in large projects with their own Dockerfile.** co:op no longer walks folders the box's `.dockerignore` leaves out, so an unreadable folder there, such as a database's data, no longer stops the build.
 - **Set up more kinds of projects with `coop init`.** co:op recognizes a Gradle project with only a `settings.gradle` at its root and a .NET project with an `.slnx` solution or a `.vbproj`, and takes the Rust version from `rust-toolchain.toml`.
 - **Build PHP and run .NET in the box.** The Dockerfile `coop init --stack asdf` writes now installs the system libraries that PHP and .NET need, and Ruby builds with `fiddle`.
-- **Build the box from more `.tool-versions` files.** A file with a `system` or `path:` version, or with Windows line endings, no longer stops the build. The box installs the other versions and uses its own copy of a `system` tool when it has one.
+- **Build the box from more `.tool-versions` files.** A file with a `system` or `path:` version, or with Windows line endings, no longer stops the build. The box installs the other versions and uses its own copy of a `system` tool when it has one. mise's names `go` and `node` install Go and Node.js.
 - **Print long logs at once.** `coop fork logs <name>` and `coop loop logs` copy a long log in large pieces instead of line by line.
 - **Get project status quickly in a long history.** `coop status --json` no longer searches every commit when the project has no finished tasks.
 - **Wait less for long lists.** `coop fork ls`, `coop tasks ls --all`, task searches and `coop net inspect` and its shell completion do less repeated work in projects with many forks, finished tasks or recorded runs.

@@ -150,8 +150,9 @@ func TestAsdfDockerfileFitsThePinnedToolchain(t *testing.T) {
 
 // asdf install exits 1 for a "system" or "path:" version, and asdf plugin add refuses the carriage
 // return a CRLF file leaves on its blank lines. Either stopped the build of a .tool-versions that
-// works on its owner's computer, so the install step drops both. The step runs here as rendered,
-// with an asdf that records what it is asked for.
+// works on its owner's computer, so the install step drops both. mise's "go" and "node" are no asdf
+// plugins, so the step writes the names asdf knows. The step runs here as rendered, with an asdf that
+// records what it is asked for.
 func TestAsdfDockerfileInstallsOnlyWhatAsdfCanInstall(t *testing.T) {
 	for name, tc := range map[string]struct {
 		toolVersions  string
@@ -165,6 +166,7 @@ func TestAsdfDockerfileInstallsOnlyWhatAsdfCanInstall(t *testing.T) {
 		"CRLF line ends":     {"# tools\r\n\r\ngolang 1.26.5\r\n", "golang", "golang 1.26.5\n", false},
 		"comments":           {"golang 1.26.5 # go.mod\n  # python 3.12.4\nkubectl 1.30.0#x\n", "golang kubectl", "golang 1.26.5\nkubectl 1.30.0\n", false},
 		"nothing pinned":     {"# nothing yet\n", "", "", false},
+		"mise names":         {"go 1.26.5\nnode 24.1.0\ngo-jsonnet 0.21.0\n", "golang nodejs go-jsonnet", "golang 1.26.5\nnodejs 24.1.0\ngo-jsonnet 0.21.0\n", false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			dockerfile, err := ToolchainDockerfile([]byte(tc.toolVersions))

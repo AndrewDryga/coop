@@ -624,10 +624,22 @@ func installedTools(data []byte) map[string]bool {
 		line, _, _ = strings.Cut(line, "#")
 		f := strings.Fields(line)
 		if len(f) > 1 && slices.ContainsFunc(f[1:], func(v string) bool { return v != "system" && !strings.HasPrefix(v, "path:") }) {
-			out[strings.ToLower(f[0])] = true
+			out[asdfPlugin(strings.ToLower(f[0]))] = true
 		}
 	}
 	return out
+}
+
+// asdfPlugin is the asdf plugin for a tool named the way mise names it. The asdf Dockerfile maps the
+// same two names; every other name mise and asdf share.
+func asdfPlugin(tool string) string {
+	switch tool {
+	case "go":
+		return "golang"
+	case "node":
+		return "nodejs"
+	}
+	return tool
 }
 
 // hasTerraformFiles reports whether the repo has a *.tf at its root or one level down (a
