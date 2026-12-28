@@ -21,7 +21,7 @@ func TestControllerToolsStayOnWorkerOriginAndNeverFollowRedirects(t *testing.T) 
 			t.Error("unexpected controller request")
 		}
 		if n > 1 {
-			http.Redirect(w, r, "/other", 307)
+			http.Redirect(w, r, "/other", http.StatusTemporaryRedirect)
 			return
 		}
 		w.WriteHeader(202)
