@@ -4,7 +4,7 @@ use super::Task;
 use crate::model::shot_views;
 use anyhow::{Result, ensure};
 use crate::picture::{MAX_FILE, PUBLISHED_PIXELS};
-use image::{ImageReader, Pixel, Rgba, RgbaImage, imageops};
+use image::{ImageFormat, ImageReader, Pixel, Rgba, RgbaImage, imageops};
 use rustix::fs::{Mode, OFlags, open, openat};
 use std::fs::File;
 use std::io::{Cursor, Read};
@@ -69,6 +69,8 @@ fn read(root: &File, task: &Path, name: &str, decoded: &mut u64) -> Result<RgbaI
     ensure!(bytes.len() as u64 <= MAX_FILE, "Screenshot too large");
     // The check every picture the app decodes goes through, at the size a published one may have.
     let (format, w, h) = crate::picture::measure(bytes.len() as u64, Cursor::new(&bytes), PUBLISHED_PIXELS)?;
+    // What a pull request page shows: an icon or a bitmap is drawn in the app only.
+    ensure!(matches!(format, ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::WebP | ImageFormat::Gif), "Unsupported screenshot");
     let reader = || ImageReader::with_format(Cursor::new(&bytes), format);
     *decoded += u64::from(w) * u64::from(h);
     ensure!(*decoded <= 256_000_000, "Screenshot has too many pixels");

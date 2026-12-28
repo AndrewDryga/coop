@@ -4,7 +4,7 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
-- **See changed pictures before you commit.** In **Review → Uncommitted changes**, a new or modified PNG, JPEG, WebP or GIF appears under its file with its size in pixels. Click it to open the picture viewer.
+- **See changed pictures before you commit.** In **Review → Uncommitted changes**, a new or modified PNG, JPEG, WebP, GIF, ICO or BMP appears under its file with its size in pixels. Click it to open the picture viewer.
 
 ## 20.1.0
 

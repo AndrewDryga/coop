@@ -29,7 +29,7 @@ pub enum Refused {
     TooLarge,
     /// The pictures before it in the same message used up `MESSAGE_PIXELS`.
     TooMany,
-    /// Not a PNG, JPEG, WebP or GIF, whatever its name says, or its header is cut short.
+    /// Not a PNG, JPEG, WebP, GIF, ICO or BMP, whatever its name says, or its header is cut short.
     Unreadable,
     /// The file at the path is not the one that was checked. The next frame checks the new one.
     Changed,
@@ -66,8 +66,7 @@ pub fn measure(len: u64, bytes: impl BufRead + Seek, max_pixels: u64) -> Result<
         return Err(Refused::TooLarge);
     }
     let reader = ImageReader::new(bytes).with_guessed_format().map_err(|_| Refused::Unreadable)?;
-    let format = reader.format().filter(|f| matches!(f, ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::WebP | ImageFormat::Gif));
-    let format = format.ok_or(Refused::Unreadable)?;
+    let format = reader.format().filter(|f| drawn_as(*f).is_some()).ok_or(Refused::Unreadable)?;
     let (w, h) = reader.into_dimensions().map_err(|_| Refused::Unreadable)?;
     if w == 0 || h == 0 {
         return Err(Refused::Unreadable);
@@ -76,6 +75,20 @@ pub fn measure(len: u64, bytes: impl BufRead + Seek, max_pixels: u64) -> Result<
         return Err(Refused::TooLarge);
     }
     Ok((format, w, h))
+}
+
+/// The kinds of picture the app draws, as GPUI names them. An ICO file is drawn as the largest
+/// of the pictures it holds.
+fn drawn_as(format: ImageFormat) -> Option<gpui::ImageFormat> {
+    match format {
+        ImageFormat::Png => Some(gpui::ImageFormat::Png),
+        ImageFormat::Jpeg => Some(gpui::ImageFormat::Jpeg),
+        ImageFormat::WebP => Some(gpui::ImageFormat::Webp),
+        ImageFormat::Gif => Some(gpui::ImageFormat::Gif),
+        ImageFormat::Ico => Some(gpui::ImageFormat::Ico),
+        ImageFormat::Bmp => Some(gpui::ImageFormat::Bmp),
+        _ => None,
+    }
 }
 
 /// How many frames GPUI decodes from a picture: every image of a GIF and every frame of an
@@ -299,13 +312,7 @@ fn read_checked(path: &Path, seen: Option<Seen>, root: Option<&Path>, most: u64)
 /// were counted against its message.
 fn read_shown(shown: &Shown) -> Result<gpui::Image, Refused> {
     let (_, format, bytes) = read_checked(&shown.path, Some(shown.seen), shown.root.as_deref(), shown.measured.pixels)?;
-    let kind = match format {
-        ImageFormat::Png => gpui::ImageFormat::Png,
-        ImageFormat::Jpeg => gpui::ImageFormat::Jpeg,
-        ImageFormat::WebP => gpui::ImageFormat::Webp,
-        _ => gpui::ImageFormat::Gif,
-    };
-    Ok(gpui::Image::from_bytes(kind, bytes))
+    Ok(gpui::Image::from_bytes(drawn_as(format).ok_or(Refused::Unreadable)?, bytes))
 }
 
 /// A picture a box wrote, read once and checked as it was read: for work off the window's thread.
@@ -533,6 +540,23 @@ mod tests {
         assert_eq!(check(&put("long.png", &long)), Err(Refused::TooLarge));
         assert_eq!(check(&put("words.png", b"#!/bin/sh\necho not a picture\n")), Err(Refused::Unreadable));
         assert_eq!(check(&put("page.png", b"<svg xmlns='http://www.w3.org/2000/svg'/>")), Err(Refused::Unreadable));
+        // An icon and a bitmap are known by their content, and held to the same limits.
+        let coded = |format| {
+            let mut bytes = std::io::Cursor::new(Vec::new());
+            image::RgbaImage::from_pixel(32, 16, image::Rgba([200, 30, 30, 255])).write_to(&mut bytes, format).unwrap();
+            bytes.into_inner()
+        };
+        let (icon, bitmap) = (coded(ImageFormat::Ico), coded(ImageFormat::Bmp));
+        assert_eq!(check(&put("favicon.ico", &icon)), Ok((32, 16)));
+        assert_eq!(check(&put("old.bmp", &bitmap)), Ok((32, 16)));
+        assert!(read_shown(&shown(&root.join("favicon.ico"), None).unwrap().shown).is_ok_and(|image| image.format() == gpui::ImageFormat::Ico));
+        assert!(read_shown(&shown(&root.join("old.bmp"), None).unwrap().shown).is_ok_and(|image| image.format() == gpui::ImageFormat::Bmp));
+        // A bitmap's header claims its size in bytes 18 to 25.
+        let mut claims_bmp = bitmap.clone();
+        claims_bmp[18..22].copy_from_slice(&60_000u32.to_le_bytes());
+        claims_bmp[22..26].copy_from_slice(&60_000u32.to_le_bytes());
+        assert_eq!(check(&put("claims.bmp", &claims_bmp)), Err(Refused::TooLarge));
+        assert_eq!(check(&put("cut.ico", &icon[..12])), Err(Refused::Unreadable));
         assert_eq!(check(&root.join("none.png")), Err(Refused::Missing));
         std::fs::create_dir(root.join("folder.png")).unwrap();
         assert_eq!(check(&root.join("folder.png")), Err(Refused::NotAFile));
