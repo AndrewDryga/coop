@@ -316,6 +316,9 @@ func (m *identityManager) httpClient(certificate *tls.Certificate) *http.Client 
 	transport.ForceAttemptHTTP2 = true
 	transport.MaxResponseHeaderBytes = 64 << 10
 	transport.ResponseHeaderTimeout = m.config.timeout
+	// After a laptop sleeps or a NAT forgets the connection, HTTP/2 kept every later poll on it: a
+	// timed-out request does not retire its connection. A quiet one is asked whether it is alive.
+	transport.HTTP2 = &http.HTTP2Config{SendPingTimeout: 15 * time.Second, PingTimeout: 15 * time.Second}
 	tlsConfig := &tls.Config{MinVersion: tls.VersionTLS13, RootCAs: m.roots}
 	if certificate != nil {
 		tlsConfig.Certificates = []tls.Certificate{*certificate}

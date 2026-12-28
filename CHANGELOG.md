@@ -4,6 +4,7 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- **Reconnect a worker after sleep or a network change.** `coop sessions connect` drops a connection that stopped working within 30 seconds. It used to keep polling on it until the system gave up, which can take many minutes.
 - **Start Claude with an MCP server whose `headers` is `null`.** A server in `mcp.json` with a `bearer_token_env_var` and `"headers": null` no longer crashes `coop claude`.
 - **Start boxes faster in projects with services.** co:op resolves the Compose file once per start instead of twice.
 - **Start services named with digits.** A Compose service with a numeric name, such as `"123"`, and an `expose` port or a hidden file no longer stops every start.
