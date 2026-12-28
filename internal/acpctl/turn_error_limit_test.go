@@ -48,3 +48,32 @@ func TestACPControlRotatesOnAgysReportedQuotaError(t *testing.T) {
 		})
 	}
 }
+
+// A login agy's provider refused arrives the same way. The turn names the sign-in command, or on an
+// automatic account moves to the next one, as it does for every other agent.
+func TestACPControlRecoversFromAgysReportedSignInError(t *testing.T) {
+	const refused = "⚠ agent executor error: generating and executing: Error 400, Message: API key not valid. Please pass a valid API key., Status: INVALID_ARGUMENT"
+	for _, tc := range []struct {
+		name, account, text string
+		restart             bool
+		want                string
+	}{
+		{"chosen account", "personal", refused, false, "coop login antigravity@personal"},
+		{"automatic account", "", refused, true, "config_option_update"},
+		{"answer that quotes the error", "personal", "The log says: API key not valid.", false, "The log says"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			c := New(&config.Config{ConfigDir: dir}, "antigravity", "", tc.account, dir, Selection{Account: tc.account},
+				nil, nil, withTestAccounts(testHost(), map[string][]string{"antigravity": {"personal", "work"}}))
+			c.accounts = []string{"personal", "work"}
+			fromEditorPrompt(c, []byte(`{"jsonrpc":"2.0","id":"p1","method":"session/prompt","params":{"sessionId":"S","prompt":[{"type":"text","text":"hi"}]}}`+"\n"))
+			held, _ := c.toEditor([]byte(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"S","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"` + tc.text + `"}}}}` + "\n"))
+			out, restart := c.toEditor([]byte(`{"jsonrpc":"2.0","id":"p1","result":{"stopReason":"end_turn"}}` + "\n"))
+			out = append(held, out...)
+			if restart != tc.restart || !strings.Contains(string(out), tc.want) || strings.Contains(string(out), "executor error") {
+				t.Errorf("restart=%v, editor saw %s; want restart %v and %q", restart, out, tc.restart, tc.want)
+			}
+		})
+	}
+}

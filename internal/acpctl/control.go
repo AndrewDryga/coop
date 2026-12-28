@@ -612,6 +612,7 @@ func (c *Control) lineToEditor(line []byte) (out []byte, restart bool) {
 		}
 		line = filtered
 	}
+	line = c.reportedTurnFailure(line)
 	// Authentication failure is target health, not an adapter-owned editor flow: Coop credentials are
 	// mounted before launch. Rotate a plain automatic account, or keep a preset/pin exact and replace
 	// the generic error with its login command. This also drops a duplicate auth-required chunk.
@@ -620,7 +621,6 @@ func (c *Control) lineToEditor(line []byte) (out []byte, restart bool) {
 	}
 	// A rate-limit error → rotate to a free account (or wait for the nearest reset) and re-send the
 	// prompt transparently; maybeRotate also drops any buffered rate-limit notice for that turn.
-	line = c.reportedTurnLimit(line)
 	if rewritten, rotated := c.maybeRotate(line); rotated {
 		return rewritten, true
 	}
@@ -1388,7 +1388,7 @@ func (c *Control) chunkGate(line []byte) (hold bool, flush []byte) {
 		}
 	}
 	if s, text, ok := agentChunk(line); ok {
-		if authenticationRequired(text) || agents.AuthenticationFailure(provider, text) {
+		if authenticationRequired(text) || agents.AuthenticationFailure(provider, text) || reportedSignInFailure(provider, text) {
 			c.mu.Lock()
 			active := c.turnActive[s]
 			if active {
@@ -1475,12 +1475,21 @@ func authenticationError(line []byte) bool {
 	return foundExact || foundMessage
 }
 
-// reportedTurnLimit turns a turn that ended normally after the adapter reported a usage limit in a
-// message chunk (agy's "⚠ agent executor error: … RESOURCE_EXHAUSTED") into the JSON-RPC error a
-// limit is from every other adapter, so maybeRotate handles it the same way. The chunk gate held that
-// chunk because it reads as a limit; only the adapter's own failure report is turned, never an answer
+// reportedSignInFailure reports whether text is the adapter's own report that the provider refused its
+// login, such as agy's "⚠ agent executor error: … API key not valid". An answer that merely quotes one
+// is not such a report.
+func reportedSignInFailure(provider, text string) bool {
+	ag, _ := agents.Get(provider)
+	reporter, ok := ag.(agents.ACPTurnErrorReporter)
+	return ok && reporter.ACPTurnError(text) && agents.AuthenticationFailure(provider, "error: "+strings.TrimSpace(text))
+}
+
+// reportedTurnFailure turns a turn that ended normally after the adapter reported a usage limit or a
+// refused login in a message chunk (agy's "⚠ agent executor error: … RESOURCE_EXHAUSTED") into the
+// JSON-RPC error it is from every other adapter, so the same recovery handles it. The chunk gate held
+// that chunk because it reads as one; only the adapter's own failure report is turned, never an answer
 // that merely mentions a quota.
-func (c *Control) reportedTurnLimit(line []byte) []byte {
+func (c *Control) reportedTurnFailure(line []byte) []byte {
 	id := terminalResponseID(line)
 	if id == "" || bytes.Contains(line, []byte(`"error"`)) {
 		return line
@@ -1496,14 +1505,21 @@ func (c *Control) reportedTurnLimit(line []byte) []byte {
 	}
 	for _, chunk := range bytes.Split(held, []byte("\n")) {
 		_, text, ok := agentChunk(chunk)
-		if !ok || !reporter.ACPTurnError(text) || !ladder.DetectLimit(text, time.Now()).Limited {
+		if !ok || !reporter.ACPTurnError(text) {
 			continue
+		}
+		failure := map[string]any{"code": -32603, "message": strings.TrimSpace(text)}
+		if !ladder.DetectLimit(text, time.Now()).Limited {
+			if !reportedSignInFailure(provider, text) {
+				continue
+			}
+			failure["data"] = map[string]any{"errorKind": "authentication_failed"}
 		}
 		out, err := json.Marshal(struct {
 			JSONRPC string          `json:"jsonrpc"`
 			ID      json.RawMessage `json:"id"`
 			Error   any             `json:"error"`
-		}{"2.0", json.RawMessage(id), map[string]any{"code": -32603, "message": strings.TrimSpace(text)}})
+		}{"2.0", json.RawMessage(id), failure})
 		if err == nil {
 			return append(out, '\n')
 		}

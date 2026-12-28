@@ -3,7 +3,7 @@ name: acp-auth-is-provider-account-scoped
 description: ACP initialize capability truth and successful authentication belong to one provider account
 subsystem: acp
 sources: [internal/acpproxy/proxy.go, internal/acpctl/control.go, internal/acpctl/network.go, internal/agent/agent.go, internal/agent/target.go, internal/box/network_bundles.go, internal/box/profiles.go, internal/cli/acp_cmd.go, internal/cli/acp_network.go, internal/cli/commands.go, internal/cli/rotation.go, internal/acpproxy/scripted_e2e_test.go, internal/config/config.go]
-updated: 2026-12-18
+updated: 2026-12-28
 ---
 
 An editor's `initialize` request can be reused when a child is replaced, but its response is fresh
@@ -24,7 +24,8 @@ credential that its adapter already knows requires another login, while preservi
 opaque credentials; the Account selector uses that same runnable set and does not offer a known-dead
 switch. Terminal recovery recognizes ACP's structured `authentication_failed` error kind, while
 provider-owned `AuthSignals` classify the preceding notice without treating arbitrary tool-auth
-prose as a credential failure. Provider retargeting happens before Auto resolves, so an account
+prose as a credential failure. agy reports a refused login as a message chunk and then ends the turn
+normally; `reportedTurnFailure` turns that into the structured error, so it recovers like the rest. Provider retargeting happens before Auto resolves, so an account
 selected for Claude cannot leak into a Codex child. Replay-time `auth_required` uses the same
 recovery path without discarding restored session identity.
 
@@ -61,6 +62,7 @@ make an editor-named account active, so classification reads the admitted scope'
 the provider's active one.
 
 ## Changelog
+- 2026-12-28 - agy's refused login, reported as a chunk before a normal turn end, takes the same recovery
 - 2026-11-17 — added the files where the card's named symbols live to sources (audit K1-5; checked with grep).
 
 - 2026-11-07 - an offline editor session said "Sign in to codex@personal on the host" when a restored

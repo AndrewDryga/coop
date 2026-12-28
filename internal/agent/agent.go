@@ -113,7 +113,8 @@ type DefaultsRefresher interface {
 
 // ACPTurnErrorReporter is the optional capability for an ACP adapter that reports a failed turn in a
 // message chunk and then ends the turn normally, instead of answering the prompt with an error. The
-// controller treats such a report that names a usage limit as the limit error other adapters send.
+// controller treats such a report that names a usage limit or a refused login as the error other
+// adapters send.
 type ACPTurnErrorReporter interface {
 	ACPTurnError(text string) bool
 }
