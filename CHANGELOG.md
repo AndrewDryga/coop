@@ -4,6 +4,7 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- **Retry a service image that did not download.** When the registry does not answer, `coop loop` keeps going and tries again with its next box instead of stopping, and the error names the image, the service and Docker's reason.
 - **Stop a service start with Ctrl-C.** Ctrl-C now ends the wait while `coop up`, a box or a loop starts the project's services. It used to wait until the services were healthy, and `coop up` left Compose running after it exited.
 - **Look up many hosts at once in a filtered box.** When a program looked up more than 32 names together, the rest failed or waited five seconds for a retry. They now wait for a free lookup.
 - **Keep the network record during heavy local tests.** A test suite that opens thousands of short local connections in a filtered box no longer makes co:op lose track of the box’s live connections and mark the record incomplete.

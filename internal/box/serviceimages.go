@@ -128,6 +128,15 @@ func reviewServiceImages(ctx context.Context, rt runtime.Runtime, workspace, fil
 	return images, nil
 }
 
+// pullServiceImage downloads the image a protected service's start lacks. A registry that did not
+// answer may answer the next attempt, so a failure is services that did not start, never a refusal.
+func pullServiceImage(ctx context.Context, rt runtime.Runtime, service, ref string) error {
+	if err := rt.PullComposeImage(ctx, ref); err != nil {
+		return &ServicesNotStarted{Err: fmt.Errorf("download image %q for service %q: %w", ref, service, err)}
+	}
+	return nil
+}
+
 func activeElevatedServiceNames(plans *shadowPlans, workspace, file string, data []byte, approval ServiceApproval) ([]string, error) {
 	decoys, _, _, err := plans.plan(workspace, file, data)
 	if err != nil {

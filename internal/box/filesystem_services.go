@@ -433,9 +433,10 @@ func prepareServiceFilesystemStart(ctx context.Context, rt runtime.Runtime, repo
 		imageName, _ := svc["image"].(string)
 		image, _, err := docker.Image(ctx, imageName)
 		if errors.Is(err, runtime.ErrDockerImageMissing) {
-			if err = rt.PullComposeImage(ctx, imageName); err == nil {
-				image, _, err = docker.Image(ctx, imageName)
+			if err := pullServiceImage(ctx, rt, name, imageName); err != nil {
+				return nil, err
 			}
+			image, _, err = docker.Image(ctx, imageName)
 		}
 		if err != nil {
 			return nil, err

@@ -1,10 +1,12 @@
 package runtime
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -117,11 +119,17 @@ func (r Runtime) PullComposeImage(ctx context.Context, image string) error {
 	if r.composeEndpoint == "" || r.composeDaemon == "" || !dockerToken(image, 512) || strings.HasPrefix(image, "-") {
 		return errors.New("invalid service image reference or unfrozen Docker daemon")
 	}
-	code, err := r.RunComposeContext(ctx, nil, io.Discard, io.Discard, "pull", image)
+	var stderr bytes.Buffer
+	code, err := r.RunComposeContext(ctx, nil, io.Discard, &stderr, "pull", image)
 	if err != nil {
 		return err
 	}
 	if code != 0 {
+		// Docker prints its progress on stdout and the reason, such as a denied login, last on stderr.
+		reason := strings.TrimSpace(stderr.String())
+		if reason = strings.TrimSpace(reason[strings.LastIndexByte(reason, '\n')+1:]); reason != "" {
+			return fmt.Errorf("Docker image pull failed: %s", reason)
+		}
 		return errors.New("Docker image pull failed")
 	}
 	return nil

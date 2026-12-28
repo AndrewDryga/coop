@@ -217,6 +217,9 @@ func startServicesFileOnce(ctx context.Context, rt runtime.Runtime, workspace, f
 		ctx = context.WithValue(ctx, gitUpKey{}, gitUp{file, ports})
 	}
 	filesystem, err := serviceFilesystemPrepare(ctx, rt, workspace, file, data, args, selected, allowCases, true)
+	if errors.As(err, new(*ServicesNotStarted)) {
+		return started, err // the file is accepted, and the next attempt may start it
+	}
 	if err != nil {
 		return started, &ComposeRefused{Verb: "run", File: filepath.Base(file), Err: err}
 	}
