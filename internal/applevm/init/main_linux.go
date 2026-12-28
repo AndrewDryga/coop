@@ -696,6 +696,31 @@ func observe(events string) error {
 	}
 }
 
+// liveSockets is a /proc/net/tcp table without its TIME_WAIT rows, or nil when the table was cut short
+// or the rest is over 1 MiB. The host ignores those rows, and a test suite that opens many short
+// connections leaves them by the ten thousand, which cost the run its whole socket record. 64 MiB
+// holds the kernel's usual ceiling of them.
+func liveSockets(table io.Reader) []byte {
+	limited := &io.LimitedReader{R: table, N: 64<<20 + 1}
+	reader := bufio.NewReader(limited)
+	var kept []byte
+	for {
+		row, err := reader.ReadSlice('\n')
+		if err == io.EOF && len(row) == 0 && limited.N > 0 {
+			return kept
+		}
+		if err != nil {
+			return nil
+		}
+		if fields := bytes.Fields(row); len(fields) > 3 && string(fields[3]) == "06" {
+			continue
+		}
+		if kept = append(kept, row...); len(kept) > 1<<20 {
+			return nil
+		}
+	}
+}
+
 func sample(dir string, end bool) error {
 	var data struct {
 		Counters  json.RawMessage
@@ -713,11 +738,8 @@ func sample(dir string, end bool) error {
 		if err != nil {
 			continue
 		}
-		b, err := io.ReadAll(io.LimitReader(f, (1<<20)+1))
+		*dst = liveSockets(f)
 		f.Close()
-		if err == nil && len(b) <= 1<<20 {
-			*dst = b
-		}
 	}
 	body, err := json.Marshal(data)
 	if err != nil {

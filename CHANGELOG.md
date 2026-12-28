@@ -17,6 +17,7 @@
 - **Keep fork commits that a merge didn't take.** `coop fork merge` no longer deletes a fork that has commits on another branch, on no branch, in a stash or in a submodule. It names what is left, and `coop fork rm` asks for `--force` before it discards them.
 - **Keep edits made inside a merge commit.** When a fork's merge commit holds a change that is in none of its other commits, `coop fork merge` now stops and says how to keep it. Before, it merged without the change and deleted the fork.
 - **Merge forks that change Git LFS files.** `coop fork merge` now brings the fork's Git LFS files into your checkout. Before, the merge failed and left files missing, or landed only the pointers and deleted the fork with the files.
+- **Keep the network record in Apple Container boxes while tests churn connections.** A test suite that leaves thousands of closed local connections no longer makes the record incomplete.
 - **Keep the network records folder from growing.** co:op now removes what it remembered of images that are gone, and the approved builds of deleted projects, 90 days after they were written.
 - **Stop waiting on a secret's host you lost.** After sleep or a network change, a request that uses a `box.secrets` value over HTTP/2 now fails within about eight minutes. It could wait forever.
 - **Stop waiting on an MCP server you lost.** After sleep or a network change, a call to a remote MCP server over HTTP/2 now fails within about six minutes. It could wait forever.

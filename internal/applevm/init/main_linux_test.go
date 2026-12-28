@@ -5,6 +5,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -54,6 +55,32 @@ func TestPrivateFolderCoverRejectsChangedMounts(t *testing.T) {
 		}
 		if _, err := os.Stat(name); !os.IsNotExist(err) {
 			t.Fatal("rewrote a rejected mount plan")
+		}
+	}
+}
+
+// Local test suites leave tens of thousands of closed connections, over 1 MiB of table. They must not
+// cost the run its record of the live ones beside them.
+func TestLiveSocketsDropsOnlyClosedConnections(t *testing.T) {
+	const header = "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n"
+	row := func(state string) string {
+		return "   0: 0100007F:1F90 0100007F:C350 " + state + " 00000000:00000000 00:00000000 00000000     0        0 7 1 0 20 4 30 10 -1\n"
+	}
+	live := header + row("01") + row("0A") + row("08")
+	table := header + strings.Repeat(row("06"), 30_000) + row("01") + row("0A") + strings.Repeat(row("06"), 10) + row("08")
+	if len(table) <= 1<<20 {
+		t.Fatal("the table is under the old limit")
+	}
+	if got := string(liveSockets(strings.NewReader(table))); got != live {
+		t.Fatalf("kept %d bytes, want the header and the three live rows:\n%.600s", len(got), got)
+	}
+	for name, table := range map[string]string{
+		"last row cut short": header + strings.TrimSuffix(row("01"), "\n"),
+		"too many live rows": header + strings.Repeat(row("01"), 10_000),
+		"past the bound":     header + strings.Repeat(row("06"), (64<<20)/len(row("06"))+1),
+	} {
+		if got := liveSockets(strings.NewReader(table)); got != nil {
+			t.Errorf("%s: kept %d bytes, want no table", name, len(got))
 		}
 	}
 }
