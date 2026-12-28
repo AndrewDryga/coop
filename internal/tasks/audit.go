@@ -5293,7 +5293,7 @@ func selectLoopAssignment(hosts []string, owner TaskLeaseOwner, onlyID string, w
 			}
 			if err := MoveTaskDir(candidate.Root, candidate.Item, StateInProgress); err != nil {
 				_ = lease.Release()
-				if strings.Contains(err.Error(), "changed state under us") {
+				if errors.Is(err, errTaskMoved) {
 					changed = true
 					break
 				}

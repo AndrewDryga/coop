@@ -2645,23 +2645,33 @@ func renameTaskDir(root string, t Item, newState string) error {
 		return fmt.Errorf("open task queue: %w", err)
 	}
 	defer queue.Close()
-	dest := filepath.Join(root, newState, t.ID)
-	if fromState != newState {
-		if _, err := queue.Lstat(filepath.Join(newState, t.ID)); err == nil {
-			return fmt.Errorf("can't move %s to %s/: a task folder with that ID already exists at %q. Review both task folders and resolve the duplicate before retrying", t.ID, StateLabel(newState), dest)
-		}
-		if err := queue.Mkdir(newState, 0o755); err != nil && !errors.Is(err, os.ErrExist) {
-			return err
-		}
+	if _, err := queue.Lstat(filepath.Join(fromState, t.ID)); err == nil && fromState == newState {
+		return nil
 	}
-	if _, err := queue.Lstat(filepath.Join(fromState, t.ID)); errors.Is(err, os.ErrNotExist) {
-		// The source vanished between FindTask and now — a concurrent move to a DIFFERENT state
-		// won the race. Report it as the actionable message this guard promises, not a raw ENOENT.
-		return fmt.Errorf("can't move %s: it changed state under us (a concurrent move won) — re-run 'coop tasks'", t.ID)
-	} else if err != nil || fromState == newState {
+	err = moveBetweenStates(queue, root, fromState, newState, t.ID)
+	if err == nil {
+		return nil
+	}
+	// Whatever step failed, a source folder that is gone means a concurrent move won the race, also
+	// one to the SAME state, whose folder is then no duplicate. Report it as the actionable message
+	// this guard promises, not a raw ENOENT.
+	if _, gone := queue.Lstat(filepath.Join(fromState, t.ID)); errors.Is(gone, os.ErrNotExist) {
+		return fmt.Errorf("can't move %s: it %w — re-run 'coop tasks'", t.ID, errTaskMoved)
+	}
+	return err
+}
+
+// errTaskMoved is a task another process moved to another state first.
+var errTaskMoved = errors.New("changed state under us (a concurrent move won)")
+
+func moveBetweenStates(queue *os.Root, root, fromState, newState, id string) error {
+	if _, err := queue.Lstat(filepath.Join(newState, id)); err == nil {
+		return fmt.Errorf("can't move %s to %s/: a task folder with that ID already exists at %q. Review both task folders and resolve the duplicate before retrying", id, StateLabel(newState), filepath.Join(root, newState, id))
+	}
+	if err := queue.Mkdir(newState, 0o755); err != nil && !errors.Is(err, os.ErrExist) {
 		return err
 	}
-	return moveProjectedTask(queue, fromState, newState, t.ID)
+	return moveProjectedTask(queue, fromState, newState, id)
 }
 
 func noteTaskMove(root string, t Item, newState string) {

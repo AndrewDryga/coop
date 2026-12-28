@@ -1340,6 +1340,36 @@ func TestMoveTaskDirSourceVanished(t *testing.T) {
 	}
 }
 
+// The loser of two moves of one task is told that the other won, also when both moved it to the same
+// state: there is one folder, so it is no duplicate to resolve. The loop reads the queue again on it.
+func TestMoveTaskDirLosesARaceToTheSameState(t *testing.T) {
+	const id = "2026-01-01-x"
+	other := func(t *testing.T, root string) {
+		t.Helper()
+		if err := os.Rename(filepath.Join(root, StateTodo, id), filepath.Join(root, StateInProgress, id)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, during := range []bool{false, true} {
+		root := t.TempDir()
+		if err := ScaffoldStateDirs(root); err != nil {
+			t.Fatal(err)
+		}
+		dir := filepath.Join(root, StateTodo, id)
+		writeTaskFile(t, filepath.Join(dir, "task.md"), "# x\n")
+		if during {
+			beforeTaskFolderRename = func() { other(t, root) }
+			t.Cleanup(func() { beforeTaskFolderRename = func() {} })
+		} else {
+			other(t, root)
+		}
+		err := MoveTaskDir(root, Item{ID: id, State: StateTodo, Dir: dir}, StateInProgress)
+		if !errors.Is(err, errTaskMoved) {
+			t.Errorf("during the rename %v: the losing move = %v", during, err)
+		}
+	}
+}
+
 // Without --yes and no TTY (the test env), a destructive rm refuses and preserves the target. The
 // blast radius is stated BEFORE the question — the exact folder for one task, the archive path and
 // count for --all-done — so even a refused run has already said what it would have deleted.
