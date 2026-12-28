@@ -14,6 +14,9 @@ import (
 	"github.com/AndrewDryga/coop/internal/hostsurface"
 )
 
+// ErrUnfinishedDraft is a parked checkout whose agent stopped in the middle of a Git operation.
+var ErrUnfinishedDraft = errors.New("its Git work is unfinished")
+
 // ParkedWork reports a parked assignment that could not follow the project from
 // Base to its new commit. Dir is the private checkout, which keeps all its work.
 type ParkedWork struct {
@@ -43,6 +46,20 @@ func (e *ParkedWork) Uncommit() string {
 	return "git -C " + shellQuote(e.Dir) + " reset --soft " + e.Base
 }
 
+// UndoOperation is the command that gives up the Git operation an agent left unfinished in the
+// checkout. It is empty when none is the reason, or when the command cannot be shown.
+func (e *ParkedWork) UndoOperation() string {
+	var paused *forkspace.GitOperationError
+	if !errors.Is(e.Err, ErrUnfinishedDraft) || !errors.As(e.Err, &paused) || !shellPlain(e.Dir) {
+		return ""
+	}
+	switch paused.Name {
+	case "merge", "rebase", "cherry-pick", "revert":
+		return "git -C " + shellQuote(e.Dir) + " " + paused.Name + " --abort"
+	}
+	return ""
+}
+
 // A parked assignment can follow a dependency without resetting its worktree.
 // Record the exact incoming files before touching the private checkout. On
 // restart each path must still be at one of the two recorded versions.
@@ -59,6 +76,11 @@ func (e *sourceEdits) advanceLocal(ctx context.Context, before, tip string) erro
 	}
 	if _, err := forkspace.ObserveGit(ctx, host, "merge-base", "--is-ancestor", before, tip); err != nil {
 		return errors.New("host history diverged from the parked task, kept its private checkout")
+	}
+	// An agent that died in the middle of a merge left the draft unable to follow. Nothing on the
+	// host changed, so this is the draft's own state, never ErrHostFilesChanged.
+	if err := forkspace.CheckGitPublication(work); err != nil {
+		return fmt.Errorf("%w: %w", ErrUnfinishedDraft, err)
 	}
 	want := e.Host
 	want.Head = tip

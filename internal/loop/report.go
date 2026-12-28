@@ -884,7 +884,13 @@ func printParkedWork(assigned tasks.QueuedTask, title, repo string, parked *box.
 	cause := fmt.Sprintf("The project moved from %s to %s outside this task, and the task's private checkout cannot follow: %v.",
 		short(parked.Base), short(head), parked.Err)
 	rows := [][2]string{{"Task:", "coop tasks path " + assigned.Item.ID}, {"Checkout:", ui.SafeInline(parked.Dir)}}
-	if _, err := forkspace.GitOutErr(repo, "merge-base", "--is-ancestor", parked.Base, head); err == nil && own != "" && own != parked.Base {
+	if errors.Is(parked.Err, box.ErrUnfinishedDraft) {
+		// Its own commits cannot be undone before the operation is finished or given up.
+		cause += " Finish that or undo it in the private checkout first."
+		if fix := parked.UndoOperation(); fix != "" {
+			rows = append(rows, [2]string{"Undo it:", fix})
+		}
+	} else if _, err := forkspace.GitOutErr(repo, "merge-base", "--is-ancestor", parked.Base, head); err == nil && own != "" && own != parked.Base {
 		cause = fmt.Sprintf("The project moved from %s to %s outside this task. Its own commit %s is not in the project and stays in the private checkout.",
 			short(parked.Base), short(head), short(own))
 		if fix := parked.Uncommit(); fix != "" {

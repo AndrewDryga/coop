@@ -293,7 +293,7 @@ func TestLocalWorkerPublication(t *testing.T) {
 }
 
 func TestParkedLocalWorker(t *testing.T) {
-	for _, kind := range []string{"resume", "overlap", "staged", "interrupted", "rollback", "paused", "committed", "unfinished merge"} {
+	for _, kind := range []string{"resume", "overlap", "staged", "interrupted", "rollback", "paused", "committed", "unfinished merge", "host merge"} {
 		t.Run(kind, func(t *testing.T) {
 			spec, head, server := localCheckoutFixture(t)
 			host := spec.Repo
@@ -350,6 +350,9 @@ func TestParkedLocalWorker(t *testing.T) {
 			if kind == "unfinished merge" {
 				putHostFile(t, work, ".git/MERGE_HEAD", head+"\n", 0644)
 			}
+			if kind == "host merge" {
+				putHostFile(t, host, ".git/MERGE_HEAD", head+"\n", 0644)
+			}
 			if err := g.ParkWorker(); err != nil {
 				t.Fatal(err)
 			}
@@ -361,9 +364,14 @@ func TestParkedLocalWorker(t *testing.T) {
 					t.Fatalf("a draft with its own commit = %v (%+v), want ParkedWork with a command", err, parked)
 				}
 				return
-			case "unfinished merge": // Git state that fails its check still ends the run
+			case "unfinished merge": // the draft's own state sets its task aside
+				if !errors.As(err, &parked) || !errors.Is(err, ErrUnfinishedDraft) || errors.Is(err, ErrHostFilesChanged) || parked.UndoOperation() != "git -C '"+work+"' merge --abort" {
+					t.Fatalf("a draft in an unfinished merge = %v (%+v), want ParkedWork with a command", err, parked)
+				}
+				return
+			case "host merge": // the project's own unfinished operation still ends the run
 				if !errors.Is(err, ErrHostFilesChanged) || errors.As(err, &parked) {
-					t.Fatalf("a draft in an unfinished merge = %v, want ErrHostFilesChanged and no ParkedWork", err)
+					t.Fatalf("a project in an unfinished merge = %v, want ErrHostFilesChanged and no ParkedWork", err)
 				}
 				return
 			}

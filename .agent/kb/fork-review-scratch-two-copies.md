@@ -184,7 +184,9 @@ again on the new parent and leave both live indexes alone during replay.
 A person's commit cannot advance that parent, and a checkout with its own
 commits cannot follow one (`box.ParkedWork`). The loop then sets the task
 aside, works on others and prints the `git reset --soft` that uncommits the
-private work, so the next run can carry it onto the new commit.
+private work, so the next run can carry it onto the new commit. A checkout an
+agent left in the middle of a Git operation (`box.ErrUnfinishedDraft`) is set
+aside too, with the command that gives the operation up.
 
 While approval is pending, keep the assignment in progress. Skip it for
 this run, including when choosing an explicit list, and honor dependencies.
@@ -265,6 +267,7 @@ it only after continuation, while the editor still owns the checkout alone.
 
 ## Changelog
 
+- 2026-12-28 — An unfinished Git operation in a parked worker sets its task aside.
 - 2026-12-28 — Added what a run does when a person's commit strands a parked worker.
 
 - 2026-12-27 — Traced a staged editor draft through a private commit, reopening and another save.
