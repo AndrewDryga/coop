@@ -84,3 +84,26 @@ func TestPolicyAndDossierPreserveGitPaths(t *testing.T) {
 		t.Fatalf("review changed checkout: %v", err)
 	}
 }
+
+func TestMergeNeverOverwritesAnIgnoredFile(t *testing.T) {
+	repo := initRepo(t)
+	writeFile(t, filepath.Join(repo, ".gitignore"), "local.cfg\n")
+	git(t, repo, "add", ".gitignore")
+	git(t, repo, "commit", "-qm", "ignore")
+	ws, err := forkspace.Setup(repo, "api")
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(ws, "local.cfg"), "the fork's\n")
+	git(t, ws, "add", "-f", "local.cfg")
+	git(t, ws, "commit", "-qm", "config")
+	writeFile(t, filepath.Join(repo, "local.cfg"), "mine\n")
+	head := forkspace.GitOut(repo, "rev-parse", "HEAD")
+	landed, err := mergeOneForTest(t, &Control{cfg: &config.Config{}}, repo, "", "api", false)
+	if landed || err == nil || !strings.Contains(err.Error(), "local.cfg") || forkspace.GitOut(repo, "rev-parse", "HEAD") != head {
+		t.Fatalf("merge = %v, %v", landed, err)
+	}
+	if got, err := os.ReadFile(filepath.Join(repo, "local.cfg")); err != nil || string(got) != "mine\n" {
+		t.Fatalf("local.cfg = %q, %v", got, err)
+	}
+}

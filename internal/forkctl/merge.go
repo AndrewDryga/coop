@@ -1410,8 +1410,9 @@ func fastForward(repo, ws, name, from, head string) error {
 		return fmt.Errorf("%s: could not copy the fork's Git LFS files into %s — nothing landed: %w", name, repo, err)
 	}
 	// Under the trusted view Git LFS finds no payload and fails the checkout partway, so it leaves the
-	// pointers and hydrateLanded writes the files.
-	merge, err := forkspace.GitCommandWithEnv(ctx, repo, append(os.Environ(), "GIT_LFS_SKIP_SMUDGE=1"), "merge", "--ff-only", head)
+	// pointers and hydrateLanded writes the files. Git overwrites an ignored file, such as your local
+	// .env, unless told not to.
+	merge, err := forkspace.GitCommandWithEnv(ctx, repo, append(os.Environ(), "GIT_LFS_SKIP_SMUDGE=1"), "merge", "--ff-only", "--no-overwrite-ignore", head)
 	if err != nil {
 		return err
 	}
