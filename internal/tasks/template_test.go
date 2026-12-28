@@ -222,6 +222,23 @@ func TestDraftTaskUsesQueueTemplate(t *testing.T) {
 	}
 }
 
+// A task nobody can read elsewhere in the queue does not turn a filed draft into an error: its
+// agent would file the same work again and be told that the task exists.
+func TestDraftTaskIgnoresAnotherUnreadableTask(t *testing.T) {
+	root := t.TempDir()
+	for _, state := range []string{StateTodo, StateDone, StateBacklog} {
+		if err := os.MkdirAll(filepath.Join(root, state, "broken", "task.md"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, kind := range []ForkProposalKind{ForkProposalTask, ForkProposalBacklog} {
+		draft := TaskDraft{Kind: kind, Title: "Draft for " + string(kind), Context: "why", Acceptance: "proof", Approach: "how", Subtasks: []string{"test it"}}
+		if item, err := CreateDraftTask(filepath.Dir(root), root, draft); err != nil || item.Title != draft.Title {
+			t.Errorf("%s draft beside an unreadable task = %+v, %v", kind, item, err)
+		}
+	}
+}
+
 // The template is read through the queue folder, so a README.md that is a symbolic link, out of the
 // queue to another project's README say, is refused with what to do about it, and nothing is
 // created.

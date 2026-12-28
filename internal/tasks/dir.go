@@ -580,6 +580,14 @@ func ReadTaskTreeBelow(top, root string) ([]Item, error) {
 	return ReadTaskTree(root)
 }
 
+// ReadOpenTaskTreeBelow is ReadOpenTaskTree with ReadTaskTreeBelow's check of the folders above root.
+func ReadOpenTaskTreeBelow(top, root string) ([]Item, error) {
+	if err := requireRealFolders(top, root); err != nil {
+		return nil, fmt.Errorf("refusing task queue %s: %w", root, err)
+	}
+	return ReadOpenTaskTree(root)
+}
+
 // FindTaskByID is exactTask for a queue inside top, with ReadTaskTreeBelow's check that every
 // folder from top down to root is a real folder. It opens only <root>/<state>/<id> in each state
 // and lists the names in the task's state folder, so a box tool that names one task reads no other

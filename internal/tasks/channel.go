@@ -129,19 +129,15 @@ func CreateDraftTask(top, root string, draft TaskDraft) (Item, error) {
 	if err := createTaskFolderIn(queue, state, id, proposal.Title, values, proposal.Subtasks, taskHeader{notBefore: proposal.NotBefore, waitsOn: draft.WaitsOn}); err != nil {
 		return Item{}, err
 	}
-	var items []Item
+	// The new task alone is read back: another task nobody can read must not turn a filed proposal
+	// into a refusal, which its agent would answer by filing it again.
 	if state == StateBacklog {
-		items, err = ReadBacklog(root)
-	} else {
-		items, err = ReadTaskTree(root)
-	}
-	if err != nil {
-		return Item{}, err
-	}
-	for _, item := range items {
-		if item.ID == id {
-			return item, nil
+		dir := filepath.Join(root, state, id)
+		if item, ok, err := parseTaskFolder(dir, state); err != nil || ok {
+			return item, err
 		}
+	} else if item, ok, err := exactTask(root, id); err != nil || ok {
+		return item, err
 	}
 	return Item{}, fmt.Errorf("task %s was created but cannot be read back", id)
 }

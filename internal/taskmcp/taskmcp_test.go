@@ -381,6 +381,20 @@ func TestListAndGet(t *testing.T) {
 		t.Fatalf("filtered tasks_list = %+v", listing.Tasks)
 	}
 	sess.mustRefuse("tasks_list", map[string]any{"state": "shipped"})
+	// A list of an open state opens no archived task.md, so one nobody can read does not stop it.
+	if err := os.MkdirAll(filepath.Join(root, tasks.StateDone, "broken", "task.md"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal([]byte(sess.mustCall("tasks_list", map[string]any{"state": "todo"})), &listing); err != nil {
+		t.Fatal(err)
+	}
+	if len(listing.Tasks) != 1 || listing.Tasks[0].ID != "a-todo" {
+		t.Fatalf("tasks_list of todo = %+v", listing.Tasks)
+	}
+	sess.mustRefuse("tasks_list", map[string]any{"state": "done"})
+	if err := os.RemoveAll(filepath.Join(root, tasks.StateDone, "broken")); err != nil {
+		t.Fatal(err)
+	}
 	var got struct {
 		ID, Dir     string
 		FilesSource string            `json:"files_source"`

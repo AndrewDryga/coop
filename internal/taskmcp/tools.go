@@ -686,10 +686,15 @@ func (s *Server) list(_ context.Context, args json.RawMessage) *toolResult {
 			return refusal(fmt.Sprintf("unknown state %q — one of todo, in_progress, blocked, done", in.State))
 		}
 	}
+	// A list of one open state opens no archived task: the archive only grows.
+	read := tasks.ReadTaskTreeBelow
+	if in.State != "" && string(in.State) != tasks.StateLabel(tasks.StateDone) {
+		read = tasks.ReadOpenTaskTreeBelow
+	}
 	out := []listedTask{}
 	matched := 0
 	for _, root := range s.authority.QueueRoots {
-		items, err := tasks.ReadTaskTreeBelow(s.authority.Workspace, root)
+		items, err := read(s.authority.Workspace, root)
 		if err != nil {
 			return refusal(fmt.Sprintf("read queue %s: %v", root, err))
 		}

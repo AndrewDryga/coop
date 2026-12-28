@@ -56,7 +56,7 @@ func (a ClaimActor) Gone() bool {
 // one. It lists such a task in leased, not as a failure: that is the one skip worth trying again
 // (RetryLeasedClaims). Each adopted task's log.md gets a note of the move (adoptedClaimNote). The
 // queues sit in top, the workspace a box mounts, and are read as the box's own task tools read them
-// (ReadTaskTreeBelow): the box writes the project's queue list and can swap a folder for a link,
+// (ReadOpenTaskTreeBelow): the box writes the project's queue list and can swap a folder for a link,
 // and a queue reached through one is refused, never followed into another project. Returns the
 // adopted ids in ReadTaskTree order; a queue or task that fails is reported and the rest are still
 // adopted.
@@ -66,7 +66,7 @@ func AdoptSessionClaims(top string, roots []string, from, to ClaimActor) (adopte
 	}
 	var failed error
 	for _, root := range roots {
-		items, err := ReadTaskTreeBelow(top, root)
+		items, err := ReadOpenTaskTreeBelow(top, root)
 		if err != nil {
 			failed = errors.Join(failed, err)
 			continue
