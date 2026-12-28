@@ -724,6 +724,26 @@ func TestCompletionTaskIDs(t *testing.T) {
 	}
 }
 
+// In a monorepo, a queue that cannot be read (here one id sits in two states) hides only its own
+// tasks and ideas from completion, not every other queue's.
+func TestCompletionSkipsOnlyTheUnreadableQueue(t *testing.T) {
+	repo := t.TempDir()
+	broken, good := filepath.Join("api", tasksRoot), filepath.Join("web", tasksRoot)
+	for _, state := range []string{stateTodo, stateInProgress} {
+		writeTaskFile(t, filepath.Join(repo, broken, state, "2026-01-01-twice", "task.md"), "# x\n")
+	}
+	writeTaskFile(t, filepath.Join(repo, broken, "xx_backlog"), "a file where the drawer belongs\n")
+	writeTaskFile(t, filepath.Join(repo, good, stateTodo, "2026-01-02-fine", "task.md"), "# x\n")
+	writeTaskFile(t, filepath.Join(repo, good, "xx_backlog", "2026-01-03-idea", "task.md"), "# x\n")
+	a := &app{cfg: &config.Config{RepoOverride: repo, TasksFiles: []string{broken, good}}}
+	if ids := a.completionCandidates([]string{"tasks", "claim"}); !slices.Equal(ids, []string{"2026-01-02-fine"}) {
+		t.Errorf("tasks claim completion = %v, want the readable queue's task", ids)
+	}
+	if ids := a.completionCandidates([]string{"backlog", "promote"}); !slices.Equal(ids, []string{"2026-01-03-idea"}) {
+		t.Errorf("backlog promote completion = %v, want the readable queue's idea", ids)
+	}
+}
+
 // claim refuses blocked and done tasks, so its completion offers only the work it can take; other
 // id verbs keep every task.
 func TestCompletionClaimOffersOnlyClaimableTasks(t *testing.T) {

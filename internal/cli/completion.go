@@ -693,7 +693,7 @@ func (a *app) taskIDs(states ...string) []string {
 	for _, queue := range queues {
 		items, err := tasks.ReadOpenTaskTree(queue)
 		if err != nil {
-			return nil
+			continue // a queue that cannot be read hides only its own tasks
 		}
 		for _, it := range items {
 			if len(states) == 0 || slices.Contains(states, it.State) {
@@ -736,7 +736,7 @@ func (a *app) backlogIDs() []string {
 	for _, queue := range queues {
 		items, err := tasks.ReadBacklog(queue)
 		if err != nil {
-			return nil
+			continue // a queue that cannot be read hides only its own tasks
 		}
 		for _, it := range items {
 			ids = append(ids, it.ID)
