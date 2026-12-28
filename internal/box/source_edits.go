@@ -239,6 +239,7 @@ type saveRecord struct {
 	Host     localGitBase
 	Incoming *localPublication
 	Follow   *sessionFollow `json:",omitempty"`
+	Replayed string         `json:",omitempty"` // see GateCheckout.ReplayedCommit
 }
 
 type sourceEdits struct {
@@ -246,9 +247,10 @@ type sourceEdits struct {
 	editor  bool
 	// Set on the previous baseline when the next one starts behind the
 	// project: a protected file the project changed may differ too.
-	following bool
-	listings  directoryListings
-	nested    atomic.Bool
+	following   bool
+	replayedNow bool // this process undid the Replayed commit
+	listings    directoryListings
+	nested      atomic.Bool
 	saveRecord
 	roots          [2]*os.File
 	stage          *os.File

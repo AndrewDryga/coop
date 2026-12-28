@@ -350,6 +350,12 @@ unstaged edits. If someone closes another task during the run, co:op can
 apply the worker’s changes on top when the two changes are independent and
 co:op can verify the other completion.
 
+If you commit in the project while a task is in progress, co:op moves the
+task's changes onto your commit in the private checkout. The agent checks and
+commits them again before they reach your branch. If the changes cannot move
+safely, for example because you both changed the same file, co:op sets the task
+aside with its work kept and continues with the others.
+
 If an update needs your approval, the task stays in progress. The loop
 continues with independent tasks. Tasks that depend on this one wait.
 If another task changes the base commit, co:op prepares a fresh review

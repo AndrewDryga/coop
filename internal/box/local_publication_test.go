@@ -293,7 +293,7 @@ func TestLocalWorkerPublication(t *testing.T) {
 }
 
 func TestParkedLocalWorker(t *testing.T) {
-	for _, kind := range []string{"resume", "overlap", "staged", "interrupted", "rollback", "paused", "committed", "unfinished merge", "host merge"} {
+	for _, kind := range []string{"resume", "overlap", "staged", "interrupted", "rollback", "paused", "committed", "committed overlap", "committed then changed", "committed another branch", "unfinished merge", "host merge"} {
 		t.Run(kind, func(t *testing.T) {
 			spec, head, server := localCheckoutFixture(t)
 			host := spec.Repo
@@ -343,9 +343,22 @@ func TestParkedLocalWorker(t *testing.T) {
 					localFixtureGit(t, work, "update-ref", "HEAD", tip, head)
 				}
 			}
-			if kind == "committed" {
-				localFixtureGit(t, work, "add", "unsaved")
-				localFixtureGit(t, work, "commit", "-qm", "private", "--only", "unsaved")
+			own := ""
+			if strings.HasPrefix(kind, "committed") {
+				name := "unsaved"
+				if kind == "committed overlap" {
+					name = "dependency"
+					putHostFile(t, work, name, "unfinished", 0644)
+				}
+				if kind == "committed another branch" {
+					localFixtureGit(t, work, "checkout", "-qb", "side")
+				}
+				localFixtureGit(t, work, "add", name)
+				localFixtureGit(t, work, "commit", "-qm", "private", "--only", name)
+				own = localFixtureGit(t, work, "rev-parse", "HEAD")
+				if kind == "committed then changed" {
+					putHostFile(t, work, name, "later", 0644)
+				}
 			}
 			if kind == "unfinished merge" {
 				putHostFile(t, work, ".git/MERGE_HEAD", head+"\n", 0644)
@@ -359,9 +372,29 @@ func TestParkedLocalWorker(t *testing.T) {
 			g, err = open(tip)
 			parked := new(ParkedWork)
 			switch kind {
-			case "committed": // its own commit is a reason to set the task aside
-				if !errors.As(err, &parked) || parked.Dir != work || parked.Base != head || parked.Uncommit() == "" {
-					t.Fatalf("a draft with its own commit = %v (%+v), want ParkedWork with a command", err, parked)
+			case "committed": // its changes follow, and the caller learns that nobody checked them there
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got, moved := g.ReplayedCommit(); got != own || !moved || localFixtureGit(t, work, "diff", "--cached", "--name-only", "--", "unsaved") != "unsaved" {
+					t.Fatalf("undone commit = (%s, %v), want %s staged by this open", got, moved, own)
+				}
+				if err := g.ParkWorker(); err != nil { // a stopped run must not lose the marker
+					t.Fatal(err)
+				}
+				if g, err = open(tip); err != nil {
+					t.Fatal(err)
+				}
+				if got, moved := g.ReplayedCommit(); got != own || moved {
+					t.Fatalf("after a reopen the undone commit = (%s, %v), want %s from an earlier open", got, moved, own)
+				}
+			case "committed overlap", "committed then changed", "committed another branch": // moving it would lose work
+				if !errors.As(err, &parked) || parked.Dir != work || parked.Base != head || parked.Uncommit() == "" ||
+					errors.Is(err, ErrOwnCommits) != (kind == "committed then changed") {
+					t.Fatalf("%s = %v (%+v), want ParkedWork", kind, err, parked)
+				}
+				if localFixtureGit(t, work, "rev-parse", "HEAD") != own {
+					t.Fatal("moved the private branch without following the project")
 				}
 				return
 			case "unfinished merge": // the draft's own state sets its task aside
@@ -413,6 +446,9 @@ func TestParkedLocalWorker(t *testing.T) {
 			}
 			if localFixtureGit(t, host, "show", "HEAD:dependency") != "extended" {
 				t.Fatal("followup missing")
+			}
+			if kind == "committed" && localFixtureGit(t, host, "ls-tree", "HEAD", "unsaved") != "" {
+				t.Fatal("published the undone commit")
 			}
 		})
 	}

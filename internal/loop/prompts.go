@@ -21,6 +21,14 @@ import (
 // Positional arguments keep the check's argv intact; tail must not own its status.
 const loopCheckScript = `[ "$#" -ge 3 ] || exit 2; cd "$1" && mkdir -p "$2" || exit; log=$(mktemp "$2/check.XXXXXX") || exit; shift 2; "$@" >"$log" 2>&1; check_status=$?; echo "Check log: $log"; tail -n 40 "$log"; exit "$check_status"`
 
+// replayPrompt opens the work prompt of a task whose own commit was undone to follow the project.
+func replayPrompt(own, base string) string {
+	return "The project got new commits while this task was in progress. co:op undid this task's earlier commit " + own +
+		" and staged its changes here on top of " + base + ". Nothing from it was accepted: checks and a completion from before the move do not count. " +
+		"Review the staged changes against the new project code, fix what no longer fits, run the task's checks again, commit, and then complete the task. " +
+		"`git show " + own + "` shows the earlier commit and its message."
+}
+
 // LoopWorkPrompt and loopSignoffPrompt name the queue dir(s) the iteration works as ABSOLUTE
 // in-box paths (the box's working dir is repo, bind-mounted at its real path). A relative
 // ".agent/tasks" resolves fine for claude/codex (cwd-relative), but agy's read_file takes only an

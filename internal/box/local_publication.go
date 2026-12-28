@@ -88,6 +88,7 @@ type localPublication struct {
 	Base                      localGitBase
 	Task                      forkspace.ExecutionTaskRef
 	Draft, Tip, Index         string
+	Own                       string `json:"-"` // the draft's own commit an advance undoes
 	OriginalBase              string
 	Paths                     []localPath
 	Phase                     string

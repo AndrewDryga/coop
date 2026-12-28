@@ -17,6 +17,10 @@ import (
 // ErrUnfinishedDraft is a parked checkout whose agent stopped in the middle of a Git operation.
 var ErrUnfinishedDraft = errors.New("its Git work is unfinished")
 
+// ErrOwnCommits is a parked checkout whose own commits cannot be undone without losing part of them.
+// Overlapping paths are not this: undoing the commits does not help there.
+var ErrOwnCommits = errors.New("its own commits cannot be moved onto the new commit")
+
 // ParkedWork reports a parked assignment that could not follow the project from
 // Base to its new commit. Dir is the private checkout, which keeps all its work.
 type ParkedWork struct {
@@ -60,9 +64,25 @@ func (e *ParkedWork) UndoOperation() string {
 	return ""
 }
 
+// ReplayedCommit is the task's own private commit that was put back as staged changes on a new
+// project commit, or empty; moved says this open did it. Nothing built from that commit may reach
+// the project until the agent has checked and committed it again. It stays recorded until the draft
+// is retired: a run can stop between the move and the agent's new commit.
+func (g *GateCheckout) ReplayedCommit() (own string, moved bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.draft == nil || g.draft.edits == nil {
+		return "", false
+	}
+	return g.draft.edits.Replayed, g.draft.edits.replayedNow
+}
+
 // A parked assignment can follow a dependency without resetting its worktree.
 // Record the exact incoming files before touching the private checkout. On
 // restart each path must still be at one of the two recorded versions.
+//
+// A draft with its own commits follows too when nothing would be lost. Its branch goes back to
+// before, so what it committed is staged on tip, and Replayed names the undone commit.
 func (e *sourceEdits) advanceLocal(ctx context.Context, before, tip string) error {
 	host, work := e.roots[0].Name(), e.roots[1].Name()
 	if _, err := e.readPublication(); !errors.Is(err, os.ErrNotExist) {
@@ -99,6 +119,18 @@ func (e *sourceEdits) advanceLocal(ctx context.Context, before, tip string) erro
 		p, err := e.incomingPaths(ctx, tip, staged)
 		if err != nil {
 			return err
+		}
+		// Name the commit, undo it, then record the update. A controller that dies in between
+		// leaves an uncommitted draft on its old base that still counts as moved.
+		if p.Own != "" {
+			e.Replayed = p.Own
+			if err := e.save(); err != nil {
+				return err
+			}
+			if err := forkspace.GitRefCommand(ctx, work, "update-ref", "--no-deref", p.Base.Branch, before, p.Own).Run(); err != nil {
+				return err
+			}
+			e.replayedNow = true
 		}
 		// Never re-enable live writes for private staging that paused
 		// the watcher before the dependency landed.
@@ -184,11 +216,21 @@ func (e *sourceEdits) advanceLocal(ctx context.Context, before, tip string) erro
 
 func (e *sourceEdits) incomingPaths(ctx context.Context, tip string, staged map[string]bool) (localPublication, error) {
 	host, work := e.roots[0].Name(), e.roots[1].Name()
+	var own string
 	base, err := observeLocalBase(ctx, work)
-	p := localPublication{Base: base, Tip: tip}
-	if err != nil || base.Head != e.Host.Head || base.Branch != e.Host.Branch {
-		return p, errors.Join(err, errors.New("the parked task has its own history, preserving its private checkout"))
+	if err == nil && base.Branch != e.Host.Branch {
+		err = errors.New("the private checkout is on another branch")
 	}
+	if err != nil {
+		return localPublication{}, err
+	}
+	if base.Head != e.Host.Head {
+		own, base.Head = base.Head, e.Host.Head
+		if err := e.checkOwnCommits(ctx, work, base.Head, own); err != nil {
+			return localPublication{}, fmt.Errorf("%w: %w", ErrOwnCommits, err)
+		}
+	}
+	p := localPublication{Base: base, Tip: tip, Own: own}
 	p.Index, err = forkspace.IndexGeneration(ctx, work)
 	if err != nil {
 		return p, err
@@ -230,4 +272,32 @@ func (e *sourceEdits) incomingPaths(ctx context.Context, tip string, staged map[
 		return p, err
 	}
 	return p, p.update().Check(ctx, work)
+}
+
+// checkOwnCommits refuses to undo the draft's commits when that would lose part of them: they must
+// descend from before, and the index and files must still hold every path as own committed it.
+func (e *sourceEdits) checkOwnCommits(ctx context.Context, work, before, own string) error {
+	if _, err := forkspace.ObserveGit(ctx, work, "merge-base", "--is-ancestor", before, own); err != nil {
+		return errors.New("they do not descend from the commit the task started from")
+	}
+	staged, err := localStaged(ctx, work, own)
+	if err != nil {
+		return err
+	}
+	budget, paths := sourceFileBudget, 0
+	return forkspace.VisitTreeDelta(ctx, work, before, own, func(header, name string) error {
+		fields := strings.Fields(header)
+		if paths++; len(fields) != 5 || paths > 100000 || !filepath.IsLocal(name) || filepath.Clean(name) != name {
+			return errors.New("they hold a path co:op cannot compare")
+		}
+		committed, err := checkoutVersion(ctx, work, fields[3], name, fields[1], &budget, false)
+		if err != nil {
+			return err
+		}
+		file, ok := readWorkingSource(e.roots[1], name, false)
+		if !ok || staged[hostsurface.Key(name)] || !workingVersion(file).matchesGit(committed) {
+			return fmt.Errorf("%q changed again after its commit", name)
+		}
+		return nil
+	})
 }

@@ -909,6 +909,8 @@ func (c *Control) Run(spec RunSpec) (exit int, result error) {
 			result = errors.Join(result, setAsideErr)
 		}
 	}()
+	// How often each task finished after the project had already got another commit.
+	lostRaces := map[string]int{}
 	// leaveTask sets a task aside; why is what a --task run says about it at its end.
 	leaveTask := func(task tasks.QueuedTask, line taskLine, why string, err error) {
 		setAside[filepath.Join(task.Root, task.Item.ID)] = true
@@ -1312,6 +1314,15 @@ reviewAgain:
 			// Keep the first leased attempt's CONTENT fingerprint through every automatic retry.
 			// An explicit controller restart is a new operator inspection boundary.
 			baselineKey := filepath.Join(assigned.Root, assigned.Item.ID)
+			var replayed string // the task's own undone commit, until its changes are published
+			if worker.localWorker() {
+				var moved bool
+				if replayed, moved = worker.gate.ReplayedCommit(); moved {
+					// The checkout now starts from another commit, so earlier evidence describes neither side.
+					delete(noChangeBaselines, baselineKey)
+					noteReplay(assigned, replayed, worker.base)
+				}
+			}
 			noChangeBase, captured := noChangeBaselines[baselineKey]
 			// The first review base and this attempt's resume prompt use the same bindings.
 			// Retries refresh the prompt but keep the original review base.
@@ -1347,6 +1358,9 @@ reviewAgain:
 				if worker.localWorker() {
 					if worker.base != forkspace.GitOut(workRepo, "rev-parse", "HEAD") {
 						return errors.New("the local worker has an unpublished commit, finish its binding before completing the task")
+					}
+					if replayed != "" {
+						return fmt.Errorf("the changes of this task's earlier commit %.12s are not in the project, check and commit them", replayed)
 					}
 					return checkNoChangeCompletion(repo, noChangeBase.hostHead, assigned.Item.ID, noChangeBase.hostCheckout, noChangeAuthority)
 				}
@@ -1384,6 +1398,9 @@ reviewAgain:
 				work = feedback + "\n\n" + work
 			}
 			iterWork := work
+			if replayed != "" && forkspace.GitOut(workRepo, "rev-parse", "HEAD") == worker.base {
+				iterWork = replayPrompt(replayed, worker.base) + "\n\n" + iterWork
+			}
 			if err := worker.integrated(iterHead); err != nil {
 				iterWork = err.Error() + "\n\n" + iterWork
 			}
@@ -2187,15 +2204,23 @@ reviewAgain:
 						releaseErr := errors.Join(worker.park(), lease.Release(), windows.Close())
 						refRelease()
 						moved := errors.Is(publishErr, tasks.ErrRefAuthorityMoved) && resumed == nil
+						canContinue := releaseErr == nil && lease.Reopen == nil && !resumingPendingReview && !reviewingReservedQueue
+						if moved && canContinue && lostRaces[baselineKey] < maxTaskReplays {
+							// The next attempt moves the private commit onto the project's new one, and its
+							// agent checks and commits again. Nothing of this attempt is published.
+							lostRaces[baselineKey]++
+							c.recordStage(repo, runid, "work", "pending", rot.Active(), iterStart, code, retries, 0, iterHead, hosts, nil, nil, res)
+							continue
+						}
 						if moved {
 							publishErr = printParkedWork(assigned, active, repo, &box.ParkedWork{Dir: worker.source, Base: worker.base, Err: publishErr}, continueCmd)
 						}
-						if (moved || publishErr == box.ErrLocalApproval) && releaseErr == nil && lease.Reopen == nil && !resumingPendingReview && !reviewingReservedQueue {
+						if (moved || publishErr == box.ErrLocalApproval) && canContinue {
 							if resumed == nil {
 								c.recordStage(repo, runid, "work", "pending", rot.Active(), iterStart, code, retries, 0, iterHead, hosts, nil, nil, res)
 							}
 							if moved {
-								leaveTask(assigned, current, "its private checkout cannot follow the project", publishErr)
+								leaveTask(assigned, current, "the project got another commit first", publishErr)
 								continue
 							}
 							leaveTask(assigned, current, box.ErrLocalApproval.Error(), publishErr)

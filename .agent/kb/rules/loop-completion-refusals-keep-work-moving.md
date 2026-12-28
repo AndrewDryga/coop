@@ -33,7 +33,9 @@ the checklist and every other refusal still apply.
 
 No-change completion and its one automatic repair share the first leased attempt's checkout
 evidence for this queue/task in the controller run. Unchanged inherited work is allowed;
-unfinished retries and waits never refresh that baseline over their own edits. Raw history must
+unfinished retries and waits never refresh that baseline over their own edits. A private commit
+undone to follow the project's new commit starts a new baseline, and no no-change close is accepted
+until those changes are committed again. Raw history must
 have no binding to this task. When HEAD advances, every intervening commit must have a unique
 other-task binding backed by a matching host completion receipt or this loop's exact accepted
 commit. A box receipt or a done folder alone is insufficient. Refuse unbound, malformed,
@@ -99,6 +101,8 @@ code. The check above pins the conservative recovery boundary; the tagged script
 also runs in `make check` and proves continuation and both terminal modes.
 
 ## Changelog
+- 2026-12-28 — a task whose commit was moved onto the project's new commit gets a new baseline
+  (task 2026-12-28-decide-whether-the-loop-resumes-a-task-stranded).
 - 2026-12-28 — the owner chose to set an unconfirmed commit aside instead of stopping the run (task
   2026-12-28-decide-whether-a-commit-without-a-confirmed-comp), since it cannot leave its private
   checkout. Both stops that see it do so: the terminal-correction stop and the unconfirmed

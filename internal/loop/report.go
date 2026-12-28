@@ -876,24 +876,26 @@ func noteTaskStop(task tasks.QueuedTask, note string) {
 }
 
 // printParkedWork says why a task's private checkout cannot follow the project to its new commit, on
-// the terminal and in the task's log.md, with the command that lets it. The commits stay private:
-// coop never merges them over a commit it did not check.
+// the terminal and in the task's log.md, with the command that lets it when there is one. The
+// commits stay private: coop never merges them over a commit it did not check.
 func printParkedWork(assigned tasks.QueuedTask, title, repo string, parked *box.ParkedWork, continueCmd string) error {
 	head, own := forkspace.GitOut(repo, "rev-parse", "HEAD"), forkspace.GitOut(parked.Dir, "rev-parse", "HEAD")
 	short := func(sha string) string { return sha[:min(len(sha), 12)] }
 	cause := fmt.Sprintf("The project moved from %s to %s outside this task, and the task's private checkout cannot follow: %v.",
 		short(parked.Base), short(head), parked.Err)
 	rows := [][2]string{{"Task:", "coop tasks path " + assigned.Item.ID}, {"Checkout:", ui.SafeInline(parked.Dir)}}
-	if errors.Is(parked.Err, box.ErrUnfinishedDraft) {
+	if errors.Is(parked.Err, tasks.ErrRefAuthorityMoved) {
+		cause = fmt.Sprintf("The project moved from %s to %s before the task's own commit %s could be added. That commit is not in the project and stays in the private checkout. The next run moves its changes onto the project's new commit, and the agent checks them again.",
+			short(parked.Base), short(head), short(own))
+	} else if errors.Is(parked.Err, box.ErrUnfinishedDraft) {
 		// Its own commits cannot be undone before the operation is finished or given up.
 		cause += " Finish that or undo it in the private checkout first."
 		if fix := parked.UndoOperation(); fix != "" {
 			rows = append(rows, [2]string{"Undo it:", fix})
 		}
 	} else if _, err := forkspace.GitOutErr(repo, "merge-base", "--is-ancestor", parked.Base, head); err == nil && own != "" && own != parked.Base {
-		cause = fmt.Sprintf("The project moved from %s to %s outside this task. Its own commit %s is not in the project and stays in the private checkout.",
-			short(parked.Base), short(head), short(own))
-		if fix := parked.Uncommit(); fix != "" {
+		cause += fmt.Sprintf(" Its own commit %s is not in the project and stays in the private checkout.", short(own))
+		if fix := parked.Uncommit(); fix != "" && errors.Is(parked.Err, box.ErrOwnCommits) {
 			rows = append(rows, [2]string{"Uncommit it:", fix})
 		}
 	}
@@ -905,6 +907,14 @@ func printParkedWork(assigned tasks.QueuedTask, title, repo string, parked *box.
 	noteTaskStop(assigned, note)
 	ui.Alert("Set aside "+title, wrappedLoopText(cause, 6), rows...)
 	return ui.Reported(fmt.Errorf("task %s: %w", assigned.Item.ID, parked))
+}
+
+// noteReplay says, on the terminal and in the task's log.md, that the task's own commit was undone
+// and its changes now sit staged on the project's new commit.
+func noteReplay(assigned tasks.QueuedTask, own, base string) {
+	short := func(sha string) string { return sha[:min(len(sha), 12)] }
+	ui.Note("  The project moved, so the changes of commit %s are now on %s. The agent checks and commits them again.", short(own), short(base))
+	noteTaskStop(assigned, fmt.Sprintf("loop moved this task's changes onto the project's new commit %s. Its earlier commit %s was undone, and its changes are staged in the private checkout. Checks that passed before the move do not count.", short(base), own))
 }
 
 // printUnconfirmedCompletion says that a task has a commit nobody confirmed as finished, on the

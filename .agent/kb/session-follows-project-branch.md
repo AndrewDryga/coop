@@ -118,13 +118,18 @@ preceded the session.
 - A hold (`SessionFollowHeld`) sets `EditorHold`, so the next checkpoints
   stay quiet until the session or the project changes. It also sets
   `refs/coop/project` in the private checkout for the agent's rebase.
-- The loop's workers do not use this yet. `advanceLocal` follows only a
-  draft without commits along a descendant, and `replayLocal` only over
+- The loop's workers do not use this yet, and the two never meet:
+  `followSession` runs only for a checkout with a session, `advanceLocal`
+  only for one without. `advanceLocal` follows along a descendant, undoes the
+  task's own commits and stages them for the agent to check and commit
+  again (`Replayed`), since a loop never lands work checked only on the old
+  base. It moves whole files, no merge. `replayLocal` goes only over
   receipted loop tasks. Queued as
   `2026-12-28-the-loop-sets-a-task-aside-when-a-person-or-an-e`.
 
 ## Changelog
 
+- 2026-12-28 — The loop's `advanceLocal` now moves a draft with its own commits too.
 - 2026-12-28 — Review fixes: uncommitted private edits hold, a plan is given up instead of locking, `.gitattributes` in session commits holds.
 - 2026-12-28 — Reopening after a published update follows too (owner report: a message to a task's agent was not sent).
 - 2026-12-28 — Written with the follow (task `2026-12-28-an-editor-session-s-commit-and-task-completion-a`).

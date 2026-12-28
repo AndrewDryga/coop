@@ -15,6 +15,10 @@ import (
 
 type WorkerPublisher func(context.Context, tasks.ForkWork) error
 
+// maxTaskReplays bounds how often one run starts a finished task again because the project got a new
+// commit first. A branch that never rests would otherwise cost an agent turn each time.
+const maxTaskReplays = 3
+
 type forkWorkerAttempt struct {
 	local                       *localAttempt
 	forkSpec                    box.RunSpec

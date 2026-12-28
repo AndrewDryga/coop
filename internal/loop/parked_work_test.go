@@ -2,6 +2,7 @@ package loop
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -16,113 +17,177 @@ import (
 	"github.com/AndrewDryga/coop/internal/ui"
 )
 
-// A person commits in the project while a worker finishes its own commit. The run leaves that task
-// in progress with its private commit, does the other tasks, and names the command that lets a later
-// run finish it. Without the command, later runs still do the other tasks.
-func TestPersonsCommitSetsOnlyTheRunningTaskAside(t *testing.T) {
-	repo, queue, git := pendingReviewRepoWithGit(t, "prior", "subject", 0)
-	add := func(id string) {
-		dir := filepath.Join(queue, stateTodo, id)
-		writeTaskFile(t, filepath.Join(dir, "task.md"), "# "+id+"\n")
-		writeTaskFile(t, filepath.Join(dir, "state.md"), "# State — "+id+"\n\n**Status:** in progress\n**Done so far:** verified\n**Next action:** complete\n**Traps:** none\n")
-		if err := tasks.RewriteSubtasks(dir, []tasks.Subtask{{Text: "work verified", Done: true}}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	add("subject")
-	add("zeta")
-	var calls []string
-	run := func() (int, string, error) {
-		c, _ := reviewOnlyControl(t, repo, "")
-		c.boxRun = func(s box.RunSpec) (int, error) {
-			if s.TaskTools == nil {
-				verdict := ""
-				for _, id := range s.ReviewSubjects {
-					verdict += "AUDIT EVIDENCE — " + id + " — gate: checked — findings: none\n"
+// A person commits in the project while a task is in progress. The run undoes the task's private
+// commit, stages its changes on the person's commit, and has the agent check and commit them again
+// before anything reaches the project. A task whose changes cannot move safely, or a project that
+// keeps moving, sets that task aside with its commit kept, and the other tasks run.
+func TestPersonsCommitMovesTheTasksChanges(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		calls []string
+		done  bool // whether the run finishes the task
+	}{
+		{name: "during the task", calls: []string{"subject", "subject", "zeta"}, done: true},
+		{name: "stopped after the move", calls: []string{"subject", "subject", "subject", "zeta"}, done: true},
+		{name: "between runs", calls: []string{"subject", "subject", "zeta"}, done: true},
+		{name: "same file", calls: []string{"subject", "zeta"}},
+		{name: "changed after its commit", calls: []string{"subject", "zeta"}},
+		{name: "keeps moving", calls: []string{"subject", "subject", "subject", "subject", "zeta"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo, queue, git := pendingReviewRepoWithGit(t, "prior", "subject", 0)
+			for _, id := range []string{"subject", "zeta"} {
+				dir := filepath.Join(queue, stateTodo, id)
+				writeTaskFile(t, filepath.Join(dir, "task.md"), "# "+id+"\n")
+				writeTaskFile(t, filepath.Join(dir, "state.md"), "# State — "+id+"\n\n**Status:** in progress\n**Done so far:** verified\n**Next action:** complete\n**Traps:** none\n")
+				if err := tasks.RewriteSubtasks(dir, []tasks.Subtask{{Text: "work verified", Done: true}}); err != nil {
+					t.Fatal(err)
 				}
-				reviewer, _ := reviewOnlyControl(t, repo, verdict+"REVIEW COMPLETE — PASS — reopened: none")
-				return reviewer.boxRun(s)
 			}
-			id := s.AssignedTask
-			calls = append(calls, id)
-			if len(calls) > 4 {
-				return 1, &box.LaunchRefused{Err: errors.New("too many attempts")}
-			}
-			name := id + ".txt"
-			if _, err := os.Stat(filepath.Join(s.Repo, name)); err != nil {
-				writeTaskFile(t, filepath.Join(s.Repo, name), id+"\n")
-				git("-C", s.Repo, "add", name)
-			}
-			runWorkerGit(git, s.Repo, "commit", "-qm", "work\n\nCoop-Task: "+id, "--only", "--", name)
-			if len(calls) == 1 {
-				writeTaskFile(t, filepath.Join(repo, "person.txt"), "mine\n")
-				git("add", "person.txt")
+			var calls, own []string
+			person := func() {
+				name := fmt.Sprintf("person%d.txt", len(calls))
+				if tc.name == "same file" {
+					name = "subject.txt"
+				}
+				writeTaskFile(t, filepath.Join(repo, name), "mine\n")
+				git("add", name)
 				git("commit", "-qm", "person")
 			}
-			if refused, text := callTaskTool(t, s.TaskTools, "tasks_append_log", map[string]any{"id": id, "entry": "Implemented the change and checked the resulting commit."}); refused {
-				t.Error(text)
+			work := func(s box.RunSpec) (int, error) {
+				if s.TaskTools == nil {
+					return passReview(t, repo, s)
+				}
+				id := s.AssignedTask
+				calls = append(calls, id)
+				if len(calls) > len(tc.calls)+1 {
+					return 1, &box.LaunchRefused{Err: errors.New("too many attempts")}
+				}
+				name := id + ".txt"
+				if id == "subject" && len(own) > 0 {
+					last := own[len(own)-1]
+					if forkspace.GitOut(s.Repo, "rev-parse", "HEAD") != forkspace.GitOut(repo, "rev-parse", "HEAD") || forkspace.GitOut(s.Repo, "show", ":"+name) != "subject" {
+						t.Error("the task's changes are not staged on the project's commit")
+					}
+					if tc.name != "changed after its commit" {
+						if prompt := strings.Join(s.Cmd, " "); !strings.Contains(prompt, "undid this task's earlier commit "+last) {
+							t.Errorf("the prompt does not say what happened to %s\n%s", last, prompt)
+						}
+						if refused, text := callTaskTool(t, s.TaskTools, "tasks_complete", map[string]any{"id": id, "unrun_checks": []string{}, "outcome": "already_satisfied", "reason": "done before", "evidence": "the earlier commit"}); !refused {
+							t.Errorf("closed without checking the moved changes: %s", text)
+						}
+					}
+				} else {
+					writeTaskFile(t, filepath.Join(s.Repo, name), id+"\n")
+					git("-C", s.Repo, "add", name)
+				}
+				if tc.name == "stopped after the move" && len(calls) == 2 {
+					return 1, &box.LaunchRefused{Err: errors.New("the person pressed Ctrl-C")}
+				}
+				runWorkerGit(git, s.Repo, "commit", "-qm", "work\n\nCoop-Task: "+id, "--only", "--", name)
+				if id == "subject" {
+					own = append(own, forkspace.GitOut(s.Repo, "rev-parse", "HEAD"))
+					if tc.name == "between runs" && len(calls) == 1 {
+						return 1, &box.LaunchRefused{Err: errors.New("the computer went to sleep")}
+					}
+					if len(calls) == 1 || tc.name == "keeps moving" {
+						person()
+					}
+				}
+				if refused, text := callTaskTool(t, s.TaskTools, "tasks_append_log", map[string]any{"id": id, "entry": "Implemented the change and checked the resulting commit."}); refused {
+					t.Error(text)
+				}
+				if refused, text := callTaskTool(t, s.TaskTools, "tasks_complete", map[string]any{"id": id, "unrun_checks": []string{}}); refused {
+					t.Error(text)
+				}
+				if tc.name == "changed after its commit" && len(calls) == 1 {
+					writeTaskFile(t, filepath.Join(s.Repo, name), "later\n")
+				}
+				_, err := io.WriteString(s.Stdout, workDone)
+				return 0, err
 			}
-			if refused, text := callTaskTool(t, s.TaskTools, "tasks_complete", map[string]any{"id": id, "unrun_checks": []string{}}); refused {
-				t.Error(text)
+			run := func() (code int, out string, err error) {
+				c, _ := reviewOnlyControl(t, repo, "")
+				c.boxRun = work
+				out = captureStderr(t, func() {
+					code, err = c.Run(RunSpec{Repo: repo, Image: "fixture", Agent: "claude", Queues: []string{tasksRoot}, Sink: io.Discard, Continue: "coop loop claude", Rotation: rts("work")})
+				})
+				return code, out, err
 			}
-			_, err := io.WriteString(s.Stdout, workDone)
-			return 0, err
-		}
-		var code int
-		var err error
-		out := captureStderr(t, func() {
-			code, err = c.Run(RunSpec{Repo: repo, Image: "fixture", Agent: "claude", Queues: []string{tasksRoot}, Sink: io.Discard, Continue: "coop loop claude", Rotation: rts("work")})
+			state := func(id string) string {
+				item, ok, err := tasks.CurrentTask(queue, id)
+				if !ok || err != nil {
+					t.Fatal(id, err)
+				}
+				return item.State
+			}
+			if tc.name == "between runs" {
+				if code, out, err := run(); code != 1 || len(calls) != 1 {
+					t.Fatalf("first run = (%d, %v), calls %v\n%s", code, err, calls, out)
+				}
+				person()
+			}
+			if tc.name == "stopped after the move" {
+				if code, out, err := run(); code != 1 || len(calls) != 2 {
+					t.Fatalf("first run = (%d, %v), calls %v\n%s", code, err, calls, out)
+				}
+			}
+			code, out, err := run()
+			want := tasks.StateInProgress
+			if tc.done {
+				want = tasks.StateDone
+			}
+			if (code != 1) != tc.done || (err == nil) != tc.done || !slices.Equal(calls, tc.calls) || state("subject") != want || state("zeta") != tasks.StateDone {
+				t.Fatalf("run = (%d, %v), calls %v, subject is %s, zeta is %s\n%s", code, err, calls, state("subject"), state("zeta"), out)
+			}
+			item, _, _ := tasks.CurrentTask(queue, "subject")
+			log, err := os.ReadFile(filepath.Join(item.Dir, "log.md"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, commit := range own[:len(own)-1] {
+				if _, err := forkspace.GitOutErr(repo, "merge-base", "--is-ancestor", commit, "HEAD"); err == nil {
+					t.Errorf("the project got %s, which was never checked on its new commit", commit)
+				}
+				if strings.Count(string(log), "Its earlier commit "+commit+" was undone") != 1 {
+					t.Errorf("log.md does not name the undone commit %s once\n%s", commit, log)
+				}
+			}
+			if tc.done {
+				if forkspace.GitOut(repo, "show", "HEAD:subject.txt") != "subject" || forkspace.GitOut(repo, "show", "HEAD:person1.txt") != "mine" {
+					t.Error("the project lost the task's change or the person's commit")
+				}
+				return
+			}
+			for _, want := range []string{"Set aside subject", "The project moved from", "is not in the project and stays in the private checkout", "coop loop claude"} {
+				if !strings.Contains(strings.Join(strings.Fields(out), " "), want) {
+					t.Errorf("output lacks %q\n%s", want, out)
+				}
+			}
+			if got := forkspace.GitOut(repo, "log", "--format=%(trailers:key=Coop-Task,valueonly)"); strings.Contains(got, "subject") {
+				t.Errorf("unfinished work reached the project\n%s", got)
+			}
+			if strings.Contains(out, "cannot follow") == (tc.name == "keeps moving") {
+				t.Errorf("the cause does not tell a lost race from a checkout that cannot follow\n%s", out)
+			}
+			_, rest, ok := strings.Cut(out, "Uncommit it:")
+			if ok != (tc.name == "changed after its commit") {
+				t.Fatalf("the recovery command is shown: %v\n%s", ok, out)
+			}
+			if !ok {
+				return
+			}
+			command, _, _ := strings.Cut(strings.TrimSpace(rest), "\n")
+			if !strings.Contains(string(log), command) {
+				t.Errorf("log.md lacks the recovery command %q\n%s", command, log)
+			}
+			if out, err := exec.Command("sh", "-c", command).CombinedOutput(); err != nil {
+				t.Fatalf("%s: %v\n%s", command, err, out)
+			}
+			if code, out, err := run(); state("subject") != tasks.StateDone || len(calls) != len(tc.calls)+1 {
+				t.Fatalf("after the command: run = (%d, %v), calls %v, subject is %s\n%s", code, err, calls, state("subject"), out)
+			}
 		})
-		return code, out, err
-	}
-	state := func(id string) string {
-		item, ok, err := tasks.CurrentTask(queue, id)
-		if !ok || err != nil {
-			t.Fatal(id, err)
-		}
-		return item.State
-	}
-	check := func(when, other string, wantCalls ...string) (command string) {
-		t.Helper()
-		code, out, err := run()
-		if code != 1 || !errors.Is(err, ui.ErrReported) || !slices.Equal(calls, wantCalls) {
-			t.Fatalf("%s: run = (%d, %v), calls %v, want 1, a reported stop and %v\n%s", when, code, err, calls, wantCalls, out)
-		}
-		if state("subject") != tasks.StateInProgress || state(other) != tasks.StateDone {
-			t.Fatalf("%s: subject is %s, %s is %s\n%s", when, state("subject"), other, state(other), out)
-		}
-		for _, want := range []string{"Set aside subject", "The project moved from", "outside this task", "Continue:", "coop loop claude"} {
-			if !strings.Contains(out, want) {
-				t.Errorf("%s: output lacks %q\n%s", when, want, out)
-			}
-		}
-		_, rest, ok := strings.Cut(out, "Uncommit it:")
-		if !ok {
-			t.Fatalf("%s: no recovery command\n%s", when, out)
-		}
-		command, _, _ = strings.Cut(strings.TrimSpace(rest), "\n")
-		item, _, _ := tasks.CurrentTask(queue, "subject")
-		log, err := os.ReadFile(filepath.Join(item.Dir, "log.md"))
-		if err != nil || !strings.Contains(string(log), command) {
-			t.Errorf("%s: log.md lacks the recovery command %q (%v)\n%s", when, command, err, log)
-		}
-		return command
-	}
-	check("person's commit", "zeta", "subject", "zeta")
-	add("third")
-	command := check("later run", "third", "subject", "zeta", "third")
-
-	if out, err := exec.Command("sh", "-c", command).CombinedOutput(); err != nil {
-		t.Fatalf("%s: %v\n%s", command, err, out)
-	}
-	code, out, err := run()
-	if state("subject") != tasks.StateDone || len(calls) != 4 {
-		t.Fatalf("after the command: run = (%d, %v), calls %v, subject is %s\n%s", code, err, calls, state("subject"), out)
-	}
-	for _, name := range []string{"subject.txt", "person.txt", "zeta.txt", "third.txt"} {
-		if forkspace.GitOut(repo, "show", "HEAD:"+name) == "" {
-			t.Errorf("the project lost %s", name)
-		}
 	}
 }
 
