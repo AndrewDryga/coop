@@ -875,6 +875,32 @@ func noteTaskStop(task tasks.QueuedTask, note string) {
 	}
 }
 
+// printParkedWork says why a task's private checkout cannot follow the project to its new commit, on
+// the terminal and in the task's log.md, with the command that lets it. The commits stay private:
+// coop never merges them over a commit it did not check.
+func printParkedWork(assigned tasks.QueuedTask, title, repo string, parked *box.ParkedWork, continueCmd string) error {
+	head, own := forkspace.GitOut(repo, "rev-parse", "HEAD"), forkspace.GitOut(parked.Dir, "rev-parse", "HEAD")
+	short := func(sha string) string { return sha[:min(len(sha), 12)] }
+	cause := fmt.Sprintf("The project moved from %s to %s outside this task, and the task's private checkout cannot follow: %v.",
+		short(parked.Base), short(head), parked.Err)
+	rows := [][2]string{{"Task:", "coop tasks path " + assigned.Item.ID}, {"Checkout:", ui.SafeInline(parked.Dir)}}
+	if _, err := forkspace.GitOutErr(repo, "merge-base", "--is-ancestor", parked.Base, head); err == nil && own != "" && own != parked.Base {
+		cause = fmt.Sprintf("The project moved from %s to %s outside this task. Its own commit %s is not in the project and stays in the private checkout.",
+			short(parked.Base), short(head), short(own))
+		if fix := parked.Uncommit(); fix != "" {
+			rows = append(rows, [2]string{"Uncommit it:", fix})
+		}
+	}
+	rows = append(rows, [2]string{"Continue:", continueCmd})
+	note := "loop set this task aside: " + cause
+	for _, row := range rows[1:] {
+		note += "\n" + row[0] + " " + row[1]
+	}
+	noteTaskStop(assigned, note)
+	ui.Alert("Set aside "+title, wrappedLoopText(cause, 6), rows...)
+	return ui.Reported(fmt.Errorf("task %s: %w", assigned.Item.ID, parked))
+}
+
 // capitalize upper-cases the first rune of a sentence fragment, so a detail can open a line.
 func capitalize(s string) string {
 	if s == "" {

@@ -349,7 +349,7 @@ func (d *workerDraft) open(ctx context.Context, parent string, id forkspace.Iden
 		}
 		if d.edits != nil {
 			if err := d.edits.advanceLocal(ctx, d.record.Base, head); err != nil {
-				return nil, err
+				return nil, &ParkedWork{Dir: dir, Base: d.record.Base, Err: err}
 			}
 		}
 		d.record.Base = head

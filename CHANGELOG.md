@@ -5,6 +5,7 @@
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
 - **Set up a project with one approval.** The Mac app's **Copy a setup prompt for your agent** now carries the agent through the whole setup. Its proposal covers the box image, services, merge gate, dev server, loop reviews and commits. After your approval the agent builds the box, runs the project's checks in it, files the failures it does not own as tasks and commits the setup. It used to stop after writing the first files. Access approvals, logins and pushes stay with you.
+- **Keep `coop loop` working when you commit during a task.** A commit you make in the project while a task runs no longer stops the whole loop. co:op sets that task aside with its work kept, does the other tasks, and prints the command that lets the next run finish it.
 - **See when a worker's clock is wrong.** `coop sessions connect` now says that the worker's clock is ahead of the controller's. It used to report only that every command's lease had expired.
 - **Spend less of an agent's context on task lists.** `tasks_list` answers in the box are about a quarter smaller, and task text keeps `<`, `>` and `&` instead of codes such as `\u003c`.
 - **Know which side to update when a worker and its controller do not match.** `coop sessions connect` now says `update co:op on the worker` or `update the controller`, and prints the reason a controller gives when it refuses a poll instead of only `HTTP 400`.

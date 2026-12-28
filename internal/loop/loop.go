@@ -897,13 +897,15 @@ func (c *Control) Run(spec RunSpec) (exit int, result error) {
 		hostHead               string
 	}{}
 	noChangeAuthority := tasks.NoChangeCompletionAuthority{QueueRoots: hosts, LoopCommits: map[string]string{}}
-	waitingApprovals := map[string]bool{}
+	// Tasks only a person can move on. The run leaves them in progress and takes other tasks.
+	setAside := map[string]bool{}
+	var setAsideErr error
 	defer func() {
-		if len(waitingApprovals) > 0 {
+		if len(setAside) > 0 {
 			if exit == 0 {
 				exit = 1
 			}
-			result = errors.Join(result, box.ErrLocalApproval)
+			result = errors.Join(result, setAsideErr)
 		}
 	}()
 	completedThisRun := map[string]bool{}
@@ -1172,7 +1174,7 @@ reviewAgain:
 				return 1, fmt.Errorf("settle the tasks that wait for other tasks: %w", waitErr)
 			}
 			printSettledWaits(settledWaits)
-			assignment, assignErr := tasks.AssignLoopTaskExcept(hosts, owner, onlyID, waitingApprovals)
+			assignment, assignErr := tasks.AssignLoopTaskExcept(hosts, owner, onlyID, setAside)
 			if assignErr != nil {
 				return 1, assignErr
 			}
@@ -1244,6 +1246,17 @@ reviewAgain:
 					worker, err = c.beginLocalWorker(iterCtx, repo, assigned, hosts, lease, reviewPlan, noChangeAuthority)
 				} else {
 					worker, err = c.beginForkWorker(iterCtx, repo, forkName, assigned.Item.ID, hosts)
+				}
+				if parked := new(box.ParkedWork); errors.As(err, &parked) {
+					stopErr := errors.Join(printParkedWork(assigned, active, repo, parked, continueCmd), lease.Release())
+					if lease.Reopen != nil || resumingPendingReview || reviewingReservedQueue {
+						return 1, stopErr
+					}
+					setAside[filepath.Join(assigned.Root, assigned.Item.ID)] = true
+					setAsideErr = errors.Join(setAsideErr, stopErr)
+					current.needsHost = "its private checkout cannot follow the project"
+					limit.handOff(current)
+					continue
 				}
 				if err != nil {
 					return 1, errors.Join(err, lease.Release())
@@ -2142,11 +2155,23 @@ reviewAgain:
 					if publishErr != nil {
 						releaseErr := errors.Join(worker.park(), lease.Release(), windows.Close())
 						refRelease()
-						if publishErr == box.ErrLocalApproval && releaseErr == nil && lease.Reopen == nil && !resumingPendingReview && !reviewingReservedQueue {
+						moved := errors.Is(publishErr, tasks.ErrRefAuthorityMoved) && resumed == nil
+						if moved {
+							publishErr = printParkedWork(assigned, active, repo, &box.ParkedWork{Dir: worker.source, Base: worker.base, Err: publishErr}, continueCmd)
+						}
+						if (moved || publishErr == box.ErrLocalApproval) && releaseErr == nil && lease.Reopen == nil && !resumingPendingReview && !reviewingReservedQueue {
 							if resumed == nil {
 								c.recordStage(repo, runid, "work", "pending", rot.Active(), iterStart, code, retries, 0, iterHead, hosts, nil, nil, res)
 							}
-							waitingApprovals[baselineKey] = true
+							setAside[baselineKey] = true
+							if !errors.Is(setAsideErr, publishErr) {
+								setAsideErr = errors.Join(setAsideErr, publishErr)
+							}
+							if moved {
+								current.needsHost = "its private checkout cannot follow the project"
+								limit.handOff(current)
+								continue
+							}
 							current.needsHost = box.ErrLocalApproval.Error()
 							limit.handOff(current)
 							ui.Note("Waiting for coop approve on %s.", cleanDiagnosticLine(current.title))

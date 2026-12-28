@@ -14,6 +14,26 @@ import (
 	"github.com/AndrewDryga/coop/internal/hostsurface"
 )
 
+// ParkedWork reports a parked assignment that could not follow the project from
+// Base to its new commit. Dir is the private checkout, which keeps all its work.
+type ParkedWork struct {
+	Dir, Base string
+	Err       error
+}
+
+func (e *ParkedWork) Error() string { return e.Err.Error() }
+func (e *ParkedWork) Unwrap() error { return e.Err }
+
+// Uncommit is the command that turns the checkout's own commits back into staged changes, so the
+// next run can bring the checkout to the project's new commit. It is empty for a path that cannot
+// be shown as one line of shell.
+func (e *ParkedWork) Uncommit() string {
+	if !shellPlain(e.Dir) {
+		return ""
+	}
+	return "git -C " + shellQuote(e.Dir) + " reset --soft " + e.Base
+}
+
 // A parked assignment can follow a dependency without resetting its worktree.
 // Record the exact incoming files before touching the private checkout. On
 // restart each path must still be at one of the two recorded versions.
