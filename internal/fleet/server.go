@@ -195,7 +195,8 @@ func (c *Controller) poll(w http.ResponseWriter, r *http.Request) {
 	}
 	p, err := workerproto.DecodePoll(b)
 	if err != nil {
-		w.WriteHeader(400)
+		// The worker prints this: it is where a person learns which side to update.
+		answer(w, 400, map[string]any{"error": map[string]string{"code": "invalid_poll", "detail": err.Error()}})
 		return
 	}
 	if p.Worker.ID != id {

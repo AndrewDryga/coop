@@ -781,3 +781,32 @@ func TestCanonicalControllerIsOneSpellingOfAnOrigin(t *testing.T) {
 		}
 	}
 }
+
+func TestARefusedPollSaysWhatTheControllerAnswered(t *testing.T) {
+	var body atomic.Value
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = io.WriteString(w, body.Load().(string))
+	}))
+	defer server.Close()
+	transport, err := newHTTPTransport(server.URL, server.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	const status = "controller worker control plane returned HTTP 400"
+	for answer, want := range map[string]string{
+		`{"error":{"code":"invalid_poll","detail":"the worker speaks worker protocol 2 and the controller speaks 3: update co:op on the worker"}}`: status + ": the worker speaks worker protocol 2 and the controller speaks 3: update co:op on the worker",
+		`{"error":{"code":"unauthorized"}}`:                     status + ": unauthorized",
+		`{"error":{"code":"x","detail":"clear\u001b[2J"}}`:      status,
+		`{"error":"` + strings.Repeat("x", 600) + `"}`:          status,
+		`{"error":{"code":"` + strings.Repeat("x", 600) + `"}}`: status,
+		`<html>bad gateway</html>`:                              status,
+		"":                                                      status,
+	} {
+		body.Store(answer)
+		_, err := transport.Poll(t.Context(), workerproto.Poll{Version: workerproto.Version, PollRef: "poll:worker-a:1", Worker: hello(time.Now())})
+		if err == nil || err.Error() != want {
+			t.Errorf("answer %.80q: error = %v, want %q", answer, err, want)
+		}
+	}
+}

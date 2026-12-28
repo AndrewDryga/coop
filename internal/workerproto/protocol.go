@@ -10,6 +10,7 @@ import (
 	"io"
 	"regexp"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -159,7 +160,10 @@ func (r CommandResult) Validate() error { return r.validate() }
 func DecodePoll(document []byte) (Poll, error) {
 	var poll Poll
 	if err := decodeStrict(document, &poll); err != nil {
-		return Poll{}, fmt.Errorf("invalid worker poll: %w", err)
+		if version := declaredVersion(document); version != Version {
+			return Poll{}, versionMismatch(version, Version)
+		}
+		return Poll{}, fmt.Errorf("invalid worker poll: %w%s", err, updateForUnknownField(err, updateController))
 	}
 	if err := poll.Validate(); err != nil {
 		return Poll{}, err
@@ -170,7 +174,10 @@ func DecodePoll(document []byte) (Poll, error) {
 func DecodeResponse(document []byte) (Response, error) {
 	var response Response
 	if err := decodeStrict(document, &response); err != nil {
-		return Response{}, fmt.Errorf("invalid worker response: %w", err)
+		if version := declaredVersion(document); version != Version {
+			return Response{}, versionMismatch(Version, version)
+		}
+		return Response{}, fmt.Errorf("invalid worker response: %w%s", err, updateForUnknownField(err, updateWorker))
 	}
 	if err := response.Validate(); err != nil {
 		return Response{}, err
@@ -178,9 +185,44 @@ func DecodeResponse(document []byte) (Response, error) {
 	return response, nil
 }
 
+// What a person updates when the two sides differ: a worker and its controller are upgraded apart.
+const (
+	updateWorker     = "update co:op on the worker"
+	updateController = "update the controller"
+)
+
+func versionMismatch(worker, controller int) error {
+	older := updateWorker
+	if controller < worker {
+		older = updateController
+	}
+	return fmt.Errorf("the worker speaks worker protocol %d and the controller speaks %d: %s", worker, controller, older)
+}
+
+// declaredVersion reads the version of a document this build cannot decode, since another version's
+// fields fail the strict decoder before its version is seen. A document that names none counts as ours.
+func declaredVersion(document []byte) int {
+	header := struct {
+		Version int `json:"version"`
+	}{Version}
+	if len(document) > MaxDocumentBytes || json.Unmarshal(document, &header) != nil {
+		return Version
+	}
+	return header.Version
+}
+
+// updateForUnknownField names the side to update when the other one sent a field this one predates.
+// encoding/json gives that refusal no type.
+func updateForUnknownField(err error, update string) string {
+	if strings.Contains(err.Error(), "unknown field") {
+		return ": " + update
+	}
+	return ""
+}
+
 func (p Poll) Validate() error {
 	if p.Version != Version {
-		return fmt.Errorf("unsupported worker protocol version %d", p.Version)
+		return versionMismatch(p.Version, Version)
 	}
 	if err := reference(p.PollRef, 256, "poll_ref"); err != nil {
 		return err
@@ -209,7 +251,7 @@ func (p Poll) Validate() error {
 
 func (r Response) Validate() error {
 	if r.Version != Version {
-		return fmt.Errorf("unsupported worker protocol version %d", r.Version)
+		return versionMismatch(Version, r.Version)
 	}
 	if err := reference(r.PollRef, 256, "poll_ref"); err != nil {
 		return err
@@ -367,8 +409,11 @@ func (c Command) validate() error {
 			return err
 		}
 	}
-	if c.PlacementGeneration <= 0 || c.CommandVersion != Version || c.LeaseExpiresAt.IsZero() {
-		return errors.New("invalid command generation, version, or lease")
+	if c.CommandVersion != Version {
+		return versionMismatch(Version, c.CommandVersion)
+	}
+	if c.PlacementGeneration <= 0 || c.LeaseExpiresAt.IsZero() {
+		return errors.New("invalid command generation or lease")
 	}
 	if !slices.Contains(commandKinds, c.Kind) || !boundedObject(c.Payload) {
 		return errors.New("invalid command kind or payload")

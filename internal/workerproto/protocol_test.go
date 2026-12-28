@@ -209,3 +209,45 @@ func TestWorkerProtocolAcceptsOnlyTheAPIRequestCommand(t *testing.T) {
 		}
 	}
 }
+
+// A worker and its controller are upgraded apart, so a refused pair says which side to update.
+func TestIncompatibleWorkerAndControllerNameTheSideToUpdate(t *testing.T) {
+	document, err := os.ReadFile(filepath.Join("..", "..", "testdata", "protocol", "coop-worker-v2.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fixture struct {
+		Poll     json.RawMessage `json:"poll"`
+		Response json.RawMessage `json:"response"`
+	}
+	if err := json.Unmarshal(document, &fixture); err != nil {
+		t.Fatal(err)
+	}
+	poll := func(raw string) error { _, err := DecodePoll([]byte(raw)); return err }
+	response := func(raw string) error { _, err := DecodeResponse([]byte(raw)); return err }
+	for name, test := range map[string]struct {
+		decode   func(string) error
+		document json.RawMessage
+		version  string
+		want     string
+	}{
+		"newer controller":               {response, fixture.Response, `"version": 3`, "the worker speaks worker protocol 2 and the controller speaks 3: update co:op on the worker"},
+		"newer controller, new field":    {response, fixture.Response, `"version": 3, "drain": true`, "the worker speaks worker protocol 2 and the controller speaks 3: update co:op on the worker"},
+		"older controller":               {response, fixture.Response, `"version": 1`, "the worker speaks worker protocol 2 and the controller speaks 1: update the controller"},
+		"same version, controller field": {response, fixture.Response, `"version": 2, "drain": true`, `unknown field "drain": update co:op on the worker`},
+		"newer worker, new field":        {poll, fixture.Poll, `"version": 3, "drain": true`, "the worker speaks worker protocol 3 and the controller speaks 2: update the controller"},
+		"older worker":                   {poll, fixture.Poll, `"version": 1`, "the worker speaks worker protocol 1 and the controller speaks 2: update co:op on the worker"},
+		"same version, worker field":     {poll, fixture.Poll, `"version": 2, "drain": true`, `unknown field "drain": update the controller`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			err := test.decode(strings.Replace(string(test.document), `"version": 2`, test.version, 1))
+			if err == nil || !strings.HasSuffix(err.Error(), test.want) {
+				t.Fatalf("error = %v, want it to end with %q", err, test.want)
+			}
+		})
+	}
+	command := strings.Replace(string(fixture.Response), `"command_version": 2`, `"command_version": 3`, 1)
+	if err := response(command); err == nil || !strings.HasSuffix(err.Error(), "update co:op on the worker") {
+		t.Fatalf("newer command = %v", err)
+	}
+}

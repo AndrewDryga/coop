@@ -4,8 +4,10 @@ import (
 	"context"
 	"crypto/sha256"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -194,5 +196,22 @@ func TestControllerConnector(t *testing.T) {
 	poll.CommandResults = nil
 	if _, err = second.Poll(context.Background(), poll); err == nil {
 		t.Fatal("revoked worker admitted")
+	}
+}
+
+// The worker prints the refusal, so a version it does not share with the controller must name the
+// side to update instead of a bare HTTP 400.
+func TestARefusedPollNamesTheSideToUpdate(t *testing.T) {
+	c, err := fleet.Open(filepath.Join(t.TempDir(), "controller"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	request := httptest.NewRequest(http.MethodPost, "/v1/coop-workers/poll", strings.NewReader(`{"version":3,"drain":true}`))
+	request.TLS = &tls.ConnectionState{VerifiedChains: [][]*x509.Certificate{{workertls.NewCA(t).Certificate}}}
+	response := httptest.NewRecorder()
+	c.Server("").Handler.ServeHTTP(response, request)
+	if response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), "the worker speaks worker protocol 3 and the controller speaks 2: update the controller") {
+		t.Fatalf("refused poll = %d %s", response.Code, response.Body)
 	}
 }

@@ -170,7 +170,7 @@ func (t *HTTPTransport) poll(ctx context.Context, poll workerproto.Poll) (worker
 	}
 	mediaType := strings.TrimSpace(strings.Split(response.Header.Get("Content-Type"), ";")[0])
 	if response.StatusCode != http.StatusOK {
-		return workerproto.Response{}, fmt.Errorf("controller worker control plane returned HTTP %d", response.StatusCode)
+		return workerproto.Response{}, fmt.Errorf("controller worker control plane returned HTTP %d%s", response.StatusCode, controllerReason(body))
 	}
 	if !strings.EqualFold(mediaType, "application/json") {
 		return workerproto.Response{}, errors.New("controller worker response is not JSON")
@@ -180,6 +180,25 @@ func (t *HTTPTransport) poll(ctx context.Context, poll workerproto.Poll) (worker
 		t.machineReports.Store(response.Header.Get("X-Coop-Machine-Report") == "1")
 	}
 	return reply, err
+}
+
+// controllerReason is what a controller says in the {"error":{"code","detail"}} body of a refused
+// poll, such as which side speaks an older protocol. It reaches a terminal, so it is one plain line.
+func controllerReason(body []byte) string {
+	var document struct {
+		Error struct{ Code, Detail string }
+	}
+	if json.Unmarshal(body, &document) != nil {
+		return ""
+	}
+	reason := document.Error.Detail
+	if reason == "" {
+		reason = document.Error.Code
+	}
+	if reason == "" || len(reason) > 512 || strings.ContainsFunc(reason, func(r rune) bool { return r < ' ' || r > '~' }) {
+		return ""
+	}
+	return ": " + reason
 }
 
 // FetchJobSourceGrant obtains an uncached, job-bound Contents:read grant. The response
