@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-// Projects that pin their tools for mise, nvm or nodenv get the same offer as a
+// Projects that pin their tools for mise, nvm, nodenv or corepack get the same offer as a
 // .tool-versions line, because the box installs nothing from those files.
 func TestToolchainsReadOtherVersionFiles(t *testing.T) {
 	for name, tc := range map[string]struct {
@@ -31,6 +31,13 @@ func TestToolchainsReadOtherVersionFiles(t *testing.T) {
 		"go.mod where mise is loose": {map[string]string{"go.mod": "module x\ngo 1.26.1\n", "mise.toml": "[tools]\ngo = \"1.26\"\n"}, []string{"Go: golang 1.26.1 (mise.toml golang 1.26)"}},
 		"mise lists several":         {map[string]string{"mise.toml": "[tools]\npython = [\"3.12.4\", \"3.11.9\"]\n"}, []string{"Python: python <version> (mise.toml python )"}},
 		"an Elixir build":            {map[string]string{"mix.exs": "", "mise.toml": "[tools]\nelixir = \"1.19.4-otp-28\"\nerlang = \"28.1\"\n"}, []string{"Elixir: erlang <version>, elixir 1.19.4-otp-28 (mise.toml erlang 28.1) (mise.toml elixir 1.19.4-otp-28)"}},
+		"pnpm": {map[string]string{"package.json": `{"packageManager":"pnpm@9.15.0+sha512.76e2379760a4328ec4415815bcd6628dee727af3779aaa4c914e3944156c4299921a89f976381ee107d41f12cfa4b66681ca9c718f0668fa0831ed4c6d8ba56c"}`, "pnpm-lock.yaml": ""},
+			[]string{"pnpm: pnpm 9.15.0 (package.json pnpm 9.15.0)"}},
+		"Yarn":                         {map[string]string{"package.json": `{"packageManager":"yarn@4.5.3"}`}, []string{"Yarn: yarn 4.5.3 (package.json yarn 4.5.3)"}},
+		"a lock file alone":            {map[string]string{"package.json": "{}", "yarn.lock": ""}, []string{"Yarn: yarn <version>"}},
+		"npm":                          {map[string]string{"package.json": `{"packageManager":"npm@11.0.0"}`, "package-lock.json": ""}, nil},
+		"a package manager to pin":     {map[string]string{"package.json": `{"packageManager":"pnpm@9.15.0; touch x"}`}, nil},
+		"pnpm on the person's machine": {map[string]string{"pnpm-lock.yaml": "", ".tool-versions": "pnpm system\n"}, []string{"pnpm: pnpm <version> [pnpm system]"}},
 	} {
 		dir := t.TempDir()
 		for file, body := range tc.files {

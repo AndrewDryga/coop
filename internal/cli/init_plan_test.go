@@ -1079,22 +1079,22 @@ func TestInitPlanNamesTheToolVersionsLineToChange(t *testing.T) {
 	}
 }
 
-// A project that pins its tools for nvm or mise is offered the same versions for the box.
+// A project that pins its tools for nvm, corepack or mise is offered the same versions for the box.
 // A tool is no language, so the plan says the box lacks it and not that agents cannot build it.
 func TestInitPlanOffersPinsFromOtherVersionFiles(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	hermeticGit(t)
 	a, _ := planFixture{agent: "claude", files: map[string]string{
-		"package.json": "{}", ".nvmrc": "v20.11.1\n", "go.mod": "module x\n",
+		"package.json": `{"packageManager":"pnpm@9.15.0"}`, ".nvmrc": "v20.11.1\n", "go.mod": "module x\n",
 		"mise.toml": "[tools]\ngo = \"1.26.5\"\n\"npm:prettier\" = \"3\"\n",
 	}}.build(t)
 	var plan initPlanJSON
 	if code := runInitJSON(t, a, []string{"--plan", "--json"}, &plan); code != 0 {
 		t.Fatalf("plan exit = %d", code)
 	}
-	want := initQuestionJSON{ID: "tools", Option: "--pin-tools", Headline: "This project's box has no Go toolchain or Node.js 20.11.1",
-		Detail: "The box has no Go toolchain or Node.js 20.11.1. co:op can add `golang 1.26.5`, `nodejs 20.11.1` to .tool-versions and write the box's Dockerfile, which coop build then builds." +
-			" mise.toml names `golang 1.26.5`. .nvmrc names `nodejs 20.11.1`. The box has Node.js 26."}
+	want := initQuestionJSON{ID: "tools", Option: "--pin-tools", Headline: "This project's box has no Go toolchain, Node.js 20.11.1, or pnpm",
+		Detail: "The box has no Go toolchain, Node.js 20.11.1, or pnpm. co:op can add `golang 1.26.5`, `nodejs 20.11.1`, `pnpm 9.15.0` to .tool-versions and write the box's Dockerfile, which coop build then builds." +
+			" mise.toml names `golang 1.26.5`. .nvmrc names `nodejs 20.11.1`. The box has Node.js 26. package.json names `pnpm 9.15.0`."}
 	if len(plan.Questions) != 1 || plan.Questions[0] != want {
 		t.Errorf("questions = %+v, want %+v", plan.Questions, want)
 	}
@@ -1108,7 +1108,7 @@ func TestInitPlanOffersPinsFromOtherVersionFiles(t *testing.T) {
 			written = *ch.After
 		}
 	}
-	if written != "golang 1.26.5\nnodejs 20.11.1\n" {
+	if written != "golang 1.26.5\nnodejs 20.11.1\npnpm 9.15.0\n" {
 		t.Errorf("--pin-tools plans %q", written)
 	}
 }

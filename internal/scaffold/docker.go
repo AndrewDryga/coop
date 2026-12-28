@@ -35,6 +35,7 @@ var toolSystemDeps = map[string][]string{
 	"rust": {"build-essential"}, // cargo shells out to a linker
 	// Release archives that need a verifier or an extractor beyond the base.
 	"terraform": {"gnupg"}, // the plugin checks HashiCorp's signature
+	"yarn":      {"gnupg"}, // and this one Yarn's
 	// Downloaded binaries that load a library the base lacks: .NET aborts at start without ICU. The
 	// library's own package name carries its version, which moves with Debian; the -dev name does not.
 	"dotnet":      {"libicu-dev"},

@@ -107,6 +107,11 @@ func TestAsdfDockerfileFitsThePinnedToolchain(t *testing.T) {
 		want:    []string{"libicu-dev"},
 		notWant: []string{"build-essential"},
 	}, {
+		name:    "yarn verifies its download",
+		tools:   []string{"yarn"},
+		want:    []string{"gnupg"},
+		notWant: []string{"build-essential"},
+	}, {
 		name:  "a binary-download toolchain needs nothing extra",
 		tools: []string{"golang", "kubectl"},
 		// The universal base only — no compiler, no interpreter, no seed step.

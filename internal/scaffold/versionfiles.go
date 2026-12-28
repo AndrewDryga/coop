@@ -1,6 +1,7 @@
 package scaffold
 
 import (
+	"encoding/json"
 	"os"
 	"regexp"
 	"slices"
@@ -10,7 +11,7 @@ import (
 )
 
 // The box installs tools from the root .tool-versions alone. A project that pins its tools for mise,
-// nvm or nodenv instead ran whatever the box had, so setup reads those files too, to
+// nvm, nodenv or corepack instead ran whatever the box had, so setup reads those files too, to
 // offer the same pins as .tool-versions lines. They are read and never run.
 
 // BoxNodeMajor is the Node.js release line in Coop's box. internal/box pins the image, and a test
@@ -98,17 +99,29 @@ func MiseLeftovers(repo string, offered []Toolchain) (file string, tools []strin
 	return mise.name, tools, mise.bad
 }
 
-// nodeTool is a Node.js version the project names and the box lacks.
+// nodeTool is a Node.js version or package manager the project names and the box lacks.
 type nodeTool struct {
-	name string // as coop init names it: "Node.js 20"
+	name string // as coop init names it: "Node.js 20", "pnpm"
 	NamedVersion
 }
 
-// nodeTools lists them.
+// nodeTools lists them. The box's npm comes with its Node.js; it has no pnpm, Yarn or corepack.
 func nodeTools(repo string, mise miseFile) []nodeTool {
 	var out []nodeTool
 	if node := nodeVersion(repo, mise); node.Version != "" {
 		out = append(out, nodeTool{"Node.js " + node.Version, node})
+	}
+	for _, manager := range []struct{ name, tool, lock string }{{"pnpm", "pnpm", "pnpm-lock.yaml"}, {"Yarn", "yarn", "yarn.lock"}} {
+		named := packageManager(repo, manager.tool)
+		if version, ok := mise.tools[manager.tool]; ok && named.Tool == "" {
+			named = NamedVersion{mise.name, manager.tool, version}
+		}
+		if named.Tool == "" && regularFile(repo, manager.lock) {
+			named = NamedVersion{Tool: manager.tool}
+		}
+		if named.Tool != "" {
+			out = append(out, nodeTool{manager.name, named})
+		}
 	}
 	return out
 }
@@ -143,6 +156,31 @@ func nodeVersion(repo string, mise miseFile) NamedVersion {
 		if v.Version != "" {
 			return NamedVersion{}
 		}
+	}
+	return NamedVersion{}
+}
+
+var packageManagerSpec = regexp.MustCompile(`^(pnpm|yarn)@([0-9]+\.[0-9]+\.[0-9]+)(?:\+[A-Za-z0-9.]+)?$`)
+
+// packageManager is the exact version package.json's packageManager names, when it names tool.
+func packageManager(repo, tool string) NamedVersion {
+	root, err := os.OpenRoot(repo)
+	if err != nil {
+		return NamedVersion{}
+	}
+	defer root.Close()
+	data, err := readRegular(root, "package.json", "package.json")
+	if err != nil {
+		return NamedVersion{}
+	}
+	var manifest struct {
+		PackageManager string `json:"packageManager"`
+	}
+	if json.Unmarshal(data, &manifest) != nil {
+		return NamedVersion{}
+	}
+	if m := packageManagerSpec.FindStringSubmatch(manifest.PackageManager); m != nil && m[1] == tool {
+		return NamedVersion{"package.json", tool, m[2]}
 	}
 	return NamedVersion{}
 }
