@@ -713,29 +713,26 @@ func (s *Service) Start(parent context.Context) error {
 	}
 	s.starting = true
 	s.mu.Unlock()
-	if err := s.ensureRunner(); err != nil {
+	fail := func(err error) error {
 		s.mu.Lock()
 		s.starting = false
 		s.mu.Unlock()
 		return err
+	}
+	if err := s.ensureRunner(); err != nil {
+		return fail(err)
 	}
 	if s.rt.Name == "docker" || s.rt.AppleReady() {
 		s.measureRuntimeMachine(parent)
 	}
 	sessions, err := s.store.ListSessionsForRecovery(parent)
 	if err != nil {
-		s.mu.Lock()
-		s.starting = false
-		s.mu.Unlock()
-		return err
+		return fail(err)
 	}
 	quarantined := make(map[string]struct{})
 	retired, err := s.store.RetiredQuarantinedSessions(parent)
 	if err != nil {
-		s.mu.Lock()
-		s.starting = false
-		s.mu.Unlock()
-		return err
+		return fail(err)
 	}
 	skipRuntimeRecovery := make(map[string]struct{}, len(retired))
 	s.historicalMu.Lock()
@@ -765,10 +762,7 @@ func (s *Service) Start(parent context.Context) error {
 				skipRuntimeRecovery[sessions[index].ID] = struct{}{}
 				continue
 			}
-			s.mu.Lock()
-			s.starting = false
-			s.mu.Unlock()
-			return fmt.Errorf("bind remote session %s workspace authority: %w", sessions[index].ID, bindErr)
+			return fail(fmt.Errorf("bind remote session %s workspace authority: %w", sessions[index].ID, bindErr))
 		}
 		// Rebuild this preserving fence before startup can schedule or admit
 		// work. Its still-valid workspace must never make the old warm box reusable.
@@ -792,10 +786,7 @@ func (s *Service) Start(parent context.Context) error {
 	s.quarantineMu.Unlock()
 	cleanupTurns, err := s.store.ListRuntimeCleanupTurns(parent)
 	if err != nil {
-		s.mu.Lock()
-		s.starting = false
-		s.mu.Unlock()
-		return err
+		return fail(err)
 	}
 	reaper, canReap := s.runner.(sessionRunnerTurnReaper)
 	byID := make(map[string]session.Session, len(sessions))
@@ -811,10 +802,7 @@ func (s *Service) Start(parent context.Context) error {
 		}
 	}
 	if needsReaper && !canReap {
-		s.mu.Lock()
-		s.starting = false
-		s.mu.Unlock()
-		return errors.New("startup recovery cannot prove interrupted runtime cleanup")
+		return fail(errors.New("startup recovery cannot prove interrupted runtime cleanup"))
 	}
 	var reapErrors []error
 	reapFailures := 0
@@ -858,24 +846,15 @@ func (s *Service) Start(parent context.Context) error {
 		if omitted := reapFailures - len(reapErrors); omitted > 0 {
 			reapErrors = append(reapErrors, fmt.Errorf("%d additional runtime cleanup failures", omitted))
 		}
-		s.mu.Lock()
-		s.starting = false
-		s.mu.Unlock()
-		return fmt.Errorf("startup runtime cleanup failed: %w", errors.Join(reapErrors...))
+		return fail(fmt.Errorf("startup runtime cleanup failed: %w", errors.Join(reapErrors...)))
 	}
 	if _, err := s.store.ReconcileInterruptedTurns(parent, append(retired, quarantinedIDs...)...); err != nil {
-		s.mu.Lock()
-		s.starting = false
-		s.mu.Unlock()
-		return err
+		return fail(err)
 	}
 	// Only live sessions from here on: a discarded one has no runtime to prove and nothing to run.
 	sessions, err = s.store.ListLiveSessionsForRecovery(parent, nil)
 	if err != nil {
-		s.mu.Lock()
-		s.starting = false
-		s.mu.Unlock()
-		return err
+		return fail(err)
 	}
 	// Startup does not synchronously scan every historical runtime. Remember
 	// the exact pre-existing sessions instead: the janitor handles the idle
