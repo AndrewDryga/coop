@@ -867,6 +867,18 @@ func TestSessionFilesFollowSubprojectBlockAndUnblock(t *testing.T) {
 	}
 }
 
+func checkCompletionPending(t *testing.T, sess *session, state string, pending bool) {
+	t.Helper()
+	for _, text := range []string{
+		sess.mustCall("tasks_get", map[string]any{"id": "work"}),
+		sess.mustCall("tasks_list", map[string]any{"query": "work", "state": state}),
+	} {
+		if !strings.Contains(text, `"state": "`+state+`"`) || strings.Contains(text, `"completion_pending": true`) != pending {
+			t.Fatalf("want %s, completion pending %v: %s", state, pending, text)
+		}
+	}
+}
+
 func TestDeferredSessionCompletion(t *testing.T) {
 	for _, scenario := range []string{"publish", "folder", "folder changed", "evidence", "reclaim", "replace", "refused save", "other commit"} {
 		t.Run(scenario, func(t *testing.T) {
@@ -930,12 +942,14 @@ func TestDeferredSessionCompletion(t *testing.T) {
 			request := map[string]any{"id": "work", "unrun_checks": []string{}}
 			if scenario == "refused save" {
 				sess.mustRefuse("tasks_complete", request)
+				checkCompletionPending(t, sess, "in_progress", false)
 				sess.mustCall("tasks_append_log", map[string]any{"id": "work", "entry": "## still available"})
 				return
 			}
-			if text := sess.mustCall("tasks_complete", request); !strings.Contains(text, "stays open") || saved.Head != tip {
+			if text := sess.mustCall("tasks_complete", request); !strings.Contains(text, "Completion pending") || !strings.Contains(text, "when the session exits") || !strings.Contains(text, "stays open") || saved.Head != tip {
 				t.Fatalf("request: %s %+v", text, saved)
 			}
+			checkCompletionPending(t, sess, "in_progress", true)
 			if err := os.WriteFile(filepath.Join(slot, proof), []byte("late"), 0600); err != nil {
 				t.Fatal(err)
 			}
@@ -960,7 +974,9 @@ func TestDeferredSessionCompletion(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			newSession(t, resumed).mustRefuse("tasks_claim", args)
+			reopened := newSession(t, resumed)
+			checkCompletionPending(t, reopened, "in_progress", true)
+			reopened.mustRefuse("tasks_claim", args)
 			if data, err := os.ReadFile(filepath.Join(item.Dir, proof)); err != nil || string(data) != "first" || opened != 1 {
 				t.Fatalf("late evidence or reopened slot: %s %d %v", data, opened, err)
 			}
@@ -1010,6 +1026,7 @@ func TestDeferredSessionCompletion(t *testing.T) {
 			if err != nil || !ok || item.State != tasks.StateDone || !tasks.HasCompletionReceipt(root, item) {
 				t.Fatalf("receipt: %v %v", item, err)
 			}
+			checkCompletionPending(t, reopened, "done", false)
 		})
 	}
 }
@@ -1065,8 +1082,11 @@ func TestSessionSpareSealsCompletion(t *testing.T) {
 		t.Fatal(err)
 	}
 	git("commit", "--allow-empty", "-qm", "work\n\nCoop-Task: work")
-	active.mustCall("tasks_complete", map[string]any{"id": "work", "unrun_checks": []string{}})
+	if text := active.mustCall("tasks_complete", map[string]any{"id": "work", "unrun_checks": []string{}}); !strings.Contains(text, "after the editor turn ends") {
+		t.Fatal(text)
+	}
 	other := newSession(t, spare)
+	checkCompletionPending(t, other, "in_progress", true)
 	other.mustRefuse("tasks_release", args)
 	other.mustRefuse("tasks_append_log", map[string]any{"id": "work", "entry": "## late"})
 	if err := end(); err != nil {

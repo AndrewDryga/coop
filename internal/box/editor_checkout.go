@@ -216,10 +216,17 @@ func ownsEditorLease(lock, lease *os.File, conflict error) bool {
 // verifies both checkouts and computes the entire change again. Plain
 // source saves never need to restart an editor adapter.
 func (e *EditorCheckout) CheckpointDue(ctx context.Context) bool {
+	due, _ := e.CheckpointStatus(ctx)
+	return due
+}
+
+// CheckpointStatus also reports how many completion requests a moved
+// project branch is holding back, without retiring the active writer.
+func (e *EditorCheckout) CheckpointStatus(ctx context.Context) (due bool, heldTasks int) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.stop == nil {
-		return false
+		return false, 0
 	}
 	edits := e.g.draft.edits
 	pending, err := edits.sessionTasks()
@@ -227,16 +234,20 @@ func (e *EditorCheckout) CheckpointDue(ctx context.Context) bool {
 	if err != nil || len(pending) == 0 || held != "" {
 		version, changed := edits.editorVersion(ctx)
 		if len(pending) == 0 && (!changed || version == e.g.draft.record.Declined) {
-			return false
+			return false, 0
 		}
 		if held != "" && err == nil && held == edits.holdVersion(ctx, version, pending) {
-			return false
+			return false, 0
 		}
 	}
 	// A simultaneous host commit makes publication impossible at this
 	// base. Keep the private session running instead of retiring all its
 	// writers just to discover the conflict. Stop still checks again.
-	return (localPublication{Base: edits.Host}).checked(ctx, edits) == nil
+	err = (localPublication{Base: edits.Host}).checked(ctx, edits)
+	if errors.Is(err, errHostBranchMoved) {
+		return false, len(pending)
+	}
+	return err == nil, 0
 }
 
 // A held commit cannot land just because the editor saved another file.

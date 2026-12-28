@@ -374,10 +374,15 @@ untrusted and avoid running Git or opening that folder as a trusted project.
 To return to an agent, pass the key before its own arguments, for example
 <code>coop claude --resume-checkout &lt;key&gt; --resume &lt;session&gt;</code>. The checkout key
 selects the files and Git state. The provider&#39;s session ID selects the conversation.
-A fresh command opens a separate checkout. A session that uses task tools saves
-its completion requests until publication. If you decline the changes or edit
-the task evidence before approval, the affected task stays open.
-If the host branch or the same files changed, co:op keeps the private copy.</p>
+A fresh command opens a separate checkout.</p>
+<p>In a private checkout, <code>tasks_complete</code> saves a request. The session&#39;s
+<code>tasks_get</code> and <code>tasks_list</code> show <code>completion_pending: true</code> until the host
+applies the update. Only <code>done</code> confirms that the task closed. If you decline
+the changes or edit the task evidence before approval, the task stays open.</p>
+<p>If the host branch or the same files changed, co:op keeps the private copy.
+When a branch change holds up task completion, the editor shows how to inspect
+that copy after the session ends. Check the commits in your project before
+closing the task. File edits can arrive before the commits do.</p>
 <p>Before a build, install or editor restart, check for changes to files such as <code>Makefile</code>,
 <code>package.json</code> scripts and editor settings. <a href="https://git-scm.com/docs/git-diff" target="_blank" rel="nofollow noopener"><code>git diff</code></a>
 shows unstaged edits to tracked files. Use <code>git diff --cached</code> for staged edits and

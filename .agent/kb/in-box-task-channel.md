@@ -3,7 +3,7 @@ name: in-box-task-channel
 description: a loop work box or an interactive agent box reaches its task queue through a coop-owned MCP server over a helper-container unix socket, never a host-created one and never HTTP
 subsystem: box
 sources: [internal/box/session_tasks.go, internal/tasks/session_completion.go, internal/cli/session_checkout.go, internal/box/session_workspace.go, internal/tasks/session_outputs.go, internal/taskmcp/session_outputs.go, internal/box/task_workspace.go, internal/tasks/outputs.go, internal/box/ssh_channel.go, internal/box/ssh_access.go, internal/box/authority_mounts.go, internal/box/composecheck.go, internal/networkgateway/ssh_agent_relay.go, .github/workflows/task-channel.yml, internal/taskmcp/taskmcp.go, internal/taskmcp/tools.go, internal/taskchannel/mux.go, internal/taskchannel/mux.js, internal/runtime/runtime.go, internal/runtime/docker.go, internal/box/taskchannel.go, internal/box/open_broker.go, internal/box/run.go, internal/box/filtered_mounts.go, internal/mcp/mcp.go, internal/loop/prompts.go, internal/cli/doctor.go, internal/tasks/lease.go, internal/tasks/channel.go, internal/tasks/decisions.go, internal/tasks/decision_answers.go, internal/tasks/completion_record.go, internal/tasks/pin.go, internal/tasks/dir.go, internal/tasks/clutter.go, internal/tasks/cmd.go, internal/tasks/template.go, internal/tasks/proposal.go, internal/tasks/projection.go, internal/loop/loop.go, internal/loop/review.go, internal/box/taskchannel_live_test.go, Makefile, internal/tasks/audit.go, internal/tasks/wait.go, internal/tasks/session_claim.go, internal/cli/session_tasks.go, internal/cli/commands.go, internal/cli/acp_cmd.go, internal/cli/boxsweep.go, internal/box/sweep.go, internal/loop/iteration.go, internal/box/supervisor/main.go]
-updated: 2026-12-26
+updated: 2026-12-28
 ---
 
 A loop work box is told to change task state through the `coop-tasks` MCP server (eleven tools:
@@ -129,7 +129,9 @@ how task state changes; the box briefing gains a `# Tasks` note whenever a box s
   a warning instead of stopping every loop start — a box could otherwise break the loop by
   damaging the identity of a task it claimed.
 - In a private interactive checkout, `tasks_complete` saves the task identity, claim,
-  evidence fingerprint and current commit outside the mount. The task stays open
+  evidence fingerprint and current commit outside the mount. The session's
+  `tasks_get` and `tasks_list` show `completion_pending: true` for saved
+  requests on live tasks, even across a provider switch. The task stays open
   until publication, including any required `coop approve` decision. The publisher
   checks the installed history and the same claim and evidence before closing.
   A decline discards the request. Changed evidence leaves that task open.
@@ -381,6 +383,8 @@ The worker must retain its changed files in a recovery draft, including writes
 through files opened before the move. The archived folder keeps its prior bytes.
 
 ## Changelog
+
+- 2026-12-28 — Documented how agents distinguish pending requests from tasks the host has closed.
 
 - 2026-12-26 — Local loop workers and reviewers can prepare the socket early. Dispatch still waits for admission.
 

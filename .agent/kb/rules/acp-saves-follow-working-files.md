@@ -2,8 +2,8 @@
 name: acp-saves-follow-working-files
 description: keep ordinary editor saves live while protecting the user's staged work
 scope: box
-sources: [internal/box/source_watch.go, internal/box/source_edits.go, internal/box/source_edits_test.go, internal/box/editor_checkout.go, internal/box/editor_checkout_test.go, internal/box/session_publication.go, internal/forkspace/gitobserve.go, internal/cli/acp_checkpoint.go]
-check: go test ./internal/box -run 'TestEditorLiveSave|TestSourceHiddenFolderAuthority|TestSourceEditsResumeJournal'
+sources: [internal/box/source_watch.go, internal/box/source_edits.go, internal/box/source_edits_test.go, internal/box/editor_checkout.go, internal/box/editor_checkout_test.go, internal/box/local_publication.go, internal/box/session_publication.go, internal/forkspace/gitobserve.go, internal/cli/acp_checkpoint.go, internal/taskmcp/tools.go]
+check: go test ./internal/box -run 'TestEditorLiveSave|TestSourceHiddenFolderAuthority|TestSourceEditsResumeJournal|TestEditorCheckpointKeepsTheWriterWhenTheHostMoved'
 updated: 2026-12-28
 ---
 
@@ -20,10 +20,16 @@ Check consecutive replies as well as the first save after an idle period.
 Creating files inside an already hidden folder must leave the editor
 connected. A new link outside that folder still needs a sharing check.
 
+Report a saved task completion as pending until the host closes the task.
+If the project branch moves while a request is pending, keep the writer
+alive and tell the open editor threads how to inspect the private checkout.
+
 **Why:** A staged README still matched the last shared draft. The editor
 withheld the agent's next save because the index had changed.
 
 ## Changelog
+
+- 2026-12-28 — Checked interactive task replies, loop prompts, idle publication and shutdown. A moved branch could silently hold completions after files reached the project. The loop already verifies its own completion receipts.
 
 - 2026-12-28 — Checked host and sandbox staging, ordinary saves and publication. Added a round trip before the private commit and checked the host index immediately.
 

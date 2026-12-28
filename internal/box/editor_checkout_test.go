@@ -376,8 +376,12 @@ func TestEditorCheckpointKeepsTheWriterWhenTheHostMoved(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer g.Close()
-		if err := g.PublishSession(ctx); err == nil {
-			t.Fatal("published over a concurrent commit")
+		head := localFixtureGit(t, spec.Repo, "rev-parse", "HEAD")
+		if err := g.PublishSession(ctx); !errors.Is(err, errHostBranchMoved) {
+			t.Fatalf("expected a moved branch to stop publication, got %v", err)
+		}
+		if got := localFixtureGit(t, spec.Repo, "rev-parse", "HEAD"); got != head {
+			t.Fatalf("replaced the concurrent commit %s with %s", head, got)
 		}
 	}()
 	putHostFile(t, e.Workspace(), "source", "private", 0644)
@@ -392,8 +396,12 @@ func TestEditorCheckpointKeepsTheWriterWhenTheHostMoved(t *testing.T) {
 	if changed, err := e.PolicyChanged(ctx); err != nil || changed {
 		t.Fatalf("host edits or desktop status required a refresh: %v, %v", changed, err)
 	}
-	if e.CheckpointDue(ctx) {
-		t.Fatal("asked to retire the writer for an impossible publication")
+	if due, held := e.CheckpointStatus(ctx); due || held != 0 {
+		t.Fatalf("moved branch without requests: due=%t held=%d", due, held)
+	}
+	putHostFile(t, e.g.draft.edits.stage.Name(), sessionTasksFile, `[{"task":"first"},{"task":"next"}]`, 0600)
+	if due, held := e.CheckpointStatus(ctx); due || held != 2 {
+		t.Fatalf("moved branch with two requests: due=%t held=%d", due, held)
 	}
 	assertSource(t, e.Workspace(), "source", "private")
 	lease, err := e.Lend()

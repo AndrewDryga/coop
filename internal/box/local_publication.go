@@ -166,6 +166,8 @@ func (p localPublication) installed(ctx context.Context, host string) bool {
 	return err == nil && base == expected
 }
 
+var errHostBranchMoved = errors.New("host branch moved, preserving the worker draft")
+
 func (p localPublication) checked(ctx context.Context, e *sourceEdits) error {
 	if p.Base.Folder {
 		if e.Host != p.Base || p.Tip != "" || !p.Base.sameFolder(e.roots[0].Name()) {
@@ -177,8 +179,11 @@ func (p localPublication) checked(ctx context.Context, e *sourceEdits) error {
 		return err
 	}
 	base, err := observeLocalBase(ctx, e.roots[0].Name())
-	if err != nil || base != p.Base {
-		return errors.Join(err, errors.New("host branch moved, preserving the worker draft"))
+	if err != nil {
+		return err
+	}
+	if base != p.Base {
+		return errHostBranchMoved
 	}
 	return nil
 }

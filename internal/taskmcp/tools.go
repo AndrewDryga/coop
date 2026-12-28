@@ -90,7 +90,7 @@ var toolTable = []tool{
 	},
 	{
 		name:        "tasks_complete",
-		description: "Move the task into 99_done/ after required verification passed. List every required check that did not run after your final edits in unrun_checks, or send [] when all of them ran; a nonempty list refuses completion, so run those checks. If a required check needs host-only access, record needs_host with tasks_update_state and resume it in a host session; use tasks_block only for a human decision. Normal implementation needs its task-bound commit. If the task is already satisfied or an investigation reasonably could not reproduce the issue, send outcome plus concrete reason and evidence to close without a fake commit. A task the review reopened, whose existing commit already meets the finding, re-closes with a normal completion, without outcome. Save screenshots in screenshots/<view>/ only for visible UI changes or an explicit request. Before calling, promote any promised logs from tmp/ to artifacts/ and verify their durable paths, not links back into tmp/. Keep evidence in artifacts/, not compiled programs or rebuildable bulk: put those in tmp/ and record a binary's commit, sha256 and build command in log.md. Requires a nonempty, fully checked checklist. Refused while state.md's Done so far or Traps still holds the template's <…> text, or while log.md has no entry saying what changed and why: co:op's own notes do not count, and a no-change outcome's reason and evidence become its entry. Refused for a blocked task, which waits for a human's answer, and when another live process holds the task.",
+		description: "Request completion after required verification passed. In a private session, a pending reply means the task stays open until the host applies the update. Report it as pending until tasks_get shows state done. List every required check that did not run after your final edits in unrun_checks, or send [] when all of them ran; a nonempty list refuses completion, so run those checks. If a required check needs host-only access, record needs_host with tasks_update_state and resume it in a host session; use tasks_block only for a human decision. Normal implementation needs its task-bound commit. If the task is already satisfied or an investigation reasonably could not reproduce the issue, send outcome plus concrete reason and evidence to close without a fake commit. A task the review reopened, whose existing commit already meets the finding, re-closes with a normal completion, without outcome. Save screenshots in screenshots/<view>/ only for visible UI changes or an explicit request. Before calling, promote any promised logs from tmp/ to artifacts/ and verify their durable paths, not links back into tmp/. Keep evidence in artifacts/, not compiled programs or rebuildable bulk: put those in tmp/ and record a binary's commit, sha256 and build command in log.md. Requires a nonempty, fully checked checklist. Refused while state.md's Done so far or Traps still holds the template's <…> text, or while log.md has no entry saying what changed and why: co:op's own notes do not count, and a no-change outcome's reason and evidence become its entry. Refused for a blocked task, which waits for a human's answer, and when another live process holds the task.",
 		schema: object(map[string]any{
 			"id":       idProp(),
 			"outcome":  enumProp("Omit for normal implementation completion. No-change choices require reason and evidence.", "already_satisfied", "could_not_reproduce", "wont_fix"),
@@ -637,7 +637,8 @@ type listedTask struct {
 	NotBefore time.Time `json:"not_before,omitzero"`
 	// Claim, in an interactive session, says who holds a live task: "yours" for the session's own
 	// claim, else its owner, so the agent finds its work again after a provider switch.
-	Claim string `json:"claim,omitempty"`
+	Claim             string `json:"claim,omitempty"`
+	CompletionPending bool   `json:"completion_pending,omitempty"`
 }
 
 func (s *Server) listed(root string, item tasks.Item) listedTask {
@@ -656,6 +657,7 @@ func (s *Server) listed(root string, item tasks.Item) listedTask {
 			claim = "unknown: its claim record cannot be read"
 		}
 		out.Claim = claim
+		out.CompletionPending = s.pending[filepath.Join(root, item.ID)]
 	}
 	return out
 }
@@ -764,6 +766,9 @@ func (s *Server) get(_ context.Context, args json.RawMessage) *toolResult {
 	}
 	if summary.NeedsHost != "" {
 		result["needs_host"] = summary.NeedsHost
+	}
+	if summary.CompletionPending {
+		result["completion_pending"] = true
 	}
 	if summary.Claim != "" {
 		result["claim"] = summary.Claim
@@ -993,7 +998,11 @@ func (s *Server) complete(_ context.Context, args json.RawMessage) *toolResult {
 			}
 			s.pending[filepath.Join(loc.root, loc.item.ID)] = true
 			s.endClaimFiles(loc, false)
-			return textResult(fmt.Sprintf("Saved completion for %s. The task stays open until the session update reaches the project, including any required approval.", loc.item.ID))
+			when := "when the session exits"
+			if s.sessionGuard != nil {
+				when = "after the editor turn ends"
+			}
+			return textResult(fmt.Sprintf("Completion pending for %s. The host checks %s. The task stays open until the host applies the update, including any required approval. Report it as pending without polling or retrying. Only state done confirms closure.", loc.item.ID, when))
 		}
 		earlier, err := tasks.CompleteBoxTask(s.authority.Workspace, loc.root, loc.item, s.boxActor())
 		if err != nil {

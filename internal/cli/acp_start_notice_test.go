@@ -24,6 +24,13 @@ import (
 
 func TestEditorCheckpointNotice(t *testing.T) {
 	const key = "private-checkout-key"
+	for count, title := range map[int]string{1: "Task completion is on hold", 3: "3 task completions are on hold"} {
+		text := editorHeldTasksNotice(key, count)
+		threadtext.Check(t, text)
+		if !strings.Contains(text, title) || !strings.Contains(text, "branch changed") || !strings.Contains(text, acpctl.CodeBlock("coop shell --resume-checkout "+key)) {
+			t.Fatal(text)
+		}
+	}
 	text := editorCheckpointNotice(key, fmt.Errorf("publish: %w", &box.EditorGitHeld{Path: "README.md"}))
 	threadtext.Check(t, text)
 	if !strings.Contains(text, acpctl.MarkdownText("README.md")) || !strings.Contains(text, "staging area is unchanged") || strings.Contains(text, key) || strings.Contains(text, "pending") {

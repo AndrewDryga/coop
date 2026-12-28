@@ -54,22 +54,28 @@ func (s *editorSession) policyChanged(ctx context.Context) (bool, error) {
 	return s.owner.PolicyChanged(ctx)
 }
 
-func (s *editorSession) idleWork(ctx context.Context, afterTurn bool) (checkpoint, pack bool) {
+func (s *editorSession) idleWork(ctx context.Context, afterTurn bool) (checkpoint, pack bool, notice string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed || s.owner == nil {
-		return false, false
+		return false, false, ""
 	}
 	changed, err := s.owner.PolicyChanged(ctx)
 	if err != nil {
-		return false, false
+		return false, false, ""
 	}
 	// Only a completed turn warrants scanning the checkout for publication.
 	if !afterTurn {
-		return false, !changed && s.fork == nil
+		return false, !changed && s.fork == nil, ""
 	}
-	checkpoint = changed || s.owner.CheckpointDue(ctx)
-	return checkpoint, !checkpoint && s.fork == nil
+	if changed {
+		return true, false, ""
+	}
+	checkpoint, held := s.owner.CheckpointStatus(ctx)
+	if held > 0 {
+		notice = editorHeldTasksNotice(s.key, held)
+	}
+	return checkpoint, !checkpoint && s.fork == nil, notice
 }
 
 // Only the proxy can atomically decide that no prompt is in flight.
@@ -94,6 +100,7 @@ func (a *app) watchEditor(ctx context.Context, ctrl *acpctl.Control, r *acpproxy
 		var maintenance sync.WaitGroup
 		defer maintenance.Wait()
 		packed := false
+		var lastNotice string
 		pack := func() {
 			if packed || a.cfg == nil {
 				return
@@ -132,7 +139,15 @@ func (a *app) watchEditor(ctx context.Context, ctrl *acpctl.Control, r *acpproxy
 				if !r.Idle() || (initial && !r.Serving()) {
 					continue
 				}
-				checkpoint, eligible := s.idleWork(ctx, !initial)
+				checkpoint, eligible, notice := s.idleWork(ctx, !initial)
+				// The agent may never send another update. Tell the open threads
+				// after releasing the checkout lock, once per pending batch.
+				if notice != lastNotice {
+					lastNotice = notice
+					if notice != "" {
+						r.TellOpen(notice)
+					}
+				}
 				if !checkpoint {
 					if eligible {
 						pack()
@@ -227,6 +242,19 @@ func (a *app) checkpointEditor(pool *acpctl.WarmPool, ctrl *acpctl.Control, chan
 		a.signSession(s.project, commits)
 	}
 	return nil
+}
+
+func editorHeldTasksNotice(key string, count int) string {
+	title := "Task completion is on hold."
+	if count > 1 {
+		title = fmt.Sprintf("%d task completions are on hold.", count)
+	}
+	return acpctl.ProblemText(acpctl.Problem{
+		Title:   title,
+		Detail:  "The project branch changed. You may see the edits in your files while the commits are still private. Review the work in the project before marking it done.",
+		Command: "coop shell --resume-checkout " + key,
+		Purpose: "in the project on the host to inspect the saved checkout after the editor session ends",
+	})
 }
 
 func editorCheckpointNotice(key string, err error) string {
