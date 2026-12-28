@@ -699,7 +699,9 @@ func (e *sourceEdits) reconcileAt(ctx context.Context, names []string, observed 
 		// Only live sync can accept an immediate reply. Keep the bytes
 		// we actually transferred as the base for the next comparison.
 		if err != nil && err != errHostFileSuperseded {
-			return result, err
+			// Keep the files this batch already moved. A later save to one
+			// of them would otherwise look like a change on both sides.
+			return result, errors.Join(err, e.saveVersions(next, outside))
 		}
 		next[name] = sourceVersion{from.sha256, from.mode}
 		if dst == 0 {

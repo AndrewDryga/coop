@@ -766,6 +766,38 @@ func TestSourceWatchSurvivesFailedScan(t *testing.T) {
 	assertSource(t, host, "source", "reply")
 }
 
+func TestSourceWatchKeepsFinishedPartOfBatch(t *testing.T) {
+	host, work, stage, git := sourcePair(t)
+	e := seedSourcePair(t, host, work, stage)
+	e.editor, e.conflicts = true, map[string]bool{}
+	w := sourceWatch{edits: e, last: e.first, pending: map[string]bool{}}
+	putHostFile(t, work, "source", "first", 0644)
+	putHostFile(t, work, "src/draft", "other", 0644)
+	hostFilePublishStep = func(step string, _ *os.File, name string) error {
+		if step == "displaced" && name == "source" {
+			putHostFile(t, host, "staged", "outside", 0644)
+			git("add", "staged")
+		}
+		return nil
+	}
+	defer func() { hostFilePublishStep = nil }()
+	if err := w.scan(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	hostFilePublishStep = nil
+	assertSource(t, host, "source", "first")
+	assertSource(t, host, "src/draft", "unstaged") // staging stopped the batch here
+	putHostFile(t, work, "source", "second", 0644)
+	if err := w.scan(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if len(e.conflicts) != 0 {
+		t.Fatalf("one-sided save held as a conflict: %v", e.conflicts)
+	}
+	assertSource(t, host, "source", "second")
+	assertSource(t, host, "src/draft", "other")
+}
+
 func TestSourceEditsStagingKeepsOtherSideSkipped(t *testing.T) {
 	host, work, stage, git := sourcePair(t)
 	git("update-index", "--skip-worktree", "source")
