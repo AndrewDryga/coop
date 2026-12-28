@@ -112,9 +112,7 @@ func reviewServiceImages(ctx context.Context, rt runtime.Runtime, workspace, fil
 			}
 		}
 		if inspectErr != nil {
-			// A download can take minutes. Say why the review waits, on stderr: coop up --json's
-			// stdout is its one document. Both values come from the Compose file.
-			ui.Note("Downloading %s for service %s…", ui.SafeInline(ref), ui.SafeInline(name))
+			noteServiceDownload(ref, name)
 			if err := rt.PullComposeImage(ctx, ref); err != nil {
 				return nil, fmt.Errorf("image %q for service %q is unavailable; pull it with Docker, then run 'coop up' again: %w", ref, name, err)
 			}
@@ -128,9 +126,19 @@ func reviewServiceImages(ctx context.Context, rt runtime.Runtime, workspace, fil
 	return images, nil
 }
 
-// pullServiceImage downloads the image a protected service's start lacks. A registry that did not
+// noteServiceDownload says why coop up waits, as a download can take minutes, on stderr: coop up
+// --json's stdout is its one document. Both values come from the Compose file.
+func noteServiceDownload(ref, service string) {
+	ui.Note("Downloading %s for service %s…", ui.SafeInline(ref), ui.SafeInline(service))
+}
+
+// pullServiceImage downloads the image a protected service's start lacks. Only coop up says so: a
+// box launch owns its terminal lines, which a loop repaints. A registry that did not
 // answer may answer the next attempt, so a failure is services that did not start, never a refusal.
 func pullServiceImage(ctx context.Context, rt runtime.Runtime, service, ref string) error {
+	if !boxLaunchStart(ctx) {
+		noteServiceDownload(ref, service)
+	}
 	if err := rt.PullComposeImage(ctx, ref); err != nil {
 		return &ServicesNotStarted{Err: fmt.Errorf("download image %q for service %q: %w", ref, service, err)}
 	}

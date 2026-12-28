@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/AndrewDryga/coop/internal/runtime"
@@ -35,7 +36,19 @@ func TestAFailedServiceImagePullIsRetryableAndNamesTheImage(t *testing.T) {
 		return nil, pullServiceImage(ctx, rt, "db", "registry.example/db:1") // as a protected service whose image is missing
 	}
 
-	_, err := startServicesFileContext(t.Context(), runtime.Runtime{Name: shim}, repo, ComposeFileAt(repo, filepath.Join(".agent", "compose.yml")), "", "", nil, io.Discard, io.Discard, false, true, nil, nil)
+	var err error
+	start := func(ctx context.Context) string {
+		return captureStderr(t, func() {
+			_, err = startServicesFileContext(ctx, runtime.Runtime{Name: shim}, repo, ComposeFileAt(repo, filepath.Join(".agent", "compose.yml")), "", "", nil, io.Discard, io.Discard, false, true, nil, nil)
+		})
+	}
+	// coop up says why it waits. A box launch does not: a loop repaints its terminal lines.
+	if said := start(t.Context()); !strings.Contains(said, "Downloading registry.example/db:1 for service db…") {
+		t.Fatalf("coop up downloads in silence: %q", said)
+	}
+	if said := start(context.WithValue(t.Context(), boxLaunchStartKey{}, true)); strings.Contains(said, "Downloading") {
+		t.Fatalf("a box launch wrote over its own lines: %q", said)
+	}
 	if !errors.As(err, new(*ServicesNotStarted)) || errors.As(err, new(*ComposeRefused)) {
 		t.Fatalf("a failed download = %T %v, want services that did not start", err, err)
 	}
