@@ -98,6 +98,11 @@ Two common tools need an entry when Git ignores their folder:
   `python3 -m venv .venv` fails with `Permission denied`.
 - Rust: `target`. Cargo hard-links the programs it builds, and co:op can't copy a file with a
   second hard link back to your checkout. The command ends with `kept the private checkout`.
+  `coop init` lists `target` in the file it writes for a project with a `Cargo.toml`. For a file
+  that exists, `coop init` and `coop doctor` show the line to add.
+
+`coop init` doesn't list a folder that Git tracks files in. The box would see those files as deleted,
+and an agent could commit that. Run `git rm -r --cached` on the folder and commit before you list it.
 
 Recreating a fork with the same name gives it fresh private folders, even if cleanup of
 the old fork stopped early. The first launch of an older fork may need to reinstall

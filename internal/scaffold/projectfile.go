@@ -182,15 +182,20 @@ var subprojectSkipDirs = map[string]bool{
 
 // WriteProject writes <dir>/.agent/project.yaml if it's absent, reporting whether it wrote one. A
 // non-empty subprojects list makes it a monorepo root listing them; selected catalog services add
-// the filtered service rules the generated Compose file needs. It never clobbers an existing file
+// the filtered service rules the generated Compose file needs, and box.private lists the build folders
+// the project's languages need private and Git tracks nothing in. It never clobbers an existing file
 // (so re-running init keeps your edits — cmdInit notes any newly-detected members instead).
 func WriteProject(dir string, subprojects []string, services ...string) (bool, error) {
 	entries, err := subprojectEntries(subprojects)
 	if err != nil {
 		return false, err
 	}
+	private, _, err := neededPrivateFolders(dir)
+	if err != nil {
+		return false, err
+	}
 	dest := filepath.Join(dir, project.File)
-	return writeNewRepoFile(dir, dest, []byte(projectYAML(entries, services...)), 0o644, writeAndSync)
+	return writeNewRepoFile(dir, dest, []byte(projectYAML(entries, private, services...)), 0o644, writeAndSync)
 }
 
 // subprojectEntries are the subprojects list's items for names, each written so YAML reads back
@@ -858,7 +863,7 @@ func indexOfLine(lines []string, want string) int {
 // docs/configuration.md). The prose stays short because `coop help init`
 // and the command pages carry the explanation — a config comment that repeats a help page goes
 // stale on its own schedule. A re-init never rewrites an existing file.
-func projectYAML(subprojectEntries []string, services ...string) string {
+func projectYAML(subprojectEntries, private []string, services ...string) string {
 	var b strings.Builder
 	b.WriteString("# co:op project settings. Commit this file with your project.\n")
 	b.WriteString("# Help: coop help init\n\n")
@@ -906,8 +911,13 @@ box:
 
   # Folders each box keeps in a volume of this checkout's own, so the box's Linux
   # packages and build output never mix with yours.
-  # private: [node_modules]
-
+`)
+	if len(private) > 0 {
+		b.WriteString("  private: [" + strings.Join(private, ", ") + "]\n")
+	} else {
+		b.WriteString("  # private: [node_modules]\n")
+	}
+	b.WriteString(`
   # Start project services automatically (default: true).
   # auto_up: false
 

@@ -1072,6 +1072,9 @@ func (a *app) planChanges(repo string, plan *initPlanJSON, c initChoices) error 
 			return initFailed("Could not preview the changes", "Git refused this repository's core.hooksPath value.", "Fix or unset core.hooksPath, then try again.")
 		}
 	}
+	if err := scaffold.MirrorTracked(repo, mirror); err != nil {
+		return setupFailure(repo, err)
+	}
 	before, err := scaffold.Tree(mirror)
 	if err != nil {
 		return err

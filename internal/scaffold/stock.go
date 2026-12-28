@@ -100,7 +100,12 @@ func stockContents(repo, rel, data string) []string {
 		if err != nil {
 			return nil
 		}
-		out = append(out, projectYAML(entries, servicesIn(data, func(unit composeUnit) string {
+		// A file from before the project used a language lists none of its folders.
+		private := slices.DeleteFunc(privateFolderCandidates(repo), func(folder string) bool {
+			pj, err := project.Parse([]byte(data))
+			return err != nil || !slices.Contains(pj.Box.Private, folder)
+		})
+		out = append(out, projectYAML(entries, private, servicesIn(data, func(unit composeUnit) string {
 			return serviceRuleLines("", []ServiceRule{{Service: unit.service}})[0]
 		})...))
 	case project.DefaultCompose:

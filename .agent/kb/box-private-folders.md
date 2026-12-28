@@ -2,8 +2,8 @@
 name: box-private-folders
 description: box.private volumes are per checkout, chowned by a root helper, mounted after secret protection plans its mounts, and refused on hidden folders under both backends
 subsystem: box
-sources: [internal/box/rebase_checkout.go, internal/box/session_list.go, internal/box/worker_draft.go, internal/applevm/init/main_linux.go, internal/box/apple.go, internal/box/private_folders.go, internal/box/private_folder_review.go, internal/cli/private_folders_approve.go, internal/box/fork_approvals.go, internal/box/gone_checkouts.go, internal/cli/doctor.go, internal/box/run.go, internal/box/mounts.go, internal/box/authority_mounts.go, internal/project/project.go, internal/forkctl/rm.go, internal/box/private_folders_live_test.go]
-updated: 2026-12-27
+sources: [internal/box/rebase_checkout.go, internal/box/session_list.go, internal/box/worker_draft.go, internal/applevm/init/main_linux.go, internal/box/apple.go, internal/box/private_folders.go, internal/box/private_folder_review.go, internal/cli/private_folders_approve.go, internal/box/fork_approvals.go, internal/box/gone_checkouts.go, internal/cli/doctor.go, internal/box/run.go, internal/box/mounts.go, internal/box/authority_mounts.go, internal/project/project.go, internal/scaffold/privatefolders.go, internal/forkctl/rm.go, internal/box/private_folders_live_test.go]
+updated: 2026-12-28
 ---
 
 `box.private` (normalized by `NormalizePrivate` in project.go) names checkout folders that each box
@@ -64,6 +64,13 @@ Traps behind the shape:
 - **Compose services** don't get the volumes: their mount rewrite is approval-bound, and their images
   differ from the box's. A service that binds the checkout sees the host's folder.
 
+A new project.yaml lists the build folders its languages need private (`buildFolders`,
+internal/scaffold/privatefolders.go): Cargo hard-links what it builds, and the sync refuses a file
+with a second link. Setup never edits an existing file for this, so `coop init` and `coop doctor`
+show the line to add. A folder `preparePrivateFolder` would refuse is never listed, nor one Git
+tracks files in: the box would see them as deleted. The setup preview runs on a copy with an empty Git
+index, so `MirrorTracked` carries that fact over.
+
 The live check is `make private-folders-e2e` (kernel and mount protection, two runs each).
 
 Resolve the named workspace binding before any canonical alias. The fork generation is
@@ -83,6 +90,7 @@ Keep the other children of an ignored parent hidden, including when one
 private folder is shared again.
 
 ## Changelog
+- 2026-12-28 — `coop init` lists Cargo's `target` in the project.yaml it writes.
 - 2026-12-27 — verified ignored output and stopped editor checkout recovery separately from mounts.
 
 - 2026-12-25 — recorded Apple private folder setup and the ignored directory mount order.

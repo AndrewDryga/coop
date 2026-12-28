@@ -27,6 +27,7 @@ type planFixture struct {
 	noGit bool
 	files map[string]string
 	links map[string]string
+	track string // a file to stage, or ""
 	hooks string // core.hooksPath already set
 }
 
@@ -62,6 +63,11 @@ func (f planFixture) build(t *testing.T) (*app, string) {
 	for rel, target := range f.links {
 		if err := os.Symlink(target, filepath.Join(repo, filepath.FromSlash(rel))); err != nil {
 			t.Fatal(err)
+		}
+	}
+	if f.track != "" {
+		if out, err := exec.Command("git", "-C", repo, "add", "-f", "--", f.track).CombinedOutput(); err != nil {
+			t.Fatalf("git add: %v\n%s", err, out)
 		}
 	}
 	a := initAppOnDocker(repo, t.TempDir())
@@ -109,6 +115,7 @@ func gitConfigText(t *testing.T, repo string) string {
 }
 
 var planFixtures = []planFixture{
+	{name: "a tracked build folder", track: "target/fixture.txt", files: map[string]string{"Cargo.toml": "", "target/fixture.txt": "kept"}},
 	{name: "new Go project", agent: "claude", files: map[string]string{"go.mod": "module x\n\ngo 1.27\n", ".gitignore": "bin/\n"}},
 	{name: "nobody signed in", files: map[string]string{"README.md": "hello\n"}},
 	{name: "two agents chosen", args: []string{"--agents", "claude,codex"}, files: map[string]string{"Cargo.toml": "[package]\n"}},

@@ -24,6 +24,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/networkstate"
 	"github.com/AndrewDryga/coop/internal/project"
 	containerruntime "github.com/AndrewDryga/coop/internal/runtime"
+	"github.com/AndrewDryga/coop/internal/scaffold"
 	"github.com/AndrewDryga/coop/internal/taskmcp"
 	"github.com/AndrewDryga/coop/internal/tasks"
 	"github.com/AndrewDryga/coop/internal/ui"
@@ -229,6 +230,9 @@ func (a *app) cmdDoctor(args []string) (int, error) {
 	}
 	doctorSSHHost(sshSection, original, sshRepo)
 	reportLaunchProblems(report, problems)
+	if repo != "" {
+		reportPrivateFolders(report, repo)
+	}
 	reportDiskSpace(report, localDockerData(a.rt))
 	reportSyncedSettings(report, a.cfg.BoxHome)
 	a.doctorReportOrphanBoxes(report, repo, withoutProject)
@@ -339,6 +343,13 @@ func reportLaunchProblems(report *doctorReport, problems []error) {
 			}
 		}
 		section.add(doctorRow{outcome: doctorNote, label: "No box can start here", reason: reason, footer: footer})
+	}
+}
+
+// reportPrivateFolders names the build folders repo's box needs in box.private and does not have there.
+func reportPrivateFolders(report *doctorReport, repo string) {
+	for _, notice := range scaffold.PrivateFolderNotices(repo) {
+		report.section("Private folders").add(doctorRow{outcome: doctorNote, label: notice.Headline, reason: notice.Reason, footer: notice.Action})
 	}
 }
 

@@ -17,11 +17,13 @@ func TestStockMatchesEveryFileInitWrites(t *testing.T) {
 		langs, agents, services []string
 		toolVersions            string
 		member                  string
+		marker                  string // a file that means the project uses a language
 	}{
 		{name: "every agent, detected languages", langs: []string{"go", "rust"}, agents: []string{"antigravity", "claude", "codex", "grok"}},
 		{name: "no agent, typed languages and services", langs: []string{"rust", "go"}, services: []string{"redis", "mailpit", "postgres", "rabbitmq"},
 			toolVersions: "erlang 29.0.1\nelixir 1.20.0-otp-29\n"},
 		{name: "neutral gate, one service, a member", agents: []string{"claude"}, services: []string{"postgres"}, member: "api"},
+		{name: "a Rust project", langs: []string{"rust"}, marker: "Cargo.toml"},
 		{name: "every service", agents: []string{"codex"}, services: ComposeServices},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -33,6 +35,11 @@ func TestStockMatchesEveryFileInitWrites(t *testing.T) {
 			}
 			if tc.member != "" {
 				if err := os.MkdirAll(filepath.Join(repo, tc.member, ".agent"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.marker != "" {
+				if err := os.WriteFile(filepath.Join(repo, tc.marker), nil, 0o644); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -54,7 +61,7 @@ func TestStockMatchesEveryFileInitWrites(t *testing.T) {
 				rel = filepath.ToSlash(rel)
 				// .gitignore is edited in place around a project's own lines, and .tool-versions is
 				// the project's; neither is a file that runs commands.
-				if rel == ".gitignore" || rel == ".tool-versions" {
+				if rel == ".gitignore" || rel == ".tool-versions" || rel == tc.marker {
 					return nil
 				}
 				written++

@@ -20,6 +20,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/box"
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/networkstate"
+	"github.com/AndrewDryga/coop/internal/project"
 	containerruntime "github.com/AndrewDryga/coop/internal/runtime"
 	"github.com/AndrewDryga/coop/internal/secretname"
 	"github.com/AndrewDryga/coop/internal/shadowpath"
@@ -917,6 +918,32 @@ func TestDoctorRunsTwoChecksAtOnceUntilInterrupted(t *testing.T) {
 	for i := range started {
 		if got, want := started[i].Load(), i < 4; got != want {
 			t.Errorf("check %d started: %t, want %t", i, got, want)
+		}
+	}
+}
+
+// A project set up before setup listed build folders learns the line its box needs, beside the verdict.
+func TestDoctorNamesAMissingPrivateFolder(t *testing.T) {
+	repo := t.TempDir()
+	write := func(rel, body string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(repo, rel)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(repo, rel), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("Cargo.toml", "")
+	for body, want := range map[string]bool{"box:\n  egress: filtered\n": true, "box:\n  private: [target]\n": false} {
+		write(project.File, body)
+		report := &doctorReport{}
+		report.section(sectionClone).pass("ok")
+		reportPrivateFolders(report, repo)
+		var code int
+		out := captureStderr(t, func() { code = report.print() })
+		if got := strings.Contains(out, "Add private: [target] under box in .agent/project.yaml."); got != want || code != 0 {
+			t.Errorf("with %q the line is shown: %v, want %v (exit %d):\n%s", body, got, want, code, out)
 		}
 	}
 }
