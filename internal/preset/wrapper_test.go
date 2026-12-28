@@ -1504,6 +1504,26 @@ func TestDelegateWrapperStopsOutputOverflowWithoutFallback(t *testing.T) {
 	}
 }
 
+// Codex puts the output of every command it runs into its JSON events. A delegate that printed a lot
+// and finished has finished: only what the lead reads counts toward the output limit.
+func TestDelegateWrapperAcceptsALongEventStream(t *testing.T) {
+	h := newDelegateHarness(t)
+	h.env = append(h.env, "COOP_DELEGATE_FAST_TARGETS=codex")
+	h.stub("codex", `i=0
+while [ "$i" -lt 3 ]; do
+	printf '{"type":"item.completed","item":{"type":"command_execution","aggregated_output":"'
+	dd if=/dev/zero bs=524288 count=1 2>/dev/null | tr '\000' X
+	printf '"}}\n'
+	i=$((i + 1))
+done
+echo '{"type":"item.completed","item":{"type":"agent_message","text":"tests pass now"}}'
+echo '{"type":"turn.completed","usage":{"input_tokens":1,"output_tokens":1}}'`)
+	out, code := h.run("fast", "task")
+	if code != 0 || !strings.Contains(out, "tests pass now") || !strings.Contains(out, "finished on codex") || len(out) > 4096 {
+		t.Fatalf("long task = exit %d, %d bytes of output, want its reply:\n%s", code, len(out), out[max(0, len(out)-4096):])
+	}
+}
+
 func TestDelegateWrapperTimesOutWithoutFallback(t *testing.T) {
 	h := newDelegateHarness(t)
 	calls := filepath.Join(h.dir, "calls")

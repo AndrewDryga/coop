@@ -2,9 +2,9 @@
 name: transport-bounds-do-not-abort-valid-work
 description: "bound retained state and single payloads, never the cumulative volume of valid work"
 scope: architecture
-sources: [internal/acpproxy/proxy.go, internal/consult/wrapper.go]
+sources: [internal/acpproxy/proxy.go, internal/consult/wrapper.go, internal/preset/wrapper.go]
 check: "go test ./internal/consult -run TestConsultWrapperBoundsDefaultToUnlimited"
-updated: 2026-08-25
+updated: 2026-12-28
 ---
 
 # Transport bounds must not become task-completion limits
@@ -19,6 +19,9 @@ while preserving the live task. Do not turn a host implementation detail into an
 turn count that users must discover after their work fails.
 
 ## Changelog
+- 2026-12-28 — `coop-delegate` counted the client's whole JSON event stream, every command's output
+  included, toward its 1 MiB limit and failed a delegate that had finished. The limit now covers only
+  what the lead reads (`TestDelegateWrapperAcceptsALongEventStream`).
 - 2026-08-25 — source and check paths moved from `internal/fusion` to `internal/consult`; the
   bounds contract and test are unchanged.
 - 2026-08-02 — created

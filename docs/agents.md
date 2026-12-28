@@ -912,7 +912,7 @@ co:op limits each delegate attempt:
 | What | Cap |
 | --- | --- |
 | Prompt | 96 KiB |
-| Output | 1 MiB |
+| Output | 1 MiB of reply and diagnostics. The output of commands the delegate runs doesn't count |
 | Time | 30 minutes. `COOP_DELEGATE_TIMEOUT` in `agents/env` sets it in whole seconds, from `1` to `86400` |
 
 ```bash

@@ -340,7 +340,6 @@ bounded_capture() {
 	destination=$1
 	overflow=$2
 	chunk=$3
-	forward=${4:-true}
 	: >"$destination"
 	rm -f "$overflow" "$chunk"
 	total=0
@@ -353,7 +352,7 @@ bounded_capture() {
 		case "$got" in '' | *[!0-9]*) got=0 ;; esac
 		[ "$got" -gt 0 ] || break
 		cat "$chunk" >>"$destination" || return 1
-		[ "$forward" = false ] || cat "$chunk" || return 1
+		cat "$chunk" || return 1
 		total=$((total + got))
 	done
 	if [ "$total" -ge "$delegate_stream_limit" ]; then
@@ -394,7 +393,6 @@ run_delegate_with_usage() {
 	raw=$attempt_dir/provider-stdout-$index
 	decoded=$attempt_dir/provider-decoded-$index
 	diagnostics=$attempt_dir/provider-stderr-$index
-	raw_overflow=$attempt_dir/provider-stdout-overflow-$index
 	diagnostics_overflow=$attempt_dir/provider-stderr-overflow-$index
 	raw_capture_status=$attempt_dir/provider-stdout-capture-status-$index
 	diagnostics_capture_status=$attempt_dir/provider-stderr-capture-status-$index
@@ -404,7 +402,7 @@ run_delegate_with_usage() {
 	diagnostics_pipe=$attempt_dir/provider-stderr-pipe-$index
 	mkfifo "$raw_pipe" "$diagnostics_pipe" || return 1
 	{
-		bounded_capture "$raw" "$raw_overflow" "$attempt_dir/provider-stdout-chunk-$index" false
+		cat >"$raw"
 		printf '%s\n' "$?" >"$raw_capture_status"
 	} <"$raw_pipe" &
 	raw_capture_pid=$!
@@ -443,7 +441,12 @@ run_delegate_with_usage() {
 		echo "[coop-delegate $role: failed to capture bounded provider output]" >&2
 		return 1
 	fi
-	if [ -f "$raw_overflow" ] || [ -f "$diagnostics_overflow" ]; then
+	# A client's JSON events carry every command's output, so a long task passes the limit without
+	# saying much. The limit is for what the lead reads: the decoded reply, bounded by the caller, and
+	# stdout that did not decode, which would be shown as it is.
+	raw_bytes=$(wc -c <"$raw" | tr -d '[:space:]')
+	if [ -f "$diagnostics_overflow" ] ||
+		{ [ "$decoded_ok" -ne 0 ] && [ "$raw_bytes" -gt "$delegate_stream_limit" ]; }; then
 		: >"$overflow"
 		echo "[coop-delegate $role: provider output exceeded ${delegate_stream_limit} bytes]" >&2
 		return 1
