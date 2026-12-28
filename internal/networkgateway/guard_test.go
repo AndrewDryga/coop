@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"fmt"
 	"io"
 	"net"
 	"net/netip"
@@ -716,6 +717,86 @@ func TestGuardRefusedSingleLabelQueryIsNamedByItsLabel(t *testing.T) {
 		if event.Kind != "dns_denied" || event.Name != cases[i].name {
 			t.Fatalf("query %q recorded as %q (%s)", cases[i].question, event.Name, event.Kind)
 		}
+	}
+}
+
+// Every A lookup comes with an AAAA one, so a client opening a few dozen hosts passes the guard's
+// lookup limit. A query past it was dropped, and the client waited five seconds to ask again. The
+// kernel may still drop some of a larger burst, so the shortage is recorded, once.
+func TestGuardAnswersADNSBurstPastItsLookupLimit(t *testing.T) {
+	fixture := startGuardFixture(t)
+	busy := make(chan struct{})
+	release := sync.OnceFunc(func() { close(busy) })
+	t.Cleanup(release)
+	resolver := fixture.guard.resolver
+	resolver.mu.Lock() // the guard is serving already, and each lookup takes this lock first
+	original := resolver.exchange
+	resolver.exchange = func(ctx context.Context, wire []byte) ([]byte, error) {
+		<-busy
+		return original(ctx, wire)
+	}
+	resolver.mu.Unlock()
+	client, err := net.Dial("udp4", fixture.udp.LocalAddr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	const burst = 2 * MaxDNSInFlight
+	for i := range burst {
+		query, _ := makeQuery(fmt.Sprintf("host%d.services.example.com", i))
+		wire, _ := query.Pack()
+		if _, err := client.Write(wire); err != nil {
+			t.Fatal(err)
+		}
+	}
+	wait.For(t, "the shortage to be recorded", func() bool {
+		_, totals := fixture.guard.events.Drain(0)
+		return totals.AdmissionFailures != 0
+	})
+	release()
+	_ = client.SetReadDeadline(time.Now().Add(wait.Deadline))
+	answer := make([]byte, MaxDNSMessage)
+	for i := range burst {
+		if _, err := client.Read(answer); err != nil {
+			t.Fatalf("%d of %d queries answered: %v", i, burst, err)
+		}
+	}
+	events, _ := fixture.guard.events.Drain(MaxGuardEvents)
+	if len(events) != 1 || events[0].Kind != "admission_failed" || events[0].Reason != "dns_capacity_exceeded" {
+		t.Fatalf("shortage evidence = %+v", events)
+	}
+}
+
+func TestDNSWorkersReportEachShortageOnce(t *testing.T) {
+	workers := dnsWorkers{busy: make(chan struct{}, 2)}
+	ended, end := context.WithCancel(context.Background())
+	end()
+	reported := 0
+	take := func(ctx context.Context, queries int) (taken int) {
+		for range queries {
+			if workers.take(ctx, func() { reported++ }) {
+				taken++
+			}
+		}
+		return taken
+	}
+	for episode := 1; episode <= 2; episode++ {
+		if take(context.Background(), 2) != 2 || reported != episode-1 {
+			t.Fatalf("%d shortages reported while workers were free", reported)
+		}
+		if take(ended, 2) != 0 || reported != episode {
+			t.Fatalf("%d shortages reported, want %d", reported, episode)
+		}
+		<-workers.busy // one worker frees up and is taken again: still the same shortage
+		if take(context.Background(), 1) != 1 || take(ended, 1) != 0 || reported != episode {
+			t.Fatalf("%d shortages reported before the workers caught up, want %d", reported, episode)
+		}
+		<-workers.busy
+		<-workers.busy
+		if take(context.Background(), 1) != 1 {
+			t.Fatal("no free worker")
+		}
+		<-workers.busy
 	}
 }
 

@@ -537,9 +537,37 @@ func (g *Guard) dnsTCP(ctx context.Context, conn net.Conn) {
 	}
 }
 
+// dnsWorkers bounds the UDP queries answered at once. One loop takes from it.
+type dnsWorkers struct {
+	busy  chan struct{}
+	short bool
+}
+
+// take waits for a free worker, until ctx ends. Meanwhile the kernel's socket buffer holds what comes
+// next, and drops what does not fit without telling anyone. So the first query that waits reports the
+// shortage, which lasts until a query finds every worker free.
+func (w *dnsWorkers) take(ctx context.Context, shortage func()) bool {
+	select {
+	case w.busy <- struct{}{}:
+		w.short = w.short && len(w.busy) > 1
+		return true
+	default:
+	}
+	if !w.short {
+		w.short = true
+		shortage()
+	}
+	select {
+	case w.busy <- struct{}{}:
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
 func (g *Guard) dnsUDP(ctx context.Context, conn net.PacketConn) error {
 	ctx, cancel := context.WithCancel(ctx)
-	slots := make(chan struct{}, MaxDNSInFlight)
+	slots := dnsWorkers{busy: make(chan struct{}, MaxDNSInFlight)}
 	var workers sync.WaitGroup
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	defer func() { cancel(); _ = conn.Close(); workers.Wait(); stop() }()
@@ -554,14 +582,13 @@ func (g *Guard) dnsUDP(ctx context.Context, conn net.PacketConn) error {
 			g.events.emit(GuardEvent{Kind: "dns_denied", Reason: "dns_query_invalid", SourcePort: sourcePort(peer)})
 			continue
 		}
-		select {
-		case slots <- struct{}{}:
-		default:
+		if !slots.take(ctx, func() {
 			g.events.emit(GuardEvent{Kind: "admission_failed", Reason: "dns_capacity_exceeded"})
-			continue
+		}) {
+			return Failure("gateway_listener_stopped")
 		}
 		workers.Go(func() {
-			defer func() { <-slots }()
+			defer func() { <-slots.busy }()
 			reply := g.dnsAnswer(ctx, buffer[:n], sourcePort(peer))
 			if len(reply) > 0 {
 				_, _ = conn.WriteTo(reply, peer)

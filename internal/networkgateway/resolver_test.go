@@ -348,6 +348,60 @@ func TestResolverValidChainCanBeInOneReorderedAnswer(t *testing.T) {
 	}
 }
 
+// A client that opens many hosts at once, like a browser on an approved wildcard, waits for a free
+// lookup. The names past MaxDNSInFlight used to fail at once, and their connections with them.
+func TestResolverQueuesLookupsPastItsConcurrencyLimit(t *testing.T) {
+	answer := answerExchange(t, func(name string) []dnsmessage.Resource { return []dnsmessage.Resource{aRecord(name, "1.1.1.1", 100)} })
+	var running, most atomic.Int64
+	busy := make(chan struct{})
+	r := newTestResolver(t, func(ctx context.Context, wire []byte) ([]byte, error) {
+		now := running.Add(1)
+		defer running.Add(-1)
+		for seen := most.Load(); now > seen && !most.CompareAndSwap(seen, now); seen = most.Load() {
+		}
+		<-busy
+		return answer(ctx, wire)
+	})
+	var lookups sync.WaitGroup
+	for i := range 2 * MaxDNSInFlight {
+		lookups.Go(func() {
+			if _, err := r.Resolve(context.Background(), fmt.Sprintf("host%d.services.example.com", i)); err != nil {
+				t.Errorf("lookup %d: %v", i, err)
+			}
+		})
+	}
+	wait.For(t, "every lookup to run or queue", func() bool {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		return len(r.active) == 2*MaxDNSInFlight && running.Load() == MaxDNSInFlight
+	})
+	close(busy)
+	lookups.Wait()
+	if most.Load() != MaxDNSInFlight || len(r.active) != 0 || len(r.slots) != 0 {
+		t.Fatalf("%d lookups ran at once; %d names and %d slots left", most.Load(), len(r.active), len(r.slots))
+	}
+}
+
+// Time running out in the queue is a capacity failure. A caller that leaves is not.
+func TestResolverStopsWaitingForALookupSlot(t *testing.T) {
+	r := newTestResolver(t, func(context.Context, []byte) ([]byte, error) { return nil, errors.New("must not query") })
+	for range MaxDNSInFlight {
+		r.slots <- struct{}{}
+	}
+	ends := func(ctx context.Context, want Failure) {
+		t.Helper()
+		if _, err := r.Resolve(ctx, "api.example.com"); err != want || len(r.active) != 0 || len(r.cache) != 0 {
+			t.Fatalf("a full resolver ended with %v, want %v; %d names active, %d cached", err, want, len(r.active), len(r.cache))
+		}
+	}
+	expiring, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	ends(expiring, "dns_capacity_exceeded")
+	leaving, leave := context.WithCancel(context.Background())
+	time.AfterFunc(20*time.Millisecond, leave)
+	ends(leaving, "dns_unavailable")
+}
+
 func TestResolverConcurrentLookupHasOneExchangeAndBoundedCardinality(t *testing.T) {
 	var calls atomic.Int64
 	exchange := answerExchange(t, func(name string) []dnsmessage.Resource { return []dnsmessage.Resource{aRecord(name, "1.1.1.1", 100)} })

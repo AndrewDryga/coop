@@ -546,7 +546,8 @@ and its separate liveness check.
 ## Changelog
 
 - 2026-12-28 — Lease requests queue in the guard; a burst of flows no longer overruns the
-  controller's connection limit. A missing approved name is answered NXDOMAIN, not SERVFAIL.
+  controller's connection limit. Lookups past `MaxDNSInFlight` wait instead of failing. A missing
+  approved name is answered NXDOMAIN, not SERVFAIL.
 - 2026-12-26 — Combined the probe and observation in one Docker exec at each startup boundary.
   Rechecked and reused the qualified client during gateway-only upgrades.
 

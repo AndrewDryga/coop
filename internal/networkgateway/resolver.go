@@ -181,15 +181,19 @@ func (r *Resolver) Resolve(ctx context.Context, name string) (Resolution, error)
 			r.mu.Unlock()
 			return Resolution{}, Failure("dns_capacity_exceeded")
 		}
-		select {
-		case r.slots <- struct{}{}:
-		default:
-			r.mu.Unlock()
-			return Resolution{}, Failure("dns_capacity_exceeded")
-		}
 		done := make(chan struct{})
 		r.active[name] = done
 		r.mu.Unlock()
+		if !r.waitForSlot(ctx) {
+			r.mu.Lock()
+			delete(r.active, name)
+			close(done)
+			r.mu.Unlock()
+			if errors.Is(ctx.Err(), context.Canceled) {
+				return Resolution{}, Failure("dns_unavailable") // the caller left; nothing ran out
+			}
+			return Resolution{}, Failure("dns_capacity_exceeded")
+		}
 
 		result, err := r.lookup(ctx, name)
 		result.Name = name
@@ -224,6 +228,19 @@ func (r *Resolver) Resolve(ctx context.Context, name string) (Resolution, error)
 		r.mu.Unlock()
 		result.Addresses = slices.Clone(result.Addresses)
 		return result, err
+	}
+}
+
+// waitForSlot takes one of the MaxDNSInFlight upstream lookups, waiting at most as long as a lookup
+// may take. The caller frees it.
+func (r *Resolver) waitForSlot(ctx context.Context) bool {
+	ctx, cancel := context.WithTimeout(ctx, DNSQueryTimeout)
+	defer cancel()
+	select {
+	case r.slots <- struct{}{}:
+		return true
+	case <-ctx.Done():
+		return false
 	}
 }
 
