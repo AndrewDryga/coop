@@ -264,6 +264,30 @@ func TestSessionQueueBinding(t *testing.T) {
 	}
 }
 
+// Cargo hard-links each binary it builds. No sync carries such a file, so the session stays private,
+// and the refusal says how to keep build output out of the checkout.
+func TestSessionHardLinkedBuildOutput(t *testing.T) {
+	host, _, _, _ := sourcePair(t)
+	cfg := &config.Config{ConfigDir: t.TempDir(), LocalDir: t.TempDir()}
+	spec := RunSpec{Ctx: t.Context(), Repo: host, ActivityRepo: host, ActivityKind: forkspace.ExecutionInteractive}
+	g, _, _, err := OpenSessionCheckout(cfg, runtime.Runtime{}, spec, SessionCheckpoint{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	putHostFile(t, g.Dir(), "out/app", "binary", 0755)
+	if err := os.Link(g.Dir()+"/out/app", g.Dir()+"/out/app-1a2b"); err != nil {
+		t.Fatal(err)
+	}
+	err = g.PublishSession(t.Context())
+	if closeErr := g.Close(); closeErr != nil {
+		t.Fatal(closeErr)
+	}
+	if err == nil || !strings.Contains(err.Error(), "hard link") || !strings.Contains(err.Error(), "box.private") {
+		t.Fatalf("PublishSession = %v, want a refusal that names box.private", err)
+	}
+	assertSource(t, host, "out/app", "")
+}
+
 func TestSessionLargeWorkingFile(t *testing.T) {
 	for _, scenario := range []string{"save", "stage", "commit", "conflict", "delete", "oversized"} {
 		t.Run(scenario, func(t *testing.T) {

@@ -241,6 +241,10 @@ func (e *sourceEdits) prepareSession(ctx context.Context, initial, declined stri
 			base := e.Common[name]
 			if !ok {
 				if !e.sameLargeSource(name) {
+					if hardLinked(e.roots[1], name) {
+						return p, fmt.Errorf("preserving unverified session file %q: it has another hard link, as build tools such as Cargo make; "+
+							"to keep build output out of the checkout, list its folder under box.private in .agent/project.yaml", name)
+					}
 					return p, fmt.Errorf("preserving unverified session file %q", name)
 				}
 				continue
@@ -317,6 +321,17 @@ func (p localPublication) sessionProposal() string {
 	data, _ := json.Marshal([]any{p.Base, p.Tip, p.Staging, p.Paths, p.Policy, p.Inputs})
 	sum := sha256.Sum256(data)
 	return hex.EncodeToString(sum[:])
+}
+
+// hardLinked reports whether name is a file with a second name, which no sync carries.
+func hardLinked(root *os.File, name string) bool {
+	dir, leaf, err := openParentAt(root, name, false)
+	if err != nil {
+		return false
+	}
+	defer dir.Close()
+	var st unix.Stat_t
+	return unix.Fstatat(int(dir.Fd()), leaf, &st, unix.AT_SYMLINK_NOFOLLOW) == nil && st.Mode&unix.S_IFMT == unix.S_IFREG && st.Nlink > 1
 }
 
 // A file too large for the live relay is harmless if both copies
