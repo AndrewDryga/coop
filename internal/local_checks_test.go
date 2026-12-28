@@ -17,7 +17,9 @@ import (
 // These are the foundations of explicit Make scopes, not a runtime test selector. Include
 // every tag and test import, root/tool consumers and fixtures attributed to their owner.
 var localScopeRoots = map[string][]string{
-	"agent": {"./internal/agent"}, "runtime": {"./internal/runtime"},
+	"agent": {"./internal/agent"},
+	"runtime": {"./internal/runtime", "./internal/networkgateway", "./internal/networkreport",
+		"./internal/networkstate", "./internal/networkview"},
 	"sessions": {"./internal/session", "./internal/sessionsvc"},
 	"tasks":    {"./internal/tasks"}, "connector": {"./internal/workerconnector"},
 	"cli": {"./internal/cli"},

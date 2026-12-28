@@ -3,11 +3,13 @@ name: local-development-checks
 description: explicit local check scopes, reverse-consumer guard and conservative broad fallback
 subsystem: development
 sources: [Makefile, docs_selection_test.go, tools/testshard/main.go, internal/local_checks_test.go, release_test.go, runtime_selection_test.go, live_selection_test.go, AGENTS.md, CONTRIBUTING.md, .agent/project.yaml, internal/testutil/procharness/binaries.go, internal/testutil/procharness/binaries_test.go, internal/testutil/procharness/stdio.go, internal/testutil/procharness/capture.go, internal/testutil/gitrepo/committed.go, internal/scaffold/adapter_manifest_test.go, internal/scaffold/scaffold_test.go, .github/workflows/ci.yml]
-updated: 2026-12-11
+updated: 2026-12-28
 ---
 
-`make check-local SCOPE=<owner>` has explicit rules/docs and six Go scopes: agent, runtime,
-sessions (session + sessionsvc), tasks (internal/tasks only), connector (workerconnector) and cli.
+`make check-local SCOPE=<owner>` has explicit rules/docs and six Go scopes: agent, runtime
+(runtime + networkgateway, networkreport, networkstate and networkview), sessions (session +
+sessionsvc), tasks (internal/tasks only), connector (workerconnector) and cli. `forkspace` and
+`egress` have consumers in most scopes, so an edit there takes the broad gate.
 Go scopes include reviewed reverse consumers, capped unit tests and both-platform/all-tag vet.
 Tagged live suites are compiled, not run. For the fastest edit loop, use the owning named test
 with `go test ... -run ...`; reverse-consumer batches can still be substantial.
@@ -87,6 +89,7 @@ owners still build their real inputs. Pure log cap/rune tests avoid full review 
 large-output pager, HTTP, session custody and failed-review owners remain.
 
 ## Changelog
+- 2026-12-28 — the runtime scope gained the four network packages and cmd/coop-net, which no scope ran.
 - 2026-12-02 — added package-owned Markdown assertions to the docs scope and a source guard for reader selection.
 - 2026-11-29 — check-local runs sessionsvc and acpproxy as several processes (tools/testshard).
 - 2026-11-28 — isolate corruption checks on an unexecuted copy after Linux ETXTBSY repro.

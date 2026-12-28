@@ -44,7 +44,7 @@ While you edit, run the smallest owner that covers your change:
 make check-local SCOPE=rules     # KB cards and rules
 make check-local SCOPE=docs      # docs, package assertions, site content and comment alignment
 make check-local SCOPE=agent     # adapters and their reverse consumers
-make check-local SCOPE=runtime   # runtime and its reverse consumers
+make check-local SCOPE=runtime   # runtime, network packages and their reverse consumers
 make check-local SCOPE=sessions  # session store/service and their reverse consumers
 make check-local SCOPE=tasks     # internal/tasks and its reverse consumers
 make check-local SCOPE=connector # worker connector and its reverse consumers
@@ -59,7 +59,8 @@ tags, shared foundations, subprocess fixtures and workflows need the broad gate,
 owner for them.
 
 The tasks scope is `internal/tasks`, not every task-related package. Shared primitives such as
-`taskstate`, `taskchannel`, `safefile`, `config` and process identity use the broad gate.
+`taskstate`, `taskchannel`, `safefile`, `config`, `forkspace`, `egress` and process identity use the
+broad gate.
 
 Run `make check` once, when your code change is complete, not after every small edit. Review can
 continue while it runs, but a check that's still pending isn't a pass.
