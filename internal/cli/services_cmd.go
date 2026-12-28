@@ -313,8 +313,8 @@ func (a *app) upServices(repo string, p *project.Project, serving bool, answers 
 func (a *app) lockServicesStart(ctx context.Context, repo string, p *project.Project, scope upReviewScope) (file, rel string, start *box.ComposeStart, code int, err error) {
 	if err := a.rt.EnsureDaemon(); err != nil {
 		return "", "", nil, 1, reported("Could not start services",
-			runtimeUnavailableReason(a.rt.Name),
-			fmt.Sprintf("Start %s, then run coop up again.", runtimeTitle(a.rt.Name)))
+			runtimeUnavailableReason(a.rt.Name, err),
+			runtimeUnavailableAction(a.rt.Name, err, "run coop up again"))
 	}
 	if !a.rt.SupportsCompose() {
 		return "", "", nil, 1, reported("Could not start services",
@@ -823,8 +823,8 @@ func (a *app) downServices(args []string) (int, error) {
 	}
 	if err := a.rt.EnsureDaemon(); err != nil {
 		return 1, reported("Could not stop services",
-			runtimeUnavailableReason(a.rt.Name),
-			fmt.Sprintf("Start %s, then run coop down again.", runtimeTitle(a.rt.Name)))
+			runtimeUnavailableReason(a.rt.Name, err),
+			runtimeUnavailableAction(a.rt.Name, err, "run coop down again"))
 	}
 	if !a.rt.SupportsCompose() {
 		return 1, reported("Could not stop services",

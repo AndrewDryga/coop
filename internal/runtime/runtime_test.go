@@ -134,6 +134,40 @@ func TestEnsureDaemonNamesTheDockerSelectionWhenItFails(t *testing.T) {
 	}
 }
 
+// Starting Docker does not help a user the socket refuses (Linux outside the docker group) or a
+// daemon that takes the whole probe without answering, so both probes say which of these it was.
+// Both stay ErrDaemonUnavailable, which is what a loop retries on.
+func TestDaemonProbeTellsDeniedAndSlowFromStopped(t *testing.T) {
+	t.Setenv("DOCKER_HOST", "")
+	t.Setenv("DOCKER_CONTEXT", "")
+	limit := daemonProbeTimeout
+	t.Cleanup(func() { daemonProbeTimeout = limit })
+	for _, tc := range []struct {
+		name, script, says string
+		is, not            error
+	}{
+		{"denied, to Docker 28", "echo 'permission denied while trying to connect to the Docker daemon socket at unix:///var/run/docker.sock' >&2; exit 1", "docker group", ErrDaemonDenied, ErrDaemonSlow},
+		{"denied, since Docker 29", "echo 'permission denied while trying to connect to the docker API at unix:///var/run/docker.sock' >&2; exit 1", "docker group", ErrDaemonDenied, ErrDaemonSlow},
+		{"slow", "exec sleep 10", "did not answer in time", ErrDaemonSlow, ErrDaemonDenied},
+	} {
+		docker := filepath.Join(t.TempDir(), "docker")
+		if err := os.WriteFile(docker, []byte("#!/bin/sh\n"+tc.script+"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		daemonProbeTimeout = limit
+		if tc.is == ErrDaemonSlow {
+			daemonProbeTimeout = 300 * time.Millisecond
+		}
+		rt := Runtime{Name: docker}
+		_, identify := rt.DaemonID(t.Context())
+		for probe, err := range map[string]error{"EnsureDaemon": rt.EnsureDaemon(), "DaemonID": identify} {
+			if !errors.Is(err, tc.is) || !errors.Is(err, ErrDaemonUnavailable) || errors.Is(err, tc.not) || !strings.Contains(err.Error(), tc.says) {
+				t.Errorf("%s: %s = %v, want %v saying %q", tc.name, probe, err, tc.is, tc.says)
+			}
+		}
+	}
+}
+
 // DaemonID is the launch's daemon probe, so a stopped daemon still fails it with the same advice.
 // What it adds is the daemon's own ID, the proof the daily sweep needs; an answer that is no ID is
 // no proof, and then the plain probe says whether the daemon is up (a CLI may print a blank answer

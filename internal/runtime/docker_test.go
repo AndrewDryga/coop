@@ -766,13 +766,23 @@ func TestBindDockerSaysWhenTheDaemonDoesNotAnswer(t *testing.T) {
 		t.Errorf("a stopped daemon = %v, want ErrDaemonUnavailable with its fix", err)
 	}
 
+	if os.Getuid() != 0 { // root may open any socket
+		refused := dockersock.ServeHandler(t, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+		if err := os.Chmod(strings.TrimPrefix(refused, "unix://"), 0); err != nil {
+			t.Fatal(err)
+		}
+		if _, err = BindDocker(context.Background(), rt, refused, ""); !errors.Is(err, ErrDaemonDenied) {
+			t.Errorf("a socket this user may not open = %v, want ErrDaemonDenied", err)
+		}
+	}
+
 	old := daemonInfoTimeout
 	daemonInfoTimeout = 50 * time.Millisecond
 	t.Cleanup(func() { daemonInfoTimeout = old })
 	silent := dockersock.ServeHandler(t, http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() }))
 	_, err = BindDocker(context.Background(), rt, silent, "")
-	if !errors.Is(err, ErrDaemonUnavailable) || !errors.Is(err, context.DeadlineExceeded) {
-		t.Errorf("a silent daemon = %v, want ErrDaemonUnavailable and its deadline", err)
+	if !errors.Is(err, ErrDaemonSlow) || !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("a silent daemon = %v, want ErrDaemonSlow and its deadline", err)
 	}
 	// The caller's own end is the caller's, not the daemon's.
 	ended, cancel := context.WithCancel(context.Background())

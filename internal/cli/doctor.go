@@ -135,8 +135,8 @@ func (a *app) cmdDoctor(args []string) (int, error) {
 	defer func() { a.cfg = original }()
 	if err := a.rt.EnsureDaemon(); err != nil {
 		return 1, reported("Could not check the co:op box",
-			runtimeUnavailableReason(a.rt.Name),
-			fmt.Sprintf("Start %s, then run coop doctor again.", runtimeTitle(a.rt.Name)))
+			runtimeUnavailableReason(a.rt.Name, err),
+			runtimeUnavailableAction(a.rt.Name, err, "run coop doctor again"))
 	}
 	repo, withoutProject, err := doctorProject(a.cfg.RepoOverride)
 	if err != nil {

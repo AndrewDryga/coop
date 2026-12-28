@@ -130,12 +130,29 @@ func runtimeUnavailable(err error) bool { return errors.Is(err, runtime.ErrDaemo
 // runtimeUnavailableReason is the reason slot for a runtime that did not answer. When DOCKER_HOST or
 // DOCKER_CONTEXT is set it names that as the likely cause: a wrong one makes a running Docker look
 // stopped, and "start Docker" alone would send the reader to the wrong fix.
-func runtimeUnavailableReason(name string) string {
+func runtimeUnavailableReason(name string, err error) string {
 	reason := runtimeTitle(name) + " is unavailable."
+	switch {
+	case errors.Is(err, runtime.ErrDaemonDenied):
+		return "Your user may not use " + runtimeTitle(name) + "."
+	case errors.Is(err, runtime.ErrDaemonSlow):
+		return sentence(runtime.ErrDaemonSlow.Error())
+	}
 	if selection := runtime.DaemonSelection(); filepath.Base(name) == "docker" && selection != "" {
 		reason += " " + selection + " is set; check that it names a running Docker."
 	}
 	return reason
+}
+
+// runtimeUnavailableAction is the next step for that reason, ending in what to do afterwards.
+func runtimeUnavailableAction(name string, err error, then string) string {
+	switch {
+	case errors.Is(err, runtime.ErrDaemonDenied):
+		return "Add your user to the docker group, sign out and in again, then " + then + "."
+	case errors.Is(err, runtime.ErrDaemonSlow):
+		return "Wait for " + runtimeTitle(name) + " to start, or restart it, then " + then + "."
+	}
+	return "Start " + runtimeTitle(name) + ", then " + then + "."
 }
 
 // firstLine is the one sentence of a runtime/OS error worth putting in a reason slot: a bounded,

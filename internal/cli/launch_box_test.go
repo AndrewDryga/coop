@@ -425,3 +425,23 @@ func TestStoppingCoopWhileTheBoxUpdatesEndsTheBuild(t *testing.T) {
 		})
 	}
 }
+
+// Every command that needs the daemon gives the next step that fits why it did not answer: "Start
+// Docker" is wrong for a user Docker refuses.
+func TestRuntimeUnavailableNamesTheFixThatFits(t *testing.T) {
+	t.Setenv("DOCKER_HOST", "")
+	t.Setenv("DOCKER_CONTEXT", "")
+	for _, tc := range []struct {
+		err            error
+		reason, action string
+	}{
+		{runtime.ErrDaemonUnavailable, "Docker is unavailable.", "Start Docker, then run coop up again."},
+		{runtime.ErrDaemonDenied, "Your user may not use Docker.", "Add your user to the docker group, sign out and in again, then run coop up again."},
+		{runtime.ErrDaemonSlow, "Docker is unavailable: it did not answer in time.", "Wait for Docker to start, or restart it, then run coop up again."},
+	} {
+		reason, action := runtimeUnavailableReason("docker", tc.err), runtimeUnavailableAction("docker", tc.err, "run coop up again")
+		if reason != tc.reason || action != tc.action {
+			t.Errorf("%v: %q, %q", tc.err, reason, action)
+		}
+	}
+}

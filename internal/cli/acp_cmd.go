@@ -651,8 +651,8 @@ func (a *app) ensureACPImage() error {
 	// probe the daemon before blaming the image — otherwise a stopped Docker is reported as a
 	// build the editor should wait through.
 	if err := a.rt.EnsureDaemon(); err != nil {
-		return ui.CommandFailed("Could not prepare the co:op box", runtimeUnavailableReason(a.rt.Name),
-			[2]string{"", "Start " + runtimeTitle(a.rt.Name) + ", then reconnect your editor."})
+		return ui.CommandFailed("Could not prepare the co:op box", runtimeUnavailableReason(a.rt.Name, err),
+			[2]string{"", runtimeUnavailableAction(a.rt.Name, err, "reconnect your editor")})
 	}
 	ui.Heading("Checking the co:op box")
 	ui.Note("  The box image is missing.")

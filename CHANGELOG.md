@@ -4,6 +4,7 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- **See why Docker did not answer.** When your user may not use Docker, or Docker takes too long to answer, commands say so and name the fix instead of telling you to start it.
 - **Scan for secrets faster.** `coop secrets find` and the scan before a fork merge read a large project in about a quarter of the processor time.
 - **Edit `coop.conf` in any editor.** A file saved with a byte order mark no longer stops every command with an unknown setting on line 1.
 - **See each subproject's tasks once.** A folder listed twice under `subprojects:` in `.agent/project.yaml`, such as `api` and `./api`, no longer shows its tasks twice.

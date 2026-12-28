@@ -58,7 +58,7 @@ var fakeRuntimes = fakeRuntimeBuild || testing.Testing()
 // daemonProbeTimeout bounds every "is this runtime actually usable?" question. A wedged daemon is
 // a broken machine, not a reason for coop to hang: the probe is how detection and every launch
 // preflight tell "installed" apart from "working", so it must always come back.
-const daemonProbeTimeout = 10 * time.Second
+var daemonProbeTimeout = 10 * time.Second
 
 // Detect picks the runtime: an explicit override wins; otherwise Docker when it can serve the run,
 // and Apple's container only when Docker cannot.
@@ -164,6 +164,14 @@ func (r Runtime) kind() runtimeKind {
 // matching on message text.
 var ErrDaemonUnavailable = errors.New("Docker is unavailable")
 
+// Two ways a daemon is unavailable that starting Docker does not fix, each an ErrDaemonUnavailable
+// too: Docker refuses this user its socket, as on Linux outside the docker group, or it took the
+// probe's whole time without an answer.
+var (
+	ErrDaemonDenied = fmt.Errorf("%w to this user", ErrDaemonUnavailable)
+	ErrDaemonSlow   = fmt.Errorf("%w: it did not answer in time", ErrDaemonUnavailable)
+)
+
 // EnsureDaemon verifies the daemon is reachable. Only Docker exposes a daemon we
 // probe up front; Apple's container is checked lazily by its commands.
 func (r Runtime) EnsureDaemon() error {
@@ -183,23 +191,36 @@ func (r Runtime) EnsureDaemonContext(ctx context.Context) error {
 	}
 	probeCtx, cancel := context.WithTimeout(ctx, daemonProbeTimeout)
 	defer cancel()
-	if err := contextCommand(probeCtx, r.Name, "info").Run(); err != nil {
+	if out, err := contextCommand(probeCtx, r.Name, "info").CombinedOutput(); err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		return daemonDown()
+		return daemonDown(probeCtx, clientDenied(out))
 	}
 	return ctx.Err()
 }
 
-// daemonDown is what a daemon probe says of a Docker that is installed but not answering. A
-// DOCKER_HOST or DOCKER_CONTEXT that names the wrong daemon makes a running Docker look stopped,
-// so a set one is named as the likely cause rather than sending the reader to restart Docker.
-func daemonDown() error {
+// daemonDown is what a daemon probe says of a Docker that is installed but not answering, given
+// the context that bounded the probe and whether Docker refused this user. A DOCKER_HOST or DOCKER_CONTEXT that names the wrong daemon
+// makes a running Docker look stopped, so a set one is named as the likely cause rather than sending
+// the reader to restart Docker.
+func daemonDown(probe context.Context, denied bool) error {
+	if denied {
+		return fmt.Errorf("%w — add yourself to the docker group (`sudo usermod -aG docker $USER` on Linux), sign out and in again, and retry", ErrDaemonDenied)
+	}
 	if selection := DaemonSelection(); selection != "" {
 		return fmt.Errorf("%w — %s may point at a Docker that is not running; fix or unset it, or start that Docker, and retry", ErrDaemonUnavailable, selection)
 	}
+	if probe.Err() != nil {
+		return fmt.Errorf("%w — retry once it has started, or restart it if it hangs", ErrDaemonSlow)
+	}
 	return fmt.Errorf("%w — start it (Docker Desktop, or `systemctl start docker` on Linux) and retry", ErrDaemonUnavailable)
+}
+
+// clientDenied reports whether a failed client's output says that Docker's socket refuses this user:
+// "... the Docker daemon socket at" up to Docker 28, "... the docker API at" since.
+func clientDenied(output []byte) bool {
+	return bytes.Contains(bytes.ToLower(output), []byte("permission denied while trying to connect to the docker"))
 }
 
 // daemonSelectionNote is the same hint for the filtered launch's own Docker errors, which carry
@@ -259,7 +280,11 @@ func (r Runtime) daemonInfo(ctx context.Context, capacity bool) (Machine, error)
 		if ctx.Err() != nil {
 			return Machine{}, ctx.Err()
 		}
-		return Machine{}, daemonDown()
+		var exit *exec.ExitError
+		if errors.As(err, &exit) {
+			out = exit.Stderr
+		}
+		return Machine{}, daemonDown(probeCtx, clientDenied(out))
 	}
 	id := strings.TrimSpace(string(out))
 	if capacity {

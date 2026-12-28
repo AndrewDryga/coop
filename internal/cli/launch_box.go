@@ -74,7 +74,7 @@ func (a *app) updateCoopBox(narration [2]string, build func(context.Context) err
 	ui.Note("  %s", narration[1])
 	again := "run '" + a.launchCommand() + "' again"
 	if err := a.rt.EnsureDaemon(); err != nil {
-		ui.Fail("Could not update the box", runtimeUnavailableReason(a.rt.Name), "Start Docker, then "+again+".")
+		ui.Fail("Could not update the box", runtimeUnavailableReason(a.rt.Name, err), runtimeUnavailableAction(a.rt.Name, err, again))
 		return ui.Reported(err)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)

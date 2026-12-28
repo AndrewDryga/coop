@@ -500,23 +500,23 @@ func (d *Docker) readInfo(caller context.Context) (DockerInfo, error) {
 	}
 	ctx, cancel := context.WithTimeout(caller, daemonInfoTimeout)
 	defer cancel()
-	unanswered := func() (DockerInfo, error) {
+	unanswered := func(denied bool) (DockerInfo, error) {
 		if caller.Err() != nil {
 			return DockerInfo{}, caller.Err()
 		}
 		if ctx.Err() != nil {
-			return DockerInfo{}, fmt.Errorf("%w: %w", daemonDown(), ctx.Err())
+			return DockerInfo{}, fmt.Errorf("%w: %w", daemonDown(ctx, denied), ctx.Err())
 		}
-		return DockerInfo{}, daemonDown()
+		return DockerInfo{}, daemonDown(ctx, denied)
 	}
 	response, err := d.daemonGet(ctx, "/info")
 	if err != nil {
-		return unanswered()
+		return unanswered(errors.Is(err, os.ErrPermission))
 	}
 	defer response.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(response.Body, 1<<20+1))
 	if err != nil || response.StatusCode != http.StatusOK {
-		return unanswered()
+		return unanswered(false)
 	}
 	if len(data) > 1<<20 {
 		return DockerInfo{}, errors.New("Docker observation exceeded its bound; outcome unknown")

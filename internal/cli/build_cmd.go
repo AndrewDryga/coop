@@ -300,8 +300,8 @@ func buildFailure(headline string, err error, runtimeName, retry string) error {
 		return reported("Could not prepare the build files", pathReason("", "read", stage.Err),
 			"Fix the path or permissions, then run "+retry+" again.")
 	case runtimeUnavailable(err):
-		return reported(headline, runtimeUnavailableReason(runtimeName),
-			fmt.Sprintf("Start %s, then run %s again.", runtimeTitle(runtimeName), retry))
+		return reported(headline, runtimeUnavailableReason(runtimeName, err),
+			runtimeUnavailableAction(runtimeName, err, "run "+retry+" again"))
 	default:
 		return reported(headline, sentence(firstLine(err)),
 			"Fix the build error, then run "+retry+" again.")
@@ -584,8 +584,8 @@ func updateBoxFailure(err error, runtimeName string, selfFailed bool) error {
 	case errors.As(err, &stage):
 		actions = []string{"Fix the path or permissions, then run coop update --box-only."}
 	case runtimeUnavailable(err):
-		reason = runtimeUnavailableReason(runtimeName)
-		actions = []string{fmt.Sprintf("Start %s, then run coop update --box-only.", runtimeTitle(runtimeName))}
+		reason = runtimeUnavailableReason(runtimeName, err)
+		actions = []string{runtimeUnavailableAction(runtimeName, err, "run coop update --box-only")}
 	}
 	if !selfFailed && releaseVersion(resolveVersion()) {
 		actions = append(actions, fmt.Sprintf("co:op v%s is already installed.", normalizeVersion(resolveVersion())))
