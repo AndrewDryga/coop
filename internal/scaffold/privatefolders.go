@@ -14,12 +14,26 @@ import (
 
 // buildFolders are the folders a language's own tools write at the project's root that work in a box
 // only as a private folder (box.private). The names are fixed here: none comes from the project.
-var buildFolders = []struct {
-	name    string
-	markers []string // files at the root that mean the project uses it
-	why     string
-}{
-	{"target", []string{"Cargo.toml"}, "Cargo hard-links the programs it builds, and co:op cannot copy a hard-linked file back to your checkout, so cargo build in a box ends with an error."},
+var buildFolders = []struct{ name, lang, why string }{
+	{".venv", "python", "A box cannot create a dot folder that Git ignores, so python3 -m venv .venv ends with Permission denied."},
+	{"target", "rust", "Cargo hard-links the programs it builds, and co:op cannot copy a hard-linked file back to your checkout, so cargo build in a box ends with an error."},
+}
+
+// markedAs reports a file at repo's root that implies lang. A .tool-versions line alone does not: the
+// language's own tools then write elsewhere.
+func markedAs(repo, lang string) bool {
+	var markers []string
+	for _, st := range knownStacks {
+		if st.lang == lang {
+			markers = st.markers
+		}
+	}
+	for _, l := range otherLanguages {
+		if l.lang == lang {
+			markers = l.markers
+		}
+	}
+	return slices.ContainsFunc(markers, func(name string) bool { return regularFile(repo, name) })
 }
 
 // privateFolderCandidates are the build folders this project's box needs private and a launch accepts
@@ -29,7 +43,7 @@ func privateFolderCandidates(repo string) []string {
 	var out []string
 	hidden := shadowpath.NewDecider(repo)
 	for _, folder := range buildFolders {
-		if !slices.ContainsFunc(folder.markers, func(m string) bool { return regularFile(repo, m) }) {
+		if !markedAs(repo, folder.lang) {
 			continue
 		}
 		if info, err := os.Lstat(filepath.Join(repo, folder.name)); err == nil && !info.IsDir() || err != nil && !os.IsNotExist(err) {
@@ -137,11 +151,15 @@ func PrivateFolderNotices(repo string) []Notice {
 		return notices
 	}
 	names := strings.Join(missing, " and ")
+	headline := "The box needs a private " + names + " folder"
+	if len(missing) > 1 {
+		headline = "The box needs private " + names + " folders"
+	}
 	action := "Add private: [" + strings.Join(missing, ", ") + "] under box in " + project.File + "."
 	if _, err := os.Lstat(filepath.Join(repo, project.File)); err != nil {
 		action = "Run coop init, which lists " + names + " under box.private in " + project.File + "."
 	} else if len(pj.Box.Private) > 0 {
 		action = "Add " + names + " to box.private in " + project.File + "."
 	}
-	return append(notices, Notice{Headline: "The box needs a private " + names + " folder", Reason: why(missing), Action: action})
+	return append(notices, Notice{Headline: headline, Reason: why(missing), Action: action})
 }

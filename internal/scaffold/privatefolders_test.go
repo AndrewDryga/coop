@@ -20,6 +20,10 @@ func TestInitListsBuildFoldersAsPrivate(t *testing.T) {
 	}{
 		"rust":                       {map[string]string{"Cargo.toml": ""}, []string{"target"}},
 		"rust built on the computer": {map[string]string{"Cargo.toml": "", "target": "/"}, []string{"target"}},
+		"python":                     {map[string]string{"pyproject.toml": ""}, []string{".venv"}},
+		"python and rust":            {map[string]string{"requirements.txt": "", "Cargo.toml": ""}, []string{".venv", "target"}},
+		"a pinned language alone":    {map[string]string{".tool-versions": "python 3.12.4\nrust 1.92.0\n"}, nil},
+		"a linked virtual env":       {map[string]string{"setup.py": "", ".venv": "->../env"}, nil},
 		"no known language":          {map[string]string{"README.md": ""}, nil},
 		"a linked folder":            {map[string]string{"Cargo.toml": "", "target": "->/tmp"}, nil},
 		"a file in its place":        {map[string]string{"Cargo.toml": "", "target": "x"}, nil},
@@ -62,6 +66,14 @@ func TestInitListsBuildFoldersAsPrivate(t *testing.T) {
 // Setup keeps a project.yaml that is there, so an existing project is told the line to add until the
 // file has it.
 func TestPrivateFolderNotices(t *testing.T) {
+	repo := t.TempDir()
+	write(t, repo, "Cargo.toml", "")
+	write(t, repo, "Pipfile", "")
+	write(t, repo, project.File, "box: {}\n")
+	if got := PrivateFolderNotices(repo); len(got) != 1 || got[0].Headline != "The box needs private .venv and target folders" ||
+		got[0].Action != "Add private: [.venv, target] under box in .agent/project.yaml." {
+		t.Errorf("two folders missing: %+v", got)
+	}
 	const box = "box:\n  egress: filtered\n"
 	for name, tc := range map[string]struct {
 		yaml, want string // want is the action, "" for no notice
@@ -75,18 +87,9 @@ func TestPrivateFolderNotices(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			repo := t.TempDir()
-			write := func(rel, body string) {
-				path := filepath.Join(repo, rel)
-				if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-					t.Fatal(err)
-				}
-				if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
-					t.Fatal(err)
-				}
-			}
-			write("Cargo.toml", "")
+			write(t, repo, "Cargo.toml", "")
 			if tc.yaml != "" {
-				write(project.File, tc.yaml)
+				write(t, repo, project.File, tc.yaml)
 			}
 			got := ""
 			for _, notice := range PrivateFolderNotices(repo) {

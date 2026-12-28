@@ -24,6 +24,7 @@ func TestStockMatchesEveryFileInitWrites(t *testing.T) {
 			toolVersions: "erlang 29.0.1\nelixir 1.20.0-otp-29\n"},
 		{name: "neutral gate, one service, a member", agents: []string{"claude"}, services: []string{"postgres"}, member: "api"},
 		{name: "a Rust project", langs: []string{"rust"}, marker: "Cargo.toml"},
+		{name: "a Python project", marker: "setup.py"},
 		{name: "every service", agents: []string{"codex"}, services: ComposeServices},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

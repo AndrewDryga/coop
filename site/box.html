@@ -249,10 +249,11 @@ only gets an empty folder in place of one it could already change.</p>
 <li>Python: <code>.venv</code>. The box <a href="#local-editor-settings">hides ignored dot folders</a>, so
 <code>python3 -m venv .venv</code> fails with <code>Permission denied</code>.</li>
 <li>Rust: <code>target</code>. Cargo hard-links the programs it builds, and co:op can&#39;t copy a file with a
-second hard link back to your checkout. The command ends with <code>kept the private checkout</code>.
-<code>coop init</code> lists <code>target</code> in the file it writes for a project with a <code>Cargo.toml</code>. For a file
-that exists, <code>coop init</code> and <code>coop doctor</code> show the line to add.</li>
+second hard link back to your checkout. The command ends with <code>kept the private checkout</code>.</li>
 </ul>
+<p><code>coop init</code> lists them in the file it writes for a project with a <code>Cargo.toml</code>, or with a
+<code>pyproject.toml</code>, <code>requirements.txt</code>, <code>setup.py</code> or <code>Pipfile</code>, at its root. For a file that exists,
+<code>coop init</code> and <code>coop doctor</code> show the line to add.</p>
 <p><code>coop init</code> doesn&#39;t list a folder that Git tracks files in. The box would see those files as deleted,
 and an agent could commit that. Run <code>git rm -r --cached</code> on the folder and commit before you list it.</p>
 <p>Recreating a fork with the same name gives it fresh private folders, even if cleanup of

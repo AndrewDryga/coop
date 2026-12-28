@@ -525,6 +525,10 @@ func TestBoxEnvNoteNamesOnlyInstalledTools(t *testing.T) {
 	if strings.Contains(note, " yarn,") {
 		t.Error("the note names yarn, which the image does not install")
 	}
+	// Kernel protection refuses the folder with no reason of its own.
+	if !strings.Contains(note, `"Permission denied" on .venv`) || !strings.Contains(note, "box.private in .agent/project.yaml") {
+		t.Error("the note does not say why .venv cannot be created or what to do")
+	}
 	if strings.Contains(note, "once per machine") {
 		t.Error("~/.cache is a per-project volume; the browser download repeats per project")
 	}

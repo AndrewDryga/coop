@@ -66,10 +66,11 @@ Traps behind the shape:
 
 A new project.yaml lists the build folders its languages need private (`buildFolders`,
 internal/scaffold/privatefolders.go): Cargo hard-links what it builds, and the sync refuses a file
-with a second link. Setup never edits an existing file for this, so `coop init` and `coop doctor`
-show the line to add. A folder `preparePrivateFolder` would refuse is never listed, nor one Git
-tracks files in: the box would see them as deleted. The setup preview runs on a copy with an empty Git
-index, so `MirrorTracked` carries that fact over.
+with a second link, and a box cannot create Python's `.venv` when Git ignores it. Setup never edits an
+existing file for this, so `coop init` and `coop doctor` show the line to add. A folder
+`preparePrivateFolder` would refuse is never listed, nor one Git tracks files in: the box would see them
+as deleted. The setup preview runs on a copy with an empty Git index, so `MirrorTracked` carries that
+fact over.
 
 The live check is `make private-folders-e2e` (kernel and mount protection, two runs each).
 
@@ -90,7 +91,7 @@ Keep the other children of an ignored parent hidden, including when one
 private folder is shared again.
 
 ## Changelog
-- 2026-12-28 — `coop init` lists Cargo's `target` in the project.yaml it writes.
+- 2026-12-28 — `coop init` lists Cargo's `target` and Python's `.venv` in the project.yaml it writes.
 - 2026-12-27 — verified ignored output and stopped editor checkout recovery separately from mounts.
 
 - 2026-12-25 — recorded Apple private folder setup and the ignored directory mount order.

@@ -4286,6 +4286,9 @@ You run inside a coop container: a Debian box that IS your sandbox and security 
   blanket "git add -A" / "git commit -a" that would sweep them in. Where the box is denied the
   file instead of given a decoy, Git cannot read it and stops. When this box hides tracked paths,
   the section "Hidden tracked files" below names them.
+- You can't create a dot folder or dotfile that Git ignores: "Permission denied" on .venv is that
+  rule. List such a folder under box.private in .agent/project.yaml and the next box can write it.
+  In this one, put it in /tmp.
 - Sibling services (.agent/compose.yml) get those same decoys for any secret-looking file they
   bind. A service that dies reading a key or certificate it mounts from the repo ("missing BEGIN
   PRIVATE KEY" and the like) is hitting the decoy, not a broken file: say so and ask the human to
