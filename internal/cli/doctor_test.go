@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -796,5 +797,47 @@ func TestDoctorNamesWhatStopsEveryLaunchHere(t *testing.T) {
 	}
 	if launchProblems(cfg, "") == nil {
 		t.Error("a broken mcp.json stops launches everywhere, but outside a project doctor said nothing")
+	}
+}
+
+// Doctor's checks run two at a time, so no more than two boxes do, and an interrupt starts none of
+// the checks that wait.
+func TestDoctorRunsTwoChecksAtOnceUntilInterrupted(t *testing.T) {
+	ctx, interrupt := context.WithCancel(context.Background())
+	defer interrupt()
+	var started [5]atomic.Bool
+	var running atomic.Int32
+	both := make(chan struct{})
+	check := func(i int, body func()) func() {
+		return func() {
+			started[i].Store(true)
+			if running.Add(1) > doctorBoxes {
+				t.Error("more checks ran at once than doctorBoxes")
+			}
+			body()
+			running.Add(-1)
+		}
+	}
+	meet := func() {
+		select {
+		case <-both:
+		case <-time.After(10 * time.Second):
+			t.Error("the first two checks did not run side by side")
+		}
+	}
+	runDoctorChecks(ctx, []func(){
+		check(0, meet),
+		check(1, func() { close(both) }),
+		check(2, func() { <-ctx.Done() }), // holds its place until the interrupt, so check 4 waits
+		check(3, interrupt),
+		check(4, func() {}),
+	})
+	if running.Load() != 0 {
+		t.Error("runDoctorChecks returned before its checks ended")
+	}
+	for i := range started {
+		if got, want := started[i].Load(), i < 4; got != want {
+			t.Errorf("check %d started: %t, want %t", i, got, want)
+		}
 	}
 }

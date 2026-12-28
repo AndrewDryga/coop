@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	agents "github.com/AndrewDryga/coop/internal/agent"
@@ -174,87 +175,44 @@ func (a *app) cmdDoctor(args []string) (int, error) {
 	report := &doctorReport{}
 	secrets, host, offline, taskSection, sshSection, credentials, cloneSection := report.doctorSections()
 
-	// The checks start several boxes, one after another. A box that Coop removes itself stops on a
-	// signal and returns here, so without this a Ctrl-C or kill would end one check and doctor would
-	// go on to the next. The first signal stops the box that runs and every check after it.
+	// Each check starts boxes of its own and writes only its own sections, so the report keeps its
+	// order whichever ends first. A box that Coop removes itself stops on a signal and returns here,
+	// so without this a Ctrl-C or kill would end the running checks and doctor would go on to the next.
 	stopped, _ := box.UntilInterrupted(func(ctx context.Context) error {
-		var out, errOut bytes.Buffer
-		kernel := false
-		_, runErr := box.Run(a.cfg, a.rt, box.RunSpec{
-			Image: img, Repo: fixture, Workdir: "/workspace", Cmd: []string{"sh", "/probe.sh"},
-			Batch: true, Quiet: true, Stdout: &out, Stderr: &errOut,
-			ExtraArgs: []string{"-v", probe + ":/probe.sh:ro"},
-			OnFilesystemReport: func(value box.FilesystemReport) {
-				kernel = value.Backend == "bpf"
-				secrets.add(filesystemRow(value))
+		runDoctorChecks(ctx, []func(){
+			func() {
+				if kernel := doctorCheckSandbox(secrets, host, a, fixture, probe, img, usingReal, hardened); kernel && ctx.Err() == nil {
+					// Launches don't test their share, so this is where kernel protection proves the
+					// spellings and aliases mounts don't cover.
+					runKernelSpellings(a, img).record(secrets)
+				}
+			},
+			// Egress fails closed: a run is asked for a network (Network:true) but with COOP_EGRESS=offline;
+			// the box must still come up with only loopback, proving the toggle cuts outbound regardless.
+			func() { doctorCheckEgress(offline, a, fixture, img) },
+			// The one host control surface a loop box gets: spoken to through the real transport from
+			// inside a box, it must answer only the task tools and refuse a task another live process holds.
+			func() {
+				if usingReal {
+					doctorCheckTaskChannel(taskSection, a, img)
+				} else {
+					taskSection.skip("Task channel not checked", "", 4)
+				}
+			},
+			// The SSH agent channel, attacked from inside a box like the task channel: it must show only
+			// the allowed key and refuse to change the agent behind it.
+			func() {
+				doctorCheckSSH(sshSection, hardened, usingReal, a.rt.Name, func() doctorSSHRun { return runDoctorSSH(a, fixture, img) })
+			},
+			// A scoped agent box must preserve both the credential boundary and a writable application
+			// config home under the normal generated-mount composition.
+			func() { doctorCheckCredAndHomeScope(credentials, a, fixture, img, usingReal) },
+			func() {
+				clone := fixture + "-clone"
+				defer os.RemoveAll(clone)
+				doctorCheckClone(cloneSection, fixture, clone)
 			},
 		})
-		results := parseProbeResults(out.String())
-		switch {
-		case runErr != nil || out.Len() == 0:
-			secrets.probeFailed("Could not run the sandbox checks", probeReason(errOut.String(), runErr, "The sandbox probe produced no output."), len(doctorSecretChecks))
-			host.unrun("Host access and privileges could not be checked", len(doctorHostChecks)+3)
-		case results["sandbox.workspace"] == "FAIL":
-			secrets.probeFailed("The test workspace is not mounted", "/workspace", len(doctorSecretChecks))
-			host.unrun("Host access and privileges could not be checked", len(doctorHostChecks)+3)
-		default:
-			for _, def := range doctorSecretChecks {
-				secrets.record(def, results[def.id] == "PASS")
-			}
-			for _, def := range doctorHostChecks {
-				host.record(def, results[def.id] == "PASS")
-			}
-			doctorCheckUID(host, results["UID"], usingReal)
-			doctorCheckCaps(host, results["CAPS"], hardened)
-			if a.rt.AppleReady() {
-				results["PIDS"] = results["NPROC"]
-			}
-			doctorCheckPids(host, results["PIDS"], hardened, a.cfg.Pids)
-			// Launches don't test their share, so this is where kernel protection proves the spellings
-			// and aliases mounts don't cover.
-			if kernel {
-				runKernelSpellings(a, img).record(secrets)
-			}
-		}
-
-		if ctx.Err() != nil {
-			return nil
-		}
-		// Egress fails closed: a run is asked for a network (Network:true) but with COOP_EGRESS=offline;
-		// the box must still come up with only loopback, proving the toggle cuts outbound regardless.
-		doctorCheckEgress(offline, a, fixture, img)
-
-		if ctx.Err() != nil {
-			return nil
-		}
-		// The one host control surface a loop box gets: spoken to through the real transport from
-		// inside a box, it must answer only the task tools and refuse a task another live process holds.
-		if usingReal {
-			doctorCheckTaskChannel(taskSection, a, fixture, img)
-		} else {
-			taskSection.skip("Task channel not checked", "", 4)
-		}
-
-		if ctx.Err() != nil {
-			return nil
-		}
-		// The SSH agent channel, attacked from inside a box like the task channel: it must show only
-		// the allowed key and refuse to change the agent behind it.
-		doctorCheckSSH(sshSection, hardened, usingReal, a.rt.Name, func() doctorSSHRun { return runDoctorSSH(a, fixture, img) })
-
-		if ctx.Err() != nil {
-			return nil
-		}
-		// A scoped agent box must preserve both the credential boundary and a writable application
-		// config home under the normal generated-mount composition.
-		doctorCheckCredAndHomeScope(credentials, a, fixture, img, usingReal)
-
-		if ctx.Err() != nil {
-			return nil
-		}
-		clone := fixture + "-clone"
-		defer os.RemoveAll(clone)
-		doctorCheckClone(cloneSection, fixture, clone)
 		return nil
 	})
 	if stopped != 0 {
@@ -281,6 +239,67 @@ func (a *app) cmdDoctor(args []string) (int, error) {
 	networkRoot, unretained, err := unretainedNetworkRecords()
 	reportUnretainedNetworkRecords(report, networkRoot, unretained, err)
 	return report.print(), nil
+}
+
+// doctorBoxes is how many checks run at once, each with one box at a time: a box can take a few
+// gigabytes of a small computer's memory.
+const doctorBoxes = 2
+
+// runDoctorChecks runs the checks doctorBoxes at a time, in order, and returns when all it started
+// have ended. A canceled ctx starts no more of them.
+func runDoctorChecks(ctx context.Context, checks []func()) {
+	slots := make(chan struct{}, doctorBoxes)
+	var running sync.WaitGroup
+	defer running.Wait()
+	for _, check := range checks {
+		slots <- struct{}{}
+		if ctx.Err() != nil {
+			return
+		}
+		running.Go(func() {
+			defer func() { <-slots }()
+			check()
+		})
+	}
+}
+
+// doctorCheckSandbox runs the probe that attacks the fixture's secrets and the box's own limits. It
+// reports whether the box ran under kernel filesystem protection and its results can be read.
+func doctorCheckSandbox(secrets, host *doctorSection, a *app, fixture, probe, img string, usingReal, hardened bool) (kernel bool) {
+	var out, errOut bytes.Buffer
+	_, runErr := box.Run(a.cfg, a.rt, box.RunSpec{
+		Image: img, Repo: fixture, Workdir: "/workspace", Cmd: []string{"sh", "/probe.sh"},
+		Batch: true, Quiet: true, Stdout: &out, Stderr: &errOut,
+		ExtraArgs: []string{"-v", probe + ":/probe.sh:ro"},
+		OnFilesystemReport: func(value box.FilesystemReport) {
+			kernel = value.Backend == "bpf"
+			secrets.add(filesystemRow(value))
+		},
+	})
+	results := parseProbeResults(out.String())
+	switch {
+	case runErr != nil || out.Len() == 0:
+		secrets.probeFailed("Could not run the sandbox checks", probeReason(errOut.String(), runErr, "The sandbox probe produced no output."), len(doctorSecretChecks))
+		host.unrun("Host access and privileges could not be checked", len(doctorHostChecks)+3)
+		return false
+	case results["sandbox.workspace"] == "FAIL":
+		secrets.probeFailed("The test workspace is not mounted", "/workspace", len(doctorSecretChecks))
+		host.unrun("Host access and privileges could not be checked", len(doctorHostChecks)+3)
+		return false
+	}
+	for _, def := range doctorSecretChecks {
+		secrets.record(def, results[def.id] == "PASS")
+	}
+	for _, def := range doctorHostChecks {
+		host.record(def, results[def.id] == "PASS")
+	}
+	doctorCheckUID(host, results["UID"], usingReal)
+	doctorCheckCaps(host, results["CAPS"], hardened)
+	if a.rt.AppleReady() {
+		results["PIDS"] = results["NPROC"]
+	}
+	doctorCheckPids(host, results["PIDS"], hardened, a.cfg.Pids)
+	return kernel
 }
 
 // launchProblems is why no box would start in repo, or anywhere, whatever the box itself can do: the
@@ -765,10 +784,18 @@ const doctorTaskChecks = 4
 // assigned task stays reachable, so the refusals cannot pass vacuously on a dead channel.
 // The probe orders the held task with tasks_set_waits_on: a loop box's other writing tools refuse
 // every task but the assigned one before any lease is read, so they would not reach the lease.
-func doctorCheckTaskChannel(s *doctorSection, a *app, fixture, img string) {
+// Its project is its own: a queue that appeared in the shared one would change the boxes of the
+// checks beside it.
+func doctorCheckTaskChannel(s *doctorSection, a *app, img string) {
 	fail := func(label, reason string) {
 		s.probeFailed(label, sentence(reason), doctorTaskChecks)
 	}
+	fixture, err := buildFixture()
+	if err != nil {
+		fail("Could not prepare the task-channel checks", err.Error())
+		return
+	}
+	defer os.RemoveAll(fixture)
 	queue := filepath.Join(fixture, ".agent", "tasks")
 	for _, id := range []string{"mine", "theirs"} {
 		dir := filepath.Join(queue, tasks.StateInProgress, id)
