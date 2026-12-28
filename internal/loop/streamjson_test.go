@@ -151,6 +151,8 @@ func TestNDJSONDecoderBoundsAndReportsStreamProblems(t *testing.T) {
 		{name: "truncated json", write: []byte(`{"type":"result"`), malformed: true},
 		{name: "malformed json", write: []byte("{not-json}\n"), malformed: true},
 		{name: "oversized event", write: bytes.Repeat([]byte("x"), maxProviderEventBytes+1)},
+		{name: "oversized plain line", write: append(bytes.Repeat([]byte("x"), maxStreamEventBytes+1), '\n')},
+		{name: "oversized malformed json", write: append(append([]byte("{"), bytes.Repeat([]byte("x"), maxStreamEventBytes)...), '\n'), malformed: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var out, tail bytes.Buffer
@@ -166,7 +168,29 @@ func TestNDJSONDecoderBoundsAndReportsStreamProblems(t *testing.T) {
 			if len(d.buf) != 0 {
 				t.Fatalf("decoder retained %d buffered bytes", len(d.buf))
 			}
+			if out.Len() > 256 || tail.Len() > 256 {
+				t.Fatalf("a dropped line printed %d bytes and kept %d", out.Len(), tail.Len())
+			}
 		})
+	}
+	// A JSON value that is no event reaches the same raw output through each provider's decoder.
+	for name, open := range map[string]func(out, tail io.Writer) iterationStreamDecoder{
+		"claude": func(out, tail io.Writer) iterationStreamDecoder { return newStreamDecoder(out, tail, "") },
+		"codex":  func(out, tail io.Writer) iterationStreamDecoder { return newCodexStreamDecoder(out, tail, "", "m") },
+		"grok":   func(out, tail io.Writer) iterationStreamDecoder { return newGrokStreamDecoder(out, tail, "", "m") },
+		"antigravity": func(out, tail io.Writer) iterationStreamDecoder {
+			return newAntigravityStreamDecoder(out, tail, "", "m")
+		},
+	} {
+		for kind, quote := range map[string]string{"plain line": "", "JSON string": `"`} {
+			var out, tail bytes.Buffer
+			d := open(&out, &tail)
+			_, _ = io.WriteString(d, quote+strings.Repeat("x", maxStreamEventBytes+1)+quote+"\n")
+			d.flush()
+			if !strings.Contains(out.String(), oversizedEvent) || out.Len() > 256 || tail.Len() > 256 {
+				t.Errorf("%s: oversized %s printed %d bytes and kept %d, want only the size notice", name, kind, out.Len(), tail.Len())
+			}
+		}
 	}
 
 	var successOut, successTail bytes.Buffer

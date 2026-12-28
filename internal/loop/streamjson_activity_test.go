@@ -452,6 +452,7 @@ func TestRawAndRepaintOutputNeverResetsActivity(t *testing.T) {
 	_, _ = d.Write([]byte("\x1b[2K\x1b[1Gredraw\n"))
 	_, _ = d.Write([]byte(`{"type":"assistant","message":`))
 	_, _ = d.Write([]byte("\n"))
+	_, _ = d.Write(append(bytes.Repeat([]byte("x"), maxStreamEventBytes+1), '\n'))
 	_, _ = d.Write(append(bytes.Repeat([]byte("x"), maxProviderEventBytes+1), '\n'))
 	d.flush()
 	if len(rec.events) != 0 {

@@ -282,7 +282,7 @@ func (d *ndjsonDecoder) appendFragment(p []byte) {
 	}
 	d.buf = nil
 	d.dropping = true
-	d.reportStreamProblem("provider stream event exceeded the safe size limit and was omitted")
+	d.reportStreamProblem(oversizedEvent)
 }
 
 // flush renders any trailing line left without a newline. A well-formed NDJSON stream ends
@@ -559,7 +559,15 @@ func (d *ndjsonDecoder) rawLine(raw []byte) {
 	d.toDiagnostic(s)
 }
 
+const oversizedEvent = "provider stream event exceeded the safe size limit and was omitted"
+
+// passthrough shows output the decoder has no event for, whole, so it keeps the plain-line bound:
+// only a decoded event may be as large as maxProviderEventBytes.
 func (d *ndjsonDecoder) passthrough(raw []byte) {
+	if len(raw) > maxStreamEventBytes {
+		d.reportStreamProblem(oversizedEvent)
+		return
+	}
 	if d.beforeRaw != nil {
 		d.beforeRaw()
 	}
