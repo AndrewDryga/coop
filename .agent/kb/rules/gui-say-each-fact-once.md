@@ -2,9 +2,9 @@
 name: gui-say-each-fact-once
 description: the desktop app shows a fact once on a page: no notice, count or line that repeats what a row next to it already says
 scope: architecture
-sources: [gui/src/views/review.rs, gui/src/views/timeline.rs, gui/src/views/accounts.rs, gui/src/views/boxes.rs, gui/src/views/tasks.rs, gui/src/views/overview.rs, gui/src/views/setup.rs, gui/src/start.rs]
+sources: [gui/src/ui.rs, gui/src/views/review.rs, gui/src/views/timeline.rs, gui/src/views/accounts.rs, gui/src/views/boxes.rs, gui/src/views/tasks.rs, gui/src/views/overview.rs, gui/src/views/setup.rs, gui/src/start.rs]
 check: none
-updated: 2026-12-25
+updated: 2026-12-28
 ---
 
 # Say each fact once on a page
@@ -20,6 +20,9 @@ person) instead of adding a notice.
 Keep the dashed placeholder in an empty task column. It shows where to drop a
 task even when the heading says zero. The Accounts tile counts accounts needing
 sign-in when there are any. It gives the total across providers at a glance.
+Keep the Accounts sidebar row to one right-aligned figure. A sign-in takes
+priority over usage. Put the breakdown on hover so the warning never squeezes
+a chart down to a few dots.
 
 **Why:** the owner, 2026-12-19, on the fork Checks tab and the Review list: "why we show that
 warning duping the error below? make sure we don't do that in any state", "can we show it better
@@ -32,6 +35,9 @@ in every state of the view (never run, running, failed, out of date, conflict). 
 says it, extend that row. Text buttons in a row that repeat on every row become icons with a tooltip.
 
 ## Changelog
+- 2026-12-28 — Checked the other sidebar rows after the owner flagged Accounts.
+  Tasks keeps its breakdown of open work. The Accounts tile keeps its sign-in
+  count. `make desktop-unit` covers loading, sign-in and missing limits.
 - 2026-12-19 — written after the polish round. Swept Overview, Review, Network, Boxes, Accounts
   and the Tasks timeline in demo renders. Removed: the Checks tab's lead line and its out-of-date and
   conflict notices, the branch summary that repeated "N to push", the timeline legend and two

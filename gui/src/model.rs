@@ -2010,7 +2010,6 @@ pub struct Provider {
 #[derive(Default)]
 pub struct Quota {
     pub used: f32,
-    pub left: f32,
     pub known: u32,
     pub unknown: u32,
     pub signed_out: u32,
@@ -2031,9 +2030,7 @@ impl World {
             if !a.ok {
                 totals.signed_out += 1;
             } else if let Some(used) = a.tightest().and_then(|l| l.used) {
-                let used = used.clamp(0., 100.);
-                totals.used += used;
-                totals.left += 100. - used;
+                totals.used += used.clamp(0., 100.);
                 totals.known += 1;
             } else {
                 totals.unknown += 1;

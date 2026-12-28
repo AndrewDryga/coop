@@ -2555,6 +2555,7 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     // All projects opens the pending network requests in the header.
     // Menu order: ledger, orbit-web, dispatch.
     let _ = window.update(cx, |shell, _, cx| {
+        shell.demo.update(demo::multiple_approvals);
         shell.scope = Default::default();
         shell.go(Page::Network, cx);
     });
@@ -3201,7 +3202,8 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     }
     let long_column = window
         .update(cx, |s, _, _| {
-            (0..12).map(|i| format!("column-l{i}")).find(|key| {
+            // The demo derives labels from titles. The long column can also be No label.
+            (0..12).map(|i| format!("column-l{i}")).chain(["column-l-none".to_string()]).find(|key| {
                 let h = s.scroll(key).handle;
                 h.max_offset().y > px(40.) && h.bounds().size.width > px(0.) && s.scroll("board").handle.bounds().contains(&h.bounds().center())
             })
@@ -5914,7 +5916,12 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         // An earlier check may have answered some of it: put it back to one answered of three.
         let mut found = None;
         shell.shared().update(|w| {
-            if let Some(t) = w.projects.iter_mut().find(|p| p.name == "orbit-web").and_then(|p| p.tasks.iter_mut().find(|t| t.title.starts_with("Pick the date library"))) {
+            if let Some(t) = w
+                .projects
+                .iter_mut()
+                .find(|p| p.name == "orbit-web")
+                .and_then(|p| p.tasks.iter_mut().find(|t| t.title == "Calendar setup"))
+            {
                 let ask = |number: usize, question: &str, answered: bool| model::Question {
                     number,
                     question: question.into(),

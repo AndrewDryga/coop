@@ -98,7 +98,7 @@ if [[ $out != "$assets" ]]; then
     cp "$out/branch.png" "$out/done/02/screenshots/branch/v1.png"
     cp "$out/tasks.png" "$out/done/02/screenshots/task-board/v1.png"
 fi
-steps="group=screens,screens=$out/done,wait=1" shot screens 1456 848 --page tasks
+steps="group=screens,screens=$out/done" shot screens 1456 848 --page tasks
 
 manifest() {
     echo "# Desktop sources $before"

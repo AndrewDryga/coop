@@ -3552,7 +3552,7 @@ fn main() {
                 cx.background_executor().timer(Duration::from_millis(50)).await;
             };
             if !late.is_empty() {
-                eprintln!("coop-gui: no shot: the viewer's {} did not load in 10 s", late.join(", "));
+                eprintln!("coop-gui: no shot: {} did not load in 10 s", late.join(", "));
                 cx.update(|cx| cx.quit());
                 return;
             }
@@ -3617,10 +3617,27 @@ fn fps_report() -> Option<u32> {
     std::env::var("COOP_GUI_FPS").ok().and_then(|s| s.parse().ok()).filter(|s| *s > 0)
 }
 
-/// What the open viewer still waits for: the one or two pictures it shows, their comparison, and
-/// the picture that marks their differences. Asking for a picture starts its load.
+/// Pictures the frame still needs. Asking for a picture starts its load.
 fn loading_pictures(shell: &Shell, cx: &mut gpui::App) -> Vec<String> {
     let Some(view) = shell.lightbox.as_ref() else {
+        // Screens makes thumbnails one at a time. Wait for GPUI to decode each tile too,
+        // including the original picture when Quick Look could not make a thumbnail.
+        if shell.mode == Mode::Demo && shell.page == Page::Tasks && shell.task_group == model::TaskGroup::Screens {
+            return shell
+                .thumbs
+                .iter()
+                .filter_map(|(path, (_, thumb))| {
+                    let waiting = match thumb {
+                        ui::Thumb::Waiting => true,
+                        ui::Thumb::Made(file) => {
+                            cx.fetch_asset::<gpui::ImgResourceLoader>(&gpui::Resource::Path(file.as_path().into())).is_none()
+                        }
+                        ui::Thumb::Failed => picture::picture(std::path::Path::new(path)).is_ok_and(|p| p.decoded(cx).is_none()),
+                    };
+                    waiting.then(|| path.clone())
+                })
+                .collect();
+        }
         // No viewer: the pictures among the uncommitted changes, when that page is open.
         let late = if shell.page == Page::Review { shell.checkout_pictures_late(cx) } else { 0 };
         return vec!["changed picture".to_string(); late];

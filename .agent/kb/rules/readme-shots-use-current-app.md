@@ -18,12 +18,24 @@ Show an open task with its own agent conversation. For completed work, show
 the Screens list and a comparison with visible differences. Use public images
 and fresh captures for the examples inside the viewer.
 
+Give Overview a mix of work a person can act on. Keep sample titles and
+reasons short enough to read in the captured window. Change the sample data
+when several copies of one request crowd out the other actions. Keep the
+same ordering and grouping the live window uses.
+
 Check before release and when refreshing the gallery. The check detects changed
 inputs, replaced images and missing full-size links. Open each image to confirm
-the intended view, controls and caption.
+the intended view, controls and caption. Verify every before and after
+thumbnail in Screens. A placeholder can pass a size and checksum check.
 
 ## Changelog
 
+- 2026-12-28 — The owner flagged repeated approval requests and clipped text.
+  Checked the same requests in Needs you and Network and followed the search
+  fork to its account. `make desktop-unit` checks that a fork review fits in
+  the first five rows alongside approval, sign-in and task decisions.
+- 2026-12-28 — Four of eight Screens thumbnails were still loading on a busy
+  Mac. The native capture waits for them just as it waits for Compare.
 - 2026-12-28 — Checked the task board, Screens, comparison viewer and branch
   drawer. The task panel now shows its own thread. Screens and Compare use the
   same completed task's pictures, including two tracked website previews.

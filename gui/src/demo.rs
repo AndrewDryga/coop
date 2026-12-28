@@ -285,7 +285,7 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
             &[
                 ("Keep the filter bar visible while the table scrolls", TaskState::Todo, 0, 2),
                 ("Show an empty state on the first visit", TaskState::Todo, 0, 2),
-                ("Pick the date library for the new calendar", TaskState::Blocked, 0, 3),
+                ("Calendar setup", TaskState::Blocked, 0, 3),
             ],
         ),
         (
@@ -417,8 +417,8 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
         })
     };
     projects[0].forks = vec![
-        fork("atlas-api", "quota", "claude@work", "ready", false, true, 41, 3),
-        fork("atlas-api", "search", "codex@personal", "running", true, false, 0, 3),
+        fork("atlas-api", "quota", "claude@work", "ready", false, true, 25 * 60, 3),
+        fork("atlas-api", "search", "codex@work", "running", true, false, 0, 3),
     ];
     projects[1].forks = vec![fork("ledger", "csv-export", "codex@work", "idle", false, false, 120, 2)];
     let mut calendar = fork("orbit-web", "calendar", "claude@personal", "failed", false, false, 24 * 60, 1);
@@ -622,7 +622,7 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
             RunKind::Fork,
             "Move search indexing to a background job",
             "work",
-            "codex:gpt-6-astra/xhigh@personal",
+            "codex:gpt-6-astra/xhigh@work",
             64,
             2_930_000,
             11.07,
@@ -668,7 +668,7 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
             kind: NeedKind::Decision,
             title: "Keep the \"show key again\" button?".into(),
             project: "atlas-api".into(),
-            detail: "A hashed key cannot be shown again. The settings page has a button that shows the current key, and three customers use it in their runbooks.".into(),
+            detail: "A hashed key cannot be shown again.".into(),
             since: Some(ago(2 * 3600 + 400)),
             action: "Answer",
             argv: vec!["coop".into(), "tasks".into(), "unblock".into(), key_id.clone(), "A".into()],
@@ -702,7 +702,7 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
             kind: NeedKind::SignIn,
             title: format!("codex@personal is {}", SIGNED_OUT.to_lowercase()),
             project: "This Mac".into(),
-            detail: "The fork search falls back to codex@work until then".into(),
+            detail: "The search fork uses codex@work.".into(),
             since: Some(ago(17 * 60)),
             action: "Sign in",
             argv: words("coop login codex@personal"),
@@ -803,23 +803,6 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
             add,
             remove: vec![rule("docs.stripe.com", 443, false)],
         });
-    }
-    // Two more, as a person with many projects sees them: one set to the open internet, one whose
-    // API secret use changed.
-    for (i, reason, requested) in [
-        (2, "Unrestricted network access is not approved yet.", "open"),
-        (3, "API secret use changed since your last approval.", "filtered"),
-    ] {
-        if let Some(policy) = w.projects.get_mut(i).and_then(|p| p.policy.as_mut()) {
-            policy.attention = format!("New runs need your approval. {reason}");
-            policy.pending = Some(Pending {
-                headline: "New runs need your approval".into(),
-                reason: reason.into(),
-                mode: "filtered".into(),
-                requested_mode: requested.into(),
-                ..Default::default()
-            });
-        }
     }
     approval_needs(&mut w);
     // (box, destination, steady bytes/s, burst bytes/s). Boxes are in the
@@ -3557,6 +3540,26 @@ pub fn unapproved(w: &mut World, project: &str) {
     approval_needs(w);
 }
 
+/// Exercise the Network menu with several requests without crowding the default Overview.
+pub fn multiple_approvals(w: &mut World) {
+    for (project, reason, requested) in [
+        ("orbit-web", "Unrestricted network access is not approved yet.", "open"),
+        ("dispatch", "API secret use changed since your last approval.", "filtered"),
+    ] {
+        if let Some(policy) = w.projects.iter_mut().find(|p| p.name == project).and_then(|p| p.policy.as_mut()) {
+            policy.attention = format!("New runs need your approval. {reason}");
+            policy.pending = Some(Pending {
+                headline: "New runs need your approval".into(),
+                reason: reason.into(),
+                mode: "filtered".into(),
+                requested_mode: requested.into(),
+                ..Default::default()
+            });
+        }
+    }
+    approval_needs(w);
+}
+
 /// Needs you's approval rows, one for each project whose request waits (`network_ask`), with the
 /// title, detail and action live.rs gives them.
 fn approval_needs(w: &mut World) {
@@ -3681,6 +3684,19 @@ fn filing_and_moving_same_title_keeps_each_tasks_content() {
 }
 
 #[test]
+fn sample_overview_has_room_for_a_fork_review() {
+    use crate::views::needs;
+    let (w, _) = seed(&mut Rng(17));
+    let scope = Scope::default();
+    let ordered = needs::in_order(&w, &scope);
+    let review = ordered.iter().position(|n| n.kind == NeedKind::Review && n.fork.as_deref() == Some("quota")).unwrap();
+    assert!(needs::row_count(&ordered[..=review]) <= 5);
+    assert_eq!(ordered.iter().filter(|n| n.kind == NeedKind::Approval).count(), 1);
+    assert!(ordered[..review].iter().any(|n| n.kind == NeedKind::SignIn));
+    assert!(ordered[..review].iter().any(|n| n.kind == NeedKind::Decision));
+}
+
+#[test]
 fn approval_needs_follow_each_projects_waiting_request() {
     let approvals = |w: &World| {
         let mut v: Vec<String> = w.needs.iter().filter(|n| n.kind == NeedKind::Approval).map(|n| n.project.clone()).collect();
@@ -3693,7 +3709,8 @@ fn approval_needs_follow_each_projects_waiting_request() {
         v
     };
     let (mut w, _) = seed(&mut Rng(17));
-    assert!(!approvals(&w).is_empty());
+    multiple_approvals(&mut w);
+    assert_eq!(approvals(&w), ["dispatch", "ledger", "orbit-web"]);
     assert_eq!(approvals(&w), waiting(&w));
     let ledger = w.needs.iter().find(|n| n.kind == NeedKind::Approval && n.project == "ledger").unwrap();
     assert_eq!((ledger.title.as_str(), ledger.detail.as_str()), ("New runs need your approval", "Network rules changed since your last approval."));
@@ -3838,7 +3855,8 @@ fn simulated_commits_waiting_to_be_pushed_are_not_also_shipped() {
 
 #[test]
 fn only_ledgers_simulated_review_lists_its_secret_and_ssh_host() {
-    let (w, _) = seed(&mut Rng(0x9E3779B97F4A7C15));
+    let (mut w, _) = seed(&mut Rng(0x9E3779B97F4A7C15));
+    multiple_approvals(&mut w);
     let parts = |project: &str| -> Vec<String> {
         let session = crate::approve::Session::simulated(project, approval_json(&w, project));
         session.review().parts.into_iter().filter(|p| !p.rows.is_empty()).map(|p| p.title).collect()

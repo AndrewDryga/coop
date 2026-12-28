@@ -191,7 +191,7 @@ window reads the free space from the file system once a minute and the warning c
 there is room again. co:op deletes, prunes or cleans nothing to make room.
 The Account limits panel lists the four accounts nearest to stopping work: an
 account that is signed out first, then the fullest limits. A signed-out account's line says
-**Signed out**, as its card on Accounts, Needs you and the sidebar do, with a **Sign in** button.
+**Signed out** and has a **Sign in** button.
 Each other line shows the one limit that account will reach first and when it resets. Point at a line to read all of that account's limits,
 or click it to open Accounts. The scope does not narrow this panel, because accounts belong to
 this Mac and not to a project.
@@ -543,8 +543,11 @@ with **Show the board**. The task still opens when it appears in the list.
 | Overview | All of the above, `coop status --json` for the boxes running and who works in each, and `git log` for commits that carry a `Coop-Task` trailer |
 
 The account summary averages the percentage used of each signed-in account's tightest
-known limit; the sidebar, the Usage tile, the Overview and the cards all count usage as used.
-An unreadable limit contributes no percentage. The 30-day amounts estimate the value of
+known limit. An unreadable limit contributes no percentage. The sidebar shows this average
+unless a sign-in is needed. Then it shows how many accounts need attention, or **Signed out**
+if all are signed out. Hover over **Accounts** for the breakdown.
+
+The 30-day amounts estimate the value of
 recorded requests at list prices, which a subscription covers. A signed-out account's card
 says so in one notice that holds its Sign in button. Shared history counts once in the provider
 and overall totals. A partial figure covers only the requests co:op could price.
@@ -1536,9 +1539,9 @@ daily shortcut: `cmd-n`, `cmd-shift-n`, `cmd-f`, `cmd-p` (opens the switcher), `
 stands in for the updater the demo lacks, so the sheet shows its update options in that state. A `key=tab` after a click shows that
 control's focus ring in the shot. After those steps `wait=<seconds>` (at most 900) lets what they started go on that long
 before the shot; then `then-say=<text>` sends that text in the open task's conversation, `then-as=<agent>` first changes
-its agent, and `then-wait=<seconds>` gives the answer that long. Before the frame is saved, a run whose steps left the
-picture viewer open draws until its pictures and their comparison are loaded; after 10 s it saves nothing and names the
-pictures that did not load. A comma ends a step, so a typed text cannot hold one.
+its agent, and `then-wait=<seconds>` gives the answer that long. Before saving the frame, the picture viewer waits for
+its pictures and their comparison. In the demo, Screens also waits for its thumbnails to load. After 10 seconds the app
+saves nothing and names the pictures still loading. A comma ends a step, so a typed text cannot hold one.
 A step name that `COOP_GUI_TASKS` or `COOP_GUI_DO` does not know stops the run before a window opens, in screenshot
 and self-test mode alike: one line names the variable and the step (never its value), and the app exits with status 2.
 `COOP_GUI_DO=settings` opens the Settings sheet; `settings:configuration` or `settings:reader`

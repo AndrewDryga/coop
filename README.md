@@ -115,9 +115,9 @@ ask it to find out why a CSV export failed, write up a task and delegate the fix
 Start with Overview to see which agents are running and what needs your attention.
 These screenshots show the Mac app with sample projects. Click any image to see it full size.
 
-[![Overview showing approvals, running agents, network traffic and account limits](.github/assets/overview.png)](.github/assets/overview.png)
+[![Overview showing a network approval, a sign-in request, task questions and a fork ready to merge alongside running agents and account limits](.github/assets/overview.png)](.github/assets/overview.png)
 
-| [![Task board with the search indexing task open beside its progress, fork and agent conversation](.github/assets/tasks.png)](.github/assets/tasks.png) | [![Needs you with approvals, questions, fork reviews and unsigned commits](.github/assets/needs-you.png)](.github/assets/needs-you.png) |
+| [![Task board with the search indexing task open beside its progress, fork and agent conversation](.github/assets/tasks.png)](.github/assets/tasks.png) | [![Needs you with an approval, a sign-in request, questions, fork reviews and unsigned commits](.github/assets/needs-you.png)](.github/assets/needs-you.png) |
 | --- | --- |
 | **Tasks** · Check progress and chat with an agent in the task panel. | **Needs you** · Answer questions, approve access and sign commits. |
 | [![Tasks open to Screens with before and after images from two completed tasks](.github/assets/screens.png)](.github/assets/screens.png) | [![A link preview before and after a change, with differences outlined side by side](.github/assets/compare.png)](.github/assets/compare.png) |

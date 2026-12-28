@@ -8414,7 +8414,7 @@ mod tests {
         );
         let world = World { providers: merge_accounts(&creds, usage), ..Default::default() };
         let quota = world.quota();
-        assert_eq!((quota.known, quota.unknown, quota.signed_out, quota.left), (1, 1, 1, 22.));
+        assert_eq!((quota.known, quota.unknown, quota.signed_out, quota.average_used()), (1, 1, 1, Some(78.)));
         assert_eq!(total.as_deref(), Some("$4.00/30d"));
         assert_eq!(why, "2 accounts have no history");
         assert_eq!(world.providers[0].subtotal, total);

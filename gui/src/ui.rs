@@ -13185,8 +13185,29 @@ impl Shell {
     }
 }
 
-/// How far back, in seconds, the Network row counts refused sites.
-
+/// Accounts has room for one figure. A sign-in takes priority over usage.
+fn account_rail(w: &World) -> (String, String, bool) {
+    let q = w.quota();
+    let mut detail = Vec::new();
+    if q.signed_out > 0 {
+        detail.push(format!("{} {} signed out", q.signed_out, if q.signed_out == 1 { "account" } else { "accounts" }));
+    }
+    let usage = q.average_used().map(|used| format!("{used:.0}%")).unwrap_or_default();
+    if !usage.is_empty() {
+        detail.push(format!("{usage} used"));
+    }
+    if q.unknown > 0 {
+        detail.push(format!("Limits unavailable for {} {}", q.unknown, if q.unknown == 1 { "account" } else { "accounts" }));
+    }
+    let (figure, warn) = if w.signed_out() {
+        (SIGNED_OUT.into(), true)
+    } else if q.signed_out > 0 {
+        (q.signed_out.to_string(), true)
+    } else {
+        (usage, false)
+    };
+    (figure, detail.join(" · "), warn)
+}
 
 impl Shell {
     fn rail(&self, w: &World, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -13214,15 +13235,13 @@ impl Shell {
         let elsewhere = setting_up.is_some() || self.new_project.is_some() || self.diagnostics.open;
         let nav = Page::ALL.into_iter().map(|page| {
             let on = self.page == page && !elsewhere;
-            // A row ends in a number, and in a bar split by kind where the split says something:
-            // the queue, and how much the accounts have left. Only work in progress pulses.
             let mut figure = String::new();
             // A second, quiet figure before the first, and what the row's figures mean.
             let mut extra = String::new();
             let mut explain = String::new();
             let mut refused = false;
-            let (parts, number, wants): (Vec<(u32, Hsla)>, u32, bool) = match page {
-                Page::Overview => (Vec::new(), 0, false),
+            let (number, warn) = match page {
+                Page::Overview => (0, false),
                 Page::Network => {
                     let asks = views::network::pending_access(w, &self.scope).count();
                     // With nothing to approve, the row counts the sites refused in the last
@@ -13234,10 +13253,10 @@ impl Shell {
                             refused = true;
                         }
                     }
-                    (Vec::new(), asks as u32, true)
+                    (asks as u32, asks > 0)
                 }
-                Page::Needs => (Vec::new(), waiting as u32, true),
-                Page::Tasks => (vec![(queue[0], theme::working()), (queue[1], theme::attention()), (queue[2], theme::white(0.22))], open, false), // wash: the queued part of the Tasks bar
+                Page::Needs => (waiting as u32, waiting > 0),
+                Page::Tasks => (open, false),
                 Page::Review => {
                     // The forks a person can act on: ready to read, or failed.
                     let waits = w
@@ -13283,46 +13302,27 @@ impl Shell {
                         said.push(format!("{unpushed} unpushed {}", if unpushed == 1 { "commit" } else { "commits" }));
                     }
                     explain = said.join(" · ");
-                    (Vec::new(), waits as u32, true)
+                    (waits as u32, waits > 0)
                 }
                 // Boxes, not containers: co:op's helper containers come and go with each box.
-                Page::Boxes => (Vec::new(), w.service_boxes_in(&self.scope).filter(|b| !b.internal).count() as u32, false),
+                Page::Boxes => (w.service_boxes_in(&self.scope).filter(|b| !b.internal).count() as u32, false),
                 Page::Loadout => {
                     let waits = views::loadout::waiting(w, self.scope.project.as_deref()) as u32;
                     if waits > 0 {
                         explain = if waits == 1 { "1 waits for you".to_string() } else { format!("{waits} wait for you") };
                     }
-                    (Vec::new(), waits, waits > 0)
+                    (waits, waits > 0)
                 }
                 Page::Accounts => {
-                    let q = w.quota();
-                    if let Some(used) = q.average_used() {
-                        figure = format!("{used:.0}%");
-                    }
-                    // A signed-out account waits for the person: the row says so in words.
-                    if w.signed_out() {
-                        figure = SIGNED_OUT.into();
-                    } else if q.signed_out > 0 {
-                        // Other accounts still work: the row says how many need the person.
-                        figure = if q.signed_out == 1 { "1 needs sign-in".to_string() } else { format!("{} need sign-in", q.signed_out) };
-                    }
-                    (
-                        vec![
-                            (q.used.round() as u32, theme::danger().opacity(0.8)), // opacity: a chart fill
-                            (q.left.round() as u32, theme::success().opacity(0.75)), // opacity: a chart fill
-                            (q.unknown * 100, theme::white(0.22)), // wash: the part of a limit not known
-                            (q.signed_out * 100, theme::attention()),
-                        ],
-                        0,
-                        q.signed_out > 0 || w.signed_out(),
-                    )
+                    let (value, detail, warn) = account_rail(w);
+                    figure = value;
+                    explain = detail;
+                    (0, warn)
                 }
             };
             if figure.is_empty() && number > 0 {
                 figure = number.to_string();
             }
-            let warn = wants && (number > 0 || page == Page::Accounts);
-            let total: u32 = parts.iter().map(|p| p.0).sum();
             let ring = self.step_row(ListStep::Page(page), "", 0);
             crate::controls::probe(crate::controls::ring_row(crate::controls::row(div().id(page.title())), &ring), || format!("rail {}", page.title()))
                 .h(px(theme::HEIGHT_LARGE))
@@ -13346,14 +13346,14 @@ impl Shell {
                 })
                 .child(rail_glyph(icon(page.icon().at(rail_state(on, page == Page::Needs && number == 0)), theme::ICON_LG, if on { theme::text() } else { theme::muted() })))
                 .child(div().flex_1().child(page.title()))
-                .when(total > 0, |d| {
+                .when(page == Page::Tasks && open > 0, |d| {
+                    let parts = [(queue[0], theme::working()), (queue[1], theme::attention()), (queue[2], theme::white(0.22))]; // wash: the queued part of the Tasks bar
                     let gaps = parts.iter().filter(|p| p.0 > 0).count().saturating_sub(1) as f32;
                     let room = 34. - 2. * gaps;
-                    // A figure in words, as Signed out, takes its room from the bar, not from the edge.
-                    d.child(div().w(px(34.)).min_w(px(12.)).h(px(4.)).flex_shrink(1.).flex().justify_end().gap(px(theme::SPACE_2)).children(
+                    d.child(div().w(px(34.)).h(px(4.)).flex_none().flex().justify_end().gap(px(theme::SPACE_2)).children(
                         parts.iter().enumerate().filter(|(_, p)| p.0 > 0).map(|(i, (n, color))| {
-                            let width = room * *n as f32 / total as f32;
-                            if page == Page::Tasks && i == 0 {
+                            let width = room * *n as f32 / open as f32;
+                            if i == 0 {
                                 // The mask has a fixed width. Reserve the minimum for each other segment.
                                 running_segment(width.round().clamp(3., room - 3. * gaps), *color, !charts::still()).into_any_element()
                             } else {
@@ -16653,6 +16653,25 @@ mod tab_tests {
 #[cfg(test)]
 mod rail_tests {
     use super::*;
+
+    #[test]
+    fn accounts_prioritizes_sign_in_and_keeps_usage_on_hover() {
+        let mut w = World::default();
+        assert_eq!(account_rail(&w), (String::new(), String::new(), false));
+        w.usage_loaded = true;
+        w.providers.push(Provider { accounts: vec![Account::default()], ..Default::default() });
+        assert_eq!(account_rail(&w), (SIGNED_OUT.into(), "1 account signed out".into(), true));
+        let limit = Limit { used: Some(49.), ..Default::default() };
+        w.providers[0].accounts.push(Account { ok: true, limits: vec![limit], ..Default::default() });
+        assert_eq!(account_rail(&w), ("1".into(), "1 account signed out · 49% used".into(), true));
+        w.providers[0].accounts.push(Account::default());
+        assert_eq!(account_rail(&w), ("2".into(), "2 accounts signed out · 49% used".into(), true));
+        w.providers[0].accounts.pop();
+        w.providers[0].accounts[0].ok = true;
+        assert_eq!(account_rail(&w), ("49%".into(), "49% used · Limits unavailable for 1 account".into(), false));
+        w.providers[0].accounts.pop();
+        assert_eq!(account_rail(&w), (String::new(), "Limits unavailable for 1 account".into(), false));
+    }
 
     fn run(id: &str, kind: RunKind, name: &str, task: &str) -> Run {
         Run {
