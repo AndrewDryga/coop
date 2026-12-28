@@ -111,3 +111,41 @@ func TestCompletionTreeKeepsItsRecordedOrder(t *testing.T) {
 		t.Error("a task folder that is a link was fingerprinted")
 	}
 }
+
+// Several stopped loops leave a window each. Recovery compares them all against one pass over the
+// archive before it locks the changed tasks and one after, not two passes for each window.
+func TestDeadWindowRecoverySharesArchivePasses(t *testing.T) {
+	root := writeArchivedQueue(t, 4)
+	const dead = 4
+	for range dead {
+		windows, err := BeginCompletionWindows([]string{root})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := windows.Abandon(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// One task changed after every window, and one moved to done with no receipt.
+	writeTaskFile(t, filepath.Join(root, StateDone, "done-0001", "added.txt"), "new\n")
+	if err := os.Rename(filepath.Join(root, StateTodo, "todo-0"), filepath.Join(root, StateDone, "todo-0")); err != nil {
+		t.Fatal(err)
+	}
+	before := TaskTreeReads()
+	err := ReconcileCompletionWindows([]string{root})
+	reads := TaskTreeReads() - before
+	if ids := OnlyBaselineMutations(err); !slices.Equal(ids, []string{"done-0001"}) {
+		t.Fatalf("recovery = %v, want done-0001 reported as changed", err)
+	}
+	if task, ok := mustCurrentTask(t, root, "todo-0"); !ok || task.State != StateInProgress {
+		t.Errorf("the task moved to done without a receipt = %+v, want it back in progress", task)
+	}
+	index, err := ReadCompletionWindowIndex(root)
+	if err != nil || len(index.Windows) != 0 {
+		t.Errorf("windows left = %v, %v", index.Windows, err)
+	}
+	// Each window also looks once for tasks that left done.
+	if want := int64(2 + dead); reads != want {
+		t.Errorf("recovery of %d windows read the queue %d times, want %d", dead, reads, want)
+	}
+}

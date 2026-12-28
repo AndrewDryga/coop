@@ -170,16 +170,12 @@ func doneTasks(root, only string) ([]Item, error) {
 
 func snapshotDoneCompletions(root, only string) (map[string]CompletionFingerprint, error) {
 	snapshot := map[string]CompletionFingerprint{}
-	items, err := doneTasks(root, only)
+	archive, err := readDoneArchive(root, only)
 	if err != nil {
 		return nil, err
 	}
-	fingerprints, err := completionFingerprints(root, items)
-	if err != nil {
-		return nil, err
-	}
-	for i, task := range items {
-		snapshot[task.ID] = fingerprints[i]
+	for i, task := range archive.items {
+		snapshot[task.ID] = archive.fingerprints[i]
 	}
 	return snapshot, nil
 }
@@ -347,32 +343,68 @@ func completionTreeDigest(walk []completionTreeEntry) string {
 	return hex.EncodeToString(hash.Sum(nil))
 }
 
-func changedDoneCompletions(root string, baseline map[string]CompletionFingerprint, only string) ([]QueuedTask, error) {
-	var changed []QueuedTask
+// doneArchive is one pass over the archived tasks a window audits (doneTasks): each with what it
+// looks like now. One pass serves every window of a queue that audits the same tasks.
+type doneArchive struct {
+	root         string
+	items        []Item
+	fingerprints []CompletionFingerprint
+}
+
+func readDoneArchive(root, only string) (doneArchive, error) {
 	items, err := doneTasks(root, only)
 	if err != nil {
-		return nil, err
+		return doneArchive{}, err
 	}
 	fingerprints, err := completionFingerprints(root, items)
+	return doneArchive{root: root, items: items, fingerprints: fingerprints}, err
+}
+
+// changed returns the tasks that differ from baseline or are not in it, read in full, by id.
+func (a doneArchive) changed(baseline map[string]CompletionFingerprint) ([]QueuedTask, error) {
+	var changed []QueuedTask
+	for i, task := range a.items {
+		before, existed := baseline[task.ID]
+		if !existed || completionFingerprintChanged(before, a.fingerprints[i]) {
+			task, err := ParsedTask(task)
+			if err != nil {
+				return nil, err
+			}
+			changed = append(changed, QueuedTask{Root: a.root, Item: task})
+		}
+	}
+	slices.SortFunc(changed, func(a, b QueuedTask) int { return strings.Compare(a.Item.ID, b.Item.ID) })
+	return changed, nil
+}
+
+func changedDoneCompletions(root string, baseline map[string]CompletionFingerprint, only string) ([]QueuedTask, error) {
+	archive, err := readDoneArchive(root, only)
 	if err != nil {
 		return nil, err
 	}
-	for i, task := range items {
-		before, existed := baseline[task.ID]
-		if !existed || completionFingerprintChanged(before, fingerprints[i]) {
-			if task, err = ParsedTask(task); err != nil {
-				return nil, err
-			}
-			changed = append(changed, QueuedTask{Root: root, Item: task})
+	return archive.changed(baseline)
+}
+
+// changedInWindows is changedDoneCompletions for several windows of one queue, plus the tasks a
+// window's record marks. The windows of loops and reviews audit the same whole archive, so one pass
+// serves them all; a window of one task reads only that task.
+func changedInWindows(root string) func(CompletionWindowRecord) ([]QueuedTask, error) {
+	whole := sync.OnceValues(func() (doneArchive, error) { return readDoneArchive(root, "") })
+	return func(record CompletionWindowRecord) ([]QueuedTask, error) {
+		read := whole
+		if record.OnlyTask != "" {
+			read = func() (doneArchive, error) { return readDoneArchive(root, record.OnlyTask) }
 		}
+		archive, err := read()
+		if err != nil {
+			return nil, err
+		}
+		changed, err := archive.changed(record.Baseline)
+		if err != nil {
+			return nil, err
+		}
+		return markedCompletionCandidates(root, changed, record.BaselineMutations)
 	}
-	slices.SortFunc(changed, func(a, b QueuedTask) int {
-		if byID := strings.Compare(a.Item.ID, b.Item.ID); byID != 0 {
-			return byID
-		}
-		return strings.Compare(a.Root, b.Root)
-	})
-	return changed, nil
 }
 
 type completionCandidateKind uint8
@@ -1391,6 +1423,7 @@ func ReconcileCompletionWindowsWithActivity(hosts []string) ([]string, error) {
 		candidateTasks := map[string]QueuedTask{}
 		var recoveries []completionWindowRecovery
 		var acquireErrs []error
+		changed := changedInWindows(root)
 		for id, record := range index.Windows {
 			live, lockErr := lockLeaseAuthority(root, completionWindowLockPrefix+id, true, syscall.LOCK_EX|syscall.LOCK_NB)
 			if lockErr != nil {
@@ -1401,10 +1434,7 @@ func ReconcileCompletionWindowsWithActivity(hosts []string) ([]string, error) {
 				}
 				continue
 			}
-			candidates, candidateErr := changedDoneCompletions(root, record.Baseline, record.OnlyTask)
-			if candidateErr == nil {
-				candidates, candidateErr = markedCompletionCandidates(root, candidates, record.BaselineMutations)
-			}
+			candidates, candidateErr := changed(record)
 			if candidateErr != nil {
 				acquireErrs = append(acquireErrs, candidateErr, unlockLeaseFile(live))
 				continue
@@ -1431,11 +1461,9 @@ func ReconcileCompletionWindowsWithActivity(hosts []string) ([]string, error) {
 		// next retry. Consuming a window from a partial locked set would reopen the same race.
 		var stabilizationErrs []error
 		stabilizationErrs = append(stabilizationErrs, verifyLockedCompletionCandidates(locked))
+		changed = changedInWindows(root) // a fresh look, now that every candidate is locked
 		for _, recovery := range recoveries {
-			latest, latestErr := changedDoneCompletions(root, recovery.record.Baseline, recovery.record.OnlyTask)
-			if latestErr == nil {
-				latest, latestErr = markedCompletionCandidates(root, latest, recovery.record.BaselineMutations)
-			}
+			latest, latestErr := changed(recovery.record)
 			if latestErr != nil {
 				stabilizationErrs = append(stabilizationErrs, latestErr)
 				continue
