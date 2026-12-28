@@ -50,3 +50,22 @@ func TestBindTaskToolsAcceptsInactiveSnapshots(t *testing.T) {
 		})
 	}
 }
+
+// Every other agent reads "headers": null as no headers, so Claude's view does too.
+func TestClaudeViewTakesNullHeadersAsNone(t *testing.T) {
+	view, err := ClaudeView([]byte(`{"mcpServers":{"sentry":{"url":"https://mcp.example.com","headers":null,"bearer_token_env_var":"SENTRY_TOKEN"}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Servers map[string]struct {
+			Headers map[string]string `json:"headers"`
+		} `json:"mcpServers"`
+	}
+	if err := json.Unmarshal(view, &doc); err != nil {
+		t.Fatal(err)
+	}
+	if got := doc.Servers["sentry"].Headers["Authorization"]; got != "Bearer ${SENTRY_TOKEN}" {
+		t.Fatalf("Authorization = %q in %s", got, view)
+	}
+}

@@ -316,6 +316,9 @@ func ClaudeView(snapshot []byte) ([]byte, error) {
 		if raw, ok := fields["headers"]; ok && json.Unmarshal(raw, &headers) != nil {
 			return nil, fmt.Errorf("parsing MCP server %q headers", name)
 		}
+		if headers == nil { // "headers": null means none
+			headers = map[string]json.RawMessage{}
+		}
 		delete(fields, "bearer_token_env_var")
 		headers["Authorization"], _ = json.Marshal("Bearer ${" + reference + "}")
 		fields["headers"], _ = json.Marshal(headers)

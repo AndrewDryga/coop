@@ -4,6 +4,7 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- **Start Claude with an MCP server whose `headers` is `null`.** A server in `mcp.json` with a `bearer_token_env_var` and `"headers": null` no longer crashes `coop claude`.
 - **Start boxes faster in projects with services.** co:op resolves the Compose file once per start instead of twice.
 - **Start services named with digits.** A Compose service with a numeric name, such as `"123"`, and an `expose` port or a hidden file no longer stops every start.
 - **Retry a service image that did not download.** When the registry does not answer, `coop loop` keeps going and tries again with its next box instead of stopping, and the error names the image, the service and Docker's reason.
