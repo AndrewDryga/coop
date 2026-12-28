@@ -21,8 +21,14 @@ func detectApple(ctx context.Context, name string) Runtime {
 	data, err := contextCommand(probe, name, "system", "status", "--format", "json").Output()
 	// A stopped service returns valid JSON and exits with status 1.
 	var state struct{ Status string }
-	r.appleStopped = err != nil || json.Unmarshal(data, &state) != nil || state.Status != "running"
+	parsed := json.Unmarshal(data, &state) == nil
+	r.appleStopped = err != nil || !parsed || state.Status != "running"
 	r.appleReady = err == nil && appleSupported(data)
+	// A release without this command or its JSON output refuses it. Starting that one, or one that
+	// already runs, would not help.
+	if err != nil && !parsed && probe.Err() == nil {
+		r.appleRefusal = commandOutputError(err, nil).Error()
+	}
 	return r
 }
 

@@ -67,6 +67,28 @@ exit 1
 	}
 }
 
+// A container release whose status command has no JSON output is not a stopped one. The error keeps
+// what the command said and names the release to install.
+func TestAppleWithoutAStatusIsNotCalledStopped(t *testing.T) {
+	if goruntime.GOOS != "darwin" {
+		t.Skip("Apple status is probed on macOS")
+	}
+	exe := filepath.Join(t.TempDir(), "container")
+	if err := os.WriteFile(exe, []byte("#!/bin/sh\necho \"Error: Unknown option '--format'\" >&2\nexit 64\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	err := detectApple(t.Context(), exe).EnsureDaemonContext(t.Context())
+	if !errors.Is(err, ErrAppleStatus) || !strings.Contains(err.Error(), "Unknown option '--format'") || !strings.Contains(err.Error(), "1.7.1") {
+		t.Fatalf("EnsureDaemon = %v, want the refusal and the supported release", err)
+	}
+	if err := os.WriteFile(exe, []byte("#!/bin/sh\necho '{\"status\":\"unregistered\"}'\nexit 1\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := detectApple(t.Context(), exe).EnsureDaemonContext(t.Context()); err == nil || errors.Is(err, ErrAppleStatus) {
+		t.Fatalf("EnsureDaemon of a stopped system = %v, want only its start command", err)
+	}
+}
+
 func TestAppleRuntimeLabelsAndImage(t *testing.T) {
 	exe := filepath.Join(t.TempDir(), "container")
 	if err := os.WriteFile(exe, []byte(`#!/bin/sh

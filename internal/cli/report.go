@@ -137,6 +137,8 @@ func runtimeUnavailableReason(name string, err error) string {
 		return "Your user may not use " + runtimeTitle(name) + "."
 	case errors.Is(err, runtime.ErrDaemonSlow):
 		return sentence(runtime.ErrDaemonSlow.Error())
+	case errors.Is(err, runtime.ErrAppleStatus):
+		return sentence(runtime.ErrAppleStatus.Error())
 	}
 	if selection := runtime.DaemonSelection(); filepath.Base(name) == "docker" && selection != "" {
 		reason += " " + selection + " is set; check that it names a running Docker."
@@ -151,6 +153,8 @@ func runtimeUnavailableAction(name string, err error, then string) string {
 		return "Add your user to the docker group, sign out and in again, then " + then + "."
 	case errors.Is(err, runtime.ErrDaemonSlow):
 		return "Wait for " + runtimeTitle(name) + " to start, or restart it, then " + then + "."
+	case errors.Is(err, runtime.ErrAppleStatus):
+		return "Install an Apple Container 1.x release from 1.7.1, run container system start, then " + then + "."
 	}
 	return "Start " + runtimeTitle(name) + ", then " + then + "."
 }

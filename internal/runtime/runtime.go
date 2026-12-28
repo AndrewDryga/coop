@@ -34,6 +34,7 @@ const leaderReapTimeout = time.Second
 // Runtime is a resolved container CLI (e.g. "docker").
 type Runtime struct {
 	appleReady, appleStopped       bool
+	appleRefusal                   string // why the status command of an Apple Container failed without a status
 	Name                           string
 	composeEndpoint, composeDaemon string  // frozen local Docker target for one service operation
 	composeVersion                 string  // that daemon's engine version, as it reported it
@@ -172,6 +173,10 @@ var (
 	ErrDaemonSlow   = fmt.Errorf("%w: it did not answer in time", ErrDaemonUnavailable)
 )
 
+// ErrAppleStatus is an Apple Container whose status command failed without giving a status, as a
+// release too old for coop does.
+var ErrAppleStatus = errors.New("Apple Container did not report its status")
+
 // EnsureDaemon verifies the daemon is reachable. Only Docker exposes a daemon we
 // probe up front; Apple's container is checked lazily by its commands.
 func (r Runtime) EnsureDaemon() error {
@@ -182,6 +187,9 @@ func (r Runtime) EnsureDaemon() error {
 func (r Runtime) EnsureDaemonContext(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
+	}
+	if r.appleRefusal != "" {
+		return fmt.Errorf("%w (%s) — use a 1.x release from 1.7.1, start it with 'container system start' and retry", ErrAppleStatus, r.appleRefusal)
 	}
 	if r.appleStopped {
 		return errors.New("start Apple Container with 'container system start'")
