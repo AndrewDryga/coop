@@ -28,10 +28,17 @@ var toolSystemDeps = map[string][]string{
 	// Compiled from source by the plugin.
 	"erlang": {"build-essential", "autoconf", "m4", "libncurses-dev", "libssl-dev"},
 	"python": {"build-essential", "libssl-dev", "zlib1g-dev", "libbz2-dev", "libreadline-dev", "libsqlite3-dev", "libffi-dev", "liblzma-dev"},
-	"ruby":   {"build-essential", "libssl-dev", "zlib1g-dev", "libyaml-dev"},
-	"rust":   {"build-essential"}, // cargo shells out to a linker
+	"ruby":   {"build-essential", "libssl-dev", "zlib1g-dev", "libyaml-dev", "libffi-dev"}, // no libffi, no fiddle, and the build says nothing
+	"php": {"autoconf", "bison", "build-essential", "gettext", "libcurl4-openssl-dev", "libedit-dev", "libgd-dev", "libicu-dev", "libjpeg-dev",
+		"libonig-dev", "libpng-dev", "libpq-dev", "libreadline-dev", "libsqlite3-dev", "libssl-dev", "libxml2-dev", "libxslt1-dev", "libzip-dev",
+		"pkg-config", "re2c", "zlib1g-dev"},
+	"rust": {"build-essential"}, // cargo shells out to a linker
 	// Release archives that need a verifier or an extractor beyond the base.
 	"terraform": {"gnupg"}, // the plugin checks HashiCorp's signature
+	// Downloaded binaries that load a library the base lacks: .NET aborts at start without ICU. The
+	// library's own package name carries its version, which moves with Debian; the -dev name does not.
+	"dotnet":      {"libicu-dev"},
+	"dotnet-core": {"libicu-dev"},
 	// Plugins that are a thin `pip3 install` wrapper.
 	"ansible":      {"python3", "python3-pip"},
 	"ansible-lint": {"python3", "python3-pip"},

@@ -92,6 +92,21 @@ func TestAsdfDockerfileFitsThePinnedToolchain(t *testing.T) {
 		want:    []string{"build-essential", "libffi-dev", "zlib1g-dev"},
 		notWant: []string{"KERL_", "mix local.hex", "autoconf"},
 	}, {
+		name:    "php builds from source with the extensions its plugin turns on",
+		tools:   []string{"php"},
+		want:    []string{"re2c", "bison", "autoconf", "libxml2-dev", "libonig-dev", "libsqlite3-dev", "libzip-dev"},
+		notWant: []string{"python3-pip", "KERL_"},
+	}, {
+		name:    "ruby builds fiddle",
+		tools:   []string{"ruby"},
+		want:    []string{"build-essential", "libyaml-dev", "libffi-dev"},
+		notWant: []string{"re2c", "KERL_"},
+	}, {
+		name:    "dotnet downloads a runtime that loads ICU",
+		tools:   []string{"dotnet"},
+		want:    []string{"libicu-dev"},
+		notWant: []string{"build-essential"},
+	}, {
 		name:  "a binary-download toolchain needs nothing extra",
 		tools: []string{"golang", "kubectl"},
 		// The universal base only — no compiler, no interpreter, no seed step.
