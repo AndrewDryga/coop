@@ -331,6 +331,15 @@ func ReadProjectSnapshot(repo string, roots []string) ProjectSnapshot {
 // LargeArchive is only a scheduling hint. A missing or unreadable folder
 // takes the ordinary full read, which reports any errors.
 func LargeArchive(root string) bool {
+	const threshold = 128
+	return archiveHolds(root, threshold)
+}
+
+// HasArchive is the same kind of hint: whether the queue at root has anything in its done folder.
+func HasArchive(root string) bool { return archiveHolds(root, 1) }
+
+// archiveHolds reports whether the done folder at root lists at least n names.
+func archiveHolds(root string, n int) bool {
 	queue, err := openQueueRoot(root)
 	if err != nil {
 		return false
@@ -346,9 +355,8 @@ func LargeArchive(root string) bool {
 		return false
 	}
 	defer dir.Close()
-	const threshold = 128
-	names, _ := dir.Readdirnames(threshold)
-	return len(names) == threshold
+	names, _ := dir.Readdirnames(n)
+	return len(names) == n
 }
 
 // ReadActiveProjectSnapshot is for display while a full read is in flight.

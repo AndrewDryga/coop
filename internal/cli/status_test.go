@@ -610,6 +610,42 @@ func TestStatusRefreshesRuntimeAfterStartup(t *testing.T) {
 	}
 }
 
+// Only a done task lists commits, so a project with none does not search its history for them: that
+// search walks every commit of a repository that has few trailers.
+func TestStatusSearchesTheHistoryOnlyForDoneTasks(t *testing.T) {
+	repo := initRepo(t)
+	git(t, repo, "commit", "-q", "--allow-empty", "-m", "Close it\n\nCoop-Task: the-task")
+	todo := filepath.Join(repo, ".agent", "tasks", "00_todo", "the-task")
+	if err := os.MkdirAll(todo, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(todo, "task.md"), []byte("# The task\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	a := &app{cfg: freshConfig(t), rt: runtime.Runtime{Name: fakeRuntimeScript(t, "", "")}, rtSet: true}
+	queues := []string{filepath.Join(repo, ".agent", "tasks")}
+	searched := func() bool {
+		statusGitCache.Lock()
+		defer statusGitCache.Unlock()
+		_, ok := statusGitCache.closing[repo]
+		return ok
+	}
+	if doc := a.readStatus(repo, queues, nil); len(doc.Tasks) != 1 || searched() {
+		t.Fatalf("one open task: %d tasks read, history searched %v; want 1 and false", len(doc.Tasks), searched())
+	}
+	done := filepath.Join(repo, ".agent", "tasks", "99_done")
+	if err := os.MkdirAll(done, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(todo, filepath.Join(done, "the-task")); err != nil {
+		t.Fatal(err)
+	}
+	doc := a.readStatus(repo, queues, nil)
+	if len(doc.Tasks) != 1 || len(doc.Tasks[0].ClosingCommits) != 1 || doc.Tasks[0].ClosingCommits[0].Subject != "Close it" {
+		t.Fatalf("the done task's commits are missing: %+v", doc.Tasks)
+	}
+}
+
 // A done task lists the commits that name it in their Coop-Task trailer, with their line counts,
 // even when it was marked done after the HEAD the log was first read at. A linked worktree says
 // whose it is, whether it has changes, and what its upstream lacks.

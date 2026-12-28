@@ -737,9 +737,10 @@ func (a *app) readStatusProgressively(repo string, queues []string, queueErr err
 		}
 		return part
 	})
-	// Reads the log and counts its newest commits' lines ahead, for the statusClosingLog below.
+	// Reads the log and counts its newest commits' lines ahead, for the statusClosingLog below. Git
+	// walks the whole history when few commits carry a trailer, so with no done task it is not asked.
 	var closing func() closingAt
-	if !desktop {
+	if !desktop && slices.ContainsFunc(queues, tasks.HasArchive) {
 		closing = statusInBackground(func() closingAt { return statusClosingLog(repo) })
 	}
 	network := statusInBackground(func() statusNetworkPart {
@@ -811,6 +812,8 @@ func (a *app) readStatusProgressively(repo string, queues []string, queueErr err
 	// HEAD costs one rev-parse.
 	if closing != nil {
 		closing()
+	}
+	if !desktop && slices.ContainsFunc(snapshot.Tasks, func(t tasks.ProjectTaskSnapshot) bool { return t.State == "done" }) {
 		statusClosingCommits(repo, statusClosingLog(repo), snapshot.Tasks)
 	}
 	if read := network(); read.err != nil {
