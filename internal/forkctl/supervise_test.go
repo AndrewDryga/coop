@@ -1436,6 +1436,36 @@ func TestWaitForExit(t *testing.T) {
 	}
 }
 
+// countingWriter counts the writes that reach it, which for a terminal or a pipe are system calls.
+type countingWriter struct {
+	bytes.Buffer
+	writes int
+}
+
+func (w *countingWriter) Write(p []byte) (int, error) {
+	w.writes++
+	return w.Buffer.Write(p)
+}
+
+// One fork's log prints as it is, so a long one is copied in chunks, not with a write for each line.
+func TestStreamLogCopiesAnUnprefixedLogInChunks(t *testing.T) {
+	log := strings.Repeat("one line of an agent's output\n", 20_000) + "a last line with no end"
+	path := filepath.Join(t.TempDir(), "x.log")
+	if err := os.WriteFile(path, []byte(log), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var out countingWriter
+	if opened, err := StreamLog(path, false, false, &out); err != nil || !opened {
+		t.Fatalf("StreamLog = %v, %v", opened, err)
+	}
+	if out.String() != log {
+		t.Fatalf("printed %d bytes that differ from the log's %d", out.Len(), len(log))
+	}
+	if limit := len(log)/logChunkLimit + 1; out.writes > limit {
+		t.Errorf("%d writes for a %d byte log, want at most %d", out.writes, len(log), limit)
+	}
+}
+
 func TestStreamLog(t *testing.T) {
 	dir := t.TempDir()
 	p := filepath.Join(dir, "x.log")

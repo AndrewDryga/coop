@@ -9,6 +9,7 @@
 - **Set up more kinds of projects with `coop init`.** co:op recognizes a Gradle project with only a `settings.gradle` at its root and a .NET project with an `.slnx` solution or a `.vbproj`, and takes the Rust version from `rust-toolchain.toml`.
 - **Build PHP and run .NET in the box.** The Dockerfile `coop init --stack asdf` writes now installs the system libraries that PHP and .NET need, and Ruby builds with `fiddle`.
 - **Build the box from more `.tool-versions` files.** A file with a `system` or `path:` version, or with Windows line endings, no longer stops the build. The box installs the other versions and uses its own copy of a `system` tool when it has one.
+- **Print long logs at once.** `coop fork logs <name>` and `coop loop logs` copy a long log in large pieces instead of line by line.
 - **Wait less for long lists.** `coop fork ls`, `coop tasks ls --all`, task searches and `coop net inspect` and its shell completion do less repeated work in projects with many forks, finished tasks or recorded runs.
 - **Keep your shell prompt fast in old projects.** `coop prompt` no longer looks at finished tasks, so its time stays the same as the archive grows.
 - **See editor saves in both directions.** Save a file locally and the ACP agent sees it in the sandbox. The agent's edits appear in your project folder, even after you stage a draft. Consecutive saves sync faster and your staged copy stays intact. If the agent's commit includes your work, co:op tells you which file synced and keeps the commit in the session.

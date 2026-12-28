@@ -408,10 +408,20 @@ func streamLog(path, prefix string, follow, latestRun bool, w io.Writer, mu *syn
 			return true, err
 		}
 	}
-	r := bufio.NewReaderSize(f, logChunkLimit)
+	// Only a prefix goes at the start of each line. Without one the log is copied in chunks: a long
+	// log line by line is one write call for each.
+	chunk := make([]byte, logChunkLimit)
+	next := func() ([]byte, error) {
+		n, err := f.Read(chunk)
+		return chunk[:n], err
+	}
+	if prefix != "" {
+		r := bufio.NewReaderSize(f, logChunkLimit)
+		next = func() ([]byte, error) { return r.ReadSlice('\n') }
+	}
 	gone := newFollowEnd(w)
 	for {
-		line, err := r.ReadSlice('\n')
+		line, err := next()
 		if len(line) > 0 {
 			mu.Lock()
 			if prefix != "" {
