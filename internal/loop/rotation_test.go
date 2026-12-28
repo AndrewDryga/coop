@@ -132,7 +132,7 @@ func TestAuthenticationDiagnosticsAreSanitizedAndWidthBounded(t *testing.T) {
 		target,
 		{Provider: "codex", Model: strings.Repeat("another-long-model-", 8), Accounts: []string{"backup"}},
 	})
-	if !r.OnAuthFailure() || r.OnAuthFailure() {
+	if !r.OnAuthFailure(time.Now()) || r.OnAuthFailure(time.Now()) {
 		t.Fatal("test rotation did not retire both authentication targets")
 	}
 	errText := rotationAuthenticationError(r, r.Active()).Error()

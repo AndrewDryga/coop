@@ -2635,7 +2635,7 @@ reviewAgain:
 				// work: mark this rung unusable for the run and switch, exactly as a rate limit does.
 				// The mark is sticky, so this rotates at most once per rung and can't spin. Only when
 				// EVERY rung has failed authentication is there nothing left to try.
-				if rot.Rotates() && rot.OnAuthFailure() {
+				if rot.Rotates() && rot.OnAuthFailure(time.Now()) {
 					ui.Alert(authHeadline(target),
 						wrappedLoopText(fmt.Sprintf("Continuing with %s.", cleanDiagnosticLine(agents.DisplayTarget(rot.Active().String()))), 6),
 						[2]string{"Sign in again:", loginCommand(target)})

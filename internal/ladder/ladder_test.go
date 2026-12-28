@@ -170,7 +170,7 @@ func TestRotationSameModelFallback(t *testing.T) {
 // could still drain — the failure that motivated auth rotation.
 func TestRotationAuthFailureAdvances(t *testing.T) {
 	r := rts("personal", "backup")
-	if !r.OnAuthFailure() {
+	if !r.OnAuthFailure(time.Unix(1000, 0)) {
 		t.Fatal("auth failure with a healthy rung left = false, want a switch")
 	}
 	if r.Active().String() != "claude@backup" {
@@ -192,21 +192,34 @@ func TestRotationAuthFailurePrefersARungThatCanRunNow(t *testing.T) {
 	now := time.Unix(1000, 0)
 	r := rts("a", "b", "c")
 	r.SetLimits(map[string]time.Time{"claude@b": now.Add(time.Hour)})
-	if !r.OnAuthFailure() || r.Active().String() != "claude@c" {
+	if !r.OnAuthFailure(now) || r.Active().String() != "claude@c" {
 		t.Fatalf("after a's credential failed, active = %q, want claude@c, since b is limited", r.Active())
 	}
-	if !r.OnAuthFailure() || r.Active().String() != "claude@b" {
+	if !r.OnAuthFailure(now) || r.Active().String() != "claude@b" {
 		t.Fatalf("after c's credential failed, active = %q, want the limited claude@b", r.Active())
+	}
+
+	// A reset that has passed no longer holds an account back.
+	r = rts("a", "b", "c")
+	r.SetLimits(map[string]time.Time{"claude@b": now.Add(-time.Second)})
+	if !r.OnAuthFailure(now) || r.Active().String() != "claude@b" {
+		t.Fatalf("after a's credential failed, active = %q, want claude@b, whose limit has reset", r.Active())
+	}
+
+	r = rts("a", "b", "c")
+	r.SetLimits(map[string]time.Time{"claude@b": now.Add(2 * time.Hour), "claude@c": now.Add(time.Hour)})
+	if !r.OnAuthFailure(now) || r.Active().String() != "claude@c" {
+		t.Fatalf("with every other account limited, active = %q, want claude@c, which resets first", r.Active())
 	}
 }
 
 // Every rung dead is the one case that still stops the run.
 func TestRotationAuthFailureExhausted(t *testing.T) {
 	r := rts("personal", "backup")
-	if !r.OnAuthFailure() {
+	if !r.OnAuthFailure(time.Unix(1000, 0)) {
 		t.Fatal("first auth failure should switch to backup")
 	}
-	if r.OnAuthFailure() {
+	if r.OnAuthFailure(time.Unix(1000, 0)) {
 		t.Error("auth failure with every rung dead = true, want a stop")
 	}
 	failed := r.AuthFailedTargets()
@@ -218,7 +231,7 @@ func TestRotationAuthFailureExhausted(t *testing.T) {
 // A single-rung run has nothing to switch to and must keep failing fast.
 func TestRotationAuthFailureSingleRung(t *testing.T) {
 	r := rts("only")
-	if r.OnAuthFailure() {
+	if r.OnAuthFailure(time.Unix(1000, 0)) {
 		t.Error("single-rung auth failure = true, want a stop")
 	}
 }
@@ -226,7 +239,7 @@ func TestRotationAuthFailureSingleRung(t *testing.T) {
 // A timeout rotation must not wander onto a rung whose credential is already known dead.
 func TestRotationTimeoutSkipsAuthDeadRung(t *testing.T) {
 	r := rts("personal", "backup")
-	r.OnAuthFailure() // personal dead, active = backup
+	r.OnAuthFailure(time.Unix(1000, 0)) // personal dead, active = backup
 	r.AdvanceOnTimeout(time.Unix(1000, 0))
 	if r.Active().String() != "claude@backup" {
 		t.Errorf("timeout advance landed on %q, want to stay on claude@backup (personal is auth-dead)", r.Active())
@@ -308,7 +321,7 @@ func TestRotationActiveIsACopy(t *testing.T) {
 
 func TestRotationAuthFailedTargetsAreCopies(t *testing.T) {
 	r := rts("work", "personal")
-	if !r.OnAuthFailure() { // claude@work's credential is dead this run
+	if !r.OnAuthFailure(time.Unix(1000, 0)) { // claude@work's credential is dead this run
 		t.Fatal("a two-rung ladder should rotate off a dead credential")
 	}
 	failed := r.AuthFailedTargets()

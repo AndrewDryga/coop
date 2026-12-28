@@ -68,20 +68,41 @@ func (r *Rotation) free(i int) bool {
 // OnAuthFailure marks the active rung's credential unusable for the rest of the run and moves to
 // the first rung that still has one — a dead credential shouldn't abandon the queue while another
 // account can work. The sticky mark bounds this to one rotation per rung. It targets a rung that is
-// merely rate-limited only when no other can run now (the loop will wait that out); it reports false
-// only when EVERY rung has failed authentication, and the caller must stop.
-func (r *Rotation) OnAuthFailure() bool {
+// merely rate-limited only when no other can run now, and then the one whose reset comes first (the
+// loop will wait that out); it reports false only when EVERY rung has failed authentication, and the
+// caller must stop.
+func (r *Rotation) OnAuthFailure(now time.Time) bool {
 	r.authFailed[r.targets[r.idx].String()] = true
+	r.ClearExpired(now)
 	n := len(r.targets)
-	for _, usable := range []func(int) bool{r.free, r.live} {
-		for i := 1; i < n; i++ {
-			if cand := (r.idx + i) % n; usable(cand) {
-				r.idx = cand
-				return true
-			}
+	for i := 1; i < n; i++ {
+		if cand := (r.idx + i) % n; r.free(cand) {
+			r.idx = cand
+			return true
 		}
 	}
-	return false
+	next := r.soonestReset(0)
+	if next < 0 {
+		return false
+	}
+	r.idx = next
+	return true
+}
+
+// soonestReset is the live rung at or above floor whose cooldown ends first, or -1 when none is
+// alive. Auth-dead rungs are skipped: they have no reset to wait for, and switching to one would
+// just fail again immediately.
+func (r *Rotation) soonestReset(floor int) int {
+	earliest := -1
+	for i := range r.targets {
+		if i < floor || !r.live(i) {
+			continue
+		}
+		if earliest < 0 || r.limited[r.targets[i].String()].Before(r.limited[r.targets[earliest].String()]) {
+			earliest = i
+		}
+	}
+	return earliest
 }
 
 // AuthFailedTargets returns the rungs that failed authentication this run, in rotation order —
@@ -187,17 +208,8 @@ func (r *Rotation) selectTarget(attempt int, now time.Time, floor int) (sleep ti
 			return 0, time.Time{}
 		}
 	}
-	// Every usable rung is cooling, so park on the soonest reset. Auth-dead rungs are skipped —
-	// they have no reset to wait for, and switching to one would just fail again immediately.
-	earliest := -1
-	for i := range r.targets {
-		if i < floor || !r.live(i) {
-			continue
-		}
-		if earliest < 0 || r.limited[r.targets[i].String()].Before(r.limited[r.targets[earliest].String()]) {
-			earliest = i
-		}
-	}
+	// Every usable rung is cooling, so park on the soonest reset.
+	earliest := r.soonestReset(floor)
 	if earliest < 0 {
 		earliest = r.idx // nothing left alive; the caller stops on that, so don't move
 	}

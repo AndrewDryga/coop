@@ -137,7 +137,7 @@ func (c *Control) runRebasePass(ctx context.Context, rebase RebaseSpec, p rebase
 					retryNotice(wait, fails))
 			waitToRetry(wait, p.wake)
 		case actAuthStop:
-			if p.rot.Rotates() && p.rot.OnAuthFailure() {
+			if p.rot.Rotates() && p.rot.OnAuthFailure(time.Now()) {
 				ui.Alert(authHeadline(target),
 					wrappedLoopText(fmt.Sprintf("Continuing with %s.", cleanDiagnosticLine(agents.DisplayTarget(p.rot.Active().String()))), 6),
 					[2]string{"Sign in again:", loginCommand(target)})

@@ -361,7 +361,7 @@ func (c *Control) runReview(ctx context.Context, repo, img string, rev *ladder.R
 		case actAuthStop:
 			// Same rotation as the work stage: without it a between-task audit would hard-stop the
 			// run on the very credential the work stage just routed around.
-			if rev.Rotates() && rev.OnAuthFailure() {
+			if rev.Rotates() && rev.OnAuthFailure(time.Now()) {
 				totalRetries++
 				ui.Alert(authHeadline(target),
 					wrappedLoopText(fmt.Sprintf("Continuing the review with %s.", cleanDiagnosticLine(agents.DisplayTarget(rev.Active().String()))), 6),
