@@ -4,6 +4,7 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- **Get a clear answer for a mistyped host name.** In a filtered box, looking up an approved name that doesn’t exist now fails at once as an unknown host, instead of retrying and reporting a temporary DNS failure.
 - **Install many packages at once in a filtered box.** When a package manager opened hundreds of connections together, some to approved hosts failed. They now all get through, and a burst of 32 connects about twice as fast.
 - **See why a download was refused.** When the network filter blocks a host, tools such as pip, Go, gem and Java now show `coop: pypi.org:443 is not in the approved network rules` instead of `Forbidden`.
 - **Get back to work right after sleep or a network change.** In a filtered box, name lookups recover within seconds instead of failing for minutes, and model requests stop waiting on a connection that no longer works.

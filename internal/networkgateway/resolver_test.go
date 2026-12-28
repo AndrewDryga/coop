@@ -119,6 +119,35 @@ func TestResolverAAAAIsLocalNODATAOnlyForAdmittedNames(t *testing.T) {
 	}
 }
 
+// An approved name the upstream has no address for gets the upstream's own answer. As a server
+// failure, clients asked again and reported a DNS outage for a mistyped name.
+func TestResolverTellsAMissingNameFromAFailedLookup(t *testing.T) {
+	for _, tc := range []struct{ upstream, want dnsmessage.RCode }{
+		{dnsmessage.RCodeNameError, dnsmessage.RCodeNameError},
+		{dnsmessage.RCodeSuccess, dnsmessage.RCodeSuccess}, // the name exists and has no IPv4 address
+		{dnsmessage.RCodeServerFailure, dnsmessage.RCodeServerFailure},
+		{dnsmessage.RCodeRefused, dnsmessage.RCodeServerFailure},
+	} {
+		r := newTestResolver(t, func(_ context.Context, wire []byte) ([]byte, error) {
+			var query dnsmessage.Message
+			if err := query.Unpack(wire); err != nil {
+				return nil, err
+			}
+			response := dnsmessage.Message{Header: dnsmessage.Header{ID: query.ID, Response: true, RCode: tc.upstream}, Questions: query.Questions}
+			return response.Pack()
+		})
+		query, _ := makeQuery("typo.services.example.com")
+		wire, _ := query.Pack()
+		for _, lookup := range []string{"first", "cached"} {
+			got, reason := r.Answer(context.Background(), wire)
+			var answer dnsmessage.Message
+			if err := answer.Unpack(got); err != nil || answer.RCode != tc.want || len(answer.Answers) != 0 || reason != "dns_no_address" {
+				t.Fatalf("%s lookup, upstream %v: %v %v %q, want %v", lookup, tc.upstream, err, answer.RCode, reason, tc.want)
+			}
+		}
+	}
+}
+
 func TestResolverHealthReflectsCompletedLookupNotCacheOrCancellation(t *testing.T) {
 	now := testBootNow()
 	fail := true

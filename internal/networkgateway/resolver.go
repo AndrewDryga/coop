@@ -342,6 +342,15 @@ func (r *Resolver) lookupChain(ctx context.Context, name string) (Resolution, er
 	return Resolution{}, Failure("dns_cname_limit")
 }
 
+// noAddress is a dns_no_address failure with the upstream's own answer to it: the name does not
+// exist, it has no IPv4 address, or the lookup failed there.
+type noAddress struct {
+	Failure
+	rcode dnsmessage.RCode
+}
+
+func (e noAddress) Unwrap() error { return e.Failure }
+
 type answerRecord struct {
 	addresses []netip.Addr
 	cname     string
@@ -378,7 +387,7 @@ func parseAnswer(query dnsmessage.Message, wire []byte) (map[string]answerRecord
 		return nil, Failure("dns_answer_invalid")
 	}
 	if response.RCode != dnsmessage.RCodeSuccess || len(response.Answers) == 0 {
-		return nil, Failure("dns_no_address")
+		return nil, noAddress{Failure("dns_no_address"), response.RCode}
 	}
 	if len(response.Answers) > MaxDNSAnswers {
 		return nil, Failure("dns_answer_limit")
@@ -483,6 +492,12 @@ func (r *Resolver) Answer(ctx context.Context, wire []byte) ([]byte, string) {
 			response.RCode, reason = dnsmessage.RCodeServerFailure, err.Error()
 			if reason == "unapproved_name" || reason == "dns_name_invalid" {
 				response.RCode = dnsmessage.RCodeRefused
+			}
+			// A server failure makes the client ask again and report a DNS outage. A mistyped name or
+			// one without an IPv4 address is a final answer.
+			var absent noAddress
+			if errors.As(err, &absent) && (absent.rcode == dnsmessage.RCodeSuccess || absent.rcode == dnsmessage.RCodeNameError) {
+				response.RCode = absent.rcode
 			}
 		} else {
 			now := r.now()

@@ -280,6 +280,8 @@ Facts the code cannot say twice, all still true:
   silently stops line intake (the access log's `inline_string` in `EnvoyBootstrap`).
 - An admitted AAAA question gets a local NOERROR/NODATA answer, never REFUSED: refusing makes a
   dual-stack musl client (the Codex image) discard its valid A answer (`Resolver.Answer`).
+  An admitted A question whose upstream answer is NXDOMAIN or empty passes that answer on; every
+  other failure is SERVFAIL. All of them record `dns_no_address` or their own reason.
 - Expiry authority is `BootInstant`, absolute nanoseconds on CLOCK_BOOTTIME (clock.go). Never
   convert one to a `time.Time` or a context deadline — an ordinary Go timeout is a wakeup, a
   boot-clock check independently rejects a suspended or late kernel.
@@ -544,7 +546,7 @@ and its separate liveness check.
 ## Changelog
 
 - 2026-12-28 — Lease requests queue in the guard; a burst of flows no longer overruns the
-  controller's connection limit.
+  controller's connection limit. A missing approved name is answered NXDOMAIN, not SERVFAIL.
 - 2026-12-26 — Combined the probe and observation in one Docker exec at each startup boundary.
   Rechecked and reused the qualified client during gateway-only upgrades.
 
