@@ -287,7 +287,8 @@ Facts the code cannot say twice, all still true:
 - An admitted AAAA question gets a local NOERROR/NODATA answer, never REFUSED: refusing makes a
   dual-stack musl client (the Codex image) discard its valid A answer (`Resolver.Answer`). HTTPS,
   SVCB and SRV questions get the same (`answeredEmpty`), so an approved host is not listed as denied.
-  Names with an underscore, such as `_http._tcp.deb.debian.org`, never normalize and stay REFUSED.
+  So does `_http._tcp.deb.debian.org`: those three types drop leading underscore labels before the
+  name check (`admitsServiceName`). A and AAAA questions for such a name stay REFUSED.
   An admitted A question whose upstream answer is NXDOMAIN or empty passes that answer on; every
   other failure is SERVFAIL. All of them record `dns_no_address` or their own reason.
 - A CNAME target may hold an underscore, as some CDN names do (`chainName` in resolver.go). The
@@ -555,6 +556,8 @@ and its separate liveness check.
 
 ## Changelog
 
+- 2026-12-28 — A service lookup under an approved host (`_http._tcp.<host>`) gets the empty answer
+  (owner decision A).
 - 2026-12-28 — Lease requests queue in the guard; a burst of flows no longer overruns the
   controller's connection limit. Lookups past `MaxDNSInFlight` wait instead of failing. A missing
   approved name is answered NXDOMAIN, not SERVFAIL. HTTPS, SVCB and SRV questions for an approved

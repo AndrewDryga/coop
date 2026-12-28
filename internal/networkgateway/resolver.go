@@ -482,6 +482,16 @@ func answeredEmpty(kind dnsmessage.Type) bool {
 	return false
 }
 
+// admitsServiceName reports whether name is an approved host under leading underscore labels, as a
+// service lookup asks for it: apt wants _http._tcp.deb.debian.org before deb.debian.org.
+func (r *Resolver) admitsServiceName(name string) bool {
+	for strings.HasPrefix(name, "_") {
+		_, name, _ = strings.Cut(name, ".")
+	}
+	host, err := egress.NormalizeDomain(name, false)
+	return err == nil && r.policy.AdmitsName(host)
+}
+
 // Answer resolves admitted A questions only. The empty answers of answeredEmpty
 // grant no address, lookup or transport. Other query types and all client
 // options remain outside upstream authority.
@@ -516,10 +526,11 @@ func (r *Resolver) Answer(ctx context.Context, wire []byte) ([]byte, string) {
 		response.RCode, reason = dnsmessage.RCodeRefused, "dns_type_unsupported"
 	} else if answeredEmpty(question.Type) {
 		name, err := egress.NormalizeDomain(question.Name.String(), false)
-		if err != nil {
+		if err != nil && question.Type == dnsmessage.TypeAAAA {
 			response.RCode, reason = dnsmessage.RCodeRefused, "dns_name_invalid"
-			if question.Type != dnsmessage.TypeAAAA {
-				reason = "dns_type_unsupported" // the real SRV names (_http._tcp.host) are valid, just not ours to answer
+		} else if err != nil {
+			if !r.admitsServiceName(question.Name.String()) {
+				response.RCode, reason = dnsmessage.RCodeRefused, "dns_type_unsupported"
 			}
 		} else if !r.policy.AdmitsName(name) {
 			response.RCode, reason = dnsmessage.RCodeRefused, "unapproved_name"

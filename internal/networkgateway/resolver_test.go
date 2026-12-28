@@ -98,7 +98,17 @@ func TestResolverAnswersCompanionLookupsLocallyOnlyForAdmittedNames(t *testing.T
 			{"other.example.com", "other.example.com", dnsmessage.ClassINET, "unapproved_name"},
 			{"api.example.com.attacker.test", "api.example.com.attacker.test", dnsmessage.ClassINET, "unapproved_name"},
 			{"cache", "cache", dnsmessage.ClassINET, "dns_type_unsupported"},
-			{"_https._tcp.api.example.com", "", dnsmessage.ClassINET, "dns_type_unsupported"},
+			// The name a service lookup really asks for: the host under underscore labels.
+			{"_https._tcp.api.example.com", "", dnsmessage.ClassINET, ""},
+			{"_HTTPS._tcp.API.example.com", "", dnsmessage.ClassINET, ""},
+			{"_8443._https.a.services.example.com", "", dnsmessage.ClassINET, ""},
+			{"_https._tcp.other.example.com", "", dnsmessage.ClassINET, "dns_type_unsupported"},
+			{"_https._tcp.services.example.com", "", dnsmessage.ClassINET, "dns_type_unsupported"},
+			{"_https._tcp.api.example.com.attacker.test", "", dnsmessage.ClassINET, "dns_type_unsupported"},
+			{"data._tcp.api.example.com", "", dnsmessage.ClassINET, "dns_type_unsupported"},
+			{"_a.b._tcp.api.example.com", "", dnsmessage.ClassINET, "dns_type_unsupported"},
+			{"_https._tcp", "", dnsmessage.ClassINET, "dns_type_unsupported"},
+			{"_https._tcp.api.example.com", "", dnsmessage.ClassCHAOS, "dns_type_unsupported"},
 			{"api.example.com", "api.example.com", dnsmessage.ClassCHAOS, "dns_type_unsupported"},
 		} {
 			query, _ := makeQuery(tc.name)
@@ -127,6 +137,25 @@ func TestResolverAnswersCompanionLookupsLocallyOnlyForAdmittedNames(t *testing.T
 	}
 	if status, reason := r.health(); len(r.cache) != 0 || status != "ready" || reason != "resolver_initialized" {
 		t.Fatal("a companion lookup became cache or upstream health evidence")
+	}
+}
+
+// Only a service lookup may put labels before an approved host. An address lookup of the same name
+// stays refused, whatever the host.
+func TestResolverRefusesAnAddressLookupOfAServiceName(t *testing.T) {
+	r := newTestResolver(t, func(context.Context, []byte) ([]byte, error) {
+		t.Error("a service name reached upstream")
+		return nil, errors.New("must not query")
+	})
+	for _, kind := range []dnsmessage.Type{dnsmessage.TypeA, dnsmessage.TypeAAAA} {
+		query, _ := makeQuery("_https._tcp.api.example.com")
+		query.Questions[0].Type = kind
+		wire, _ := query.Pack()
+		got, reason := r.Answer(context.Background(), wire)
+		var answer dnsmessage.Message
+		if err := answer.Unpack(got); err != nil || reason != "dns_name_invalid" || answer.RCode != dnsmessage.RCodeRefused || len(answer.Answers) != 0 {
+			t.Errorf("%v = %v %q %+v, want refused", kind, err, reason, answer)
+		}
 	}
 }
 
