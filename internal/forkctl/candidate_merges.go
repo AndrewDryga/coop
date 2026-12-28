@@ -194,8 +194,8 @@ func refuseLostIsolatedMergeWork(name string, candidate isolatedCandidate) error
 }
 
 // ownMergeCommits is the merge commits in head's history that below's lacks, as Git walks it.
-// tasks.MergeCommitsOutside reads every commit of the project from raw objects and refuses a history
-// of more than 100,000, which a fork without reviewed work must still merge.
+// tasks.MergeCommitsOutside reads raw objects and refuses past a limit, which a fork without
+// reviewed work must still merge.
 func ownMergeCommits(dir, below, head string) ([]string, error) {
 	out, err := observed(dir, "rev-list", "--merges", below+".."+head)
 	return strings.Fields(out), err

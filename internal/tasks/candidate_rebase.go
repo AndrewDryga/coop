@@ -670,32 +670,6 @@ func boundCommitsAmong(workspace, onto, head string, shas []string, keep func(ke
 	return bound, nil
 }
 
-// rawCommitsOutside is every commit in head's history that is not in below's, from raw objects; below
-// need not be an ancestor of head. The whole of below's history is read: bounding the walk by commit
-// dates, or by Git's own reachability, would trust what a box can write.
-func rawCommitsOutside(repo, below, head string) ([]rawReachableAuditCommit, error) {
-	older, err := rawReachableAuditCommits(repo, below)
-	if err != nil {
-		return nil, err
-	}
-	known := make(map[string]bool, len(older))
-	for _, commit := range older {
-		known[commit.sha] = true
-	}
-	commits, err := rawReachableAuditCommitsLimit(repo, head, auditReachableHistoryLimit, auditReachableEdgeLimit, auditReachableByteLimit,
-		func(parent string) bool { return known[parent] })
-	if err != nil {
-		return nil, err
-	}
-	outside := make([]rawReachableAuditCommit, 0, len(commits))
-	for _, commit := range commits {
-		if !known[commit.sha] {
-			outside = append(outside, commit)
-		}
-	}
-	return outside, nil
-}
-
 // ReadForkCandidateRebase returns the fork's open rebase request: from the conflicting merge until
 // the rebased round is published, or a land or discard closes it.
 func ReadForkCandidateRebase(repo string, identity forkspace.Identity) (ForkCandidateRebase, bool, error) {
