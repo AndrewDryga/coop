@@ -152,8 +152,11 @@ func (p *proxy) forEditor(line []byte) []byte {
 // switches negotiate fresh capabilities internally, but ACP has no notification that can replace the
 // editor's original auth menu; leaving it visible produces a stale generic Authenticate button for the
 // wrong provider. Coop's Account selector and login command own it. Keys may be written with JSON
-// escapes, so the line is decoded rather than searched.
+// escapes, so a line with one is decoded rather than searched.
 func HideAuthenticationMethods(line []byte) []byte {
+	if !bytes.Contains(line, []byte("authMethods")) && !bytes.Contains(line, []byte("protocolVersion")) && !bytes.Contains(line, []byte(`\u`)) {
+		return line
+	}
 	var message, result map[string]json.RawMessage
 	if json.Unmarshal(line, &message) != nil || json.Unmarshal(message["result"], &result) != nil {
 		return line

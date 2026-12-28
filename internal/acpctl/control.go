@@ -883,6 +883,12 @@ func (c *Control) trackNativeOption(id json.RawMessage, configID, value, session
 }
 
 func (c *Control) commitNativeTarget(line []byte) nativeTargetResult {
+	c.mu.Lock()
+	waiting := len(c.nativePending) > 0
+	c.mu.Unlock()
+	if !waiting {
+		return nativeTargetResult{} // almost every line of a turn: nothing to match, so nothing to decode
+	}
 	var response struct {
 		ID     json.RawMessage `json:"id"`
 		Method string          `json:"method"`
