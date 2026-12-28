@@ -457,7 +457,7 @@ func (s *Service) measureStorage(ctx context.Context) (StorageReport, error) {
 	// an eligible workspace back into one inside its grace window.
 	now := time.Now().UTC()
 	measuredAt := now.Truncate(time.Second)
-	sessions, err := s.store.ListSessionsForRecovery(ctx)
+	sessions, err := s.store.ListSessionsForStorage(ctx)
 	if err != nil {
 		return StorageReport{}, err
 	}
@@ -908,7 +908,7 @@ func (s *Service) ReclaimStorage(ctx context.Context) (StorageReclaim, error) {
 		return StorageReclaim{}, nil
 	}
 	defer s.storage.reclaimMu.Unlock()
-	sessions, err := s.store.ListSessionsForRecovery(ctx)
+	sessions, err := s.store.ListSessionsForStorage(ctx)
 	if err != nil {
 		return StorageReclaim{}, err
 	}

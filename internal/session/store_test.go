@@ -11,6 +11,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"sort"
 	"strings"
@@ -457,6 +458,33 @@ func TestListLiveSessionsForRecoverySkipsDiscardedSessions(t *testing.T) {
 		if !slices.Equal(got, want) {
 			t.Fatalf("live recovery list with %v = %v, want %v", tc.include, got, want)
 		}
+	}
+}
+
+// The storage pass must still see a discarded session, whose workspace may remain on disk, and
+// must see every other session exactly as startup recovery does.
+func TestListSessionsForStorageLeavesOutOnlyDiscardedJobs(t *testing.T) {
+	ctx := context.Background()
+	store := openTestStore(t, filepath.Join(t.TempDir(), "state"))
+	defer func() { _ = store.Close() }()
+	for _, key := range []string{"live", "discarded"} {
+		if _, err := store.CreateSession(ctx, key, CreateSessionRequest{JobDocument: testJobDocument, JobDigest: testJobDigest,
+			Target: "codex:model", MaxTurns: 1,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want, err := store.ListSessionsForRecovery(ctx)
+	if err != nil || len(want) != 2 {
+		t.Fatalf("recovery list = %d sessions, %v", len(want), err)
+	}
+	if _, err := store.db.ExecContext(ctx, `UPDATE sessions SET state = ? WHERE id = ?`, string(SessionDiscarded), want[1].ID); err != nil {
+		t.Fatal(err)
+	}
+	want[1].State, want[1].JobDocument, want[1].JobRef = SessionDiscarded, nil, ""
+	got, err := store.ListSessionsForStorage(ctx)
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("storage list = %+v, %v\nwant %+v", got, err, want)
 	}
 }
 

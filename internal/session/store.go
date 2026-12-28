@@ -1271,21 +1271,35 @@ func (s *Store) ListSessions(ctx context.Context, after string, limit int) ([]Se
 // The public listing stays bounded; startup cannot skip newer sessions merely because old closed
 // tombstones filled the first page.
 func (s *Store) ListSessionsForRecovery(ctx context.Context) ([]Session, error) {
-	rows, err := s.db.QueryContext(ctx, sessionSelect+" ORDER BY created_at, id")
+	return s.recoverySessions(ctx, "sessions for recovery", scanSession, sessionSelect+" ORDER BY created_at, id")
+}
+
+// ListSessionsForStorage is ListSessionsForRecovery without verifying the job of a discarded
+// session, whose JobRef stays empty. Storage reclaim lists every session each minute, a discarded
+// row is never deleted, and nothing about its storage depends on what its job said. The store has
+// one connection, so the time spent here is time every request waits.
+func (s *Store) ListSessionsForStorage(ctx context.Context) ([]Session, error) {
+	return s.recoverySessions(ctx, "sessions for storage", func(row rowScanner) (Session, error) {
+		return scanSessionRow(row, false)
+	}, storageSessionSelect+" ORDER BY created_at, id")
+}
+
+func (s *Store) recoverySessions(ctx context.Context, what string, scan func(rowScanner) (Session, error), query string, args ...any) ([]Session, error) {
+	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
-		return nil, fmt.Errorf("list sessions for recovery: %w", err)
+		return nil, fmt.Errorf("list %s: %w", what, err)
 	}
 	defer rows.Close()
 	var sessions []Session
 	for rows.Next() {
-		sess, err := scanSession(rows)
+		sess, err := scan(rows)
 		if err != nil {
 			return nil, fmt.Errorf("scan recovery session: %w", err)
 		}
 		sessions = append(sessions, sess)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("list sessions for recovery: %w", err)
+		return nil, fmt.Errorf("list %s: %w", what, err)
 	}
 	return sessions, nil
 }
@@ -1302,24 +1316,8 @@ func (s *Store) ListLiveSessionsForRecovery(ctx context.Context, include []strin
 	if err != nil {
 		return nil, fmt.Errorf("encode recovery session ids: %w", err)
 	}
-	rows, err := s.db.QueryContext(ctx, sessionSelect+` WHERE state <> ? OR id IN (SELECT value FROM json_each(?))
+	return s.recoverySessions(ctx, "live sessions for recovery", scanSession, sessionSelect+` WHERE state <> ? OR id IN (SELECT value FROM json_each(?))
 		ORDER BY created_at, id`, string(SessionDiscarded), string(ids))
-	if err != nil {
-		return nil, fmt.Errorf("list live sessions for recovery: %w", err)
-	}
-	defer rows.Close()
-	var sessions []Session
-	for rows.Next() {
-		sess, err := scanSession(rows)
-		if err != nil {
-			return nil, fmt.Errorf("scan recovery session: %w", err)
-		}
-		sessions = append(sessions, sess)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("list live sessions for recovery: %w", err)
-	}
-	return sessions, nil
 }
 
 const retiredQuarantinedSessions = `SELECT session_id, payload FROM events WHERE type = ?`
@@ -1434,6 +1432,10 @@ func (s *Store) ListSessionRuntimeCleanupTurns(ctx context.Context, sessionID st
 	return turns, nil
 }
 
+// storageSessionSelect leaves out the job of a discarded session, most of such a row's bytes.
+var storageSessionSelect = strings.Replace(sessionSelect, " job_document,",
+	" CASE WHEN state = '"+string(SessionDiscarded)+"' THEN '' ELSE job_document END,", 1)
+
 const sessionSelect = `SELECT id, external_ref, target, job_document, job_digest, project_env, project_mcp, responder_endpoint, responder_token, workspace_task, mode, repository_read_only, repository, workspace, fork_name, fork_generation,
 	   base_commit, companions, repository_freshness, source_binding,
 	   network_mode, network_fingerprint, network_qualification,
@@ -1444,7 +1446,9 @@ FROM sessions`
 
 type rowScanner interface{ Scan(...any) error }
 
-func scanSession(row rowScanner) (Session, error) {
+func scanSession(row rowScanner) (Session, error) { return scanSessionRow(row, true) }
+
+func scanSessionRow(row rowScanner, discardedJob bool) (Session, error) {
 	var sess Session
 	var state, activity, active string
 	var companions, repositoryFreshness, sourceBinding string
@@ -1464,7 +1468,7 @@ func scanSession(row rowScanner) (Session, error) {
 	if jobDocument != "" {
 		sess.JobDocument = json.RawMessage(jobDocument)
 	}
-	if jobDocument != "" || sess.JobDigest != "" {
+	if (jobDocument != "" || sess.JobDigest != "") && (discardedJob || SessionState(state) != SessionDiscarded) {
 		jobRef, err := jobIdentity(sess.JobDocument, sess.JobDigest)
 		if err != nil {
 			return Session{}, fmt.Errorf("decode session job identity: %w", err)

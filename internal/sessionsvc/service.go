@@ -869,7 +869,8 @@ func (s *Service) Start(parent context.Context) error {
 		s.mu.Unlock()
 		return err
 	}
-	sessions, err = s.store.ListSessionsForRecovery(parent)
+	// Only live sessions from here on: a discarded one has no runtime to prove and nothing to run.
+	sessions, err = s.store.ListLiveSessionsForRecovery(parent, nil)
 	if err != nil {
 		s.mu.Lock()
 		s.starting = false
