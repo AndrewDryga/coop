@@ -2,9 +2,9 @@
 name: loop-completion-refusals-keep-work-moving
 description: ordinary completion mistakes get immediate feedback and bounded safe repair without weakening task acceptance
 scope: loop
-sources: [internal/loop/loop.go, internal/loop/completion.go, internal/loop/prompts.go, internal/loop/wait_test.go, internal/taskmcp/tools.go, internal/tasks/completion_recovery.go, internal/tasks/completion_fingerprint.go, internal/tasks/checkout_snapshot.go, internal/tasks/completion_dependency_test.go, internal/tasks/completion_checklist.go, internal/tasks/cmd.go, internal/tasks/audit.go, internal/tasks/projection.go, internal/tasks/candidate.go, internal/tasks/pending_review.go, internal/tasks/pending_review_test.go, internal/cli/scripted_loop_completion_process_e2e_test.go]
+sources: [internal/loop/loop.go, internal/loop/completion.go, internal/loop/prompts.go, internal/loop/wait_test.go, internal/loop/unconfirmed_completion_test.go, internal/taskmcp/tools.go, internal/tasks/completion_recovery.go, internal/tasks/completion_fingerprint.go, internal/tasks/checkout_snapshot.go, internal/tasks/completion_dependency_test.go, internal/tasks/completion_checklist.go, internal/tasks/cmd.go, internal/tasks/audit.go, internal/tasks/projection.go, internal/tasks/candidate.go, internal/tasks/pending_review.go, internal/tasks/pending_review_test.go, internal/cli/scripted_loop_completion_process_e2e_test.go]
 check: "go test ./internal/tasks -run 'TestNoChangeCompletionDoesNotRefreshIndex|TestNoChangeCompletionAfterAcceptedDependency|TestUncommittedCompletionCanRetry|TestParkUncommittedCompletion|TestTrustedCompletionRequiresCurrentChecklist|TestIncompleteForkCompletionRefusesAcceptanceButCanResume|TestForkChecklistCheckedAgainAtPublicationAndLanding|TestPendingReviewKeepsEarlierDebtAcrossLaterTaskRework|TestCarryReopenedReviewsAcrossSiblingRework|TestPendingReviewResumesInterruptedReworkForItsSiblings|TestIncompleteChecklistNamesOpenItems|TestDoneRefusalShowsOpenItemsAndWhereToTickThem|TestDoneForceClosesAnUnfinishedChecklistAndRecordsIt|TestDoneForceNeedsATerminal|TestDoneForceKeepsEveryOtherRefusal|TestForcedCloseNoteWaitsForTheReceipt|TestDoneFromForkNeedsATerminal|TestDoneFromForkRefusesWithoutALandedCommit|TestNoChangeRefusalNamesTheChangedPaths'"
-updated: 2026-12-18
+updated: 2026-12-28
 ---
 
 # Recover ordinary completion mistakes without losing work or acceptance
@@ -59,6 +59,10 @@ A built-in worker that exits with its task still in progress gets its last refus
 same session, at most twice. When that stops the loop, the stop and log.md name the cause and the
 worker's last refused close with its reason (`terminalCorrectionStop`), never a bare stop. Every
 loop stop of a task writes its cause to that task's log.md (`noteTaskStop`).
+A task with its bound commit in its own private checkout but no confirmed completion is set aside:
+it stays in progress, never lands or closes, the tasks that wait for it do not start, and the run
+goes on to the others. Audit rework, a resumed final review, a fork and a task with no commit still
+stop the run.
 Release the snapshot only after host acceptance, retaining the separate review base.
 Park a repeated eligible refusal with an unanswered decision
 and continue the remaining queue. A blocked task is unfinished, including in the final verdict.
@@ -95,8 +99,12 @@ code. The check above pins the conservative recovery boundary; the tagged script
 also runs in `make check` and proves continuation and both terminal modes.
 
 ## Changelog
+- 2026-12-28 — the owner chose to set an unconfirmed commit aside instead of stopping the run (task
+  2026-12-28-decide-whether-a-commit-without-a-confirmed-comp), since it cannot leave its private
+  checkout. Both stops that see it do so: the terminal-correction stop and the unconfirmed
+  completion. Pinned by TestUnconfirmedCompletionIsSetAside.
 - 2026-12-12 — the unconfirmed-completion stop now logs its cause, open checklist and next commands
-  to log.md too, pinned by TestUnconfirmedCompletionStopIsLogged (task
+  to log.md too, then pinned by TestUnconfirmedCompletionStopIsLogged (task
   2026-12-12-write-the-task-completion-was-not-confirmed-loop).
 - 2026-12-12 — the terminal-correction stop named no cause and wrote nothing to log.md; it now
   names the correction's error and the worker's last refused close, bounded to one line, in both.

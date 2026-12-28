@@ -901,6 +901,18 @@ func printParkedWork(assigned tasks.QueuedTask, title, repo string, parked *box.
 	return ui.Reported(fmt.Errorf("task %s: %w", assigned.Item.ID, parked))
 }
 
+// printUnconfirmedCompletion says that a task has a commit nobody confirmed as finished, on the
+// terminal and in the task's log.md, with where the commit is and the command that finishes the task.
+func printUnconfirmedCompletion(assigned tasks.QueuedTask, title, cause, dir, commit, continueCmd string) error {
+	summary := fmt.Sprintf("The task has a commit, but its completion was not confirmed. %s", cause)
+	kept := fmt.Sprintf("Commit %s stays in the task's private checkout and is not in the project.", commit[:min(len(commit), 12)])
+	noteTaskStop(assigned, fmt.Sprintf("loop set this task aside: %s\n%s\nCheckout: %s\nTo finish it, run %s. The agent resumes from that commit.",
+		summary, kept, ui.SafeInline(dir), continueCmd))
+	ui.Alert("Set aside "+title, wrappedLoopText(summary+" "+kept, 6), [2]string{"Task:", "coop tasks path " + assigned.Item.ID},
+		[2]string{"Checkout:", ui.SafeInline(dir)}, [2]string{"Continue:", continueCmd})
+	return ui.Reported(fmt.Errorf("task %s exited before confirming completion", assigned.Item.ID))
+}
+
 // capitalize upper-cases the first rune of a sentence fragment, so a detail can open a line.
 func capitalize(s string) string {
 	if s == "" {

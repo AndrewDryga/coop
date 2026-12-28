@@ -908,6 +908,15 @@ func (c *Control) Run(spec RunSpec) (exit int, result error) {
 			result = errors.Join(result, setAsideErr)
 		}
 	}()
+	// leaveTask sets a task aside; why is what a --task run says about it at its end.
+	leaveTask := func(task tasks.QueuedTask, line taskLine, why string, err error) {
+		setAside[filepath.Join(task.Root, task.Item.ID)] = true
+		if !errors.Is(setAsideErr, err) {
+			setAsideErr = errors.Join(setAsideErr, err)
+		}
+		line.needsHost = why
+		limit.handOff(line)
+	}
 	completedThisRun := map[string]bool{}
 	settledBaseline := c0.Done + c0.Blocked // "settled" = tasks out of the actionable set (done OR blocked)
 	// A commit between iterations is progress too (see below), and every completion is validated
@@ -1254,10 +1263,7 @@ reviewAgain:
 					if lease.Reopen != nil || resumingPendingReview || reviewingReservedQueue {
 						return 1, stopErr
 					}
-					setAside[filepath.Join(assigned.Root, assigned.Item.ID)] = true
-					setAsideErr = errors.Join(setAsideErr, stopErr)
-					current.needsHost = "its private checkout cannot follow the project"
-					limit.handOff(current)
+					leaveTask(assigned, current, "its private checkout cannot follow the project", stopErr)
 					continue
 				}
 				if err != nil {
@@ -1470,6 +1476,18 @@ reviewAgain:
 			var classification iterationClassification
 			var windows *tasks.CompletionWindowSet
 			var runErr error
+			// A commit whose close nobody confirmed is unfinished work, never an accepted task. In a
+			// private checkout it cannot reach the owner's branch, so the other tasks go on without it.
+			canSetAside := func(head string) bool {
+				return worker.localWorker() && head != worker.base && lease.Reopen == nil && iterCtx.Err() == nil &&
+					!resumingPendingReview && !reviewingReservedQueue && checkAssignedCompletion(workRepo, iterHead, assigned.Item.ID, nil, snapshot) == nil
+			}
+			leaveUnconfirmed := func(cause string) {
+				handoffs, timeouts = 0, 0
+				err := printUnconfirmedCompletion(assigned, active, cause, worker.source, forkspace.GitOut(workRepo, "rev-parse", "HEAD"), continueCmd)
+				c.recordStage(repo, runid, "work", "completion_unconfirmed", rot.Active(), iterStart, code, retries, 0, iterHead, hosts, nil, nil, res)
+				leaveTask(assigned, current, "its completion was not confirmed", err)
+			}
 			if resumed != nil {
 				windows, runErr = resumed.resumeWindow(assigned, lease, workRepo, hosts)
 				if runErr != nil {
@@ -1776,6 +1794,10 @@ reviewAgain:
 				// needs, here and in log.md beside the work.
 				refusal, _ := taskTools.LatestAssignedTerminalRefusal()
 				stop := terminalCorrectionStop(terminalCorrectionErr, refusal)
+				if !stopsTheRun(runErr) && canSetAside(headAfter) && errors.Join(restoreErr, departureErr, unownedErr, windowErr, releaseErr) == nil {
+					leaveUnconfirmed(stop)
+					continue
+				}
 				noteTaskStop(assigned, "loop stopped: "+stop)
 				ui.Failure("Task terminal correction stopped",
 					wrappedLoopText(stop, 6)+"\n"+fmt.Sprintf("%s is still preserved in progress. co:op did not start a fresh worker.", active),
@@ -1958,6 +1980,14 @@ reviewAgain:
 						refRelease()
 						stopErr := errors.Join(fmt.Errorf("task %s exited before confirming completion; its work is preserved in progress — inspect its task notes before retrying", assigned.Item.ID), checkErr, releaseErr)
 						if checkErr == nil && releaseErr == nil {
+							if canSetAside(headAfter) {
+								cause := "The agent ended without closing the task."
+								if checklistErr := tasks.RequireCompletedChecklist(current); checklistErr != nil {
+									cause += " " + capitalize(strings.Join(diagnosticLines(checklistErr.Error()), " ")) + "."
+								}
+								leaveUnconfirmed(cause)
+								continue
+							}
 							message := fmt.Sprintf("%s has a commit, but its completion was not confirmed.\nIts work is preserved in progress; co:op cannot safely advance to another task.", active)
 							note := "loop stopped: the task has a commit, but its completion was not confirmed."
 							if checklistErr := tasks.RequireCompletedChecklist(current); checklistErr != nil {
@@ -2165,17 +2195,11 @@ reviewAgain:
 							if resumed == nil {
 								c.recordStage(repo, runid, "work", "pending", rot.Active(), iterStart, code, retries, 0, iterHead, hosts, nil, nil, res)
 							}
-							setAside[baselineKey] = true
-							if !errors.Is(setAsideErr, publishErr) {
-								setAsideErr = errors.Join(setAsideErr, publishErr)
-							}
 							if moved {
-								current.needsHost = "its private checkout cannot follow the project"
-								limit.handOff(current)
+								leaveTask(assigned, current, "its private checkout cannot follow the project", publishErr)
 								continue
 							}
-							current.needsHost = box.ErrLocalApproval.Error()
-							limit.handOff(current)
+							leaveTask(assigned, current, box.ErrLocalApproval.Error(), publishErr)
 							ui.Note("Waiting for coop approve on %s.", cleanDiagnosticLine(current.title))
 							defer func() {
 								result = errors.Join(result, worker.refreshApproval(iterCtx, c, owner, noChangeAuthority))

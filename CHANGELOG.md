@@ -38,6 +38,7 @@
 - **Stop boxes and services that are already ending.** A container that exits by itself during `coop down`, `coop fork stop` or cleanup no longer fails the command and leaves the other containers running.
 - **Find out that Docker runs on another machine.** When `DOCKER_HOST` or a Docker context selects a remote Docker, the error names its address and the setting to change.
 - **See why Docker did not answer.** When your user may not use Docker, or Docker takes too long to answer, commands say so and name the fix instead of telling you to start it.
+- **Finish the other tasks when one ends unconfirmed.** An agent that commits but never closes its task no longer stops the whole `coop loop`. co:op sets that task aside in progress, keeps its commit out of your branch, writes how to finish it in its `log.md`, and works the other tasks.
 - **Keep `coop loop` running through a short outage.** After a failed attempt the loop now waits 10 seconds, then 1, 5 and 15 minutes before it gives up. It used to stop after four waits of 10 seconds, so a router restart could end an overnight run.
 - **Scan for secrets faster.** `coop secrets find` and the scan before a fork merge read a large project in about a quarter of the processor time.
 - **Edit `coop.conf` in any editor.** A file saved with a byte order mark no longer stops every command with an unknown setting on line 1.
