@@ -104,8 +104,6 @@ func listGitConfig(ctx context.Context, data []byte) ([][2]string, error) {
 	return gitConfigEntries(records), err
 }
 
-type configRecordsKey struct{}
-
 const maxCachedConfig = 32 << 10
 
 // A command reads a few configs. A box chooses the bytes, so the count is bounded
@@ -123,20 +121,15 @@ type configRecordsCache struct {
 // repository and no includes.
 var processConfigRecords = &configRecordsCache{values: make(map[string][]byte)}
 
-// WithConfigRecords gives ctx a cache of its own instead of the process's.
-func WithConfigRecords(ctx context.Context) context.Context {
-	return context.WithValue(ctx, configRecordsKey{}, &configRecordsCache{values: make(map[string][]byte)})
-}
-
 // Preserve the difference between a bare boolean (true) and an explicit
 // empty value (false) when binding a review to a checkout.
 func gitConfigRecords(ctx context.Context, data []byte) ([][]byte, error) {
+	return processConfigRecords.read(ctx, data)
+}
+
+func (cache *configRecordsCache) read(ctx context.Context, data []byte) ([][]byte, error) {
 	if len(bytes.TrimSpace(data)) == 0 {
 		return nil, nil
-	}
-	cache, _ := ctx.Value(configRecordsKey{}).(*configRecordsCache)
-	if cache == nil {
-		cache = processConfigRecords
 	}
 	if len(data) <= maxCachedConfig {
 		cache.Lock()

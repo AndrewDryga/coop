@@ -25,9 +25,8 @@ helpers over it.
 A launch or CLI session checkout reads Git state several times. Each read still opens and
 checks the current files. Only the result of parsing identical local config
 bytes with includes disabled is reused, for the whole process. The limit is four
-small inputs, and a new one replaces an old one. Editor checkouts keep a cache of
-their own (`WithConfigRecords`). Each projection filters a fresh copy. No ref, index, file identity
-or approval result is cached here.
+small inputs, and a new one replaces an old one. Each projection filters a fresh copy. No ref,
+index, file identity or approval result is cached here.
 
 Read-only verbs (`gitReadVerbs`: status, diff, rev-parse, ls-files, log and the like) run with
 `GIT_OPTIONAL_LOCKS=0`, so `git status` never refreshes the real index under `index.lock` in a fork
@@ -650,7 +649,7 @@ after relay selection and before launching the workload, with diagnostics on std
 
 ## Changelog
 
-- 2026-12-28 — One parse per config and process: a `coop run` started nine config parses for two configs, now two. Only editor checkouts still keep a cache of their own.
+- 2026-12-28 — One parse per config and process: a `coop run` started nine config parses for two configs, now two. Editor checkouts share the same cache.
 - 2026-12-28 — Measured both directions of ACP sync with a staged draft. Checked that the draft survives further saves before either side commits.
 
 - 2026-12-28 — Reproduced a failed Zed reload after two test runs wrote hidden logs. Kept the same checkout across these writes.

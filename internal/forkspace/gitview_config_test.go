@@ -21,18 +21,18 @@ func trustedGitConfig(ctx context.Context, localConfig string) ([]byte, error) {
 }
 
 func TestGitConfigRecordsForOneCommand(t *testing.T) {
-	ctx := WithConfigRecords(t.Context())
-	cache := ctx.Value(configRecordsKey{}).(*configRecordsCache)
+	ctx := t.Context()
+	cache := &configRecordsCache{values: make(map[string][]byte)}
 	config := []byte("[core]\nfilemode\nbare =\n")
 	want := "core.filemode"
-	first, err := gitConfigRecords(ctx, config)
+	first, err := cache.read(ctx, config)
 	if err != nil || len(first) != 3 || len(cache.values) != 1 {
 		t.Fatalf("first read %q: %v", first, err)
 	}
 	first[0][0] = 'x'
 	first[1] = nil
 	for range 2 {
-		next, err := gitConfigRecords(ctx, config)
+		next, err := cache.read(ctx, config)
 		if err != nil || len(next) != 3 || string(next[0]) != want || string(next[1]) != "core.bare\n" {
 			t.Fatalf("shared or changed records %q: %v", next, err)
 		}
@@ -40,17 +40,17 @@ func TestGitConfigRecordsForOneCommand(t *testing.T) {
 	}
 	cancelled, cancel := context.WithCancel(ctx)
 	cancel()
-	if _, err := gitConfigRecords(cancelled, config); !errors.Is(err, context.Canceled) {
+	if _, err := cache.read(cancelled, config); !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancelled cache hit: %v", err)
 	}
-	if _, err := gitConfigRecords(ctx, []byte("[broken")); err == nil || len(cache.values) != 1 {
+	if _, err := cache.read(ctx, []byte("[broken")); err == nil || len(cache.values) != 1 {
 		t.Fatalf("invalid config accepted or cached: %v", err)
 	}
-	if _, err := gitConfigRecords(ctx, []byte("#"+strings.Repeat("x", maxCachedConfig))); err != nil || len(cache.values) != 1 {
+	if _, err := cache.read(ctx, []byte("#"+strings.Repeat("x", maxCachedConfig))); err != nil || len(cache.values) != 1 {
 		t.Fatalf("large config failed or cached: %v", err)
 	}
 	for _, name := range []string{"one", "two", "three", "four", "five"} {
-		records, err := gitConfigRecords(ctx, []byte("[user]\nname = "+name+"\n"))
+		records, err := cache.read(ctx, []byte("[user]\nname = "+name+"\n"))
 		if err != nil || len(records) != 2 || string(records[0]) != "user.name\n"+name {
 			t.Fatalf("stale read %q: %v", records, err)
 		}
@@ -59,7 +59,7 @@ func TestGitConfigRecordsForOneCommand(t *testing.T) {
 	if _, kept := cache.values["[user]\nname = five\n"]; !kept {
 		t.Fatal("a full cache stopped taking new configs")
 	}
-	if len(cache.values) != 4 || len(WithConfigRecords(ctx).Value(configRecordsKey{}).(*configRecordsCache).values) != 0 {
+	if len(cache.values) != 4 {
 		t.Fatal("config records exceeded their bound")
 	}
 }
