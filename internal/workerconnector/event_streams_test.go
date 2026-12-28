@@ -107,3 +107,16 @@ func TestAnEventOutOfPlaceHoldsTheStreamAndIsReported(t *testing.T) {
 		t.Fatalf("batches = %+v, want the event before it", batches)
 	}
 }
+
+// The report reaches a terminal, so a type the worker rejected stays out of it.
+func TestAnInvalidEventTypeIsNotPrinted(t *testing.T) {
+	for _, kind := range []string{"clear\x1b[2J", strings.Repeat("x", 4096)} {
+		executor, api, _ := newOriginFixture(t)
+		api.events[0].Type = kind
+		bindStreamUnderOrigin(t, executor, eventStream{SessionRef: "held", PlacementGeneration: 1, CoopSessionID: "coop-session-1"})
+		batches, err := executor.collectActivity(context.Background(), maximumPollBytes)
+		if err == nil || err.Error() != "activity of session held is held at event 1 (invalid): the worker cannot send it" || len(batches) != 0 {
+			t.Fatalf("invalid type = %d batches, %.200q", len(batches), err)
+		}
+	}
+}

@@ -253,9 +253,14 @@ func (e *Executor) collectActivity(ctx context.Context, maximumBytes int) ([]wor
 			event.Payload = nil
 			if event.SessionID != stream.CoopSessionID || event.Sequence != next || event.Validate() != nil {
 				// A stream has no gaps, so an event that is not the next one of this session holds
-				// it here. What came before still goes out, and a person is told.
+				// it here. What came before still goes out, and a person is told. An invalid event's
+				// type is any text at all, so it is not printed.
+				kind := "invalid"
+				if event.Validate() == nil {
+					kind = event.Type
+				}
 				issues = errors.Join(issues, fmt.Errorf("activity of session %s is held at event %d (%s): the worker cannot send it",
-					stream.SessionRef, next, event.Type))
+					stream.SessionRef, next, kind))
 				break
 			}
 			if operatorActivityEvent(event.Type) {
