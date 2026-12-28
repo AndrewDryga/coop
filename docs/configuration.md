@@ -490,7 +490,12 @@ its own state folder, outside the fork, and removes it with the fork.
 | `uncommitted_files` | That work as `git status` lists it, each with `status` (`M`, `A`, `D`, `??` for a new file…) and `path`. At most 200; `uncommitted_truncated` is true when there are more. |
 | `reported_cost_usd` | What its loops reported spending, when they reported it. |
 | `checks` | `configured`; `state`: `not_run`, `not_configured`, `passed`, `failed`, `changed_files` or `conflict`; `changed_files` for `changed_files`; `conflict_files`, the paths the fork's commits conflict in, for `conflict`; and `list`, each check as co:op resolves them (`COOP_GATE`, else `gate:`) in run order, as in `last_checks`, with `output`, what the check printed, when it ran. |
-| `diff` | The unified diff. `--stat` leaves it out. |
+| `diff` | The unified diff with full Git object IDs. `--stat` leaves it out. |
+
+To save one version of a changed file, use the full ID on either side of the
+diff’s `index` line. Run `coop fork review <name> --blob <full-id> > picture.png`
+without other options. It writes the committed bytes, up to 16 MiB. An all-zero
+ID means that side has no file.
 
 With `--gate`, the checks' output also goes to stderr as it is printed. Only the last 256 KiB of
 each check's output is kept in its `output`, and `output_truncated` is then `true`. The exit code

@@ -418,3 +418,49 @@ func TestLocalReviewShowsAssumedScript(t *testing.T) {
 		t.Fatalf("script omitted: %+v, %v", r, err)
 	}
 }
+
+func TestForkReviewBlob(t *testing.T) {
+	for _, isolated := range []bool{false, true} {
+		t.Run(fmt.Sprintf("isolated=%t", isolated), func(t *testing.T) {
+			var repo, ws string
+			var c *Control
+			name := "perf"
+			if isolated {
+				var id forkspace.Identity
+				repo, ws, id, c = isolatedTestFork(t)
+				name = id.Name
+			} else {
+				repo, ws = setupReviewGateFork(t, false)
+				c = &Control{cfg: &config.Config{RepoOverride: repo}}
+			}
+			const content = "committed\x00bytes\n"
+			commit := isolatedTestCommit(t, ws, "preview.png", content)
+			object, err := observed(ws, "rev-parse", "HEAD:preview.png")
+			if err != nil {
+				t.Fatal(err)
+			}
+			writeTaskFile(t, filepath.Join(ws, "preview.png"), "working files differ")
+			jsonBody, code, err := reviewCommandOutput(t, c, name, "--json")
+			if err != nil || code != 0 || !strings.Contains(jsonBody, ".."+object) {
+				t.Fatalf("missing full ID in review: %d %v %s", code, err, jsonBody)
+			}
+			out, code, err := reviewCommandOutput(t, c, name, "--blob", object)
+			if err != nil || code != 0 || out != content {
+				t.Fatalf("blob = %q, %d, %v", out, code, err)
+			}
+			diff := captureStdout(t, func() { code, err = c.ReadForkObject(name, "commit", commit) })
+			if code != 0 || err != nil || !strings.Contains(diff, ".."+object) {
+				t.Fatalf("commit = %q, %d, %v", diff, code, err)
+			}
+			base, err := observed(repo, "rev-parse", "HEAD")
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, args := range [][]string{{name, "--blob", base}, {name, "--blob", "HEAD:preview.png"}, {name, "--blob", object, "--json"}, {name, "--blob"}} {
+				if got, code, err := reviewCommandOutput(t, c, args...); code == 0 || err == nil || got != "" {
+					t.Fatalf("unexpected output for %v: %q %v", args, got, err)
+				}
+			}
+		})
+	}
+}

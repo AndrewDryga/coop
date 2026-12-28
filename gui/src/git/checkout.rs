@@ -20,6 +20,24 @@ const STALE: &str = "The checkout changed. Review your selection again.";
 const LIMIT: u64 = 16 << 20;
 const PREVIEW: usize = 512 << 10;
 
+fn blob(dir: &str, spec: &str, limit: u64) -> Option<Vec<u8>> {
+    let mut cmd = reader(dir, &["cat-file", "blob", spec]).ok()?;
+    cmd.stdin(Stdio::null());
+    let out = super::capped_output(cmd, std::time::Duration::from_secs(30), limit).ok()?;
+    out.status.success().then_some(out.stdout)
+}
+
+/// The object named by this patch, even after the branch or working file changes.
+pub fn review_bytes(dir: &str, fork: Option<&str>, id: &str, limit: u64) -> Option<Vec<u8>> {
+    if !crate::model::full_object_name(id) || id.bytes().all(|b| b == b'0') {
+        return None;
+    }
+    match fork {
+        Some(name) => crate::live::fork_output(dir, &["fork", "review", name, "--blob", id], limit),
+        None => blob(dir, id, limit),
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Change {
     pub path: String,
@@ -105,13 +123,7 @@ impl Snapshot {
         }
         // From the folder the changes are listed in, as their paths are.
         let spec = format!("{}:./{}", self.head, file.path);
-        let mut cmd = reader(dir, &["cat-file", "blob", &spec]).ok()?;
-        let mut child = cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
-        let mut bytes = Vec::new();
-        let read = child.stdout.take()?.take(limit + 1).read_to_end(&mut bytes);
-        // Past the limit the pipe is closed, and Git stops writing.
-        let status = child.wait().ok()?;
-        (read.is_ok() && status.success() && bytes.len() as u64 <= limit).then_some(bytes)
+        blob(dir, &spec, limit)
     }
 
     pub fn same_base(&self, other: &Self) -> bool {

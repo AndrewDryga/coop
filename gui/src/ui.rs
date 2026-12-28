@@ -1711,6 +1711,7 @@ pub struct Shell {
     /// The Tab stop of each log area, by the area's name, and the stop Return left for a log's text.
     pub scroll_stops: RefCell<HashMap<&'static str, gpui::FocusHandle>>,
     pub reader_from: Option<gpui::FocusHandle>,
+    pub review_pictures: views::checkout::Pictures,
     /// The open diff as its list was last laid out, until its rows, comments or folds change.
     pub diff_layout: RefCell<Option<views::review::DiffLayout>>,
     pub line_reveal: Cell<Option<usize>>,
@@ -2428,6 +2429,7 @@ impl Shell {
             line_from: Cell::new(None),
             scroll_stops: RefCell::new(HashMap::new()),
             reader_from: None,
+            review_pictures: Default::default(),
             diff_layout: RefCell::new(None),
             line_reveal: Cell::new(None),
             diff_anchor: Rc::default(),
@@ -10400,6 +10402,7 @@ impl Shell {
         self.select_landing(want.clone(), cx);
         self.page = Page::Review;
         self.diff = None;
+        self.review_pictures = Default::default();
         self.commit_body.clear();
         self.body_open = false;
         self.composing = None;
@@ -10824,6 +10827,7 @@ impl Shell {
         self.confirm_merge = false;
         self.confirm_discard = false;
         self.review = None;
+        self.review_pictures = Default::default();
         self.review_sig = {
             let world = self.shared().world.lock().unwrap_or_else(|e| e.into_inner());
             world.project(project).and_then(|p| p.forks.iter().find(|f| f.name == name)).map(fork_sig)

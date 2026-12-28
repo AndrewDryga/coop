@@ -1618,6 +1618,60 @@ fn checkout_history_restores_an_older_action_and_refuses_conflicts() {
     assert!(history(dir, true).is_empty());
 }
 
+#[test]
+fn committed_pictures_come_from_the_patch_even_after_the_worktree_moves() {
+    let s = Scratch::new("committed-pictures");
+    let repo = s.dir.join("work");
+    std::fs::create_dir_all(&repo).unwrap();
+    let dir = repo.to_str().unwrap();
+    s.ok(&repo, &["init", "-q"]);
+    let put = |name: &str, bytes: &[u8]| std::fs::write(repo.join(name), bytes).unwrap();
+    put("logo.png", b"old\0picture");
+    put("gone.png", b"gone\0picture");
+    s.ok(&repo, &["add", "."]);
+    s.ok(&repo, &["commit", "-m", "base"]);
+    put("logo.png", b"new\0picture");
+    put("added.png", b"added\0picture");
+    std::fs::remove_file(repo.join("gone.png")).unwrap();
+    s.ok(&repo, &["add", "-A"]);
+    s.ok(&repo, &["commit", "-m", "change"]);
+    put("logo.png", b"local\0picture");
+    let (_, patch) = crate::live::commit_show(dir, "HEAD");
+    let diff = crate::model::parse_review_diff(&patch);
+    assert_eq!(diff.blobs.len(), 3, "{patch}");
+    let bytes = |name: &str, limit: u64| {
+        let file = diff.spans.iter().find(|file| file.path == name).unwrap();
+        let (row, pair) = diff.blobs.range(file.row..file.end).next().unwrap();
+        assert_eq!(diff.rows[*row].text, "Binary file");
+        pair.each_ref().map(|id| checkout::review_bytes(dir, None, id, limit))
+    };
+    assert_eq!(bytes("logo.png", 11), [Some(b"old\0picture".to_vec()), Some(b"new\0picture".to_vec())]);
+    assert_eq!(bytes("logo.png", 10), [None, None]);
+    assert_eq!(bytes("added.png", 128), [None, Some(b"added\0picture".to_vec())]);
+    assert_eq!(bytes("gone.png", 128), [Some(b"gone\0picture".to_vec()), None]);
+    assert!(checkout::review_bytes(dir, None, "HEAD:logo.png", 128).is_none());
+}
+
+#[test]
+fn binary_object_names_belong_to_one_note_and_change_its_viewed_mark() {
+    let patch = |a: &str, b: &str| {
+        crate::model::parse_review_diff(&format!(
+            "diff --git a/a b/b\nrename from a\nrename to b\nindex {a}..{b} 100644\nBinary files a/a and b/b differ\n\
+             diff --git a/c b/c\nBinary files a/c and b/c differ\n"
+        ))
+    };
+    let a = "a".repeat(64);
+    let b = "b".repeat(64);
+    let diff = patch(&a, &b);
+    assert_eq!(diff.blobs.len(), 1);
+    assert_eq!(diff.blobs[&1], [a.clone(), b.clone()]);
+    assert_eq!(diff.rows[0].detail.as_deref(), Some("a"));
+    assert_eq!(diff.spans[0].path, "b");
+    assert_ne!(diff.spans[0].sum, patch(&a, &"c".repeat(64)).spans[0].sum);
+    assert!(patch("1234567", "7654321").blobs.is_empty());
+    assert!(patch(&a, &"-".repeat(64)).blobs.is_empty());
+}
+
 // An earlier version is read from the commit the changes are measured from, exactly as stored,
 // only for a file that commit can have, and never past the limit.
 #[test]

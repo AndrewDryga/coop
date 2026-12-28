@@ -136,3 +136,57 @@ func (r *BlobReader) Close() error {
 	}
 	return err
 }
+
+// ReviewBlob accepts either side of a change in the reviewed commits, including
+// an intermediate version visible only when inspecting an individual commit.
+// A full blob ID from the patch stays exact even if the branch moves later.
+func ReviewBlob(ctx context.Context, repo, base, tip, object string, limit int64) ([]byte, error) {
+	if !ValidObjectID(base) || !ValidObjectID(tip) || !ValidObjectID(object) {
+		return nil, errors.New("expected full review object IDs")
+	}
+	match, err := ObserveGit(ctx, repo, "log", "--no-ext-diff", "--no-textconv", "--no-renames",
+		"--diff-merges=first-parent", "--format=%H", "--max-count=1", "--find-object="+object, "--no-patch", base+".."+tip, "--")
+	if err != nil {
+		return nil, err
+	}
+	if !ValidObjectID(strings.TrimSpace(string(match))) {
+		return nil, errors.New("this file version is outside the reviewed changes")
+	}
+	reader, err := ObserveBlobs(ctx, repo)
+	if err != nil {
+		return nil, err
+	}
+	data, err := reader.Read(object, limit)
+	if err = errors.Join(err, reader.Close()); err != nil {
+		return nil, err
+	}
+	return data, nil
+}
+
+// WriteReviewCommit streams one commit from the fork's own history to the
+// desktop. A patch may include long text files, so do not buffer a second copy.
+func WriteReviewCommit(ctx context.Context, repo, base, tip, id string, out io.Writer) error {
+	if !ValidObjectID(base) || !ValidObjectID(tip) || !ValidObjectID(id) {
+		return errors.New("expected full review object IDs")
+	}
+	kind, err := ObserveGit(ctx, repo, "cat-file", "-t", id)
+	if err != nil || string(kind) != "commit\n" {
+		return errors.New("expected a commit")
+	}
+	if _, err := ObserveGit(ctx, repo, "merge-base", "--is-ancestor", id, tip); err != nil {
+		return errors.New("commit is outside the fork")
+	}
+	_, err = ObserveGit(ctx, repo, "merge-base", "--is-ancestor", id, base)
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != 1 || ctx.Err() != nil {
+		return errors.New("commit is outside the review")
+	}
+	cmd, cleanup, err := observationGitCommand(ctx, repo, "show", "--format=%b%x00", "--no-color", "--patch", "-M", "--full-index",
+		"--diff-merges=first-parent", "--no-textconv", "--no-ext-diff", id, "--")
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+	cmd.Stdout = out
+	return cmd.Run()
+}

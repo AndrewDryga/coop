@@ -2,7 +2,7 @@
 name: desktop-diff-pictures
 description: how the desktop app draws changed pictures, SVG files and rendered Markdown in a diff, and the limits each byte passes first
 subsystem: gui
-sources: [gui/src/views/document.rs, gui/src/picture.rs, gui/src/svg_picture.rs, gui/src/views/checkout/feed.rs, gui/src/git/checkout.rs, gui/src/housekeeping.rs, gui/src/markdown.rs, gui/tests/svg_child.rs]
+sources: [gui/src/views/document.rs, gui/src/picture.rs, gui/src/svg_picture.rs, gui/src/views/checkout/feed.rs, gui/src/git/checkout.rs, gui/src/housekeeping.rs, gui/src/markdown.rs, gui/tests/svg_child.rs, gui/src/model.rs, gui/src/views/review.rs, gui/src/live.rs, internal/forkctl/review_objects.go, internal/forkspace/gitblobs.go]
 updated: 2026-12-28
 ---
 
@@ -57,11 +57,25 @@ Traps:
   `COOP_GUI_CLICK_WAIT=1500 COOP_GUI_TASKS="checkout=<project>,click=<x>x<y>,click=<x>x<y>"`.
 - Screenshot mode waits for these pictures through `Shell::checkout_pictures_late`; a new async
   picture source must be counted there or the shot is taken before it loads.
-- Commit, fork and branch diffs do not draw pictures yet. A fork's objects are in the fork's own
-  copy, and the app never runs Git in a fork folder.
+
+## Committed pictures
+
+Opening a commit from a branch uses the commit view. That view, a fork’s Files tab and the
+individual commits on its Commits tab share `with_pictures`. Git’s `--full-index` names the two
+objects on a binary note. `Diff::blobs` holds those IDs by row and the file’s Viewed mark includes
+them. A zero ID means the file was added or deleted. The visible row asks for both sides together
+and reuses `keep_version`, `picture_row` and the comparison viewer. A fresh review retries reads.
+
+`review_bytes` runs the project’s trusted reader for a project commit. For a fork it asks
+`coop fork review <name> --blob <full-id>` from the **project** directory. The fork view asks the
+CLI for individual commit patches too. Ordinary reviews keep the fetched tip in the project.
+Isolated reviews validate the generation and open that fork through the observation boundary.
+A blob must occur in a change in the range, including intermediate commits. Missing, oversized
+and unavailable objects get no tile. Never substitute a file from the working tree.
 
 ## Changelog
 
+- 2026-12-28: added committed binary pairs and the fork review object boundary.
 - 2026-12-28: documented the renderer limits and the separate link base and picture root.
 
 - 2026-12-27: created with the picture, earlier version, ICO and BMP, SVG and rendered Markdown work.

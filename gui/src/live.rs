@@ -7404,17 +7404,37 @@ pub fn terminal_app() -> Option<(&'static str, Vec<&'static str>)> {
 /// prints it. A merge is shown against its first parent: git's default for a merge, the combined
 /// diff, holds only hand-resolved lines, so a clean merge would read as no change.
 pub fn commit_show(dir: &str, sha: &str) -> (String, String) {
-    let show = ["show", "--format=%b%x00", "--no-color", "--patch", "-M", "--diff-merges=first-parent"];
+    let show = ["show", "--format=%b%x00", "--no-color", "--patch", "-M", "--full-index", "--diff-merges=first-parent"];
     // What follows the mark is a revision, whatever it looks like.
     let show = [&show[..], &["--no-textconv", "--no-ext-diff", "--end-of-options", sha]].concat();
     let out = crate::git::reader(dir, &show).and_then(|mut cmd| cmd.stderr(Stdio::null()).output());
     let failed = !out.as_ref().is_ok_and(|o| o.status.success());
-    let out = out.map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
+    let out = out.map(|o| o.stdout).unwrap_or_default();
+    commit_parts(&out, failed, failed && crate::git::partial_clone(dir))
+}
+
+/// A fork's Git configuration belongs to the agent. Only coop opens that repository.
+pub fn fork_output(dir: &str, args: &[&str], limit: u64) -> Option<Vec<u8>> {
+    let mut cmd = Command::new(find("coop"));
+    cmd.current_dir(dir).args(args).stdin(Stdio::null()).env("PATH", child_path()).env("NO_COLOR", "1");
+    let out = crate::git::capped_output(cmd, Duration::from_secs(30), limit).ok()?;
+    out.status.success().then_some(out.stdout)
+}
+
+pub fn fork_commit_show(dir: &str, fork: &str, sha: &str) -> (String, String) {
+    let Some(out) = fork_output(dir, &["__desktop-fork-commit", fork, sha], 64 << 20) else {
+        return ("Could not read this commit in the fork.".into(), String::new());
+    };
+    commit_parts(&out, false, false)
+}
+
+fn commit_parts(out: &[u8], failed: bool, partial: bool) -> (String, String) {
+    let out = String::from_utf8_lossy(out);
     // A NUL cannot be in a commit message, so it parts the body from the diff.
     let (body, diff) = out.split_once('\0').unwrap_or(("", &out));
     let mut body = commit_body(body);
     // The readers download nothing, so a partial clone's missing file ends the diff.
-    if failed && crate::git::partial_clone(dir) {
+    if partial {
         let note = "Some of this commit’s files are not on this Mac. The project is a partial clone, and co:op downloads nothing.";
         body = if body.is_empty() { note.to_string() } else { format!("{body}\n\n{note}") };
     }
@@ -7437,7 +7457,7 @@ pub fn round_diff(dir: &str, since: &str, fork: &str) -> Option<String> {
     if since.is_empty() || !since.chars().all(|c| c.is_ascii_hexdigit()) || fork.starts_with('-') {
         return None;
     }
-    crate::git::read(dir, &["diff", "--no-color", "--no-ext-diff", "--no-textconv", since, &format!("review/{fork}"), "--"])
+    crate::git::read(dir, &["diff", "--full-index", "--no-color", "--no-ext-diff", "--no-textconv", since, &format!("review/{fork}"), "--"])
         .filter(|text| !text.trim().is_empty())
 }
 

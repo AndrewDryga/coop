@@ -629,6 +629,11 @@ func (a *app) dispatch(argv []string) (int, error) {
 		}
 	}
 	switch sub {
+	case "__desktop-fork-commit":
+		if len(rest) != 2 {
+			return 2, &ui.UsageError{Headline: "Choose a fork and a commit to inspect"}
+		}
+		return a.forkctl().ReadForkObject(rest[0], "commit", rest[1])
 	case "__desktop-fork-write":
 		if len(rest) != 3 {
 			return 1, errors.New("expected a fork, path and operation")

@@ -1457,7 +1457,7 @@ pub(super) fn pinned_files(
 
 /// A diff as a list that draws only what is on screen. A line of code opens
 /// a comment field under it when clicked.
-fn diff_list(shell: &Shell, rows: Arc<Vec<DiffRow>>, project: &str, editor: Option<String>, cx: &mut Context<Shell>) -> Div {
+fn diff_list(shell: &Shell, rows: Arc<Vec<DiffRow>>, project: &str, dir: String, editor: Option<String>, cx: &mut Context<Shell>) -> Div {
     if rows.is_empty() {
         return blank("No text changed", "");
     }
@@ -1592,7 +1592,9 @@ fn diff_list(shell: &Shell, rows: Arc<Vec<DiffRow>>, project: &str, editor: Opti
                         let cursor = this.diff_focus.is_focused(window) && this.line_cursor() == Some(*row);
                         let marked = this.marked_rows().is_some_and(|(first, last)| first <= *row && *row <= last);
                         let shift = file_of(&spans, *row).map(|f| this.diff_sideways.shift("diff", &f.path, &rows, f.row..f.end, *row, window));
-                        diff_row(*row, &rows, marked, cursor, this.wrap_diff, Some(cx), None, shift)
+                        let line = diff_row(*row, &rows, marked, cursor, this.wrap_diff, Some(cx), None, shift);
+                        let blobs = this.open_diff().and_then(|diff| diff.blobs.get(row)).cloned();
+                        with_pictures(this, line, &dir, &spans, &rows, *row, blobs, cx)
                     }
                     Some(Item::Note(c)) => note_row(this, *c, &comments[*c], cx),
                     Some(Item::Field) => field_row(this, cx),
@@ -1606,6 +1608,26 @@ fn diff_list(shell: &Shell, rows: Arc<Vec<DiffRow>>, project: &str, editor: Opti
         .reveals_list(&state)
         .child(shell.scroll("diff").list_bar(&state, move || drag.set(None)));
     div().flex_1().min_h_0().flex().flex_col().child(focused)
+}
+
+fn with_pictures(
+    shell: &mut Shell,
+    line: AnyElement,
+    dir: &str,
+    files: &[FileSpan],
+    rows: &[DiffRow],
+    row: usize,
+    blobs: Option<[String; 2]>,
+    cx: &mut Context<Shell>,
+) -> AnyElement {
+    if let Some(ids) = blobs
+        && let Some(file) = file_of(files, row)
+        && let Some(tiles) = shell.commit_pictures(row, dir, [rows[file.row].detail.as_deref().unwrap_or(&file.path), &file.path], ids, cx)
+    {
+        div().w_full().flex().flex_col().child(line).child(tiles).into_any_element()
+    } else {
+        line
+    }
 }
 
 /// The file that holds row `row` of a diff.
@@ -4441,6 +4463,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
             shell,
             shell.open_rows().unwrap_or_else(|| r.diff.rows.clone()),
             &project.name,
+            project.path.clone(),
             editor,
             cx,
         )),
@@ -4694,7 +4717,8 @@ pub struct ForkCommit {
 }
 
 impl Shell {
-    fn inspect_commit(&mut self, dir: String, sha: String, cx: &mut Context<Self>) {
+    fn inspect_commit(&mut self, dir: String, fork: String, sha: String, cx: &mut Context<Self>) {
+        self.review_pictures = Default::default();
         self.fork_commit = Some(ForkCommit {
             sha: sha.clone(),
             loaded: None,
@@ -4710,8 +4734,8 @@ impl Shell {
                 .spawn(async move {
                     let (body, text) = if demo {
                         (String::new(), demo::diff_for(&dir, &id))
-                    } else if id.len() == 40 && id.bytes().all(|b| b.is_ascii_hexdigit()) {
-                        live::commit_show(&dir, &id)
+                    } else if crate::model::full_object_name(&id) {
+                        live::fork_commit_show(&dir, &fork, &id)
                     } else {
                         ("Could not identify this commit.".into(), String::new())
                     };
@@ -4745,10 +4769,11 @@ fn fork_commits(shell: &Shell, project: &Project, fork: &Fork, r: &ForkReview, c
             shell,
             "fork-commits",
             r.commits.iter().take(shown).enumerate().map(|(i, (sha, title))| {
-                let dir = if fork.isolated { fork.path.clone() } else { project.path.clone() };
+                let dir = project.path.clone();
+                let name = fork.name.clone();
                 let id = sha.clone();
                 commit_row(shell, i, sha, title, None, (None, None), shell.actions.commit(project, sha), cx)
-                    .on_click(cx.listener(move |this, _, _, cx| this.inspect_commit(dir.clone(), id.clone(), cx)))
+                    .on_click(cx.listener(move |this, _, _, cx| this.inspect_commit(dir.clone(), name.clone(), id.clone(), cx)))
             }),
         );
     };
@@ -4793,7 +4818,7 @@ fn fork_commits(shell: &Shell, project: &Project, fork: &Fork, r: &ForkReview, c
         )
     });
     if diff.rows.is_empty() {
-        return pane.child(blank("No text changed", ""));
+        return if body.is_empty() { pane.child(blank("No text changed", "")) } else { pane };
     }
     let rows = diff.rows.clone();
     let spans = diff.spans.clone();
@@ -4812,6 +4837,7 @@ fn fork_commits(shell: &Shell, project: &Project, fork: &Fork, r: &ForkReview, c
     );
     let wrap = shell.wrap_diff;
     let (files, sideways) = (diff.spans.clone(), shell.diff_sideways.clone());
+    let dir = project.path.clone();
     pane.child(
         div()
             .relative()
@@ -4819,14 +4845,20 @@ fn fork_commits(shell: &Shell, project: &Project, fork: &Fork, r: &ForkReview, c
             .min_h_0()
             .overflow_hidden()
             .child(
-                list(c.state.clone(), move |i, window, _| {
-                    if rows[i].kind == RowKind::File {
-                        positions.placeholder(i)
-                    } else {
-                        let shift = file_of(&files, i).map(|f| sideways.shift("commit", &f.path, &rows, f.row..f.end, i, window));
-                        diff_row(i, &rows, false, false, wrap, None, None, shift)
-                    }
-                })
+                list(
+                    c.state.clone(),
+                    cx.processor(move |this: &mut Shell, i: usize, window, cx| {
+                        if rows[i].kind == RowKind::File {
+                            positions.placeholder(i)
+                        } else {
+                            let shift = file_of(&files, i).map(|f| sideways.shift("commit", &f.path, &rows, f.row..f.end, i, window));
+                            let line = diff_row(i, &rows, false, false, wrap, None, None, shift);
+                            let diff = this.fork_commit.as_ref().and_then(|c| c.loaded.as_ref());
+                            let blobs = diff.and_then(|(_, diff)| diff.blobs.get(&i)).cloned();
+                            with_pictures(this, line, &dir, &files, &rows, i, blobs, cx)
+                        }
+                    }),
+                )
                 .size_full(),
             )
             .child(headers)
@@ -5635,7 +5667,10 @@ fn commit_detail(shell: &Shell, w: &World, project: &str, sha: &str, cx: &mut Co
         });
     let body = match &shell.diff {
         None => shell.loading_state("Reading the diff…"),
-        Some(diff) => diff_list(shell, diff.rows.clone(), project, Some(live::editor_name()), cx),
+        Some(diff) => {
+            let dir = w.project(project).map(|p| p.path.clone()).unwrap_or_default();
+            diff_list(shell, diff.rows.clone(), project, dir, Some(live::editor_name()), cx)
+        }
     };
     div()
         .flex_1()

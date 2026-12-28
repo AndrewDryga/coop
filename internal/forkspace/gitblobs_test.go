@@ -81,3 +81,44 @@ func TestBlobReaderRejectsLargeBlobWithoutWaitingForCancellation(t *testing.T) {
 		t.Fatalf("reader waited for cancellation after refusing a blob: %v", err)
 	}
 }
+
+func TestReviewBlobChecksTheRangeBeforeReturningBytes(t *testing.T) {
+	repo := committedSetupRepo(t)
+	object := func(spec string) string { return strings.TrimSpace(string(readOut(t, repo, "rev-parse", spec))) }
+	commitFile(t, repo, "unchanged", []byte("same"))
+	commitFile(t, repo, "image", []byte("before"))
+	base, before := object("HEAD"), object("HEAD:image")
+	commitFile(t, repo, "image", []byte("middle"))
+	middle := object("HEAD:image")
+	commitFile(t, repo, "image", []byte("after\x00"))
+	tip, after := object("HEAD"), object("HEAD:image")
+	for id, want := range map[string]string{before: "before", middle: "middle", after: "after\x00"} {
+		got, err := ReviewBlob(t.Context(), repo, base, tip, id, 6)
+		if err != nil || string(got) != want {
+			t.Fatalf("got %q, %v for %s", got, err, id)
+		}
+	}
+	for _, id := range []string{object("HEAD:unchanged"), "HEAD:image", tip, after, after[:7]} {
+		if got, err := ReviewBlob(t.Context(), repo, base, tip, id, 5); err == nil || got != nil {
+			t.Fatalf("unexpected read %s: %q, %v", id, got, err)
+		}
+	}
+}
+
+func TestWriteReviewCommitOnlyShowsForkCommits(t *testing.T) {
+	repo := committedSetupRepo(t)
+	object := func(spec string) string { return strings.TrimSpace(string(readOut(t, repo, "rev-parse", spec))) }
+	base := object("HEAD")
+	commitFile(t, repo, "image.png", []byte("binary\x00"))
+	tip, blob := object("HEAD"), object("HEAD:image.png")
+	var out bytes.Buffer
+	if err := WriteReviewCommit(t.Context(), repo, base, tip, tip, &out); err != nil || !strings.Contains(out.String(), ".."+blob) {
+		t.Fatalf("diff: %q, %v", out.String(), err)
+	}
+	for _, id := range []string{base, blob, "HEAD"} {
+		out.Reset()
+		if err := WriteReviewCommit(t.Context(), repo, base, tip, id, &out); err == nil || out.Len() != 0 {
+			t.Fatalf("unexpected commit %s: %q, %v", id, out.String(), err)
+		}
+	}
+}

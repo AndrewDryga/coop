@@ -2339,6 +2339,8 @@ fn mode_words(old: &str, new: &str) -> &'static str {
 
 #[derive(Default)]
 pub struct Diff {
+    /// Exact before and after object names by binary note row. A zero name is an absent side.
+    pub blobs: BTreeMap<usize, [String; 2]>,
     /// Shared with the list that draws them.
     pub rows: Arc<Vec<DiffRow>>,
     pub spans: Arc<Vec<FileSpan>>,
@@ -2667,6 +2669,10 @@ pub fn path_stays_inside(path: &str) -> bool {
     !path.is_empty() && !path.starts_with('/') && path.split('/').all(|part| !matches!(part, "" | "." | ".."))
 }
 
+pub fn full_object_name(id: &str) -> bool {
+    matches!(id.len(), 40 | 64) && id.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
 fn parse_patch(text: &str, max_rows: Option<usize>, local: bool) -> Diff {
     use std::hash::{DefaultHasher, Hash, Hasher};
 
@@ -2675,6 +2681,7 @@ fn parse_patch(text: &str, max_rows: Option<usize>, local: bool) -> Diff {
     let mut rows: Vec<DiffRow> = Vec::new();
     let (mut old, mut new) = (0u32, 0u32);
     let mut file_row: Option<usize> = None;
+    let mut index = None;
     let mut in_hunk = false;
     let mut old_mode: Option<String> = None;
     // The "New file" note of the file being read, until a hunk or a binary line shows it has content.
@@ -2784,6 +2791,7 @@ fn parse_patch(text: &str, max_rows: Option<usize>, local: bool) -> Diff {
             say_empty(&mut rows, &mut new_note);
             in_hunk = false;
             old_mode = None;
+            index = None;
             let path = header_path(rest);
             // A file whose type changed comes as two sections for one path: a delete, then an
             // add. It is one file, with one row, one Viewed mark and both sections' lines.
@@ -2806,8 +2814,9 @@ fn parse_patch(text: &str, max_rows: Option<usize>, local: bool) -> Diff {
             old = from.trim_start_matches('-').split(',').next().and_then(|n| n.parse().ok()).unwrap_or(0);
             new = to.trim_start_matches('+').split(',').next().and_then(|n| n.parse().ok()).unwrap_or(0);
             rows.push(DiffRow { kind: RowKind::Hunk, text: line.to_string(), old: None, new: None, counts: (0, 0), detail: None });
+        } else if let Some(names) = line.strip_prefix("index ") {
+            index = names.split_whitespace().next().and_then(|pair| pair.split_once(".."));
         } else if (!in_hunk && (file_row.is_none() || line.starts_with("--- ") || line.starts_with("+++ ")))
-            || line.starts_with("index ")
             || line.starts_with("new file")
             || line.starts_with("deleted file")
             || line.starts_with("similarity ")
@@ -2816,6 +2825,15 @@ fn parse_patch(text: &str, max_rows: Option<usize>, local: bool) -> Diff {
             continue;
         } else if line.starts_with("Binary files") {
             new_note = None;
+            if !local
+                && let (Some(i), Some((a, b))) = (file_row, index.take())
+                && a.len() == b.len()
+                && [a, b].into_iter().all(full_object_name)
+            {
+                // A changed picture must clear Viewed even when the displayed note stays the same.
+                (a, b).hash(tails.entry(i).or_default());
+                d.blobs.insert(rows.len(), [a.to_owned(), b.to_owned()]);
+            }
             rows.push(DiffRow { kind: RowKind::Note, text: "Binary file".into(), old: None, new: None, counts: (0, 0), detail: None });
         } else if let Some(body) = line.strip_prefix('+') {
             d.added += 1;

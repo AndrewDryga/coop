@@ -1025,6 +1025,90 @@ fn svg_pictures(shell: &Shell, r: &Review, i: usize, n: usize, cx: &mut Context<
     picture_row(i, before, after, &reasons, cx)
 }
 
+fn keep_version(bytes: Option<Vec<u8>>, name: &str, new: bool) -> Result<Kept, Option<crate::picture::Refused>> {
+    use crate::picture::{Refused, keep};
+    let (Some(bytes), Some(home)) = (bytes, std::env::var("HOME").ok().filter(|home| !home.is_empty())) else { return Err(None) };
+    let folder = std::path::PathBuf::from(home).join(".cache/coop-gui/diff");
+    let path = |at: std::path::PathBuf| at.to_str().map(String::from).ok_or(Some(Refused::Unreadable));
+    if is_svg(name) {
+        let drawn = crate::svg_picture::render_apart(&folder, &bytes).map_err(Some)?;
+        let at = keep(&folder, &drawn.png, &format!("{}.png", name), !new).map_err(Some)?;
+        Ok(Kept { path: path(at)?, declared: Some(drawn.declared) })
+    } else {
+        // A binary file that is no picture has nothing to show, and no reason to give.
+        let at = keep(&folder, &bytes, name, !new).map_err(|_| None)?;
+        Ok(Kept { path: path(at)?, declared: None })
+    }
+}
+
+#[derive(Clone, Eq, Hash, PartialEq)]
+struct Versions {
+    dir: String,
+    fork: Option<String>,
+    paths: [String; 2],
+    blobs: [String; 2],
+}
+
+/// Read both sides together so a click on the first tile always opens the complete pair.
+/// Cache misses too: most binary files have no picture.
+#[derive(Default)]
+pub(crate) struct Pictures {
+    loading: HashSet<Versions>,
+    ready: HashMap<Versions, [Option<Kept>; 2]>,
+}
+
+impl Shell {
+    pub(crate) fn commit_pictures(
+        &mut self,
+        row: usize,
+        dir: &str,
+        paths: [&str; 2],
+        blobs: [String; 2],
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        if self.mode != Mode::Live || dir.is_empty() {
+            return None;
+        }
+        let fork = match &self.landing {
+            Some(Landing::Fork { name, .. }) => Some(name.clone()),
+            _ => None,
+        };
+        let key = Versions { dir: dir.into(), fork, paths: paths.map(String::from), blobs };
+        let cache = &mut self.review_pictures;
+        if let Some([a, b]) = cache.ready.get(&key) {
+            return picture_row(row, a.as_ref().and_then(Side::kept), b.as_ref().and_then(Side::kept), &[], cx);
+        }
+        if cache.loading.len() >= 2 || !cache.loading.insert(key.clone()) {
+            return None;
+        }
+        cx.spawn(async move |this, cx| {
+            let (key, sides) = cx
+                .background_executor()
+                .spawn(async move {
+                    let sides = [0, 1].map(|i| {
+                        let bytes = checkout::review_bytes(&key.dir, key.fork.as_deref(), &key.blobs[i], crate::picture::MAX_FILE);
+                        keep_version(bytes, &key.paths[i], i == 1).ok()
+                    });
+                    (key, sides)
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                let cache = &mut this.review_pictures;
+                if !cache.loading.remove(&key) {
+                    return;
+                }
+                if cache.ready.len() >= 512 {
+                    cache.ready.clear();
+                }
+                cache.ready.insert(key, sides);
+                cx.notify();
+            });
+        })
+        .detach();
+        None
+    }
+}
+
 impl Review {
     /// What a kept picture of file `i` is known by: the commit the changes are measured from for
     /// the earlier version, the working file's content for the new one, and the path.
@@ -1043,6 +1127,7 @@ impl Shell {
         let pending = crate::picture::pending(cx);
         #[cfg(not(feature = "shots"))]
         let pending = 0;
+        let pending = pending + self.review_pictures.loading.len();
         let Some(r) = self.checkout.as_ref().filter(|r| r.history.is_none()) else { return pending };
         let files = r.feed.files.iter().filter_map(|&i| std::path::Path::new(&r.dir).join(&r.snapshot.files[i].path).to_str().map(String::from));
         let new = files.filter_map(|at| self.agent_picture(&r.dir, &at).ok());
@@ -1064,20 +1149,9 @@ impl Shell {
         cx.spawn(async move |this, cx| {
             let from = dir.clone();
             let read = cx.background_executor().spawn(async move {
-                use crate::picture::{MAX_FILE, Refused, keep};
+                use crate::picture::MAX_FILE;
                 let bytes = if new { checkout::working_bytes(&from, &file, MAX_FILE) } else { snapshot.old_bytes(&from, &file, MAX_FILE) };
-                let (Some(bytes), Some(home)) = (bytes, std::env::var("HOME").ok().filter(|home| !home.is_empty())) else { return Err(None) };
-                let folder = std::path::PathBuf::from(home).join(".cache/coop-gui/diff");
-                let path = |at: std::path::PathBuf| at.to_str().map(String::from).ok_or(Some(Refused::Unreadable));
-                if is_svg(&file.path) {
-                    let drawn = crate::svg_picture::render_apart(&folder, &bytes).map_err(Some)?;
-                    let at = keep(&folder, &drawn.png, &format!("{}.png", file.path), !new).map_err(Some)?;
-                    Ok(Kept { path: path(at)?, declared: Some(drawn.declared) })
-                } else {
-                    // A binary file that is no picture has nothing to show, and no reason to give.
-                    let at = keep(&folder, &bytes, &file.path, !new).map_err(|_| None)?;
-                    Ok(Kept { path: path(at)?, declared: None })
-                }
+                keep_version(bytes, &file.path, new)
             });
             let kept = read.await;
             let _ = this.update(cx, |this, cx| {

@@ -927,8 +927,10 @@ In **Uncommitted changes**, use the arrows to move between matching
 files or press ⇧⌘U to go forward. The toolbar lets you wrap long lines
 and collapse or expand all files. Only committed diffs track **Viewed**.
 
-For a modified picture, the version from the last commit appears beside the working copy.
-Click either picture to compare them in the viewer. An SVG also shows its text diff.
+In **Uncommitted changes**, a modified picture appears beside its version from the last
+commit. An SVG also shows its text diff. Open a commit from a branch or a fork, or look
+under **Files changed** in a fork, to see the pictures from that change. Click either
+picture to compare both versions in the viewer. A new or deleted picture has just one version.
 
 For a Markdown file up to 512 KiB, turn on **Rendered** in the file header to read the
 working copy as a page. Turn it off to comment on lines or stage part of the file.

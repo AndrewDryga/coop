@@ -311,8 +311,16 @@ func (c *Control) ForkReview(args []string) (int, error) {
 	const usage = "coop fork review <name> [<options>]"
 	stat, tool, open, gate, asJSON := false, false, false, false, false
 	var pos []string
-	for _, x := range args {
+	for i, x := range args {
 		switch x {
+		case "--blob":
+			if len(args) != 3 || i != 1 {
+				return 2, &ui.UsageError{
+					Headline: "Use --blob with a full object ID and no other options",
+					Rows:     [][2]string{{"Usage:", "coop fork review <name> --blob <full-id>"}},
+				}
+			}
+			return c.ReadForkObject(args[0], "blob", args[2])
 		case "--stat":
 			stat = true
 		case "--tool":
@@ -325,7 +333,7 @@ func (c *Control) ForkReview(args []string) (int, error) {
 			asJSON = true
 		default:
 			if strings.HasPrefix(x, "-") {
-				return 2, ui.UnknownOptionAmong(x, "coop fork review", []string{"--stat", "--tool", "--open", "--gate", "--json"})
+				return 2, ui.UnknownOptionAmong(x, "coop fork review", []string{"--stat", "--tool", "--open", "--gate", "--json", "--blob"})
 			}
 			pos = append(pos, x)
 		}

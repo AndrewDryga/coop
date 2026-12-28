@@ -1715,11 +1715,12 @@ coop fork review: inspect a fork before merging
 Usage: coop fork review <name> [<options>]
 
 OPTIONS
-  --stat  show a change summary instead of the full diff
-  --tool  open the diff with your global Git diff tool
-  --open  open the fork in your editor
-  --gate  test the fork after rebasing a temporary copy onto your current branch
-  --json  print the review as JSON, with the diff unless --stat is given
+  --stat            show a change summary instead of the full diff
+  --tool            open the diff with your global Git diff tool
+  --open            open the fork in your editor
+  --gate            test a temporary copy rebased onto your current branch
+  --json            print the review as JSON with the diff unless you use --stat
+  --blob <full-id>  write one reviewed file version to stdout (up to 16 MiB)
 
   Shows commits, the agent's task notes and changes that need your attention.
   Counts and diffs include committed changes only. Uncommitted fork work gets

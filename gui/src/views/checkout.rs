@@ -19,6 +19,7 @@ pub(crate) use comments::Comments;
 mod composer;
 use super::draft;
 mod feed;
+pub(crate) use feed::Pictures;
 mod history;
 mod selection;
 

@@ -294,6 +294,6 @@ func reviewDiffArgs(revRange string) []string {
 	return []string{
 		"-c", "diff.suppressBlankEmpty=false",
 		"-c", "log.showSignature=false",
-		"diff", "--no-ext-diff", "--no-color", "--src-prefix=a/", "--dst-prefix=b/", revRange,
+		"diff", "--no-ext-diff", "--no-textconv", "--full-index", "--no-color", "--src-prefix=a/", "--dst-prefix=b/", revRange,
 	}
 }

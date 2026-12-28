@@ -1101,10 +1101,14 @@ its own state folder, outside the fork, and removes it with the fork.</p>
 </tr>
 <tr>
 <td><code>diff</code></td>
-<td>The unified diff. <code>--stat</code> leaves it out.</td>
+<td>The unified diff with full Git object IDs. <code>--stat</code> leaves it out.</td>
 </tr>
 </tbody>
 </table></div></div>
+<p>To save one version of a changed file, use the full ID on either side of the
+diff’s <code>index</code> line. Run <code>coop fork review &lt;name&gt; --blob &lt;full-id&gt; &gt; picture.png</code>
+without other options. It writes the committed bytes, up to 16 MiB. An all-zero
+ID means that side has no file.</p>
 <p>With <code>--gate</code>, the checks&#39; output also goes to stderr as it is printed. Only the last 256 KiB of
 each check&#39;s output is kept in its <code>output</code>, and <code>output_truncated</code> is then <code>true</code>. The exit code
 is the same as without <code>--json</code>.</p>
