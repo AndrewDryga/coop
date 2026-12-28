@@ -66,7 +66,7 @@ func refuseEditorHostAccess(child *Child, line []byte, noLinks bool) bool {
 	if id := members["id"]; id != nil {
 		reply := `{"jsonrpc":"2.0","id":` + string(id) + `,"error":{"code":-32601,"message":` +
 			`"A co:op box cannot ask the editor for this. Use the files and commands inside the box."}}` + "\n"
-		_, _ = child.In.Write([]byte(reply))
+		answerChild(child, []byte(reply))
 	}
 	return true
 }

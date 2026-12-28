@@ -1,12 +1,15 @@
 package acpproxy
 
 import (
+	"bufio"
+	"context"
 	"io"
 	"sync"
 )
 
-// maxQueuedInput is how much a child may leave unread before the proxy stops reading the editor. A var,
-// so tests can shrink it.
+// maxQueuedInput is how much a child may leave unread before the proxy holds the editor back, how much
+// it reads from a held-back editor, and how much a child may leave unread of the answers to its own
+// requests. A var, so tests can shrink it.
 var maxQueuedInput = 64 << 20
 
 // inputQueue is a child's In with the wait taken out. An adapter that writes its output synchronously,
@@ -18,9 +21,15 @@ type inputQueue struct {
 
 	mu     sync.Mutex
 	change *sync.Cond // frames, size or err changed
-	frames [][]byte
+	frames []inputFrame
 	size   int   // bytes not yet taken by the child, the frame being written included
+	owed   int   // the part of size that answers the child's own requests
 	err    error // the write that failed, or io.ErrClosedPipe once closed; nothing is written after it
+}
+
+type inputFrame struct {
+	data   []byte
+	answer bool // it answers the child's own request
 }
 
 func newInputQueue(in io.WriteCloser) *inputQueue {
@@ -35,13 +44,41 @@ func newInputQueue(in io.WriteCloser) *inputQueue {
 func (q *inputQueue) Write(frame []byte) (int, error) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
+	return q.addLocked(frame, false)
+}
+
+// answer queues the reply to a request of the child's own. A child that asks and never reads would
+// fill the host's memory with replies, so its next line waits here until it has read enough of them.
+// Replies are counted apart: nothing the editor sends can hold the child's output back.
+func (q *inputQueue) answer(frame []byte) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	for q.owed > maxQueuedInput && q.err == nil {
+		q.change.Wait()
+	}
+	_, _ = q.addLocked(frame, true)
+}
+
+func (q *inputQueue) addLocked(frame []byte, answer bool) (int, error) {
 	if q.err != nil {
 		return 0, q.err
 	}
-	q.frames = append(q.frames, clone(frame))
+	q.frames = append(q.frames, inputFrame{clone(frame), answer})
 	q.size += len(frame)
+	if answer {
+		q.owed += len(frame)
+	}
 	q.change.Broadcast()
 	return len(frame), nil
+}
+
+// answerChild replies to child's own request. The caller holds no lock, because this may wait.
+func answerChild(child *Child, reply []byte) {
+	if q, ok := child.In.(*inputQueue); ok {
+		q.answer(reply)
+		return
+	}
+	_, _ = child.In.Write(reply)
 }
 
 func (q *inputQueue) deliver() {
@@ -55,12 +92,15 @@ func (q *inputQueue) deliver() {
 			return
 		}
 		frame := q.frames[0]
-		q.frames[0] = nil
+		q.frames[0] = inputFrame{}
 		q.frames = q.frames[1:]
 		q.mu.Unlock()
-		_, err := q.in.Write(frame)
+		_, err := q.in.Write(frame.data)
 		q.mu.Lock()
-		q.size -= len(frame)
+		q.size -= len(frame.data)
+		if frame.answer {
+			q.owed -= len(frame.data)
+		}
 		if err != nil {
 			q.failLocked(err)
 		}
@@ -89,18 +129,27 @@ func (q *inputQueue) Close() error {
 	return q.in.Close()
 }
 
-// waitForRoom blocks while the child is more than maxQueuedInput behind.
-func (q *inputQueue) waitForRoom() {
+// waitForRoom blocks while the child is more than maxQueuedInput behind and the editor is there.
+func (q *inputQueue) waitForRoom(editor context.Context) {
 	q.mu.Lock()
-	for q.size > maxQueuedInput && q.err == nil {
+	defer q.mu.Unlock()
+	if q.size <= maxQueuedInput {
+		return
+	}
+	stop := context.AfterFunc(editor, func() {
+		q.mu.Lock()
+		q.change.Broadcast()
+		q.mu.Unlock()
+	})
+	defer stop()
+	for q.size > maxQueuedInput && q.err == nil && editor.Err() == nil {
 		q.change.Wait()
 	}
-	q.mu.Unlock()
 }
 
 // waitForChildInput holds the editor back from a child that is far behind. It runs without controlMu,
 // so the child's output still flows.
-func (p *proxy) waitForChildInput() {
+func (p *proxy) waitForChildInput(editor context.Context) {
 	p.mu.Lock()
 	child := p.child
 	p.mu.Unlock()
@@ -108,6 +157,62 @@ func (p *proxy) waitForChildInput() {
 		return
 	}
 	if q, ok := child.In.(*inputQueue); ok {
-		q.waitForRoom()
+		q.waitForRoom(editor)
+	}
+}
+
+// readEditor hands each editor line to p and returns once the editor is gone and its lines are handed
+// on. A line is read only when the one before it is done, so a reload leaves the rest for the next
+// process. The exception is an editor held back from a child that is behind: it is read ahead, up to
+// maxQueuedInput, because its end shows only after everything it sent.
+func (p *proxy) readEditor(in io.Reader) {
+	var (
+		mu     sync.Mutex
+		change = sync.NewCond(&mu)
+		ahead  [][]byte
+		size   int
+		busy   bool // a line is being handed on
+		held   bool // it is, and waits for the child
+	)
+	editor, gone := context.WithCancel(context.Background())
+	go func() {
+		_ = readLines(bufio.NewReaderSize(in, readBuf), func(line []byte) error {
+			mu.Lock()
+			defer mu.Unlock()
+			ahead, size = append(ahead, line), size+len(line)
+			change.Broadcast()
+			for (busy || len(ahead) > 0) && (!held || size > maxQueuedInput) {
+				change.Wait()
+			}
+			return nil
+		})
+		mu.Lock()
+		gone()
+		change.Broadcast()
+		mu.Unlock()
+	}()
+	mu.Lock()
+	defer mu.Unlock()
+	for {
+		for len(ahead) == 0 && editor.Err() == nil {
+			change.Wait()
+		}
+		if len(ahead) == 0 {
+			return
+		}
+		line := ahead[0]
+		ahead[0] = nil
+		ahead, size = ahead[1:], size-len(line)
+		busy = true
+		mu.Unlock()
+		p.fromClient(line)
+		mu.Lock()
+		held = true
+		change.Broadcast()
+		mu.Unlock()
+		p.waitForChildInput(editor)
+		mu.Lock()
+		held, busy = false, false
+		change.Broadcast()
 	}
 }

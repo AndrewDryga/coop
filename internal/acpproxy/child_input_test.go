@@ -1,6 +1,7 @@
 package acpproxy
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"strings"
@@ -93,7 +94,7 @@ func TestInputQueueHoldsTheEditorBackWhenTheChildIsFarBehind(t *testing.T) {
 	q := newInputQueue(w)
 	_, _ = q.Write([]byte("12345\n"))
 	room := make(chan struct{})
-	go func() { q.waitForRoom(); close(room) }()
+	go func() { q.waitForRoom(context.Background()); close(room) }()
 	select {
 	case <-room:
 		t.Fatal("the editor was read on while the child was behind")
@@ -109,5 +110,70 @@ func TestInputQueueHoldsTheEditorBackWhenTheChildIsFarBehind(t *testing.T) {
 	}
 	_, _ = q.Write([]byte("12345\n"))
 	_ = q.Close()
-	q.waitForRoom() // a closed queue holds nobody
+	q.waitForRoom(context.Background()) // a closed queue holds nobody
+}
+
+// shrinkQueuedInput sets the limit before a harness starts and restores it after the harness ended.
+func shrinkQueuedInput(t *testing.T, limit int) {
+	was := maxQueuedInput
+	maxQueuedInput = limit
+	t.Cleanup(func() { maxQueuedInput = was })
+}
+
+func TestEditorLeavingEndsAnAdapterItIsHeldBackFrom(t *testing.T) {
+	shrinkQueuedInput(t, 200)
+	h := newProxyHarness(t, 1, nil)
+	openTwoThreads(h)
+	big := strings.Repeat("x", 200)
+	writeLine(t, h.clientIn, `{"jsonrpc":"2.0","id":20,"method":"session/prompt","params":{"sessionId":"S1","prompt":["`+big+`"]}}`)
+	// The adapter reads nothing, so the editor is held back. What it says next is still read, or its end
+	// would never show.
+	writeLine(t, h.clientIn, `{"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":"S1"}}`)
+	_ = h.clientIn.Close()
+	select {
+	case <-h.runDone:
+	case <-time.After(3 * time.Second):
+		t.Fatal("the box outlived the editor that was held back from it")
+	}
+}
+
+// A box that asks for what it may not have and never reads the answers must not fill the host's memory.
+func TestBoxThatReadsNoAnswersIsHeldBack(t *testing.T) {
+	for name, tc := range map[string]struct {
+		hooks *Hooks
+		opts  RunOpts
+	}{
+		"refused":        {nil, RunOpts{NoEditorHostAccess: true}},
+		"answered by us": {&Hooks{AutoReply: func([]byte) ([]byte, bool) { return []byte(strings.Repeat("y", 99) + "\n"), false }}, RunOpts{}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			shrinkQueuedInput(t, 1000)
+			h := newProxyHarnessWith(t, 1, tc.hooks, tc.opts)
+			h.initialize(0)
+			const requests = 200
+			sent := make(chan struct{})
+			go func() {
+				defer close(sent)
+				for i := range requests {
+					if _, err := fmt.Fprintf(h.children[0].outW, `{"jsonrpc":"2.0","id":%d,"method":"fs/read_text_file","params":{}}`+"\n", i); err != nil {
+						return
+					}
+				}
+			}()
+			select {
+			case <-sent:
+				t.Fatal("every answer was held in memory for a box that reads none")
+			case <-time.After(300 * time.Millisecond):
+			}
+			for range requests {
+				readLine(t, h.childIn[0])
+			}
+			select {
+			case <-sent:
+			case <-time.After(3 * time.Second):
+				t.Fatal("the box stayed held back after it read its answers")
+			}
+			_ = h.shutdown()
+		})
+	}
 }

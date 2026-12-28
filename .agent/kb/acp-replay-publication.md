@@ -81,7 +81,9 @@ lost to the re-exec.
 Nothing waits for a child to read its input while holding controlMu: `startChild` wraps `In` in an
 `inputQueue` (`internal/acpproxy/child_input.go`) that writes from its own goroutine. An adapter that
 writes stdout synchronously stops reading until its output is taken, and forwarding that output needs
-controlMu. The editor reader waits instead, without controlMu, once a child is 64 MiB behind.
+controlMu. Instead, without controlMu, the editor is held back once a child is 64 MiB behind (it is still
+read ahead by as much, so its end shows: `readEditor`), and the box once it left 64 MiB of answers to
+its own requests unread (`answerChild`).
 
 ## Changelog
 - 2026-12-28 - child input is queued, so a write no longer blocks under controlMu; a large prompt

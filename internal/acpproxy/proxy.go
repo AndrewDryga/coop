@@ -431,11 +431,7 @@ func RunWith(ctx context.Context, clientIn io.Reader, clientOut io.Writer, facto
 	clientGone := make(chan struct{})
 	go func() {
 		// Editor → child.
-		_ = readLines(bufio.NewReaderSize(clientIn, readBuf), func(line []byte) error {
-			p.fromClient(line)
-			p.waitForChildInput()
-			return nil
-		})
+		p.readEditor(clientIn)
 		// Mark shutdown BEFORE killing the child: otherwise the child's death unblocks
 		// pumpChild, the loop hits its default branch and respawns a box that then has
 		// no client and leaks. With clientGone already closed, the loop exits instead.
@@ -1598,7 +1594,7 @@ func (p *proxy) pumpChild(child *Child, br *bufio.Reader) {
 					active := p.child == child && p.generation == generation
 					p.mu.Unlock()
 					if active {
-						_, _ = child.In.Write(reply)
+						answerChild(child, reply)
 					}
 				}
 				if !forward {
