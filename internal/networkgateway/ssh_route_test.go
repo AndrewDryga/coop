@@ -462,8 +462,15 @@ func TestEnvoySSHListenerIsAPlainProxiedPipe(t *testing.T) {
 		t.Fatalf("guarded_ssh filter chains = %+v", ssh.FilterChains)
 	}
 	sshProxy, tlsProxy := ssh.FilterChains[0].Filters[0].TypedConfig, tls.FilterChains[0].Filters[0].TypedConfig
-	if sshProxy["cluster"] != "validated_destination" || sshProxy["max_connect_attempts"] != 1 || sshProxy["idle_timeout"] != "300s" {
+	if sshProxy["cluster"] != "validated_destination" || sshProxy["max_connect_attempts"] != 1 {
 		t.Fatalf("guarded_ssh tcp_proxy = %+v", sshProxy)
+	}
+	// Envoy ends a connection that carries no byte either way for this long: a shell left open, a
+	// WebSocket, a tool call that answers only when it is done.
+	for name, proxy := range map[string]map[string]any{"guarded_tls": tlsProxy, "guarded_ssh": sshProxy} {
+		if proxy["idle_timeout"] != "3600s" {
+			t.Errorf("%s ends a quiet connection after %v, want one hour", name, proxy["idle_timeout"])
+		}
 	}
 	sshLog, _ := yaml.Marshal(sshProxy["access_log"])
 	tlsLog, _ := yaml.Marshal(tlsProxy["access_log"])

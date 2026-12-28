@@ -278,6 +278,8 @@ Facts the code cannot say twice, all still true:
   belongs to the namespace and ignores mounts, so the private tmpfs cannot hide it from the agent.
   Its access log format is a YAML block scalar because a single-quoted `\n` is literal text and
   silently stops line intake (the access log's `inline_string` in `EnvoyBootstrap`).
+- Envoy's `idle_timeout` on both `tcp_proxy` listeners counts time with no byte in either direction,
+  not a dead peer. It is one hour, so quiet SSH, WebSocket and tool-call connections stay open.
 - An admitted AAAA question gets a local NOERROR/NODATA answer, never REFUSED: refusing makes a
   dual-stack musl client (the Codex image) discard its valid A answer (`Resolver.Answer`). HTTPS,
   SVCB and SRV questions get the same (`answeredEmpty`), so an approved host is not listed as denied.
@@ -553,7 +555,7 @@ and its separate liveness check.
   controller's connection limit. Lookups past `MaxDNSInFlight` wait instead of failing. A missing
   approved name is answered NXDOMAIN, not SERVFAIL. HTTPS, SVCB and SRV questions for an approved
   name get an empty answer instead of REFUSED (owner decision A). An underscore is accepted in a
-  CNAME target (owner decision A).
+  CNAME target (owner decision A). Envoy closes a connection after one quiet hour, not 5 minutes.
 - 2026-12-26 — Combined the probe and observation in one Docker exec at each startup boundary.
   Rechecked and reused the qualified client during gateway-only upgrades.
 

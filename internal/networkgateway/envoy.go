@@ -12,6 +12,10 @@ package networkgateway
 // header from the guard, whose controller lease names an approved SSH host, and
 // logs each flow with the same line (a YAML alias) so SSH bytes are metered like
 // TLS flows.
+//
+// idle_timeout ends a connection with no byte in either direction, however alive both ends are.
+// One hour is Envoy's own default: a shorter one cuts an open shell, a quiet WebSocket or a slow
+// tool call, and no limit would keep connections whose end was lost.
 const EnvoyBootstrap = `admin:
   address:
     pipe: {path: /private/admin.sock, mode: 384}
@@ -52,7 +56,7 @@ static_resources:
                 stat_prefix: guarded
                 cluster: validated_destination
                 max_connect_attempts: 1
-                idle_timeout: 300s
+                idle_timeout: 3600s
                 access_log_options:
                   flush_access_log_on_start: true
                   flush_access_log_on_connected: true
@@ -93,7 +97,7 @@ static_resources:
                 stat_prefix: guarded_ssh
                 cluster: validated_destination
                 max_connect_attempts: 1
-                idle_timeout: 300s
+                idle_timeout: 3600s
                 access_log_options:
                   flush_access_log_on_start: true
                   flush_access_log_on_connected: true
