@@ -229,6 +229,40 @@ func TestInstallWithoutCurl(t *testing.T) {
 	}
 }
 
+// The installer asks for the build of this machine, not of the process that runs it: a terminal under
+// Rosetta reports x86_64 on Apple silicon. An unsupported machine is named, with what co:op supports,
+// before any download.
+func TestInstallPicksTheMachinesBuild(t *testing.T) {
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("sh not available")
+	}
+	const intelMac = "echo 'sysctl: unknown oid' >&2; exit 1"
+	for _, tc := range []struct{ name, system, machine, sysctl, want string }{
+		{"Apple silicon", "Darwin", "arm64", "echo 0", "Downloading coop_9.9.9_darwin_arm64.tar.gz"},
+		{"Rosetta terminal", "Darwin", "x86_64", "echo 1", "Downloading coop_9.9.9_darwin_arm64.tar.gz"},
+		{"Intel Mac", "Darwin", "x86_64", intelMac, "Downloading coop_9.9.9_darwin_amd64.tar.gz"},
+		{"ARM Linux", "Linux", "aarch64", "exit 97", "Downloading coop_9.9.9_linux_arm64.tar.gz"},
+		{"32-bit ARM", "Linux", "armv7l", "exit 97", "Unsupported architecture: armv7l. co:op supports x86-64 and ARM64.\n"},
+		{"Git Bash", "MINGW64_NT-10.0", "x86_64", "exit 97", "Unsupported operating system: mingw64_nt-10.0. co:op supports Linux and macOS.\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			bin := installerFixture(t, root)
+			writeFixture(t, filepath.Join(bin, "uname"), "#!/bin/sh\ncase \"$1\" in -s) echo "+tc.system+";; -m) echo "+tc.machine+";; esac\n", 0o755)
+			writeFixture(t, filepath.Join(bin, "sysctl"), "#!/bin/sh\n"+tc.sysctl+"\n", 0o755)
+			cmd := exec.Command(sh, "./install.sh")
+			cmd.Env = []string{"PATH=" + bin, "HOME=" + root, "TMPDIR=" + root, "SHELL=/bin/sh",
+				"COOP_VERSION=v9.9.9", "COOP_NO_BUILD=1", "COOP_BIN_DIR=" + filepath.Join(root, "installed"), "TEST_ROOT=" + root}
+			// The fixture release has only the Linux x86-64 archive, so each run stops at its download.
+			out, err := cmd.CombinedOutput()
+			if err == nil || !strings.Contains(string(out), tc.want) || strings.Contains(string(out), "unknown oid") {
+				t.Errorf("exit %v, want output with %q:\n%s", err, tc.want, out)
+			}
+		})
+	}
+}
+
 // Ctrl-C during the download removes the installer's temporary folder. dash, which is sh on Debian
 // and Ubuntu, skips an EXIT trap when a signal ends the shell, so the script traps INT and TERM too.
 func TestInstallInterruptRemovesTemporaryFolder(t *testing.T) {

@@ -108,12 +108,17 @@ arch=$(uname -m)
 case "$arch" in
   x86_64 | amd64) arch=amd64 ;;
   aarch64 | arm64) arch=arm64 ;;
-  *) echo "Unsupported architecture: $arch" >&2; exit 1 ;;
+  *) echo "Unsupported architecture: $arch. co:op supports x86-64 and ARM64." >&2; exit 1 ;;
 esac
 case "$os" in
   linux | darwin) ;;
   *) echo "Unsupported operating system: $os. co:op supports Linux and macOS." >&2; exit 1 ;;
 esac
+# A terminal under Rosetta says x86_64 on Apple silicon. Apple Container and arm64 box images need
+# the native build. Intel Macs have no such sysctl, and sysctl fails there.
+if [ "$os" = darwin ] && [ "$(sysctl -n sysctl.proc_translated 2>/dev/null)" = 1 ]; then
+  arch=arm64
+fi
 
 if ! command -v curl >/dev/null 2>&1 && ! command -v wget >/dev/null 2>&1; then
   echo "curl or wget is needed to download co:op. Install one of them, then try again." >&2
