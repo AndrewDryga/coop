@@ -1742,6 +1742,51 @@ func TestSessionTurnRunnerRotatesOnlyOnAProvenRateLimit(t *testing.T) {
 	}
 }
 
+// agy reports a failed turn as the last message chunk and then ends the turn normally. That report is
+// a failure, not the reply: a limit moves to the next target and any other failure fails the turn.
+func TestAFailureAntigravityReportsAsTextIsNotTheAnswer(t *testing.T) {
+	const quota = "⚠ agent executor error: generating and executing: Error 429, Message: Resource has been exhausted (e.g. check quota)., Status: 429 Too Many Requests, Details: [RESOURCE_EXHAUSTED]"
+	run := func(t *testing.T, chunks string) (*sessionACPFixture, session.Turn, error) {
+		fixture := newSessionACPFixture(t, "text-failure-once", "antigravity@work")
+		fixture.signIn(t, "antigravity", "backup")
+		t.Setenv("COOP_TEST_SESSION_LIMIT_MARKER", filepath.Join(t.TempDir(), "limited"))
+		t.Setenv("COOP_TEST_SESSION_TEXT_FAILURE", chunks)
+		leased := fixture.submit(t, "investigate")
+		ctx := ladderContext(t, contextWithTurnDeadline(t), "antigravity@work", "antigravity@backup")
+		result, err := fixture.runner.Run(ctx, fixture.session, leased)
+		return fixture, result, err
+	}
+	for name, chunks := range map[string]string{"alone": quota, "after partial work": "Looking into it.\n|" + quota} {
+		t.Run("usage limit "+name, func(t *testing.T) {
+			fixture, result, err := run(t, chunks)
+			if err != nil || result.State != session.TurnCompleted || result.AssistantMessage != "rotated answer" {
+				t.Fatalf("limited turn = %+v, %v; want the next account's answer", result, err)
+			}
+			bound, err := fixture.store.GetSession(context.Background(), fixture.session.ID)
+			if err != nil || bound.Target != "antigravity@backup" {
+				t.Fatalf("session target = %q, %v; want antigravity@backup", bound.Target, err)
+			}
+		})
+	}
+	for name, detail := range map[string]string{
+		"refused login": "API key not valid. Please pass a valid API key., Status: INVALID_ARGUMENT",
+		"other failure": "Error 403, Message: native route refused",
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, result, err := run(t, "⚠ agent executor error: "+detail)
+			if err == nil || result.State != session.TurnFailed || !strings.Contains(result.ErrorDetail, detail) {
+				t.Fatalf("failed turn = %+v, %v; want a failure naming %q", result, err, detail)
+			}
+		})
+	}
+	t.Run("an answer that quotes one", func(t *testing.T) {
+		_, result, err := run(t, "The log says: |"+quota+"| so wait.")
+		if err != nil || result.State != session.TurnCompleted || !strings.HasSuffix(result.AssistantMessage, "so wait.") {
+			t.Fatalf("quoting turn = %+v, %v; want it completed", result, err)
+		}
+	})
+}
+
 func TestSessionTurnRunnerReusesWarmACPProcessAcrossTurns(t *testing.T) {
 	fixture := newSessionACPFixture(t, "require-target", "codex:gpt-6.1-sol/xhigh@work")
 	warmContext := func() context.Context {
@@ -4296,6 +4341,16 @@ func TestSessionACPChildHelper(t *testing.T) {
 					continue
 				}
 				send(map[string]any{"jsonrpc": "2.0", "method": "session/update", "params": map[string]any{"sessionId": frame.Params.SessionID, "update": map[string]any{"sessionUpdate": "assistant_message_chunk", "content": map[string]string{"type": "text", "text": "rotated answer"}}}})
+				send(map[string]any{"jsonrpc": "2.0", "id": frame.ID, "result": map[string]any{"stopReason": "end_turn"}})
+			case "text-failure-once":
+				marker, chunks := os.Getenv("COOP_TEST_SESSION_LIMIT_MARKER"), "rotated answer"
+				if _, err := os.Stat(marker); err != nil {
+					_ = os.WriteFile(marker, []byte("1"), 0o600)
+					chunks = os.Getenv("COOP_TEST_SESSION_TEXT_FAILURE")
+				}
+				for chunk := range strings.SplitSeq(chunks, "|") {
+					send(map[string]any{"jsonrpc": "2.0", "method": "session/update", "params": map[string]any{"sessionId": frame.Params.SessionID, "update": map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]string{"type": "text", "text": chunk}}}})
+				}
 				send(map[string]any{"jsonrpc": "2.0", "id": frame.ID, "result": map[string]any{"stopReason": "end_turn"}})
 			case "slow-stream":
 				// A provider CLI retrying 429s inside itself: the transport keeps

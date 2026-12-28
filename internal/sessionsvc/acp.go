@@ -2641,6 +2641,20 @@ func sessionACPExitStatus(process *sessionACPProcess, exited bool) string {
 	return fmt.Sprintf("exit status %d", state.ExitCode())
 }
 
+// sessionACPRejection classifies the error an adapter answered a request with. A rate limit is the
+// one rejection a target ladder can act on, so it is not flattened into the generic rejection.
+// Output exhaustion is excluded: the same rung can continue that turn.
+func sessionACPRejection(provider string, raw json.RawMessage) *sessionACPFailure {
+	if hint := ladder.ACPErrorLimitHint(raw, time.Now(), ladder.ACPRateSignals(provider)); hint.Limited && !hint.OutputLimited {
+		return &sessionACPFailure{
+			code:    sessionACPRateLimited,
+			detail:  "provider rate limited the turn",
+			resetAt: hint.ResetAt,
+		}
+	}
+	return &sessionACPFailure{code: sessionACPProtocolError, detail: sessionACPRejectionDetail(raw), rejected: true}
+}
+
 // sessionACPRejectionDetail renders an adapter's JSON-RPC error as a bounded single line.
 //
 // The adapter's own `message` is the diagnostic: a spent quota, a retired model id and a revoked
@@ -2914,6 +2928,7 @@ func (r *sessionTurnRunner) runACP(
 	rungAgent, _ := agents.Get(limitProvider) // nil for an unknown provider: every chunk then counts as answer text
 	var transcriptBytes int
 	var assistant []byte
+	var lastChunk int // where the newest answer chunk starts in assistant
 	var outputArtifacts []session.OutputArtifact
 	var cumulativeCostUSD float64
 	var costRecorded bool
@@ -2970,9 +2985,13 @@ func (r *sessionTurnRunner) runACP(
 			if envelope.Method == "session/update" {
 				if collectAssistant {
 					var err error
+					before := len(assistant)
 					imageFrame, err = accumulateSessionACPUpdateArtifacts(rungAgent, envelope.Params, expectedSession, &assistant, &outputArtifacts)
 					if err != nil {
 						return nil, "", err
+					}
+					if len(assistant) > before {
+						lastChunk = before
 					}
 					if amount, ok := sessionACPReportedCost(envelope.Params); ok {
 						cumulativeCostUSD, costRecorded = amount, true
@@ -3105,21 +3124,7 @@ func (r *sessionTurnRunner) runACP(
 						return nil, acpFailure(sessionACPProtocolError, "malformed ACP response")
 					}
 					if len(envelope.Error) != 0 && string(envelope.Error) != "null" {
-						// A rate limit is the one rejection a target ladder can act on, so it is
-						// classified here instead of being flattened into the generic rejection.
-						// Output exhaustion is excluded: the same rung can continue that turn.
-						if hint := ladder.ACPErrorLimitHint(
-							envelope.Error, time.Now(), ladder.ACPRateSignals(limitProvider),
-						); hint.Limited && !hint.OutputLimited {
-							return nil, &sessionACPFailure{
-								code:    sessionACPRateLimited,
-								detail:  "provider rate limited the turn",
-								resetAt: hint.ResetAt,
-							}
-						}
-						return nil, &sessionACPFailure{
-							code: sessionACPProtocolError, detail: sessionACPRejectionDetail(envelope.Error), rejected: true,
-						}
+						return nil, sessionACPRejection(limitProvider, envelope.Error)
 					}
 					return json.RawMessage(result), nil
 				}
@@ -3315,6 +3320,15 @@ func (r *sessionTurnRunner) runACP(
 		}
 	}
 	switch promptResult.StopReason {
+	case "end_turn":
+		// agy ends a failed turn normally, with its error as the last chunk; it is no answer.
+		if reporter, ok := rungAgent.(agents.ACPTurnErrorReporter); ok && reporter.ACPTurnError(string(assistant[lastChunk:])) {
+			raw, err := json.Marshal(map[string]string{"message": string(assistant[lastChunk:])})
+			if err != nil {
+				return "", nil, session.Usage{}, "", err
+			}
+			return "", nil, session.Usage{}, "", sessionACPRejection(limitProvider, raw)
+		}
 	case "cancelled":
 		return "", nil, session.Usage{}, "", acpFailure(sessionACPCancelledError, "ACP prompt was cancelled")
 	case "error":
