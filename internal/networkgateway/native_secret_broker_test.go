@@ -2,6 +2,7 @@ package networkgateway
 
 import (
 	"bufio"
+	"bytes"
 	"compress/gzip"
 	"context"
 	"crypto/tls"
@@ -10,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"math/rand/v2"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -1124,5 +1126,23 @@ func TestSecretBrokerRegistryReadAndPublishPermissions(t *testing.T) {
 				t.Fatal("registry did not receive exactly the approved request")
 			}
 		})
+	}
+}
+
+// A download through the broker is scrubbed byte by byte, so this bounds its speed.
+func BenchmarkScrubReader(b *testing.B) {
+	body := make([]byte, 16<<20)
+	random := rand.New(rand.NewPCG(1, 2))
+	for i := range body {
+		body[i] = byte(random.Uint32())
+	}
+	pairs := []scrubPair{{needle: []byte("ghp_0123456789abcdefghijklmnopqrstuvwxyz"), with: []byte("coop-decoy")},
+		{needle: []byte("Z2hwXzAxMjM0NTY3ODlhYmNkZWZnaGlqa2xtbm9w"), with: []byte("coop-decoy-base64")}}
+	b.SetBytes(int64(len(body)))
+	b.ReportAllocs()
+	for b.Loop() {
+		if n, err := io.Copy(io.Discard, struct{ io.Reader }{newScrubReader(io.NopCloser(bytes.NewReader(body)), pairs)}); err != nil || n != int64(len(body)) {
+			b.Fatal(n, err)
+		}
 	}
 }

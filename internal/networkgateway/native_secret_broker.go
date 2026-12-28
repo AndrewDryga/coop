@@ -712,6 +712,7 @@ type scrubReader struct {
 	needles, with [][]byte
 	starts        [256]bool
 	pending, out  []byte
+	scrubbed      []byte // what out is a rest of, reused by the next scan
 	buffer        []byte
 	err           error
 }
@@ -746,20 +747,21 @@ func (r *scrubReader) Read(p []byte) (int, error) {
 
 func (r *scrubReader) Close() error { return r.source.Close() }
 
+// scan runs only when out is empty.
 func (r *scrubReader) scan() {
-	data, done := r.pending, r.err != nil
-	i := 0
+	data, done, out := r.pending, r.err != nil, r.scrubbed[:0]
+	plain, i := 0, 0 // data[plain:i] holds no value and is not in out yet
 scanning:
 	for i < len(data) {
 		if !r.starts[data[i]] {
-			r.out = append(r.out, data[i])
 			i++
 			continue
 		}
 		for k, needle := range r.needles {
 			if bytes.HasPrefix(data[i:], needle) {
-				r.out = append(r.out, r.with[k]...)
+				out = append(append(out, data[plain:i]...), r.with[k]...)
 				i += len(needle)
+				plain = i
 				continue scanning
 			}
 		}
@@ -770,8 +772,9 @@ scanning:
 				}
 			}
 		}
-		r.out = append(r.out, data[i])
 		i++
 	}
+	out = append(out, data[plain:i]...)
+	r.scrubbed, r.out = out, out
 	r.pending = append(r.pending[:0], data[i:]...)
 }
