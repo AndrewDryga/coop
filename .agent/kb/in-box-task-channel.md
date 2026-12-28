@@ -344,7 +344,9 @@ Searched calls return a complete prefix of at most 20 summaries and 64 KiB of se
 MCP result, with matched/returned counts and explicit truncation/narrow-query guidance.
 If any matching summary cannot fit on its own, the tool refuses with its ID for `tasks_get`;
 titles are never silently shortened. Omitted query retains the original unbounded
-tasks-only list. The fork proposal outbox and backlog are never searched.
+tasks-only list. A queue that cannot be read is left out and named in `unreadable_queues`, so
+one damaged member of a monorepo hides only its own tasks; with no readable queue the call is
+refused. The fork proposal outbox and backlog are never searched.
 
 The loop prompt uses that bounded lookup before proposing related work, reads plausible
 matches with `tasks_get`, and records an existing owner's ID/new evidence in the assigned
@@ -383,6 +385,9 @@ The worker must retain its changed files in a recovery draft, including writes
 through files opened before the move. The archived folder keeps its prior bytes.
 
 ## Changelog
+
+- 2026-12-28 — `tasks_list` names a queue it cannot read instead of refusing every queue (task
+  2026-12-28-tasks-list-refuses-everything-when-one-queue-can).
 
 - 2026-12-28 — Documented how agents distinguish pending requests from tasks the host has closed.
 

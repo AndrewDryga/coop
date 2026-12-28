@@ -254,3 +254,34 @@ func TestTaskSearchRefusesOversizedOmittedMatch(t *testing.T) {
 		})
 	}
 }
+
+// In a monorepo a queue that cannot be read hides only its own tasks: the others are listed and
+// searched, and the answer names the one left out. With no queue left to read, the call is refused.
+func TestTaskListNamesTheQueueItCannotRead(t *testing.T) {
+	good := queue(t, map[string]string{"fine": tasks.StateTodo})
+	broken := queueIn(t, filepath.Dir(filepath.Dir(good)), filepath.Join("api", ".agent", "tasks"),
+		map[string]string{"twice": tasks.StateTodo})
+	writeTask(t, filepath.Join(broken, tasks.StateInProgress, "twice"), "twice")
+	server := newServer(t, good, "")
+	server.authority.QueueRoots = []string{broken, good}
+	sess := newSession(t, server)
+	for _, args := range []map[string]any{nil, {"state": "todo"}, {"query": "fine"}, {"query": "twice"}} {
+		var got struct {
+			Tasks      []listedTask `json:"tasks"`
+			Unreadable []string     `json:"unreadable_queues"`
+		}
+		if err := json.Unmarshal([]byte(sess.mustCall("tasks_list", args)), &got); err != nil {
+			t.Fatal(err)
+		}
+		if len(got.Unreadable) != 1 || !strings.Contains(got.Unreadable[0], broken) || !strings.Contains(got.Unreadable[0], "multiple lifecycle states") {
+			t.Errorf("%v: unreadable_queues = %q, want %s with its reason", args, got.Unreadable, broken)
+		}
+		if want := args["query"] != "twice"; (len(got.Tasks) == 1 && got.Tasks[0].ID == "fine") != want {
+			t.Errorf("%v: tasks = %+v", args, got.Tasks)
+		}
+	}
+	server.authority.QueueRoots = []string{broken}
+	if text := sess.mustRefuse("tasks_list", nil); !strings.Contains(text, broken) {
+		t.Errorf("refusal = %q", text)
+	}
+}

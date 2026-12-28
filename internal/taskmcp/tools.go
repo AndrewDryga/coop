@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -44,7 +45,7 @@ type tool struct {
 var toolTable = []tool{
 	{
 		name:        "tasks_list",
-		description: "List task summaries by state. To find related work without reading the whole archive, use query for a literal ID/title search. Searches return at most 20 complete summaries within 64 KiB, with total match and returned counts; narrow the query when truncated. Omit query to list all tasks as before.",
+		description: "List task summaries by state. To find related work without reading the whole archive, use query for a literal ID/title search. Searches return at most 20 complete summaries within 64 KiB, with total match and returned counts; narrow the query when truncated. Omit query to list all tasks as before. unreadable_queues names a queue whose tasks are missing from the answer because it could not be read.",
 		schema: withExample(object(map[string]any{
 			"state": enumProp("Only tasks in this state. Omit or use an empty string for every lifecycle state.", "", "todo", "in_progress", "blocked", "done"),
 			"query": textProp("Optional case-insensitive literal substring of task ID or title, not a regex. Surrounding spaces are trimmed; omit rather than sending an empty query.", false, searchQueryLimit),
@@ -693,10 +694,13 @@ func (s *Server) list(_ context.Context, args json.RawMessage) *toolResult {
 	}
 	out := []listedTask{}
 	matched := 0
+	extra := map[string]any{} // what the answer says beside its tasks
+	var unreadable []string
 	for _, root := range s.authority.QueueRoots {
 		items, err := read(s.authority.Workspace, root)
 		if err != nil {
-			return refusal(fmt.Sprintf("read queue %s: %v", root, err))
+			unreadable = append(unreadable, fmt.Sprintf("read queue %s: %v", root, err))
+			continue
 		}
 		for _, item := range items {
 			if in.State != "" && tasks.StateLabel(item.State) != string(in.State) {
@@ -710,7 +714,7 @@ func (s *Server) list(_ context.Context, args json.RawMessage) *toolResult {
 			if query != "" {
 				// Even a match beyond the returned prefix needs a useful refusal
 				// if no narrower query could ever return its whole summary.
-				if r := searchedTasks([]listedTask{summary}, 1); r.IsError {
+				if r := searchedTasks([]listedTask{summary}, 1, nil); r.IsError {
 					return r
 				}
 			}
@@ -719,17 +723,26 @@ func (s *Server) list(_ context.Context, args json.RawMessage) *toolResult {
 			}
 		}
 	}
-	if query != "" {
-		return searchedTasks(out, matched)
+	if len(unreadable) == len(s.authority.QueueRoots) && len(unreadable) > 0 {
+		return refusal(strings.Join(unreadable, "\n"))
 	}
-	return jsonResult(map[string]any{"tasks": out})
+	if len(unreadable) > 0 {
+		// One damaged queue of a monorepo hides only its own tasks, and the answer says so.
+		extra["unreadable_queues"] = unreadable
+	}
+	if query != "" {
+		return searchedTasks(out, matched, extra)
+	}
+	extra["tasks"] = out
+	return jsonResult(extra)
 }
 
 // Fit a complete deterministic prefix; count omissions even after the result cap.
 // Measure the actual MCP result because escaping titles and text can expand it.
-func searchedTasks(out []listedTask, matched int) *toolResult {
+func searchedTasks(out []listedTask, matched int, extra map[string]any) *toolResult {
 	for {
 		result := map[string]any{"tasks": out, "matched": matched, "returned": len(out), "truncated": len(out) < matched}
+		maps.Copy(result, extra)
 		if len(out) < matched {
 			result["hint"] = "Narrow query or select a state to see omitted matches."
 		}
@@ -738,7 +751,7 @@ func searchedTasks(out []listedTask, matched int) *toolResult {
 		if err != nil {
 			return refusal("encode search result: " + err.Error())
 		}
-		if len(data) <= searchByteLimit {
+		if len(data) <= searchByteLimit || len(out) == 0 {
 			return reply
 		}
 		if len(out) == 1 {
