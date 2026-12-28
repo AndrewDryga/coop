@@ -121,7 +121,7 @@ func prepareControllerImage(cfg *config.Config, rt runtime.Runtime, grant *Contr
 	}
 	buildCfg := cfg.Clone()
 	buildCfg.BaseImage = base
-	usesBase := strings.Contains(string(content), "COOP_BASE_IMAGE")
+	usesBase := namesCoopBase(content)
 	// A missing COOP_IMAGE is the operator's to pull: building Coop's base would retag it.
 	plan := BuildPlan{Project: true, Dockerfile: grant.Runtime.Dockerfile, Image: image, usesBase: usesBase, BaseFirst: usesBase && cfg.ImageOverride == "" && !ImageExists(rt, base)}
 	if output == nil {

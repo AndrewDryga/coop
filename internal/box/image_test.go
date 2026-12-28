@@ -841,3 +841,27 @@ func TestAppleBaseRecipeSize(t *testing.T) {
 		t.Fatalf("base Dockerfile is %d bytes, keep it within the tested Apple builder budget of 14000", len(df))
 	}
 }
+
+// A Dockerfile on its own base that only mentions COOP_BASE_IMAGE in a comment does not build Coop's
+// base first, and `coop update` still pulls the base it does use.
+func TestPlanBuildReadsTheBaseFromInstructions(t *testing.T) {
+	pinHome(t)
+	docker := filepath.Join(t.TempDir(), "docker")
+	if err := os.WriteFile(docker, []byte("#!/bin/sh\n[ \"$1 $2\" = \"image inspect\" ] && exit 1\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for dockerfile, want := range map[string]bool{
+		"ARG COOP_BASE_IMAGE=coop-box\nFROM ${COOP_BASE_IMAGE}\n":        true,
+		"FROM \\\n  # the shared box\n  $COOP_BASE_IMAGE\n":              true,
+		"# not FROM ${COOP_BASE_IMAGE}: we bring our own\nFROM debian\n": false,
+	} {
+		repo, _ := gitProject(t, dockerfile)
+		plan, err := PlanBuild(runtime.Runtime{Name: docker}, &config.Config{BaseImage: "coop-box"}, repo, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if plan.BaseFirst != want || plan.CarriesQualifiedClients() != want {
+			t.Errorf("%q: base first %v, qualified clients %v, want %v", dockerfile, plan.BaseFirst, plan.CarriesQualifiedClients(), want)
+		}
+	}
+}

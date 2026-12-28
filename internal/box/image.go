@@ -478,7 +478,7 @@ func PlanBuild(rt runtime.Runtime, cfg *config.Config, repo string, fresh bool) 
 	// libraries, writable-home + security setup) with `ARG COOP_BASE_IMAGE` / `FROM ${COOP_BASE_IMAGE}`,
 	// adding only its own toolchain. When it does, the base has to be present (built if missing,
 	// rebuilt on --fresh) and passed in as a build-arg.
-	usesBase := strings.Contains(string(content), "COOP_BASE_IMAGE")
+	usesBase := namesCoopBase(content)
 	return BuildPlan{
 		Project:    true,
 		Dockerfile: dfRel,
@@ -491,6 +491,16 @@ func PlanBuild(rt runtime.Runtime, cfg *config.Config, repo string, fresh bool) 
 		BaseFirst: usesBase && (fresh || !ImageExists(rt, cfg.BaseImage)),
 		usesBase:  usesBase,
 	}, nil
+}
+
+// namesCoopBase reports whether an instruction of dockerfile, not only a comment, names COOP_BASE_IMAGE.
+func namesCoopBase(dockerfile []byte) bool {
+	found := false
+	dockerfileInstructions(dockerfile, func(instruction string) bool {
+		found = strings.Contains(instruction, "COOP_BASE_IMAGE")
+		return !found
+	})
+	return found
 }
 
 // BuildPlanned performs a plan PlanBuild resolved. It prints nothing of its own — the runtime's
