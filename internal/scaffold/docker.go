@@ -42,15 +42,11 @@ var toolSystemDeps = map[string][]string{
 	"dotnet":      {"libicu-dev"},
 	"dotnet-core": {"libicu-dev"},
 	// Plugins that are a thin `pip3 install` wrapper.
-	"ansible":      {"python3", "python3-pip"},
-	"ansible-lint": {"python3", "python3-pip"},
-	"awscli":       {"python3", "python3-pip"},
-	"aws-sam-cli":  {"python3", "python3-pip"},
-	"cfn-lint":     {"python3", "python3-pip"},
-	"checkov":      {"python3", "python3-pip"},
-	"pre-commit":   {"python3", "python3-pip"},
-	"sqlfluff":     {"python3", "python3-pip"},
-	"yamllint":     {"python3", "python3-pip"},
+	"awscli":      {"python3", "python3-pip"},
+	"aws-sam-cli": {"python3", "python3-pip"},
+	"checkov":     {"python3", "python3-pip"},
+	"pre-commit":  {"python3", "python3-pip"},
+	"yamllint":    {"python3", "python3-pip"},
 }
 
 // toolchainEnv and toolchainSeed are the non-package setup a pinned tool needs: build tuning it

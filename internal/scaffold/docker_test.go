@@ -1,6 +1,7 @@
 package scaffold
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -221,5 +222,25 @@ func TestDetectDockerSetup(t *testing.T) {
 	// A repo with no Docker → nothing.
 	if got := DetectDockerSetup(t.TempDir()); got != nil {
 		t.Errorf("no-Docker repo has nothing to point at: %+v", got)
+	}
+}
+
+// The recipe tables are keyed by asdf plugin, and a name asdf's plugin list lacks fails the build at
+// "asdf plugin add", so its row never helps. Each name here was found in that list on 2026-12-28
+// (github.com/asdf-vm/asdf-plugins, plugins/<name>); look a new one up before adding it.
+func TestRecipeTablesNameAsdfPlugins(t *testing.T) {
+	plugins := []string{"aws-sam-cli", "awscli", "checkov", "dotnet", "dotnet-core", "elixir", "erlang", "golang", "java", "php",
+		"pnpm", "pre-commit", "python", "ruby", "rust", "terraform", "yamllint", "yarn"}
+	for table, names := range map[string][]string{
+		"toolSystemDeps":      slices.Collect(maps.Keys(toolSystemDeps)),
+		"toolchainEnv":        slices.Collect(maps.Keys(toolchainEnv)),
+		"toolchainPreinstall": slices.Collect(maps.Keys(toolchainPreinstall)),
+		"toolchainSeed":       slices.Collect(maps.Keys(toolchainSeed)),
+	} {
+		for _, name := range names {
+			if !slices.Contains(plugins, name) {
+				t.Errorf("%s has %q, which is not a known asdf plugin", table, name)
+			}
+		}
 	}
 }
