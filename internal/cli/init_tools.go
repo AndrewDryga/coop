@@ -409,38 +409,53 @@ func (a *app) toolNetwork(ctx context.Context, repo string) (bool, error) {
 type toolAdvice struct {
 	override     bool                // COOP_IMAGE names the image, which Coop does not build
 	dockerfile   string              // the box Dockerfile's path in the project
-	ownsImage    bool                // that file exists: the project decides its tools there
+	ownsImage    bool                // the project wrote or edited that file, and decides its tools there
+	lacks        string              // what setup's own Dockerfile lacks for the pins, or ""
 	toolVersions bool                // the project has a .tool-versions
 	pins         map[string][]string // by language name, the lines that add a toolchain .tool-versions lacks
 	edits        map[string]string   // by language name, the change to a line that installs nothing in the box
 	pinnable     bool                // every such line names its version, so --pin-tools can write them
+	rebuild      []string            // the commands that build the box from .tool-versions
 	build        string
 }
 
 func (a *app) toolAdvice(repo, dockerfile, build string) toolAdvice {
 	advice := toolAdvice{
 		override: a.cfg.ImageOverride != "", dockerfile: filepath.ToSlash(dockerfile), build: build,
-		ownsImage:    fileExists(filepath.Join(repo, dockerfile)),
+		ownsImage:    projectOwnsDockerfile(repo),
 		toolVersions: fileExists(filepath.Join(repo, ".tool-versions")),
 		pins:         map[string][]string{}, edits: map[string]string{}, pinnable: true,
 	}
+	var all []string
 	for _, tc := range scaffold.Toolchains(repo, scaffold.DetectStacks(repo)) {
 		if len(tc.Lines) > 0 {
 			// Setup does not rewrite a line, so it pins nothing until the person changes this one.
+			all = append(all, tc.Pins...)
 			advice.edits[tc.Name], advice.pinnable = "In .tool-versions, "+replaceLine(tc, quoted)+".", false
 			continue
 		}
-		advice.pins[tc.Name] = tc.Pins
+		advice.pins[tc.Name], all = tc.Pins, append(all, tc.Pins...)
 		for _, pin := range tc.Pins {
 			advice.pinnable = advice.pinnable && !strings.Contains(pin, "<version>")
+		}
+	}
+	advice.rebuild = []string{"coop init --stack asdf", build}
+	if fileExists(filepath.Join(repo, dockerfile)) {
+		// Setup keeps the Dockerfile it wrote before: one that lacks what a tool builds with goes
+		// first, and any other needs only the build.
+		if lacks := scaffold.DockerfileLacks(repo, all); len(lacks) > 0 {
+			advice.lacks, advice.pinnable = dockerfileLacks(lacks), false
+			advice.rebuild = append([]string{"rm " + project.DefaultDockerfile}, advice.rebuild...)
+		} else {
+			advice.rebuild = []string{build}
 		}
 	}
 	return advice
 }
 
 // fill gives a missing row its next steps. Where .tool-versions decides the box's tools, they are
-// the lines to add and the commands that build the box from them; where the project has its own box
-// Dockerfile, or the language has no asdf plugin Coop names, the tool goes into that file.
+// the lines to add and the commands that build the box from them, setup's own Dockerfile included; where
+// the project has its own, or the language has no asdf plugin Coop names, the tool goes into that file.
 func (v toolAdvice) fill(row *toolRowJSON) {
 	pins := v.pins[row.Name]
 	switch {
@@ -449,9 +464,9 @@ func (v toolAdvice) fill(row *toolRowJSON) {
 	case v.ownsImage:
 		row.Dockerfile, row.Next = v.dockerfile, []string{v.build}
 	case v.edits[row.Name] != "":
-		row.Reason, row.Next = v.edits[row.Name], []string{"coop init --stack asdf", v.build}
+		row.Reason, row.Next = strings.TrimSpace(v.edits[row.Name]+" "+v.lacks), v.rebuild
 	case len(pins) > 0:
-		row.Pins = pins
+		row.Pins, row.Reason = pins, v.lacks
 		if v.pinnable {
 			row.Option = "--pin-tools"
 		}
@@ -462,10 +477,10 @@ func (v toolAdvice) fill(row *toolRowJSON) {
 				row.Next = append(row.Next, fmt.Sprintf("echo %q >> .tool-versions", pin))
 			}
 		}
-		row.Next = append(row.Next, "coop init --stack asdf", v.build)
+		row.Next = append(row.Next, v.rebuild...)
 	case v.toolVersions:
 		// Already pinned, and this image was built without it.
-		row.Next = []string{"coop init --stack asdf", v.build}
+		row.Reason, row.Next = v.lacks, v.rebuild
 	default:
 		row.Dockerfile, row.Next = v.dockerfile, []string{v.build}
 	}
