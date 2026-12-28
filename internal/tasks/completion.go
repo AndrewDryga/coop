@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 )
 
@@ -172,14 +173,37 @@ func snapshotDoneCompletions(root, only string) (map[string]CompletionFingerprin
 	if err != nil {
 		return nil, err
 	}
-	for _, task := range items {
-		fingerprint, err := CompletionFingerprintFor(root, task)
+	fingerprints, err := completionFingerprints(root, items)
+	if err != nil {
+		return nil, err
+	}
+	for i, task := range items {
+		snapshot[task.ID] = fingerprints[i]
+	}
+	return snapshot, nil
+}
+
+// completionFingerprints is CompletionFingerprintFor of each of items, in their order, a few at a
+// time: a window opens and closes over every archived task, and each one costs its receipt's lock
+// and a walk of its folder.
+func completionFingerprints(root string, items []Item) ([]CompletionFingerprint, error) {
+	fingerprints, errs := make([]CompletionFingerprint, len(items)), make([]error, len(items))
+	var readers sync.WaitGroup
+	const workers = 4
+	for start := range workers {
+		readers.Go(func() {
+			for i := start; i < len(items); i += workers {
+				fingerprints[i], errs[i] = CompletionFingerprintFor(root, items[i])
+			}
+		})
+	}
+	readers.Wait()
+	for _, err := range errs {
 		if err != nil {
 			return nil, err
 		}
-		snapshot[task.ID] = fingerprint
 	}
-	return snapshot, nil
+	return fingerprints, nil
 }
 
 func CompletionFingerprintFor(root string, task Item) (CompletionFingerprint, error) {
@@ -273,13 +297,13 @@ func changedDoneCompletions(root string, baseline map[string]CompletionFingerpri
 	if err != nil {
 		return nil, err
 	}
-	for _, task := range items {
-		current, err := CompletionFingerprintFor(root, task)
-		if err != nil {
-			return nil, err
-		}
+	fingerprints, err := completionFingerprints(root, items)
+	if err != nil {
+		return nil, err
+	}
+	for i, task := range items {
 		before, existed := baseline[task.ID]
-		if !existed || completionFingerprintChanged(before, current) {
+		if !existed || completionFingerprintChanged(before, fingerprints[i]) {
 			changed = append(changed, QueuedTask{Root: root, Item: task})
 		}
 	}
