@@ -128,7 +128,7 @@ RUN apt-get update \
       build-essential autoconf m4 libncurses-dev libssl-dev unzip locales curl git git-lfs ca-certificates \
       postgresql-client procps inotify-tools util-linux socat openssh-client \
       libpam-modules libpam-modules-bin libpam-runtime libpam0g libzstd1 zlib1g login.defs passwd \
-      python3 python-is-python3 python3-pip \
+      python3 python-is-python3 python3-pip python3-venv \
       ripgrep fd-find jq tree shellcheck \
  && sed -i '/en_US.UTF-8/s/^# //g' /etc/locale.gen && locale-gen \
  && command -v flock >/dev/null \

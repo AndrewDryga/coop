@@ -92,6 +92,13 @@ writes the folder on your computer. Each fork has volumes of its own, which star
 read-only box mounts them read-only. Listing a folder needs no `coop approve`, because the box
 only gets an empty folder in place of one it could already change.
 
+Two common tools need an entry when Git ignores their folder:
+
+- Python: `.venv`. The box [hides ignored dot folders](#local-editor-settings), so
+  `python3 -m venv .venv` fails with `Permission denied`.
+- Rust: `target`. Cargo hard-links the programs it builds, and co:op can't copy a file with a
+  second hard link back to your checkout. The command ends with `kept the private checkout`.
+
 Recreating a fork with the same name gives it fresh private folders, even if cleanup of
 the old fork stopped early. The first launch of an older fork may need to reinstall
 dependencies. Its earlier volumes stay on disk until normal cleanup. The main checkout

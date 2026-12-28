@@ -289,8 +289,10 @@ func TestBaseDockerfileInstallsTheQualifiedClients(t *testing.T) {
 		"login.defs passwd",
 		// coop-consult uses a kernel-held lock that must be present in the built image.
 		"inotify-tools util-linux", "command -v flock >/dev/null",
-		// bare python + pip so an agent reaching for them doesn't self-debug a missing tool.
-		"python3 python-is-python3 python3-pip", `ln -s "$(command -v pip3)" /usr/local/bin/pip`,
+		// bare python + pip so an agent reaching for them doesn't self-debug a missing tool. Debian's
+		// pip refuses to install outside a virtual environment, which python3 -m venv needs its own
+		// package to make.
+		"python3 python-is-python3 python3-pip python3-venv", `ln -s "$(command -v pip3)" /usr/local/bin/pip`,
 		// Playwright's Chromium system libs baked in as root (by the locked Playwright) so a
 		// browser launches in the box.
 		"/usr/local/bin/node /opt/coop/clients/node_modules/playwright/cli.js install-deps chromium",
