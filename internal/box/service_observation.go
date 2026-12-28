@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -319,14 +318,15 @@ func stackRunning(ctx context.Context, rt runtime.Runtime, repo, file, owner str
 		return startedServices{}, false
 	}
 	defer cleanup()
-	services, err := resolvedComposeServices(ctx, bound, args, data, io.Discard)
-	if err != nil {
-		return startedServices{}, false
-	}
 	config, err := resolvedServiceConfig(ctx, bound, args)
 	if err != nil {
 		return startedServices{}, false
 	}
+	services := resolvedServiceNames(config)
+	if len(services) == 0 {
+		return startedServices{}, false
+	}
+	inFileOrder(services, data)
 	ports, err := parseServicePortsChecked(config, servicePortScope(repo, owner))
 	if err != nil {
 		return startedServices{}, false

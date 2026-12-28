@@ -150,8 +150,9 @@ func startServicesFileOnce(ctx context.Context, rt runtime.Runtime, workspace, f
 	// Publish each `expose`d sidecar port to its stable per-workspace host port via a merged
 	// override (the base file's `expose` publishes nothing, so this adds the only host mapping).
 	var ports []ServicePort
+	var services []string
 	if controller == nil {
-		ports = servicePortsWithArgs(ctx, rt, servicePortScope(workspace, owner), args)
+		ports, services = servicePortsWithArgs(ctx, rt, servicePortScope(workspace, owner), args)
 	}
 	if sp := ports; len(sp) > 0 {
 		override, cleanup, err := writeServiceOverride(sp, workspace, exposedRoots...)
@@ -161,9 +162,10 @@ func startServicesFileOnce(ctx context.Context, rt runtime.Runtime, workspace, f
 		defer cleanup()
 		args = append(args, "-f", override)
 	}
-	services, err := resolvedComposeServices(ctx, rt, args, data, stderr)
-	if err != nil {
-		return started, err
+	if len(services) > 0 {
+		inFileOrder(services, data)
+	} else if services, err = resolvedComposeServices(ctx, rt, args, data, stderr); err != nil {
+		return started, err // with Compose's own reason, which the best-effort port reading drops
 	}
 	if limit, _ := ctx.Value(controllerServiceBudgetKey{}).(int); limit > 0 && len(services) > limit {
 		return started, fmt.Errorf("project defines %d Compose services but the job reserved %d", len(services), limit)

@@ -4,6 +4,7 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- **Start boxes faster in projects with services.** co:op resolves the Compose file once per start instead of twice.
 - **Retry a service image that did not download.** When the registry does not answer, `coop loop` keeps going and tries again with its next box instead of stopping, and the error names the image, the service and Docker's reason.
 - **Stop a service start with Ctrl-C.** Ctrl-C now ends the wait while `coop up`, a box or a loop starts the project's services. It used to wait until the services were healthy, and `coop up` left Compose running after it exited.
 - **Look up many hosts at once in a filtered box.** When a program looked up more than 32 names together, the rest failed or waited five seconds for a retry. They now wait for a free lookup.

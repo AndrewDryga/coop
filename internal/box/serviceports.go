@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -54,16 +55,31 @@ func SessionServicePorts(rt runtime.Runtime, workspacePath, composeFile, owner s
 		return nil
 	}
 	defer cleanup()
-	return servicePortsWithArgs(context.Background(), rt, servicePortScope(workspacePath, owner), args)
+	ports, _ := servicePortsWithArgs(context.Background(), rt, servicePortScope(workspacePath, owner), args)
+	return ports
 }
 
-func servicePortsWithArgs(ctx context.Context, rt runtime.Runtime, workspacePath string, args []string) []ServicePort {
+// servicePortsWithArgs is the ports to publish and the names of the services the same resolved
+// configuration holds, sorted. A configuration that cannot be read yields neither.
+func servicePortsWithArgs(ctx context.Context, rt runtime.Runtime, workspacePath string, args []string) ([]ServicePort, []string) {
 	var buf bytes.Buffer
 	configArgs := append(append([]string(nil), args...), "config", "--format", "json")
 	if err := runCompose(ctx, rt, &buf, io.Discard, "config --format json", configArgs); err != nil {
+		return nil, nil
+	}
+	return parseServicePorts(buf.Bytes(), workspacePath), resolvedServiceNames(buf.Bytes())
+}
+
+// resolvedServiceNames is what `compose config --services` prints, sorted, read from the JSON form
+// of the same configuration: both leave out services behind an inactive profile.
+func resolvedServiceNames(configJSON []byte) []string {
+	var cfg struct {
+		Services map[string]json.RawMessage `json:"services"`
+	}
+	if json.Unmarshal(configJSON, &cfg) != nil {
 		return nil
 	}
-	return parseServicePorts(buf.Bytes(), workspacePath)
+	return slices.Sorted(maps.Keys(cfg.Services))
 }
 
 const maxResolvedServiceConfigBytes = 4 << 20

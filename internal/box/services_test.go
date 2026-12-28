@@ -590,7 +590,10 @@ func TestAutomaticServiceStartReturnsResolvedServiceNames(t *testing.T) {
 	}
 }
 
-func TestAutomaticServiceStartUsesOneGeneratedOverrideForDiscoveryAndStartup(t *testing.T) {
+// One resolved configuration answers both which ports to publish and which services to start: each
+// further Compose call costs a good part of a second on a busy host. The generated port override is
+// built from that answer, so only startup merges it.
+func TestAutomaticServiceStartResolvesTheComposeFileOnce(t *testing.T) {
 	repo := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(repo, ".agent"), 0o755); err != nil {
 		t.Fatal(err)
@@ -612,26 +615,24 @@ func TestAutomaticServiceStartUsesOneGeneratedOverrideForDiscoveryAndStartup(t *
 	if err != nil {
 		t.Fatal(err)
 	}
-	var discoveryOverride, startupOverride string
-	for _, call := range strings.Split(strings.TrimSpace(string(data)), "\n") {
+	calls := slices.DeleteFunc(strings.Split(strings.TrimSpace(string(data)), "\n"), func(call string) bool { return strings.HasPrefix(call, "ps ") })
+	if len(calls) != 2 || !strings.HasSuffix(calls[0], " config --format json") || !strings.HasSuffix(calls[1], " up -d --wait --remove-orphans") {
+		t.Fatalf("want one configuration read, then up:\n%s", data)
+	}
+	override := func(call string) (files []string) {
 		fields := strings.Fields(call)
 		for i := 0; i+1 < len(fields); i++ {
-			if fields[i] != "-f" || !strings.Contains(filepath.Base(fields[i+1]), "coop-compose-override-") {
-				continue
-			}
-			switch {
-			case strings.HasSuffix(call, "config --services"):
-				discoveryOverride = fields[i+1]
-			case strings.HasSuffix(call, "up -d --wait --remove-orphans"):
-				startupOverride = fields[i+1]
+			if fields[i] == "-f" && strings.Contains(filepath.Base(fields[i+1]), "coop-compose-override-") {
+				files = append(files, fields[i+1])
 			}
 		}
+		return files
 	}
-	if discoveryOverride == "" || startupOverride == "" {
-		t.Fatalf("generated override missing from discovery/startup calls:\n%s", data)
+	if got := override(calls[0]); len(got) != 0 {
+		t.Fatalf("the configuration read merged an override built from its own answer: %v", got)
 	}
-	if discoveryOverride != startupOverride {
-		t.Fatalf("discovery override %q differs from startup override %q", discoveryOverride, startupOverride)
+	if got := override(calls[1]); len(got) != 1 {
+		t.Fatalf("startup merged %d port overrides, want 1:\n%s", len(got), data)
 	}
 }
 

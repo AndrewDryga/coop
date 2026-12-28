@@ -216,6 +216,9 @@ func TestAnOpenSessionsLaterBoxJoinsWhatItsFirstBoxStarted(t *testing.T) {
 			t.Fatalf("later box: Run = %d, %v", code, err)
 		}
 		calls := d.called(t)
+		if n := strings.Count(calls, " config "); n != 1 {
+			t.Errorf("a join resolved the Compose file %d times, want once:\n%s", n, calls)
+		}
 		if strings.Contains(calls, " up ") || strings.Contains(calls, "--force-recreate") {
 			t.Fatalf("a later box touched the running services:\n%s", calls)
 		}
