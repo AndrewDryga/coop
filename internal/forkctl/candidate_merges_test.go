@@ -319,3 +319,51 @@ func TestOrdinaryForkMergeCommitNeverLosesItsOwnChange(t *testing.T) {
 		}
 	}
 }
+
+func TestIsolatedForkMergeCommitNeverLosesItsOwnChange(t *testing.T) {
+	commit := func(t *testing.T, dir, file string) {
+		t.Helper()
+		writeFile(t, filepath.Join(dir, file), file+"\n")
+		git(t, dir, "add", file)
+		git(t, dir, "commit", "-qm", file)
+	}
+	for _, edited := range []bool{false, true} {
+		repo, ws, identity, c := isolatedTestFork(t)
+		base := forkspace.GitOut(ws, "rev-parse", "HEAD")
+		git(t, ws, "checkout", "-qb", "side")
+		commit(t, ws, "side.txt")
+		git(t, ws, "checkout", "-q", identity.Name)
+		commit(t, ws, "own.txt")
+		git(t, ws, "merge", "-q", "--no-commit", "side")
+		if edited {
+			writeFile(t, filepath.Join(ws, "fixup.txt"), "made in the merge\n")
+			git(t, ws, "add", "fixup.txt")
+		}
+		git(t, ws, "commit", "-qm", "merge side")
+		commit(t, repo, "parent.txt")
+		tip, parent := forkspace.GitOut(ws, "rev-parse", "HEAD"), forkspace.GitOut(repo, "rev-parse", "HEAD")
+
+		landed, err := mergeOneForTest(t, c, repo, "", identity.Name, false)
+		if !edited {
+			if err != nil || !landed || !pathExists(filepath.Join(repo, "side.txt")) {
+				t.Fatalf("merge = %v, %v", landed, err)
+			}
+			continue
+		}
+		if landed || err == nil || !strings.Contains(err.Error(), "merge commit holds changes that would be lost") {
+			t.Fatalf("merge = %v, %v", landed, err)
+		}
+		if forkspace.GitOut(repo, "rev-parse", "HEAD") != parent || forkspace.GitOut(ws, "rev-parse", "HEAD") != tip {
+			t.Fatal("the refused merge moved a branch")
+		}
+		// What the refusal suggests keeps the edit and merges.
+		git(t, ws, "reset", "-q", "--soft", base)
+		git(t, ws, "commit", "-qm", "one commit")
+		if landed, err := mergeOneForTest(t, c, repo, "", identity.Name, false); err != nil || !landed {
+			t.Fatalf("merge of the single commit = %v, %v", landed, err)
+		}
+		if !pathExists(filepath.Join(repo, "fixup.txt")) {
+			t.Fatal("the edit made in the merge did not land")
+		}
+	}
+}

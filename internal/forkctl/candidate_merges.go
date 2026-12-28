@@ -166,6 +166,35 @@ func refuseLostMergeWork(ws, name, parent, tip, rebased string) error {
 	if err != nil {
 		return fmt.Errorf("%s: compare the fork's change before and after the rebase: %w", name, err)
 	}
+	return lostMergeWorkError(name, base, merges)
+}
+
+// refuseLostIsolatedMergeWork is refuseLostMergeWork for an isolated fork without a reviewed
+// candidate. Its rebase ran in the private copy, so the fork itself never moved.
+func refuseLostIsolatedMergeWork(repo, name string, candidate isolatedCandidate) error {
+	ws := forkspace.Workspace(repo, name)
+	merges, err := tasks.MergeCommitsOutside(ws, candidate.upstream, candidate.sourceHead)
+	if err != nil {
+		return isolatedShallowRefusal(repo, ws, name, fmt.Errorf("%s: check its commits for merge commits: %w", name, err))
+	}
+	if len(merges) == 0 {
+		return nil
+	}
+	before, err := lineEdits(candidate.dir, candidate.upstream, candidate.sourceHead)
+	if err != nil {
+		return fmt.Errorf("%s: read the fork's change: %w", name, err)
+	}
+	after, err := lineEdits(candidate.dir, candidate.parent.Head, candidate.head)
+	if err != nil {
+		return fmt.Errorf("%s: read the change the merge would make: %w", name, err)
+	}
+	if before == after {
+		return nil
+	}
+	return lostMergeWorkError(name, candidate.upstream, merges)
+}
+
+func lostMergeWorkError(name, base string, merges []string) error {
 	return ui.CommandFailed("Fork "+name+"'s merge commit holds changes that would be lost",
 		mergeCommitsSubject(merges)+" two lines of history. co:op merges a fork as a straight line of its commits, "+
 			"and here that line does not add up to the fork's change: a resolution or an edit made in the merge itself is missing or undone. "+

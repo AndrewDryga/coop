@@ -547,6 +547,8 @@ func (c *Control) mergeIsolatedLocked(repo string, plan gatePlan, name string, i
 			return mergeOutcome{}, err
 		}
 		original = &taskCandidate
+	} else if err := refuseLostIsolatedMergeWork(repo, name, candidate); err != nil {
+		return mergeOutcome{}, err
 	}
 	// Asked only now: the reviewed-round checks above read and refuse, and change nothing a person's
 	// answer protects, so a merge they will refuse never asks first. The gate runs after the answer.
