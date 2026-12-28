@@ -311,3 +311,28 @@ func TestScanSecretsSkipsSecretNamesAndPaths(t *testing.T) {
 		}
 	}
 }
+
+// TestNamesCredentialSkipsNoAssignment: the quick check may pass a line the pattern then refuses, but
+// a line it skips must be one the pattern cannot match.
+func TestNamesCredentialSkipsNoAssignment(t *testing.T) {
+	const value = "abcdefghijklmnopqrstuvwxyz"
+	for _, key := range []string{
+		"password", "passwd", "secret_key_base", "secret-key", "master_key", "encryptionKey", "access_key",
+		"api_key", "apikey", "private-key", "client_secret", "auth_token", "authorization", "secret", "token",
+		"credential", "credentials", "credentials_b64", "db_token_json", "to\u212aen", "pa\u017fsword", "pas\u017fwd",
+	} {
+		for _, line := range []string{key + "=" + value, "  " + strings.ToUpper(key) + ": '" + value + "'", `"x\n` + key + "=" + value} {
+			if !secretAssignRe.MatchString(literalWhitespace.Replace(line)) {
+				t.Errorf("the pattern no longer matches %q; fix this test's list", line)
+			}
+			if !namesCredential(line) {
+				t.Errorf("namesCredential skips %q", line)
+			}
+		}
+	}
+	for _, line := range []string{"", "k", "ke", "name: value", "x = y", "passé: abc"} {
+		if namesCredential(line) {
+			t.Errorf("namesCredential(%q) = true", line)
+		}
+	}
+}

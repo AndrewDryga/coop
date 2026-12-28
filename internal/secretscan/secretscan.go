@@ -111,6 +111,35 @@ func (f SecretFinding) Label() string {
 // are listed explicitly rather than a bare "_key", which would flag public_key/primary_key/etc.
 var secretAssignRe = regexp.MustCompile(`(?i)([\w-]*(?:password|passwd|secret[_-]?key[_-]?base|secret[_-]?key|master[_-]?key|encryption[_-]?key|access[_-]?key|api[_-]?key|private[_-]?key|client[_-]?secret|auth[_-]?token|authorization|secret|token|credentials?)(?:[_-](?:b64|base64|encoded|value|json|pem))?)\s*[:=]\s*["']?([^\s"']{20,})`)
 
+// namesCredential reports whether line has a word secretAssignRe needs in a key's name. The pattern
+// is slow and few lines have one, so this skips the rest. The two letters outside ASCII that fold
+// to s and k are rare enough to leave the whole line to the pattern.
+func namesCredential(line string) bool {
+	for i := range len(line) {
+		word := ""
+		switch line[i] | 0x20 {
+		case 'a':
+			word = "authorization"
+		case 'c':
+			word = "credential"
+		case 'k':
+			word = "key"
+		case 'p':
+			word = "passw"
+		case 's':
+			word = "secret"
+		case 't':
+			word = "token"
+		default:
+			continue
+		}
+		if len(line)-i >= len(word) && strings.EqualFold(line[i:i+len(word)], word) {
+			return true
+		}
+	}
+	return strings.Contains(line, "\u017f") || strings.Contains(line, "\u212a")
+}
+
 // literalWhitespace reads an assignment the way a string literal writes it: \n, \r and \t are
 // whitespace there, which ends a value and starts the next key, so "URL=%s\nAPI_KEY=%s\n" assigns
 // %s to API_KEY, not "%s\nAPI_KEY…" to nAPI_KEY. Each escape becomes two spaces, keeping offsets.
@@ -297,7 +326,7 @@ func ScanFile(path, content string) []SecretFinding {
 		// The fuzzy entropy heuristic only fires on a plausible literal credential: not the
 		// same value a precise pattern already flagged, not a comment, not a match drowning
 		// in a minified/generated line, and not a code reference, URL, or filesystem path.
-		if !commentRe.MatchString(line) {
+		if namesCredential(line) && !commentRe.MatchString(line) {
 			if m := secretAssignRe.FindStringSubmatch(literalWhitespace.Replace(line)); m != nil &&
 				len(line)-len(m[0]) <= maxEntropyLineSlack &&
 				!precise[m[2]] && !looksLikeCodeRef(m[2]) && !looksLikeURLOrPath(m[2]) && !placeholderRe.MatchString(m[2]) &&
