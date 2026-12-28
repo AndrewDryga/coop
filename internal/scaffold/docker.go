@@ -59,12 +59,19 @@ var toolSystemDeps = map[string][]string{
 // Elixir seeds hex + rebar so `mix deps.get` doesn't stop to prompt for them unattended.
 //
 // A box keeps only ~/.cache between runs, and these tools put the packages a project downloads
-// elsewhere: in the image's own tool folder, ~/.nuget or ~/.yarn. Each run would download them again,
-// which a filtered or offline one may not be allowed to.
+// elsewhere: in the image's own tool folder, ~/.nuget, ~/.yarn, ~/.gradle or ~/.m2. Each run would
+// download them again, which a filtered or offline one may not be allowed to.
 var toolchainEnv = map[string][]string{
-	"golang":      {`GOMODCACHE=/home/node/.cache/go-mod`},
-	"ruby":        {`BUNDLE_PATH=/home/node/.cache/bundle`},
-	"yarn":        {`YARN_GLOBAL_FOLDER=/home/node/.cache/yarn`},
+	"golang": {`GOMODCACHE=/home/node/.cache/go-mod`},
+	"ruby":   {`BUNDLE_PATH=/home/node/.cache/bundle`},
+	"yarn":   {`YARN_GLOBAL_FOLDER=/home/node/.cache/yarn`},
+	// Gradle also writes a .gradle folder in the project. Projects ignore it in Git, and a box refuses
+	// to create an ignored dot folder, so no build could start.
+	"java": {
+		`GRADLE_USER_HOME=/home/node/.cache/gradle`,
+		`GRADLE_OPTS=-Dorg.gradle.projectcachedir=/tmp/gradle-project`,
+		`MAVEN_ARGS=-Dmaven.repo.local=/home/node/.cache/maven`,
+	},
 	"dotnet":      {`NUGET_PACKAGES=/home/node/.cache/nuget`},
 	"dotnet-core": {`NUGET_PACKAGES=/home/node/.cache/nuget`},
 	"erlang": {

@@ -102,6 +102,11 @@ func TestAsdfDockerfileFitsThePinnedToolchain(t *testing.T) {
 		want:    []string{"build-essential", "libyaml-dev", "libffi-dev", "BUNDLE_PATH=/home/node/.cache/bundle"},
 		notWant: []string{"re2c", "KERL_"},
 	}, {
+		name:    "java builds run with Gradle and Maven",
+		tools:   []string{"java"},
+		want:    []string{"GRADLE_USER_HOME=/home/node/.cache/gradle", "org.gradle.projectcachedir=/tmp/", "maven.repo.local=/home/node/.cache/maven"},
+		notWant: []string{"build-essential", "KERL_"},
+	}, {
 		name:    "pnpm keeps its store out of the checkout and its binary in the image",
 		tools:   []string{"pnpm"},
 		want:    []string{"store-dir=/home/node/.cache/pnpm", "storeDir: /home/node/.cache/pnpm", "pnpm --version"},

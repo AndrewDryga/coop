@@ -50,8 +50,8 @@ box cannot change the modules another project's box uses. An ordinary fork share
 Each isolated fork keeps its own downloads across runs. A new fork starts with an empty cache,
 even if it reuses the same name. Checks have a separate cache for each candidate tree.
 Rechecking that tree reuses its downloads. These caches can grow until you remove the fork.
-The Dockerfile `coop init` writes keeps Go modules, NuGet packages and the gems `bundle install` adds in
-this volume. Without it they would go to a folder that each run starts without.
+The Dockerfile `coop init` writes keeps Go modules, NuGet packages, Gradle's and Maven's downloads and
+the gems `bundle install` adds in this volume. Without it they would go to a folder that each run starts without.
 Claude's MCP logs in `~/.cache/claude-cli-nodejs`
 are not in the volume: each run starts with an empty log folder.
 
