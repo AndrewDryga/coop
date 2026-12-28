@@ -778,7 +778,7 @@ func reportDockerSetup(repo string) {
 // reportOtherTools prints the tools the project names for a box that installs only .tool-versions, in
 // a project whose box is the default one or setup's own.
 func reportOtherTools(repo string, folders scaffold.Folders, langs []string) {
-	if dfRel := project.DockerfilePath(repo); fileExists(filepath.Join(repo, dfRel)) && !scaffold.Stock(repo, filepath.ToSlash(dfRel)) {
+	if projectOwnsDockerfile(repo) {
 		return
 	}
 	for _, notice := range toolsBesideToolVersions(repo, folders, scaffold.Toolchains(repo, langs)) {
@@ -846,8 +846,8 @@ func initActions(cfg *config.Config, repo string, langs, services, agentDirs []s
 	var missing []scaffold.Toolchain
 	var lacks []string
 	// Setup's own Dockerfile installs what .tool-versions lists, so a language that file lacks is
-	// missing from that box too. A Dockerfile the project wrote decides its tools itself.
-	if !ownImage || scaffold.SetupDockerfile(repo) {
+	// missing from that box too.
+	if !projectOwnsDockerfile(repo) {
 		missing = scaffold.Toolchains(repo, langs)
 		lacks = scaffold.DockerfileLacks(repo, nil)
 	}

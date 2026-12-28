@@ -803,7 +803,7 @@ func (a *app) initPlan(repo string, c initChoices) (*initPlanJSON, error) {
 	if unpinned != nil {
 		plan.Notices = append(plan.Notices, *unpinned)
 	}
-	if !fileExists(filepath.Join(repo, project.DockerfilePath(repo))) {
+	if !projectOwnsDockerfile(repo) {
 		plan.Notices = append(plan.Notices, toolsBesideToolVersions(repo, folders, scaffold.Toolchains(repo, c.langs))...)
 	}
 	plan.Git.Uncommitted, plan.Git.UncommittedDigest = orEmpty(setup.paths), setup.digest
@@ -812,14 +812,19 @@ func (a *app) initPlan(repo string, c initChoices) (*initPlanJSON, error) {
 	return plan, nil
 }
 
+// projectOwnsDockerfile reports whether the project has a box Dockerfile a person wrote or edited, so
+// its tools are decided there. Setup's own installs what .tool-versions lists.
+func projectOwnsDockerfile(repo string) bool {
+	return fileExists(filepath.Join(repo, project.DockerfilePath(repo))) && !scaffold.SetupDockerfile(repo)
+}
+
 // planToolchains records the languages the box cannot build. When the project names every
 // version, it asks whether to pin them, or pins them when --pin-tools said yes. Otherwise it
 // returns a notice, because Coop will not guess a version. With a
 // .tool-versions in place setup writes the box Dockerfile too, as it does for any project that
 // has one, and a run then waits for coop build: readiness names that command.
 func (a *app) planToolchains(repo string, plan *initPlanJSON, c *initChoices) *initNoticeJSON {
-	// box.dockerfile comes from project.yaml; a project with its own box image decides its tools.
-	if fileExists(filepath.Join(repo, project.DockerfilePath(repo))) {
+	if projectOwnsDockerfile(repo) {
 		return nil
 	}
 	missing := scaffold.Toolchains(repo, c.langs)
@@ -841,9 +846,20 @@ func (a *app) planToolchains(repo string, plan *initPlanJSON, c *initChoices) *i
 	}
 	lines := "`" + strings.Join(pins, "`, `") + "`"
 	headline, lacked := lacksHeadline(missing), lackedTools(missing)
+	// Setup keeps the Dockerfile it wrote before, so one that lacks what a tool builds with goes first.
+	first, lacks := "", scaffold.DockerfileLacks(repo, pins)
+	if len(lacks) > 0 {
+		first = "Delete " + project.DefaultDockerfile + ". "
+	}
 	switch {
-	case len(missing) == 0:
+	case len(missing) == 0 && len(lacks) == 0:
 		return nil
+	case len(missing) == 0:
+		return &initNoticeJSON{
+			Headline: "The box's Dockerfile is older than .tool-versions",
+			Reason:   dockerfileLacks(lacks) + " coop build can fail, or each run downloads the tools' packages again.",
+			Action:   first + "Then set the project up again, which writes it for the present .tool-versions.",
+		}
 	case len(replaced) > 0:
 		// asdf reads a tool's first line, so a pin added after this one would change nothing, and
 		// setup does not rewrite a line the project wrote.
@@ -854,13 +870,13 @@ func (a *app) planToolchains(repo string, plan *initPlanJSON, c *initChoices) *i
 		return &initNoticeJSON{
 			Headline: headline,
 			Reason:   "The box has no " + lacked + ", and .tool-versions names a copy on your computer or no version." + declared,
-			Action:   edit + ". Then set the project up again.",
+			Action:   first + edit + ". Then set the project up again.",
 		}
 	case !known:
 		return &initNoticeJSON{
 			Headline: headline,
 			Reason:   "The box has no " + lacked + ", and the project does not name the exact version to install." + declared,
-			Action:   "Add " + lines + " to .tool-versions with the versions you use, then set the project up again.",
+			Action:   first + "Add " + lines + " to .tool-versions with the versions you use, then set the project up again.",
 		}
 	case scaffold.ToolVersionsLinked(repo):
 		// Setup adds lines only to a regular file, with or without --pin-tools: a write through
@@ -868,15 +884,25 @@ func (a *app) planToolchains(repo string, plan *initPlanJSON, c *initChoices) *i
 		return &initNoticeJSON{
 			Headline: headline,
 			Reason:   "The box has no " + lacked + ", and .tool-versions is a link, which co:op does not write through.",
-			Action:   "Add " + lines + " to the file .tool-versions links to, then set the project up again.",
+			Action:   first + "Add " + lines + " to the file .tool-versions links to, then set the project up again.",
+		}
+	case len(lacks) > 0:
+		return &initNoticeJSON{
+			Headline: headline,
+			Reason:   "The box has no " + lacked + ". " + dockerfileLacks(lacks) + source,
+			Action:   first + "Add " + lines + " to .tool-versions, then set the project up again.",
 		}
 	case c.pinTools:
 		c.pins, plan.pins = pins, pins
 	default:
+		written := " to .tool-versions and write the box's Dockerfile, which coop build then builds."
+		if fileExists(filepath.Join(repo, project.DockerfilePath(repo))) {
+			written = " to .tool-versions, and coop build then installs what it lists."
+		}
 		plan.Questions = append(plan.Questions, initQuestionJSON{
 			ID:       "tools",
 			Headline: headline,
-			Detail:   "The box has no " + lacked + ". co:op can add " + lines + " to .tool-versions and write the box's Dockerfile, which coop build then builds." + source,
+			Detail:   "The box has no " + lacked + ". co:op can add " + lines + written + source,
 			Option:   "--pin-tools",
 		})
 	}
