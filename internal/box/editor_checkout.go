@@ -31,7 +31,7 @@ type EditorCheckout struct {
 
 // OpenEditorCheckout restores the prior assignment on supervisor re-exec.
 // Only after verifying the old generation is idle may its owner change.
-func OpenEditorCheckout(cfg *config.Config, rt runtime.Runtime, spec RunSpec, key string) (*EditorCheckout, error) {
+func OpenEditorCheckout(cfg *config.Config, rt runtime.Runtime, spec RunSpec, key string) (owner *EditorCheckout, result error) {
 	if !editorKind(spec.ActivityKind) || spec.ActivitySession == "" || spec.Ctx == nil {
 		return nil, ErrHostFilesChanged
 	}
@@ -43,6 +43,21 @@ func OpenEditorCheckout(cfg *config.Config, rt runtime.Runtime, spec RunSpec, ke
 			return nil, errors.Join(err, ErrHostFilesChanged)
 		}
 		checkpoint, spec.ActivitySession = saved, prior.Session
+	}
+	// A cold controller can verify its programs during the first copy.
+	// The child must still acquire its own lease and admit every mount.
+	if capture := spec.CapturedEgress; key == "" && capture != nil && capture.Store != nil && rt.IsDocker() {
+		ctx, cancel := context.WithTimeout(spec.Ctx, 10*time.Second)
+		var warm sync.WaitGroup
+		warm.Go(func() { warmFilesystemController(ctx, rt, spec.Repo, capture) })
+		defer func() {
+			if owner == nil {
+				cancel()
+			}
+			warm.Wait()
+			cancel()
+		}()
+		spec.CapturedEgress = nil
 	}
 	g, _, saved, err := OpenSessionCheckout(cfg, rt, spec, checkpoint)
 	// Approval removes the invitation before releasing the checkout.

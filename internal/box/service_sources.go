@@ -288,7 +288,7 @@ func (s serviceSources) open(ctx context.Context, repo, dir string, private []st
 			return nil, err
 		}
 	}
-	edits, err := openSourceBaseline(ctx, repo, work, stage, nil, private, resume, nil, base.Folder, &s)
+	edits, err := openSourceBaseline(ctx, repo, work, stage, nil, private, resume, nil, base.Folder, &s, nil)
 	if err != nil {
 		return nil, err
 	}

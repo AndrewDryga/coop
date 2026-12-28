@@ -96,6 +96,31 @@ func (a *filesystemAdmission) persist() error {
 	return errors.Join(parent.Sync(), parent.Close())
 }
 
+// Only reuse a qualified daemon and an already installed helper. A miss
+// leaves building, diagnostics and every readiness check to normal admission.
+func warmFilesystemController(ctx context.Context, rt runtime.Runtime, root string, capture *CapturedEgress) {
+	if !filesystemProfileCandidate(root) || filesystemKernelReady() != nil {
+		return
+	}
+	q, err := capture.Store.Qualification(capture.QualificationID)
+	if err != nil {
+		return
+	}
+	binding := q.Candidate.Runtime
+	docker, err := runtime.BindDockerForSetup(ctx, rt, binding.Endpoint, binding.DaemonID)
+	if err != nil {
+		return
+	}
+	defer docker.Close()
+	image, labels, err := docker.Image(ctx, fsimage.Tag())
+	if err != nil || labels[fsimage.BuildLabel] != fsimage.Fingerprint() {
+		return
+	}
+	if controller, err := acquireFilesystemController(ctx, docker, image, []string{root}); err == nil {
+		controller.closeLease()
+	}
+}
+
 // prepareFilesystemAdmission is shared by agents and services. No workload is
 // created until every hook is attached and the complete policy is published.
 func prepareFilesystemAdmission(ctx context.Context, rt runtime.Runtime, roots []string, grants [][]string, binding *runtime.Docker) (_ *filesystemAdmission, result error) {

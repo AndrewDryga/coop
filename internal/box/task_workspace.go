@@ -1,6 +1,7 @@
 package box
 
 import (
+	"context"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -58,13 +59,19 @@ const activeTaskState = "10_in_progress"
 const sessionOutputTarget = "/coop/task-outputs"
 
 type workerTaskFiles struct {
-	mounts    []Mount
-	snapshots []string
-	draft     string
-	finish    func() error
+	mounts []Mount
+	draft  string
+	finish func() error
 }
 
-func prepareWorkerTaskFiles(spec RunSpec, workdir, parent string, mounts, private []Mount) (_ *workerTaskFiles, err error) {
+// Copy private inputs alongside trusted helpers. Bind the output lease
+// only once all policy mounts are known, exactly as for a serial launch.
+type taskSnapshot struct {
+	paths    []string
+	activate func([]Mount) (*workerTaskFiles, error)
+}
+
+func snapshotWorkerTasks(ctx context.Context, spec RunSpec, workdir, parent string, private []Mount) (*taskSnapshot, error) {
 	server, ok := spec.TaskTools.(workerTaskServer)
 	if !ok || spec.Login || spec.RepoReadOnly || spec.FormatCorrection {
 		return nil, nil
@@ -77,6 +84,7 @@ func prepareWorkerTaskFiles(spec RunSpec, workdir, parent string, mounts, privat
 		if !ok {
 			return nil, nil
 		}
+		var err error
 		roots, err = session.SessionQueues()
 		if err != nil || len(roots) == 0 {
 			return nil, err
@@ -129,96 +137,95 @@ func prepareWorkerTaskFiles(spec RunSpec, workdir, parent string, mounts, privat
 		}
 		return skipReviewTaskBulk(rel, nil)
 	}
-	views, paths, err := snapshotRepositoryPaths(repo, workdir, sources, parent, skip)
+	views, paths, err := snapshotRepositoryPaths(ctx, repo, workdir, sources, parent, skip)
 	if err != nil {
 		return nil, err
 	}
-	files := &workerTaskFiles{mounts: views, snapshots: paths}
-	defer func() {
-		if err != nil {
-			for _, dir := range paths {
-				_ = os.RemoveAll(dir)
+	return &taskSnapshot{paths: paths, activate: func(mounts []Mount) (_ *workerTaskFiles, err error) {
+		files := &workerTaskFiles{mounts: views}
+		defer func() {
+			if err != nil {
+				if files.draft != "" {
+					_ = os.RemoveAll(files.draft)
+				}
 			}
-			if files.draft != "" {
-				_ = os.RemoveAll(files.draft)
+		}()
+		if session != nil {
+			files.draft, err = os.MkdirTemp(parent, runfiles.DraftPrefix("task", "outputs"))
+			if err != nil {
+				return nil, err
+			}
+			workspace := sessionWorkspace{repo: repo, workdir: workdir, queueViews: map[string]string{}, draft: files.draft, mounts: mounts, private: private, hidden: hidden}
+			for i, q := range roots {
+				if i >= len(views) || views[i].Target != queues[q] {
+					return nil, errors.New("missing session queue view")
+				}
+				workspace.queueViews[q] = views[i].Source
+			}
+			files.mounts = append(files.mounts, Mount{Kind: Bind, Source: files.draft, Target: sessionOutputTarget})
+			files.finish, err = session.StartSessionOutputs(workspace.prepare, workspace.refresh)
+			if err != nil {
+				return nil, err
+			}
+			return files, nil
+		}
+		rel, err := filepath.Rel(repo, root)
+		if err != nil || !filepath.IsLocal(rel) || rel == "." {
+			return nil, errors.New("invalid assigned queue")
+		}
+		target := filepath.Join(workdir, rel)
+		index := slices.IndexFunc(views, func(m Mount) bool { return m.Target == target })
+		if index < 0 {
+			return nil, errors.New("missing assigned queue view")
+		}
+		view := views[index].Source
+		// These paths are in an unpublished host-only snapshot. Refuse any
+		// alias before moving child folders outside it to become writable binds.
+		for _, name := range []string{activeTaskState, active} {
+			if info, e := os.Lstat(filepath.Join(view, name)); e != nil || !info.IsDir() {
+				return nil, fmt.Errorf("assigned task view lacks a real %s folder", name)
 			}
 		}
-	}()
-	if session != nil {
 		files.draft, err = os.MkdirTemp(parent, runfiles.DraftPrefix("task", "outputs"))
 		if err != nil {
 			return nil, err
 		}
-		workspace := sessionWorkspace{repo: repo, workdir: workdir, queueViews: map[string]string{}, draft: files.draft, mounts: mounts, private: private, hidden: hidden}
-		for i, q := range roots {
-			if i >= len(views) || views[i].Target != queues[q] {
-				return nil, errors.New("missing session queue view")
+		check := taskOutputPolicy(repo, workdir, filepath.Join(rel, active), mounts, private)
+		for _, name := range []string{"artifacts", "screenshots", "tmp"} {
+			if err := check(name); err != nil {
+				return nil, err
 			}
-			workspace.queueViews[q] = views[i].Source
+			out := filepath.Join(files.draft, name)
+			slot := filepath.Join(view, active, name)
+			if info, e := os.Lstat(slot); e == nil {
+				if !info.IsDir() {
+					return nil, fmt.Errorf("invalid assigned task %s folder", name)
+				}
+				if err := os.Rename(slot, out); err != nil {
+					return nil, err
+				}
+			} else if !errors.Is(e, os.ErrNotExist) {
+				return nil, e
+			}
+			if err := os.Mkdir(slot, 0755); err != nil {
+				return nil, err
+			}
+			files.mounts = append(files.mounts, Mount{Kind: Bind, Source: out, Target: filepath.Join(target, active, name)})
 		}
-		files.mounts = append(files.mounts, Mount{Kind: Bind, Source: files.draft, Target: sessionOutputTarget})
-		files.finish, err = session.StartSessionOutputs(workspace.prepare, workspace.refresh)
+		var showProposal func(string) error
+		if outbox != "" {
+			if len(views) != len(sources) || views[len(roots)].Target != queues[outbox] {
+				return nil, errors.New("missing proposal outbox view")
+			}
+			showProposal = proposalRefresh(repo, outbox, views[len(roots)].Source, hidden)
+			views = views[:len(roots)]
+		}
+		files.finish, err = server.StartOutputs(files.draft, check, taskViewRefresh(repo, rel, view, id, views, roots, hidden), showProposal)
 		if err != nil {
 			return nil, err
 		}
 		return files, nil
-	}
-	rel, err := filepath.Rel(repo, root)
-	if err != nil || !filepath.IsLocal(rel) || rel == "." {
-		return nil, errors.New("invalid assigned queue")
-	}
-	target := filepath.Join(workdir, rel)
-	index := slices.IndexFunc(views, func(m Mount) bool { return m.Target == target })
-	if index < 0 {
-		return nil, errors.New("missing assigned queue view")
-	}
-	view := views[index].Source
-	// These paths are in an unpublished host-only snapshot. Refuse any
-	// alias before moving child folders outside it to become writable binds.
-	for _, name := range []string{activeTaskState, active} {
-		if info, e := os.Lstat(filepath.Join(view, name)); e != nil || !info.IsDir() {
-			return nil, fmt.Errorf("assigned task view lacks a real %s folder", name)
-		}
-	}
-	files.draft, err = os.MkdirTemp(parent, runfiles.DraftPrefix("task", "outputs"))
-	if err != nil {
-		return nil, err
-	}
-	check := taskOutputPolicy(repo, workdir, filepath.Join(rel, active), mounts, private)
-	for _, name := range []string{"artifacts", "screenshots", "tmp"} {
-		if err := check(name); err != nil {
-			return nil, err
-		}
-		out := filepath.Join(files.draft, name)
-		slot := filepath.Join(view, active, name)
-		if info, e := os.Lstat(slot); e == nil {
-			if !info.IsDir() {
-				return nil, fmt.Errorf("invalid assigned task %s folder", name)
-			}
-			if err := os.Rename(slot, out); err != nil {
-				return nil, err
-			}
-		} else if !errors.Is(e, os.ErrNotExist) {
-			return nil, e
-		}
-		if err := os.Mkdir(slot, 0755); err != nil {
-			return nil, err
-		}
-		files.mounts = append(files.mounts, Mount{Kind: Bind, Source: out, Target: filepath.Join(target, active, name)})
-	}
-	var showProposal func(string) error
-	if outbox != "" {
-		if len(views) != len(sources) || views[len(roots)].Target != queues[outbox] {
-			return nil, errors.New("missing proposal outbox view")
-		}
-		showProposal = proposalRefresh(repo, outbox, views[len(roots)].Source, hidden)
-		views = views[:len(roots)]
-	}
-	files.finish, err = server.StartOutputs(files.draft, check, taskViewRefresh(repo, rel, view, id, views, roots, hidden), showProposal)
-	if err != nil {
-		return nil, err
-	}
-	return files, nil
+	}}, nil
 }
 
 // Recheck visibility before importing changes. A private or hidden file

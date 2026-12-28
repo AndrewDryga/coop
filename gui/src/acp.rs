@@ -1483,6 +1483,7 @@ impl Thread {
                         | "Checking the box image"
                         | "Building the box"
                         | "Preparing the box"
+                        | "Verifying the private checkout"
                         | "Starting box helpers"
                         | "Opening the private checkout"
                         | "Preparing project files"
@@ -2601,6 +2602,7 @@ impl Thread {
                             "image" => "Checking the box image",
                             "build" => "Building the box",
                             "box" => "Preparing the box",
+                            "verify" => "Verifying the private checkout",
                             "helpers" => "Starting box helpers",
                             "checkout" => "Opening the private checkout",
                             "mounts" => "Preparing project files",
@@ -3264,6 +3266,7 @@ mod tests {
             echo 'coop-desktop-start checkout' >&2
             echo 'coop-desktop-start slot' >&2
             echo 'coop-desktop-start box' >&2
+            echo 'coop-desktop-start verify' >&2
             echo 'coop-desktop-start helpers' >&2
             read -r unexpected && exit 4
             exit 0
@@ -3302,6 +3305,7 @@ mod tests {
                 "Opening the private checkout",
                 "Waiting for a startup slot",
                 "Preparing the box",
+                "Verifying the private checkout",
                 "Starting box helpers",
             ]
         );

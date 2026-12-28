@@ -168,7 +168,7 @@ func editorBuildOutput(ctx context.Context, repo string) ([]string, error) {
 	return omit, nil
 }
 
-func (d *workerDraft) open(ctx context.Context, parent string, id forkspace.Identity, worker workerRequest, head string, private []string, withheld *[]string, shares *checkShares, populate func(string, []string) error) (_ *GateCheckout, err error) {
+func (d *workerDraft) open(ctx context.Context, parent string, id forkspace.Identity, worker workerRequest, head string, private []string, withheld *[]string, shares *checkShares, populate func(string, []string, func(*filesystemSnapshot) error) error) (_ *GateCheckout, err error) {
 	data, err := forkspace.ReadRecordIn(d.state, workerDraftFile, "worker draft", workerDraftLimit)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
@@ -250,6 +250,7 @@ func (d *workerDraft) open(ctx context.Context, parent string, id forkspace.Iden
 	if err != nil || !gateDirectoryMatches(dir, g.root) || d.resumed && d.record.Root != rootID {
 		return nil, errors.Join(errors.New("worker draft was replaced"), err)
 	}
+	var copied *filesystemSnapshot
 	if !d.resumed {
 		if worker.session != nil && editorKind(worker.session.Kind) && !g.FolderSession() {
 			d.record.BuildOutput, err = editorBuildOutput(ctx, parent)
@@ -265,7 +266,13 @@ func (d *workerDraft) open(ctx context.Context, parent string, id forkspace.Iden
 				return nil, err
 			}
 		}
-		if err := populate(dir, d.record.BuildOutput); err != nil {
+		// The host inventory taken to establish the common ancestor can
+		// also revalidate the copy. No draft is published until both pass.
+		verify := (*filesystemSnapshot).revalidateFull
+		if worker.localQueues != nil && worker.session != nil && parent == shares.source {
+			verify = func(s *filesystemSnapshot) error { copied = s; return nil }
+		}
+		if err := populate(dir, d.record.BuildOutput, verify); err != nil {
 			return nil, err
 		}
 	}
@@ -294,7 +301,7 @@ func (d *workerDraft) open(ctx context.Context, parent string, id forkspace.Iden
 			}
 			freshStage = stage
 		}
-		d.edits, err = openSourceBaseline(ctx, parent, dir, filepath.Join(base, stage), worker.views(), slices.Concat(private, d.record.BuildOutput), d.resumed, nil, g.FolderSession(), nil)
+		d.edits, err = openSourceBaseline(ctx, parent, dir, filepath.Join(base, stage), worker.views(), slices.Concat(private, d.record.BuildOutput), d.resumed, nil, g.FolderSession(), nil, copied)
 		if err != nil {
 			return nil, err
 		}

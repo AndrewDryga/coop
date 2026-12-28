@@ -67,7 +67,7 @@ func (a *app) prepareEditorSession(repo, supervisor string) error {
 	return nil
 }
 
-func (a *app) lendEditor(ctx context.Context, cmd *exec.Cmd, env *[]string, provider string, ctrl *acpctl.Control) (*os.File, error) {
+func (a *app) lendEditor(ctx context.Context, cmd *exec.Cmd, env *[]string, provider string, ctrl *acpctl.Control, warm *box.CapturedEgress) (*os.File, error) {
 	s := a.editor
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -85,6 +85,7 @@ func (a *app) lendEditor(ctx context.Context, cmd *exec.Cmd, env *[]string, prov
 			spec.ForkOwner = forkctl.ForkContainerOwner(s.authority, id.Name, id.Generation)
 		} else {
 			spec.TaskTools = a.sessionTaskTools(s.project, provider, os.Getpid())
+			spec.CapturedEgress = warm
 		}
 		if os.Getenv("COOP_DESKTOP_ACP") == "1" {
 			desktopACPStep("checkout")
@@ -166,6 +167,9 @@ func inheritedEditorLease() (*editorLease, error) {
 func (a *app) runEditorChild(spec box.RunSpec) (code int, err error) {
 	if spec.Ctx == nil {
 		spec.Ctx = context.Background()
+	}
+	if spec.OnSetupStep != nil {
+		spec.OnSetupStep("verify")
 	}
 	g, run, err := box.AttachEditorCheckout(a.cfg, a.rt, spec, a.editorLease.key, a.editorLease.file)
 	if err != nil {

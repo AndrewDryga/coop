@@ -1755,7 +1755,11 @@ func (a *app) spawnBox(ctx context.Context, self string, inner []string, superID
 			return nil, errACPBoxWaiting
 		}
 		defer a.editor.spawns.RUnlock()
-		lease, err := a.lendEditor(ctx, cmd, &env, provider, ctrl)
+		var warm *box.CapturedEgress
+		if activityRole == forkspace.ExecutionRoleActive && os.Getenv("COOP_DESKTOP_ACP") == "1" {
+			warm = admitted
+		}
+		lease, err := a.lendEditor(ctx, cmd, &env, provider, ctrl, warm)
 		if err == box.ErrDesktopBriefChanged {
 			return nil, errors.Join(acpproxy.ErrStatusRefresh, err)
 		}

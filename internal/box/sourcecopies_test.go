@@ -1,6 +1,7 @@
 package box
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -618,4 +619,62 @@ func removeCopies(t *testing.T, dirs []string) {
 			_ = os.RemoveAll(dir)
 		}
 	})
+}
+
+func TestCanceledArchiveReleasesPartialSnapshot(t *testing.T) {
+	pinHome(t)
+	repo, parent := t.TempDir(), t.TempDir()
+	queue := filepath.Join(repo, ".agent", "tasks")
+	writeCopyFixture(t, filepath.Join(queue, "99_done", "one", "task.md"), "finished")
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	mounts, paths, err := snapshotRepositoryPaths(ctx, repo, "/workspace", []string{queue}, parent, func(_, rel string) bool {
+		if rel == "99_done" {
+			cancel()
+		}
+		return false
+	})
+	if !errors.Is(err, context.Canceled) || len(mounts) != 0 || len(paths) != 0 {
+		t.Fatalf("partial copy returned %v, %v, %v", mounts, paths, err)
+	}
+	if entries, err := os.ReadDir(parent); err != nil || len(entries) != 0 {
+		t.Fatalf("abandoned copy %v, %v", entries, err)
+	}
+}
+
+func TestParallelArchiveChecksEveryTask(t *testing.T) {
+	pinHome(t)
+	repo, parent := t.TempDir(), t.TempDir()
+	queue := filepath.Join(repo, "queue")
+	archive := filepath.Join(queue, "99_done")
+	for i := range 40 {
+		task := filepath.Join(archive, fmt.Sprint(i))
+		writeCopyFixture(t, filepath.Join(task, "task.md"), fmt.Sprint(i))
+		writeCopyFixture(t, filepath.Join(task, "tmp", "log"), "private")
+		if err := os.Symlink("task.md", filepath.Join(task, "log.md")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	copyArchive := func() ([]Mount, []string, error) {
+		return snapshotRepositoryPaths(t.Context(), repo, "/workspace", []string{queue}, parent, func(_, rel string) bool { return skipReviewTaskBulk(rel, nil) })
+	}
+	mounts, _, err := copyArchive()
+	if err != nil || len(mounts) != 1 {
+		t.Fatalf("archive copy %v, %v", mounts, err)
+	}
+	for i := range 40 {
+		dir := filepath.Join(mounts[0].Source, "99_done", fmt.Sprint(i))
+		if data, err := os.ReadFile(filepath.Join(dir, "log.md")); err != nil || string(data) != fmt.Sprint(i) {
+			t.Fatalf("note %d = %q, %v", i, data, err)
+		}
+		if _, err := os.Lstat(filepath.Join(dir, "tmp")); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("tmp appeared in %d", i)
+		}
+	}
+	if err := os.Symlink("missing", filepath.Join(archive, "38", "spec.md")); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := copyArchive(); err == nil {
+		t.Fatal("published dangling link")
+	}
 }

@@ -465,7 +465,7 @@ func TestSourceFirstCensus(t *testing.T) {
 }
 
 func openSourceEdits(ctx context.Context, host, work, stage string, views, private []string, resume bool) (*sourceEdits, error) {
-	return openSourceBaseline(ctx, host, work, stage, views, private, resume, nil, false, nil)
+	return openSourceBaseline(ctx, host, work, stage, views, private, resume, nil, false, nil, nil)
 }
 
 func (e *sourceEdits) reconcile(ctx context.Context, names []string) (sourceChanges, error) {
@@ -740,6 +740,9 @@ func TestIgnoredHiddenSourceLinks(t *testing.T) {
 	if err := before.revalidateFull(); err != admissionChange("") {
 		t.Fatalf("expected changed source policy, got %v", err)
 	}
+	if _, err := (snapshotScope{sourceOnly: true}).rememberChecked(t.Context(), host, ignoredProfile(host), nil, before); err != admissionChange("") {
+		t.Fatalf("merged baseline accepted a changed policy: %v", err)
+	}
 	s, err := captureSourceSnapshot(t.Context(), host, ignoredProfile(host))
 	if err != nil {
 		t.Fatal(err)
@@ -768,5 +771,25 @@ func TestIgnoredHiddenSourceKeepsExplicitProtections(t *testing.T) {
 		if _, err := captureSourceSnapshot(t.Context(), host, ignoredProfile(host)); err == nil || !strings.Contains(err.Error(), name) {
 			t.Fatalf("did not reject %s: %v", name, err)
 		}
+	}
+}
+
+func TestSourceBaselineRechecksWithdrawnPolicy(t *testing.T) {
+	host, _, _, _ := sourcePair(t)
+	putHostFile(t, host, ".coopignore", "src/ordinary\n", 0644)
+	putHostFile(t, host, "src/ordinary", "content", 0644)
+	scope := snapshotScope{sourceOnly: true}
+	profile := ignoredProfile(host)
+	before, err := scope.capture(host, profile, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(host, ".coopignore"), []byte("# changed\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	_, err = scope.rememberChecked(t.Context(), host, profile, nil, before)
+	var changed admissionChange
+	if !errors.As(err, &changed) {
+		t.Fatalf("expected a retry on policy change, got %v", err)
 	}
 }

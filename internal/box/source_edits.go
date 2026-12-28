@@ -305,7 +305,7 @@ func sourceDigest(s *filesystemSnapshot, p sourcePolicy, legacyBrief bool) strin
 // The stage is a new host-only folder next to the draft, outside all box
 // mounts. A crash before recording a successful exchange leaves equal
 // files. Unequal changes on both sides always require reconciliation.
-func openSourceBaseline(ctx context.Context, host, work, stage string, views, private []string, resume bool, previous *sourceEdits, folder bool, service *serviceSources) (out *sourceEdits, err error) {
+func openSourceBaseline(ctx context.Context, host, work, stage string, views, private []string, resume bool, previous *sourceEdits, folder bool, service *serviceSources, copied *filesystemSnapshot) (out *sourceEdits, err error) {
 	e := &sourceEdits{service: service, views: slices.Clone(views), private: slices.Clone(private)}
 	defer func() {
 		if err != nil {
@@ -329,7 +329,32 @@ func openSourceBaseline(ctx context.Context, host, work, stage string, views, pr
 	if err != nil {
 		return nil, err
 	}
-	s, err := captureSourceSnapshot(ctx, host, ignoredProfile(host), views...)
+	// While the host is scanned, read the private copy or its saved baseline.
+	var s *filesystemSnapshot
+	var draft *filesystemInventory
+	var saved saveRecord
+	err = together(ctx, func() error {
+		var err error
+		s, err = snapshotScope{sourceOnly: true}.rememberChecked(ctx, host, ignoredProfile(host), nil, copied, views...)
+		return err
+	}, func() error {
+		if !resume {
+			var err error
+			draft, err = filesystemObjects(work)
+			return err
+		}
+		body, err := forkspace.ReadRecord(filepath.Join(stage, "common.json"), "shared source history", 128<<20)
+		if err != nil {
+			return err
+		}
+		if err := json.Unmarshal(body, &saved); err != nil || saved.Roots != e.Roots || saved.Common == nil {
+			return errors.New("the project or sharing rules changed, keeping both working copies")
+		}
+		if saved.Host.Folder != folder || saved.Original == nil || saved.Outside == nil || saved.Host.Checkout == "" {
+			return errors.New("worker draft has no publication baseline")
+		}
+		return nil
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -340,17 +365,6 @@ func openSourceBaseline(ctx context.Context, host, work, stage string, views, pr
 	e.Policy = sourceAuthority(s, e.authority)
 	e.openPolicy = e.Policy
 	if resume {
-		body, err := forkspace.ReadRecord(filepath.Join(stage, "common.json"), "shared source history", 128<<20)
-		if err != nil {
-			return nil, err
-		}
-		var saved saveRecord
-		if err := json.Unmarshal(body, &saved); err != nil || saved.Roots != e.Roots || saved.Common == nil {
-			return nil, errors.New("the project or sharing rules changed, keeping both working copies")
-		}
-		if saved.Host.Folder != folder || saved.Original == nil || saved.Outside == nil || saved.Host.Checkout == "" {
-			return nil, errors.New("worker draft has no publication baseline")
-		}
 		// Keep the exact persisted identity for pending approvals. Older
 		// drafts also hashed the desktop's transient brief file names.
 		if saved.Policy != e.Policy && saved.Policy != sourceDigest(s, e.authority, true) {
@@ -363,10 +377,6 @@ func openSourceBaseline(ctx context.Context, host, work, stage string, views, pr
 		}
 		e.saveRecord = saved
 		return e, nil
-	}
-	draft, err := filesystemObjects(work)
-	if err != nil {
-		return nil, err
 	}
 	// An editor may save unrelated files while a proposal awaits
 	// review. Preserve the shared ancestor through rotation so the

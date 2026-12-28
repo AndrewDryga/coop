@@ -1121,7 +1121,7 @@ pub struct Shell {
     saved_drafts: String,
     /// The project the last window was narrowed to, until coop lists it: (name, when asked).
     restore_project: Option<(String, f64)>,
-    /// The restored project and whether we already requested its presets.
+    /// Selected project waiting to warm, and whether we already requested its presets.
     warm_project: Option<(String, bool)>,
     window_at: Cell<(f32, f32, f32, f32)>,
     /// A task just created, opened as soon as coop lists it: (project, id, when asked).
@@ -2009,7 +2009,7 @@ impl Shell {
                             next_memory = std::time::Instant::now() + Duration::from_secs(10);
                         }
                         this.prepare_focused_box(cx);
-                        this.warm_restored_agent(cx);
+                        this.warm_selected_agent(cx);
                         for t in this.project_threads.values() {
                             t.check_switch();
                         }
@@ -3865,6 +3865,9 @@ impl Shell {
         self.scope = Scope { project, run, also };
         let activity = self.showing_activity();
         self.reconcile_scope(cx);
+        if self.mode == Mode::Live && self.remember && self.scope.run.is_none() {
+            self.warm_project = self.scope.project.clone().map(|name| (name, false));
+        }
         self.activity.open = activity;
         if activity {
             self.activity.reset_filters(cx);
@@ -4481,9 +4484,8 @@ impl Shell {
             };
             if listed {
                 let page = self.page;
-                self.set_scope(Some(project.clone()), None, cx);
+                self.set_scope(Some(project), None, cx);
                 self.page = page;
-                self.warm_project = Some((project, false));
             } else if now() - asked > 20.0 {
                 self.restore_project = None;
             }
@@ -8016,19 +8018,31 @@ impl Shell {
         });
     }
 
-    fn can_warm_restored_agent(&self, project: &str) -> bool {
+    fn can_warm_selected_agent(&self, project: &str) -> bool {
         self.mode == Mode::Live
             && self.setup.is_none()
             && self.scope.project.as_deref() == Some(project)
-            && !self.project_threads.contains_key(project)
+            && self.scope.run.is_none()
+            && !crate::HIDDEN_WINDOW.load(Ordering::Relaxed)
+            && free_to_warm(self.project_threads.values())
             && !self.queues.waits(&crate::queue::To::Agent(project.to_string()))
     }
 
     /// The project list and accounts arrive independently. Never hold up the window
     /// or change the active picker while getting the saved conversation ready.
-    fn warm_restored_agent(&mut self, cx: &mut Context<Self>) {
+    fn warm_selected_agent(&mut self, cx: &mut Context<Self>) {
         let Some((project, loading_presets)) = self.warm_project.take() else { return };
-        if !self.can_warm_restored_agent(&project) {
+        let elapsed = now() - self.selected_at;
+        if elapsed > 60. || !self.can_warm_selected_agent(&project) {
+            return;
+        }
+        // A quick trip through the sidebar must not start a box in each project.
+        let ready = {
+            let world = self.live.world.lock().unwrap_or_else(|e| e.into_inner());
+            !world.runtime_down && world.project(&project).is_some_and(|p| p.live_status && p.box_build.is_none() && p.status_problems.is_empty())
+        };
+        if elapsed < 1.5 || !ready {
+            self.warm_project = Some((project, loading_presets));
             return;
         }
         if self.signed_in.is_empty() {
@@ -8055,11 +8069,19 @@ impl Shell {
         }
         let (target, (account, model, effort, _)) = self.pick_of(1, &dir);
         let spec = self.target_spec(&dir, &target, model.as_deref(), effort.as_deref(), account.as_deref());
+        let command = Self::project_agent_spec(dir, spec);
+        if let Some(thread) = self.project_threads.get(&project) {
+            if thread.state() == crate::acp::State::Off && thread.matches_command(&command) {
+                thread.prepare();
+                cx.notify();
+            }
+            return;
+        }
         cx.spawn(async move |this, cx| {
-            let thread = cx.background_executor().spawn(async move { crate::acp::Thread::open(Self::project_agent_spec(dir, spec)) }).await;
+            let thread = cx.background_executor().spawn(async move { crate::acp::Thread::open(command) }).await;
             let _ = this.update(cx, |this, cx| {
                 // The drawer may have opened or the project changed while reading the transcript.
-                if this.can_warm_restored_agent(&project) && this.project_path(&project).as_ref() == Some(&thread.spec.dir) {
+                if this.can_warm_selected_agent(&project) && !this.project_threads.contains_key(&project) && this.project_path(&project).as_ref() == Some(&thread.spec.dir) {
                     thread.prepare();
                     this.project_threads.insert(project, thread);
                     cx.notify();
@@ -15455,6 +15477,11 @@ fn selection_ready(w: &World, selected: Option<&str>, elapsed: f64) -> bool {
     selected.is_none_or(|name| w.project(name).is_some_and(|p| p.live_status)) || elapsed >= 20.
 }
 
+// Never accumulate speculative editors or displace one that's already running.
+fn free_to_warm<'a>(mut threads: impl Iterator<Item = &'a Arc<crate::acp::Thread>>) -> bool {
+    threads.all(|t| matches!(t.state(), crate::acp::State::Off | crate::acp::State::Failed(_)))
+}
+
 fn approved_build(p: &Project) -> Option<(String, String, String)> {
     let build = p.box_build.as_ref()?;
     build.automatic().then(|| (p.name.clone(), p.path.clone(), build.reason.clone()))
@@ -16650,6 +16677,17 @@ mod rail_tests {
 
     /// After setup the app opens the setup task it filed: the newest todo task with its title,
     /// and nothing while the queue has not been read with it yet.
+
+    #[test]
+    fn selection_never_starts_a_second_speculative_editor() {
+        use crate::acp::{State, Thread};
+        let idle = Thread::shown(Vec::new(), State::Off);
+        assert!(free_to_warm([&idle].into_iter()));
+        for state in [State::Preparing, State::Starting, State::Working, State::Waiting] {
+            let live = Thread::shown(Vec::new(), state);
+            assert!(!free_to_warm([&idle, &live].into_iter()));
+        }
+    }
 
     #[test]
     fn a_background_build_takes_one_approved_box_at_rest_and_never_an_unapproved_one() {

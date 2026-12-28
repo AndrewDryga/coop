@@ -1,13 +1,15 @@
 package box
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
+	"sync"
+	"sync/atomic"
 
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/safefile"
@@ -291,9 +293,30 @@ const (
 var errSourceCopyEntries = fmt.Errorf("repository copy exceeds %d entries", maxSourceCopyEntries)
 
 type sourceCopyBudget struct {
-	entries     int
-	bytes       int64
-	policyBytes int64
+	ctx         context.Context
+	archive     bool
+	entries     atomic.Int64
+	bytes       atomic.Int64
+	policyBytes atomic.Int64
+	mu          sync.Mutex
+	links       []string
+}
+
+// Charge the bytes actually read, including a note appended during copying.
+// Reserve before writing so concurrent archive workers cannot exceed the cap.
+type sourceCopyWriter struct {
+	file   *os.File
+	budget *sourceCopyBudget
+}
+
+func (w sourceCopyWriter) Write(p []byte) (int, error) {
+	if err := w.budget.ctx.Err(); err != nil {
+		return 0, err
+	}
+	if w.budget.bytes.Add(int64(len(p))) > maxSourceCopyBytes {
+		return 0, fmt.Errorf("repository copy exceeds %d bytes", maxSourceCopyBytes)
+	}
+	return w.file.Write(p)
 }
 
 // copySourceTree copies from pinned directory descriptors. Every actual child is reopened with
@@ -301,6 +324,10 @@ type sourceCopyBudget struct {
 // FIFO. The same shadow predicate as the primary repository mount is applied before any byte is
 // read, preventing a real `.env` or .coopignore-hidden file from reappearing in a synthesized home.
 func copySourceTree(dst string, source *os.File, policy *sourceVisibility, skip func(string) bool) error {
+	return copySourceTreeContext(context.Background(), false, dst, source, policy, skip)
+}
+
+func copySourceTreeContext(ctx context.Context, archive bool, dst string, source *os.File, policy *sourceVisibility, skip func(string) bool) error {
 	sourceRel := filepath.FromSlash(policy.realRel)
 	if policy.Shadowed(filepath.ToSlash(sourceRel)) {
 		return fmt.Errorf("repository source %s is hidden by co:op's secret policy", filepath.ToSlash(sourceRel))
@@ -317,35 +344,33 @@ func copySourceTree(dst string, source *os.File, policy *sourceVisibility, skip 
 	if err := prepareCopyDestination(dst); err != nil {
 		return err
 	}
-	budget := &sourceCopyBudget{}
-	budget.policyBytes = policy.real.PolicyBytes()
+	budget := &sourceCopyBudget{ctx: ctx, archive: archive}
+	budget.policyBytes.Store(policy.real.PolicyBytes())
 	if policy.alias != nil {
-		budget.policyBytes += policy.alias.PolicyBytes()
+		budget.policyBytes.Add(policy.alias.PolicyBytes())
 	}
-	if budget.policyBytes > shadowpath.MaxSnapshotPolicyBytes {
+	if budget.policyBytes.Load() > shadowpath.MaxSnapshotPolicyBytes {
 		return fmt.Errorf("repository copy policy exceeds %d bytes", shadowpath.MaxSnapshotPolicyBytes)
 	}
-	if err := copySourceDirectory(dst, copySource, rootInfo, sourceRel, ".", 0, budget, policy, skip); err != nil {
+	if err := copySourceDirectory(dst, copySource, rootInfo, sourceRel, ".", 0, budget, policy, skip, make([]byte, 32<<10)); err != nil {
 		return err
+	}
+	// Only this copier populates the unpublished tree. Validate each link
+	// after its peers exist without walking every ordinary file again.
+	if len(budget.links) == 0 {
+		return nil
 	}
 	copyRoot, err := os.OpenRoot(dst)
 	if err != nil {
 		return err
 	}
 	defer copyRoot.Close()
-	// Validate the immutable copy, not mutable source link text. Internal links
-	// retain their behavior; outward, dangling and cyclic chains are never exposed.
-	return fs.WalkDir(copyRoot.FS(), ".", func(name string, entry fs.DirEntry, err error) error {
-		if err != nil {
-			return err
+	for _, name := range budget.links {
+		if _, err := copyRoot.Stat(name); err != nil {
+			return fmt.Errorf("copied link %s does not resolve inside its tree: %w", name, err)
 		}
-		if entry.Type()&os.ModeSymlink != 0 {
-			if _, err := copyRoot.Stat(filepath.FromSlash(name)); err != nil {
-				return fmt.Errorf("copied link %s does not resolve inside its tree: %w", name, err)
-			}
-		}
-		return nil
-	})
+	}
+	return nil
 }
 
 func prepareCopyDestination(dst string) error {
@@ -374,34 +399,32 @@ func prepareCopyDestination(dst string) error {
 }
 
 func copySourceDirectory(dst string, source *os.File, sourceRoot os.FileInfo, sourceRel, treeRel string,
-	depth int, budget *sourceCopyBudget, policy *sourceVisibility, skip func(string) bool,
+	depth int, budget *sourceCopyBudget, policy *sourceVisibility, skip func(string) bool, buf []byte,
 ) error {
 	if depth > maxSourceCopyDepth {
 		return fmt.Errorf("repository copy exceeds %d directory levels", maxSourceCopyDepth)
 	}
-	for {
-		entries, readErr := source.ReadDir(128)
+	copyEntries := func(entries []os.DirEntry, buf []byte) error {
 		for _, entry := range entries {
 			name := entry.Name()
 			childTreeRel := filepath.Join(treeRel, name)
 			if skip != nil && skip(filepath.ToSlash(childTreeRel)) {
 				continue
 			}
-			budget.entries++
-			if budget.entries > maxSourceCopyEntries {
+			if budget.entries.Add(1) > maxSourceCopyEntries {
 				return errSourceCopyEntries
 			}
 			repoRel := filepath.ToSlash(filepath.Join(sourceRel, childTreeRel))
 			if policy.Shadowed(repoRel) {
 				continue
 			}
-			mode, err := safefile.LstatMode(source, name)
-			if err != nil {
-				return err
-			}
+			mode := entry.Type()
 			destination := filepath.Join(dst, name)
 			switch {
 			case mode&os.ModeSymlink != 0:
+				budget.mu.Lock()
+				budget.links = append(budget.links, childTreeRel)
+				budget.mu.Unlock()
 				target, err := safefile.ReadLink(source, name)
 				if err != nil {
 					return err
@@ -433,16 +456,16 @@ func copySourceDirectory(dst string, source *os.File, sourceRoot os.FileInfo, so
 					_ = child.Close()
 					return policyErr
 				}
-				budget.policyBytes += childPolicy.real.PolicyBytes() - policy.real.PolicyBytes()
+				added := childPolicy.real.PolicyBytes() - policy.real.PolicyBytes()
 				if policy.alias != nil {
-					budget.policyBytes += childPolicy.alias.PolicyBytes() - policy.alias.PolicyBytes()
+					added += childPolicy.alias.PolicyBytes() - policy.alias.PolicyBytes()
 				}
-				if budget.policyBytes > shadowpath.MaxSnapshotPolicyBytes {
+				if budget.policyBytes.Add(added) > shadowpath.MaxSnapshotPolicyBytes {
 					_ = child.Close()
 					return fmt.Errorf("repository copy policy exceeds %d bytes", shadowpath.MaxSnapshotPolicyBytes)
 				}
 				err = copySourceDirectory(destination, child, sourceRoot, sourceRel, childTreeRel,
-					depth+1, budget, childPolicy, skip)
+					depth+1, budget, childPolicy, skip, buf)
 				err = errors.Join(err, child.Close())
 				if err != nil {
 					return err
@@ -452,25 +475,45 @@ func copySourceDirectory(dst string, source *os.File, sourceRoot os.FileInfo, so
 				if err != nil {
 					return err
 				}
-				perm := os.FileMode(0o666) | mode.Perm()&0o111
+				info, err := in.Stat()
+				if err != nil {
+					_ = in.Close()
+					return err
+				}
+				perm := os.FileMode(0o666) | info.Mode().Perm()&0o111
 				out, err := os.OpenFile(destination, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm)
 				if err != nil {
 					_ = in.Close()
 					return err
 				}
-				remaining := int64(maxSourceCopyBytes) - budget.bytes
-				written, copyErr := io.Copy(out, io.LimitReader(in, remaining+1))
-				budget.bytes += written
+				_, copyErr := io.CopyBuffer(sourceCopyWriter{out, budget}, io.LimitReader(in, maxSourceCopyBytes+1), buf)
 				err = errors.Join(copyErr, out.Close(), in.Close())
-				if budget.bytes > maxSourceCopyBytes {
-					err = errors.Join(err, fmt.Errorf("repository copy exceeds %d bytes", maxSourceCopyBytes))
-				}
 				if err != nil {
 					return err
 				}
 			default:
 				return fmt.Errorf("repository source %s is not a regular file, directory, or symbolic link", repoRel)
 			}
+		}
+		return nil
+	}
+	for {
+		if err := budget.ctx.Err(); err != nil {
+			return err
+		}
+		entries, readErr := source.ReadDir(128)
+		// Only queue copies have a pure skip predicate and independent
+		// archived tasks. Share one byte, policy and entry limit across them.
+		if budget.archive && treeRel == "99_done" && len(entries) >= 16 {
+			var steps []func() error
+			for chunk := range slices.Chunk(entries, (len(entries)+3)/4) {
+				steps = append(steps, func() error { return copyEntries(chunk, make([]byte, 32<<10)) })
+			}
+			if err := together(budget.ctx, steps...); err != nil {
+				return err
+			}
+		} else if err := copyEntries(entries, buf); err != nil {
+			return err
 		}
 		if readErr != nil {
 			if errors.Is(readErr, io.EOF) {

@@ -729,7 +729,7 @@ func TestFilteredRepositoryWritableReviewMountsItsQueueSnapshot(t *testing.T) {
 	repo := f.record.Project
 	queue := filepath.Join(repo, ".agent", "tasks")
 	writeCopyFixture(t, filepath.Join(queue, "99_done", "subject", "task.md"), "# Subject\n")
-	protected, snapshots, err := repoReadOnlyPathMounts(repo, "/workspace", []string{queue}, f.runfiles, []string{"subject"})
+	protected, snapshots, err := repoReadOnlyPathMounts(t.Context(), repo, "/workspace", []string{queue}, f.runfiles, []string{"subject"})
 	if err != nil || len(protected) != 1 {
 		t.Fatalf("queue snapshot = %v, %v", protected, err)
 	}

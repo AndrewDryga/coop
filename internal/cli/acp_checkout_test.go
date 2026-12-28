@@ -96,7 +96,7 @@ esac
 		}
 		cmd := exec.Command(os.Args[0], "-test.run=^TestEditorLeaseProcess$")
 		cmd.Env = append(cleanACPChildEnv(os.Environ()), "COOP_TEST_EDITOR_PROJECT="+repo, "COOP_ACP_INNER=1", "COOP_ACP_SUPERVISOR="+id)
-		file, err := a.lendEditor(t.Context(), cmd, &cmd.Env, "codex", nil)
+		file, err := a.lendEditor(t.Context(), cmd, &cmd.Env, "codex", nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -122,7 +122,7 @@ esac
 				t.Fatal("still waiting on editor disconnect")
 			}
 			cmd := exec.Command(os.Args[0])
-			ref, err := a.lendEditor(t.Context(), cmd, &cmd.Env, "codex", nil)
+			ref, err := a.lendEditor(t.Context(), cmd, &cmd.Env, "codex", nil, nil)
 			if err != nil {
 				t.Fatal(err)
 			}

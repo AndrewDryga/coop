@@ -1,6 +1,7 @@
 package box
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"slices"
@@ -250,4 +251,12 @@ func TestWorkerQueueOutbox(t *testing.T) {
 			t.Fatalf("accepted outbox %s", bad)
 		}
 	}
+}
+
+func prepareWorkerTaskFiles(spec RunSpec, workdir, parent string, mounts, private []Mount) (*workerTaskFiles, error) {
+	snapshot, err := snapshotWorkerTasks(context.Background(), spec, workdir, parent, private)
+	if err != nil || snapshot == nil {
+		return nil, err
+	}
+	return snapshot.activate(mounts)
 }

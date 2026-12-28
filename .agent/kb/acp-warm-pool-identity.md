@@ -3,7 +3,7 @@ name: acp-warm-pool-identity
 description: coop acp parks one box per signed-in provider the session is not using, replaces a parked box that exits, and lends one to a switch only on an identical identity — plain target at the default model/effort, same account, box image and network policy; prove a hit from the trace, never from timing
 subsystem: acp
 sources: [internal/box/apple_admission.go, internal/applevm/init/main_linux.go, internal/box/editor_box_wait_live_test.go, internal/runtime/docker.go, internal/cli/acp_mount_check.go, internal/box/mounts.go, internal/box/run.go, internal/box/session_shares_test.go, internal/box/session_shares.go, internal/cli/desktop_budget.go, internal/cli/desktop_warm.go, internal/cli/desktop_pressure_darwin.go, internal/cli/desktop_pressure_linux.go, internal/acpctl/warm.go, internal/box/apple.go, internal/box/filtered_launch.go, internal/cli/acp_refresh.go, internal/cli/fork_cmd.go, internal/cli/fork_acp.go, internal/acpctl/resume.go, internal/acpctl/control.go, internal/cli/acp_cmd.go, internal/acpproxy/proxy.go, internal/runtime/runtime.go, internal/box/derived_image.go, tools/lifecyclebench/acp.go, internal/box/image.go, internal/acpctl/network.go, internal/cli/acp_box_wait.go, internal/acpproxy/scripted_e2e_test.go]
-updated: 2026-12-26
+updated: 2026-12-27
 ---
 Ordinary editor sessions under `coop acp` keep a parked box (`acpctl.WarmPool`) for each signed-in provider the session is not
 using. Once warming starts, after each factory spawn
@@ -155,7 +155,20 @@ automatic removal races cleanup. To identify the active box in an editor test us
 sole active ACP execution's box ID from `coop status --json`. The original project path
 does not identify the private checkout.
 
+The main window can prepare a selected project after a short pause. It waits
+for live status and an approved, ready box. It skips this if another project
+editor is live and never stops an existing editor to free a slot. This sends no
+prompt. During a fresh desktop checkout, a filtered Docker supervisor can
+prepare the shared guard controller using the qualified engine and an installed
+helper. The child still acquires a lease and proves its own mount policy.
+
+The first publication baseline checks the original copy against freshly
+evaluated source rules under the hidden-files lock before saving them.
+Carrying over the old flags here would hide an in-place policy withdrawal.
+The mount guard still retains protected identities on revalidation.
+
 ## Changelog
+- 2026-12-27 — Checked selection warming, controller preparation and the first baseline.
 
 - 2026-12-26 — Shared desktop recovery ordering with fork chats and kept stop requests through setup.
 

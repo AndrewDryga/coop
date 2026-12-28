@@ -159,8 +159,8 @@ func newWorkerCheckout(cfg *config.Config, spec RunSpec, head, onto string, work
 		private = review.effective()
 	}
 	shares := &checkShares{source: ws}
-	populate := func(dir string, omitted []string) error {
-		if err := copyPrivateCheckout(spec.Ctx, ws, dir, head, queues, slices.Concat(private, omitted), &withheld, shares, modules); err != nil || onto == "" {
+	populate := func(dir string, omitted []string, verify func(*filesystemSnapshot) error) error {
+		if err := copyAndVerifyCheckout(spec.Ctx, ws, dir, head, queues, slices.Concat(private, omitted), &withheld, shares, modules, verify); err != nil || onto == "" {
 			return err
 		}
 		// The controller fetches by object ID without creating FETCH_HEAD.
@@ -188,7 +188,7 @@ func newWorkerCheckout(cfg *config.Config, spec RunSpec, head, onto string, work
 			return nil, RunSpec{}, errors.Join(err, draft.close())
 		}
 	} else {
-		g, err = NewGateCheckout(cfg, parent, ws, ws, func(dir string) error { return populate(dir, nil) })
+		g, err = NewGateCheckout(cfg, parent, ws, ws, func(dir string) error { return populate(dir, nil, (*filesystemSnapshot).revalidateFull) })
 	}
 	if err != nil {
 		return nil, RunSpec{}, err
@@ -241,6 +241,10 @@ func (m moduleSource) links(ctx context.Context, repo, head string) (map[string]
 }
 
 func copyPrivateCheckout(ctx context.Context, source, dst, head string, queues, private []string, withheld *[]string, shares *checkShares, modules moduleSource) error {
+	return copyAndVerifyCheckout(ctx, source, dst, head, queues, private, withheld, shares, modules, (*filesystemSnapshot).revalidateFull)
+}
+
+func copyAndVerifyCheckout(ctx context.Context, source, dst, head string, queues, private []string, withheld *[]string, shares *checkShares, modules moduleSource, verify func(*filesystemSnapshot) error) error {
 	views := make([]string, len(queues))
 	for i, rel := range queues {
 		views[i] = filepath.Join(source, rel)
@@ -474,7 +478,7 @@ func copyPrivateCheckout(ctx context.Context, source, dst, head string, queues, 
 			return err
 		}
 	}
-	return snap.revalidateFull()
+	return verify(snap)
 }
 
 // ErrDesktopBriefChanged marks a regular file the desktop atomically

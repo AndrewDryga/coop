@@ -1507,6 +1507,18 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		channel, err = startTaskChannel(ctx, runner, spec.helperImage(client), spec.taskVolume, spec.RunID, spec.activityID, owner, server, dockerGate)
 		return err
 	}
+	var taskInputs *taskSnapshot
+	snapshotTasks := func() error {
+		inputs, err := snapshotWorkerTasks(nativeCtx, spec, workdir, artifacts.parent, privateMounts)
+		if err != nil {
+			return fmt.Errorf("prepare assigned task files: %w", err)
+		}
+		taskInputs = inputs
+		if inputs != nil {
+			tmpDirs = append(tmpDirs, inputs.paths...)
+		}
+		return nil
+	}
 	var earlyTasks *preparingTasks
 	if filtered != nil {
 		if spec.OnSetupStep != nil {
@@ -1529,12 +1541,12 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 				return startTasks(nativeCtx, runner, earlyTasks)
 			})
 		}
-		err = together(nativeCtx, steps...)
+		err = together(nativeCtx, append(steps, snapshotTasks)...)
 		if err == nil && spec.OnSetupStep != nil {
 			spec.OnSetupStep("mounts")
 		}
 	} else {
-		err = prepareFilesystem()
+		err = together(nativeCtx, prepareFilesystem, snapshotTasks)
 	}
 	spec.filesystem = admission
 	if stopFilesystemInterrupt != nil {
@@ -1756,13 +1768,12 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 			return -1, err
 		}
 	}
-	worker, err := prepareWorkerTaskFiles(spec, workdir, artifacts.parent, mounts, privateMounts)
-	if err != nil {
-		return -1, fmt.Errorf("prepare assigned task files: %w", err)
-	}
-	if worker != nil {
+	if taskInputs != nil {
+		worker, err := taskInputs.activate(mounts)
+		if err != nil {
+			return -1, fmt.Errorf("prepare assigned task files: %w", err)
+		}
 		mounts = append(withoutAbsentCovers(mounts, worker.mounts), worker.mounts...)
-		tmpDirs = append(tmpDirs, worker.snapshots...)
 		tmpDirs = append(tmpDirs, worker.draft)
 		pendingPersonal[worker.draft] = true
 		for _, m := range worker.mounts {
@@ -1784,14 +1795,14 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		var snapshots []string
 		if spec.workerShell {
 			active := filepath.Join(activeTaskState, spec.ActivityTask.ID)
-			protected, snapshots, err = snapshotRepositoryPaths(spec.executionWorkspace(), workdir, spec.RepoReadOnlyPaths, artifacts.parent, func(queue, rel string) bool {
+			protected, snapshots, err = snapshotRepositoryPaths(nativeCtx, spec.executionWorkspace(), workdir, spec.RepoReadOnlyPaths, artifacts.parent, func(queue, rel string) bool {
 				if queue == spec.gateCheckout.worker.queue && strings.HasPrefix(rel, active+"/") {
 					return false
 				}
 				return skipReviewTaskBulk(rel, nil)
 			})
 		} else {
-			protected, snapshots, err = repoReadOnlyPathMounts(spec.executionWorkspace(), workdir, spec.RepoReadOnlyPaths, artifacts.parent, spec.ReviewSubjects)
+			protected, snapshots, err = repoReadOnlyPathMounts(nativeCtx, spec.executionWorkspace(), workdir, spec.RepoReadOnlyPaths, artifacts.parent, spec.ReviewSubjects)
 		}
 		if err != nil {
 			return -1, err
@@ -3881,15 +3892,15 @@ func ValidCompanionName(name string) bool {
 // repoReadOnlyPathMounts mounts each path read-only from a private snapshot under artifactParent.
 // It also returns every directory it made, each snapshot's temporary parent and the tree inside it:
 // Run removes them afterwards and admits them as generated directories in a filtered launch.
-func repoReadOnlyPathMounts(repo, workdir string, paths []string, artifactParent string, subjectIDs []string) ([]Mount, []string, error) {
+func repoReadOnlyPathMounts(ctx context.Context, repo, workdir string, paths []string, artifactParent string, subjectIDs []string) ([]Mount, []string, error) {
 	subjects := make(map[string]bool, len(subjectIDs))
 	for _, id := range subjectIDs {
 		subjects[id] = true
 	}
-	return snapshotRepositoryPaths(repo, workdir, paths, artifactParent, func(_, rel string) bool { return skipReviewTaskBulk(rel, subjects) })
+	return snapshotRepositoryPaths(ctx, repo, workdir, paths, artifactParent, func(_, rel string) bool { return skipReviewTaskBulk(rel, subjects) })
 }
 
-func snapshotRepositoryPaths(repo, workdir string, paths []string, artifactParent string, skip func(string, string) bool) ([]Mount, []string, error) {
+func snapshotRepositoryPaths(ctx context.Context, repo, workdir string, paths []string, artifactParent string, skip func(string, string) bool) ([]Mount, []string, error) {
 	if artifactParent == "" {
 		return nil, nil, errors.New("read-only repository paths require a private artifact directory")
 	}
@@ -3966,7 +3977,7 @@ func snapshotRepositoryPaths(repo, workdir string, paths []string, artifactParen
 		}
 		snapshots = append(snapshots, snapshotParent)
 		snapshot := filepath.Join(snapshotParent, "tree")
-		copyErr := copySourceTree(snapshot, source, policy, func(rel string) bool {
+		copyErr := copySourceTreeContext(ctx, true, snapshot, source, policy, func(rel string) bool {
 			return skip(path, rel)
 		})
 		copyErr = errors.Join(copyErr, source.Close())

@@ -586,7 +586,7 @@ func TestReviewTaskQueueSnapshotPreservesSubjectEvidenceWithoutArchivedBulk(t *t
 			t.Fatal(err)
 		}
 	}
-	mounts, snapshots, err := repoReadOnlyPathMounts(repo, "/workspace", []string{queue}, t.TempDir(), []string{"review-subject"})
+	mounts, snapshots, err := repoReadOnlyPathMounts(t.Context(), repo, "/workspace", []string{queue}, t.TempDir(), []string{"review-subject"})
 	if err != nil || len(mounts) != 1 || len(snapshots) != 2 || snapshots[1] != mounts[0].Source {
 		t.Fatalf("task queue snapshot = %v, %v, %v; want the mounted tree listed beside its parent", mounts, snapshots, err)
 	}
@@ -637,7 +637,7 @@ func TestReviewTaskQueueSnapshotFitsTheBudgetWithoutBacklogAndArchiveBulk(t *tes
 	} {
 		write(rel)
 	}
-	mounts, snapshots, err := repoReadOnlyPathMounts(repo, "/workspace", []string{queue}, t.TempDir(), []string{"review-subject"})
+	mounts, snapshots, err := repoReadOnlyPathMounts(t.Context(), repo, "/workspace", []string{queue}, t.TempDir(), []string{"review-subject"})
 	if err != nil || len(mounts) != 1 {
 		t.Fatalf("a review over a queue whose bulk is backlog and archive = %v, %v; want it copied", mounts, err)
 	}
@@ -660,7 +660,7 @@ func TestReviewTaskQueueSnapshotFitsTheBudgetWithoutBacklogAndArchiveBulk(t *tes
 	for i := range maxSourceCopyEntries {
 		write(fmt.Sprintf("10_in_progress/current/artifacts/%d.txt", i))
 	}
-	_, _, err = repoReadOnlyPathMounts(repo, "/workspace", []string{queue}, t.TempDir(), []string{"review-subject"})
+	_, _, err = repoReadOnlyPathMounts(t.Context(), repo, "/workspace", []string{queue}, t.TempDir(), []string{"review-subject"})
 	if err == nil || !strings.Contains(err.Error(), "task queue "+queue) || !strings.Contains(err.Error(), fmt.Sprint(maxSourceCopyEntries)) {
 		t.Fatalf("a queue whose live tasks exceed the budget = %v; want a refusal naming the queue and the limit", err)
 	}
@@ -678,7 +678,7 @@ func TestRepoReadOnlyPathMountsRejectEscapeAndSymlink(t *testing.T) {
 	}
 	artifacts := t.TempDir()
 	for _, path := range []string{outside, queue, repo} {
-		if mounts, _, err := repoReadOnlyPathMounts(repo, "/workspace", []string{path}, artifacts, nil); err == nil || len(mounts) != 0 {
+		if mounts, _, err := repoReadOnlyPathMounts(t.Context(), repo, "/workspace", []string{path}, artifacts, nil); err == nil || len(mounts) != 0 {
 			t.Errorf("repoReadOnlyPathMounts(%q) = %#v, %v; want rejection", path, mounts, err)
 		}
 	}
@@ -690,7 +690,7 @@ func TestRepoReadOnlyPathMountsRejectAbsentDescendantWithoutCreatingIt(t *testin
 		t.Fatal(err)
 	}
 	queue := filepath.Join(repo, ".agent", "tasks")
-	mounts, _, err := repoReadOnlyPathMounts(repo, "/workspace", []string{queue}, t.TempDir(), nil)
+	mounts, _, err := repoReadOnlyPathMounts(t.Context(), repo, "/workspace", []string{queue}, t.TempDir(), nil)
 	if err == nil || !strings.Contains(err.Error(), "create the configured task queue") {
 		t.Fatalf("absent queue mounts = %#v, %v; want actionable rejection", mounts, err)
 	}

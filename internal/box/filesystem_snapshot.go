@@ -33,6 +33,17 @@ func captureSourceSnapshot(ctx context.Context, root string, profile fsfilter.Pr
 }
 
 func (scope snapshotScope) remembered(ctx context.Context, root string, profile fsfilter.Profile, grants []string, taskViews ...string) (snapshot *filesystemSnapshot, err error) {
+	return scope.rememberChecked(ctx, root, profile, grants, nil, taskViews...)
+}
+
+func (scope snapshotScope) rememberChecked(ctx context.Context, root string, profile fsfilter.Profile, grants []string, prior *filesystemSnapshot, taskViews ...string) (snapshot *filesystemSnapshot, err error) {
+	// Compare the actual new policy before saving it. Carrying over
+	// old inode flags here could mask a withdrawal during the copy.
+	if prior != nil {
+		if prior.root != root || prior.policy.Profile != profile || !slices.Equal(prior.taskViews, taskViews) || !prior.sourceOnly || !scope.sourceOnly {
+			return nil, admissionChange("")
+		}
+	}
 	err = withHiddenFilesLock(ctx, root, func() error {
 		var captureErr error
 		scope.gateCheckout = gateCheckoutForRoot(ctx, root)
@@ -46,6 +57,11 @@ func (scope snapshotScope) remembered(ctx context.Context, root string, profile 
 		snapshot, captureErr = scope.capture(root, profile, grants, nil, taskViews...)
 		if captureErr != nil {
 			return captureErr
+		}
+		if prior != nil {
+			if err := prior.checkRecapture(snapshot); err != nil {
+				return err
+			}
 		}
 		return snapshot.remember()
 	})
@@ -249,8 +265,8 @@ func (scope snapshotScope) capture(root string, profile fsfilter.Profile, grants
 			if f&fsfilter.Secret != 0 && s.origins[id].path == "" {
 				path := filepath.Join(root, rel)
 				origin := hiddenOrigin{path: rel, proof: proofAt(id, path)}
-				if earlier, ok := before.originAt(id, path); ok {
-					origin.path = earlier
+				if prior, ok := before[id]; ok && (prior.proof == "" || prior.proof == origin.proof) {
+					origin.path = prior.path
 				}
 				s.origins[id] = origin
 			}
@@ -340,8 +356,8 @@ func filesystemNamedFlags(root string, inventory *filesystemInventory, before re
 			}
 			f = flags[parent] & fsfilter.Secret
 			skip := suppressed[parent] || directory && name == ".git"
-			origin, remembered := before.originAt(id, filepath.Join(root, rel))
-			moved := remembered && origin != rel
+			prior, remembered := before[id]
+			moved := remembered && prior.path != rel && (prior.proof == "" || prior.proof == proofAt(id, filepath.Join(root, rel)))
 			if !skip {
 				switch {
 				case object.mode.IsRegular() && IsCoopignoreName(name) && isCoopignore(filepath.Join(root, rel)):
@@ -591,6 +607,10 @@ func (s *filesystemSnapshot) revalidateFull() error {
 	if err != nil {
 		return err
 	}
+	return s.checkRecapture(next)
+}
+
+func (s *filesystemSnapshot) checkRecapture(next *filesystemSnapshot) error {
 	if !maps.Equal(s.linkTargets, next.linkTargets) || !slices.Equal(s.policy.Entries, next.policy.Entries) || !slices.Equal(s.policy.Reserved, next.policy.Reserved) || !slices.Equal(s.policy.Ignored, next.policy.Ignored) {
 		return admissionChange("")
 	}
