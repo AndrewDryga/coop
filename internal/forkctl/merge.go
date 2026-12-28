@@ -1434,8 +1434,12 @@ func fastForward(repo, ws, name, from, head string) error {
 	if err != nil {
 		return err
 	}
+	if err := forkspace.WriteMergeCheckout(repo, name, forkspace.MergeCheckout{From: from, To: head}); err != nil {
+		return err
+	}
 	out, err := merge.CombinedOutput()
 	if err = forkspace.GitStalled(merge, err); err == nil {
+		_ = forkspace.RemoveMergeCheckout(repo, name) // the branch has moved, so one left over is never used
 		if elsewhere != "" {
 			ui.Warn("the fork's Git LFS files are in the project's .git/lfs, not in its lfs.storage (%s): co:op follows only the one in your global Git config, since a box can change the project's — copy .git/lfs/objects there before git lfs push",
 				ui.SafeInline(elsewhere))
@@ -1444,6 +1448,10 @@ func fastForward(repo, ws, name, from, head string) error {
 	}
 	if forkspace.GitOut(repo, "rev-parse", "HEAD") != from {
 		return fmt.Errorf("%s: the parent advanced during the merge — nothing landed; re-run to rebase onto the new HEAD", name)
+	}
+	if merge.ProcessState == nil || merge.ProcessState.Exited() {
+		// Git gave up by itself and says why below. Only a killed one leaves its record to the next merge.
+		_ = forkspace.RemoveMergeCheckout(repo, name)
 	}
 	if said := string(out); strings.Contains(said, "untracked working tree files would be") || strings.Contains(said, "would lose untracked files") {
 		// git status does not list an ignored file, so only git's own list names it.
@@ -1572,6 +1580,9 @@ func (c *Control) mergeSelected(repo, name string, all, force, yes bool, gate se
 	// Exit 3 (ExitCheckoutChanged) tells a tool that nothing ran and the person's checkout, not the
 	// fork, must change: the desktop app offers Merge again here rather than sending the fork back.
 	if gitTrackedDirty(repo) {
+		if refusal := interruptedCheckoutRefusal(repo); refusal != nil {
+			return ExitCheckoutChanged, refusal
+		}
 		refusal := ui.CommandFailed("Your working tree has uncommitted changes",
 			"Merging needs a clean working tree.", [2]string{"", "Commit or stash them, then merge again."})
 		refusal.ExitCode = ExitCheckoutChanged

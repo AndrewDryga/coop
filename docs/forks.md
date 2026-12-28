@@ -909,7 +909,9 @@ with `--force` if you accept it. co:op flags:
 A secret your branch already has doesn't block a fork that edits the same file. Your checkout can't
 have uncommitted changes to tracked files when you merge: the merge of an ordinary or isolated fork then exits `3`
 and changes nothing. An untracked or Git-ignored file
-stops the merge only when the fork adds a file at the same path.
+stops the merge only when the fork adds a file at the same path. If co:op was killed while it wrote
+the fork's files into your checkout, the next merge says so and shows the commands that finish it. Don't
+commit or stash those files.
 
 A merge takes only the branch named after the fork, and never deletes a fork that still has
 uncommitted changes or commits it did not take: on another branch, in a stash, or in a submodule
