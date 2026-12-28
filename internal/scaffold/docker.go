@@ -59,11 +59,12 @@ var toolSystemDeps = map[string][]string{
 // Elixir seeds hex + rebar so `mix deps.get` doesn't stop to prompt for them unattended.
 //
 // A box keeps only ~/.cache between runs, and these tools put the packages a project downloads
-// elsewhere: in the image's own tool folder, or in ~/.nuget. Each run would download them again,
+// elsewhere: in the image's own tool folder, ~/.nuget or ~/.yarn. Each run would download them again,
 // which a filtered or offline one may not be allowed to.
 var toolchainEnv = map[string][]string{
 	"golang":      {`GOMODCACHE=/home/node/.cache/go-mod`},
 	"ruby":        {`BUNDLE_PATH=/home/node/.cache/bundle`},
+	"yarn":        {`YARN_GLOBAL_FOLDER=/home/node/.cache/yarn`},
 	"dotnet":      {`NUGET_PACKAGES=/home/node/.cache/nuget`},
 	"dotnet-core": {`NUGET_PACKAGES=/home/node/.cache/nuget`},
 	"erlang": {
@@ -77,6 +78,11 @@ var toolchainPreinstall = map[string]string{
 	// The plugin puts the version in a download URL, where "/../" names another npm package, and the
 	// build runs the pnpm it got.
 	"pnpm": eachRelease("pnpm", "pnpm", ""),
+	// The plugin downloads Yarn 1 and older alone. Later releases are an npm package of Yarn's own, which
+	// has no install scripts. Installed where asdf looks for the version, asdf finds it there.
+	"yarn": eachRelease("yarn", "Yarn", `case $v in 0.*|1.*) ;; \
+      *) npm install --global --ignore-scripts --prefix ".asdf/installs/yarn/$v" "@yarnpkg/cli-dist@$v" || exit 1 ;; \
+      esac; `),
 }
 
 // eachRelease renders a loop that runs step for each version $v that .tool-versions pins for tool. A

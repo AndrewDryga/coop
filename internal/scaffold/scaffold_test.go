@@ -228,7 +228,7 @@ func runAsdfInstall(t *testing.T, toolVersions string) (out, home string, err er
 	if err := os.WriteFile(filepath.Join(home, ".tool-versions"), []byte(toolVersions), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	for tool, body := range map[string]string{"asdf": fakeAsdf, "nproc": "echo 1", "mix": "exit 0", "pnpm": "echo ran >> pnpm"} {
+	for tool, body := range map[string]string{"asdf": fakeAsdf, "nproc": "echo 1", "mix": "exit 0", "pnpm": "echo ran >> pnpm", "npm": `echo "$*" >> npm`} {
 		if err := os.WriteFile(filepath.Join(bin, tool), []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -252,7 +252,7 @@ exit 0`
 // npm and asdf's pnpm plugin read some versions as another package to download, and the build then runs
 // it. A box can write .tool-versions, so only a release number gets that far.
 func TestAsdfDockerfileRefusesAVersionThatIsNoRelease(t *testing.T) {
-	for _, tool := range []struct{ plugin, name string }{{"pnpm", "pnpm"}} {
+	for _, tool := range []struct{ plugin, name string }{{"pnpm", "pnpm"}, {"yarn", "Yarn"}} {
 		for _, tc := range []struct{ versions, refused string }{
 			{"https://example.com/x.tgz", "https://example.com/x.tgz"},
 			{"github:someone/repo", "github:someone/repo"},
@@ -284,6 +284,19 @@ func TestAsdfDockerfileRefusesAVersionThatIsNoRelease(t *testing.T) {
 		t.Errorf("install step for two releases: %v\n%s", err, out)
 	} else if _, err := os.Stat(filepath.Join(home, "pnpm")); err != nil {
 		t.Errorf("the build did not run pnpm once: %v", err)
+	}
+}
+
+// asdf's yarn plugin has Yarn 1 alone, and stopped the build of a project on Yarn 4. Later releases
+// come from npm, into the folder asdf looks for them in.
+func TestAsdfDockerfileInstallsYarnAfterVersionOne(t *testing.T) {
+	out, home, err := runAsdfInstall(t, "yarn 1.22.22 4.9.2\nnodejs 24.1.0\n")
+	if err != nil {
+		t.Fatalf("install step: %v\n%s", err, out)
+	}
+	got, _ := os.ReadFile(filepath.Join(home, "npm"))
+	if want := "install --global --ignore-scripts --prefix .asdf/installs/yarn/4.9.2 @yarnpkg/cli-dist@4.9.2\n"; string(got) != want {
+		t.Errorf("npm ran with %q, want %q", got, want)
 	}
 }
 
