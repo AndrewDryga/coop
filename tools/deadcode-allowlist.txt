@@ -37,7 +37,6 @@ internal/ui.Colored
 # The sessionsvc tests poll a worker once through the serial executor (production polls through
 # Connector.Run) and build its hello with the daemon's proven capabilities.
 internal/workerconnector.Connector.PollOnce
-internal/workerconnector.Executor.Execute
 internal/workerconnector.LiveCapabilities
 
 # The sessionsvc tests decode exported session evidence as strictly as a reader does.

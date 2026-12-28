@@ -25,6 +25,12 @@ func readOnlyCommand(command workerproto.Command) bool {
 	return err == nil && (request.Method == http.MethodGet || request.Method == http.MethodHead)
 }
 
+// invalidCommand reports a command the executor answers as failed without running anything.
+func invalidCommand(command workerproto.Command) bool {
+	_, err := workerproto.DecodeAPIRequest(command.Payload)
+	return err != nil || command.Validate() != nil
+}
+
 type ConnectorConfig struct {
 	Executor  *Executor
 	Hello     func(context.Context, time.Time) workerproto.WorkerHello
@@ -189,6 +195,7 @@ func (c *Connector) Run(ctx context.Context, interval time.Duration, onError fun
 	var queue []*pendingCommand
 	var mutationActive bool
 	var readsActive int
+	var answered bool // the last poll brought an invalid command, whose answer is ready to send
 	dispatch := func(command workerproto.Command) error {
 		digest, err := commandDigest(command)
 		if err != nil {
@@ -204,6 +211,12 @@ func (c *Connector) Run(ctx context.Context, interval time.Duration, onError fun
 			default:
 			}
 			return nil
+		}
+		if invalidCommand(command) {
+			// It needs no lane, so its answer does not wait for one behind a long command.
+			_, err := c.executor.Execute(ctx, command)
+			answered = answered || err == nil
+			return err
 		}
 		if waits.held(command.CommandID, c.now()) {
 			return nil
@@ -297,7 +310,13 @@ func (c *Connector) Run(ctx context.Context, interval time.Duration, onError fun
 				pollGap = interval
 			}
 			startNext()
-			timer.Reset(pollGap)
+			if answered {
+				// Sent now, like a finished command's result.
+				answered = false
+				timer.Reset(0)
+			} else {
+				timer.Reset(pollGap)
+			}
 		}
 	}
 }

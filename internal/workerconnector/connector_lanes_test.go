@@ -180,6 +180,36 @@ func TestConnectorReadBypassesSlowCommandAndPreservesMutationOrder(t *testing.T)
 	}
 }
 
+// An invalid command runs nothing, so its failed answer goes out on the next poll, at once, while a
+// mutation is still running and every read slot is taken.
+func TestAnInvalidCommandIsAnsweredBesideARunningMutation(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		api := &gatedCommandAPI{gates: map[string]chan struct{}{}}
+		commands := []workerproto.Command{laneCommand(1, http.MethodPost)}
+		for i := range commandReadSlots {
+			commands = append(commands, laneCommand(2+i, http.MethodGet))
+		}
+		for _, command := range commands {
+			api.gates[commandPath(command)] = make(chan struct{})
+		}
+		payload, kind := laneCommand(10, http.MethodPost), laneCommand(11, http.MethodPost)
+		payload.Payload, kind.Kind = json.RawMessage(`["shell"]`), "warm_cache"
+		answered := map[string]string{}
+		runCommandLanes(t, append(commands, payload, kind), api, func(poll workerproto.Poll, _ *workerproto.Response) {
+			for _, result := range poll.CommandResults {
+				answered[result.CommandID] = result.State
+			}
+		})
+		synctest.Wait()
+		if len(answered) != 2 || answered[payload.CommandID] != "failed" || answered[kind.CommandID] != "failed" {
+			t.Fatalf("answers beside the running commands = %v, want both invalid ones failed", answered)
+		}
+		if paths := api.paths(); len(paths) != 1+commandReadSlots {
+			t.Fatalf("local requests = %v, want only the valid commands", paths)
+		}
+	})
+}
+
 func TestReadOnlyCommandRequiresAValidatedReadRequest(t *testing.T) {
 	for _, fixture := range []struct {
 		payload  string

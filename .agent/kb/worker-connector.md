@@ -136,8 +136,8 @@ The traps the code does not make obvious:
   reconciliation or disappearance from the pending set, and resets on restart or a new identity.
   It does not reserve capacity and never treats an absent daemon operation as terminal proof.
 - **Slow commands do not serialize fleet reads.** Run owns one FIFO mutation lane and four
-  read slots for strictly decoded GET/HEAD requests. Invalid requests and every other method
-  remain in the mutation lane; placement-fence exemptions are not a read classification.
+  read slots for strictly decoded GET/HEAD requests. Every other valid method stays in the mutation
+  lane; placement-fence exemptions are not a read classification.
   Either lane can bypass a full sibling lane within the shared bounded queue. Polling remains
   live during source downloads, request preparation and response uploads. Only
   identical command redelivery renews its in-memory lease. Expiry cancels preparation and both
@@ -249,8 +249,9 @@ The traps the code does not make obvious:
 - **One command the worker does not know holds nothing else.** `Response.Validate` skips commands; the
   executor validates each and settles an unknown kind, another command version or a malformed payload
   as `failed` / `invalid_command`, journaled like any result, with the side to update in the detail. A
-  command with no usable id, key or lease (`answerable`) is only reported. An unknown field anywhere
-  still refuses the whole response: decoding stays strict.
+  command with no usable id, key or lease (`answerable`) is only reported. `Run` answers an invalid
+  command in `dispatch`, outside both lanes, so the answer does not wait behind a long mutation. An
+  unknown field anywhere still refuses the whole response: decoding stays strict.
 - **Event acknowledgements settle per session.** One refused acknowledgement does not stop the others.
   An event whose payload `publicActivityPayload` refuses crosses in its place with no payload, first in
   its batch, because a controller may require that kind's payload and refuses a batch whole (Ryker does
@@ -260,6 +261,7 @@ The traps the code does not make obvious:
 
 ## Changelog
 
+- 2026-12-28 — an invalid command is answered outside the lanes.
 - 2026-12-28 — a conflicting report stays unacknowledged on its own; its reason moved from a 409 body to a response header.
 - 2026-12-28 — a command the worker cannot run is answered as failed on its own instead of refusing the whole response.
 - 2026-12-28 — an activity event the worker cannot narrate crosses without its payload instead of holding its session (owner decision A).
