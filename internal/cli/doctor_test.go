@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -19,6 +20,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/box"
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/networkstate"
+	containerruntime "github.com/AndrewDryga/coop/internal/runtime"
 	"github.com/AndrewDryga/coop/internal/secretname"
 	"github.com/AndrewDryga/coop/internal/shadowpath"
 	"github.com/AndrewDryga/coop/internal/testutil/wait"
@@ -782,7 +784,9 @@ func TestDoctorNamesWhatStopsEveryLaunchHere(t *testing.T) {
 	report := &doctorReport{}
 	report.section(sectionClone).pass("ok")
 	reportLaunchProblems(report, launchProblems(cfg, repo))
-	noteDiskSpace(report, 1_200_000_000)
+	noteLowDisks(report, "/home/me", "", func(string) (uint64, int64, error) {
+		return 1, 1_200_000_000, nil
+	})
 	var code int
 	out := captureStderr(t, func() { code = report.print() })
 	assertDoctorLayout(t, out)
@@ -797,6 +801,81 @@ func TestDoctorNamesWhatStopsEveryLaunchHere(t *testing.T) {
 	}
 	if launchProblems(cfg, "") == nil {
 		t.Error("a broken mcp.json stops launches everywhere, but outside a project doctor said nothing")
+	}
+}
+
+// On Linux, Docker's data can be on a disk of its own, which fills up while the home disk does not.
+func TestDoctorNotesTheDiskThatHoldsDockersData(t *testing.T) {
+	const home, data = "/home/me", "/data/docker"
+	type disk struct {
+		device uint64
+		free   int64
+	}
+	full, other, roomy := disk{1, 1e9}, disk{2, 2e9}, disk{1, 5e11}
+	const homeNote = "Only 1.0 GB free on the disk that holds your home folder"
+	for name, test := range map[string]struct {
+		disks map[string]disk
+		want  []string
+	}{
+		"only Docker's disk is full": {map[string]disk{home: roomy, data: other}, []string{"Only 2.0 GB free on the disk that holds Docker's data in /data/docker"}},
+		"both disks are full":        {map[string]disk{home: full, data: other}, []string{homeNote, "Only 2.0 GB free on the disk that holds Docker's data in /data/docker"}},
+		"one full disk holds both":   {map[string]disk{home: full, data: {1, 9e8}}, []string{homeNote}}, // free space moved between the two reads
+		"Docker's disk is unknown":   {map[string]disk{home: full}, []string{homeNote}},
+		"both disks have room":       {map[string]disk{home: roomy, data: {2, 5e11}}, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			report := &doctorReport{}
+			noteLowDisks(report, home, data, func(path string) (uint64, int64, error) {
+				disk, ok := test.disks[path]
+				if !ok {
+					return 0, 0, fs.ErrNotExist
+				}
+				return disk.device, disk.free, nil
+			})
+			var got []string
+			for _, section := range report.sections {
+				for _, row := range section.rows {
+					got = append(got, row.label)
+				}
+			}
+			if !slices.Equal(got, test.want) {
+				t.Errorf("notes = %q, want %q", got, test.want)
+			}
+		})
+	}
+}
+
+func TestMeasureDiskNamesTheDevice(t *testing.T) {
+	root := t.TempDir()
+	first, free, err := measureDisk(root)
+	if err != nil || free <= 0 {
+		t.Fatalf("measureDisk = %d bytes, %v", free, err)
+	}
+	inside := filepath.Join(root, "inside")
+	if err := os.Mkdir(inside, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if second, _, err := measureDisk(inside); err != nil || second != first {
+		t.Fatalf("a folder on the same disk has device %d, want %d: %v", second, first, err)
+	}
+	if _, _, err := measureDisk(filepath.Join(root, "absent")); err == nil {
+		t.Fatal("a missing folder was measured")
+	}
+}
+
+// A daemon in a virtual machine names a folder of that machine, not one to measure here.
+func TestDoctorMeasuresDockersDataOnlyOnThisKernel(t *testing.T) {
+	info := containerruntime.DockerInfo{KernelVersion: "6.8.0-45-generic", DockerRootDir: "/data/docker"}
+	for _, test := range []struct{ kernel, root, want string }{
+		{"6.8.0-45-generic", "/data/docker", "/data/docker"},
+		{"6.8.0-49-generic", "/data/docker", ""},
+		{"6.8.0-45-generic", "", ""},
+		{"6.8.0-45-generic", "docker", ""},
+	} {
+		info.DockerRootDir = test.root
+		if got := dockerDataOnKernel(info, test.kernel); got != test.want {
+			t.Errorf("dockerDataOnKernel(%q, %q) = %q, want %q", test.root, test.kernel, got, test.want)
+		}
 	}
 }
 

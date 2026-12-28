@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	agents "github.com/AndrewDryga/coop/internal/agent"
@@ -22,6 +23,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/networkstate"
 	"github.com/AndrewDryga/coop/internal/project"
+	containerruntime "github.com/AndrewDryga/coop/internal/runtime"
 	"github.com/AndrewDryga/coop/internal/taskmcp"
 	"github.com/AndrewDryga/coop/internal/tasks"
 	"github.com/AndrewDryga/coop/internal/ui"
@@ -227,7 +229,7 @@ func (a *app) cmdDoctor(args []string) (int, error) {
 	}
 	doctorSSHHost(sshSection, original, sshRepo)
 	reportLaunchProblems(report, problems)
-	reportDiskSpace(report)
+	reportDiskSpace(report, localDockerData(a.rt))
 	reportSyncedSettings(report, a.cfg.BoxHome)
 	a.doctorReportOrphanBoxes(report, repo, withoutProject)
 	root, leftovers, err := box.LeftoverRunFolders(a.cfg, time.Now())
@@ -343,26 +345,74 @@ func reportLaunchProblems(report *doctorReport, problems []error) {
 // lowDiskSpace is the free space below which doctor speaks up: a first box image takes about 5 GB.
 const lowDiskSpace = 5_000_000_000
 
-// reportDiskSpace says when the disk that holds the home folder is nearly full. A Mac's container
-// runtime keeps its own disk there, and one that cannot grow stops every box with an error that
-// never mentions space.
-func reportDiskSpace(report *doctorReport) {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return
-	}
-	disk, err := forkspace.MeasureFilesystem(home)
-	if err != nil || disk.FreeBytes >= lowDiskSpace {
-		return
-	}
-	noteDiskSpace(report, disk.FreeBytes)
+// reportDiskSpace says when the disk that holds the home folder, or the one that holds Docker's
+// data, is nearly full. A Mac's container runtime keeps its own disk in the home folder, and one
+// that cannot grow stops every box with an error that never mentions space.
+func reportDiskSpace(report *doctorReport, dockerData string) {
+	home, _ := os.UserHomeDir()
+	noteLowDisks(report, home, dockerData, measureDisk)
 }
 
-func noteDiskSpace(report *doctorReport, free int64) {
-	report.section("Disk space").add(doctorRow{outcome: doctorNote,
-		label:  "Only " + ui.Bytes(uint64(free)) + " free on the disk that holds your home folder",
-		reason: "A box image takes about 5 GB, and a full disk can stop the container runtime and every running box.",
-		footer: "Free some disk space before you build or start a box."})
+// measureDisk is the disk that holds a folder, named by its device number, and its free bytes.
+func measureDisk(folder string) (device uint64, free int64, err error) {
+	var stat syscall.Stat_t
+	if err := syscall.Stat(folder, &stat); err != nil {
+		return 0, 0, err
+	}
+	disk, err := forkspace.MeasureFilesystem(folder)
+	return uint64(stat.Dev), disk.FreeBytes, err
+}
+
+// noteLowDisks measures each folder it is given a path for. Two folders on one disk get one note.
+func noteLowDisks(report *doctorReport, home, dockerData string, measure func(string) (device uint64, free int64, err error)) {
+	var noted []uint64
+	var section *doctorSection
+	for _, folder := range []struct{ path, holds string }{
+		{home, "your home folder"},
+		{dockerData, "Docker's data in " + dockerData},
+	} {
+		if folder.path == "" {
+			continue
+		}
+		device, free, err := measure(folder.path)
+		if err != nil || free >= lowDiskSpace || slices.Contains(noted, device) {
+			continue
+		}
+		noted = append(noted, device)
+		if section == nil {
+			section = report.section("Disk space")
+		}
+		section.add(doctorRow{outcome: doctorNote,
+			label:  "Only " + ui.Bytes(uint64(free)) + " free on the disk that holds " + folder.holds,
+			reason: "A box image takes about 5 GB, and a full disk can stop the container runtime and every running box.",
+			footer: "Free some disk space before you build or start a box."})
+	}
+}
+
+// localDockerData is the folder where a Docker daemon on this computer keeps images and containers,
+// or "" when there is none to measure here.
+func localDockerData(rt containerruntime.Runtime) string {
+	kernel, err := os.ReadFile("/proc/sys/kernel/osrelease")
+	if err != nil {
+		return "" // not Linux, so Docker runs in a virtual machine
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), orphanSweepTimeout)
+	defer cancel()
+	docker, err := containerruntime.InspectDocker(ctx, rt)
+	if err != nil {
+		return ""
+	}
+	defer docker.Close()
+	return dockerDataOnKernel(docker.Info(), strings.TrimSpace(string(kernel)))
+}
+
+// dockerDataOnKernel is the daemon's data folder when it runs on this kernel. One in a virtual
+// machine, such as Docker Desktop's, names a folder of that machine.
+func dockerDataOnKernel(info containerruntime.DockerInfo, kernel string) string {
+	if info.KernelVersion != kernel || !filepath.IsAbs(info.DockerRootDir) {
+		return ""
+	}
+	return info.DockerRootDir
 }
 
 // reportGoneCheckoutVolumes adds the Compose data volumes of the projects whose checkout has been

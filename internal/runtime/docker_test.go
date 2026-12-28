@@ -792,6 +792,20 @@ func TestBindDockerSaysWhenTheDaemonDoesNotAnswer(t *testing.T) {
 	}
 }
 
+func TestDockerInfoNamesTheDataFolder(t *testing.T) {
+	rt, _ := fixtureDocker(t, dockerFixture{})
+	d, err := BindDocker(t.Context(), rt, dockersock.ServeHandler(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"ID":"daemon","OSType":"linux","Architecture":"amd64","ServerVersion":"29","KernelVersion":"k","DockerRootDir":"/data/docker"}`)
+	})), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	if got := d.Info().DockerRootDir; got != "/data/docker" {
+		t.Fatalf("DockerRootDir = %q", got)
+	}
+}
+
 // The daemon's identity is GET /info on the bound socket, not a docker process. A daemon that
 // cannot say who it is, or answers with something that is not an identity, binds nothing.
 func TestDockerIdentityRequestRefusesBadAnswers(t *testing.T) {

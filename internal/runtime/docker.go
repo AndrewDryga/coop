@@ -43,6 +43,7 @@ type DockerInfo struct {
 	MemTotal                                               int64
 	ID, OSType, Architecture, ServerVersion, KernelVersion string
 	OperatingSystem, CgroupDriver, CgroupVersion           string
+	DockerRootDir                                          string // the daemon's data folder, as its own computer names it
 	SecurityOptions                                        []string
 }
 

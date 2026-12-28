@@ -5,6 +5,7 @@
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
 - **Keep an editor agent's work when someone else commits.** A commit by you or another agent, or co:op signing your commits, used to leave an editor or `coop shell` session's own commits and its finished task on hold in a private checkout. The session now continues from the new commit by itself: its commits land on top, the task completes, and its agent sees the project's latest files. Only a change to the same lines, or to a file the agent has edited and not committed, waits, and the thread says what to ask the agent. A message to an agent is also no longer refused with `could not reopen the private checkout` after someone committed between its replies.
+- `coop doctor` on Linux also notes a nearly full disk that holds Docker's data, when that is not the disk that holds your home folder.
 - **Find a broken project file during setup.** `coop init` beside a `.agent/project.yaml` that co:op cannot read now fails and names the problem. It used to report success, though no box could start.
 - **See everything `coop down` could not stop.** When it cannot stop both the services and a dev server or dependency that `coop up` started, it shows both reasons.
 - **Know that a runtime is missing.** `coop update` without Docker or Apple Container tells you to install one. It used to tell you to fix a build error.
