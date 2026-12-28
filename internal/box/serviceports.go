@@ -315,7 +315,7 @@ func writeServiceOverride(sp []ServicePort, workspace string, exposedRoots ...st
 	var b strings.Builder
 	b.WriteString("services:\n")
 	for _, svc := range order {
-		fmt.Fprintf(&b, "  %s:\n    ports:\n", svc)
+		fmt.Fprintf(&b, "  %s:\n    ports:\n", strconv.Quote(svc))
 		for _, p := range bySvc[svc] {
 			fmt.Fprintf(&b, "      - \"127.0.0.1:%d:%d\"\n", p.HostPort, p.ContainerPort)
 		}

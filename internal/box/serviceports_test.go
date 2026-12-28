@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"go.yaml.in/yaml/v3"
+
 	"github.com/AndrewDryga/coop/internal/project"
 	"github.com/AndrewDryga/coop/internal/runtime"
 )
@@ -242,8 +244,37 @@ func TestWriteServiceOverride(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s := string(data); !strings.Contains(s, "keycloak:") || !strings.Contains(s, `"127.0.0.1:28443:8443"`) {
+	if s := string(data); !strings.Contains(s, `"keycloak":`) || !strings.Contains(s, `"127.0.0.1:28443:8443"`) {
 		t.Errorf("override should pin the loopback publish:\n%s", s)
+	}
+}
+
+// Compose allows a service named 123 and reads its name as text only when it is quoted: unquoted, every
+// start stopped at "non-string key in services: 123".
+func TestServiceOverridesKeepANumericServiceNameText(t *testing.T) {
+	ports, cleanup, err := writeServiceOverride([]ServicePort{{Service: "123", ContainerPort: 80, HostPort: 28443}}, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cleanup()
+	shadow, _, err := writeServiceShadowOverride(nil, t.TempDir(), map[string][]serviceDecoy{"123": {{target: "/app/.env"}}}, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, path := range map[string]string{"ports": ports, "hidden files": shadow} {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var doc struct {
+			Services yaml.Node `yaml:"services"`
+		}
+		if err := yaml.Unmarshal(data, &doc); err != nil {
+			t.Fatal(err)
+		}
+		if key := doc.Services.Content[0]; key.Value != "123" || key.Tag != "!!str" {
+			t.Errorf("the %s override names the service %s %q, want text:\n%s", name, key.Tag, key.Value, data)
+		}
 	}
 }
 

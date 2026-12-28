@@ -10,6 +10,7 @@ import (
 	"path"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/AndrewDryga/coop/internal/forkspace"
@@ -382,7 +383,7 @@ func (s *serviceFilesystemStart) mountServiceGit(ctx context.Context, rt runtime
 		if err != nil {
 			return fmt.Errorf("prepare Git mounts for service %q: %w", name, err)
 		}
-		fmt.Fprintf(&b, "  %s:\n    volumes:\n", name)
+		fmt.Fprintf(&b, "  %s:\n    volumes:\n", strconv.Quote(name))
 		for _, target := range slices.Sorted(maps.Keys(targets)) {
 			t := targets[target]
 			fmt.Fprintf(&b, "      - type: bind\n        source: %q\n        target: %q\n        read_only: %t\n        bind: {create_host_path: false}\n", composeLiteral(filepath.Join(source, t.leaf)), composeLiteral(target), t.readOnly)
@@ -411,7 +412,7 @@ func (s *serviceFilesystemStart) mountServiceGit(ctx context.Context, rt runtime
 		labels.WriteString("services:\n")
 		stamp := serviceGitDefinition(base, s.git.inputs)
 		for _, name := range names {
-			fmt.Fprintf(&labels, "  %s:\n", name)
+			fmt.Fprintf(&labels, "  %s:\n", strconv.Quote(name))
 			labels.WriteString(serviceLabelsYAML(map[string]string{label: stamp}))
 		}
 		override := filepath.Join(dir, "coop-compose-git-labels.yml")

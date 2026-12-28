@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -494,7 +495,7 @@ func writeServiceShadowOverride(plans *shadowPlans, repo string, decoys map[stri
 			continue
 		}
 		sort.Slice(list, func(i, j int) bool { return list[i].target < list[j].target })
-		fmt.Fprintf(&b, "  %s:\n    volumes:\n", name)
+		fmt.Fprintf(&b, "  %s:\n    volumes:\n", strconv.Quote(name))
 		for _, d := range list {
 			source := decoyFile
 			if d.bindSource != "" {
