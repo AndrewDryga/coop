@@ -3,8 +3,10 @@ package workerconnector
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/AndrewDryga/coop/internal/workerproto"
 )
@@ -74,20 +76,41 @@ func TestAnEventTheWorkerCannotNarrateCrossesWithoutItsPayload(t *testing.T) {
 }
 
 // A controller may require a payload for some kinds and refuse the event without one, so the worker
-// says which event its session waits on.
+// says which event its session waits on. Only an answer that leaves the event out proves that: one
+// sent again because the controller could not be reached is nobody's refusal.
 func TestAnEventTheControllerWillNotTakeWithoutItsPayloadIsReported(t *testing.T) {
 	executor, api, _ := newOriginFixture(t)
 	api.events[0].Type, api.events[0].Payload = "preset.peer", json.RawMessage(`{"role":"private-role"}`)
 	bindStreamUnderOrigin(t, executor, eventStream{SessionRef: "waiting", PlacementGeneration: 1, CoopSessionID: "coop-session-1"})
-	if _, err := executor.collectActivity(context.Background(), maximumPollBytes); err != nil {
-		t.Fatalf("first send = %v", err)
+	down := errors.New("connection refused")
+	accepted := []workerproto.EventAcknowledgement{{SessionRef: "waiting", PlacementGeneration: 1, Sequence: 1}}
+	steps := []struct {
+		down error
+		acks []workerproto.EventAcknowledgement
+		want string
+	}{
+		{down: down, want: down.Error()},
+		{want: "the controller has not accepted event 1 (preset.peer) of session waiting, sent without its content"},
+		{down: down, want: down.Error()},
+		{acks: accepted},
 	}
-	batches, err := executor.collectActivity(context.Background(), maximumPollBytes)
-	if err == nil || err.Error() != "the controller has not accepted event 1 (preset.peer) of session waiting, sent without its content" {
-		t.Fatalf("second send = %v, want it reported", err)
+	step := 0
+	connector, err := NewConnector(ConnectorConfig{Executor: executor, Now: executor.now,
+		Hello: func(_ context.Context, clock time.Time) workerproto.WorkerHello { return hello(clock) },
+		Transport: pollTransportFunc(func(_ context.Context, poll workerproto.Poll) (workerproto.Response, error) {
+			if len(poll.EventBatches) != 1 || strings.Contains(string(poll.EventBatches[0].Events[0].Payload), "private-role") {
+				t.Errorf("poll %d sent %+v, want the event without its content", step, poll.EventBatches)
+			}
+			return workerproto.Response{Version: workerproto.Version, PollRef: poll.PollRef, ServerTime: executor.now(), EventAcknowledgements: steps[step].acks}, steps[step].down
+		})})
+	if err != nil {
+		t.Fatal(err)
 	}
-	if len(batches) != 1 || strings.Contains(string(batches[0].Events[0].Payload), "private-role") {
-		t.Fatalf("batches = %+v, want the event again without its content", batches)
+	for ; step < len(steps); step++ {
+		err, want := connector.PollOnce(t.Context()), steps[step].want
+		if want == "" && err != nil || want != "" && (err == nil || err.Error() != want) {
+			t.Fatalf("poll %d = %v, want %q", step, err, want)
+		}
 	}
 }
 

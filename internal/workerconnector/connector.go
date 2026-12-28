@@ -149,6 +149,7 @@ func (c *Connector) pollOnce(ctx context.Context, dispatch func(workerproto.Comm
 	// Event narration cannot delay commands or turn settlement. A failed
 	// acknowledgement remains replayable from the previous durable cursor.
 	pollErr = errors.Join(pollErr, c.executor.journal.acknowledgeEvents(response.EventAcknowledgements))
+	pollErr = errors.Join(pollErr, unacceptedWithheldEvents(poll.EventBatches, response.EventAcknowledgements))
 	return errors.Join(pollErr, c.repairAcknowledgement(ctx, entries))
 }
 

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -273,10 +274,6 @@ func (e *Executor) collectActivity(ctx context.Context, maximumBytes int) ([]wor
 					if len(batchEvents) > 0 {
 						break
 					}
-					if event.Sequence <= stream.LastPublishedSequence {
-						issues = errors.Join(issues, fmt.Errorf("the controller has not accepted event %d (%s) of session %s, sent without its content",
-							event.Sequence, event.Type, stream.SessionRef))
-					}
 				}
 			}
 			encoded, err := encodeWireJSON(event)
@@ -312,6 +309,27 @@ func (e *Executor) collectActivity(ctx context.Context, maximumBytes int) ([]wor
 		issues = errors.Join(issues, e.journal.advanceEventScan(lastScanned))
 	}
 	return batches, issues
+}
+
+// unacceptedWithheldEvents names the events of an answered poll that crossed without the content the
+// worker withheld and that the controller did not take: their session waits there. A withheld event
+// is always the first of its batch (collectActivity).
+func unacceptedWithheldEvents(batches []workerproto.EventBatch, accepted []workerproto.EventAcknowledgement) error {
+	var issues error
+	for _, batch := range batches {
+		var event workerproto.SessionEvent
+		if len(batch.Events) == 0 || slices.ContainsFunc(accepted, func(ack workerproto.EventAcknowledgement) bool {
+			return ack.SessionRef == batch.SessionRef && ack.PlacementGeneration == batch.PlacementGeneration && ack.Sequence >= batch.Events[0].Sequence
+		}) || json.Unmarshal(batch.Events[0].Payload, &event) != nil {
+			continue
+		}
+		// Every event of these kinds that the worker may narrate carries a payload.
+		if operatorActivityEvent(event.Type) && event.Payload == nil {
+			issues = errors.Join(issues, fmt.Errorf("the controller has not accepted event %d (%s) of session %s, sent without its content",
+				event.Sequence, event.Type, batch.SessionRef))
+		}
+	}
+	return issues
 }
 
 func operatorActivityEvent(kind string) bool {
