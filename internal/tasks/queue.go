@@ -624,7 +624,7 @@ func tasksListAll(repo string, rels []string, args []string, scope string) (int,
 	waits := queueIndex{}
 	queues := make([][]Item, len(roots))
 	for i, root := range roots {
-		items, err := ReadOpenTaskTree(root)
+		items, err := r.readQueue(root)
 		if err != nil {
 			return -1, err
 		}

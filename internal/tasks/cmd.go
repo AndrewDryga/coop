@@ -106,6 +106,21 @@ func parseListArgs(args []string) (listRequest, error) {
 // filtered reports a label or text filter, which shows every match uncapped.
 func (r listRequest) filtered() bool { return r.label != "" || r.text != "" }
 
+// readsArchive reports a request that needs every done task's title and labels: to print them all,
+// or to match them.
+func (r listRequest) readsArchive() bool {
+	return (r.all || r.filtered()) && (len(r.only) == 0 || slices.Contains(r.only, StateDone))
+}
+
+// readQueue reads the queue at root for this request. An archive it needs in full is read then, with
+// the queue's folders open and several at a time, not one by one as each done task prints.
+func (r listRequest) readQueue(root string) ([]Item, error) {
+	if r.readsArchive() {
+		return ReadTaskTree(root)
+	}
+	return ReadOpenTaskTree(root)
+}
+
 // matches reports whether t passes the label and text filters. Tasks and backlog ideas share it.
 func (r listRequest) matches(t Item) bool {
 	if r.label != "" && !slices.ContainsFunc(t.Labels, func(l string) bool { return strings.EqualFold(l, r.label) }) {
@@ -3938,7 +3953,7 @@ func tasksFolderList(root string, all bool, only ...string) (int, error) {
 
 // listTasks is tasksFolderList for the whole request, its label and text filters included.
 func listTasks(root string, r listRequest) (int, error) {
-	items, err := ReadOpenTaskTree(root)
+	items, err := r.readQueue(root)
 	if err != nil {
 		return -1, err
 	}
@@ -4925,7 +4940,7 @@ func tasksFolderLint(root string) (int, error) {
 func taskIDsIn(roots []string) (map[string]bool, error) {
 	ids := map[string]bool{}
 	for _, root := range roots {
-		items, err := ReadTaskTree(root)
+		items, err := readTaskTree(root, TaskStates...) // the ids alone: the lint reads each task itself
 		if err != nil {
 			return nil, err
 		}
