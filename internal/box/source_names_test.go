@@ -1,0 +1,213 @@
+package box
+
+import (
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+)
+
+func spelledIn(t *testing.T, dir, name string) string {
+	t.Helper()
+	entries, err := os.ReadDir(filepath.Join(dir, filepath.Dir(name)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var found []string
+	for _, entry := range entries {
+		if strings.EqualFold(entry.Name(), filepath.Base(name)) {
+			found = append(found, entry.Name())
+		}
+	}
+	return strings.Join(found, " ")
+}
+
+// A disk that folds letter case opens either spelling, so only the folder
+// listing shows a rename. The file must keep syncing under the new name.
+func TestSourceWatchCaseOnlyRename(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		toHost, saved bool
+	}{{"host", false, false}, {"host and a save", false, true}, {"work", true, false}, {"work and a save", true, true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			host, work, stage, _ := sourcePair(t)
+			if !foldsCase(filepath.Join(host, "source")) {
+				t.Skip("requires a disk that folds letter case")
+			}
+			e := seedSourcePair(t, host, work, stage)
+			e.editor, e.conflicts = true, map[string]bool{}
+			w := sourceWatch{edits: e, last: e.first, pending: map[string]bool{}}
+			_, indexes, err := e.observeIndexes(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			scan := func(from, to, want string) {
+				t.Helper()
+				for range 2 { // the second scan settles names this one wrote
+					if err := w.exchange(t.Context()); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if len(e.conflicts) != 0 || len(w.pending) != 0 {
+					t.Fatalf("held: %v %v", e.conflicts, w.pending)
+				}
+				assertSource(t, from, "source", want)
+				assertSource(t, to, "source", want)
+			}
+			from, to := host, work
+			if tc.toHost {
+				from, to = work, host
+			}
+			want := "start"
+			if err := os.Rename(filepath.Join(from, "source"), filepath.Join(from, "Source")); err != nil {
+				t.Fatal(err)
+			}
+			if tc.saved {
+				want = "renamed and saved"
+				putHostFile(t, from, "Source", want, 0644)
+			}
+			scan(from, to, want)
+			for _, dir := range []string{host, work} {
+				if got := spelledIn(t, dir, "source"); got != "Source" {
+					t.Fatalf("spelled %q", got)
+				}
+			}
+			putHostFile(t, to, "Source", "reply", 0644)
+			scan(to, from, "reply")
+			putHostFile(t, from, "Source", "again", 0644)
+			scan(from, to, "again")
+			before := e.Common["source"]
+			if err := w.scan(t.Context()); err != nil || w.transferred || e.Common["source"] != before {
+				t.Fatal("an idle scan moved the file again", err)
+			}
+			// The saved baseline must still know the file, also when it is renamed back.
+			e.close()
+			again, err := openSourceEdits(t.Context(), host, work, stage, nil, nil, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(again.close)
+			again.editor = true
+			if err := os.Rename(filepath.Join(from, "Source"), filepath.Join(from, "SOURCE")); err != nil {
+				t.Fatal(err)
+			}
+			putHostFile(t, from, "SOURCE", "parked", 0644)
+			stop, err := again.watch(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := stop(); err != nil || len(again.conflicts) != 0 {
+				t.Fatal(err, again.conflicts)
+			}
+			assertSource(t, to, "source", "parked")
+			if got := spelledIn(t, to, "source"); got != "SOURCE" {
+				t.Fatalf("spelled %q after a resume", got)
+			}
+			if err := os.Remove(filepath.Join(to, "SOURCE")); err != nil {
+				t.Fatal(err)
+			}
+			stop, err = again.watch(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := stop(); err != nil {
+				t.Fatal(err)
+			}
+			if got := spelledIn(t, from, "source"); got != "" {
+				t.Fatalf("a deletion left %q", got)
+			}
+			if _, now, err := again.observeIndexes(t.Context()); err != nil || !reflect.DeepEqual(now, indexes) {
+				t.Fatal("changed a Git index", err)
+			}
+		})
+	}
+}
+
+// Two different new spellings, or a folder's, are not mirrored. The bytes
+// still sync, and an overlapping edit still keeps both versions.
+func TestSourceWatchCompetingCaseRenames(t *testing.T) {
+	host, work, stage, _ := sourcePair(t)
+	if !foldsCase(filepath.Join(host, "source")) {
+		t.Skip("requires a disk that folds letter case")
+	}
+	e := seedSourcePair(t, host, work, stage)
+	e.editor, e.conflicts = true, map[string]bool{}
+	w := sourceWatch{edits: e, last: e.first, pending: map[string]bool{}}
+	for _, move := range [][3]string{{host, "source", "Source"}, {work, "source", "SOURCE"}, {host, "src", "Src"}} {
+		if err := os.Rename(filepath.Join(move[0], move[1]), filepath.Join(move[0], move[2])); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exchange := func() {
+		t.Helper()
+		if err := w.exchange(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exchange()
+	if a, b, c := spelledIn(t, host, "source"), spelledIn(t, work, "source"), spelledIn(t, work, "src"); a != "Source" || b != "SOURCE" || c != "src" {
+		t.Fatalf("spelled %q, %q and %q", a, b, c)
+	}
+	putHostFile(t, host, "Source", "host", 0644)
+	putHostFile(t, host, "Src/draft", "folder", 0644)
+	exchange()
+	assertSource(t, work, "SOURCE", "host")
+	assertSource(t, work, "src/draft", "folder")
+	putHostFile(t, host, "Source", "one", 0644)
+	putHostFile(t, work, "SOURCE", "two", 0644)
+	exchange()
+	if !e.conflicts["source"] || len(e.conflicts) != 1 {
+		t.Fatalf("conflicts %v", e.conflicts)
+	}
+	assertSource(t, host, "Source", "one")
+	assertSource(t, work, "SOURCE", "two")
+	putHostFile(t, work, "SOURCE", "one", 0644)
+	exchange()
+	if len(e.conflicts) != 0 {
+		t.Fatalf("a settled conflict stayed: %v", e.conflicts)
+	}
+}
+
+// A rename into a hidden name must not carry the file or the name.
+func TestSourceWatchCaseRenameIntoHiddenName(t *testing.T) {
+	host, work, stage, _ := sourcePair(t)
+	if !foldsCase(filepath.Join(host, "source")) {
+		t.Skip("requires a disk that folds letter case")
+	}
+	putHostFile(t, host, ".coopignore", "Source\n", 0600)
+	e := seedSourcePair(t, host, work, stage)
+	e.editor, e.conflicts = true, map[string]bool{}
+	w := sourceWatch{edits: e, last: e.first, pending: map[string]bool{}}
+	if err := os.Rename(filepath.Join(host, "source"), filepath.Join(host, "Source")); err != nil {
+		t.Fatal(err)
+	}
+	putHostFile(t, host, "Source", "hidden now", 0644)
+	if err := w.exchange(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	assertSource(t, work, "source", "start")
+	if got := spelledIn(t, work, "source"); got != "source" {
+		t.Fatalf("spelled %q", got)
+	}
+}
+
+// Names that differ only in case are two files where the disk says so.
+func TestSourceNamesNeedOneEntry(t *testing.T) {
+	host, work, stage, _ := sourcePair(t)
+	e := seedSourcePair(t, host, work, stage)
+	e.Common["other-Name"] = sourceVersion{"sum", 0644}
+	putHostFile(t, host, "other-name", "second", 0644)
+	putHostFile(t, work, "other-name", "second", 0644)
+	if foldsCase(filepath.Join(host, "source")) {
+		if got := e.sharedName("other-name"); got != "other-Name" {
+			t.Fatalf("folding disk: %q", got)
+		}
+		return
+	}
+	e.authority.profile.Fold = true
+	e.folded = nil
+	if got := e.sharedName("other-name"); got != "other-name" {
+		t.Fatalf("joined two files: %q", got)
+	}
+}

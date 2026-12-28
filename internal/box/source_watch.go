@@ -427,6 +427,7 @@ func (w *sourceWatch) exchange(ctx context.Context) error {
 	for _, name := range names {
 		delete(w.pending, name)
 		delete(w.edits.conflicts, name)
+		delete(w.edits.conflicts, w.edits.sharedName(name))
 	}
 	if w.edits.service != nil {
 		for _, name := range result.Private {
@@ -448,6 +449,7 @@ func (w *sourceWatch) exchange(ctx context.Context) error {
 				w.pending[name] = true
 				continue
 			}
+			name = w.edits.listedName(name)
 			stamp := w.last[name]
 			stamp[dst] = file.stamp
 			if stamp == [2]sourceStamp{} {

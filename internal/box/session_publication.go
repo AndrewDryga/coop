@@ -226,6 +226,7 @@ func (e *sourceEdits) prepareSession(ctx context.Context, initial, declined stri
 	// files held during a Git transition and any overlapping edits.
 	for _, set := range []map[string]bool{e.pending, e.conflicts} {
 		for name := range set {
+			name = e.sharedName(name)
 			review := !e.authority.allows(name)
 			if review && !e.authority.eligible(name, true) {
 				continue

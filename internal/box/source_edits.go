@@ -236,10 +236,13 @@ type saveRecord struct {
 	// advance the last shared version.
 	Original map[string]sourceVersion
 	Outside  map[string]bool
-	Host     localGitBase
-	Incoming *localPublication
-	Follow   *sessionFollow `json:",omitempty"`
-	Replayed string         `json:",omitempty"` // see GateCheckout.ReplayedCommit
+	Replayed string `json:",omitempty"` // see GateCheckout.ReplayedCommit
+	// The last name both folders list for a file whose spelling is no
+	// longer its key in Common. See sharedName.
+	Respelled map[string]string `json:",omitempty"`
+	Host      localGitBase
+	Incoming  *localPublication
+	Follow    *sessionFollow `json:",omitempty"`
 }
 
 type sourceEdits struct {
@@ -259,6 +262,8 @@ type sourceEdits struct {
 	first          sourceCensus
 	conflicts      map[string]bool
 	pending        map[string]bool
+	folded         map[string]string // sharedName's index of Common, built on demand
+	respelled      bool              // Respelled has a change to save
 	views, private []string
 }
 
@@ -275,6 +280,7 @@ func (e *sourceEdits) close() {
 }
 
 func (e *sourceEdits) save() error {
+	e.folded = nil // every change to Common ends here
 	body, err := json.Marshal(e.saveRecord)
 	if err != nil {
 		return err
@@ -424,7 +430,7 @@ func openSourceBaseline(ctx context.Context, host, work, stage string, views, pr
 			!(previous.following && previous.authority.eligible(name, true) && e.authority.eligible(name, true)) {
 			return false
 		}
-		e.Common[name] = previous.Common[name]
+		e.Common[name] = previous.Common[previous.sharedName(name)]
 		return true
 	}
 	// Match sourceCensus.walk. A populated child keeps its own index and
@@ -665,13 +671,28 @@ func (e *sourceEdits) reconcileAt(ctx context.Context, names []string, observed 
 	}
 	next := maps.Clone(e.Common)
 	outside := maps.Clone(e.Outside)
+	allowed := func(name string) bool {
+		return (e.service == nil || e.service.covers(name)) && e.authority.allows(name) && now.allows(name)
+	}
+	names = slices.Clone(names)
+	spellings := map[string][]string{}
+	for i, name := range names {
+		if shared := e.sharedName(name); shared != name {
+			spellings[shared], names[i] = append(spellings[shared], name), shared
+		}
+	}
 	for _, name := range slices.Compact(slices.Sorted(slices.Values(names))) {
 		if err := ctx.Err(); err != nil {
 			return result, err
 		}
-		if e.service != nil && !e.service.covers(name) || !e.authority.allows(name) || !now.allows(name) || hasNestedStore(e.roots[0], name) || hasNestedStore(e.roots[1], name) {
+		others := spellings[name]
+		if !allowed(name) || slices.ContainsFunc(others, func(at string) bool { return !allowed(at) }) || hasNestedStore(e.roots[0], name) || hasNestedStore(e.roots[1], name) {
 			result.Private = append(result.Private, name)
 			continue
+		}
+		// A service's mounted single file keeps the name its mount has.
+		if len(others) != 0 && e.service == nil {
+			e.respell(name, e.mirrorSpelling(name, allowed, func() bool { return e.matchesGit(ctx, observed) }))
 		}
 		a, ok := e.readEdit(e.roots[0], name)
 		if !ok {
@@ -693,6 +714,9 @@ func (e *sourceEdits) reconcileAt(ctx context.Context, names []string, observed 
 				outside[name] = true
 			}
 			next[name] = sourceVersion{a.sha256, a.mode}
+			if !a.exists {
+				e.respell(name, path.Base(name))
+			}
 			continue
 		case a.matches(base.Sum, base.Mode):
 		case b.matches(base.Sum, base.Mode):
@@ -714,6 +738,9 @@ func (e *sourceEdits) reconcileAt(ctx context.Context, names []string, observed 
 			return result, errors.Join(err, e.saveVersions(next, outside))
 		}
 		next[name] = sourceVersion{from.sha256, from.mode}
+		if !from.exists {
+			e.respell(name, path.Base(name))
+		}
 		if dst == 0 {
 			result.Sent = append(result.Sent, name)
 		} else {
@@ -733,13 +760,14 @@ func (e *sourceEdits) reconcileAt(ctx context.Context, names []string, observed 
 }
 
 func (e *sourceEdits) saveVersions(next map[string]sourceVersion, outside map[string]bool) error {
-	if !maps.Equal(next, e.Common) {
+	if e.respelled || !maps.Equal(next, e.Common) {
 		old, prior := e.Common, e.Outside
 		e.Common, e.Outside = next, outside
 		if err := e.save(); err != nil {
 			e.Common, e.Outside = old, prior
 			return err
 		}
+		e.respelled = false
 	}
 	return nil
 }

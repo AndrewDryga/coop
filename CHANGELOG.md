@@ -4,6 +4,7 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- **Rename a file by letter case only.** On a Mac disk, renaming `readme.md` to `README.md` and editing it used to stop that file from syncing with an editor agent for the rest of the session. The new name and later saves now reach both sides.
 - **Read a large repository's status sooner.** `coop status --json` keeps a slow search of the history for the commits that closed done tasks, and the next command reads only the commits since. With 300,000 commits a repeated read takes 0.06 seconds instead of about 1.
 - **See a new repository's branch.** `coop status --json` now names `branch` before the first commit and marks it `unborn`. The Mac app says **No commits yet** there and doesn't offer **Push**.
 - **List every matching task past one that cannot be read.** `coop tasks ls` with a search, a label or `--all` now prints the finished tasks after a damaged one too, then names the damaged one.
