@@ -4835,6 +4835,18 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         });
         send(cx, Vec::new());
     }
+    let pressed = press_drawn(cx, "branch open in editor").await;
+    let simulated = window
+        .update(cx, |s, _, _| {
+            let notices = [&s.toast, &s.toast_next].map(|t| t.as_ref().map(|t| t.text.as_ref()));
+            let said = notices.into_iter().flatten().any(|text| text.starts_with("Simulated data. On this Mac this opens dispatch in "));
+            if !said {
+                println!("      editor notices: {notices:?}");
+            }
+            said
+        })
+        .unwrap_or(false);
+    check("a clean demo branch shows Open in editor and simulates the action", pressed && simulated);
     // While an update from the remote runs, the push menu still lists Sign and push, disabled like
     // Sign: a press leaves the menu open and starts nothing.
     let _ = window.update(cx, |s, _, cx| {

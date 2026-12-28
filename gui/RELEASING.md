@@ -19,6 +19,9 @@ Before a tag, run `make desktop-test` on a Mac with a display, and check that th
 workflow passed on `main`. The workflow runs the unit tests and builds the image on a hosted
 runner. It does not run the window self-test, whose click and typing checks fail there.
 
+Run `make readme-shots-check` before tagging. If the desktop has changed, [refresh the
+README gallery](README.md#readme-screenshots) and review the captions against the new images.
+
 ## Checking a release on another Mac
 
 Run this on a Mac that has never had the app or co:op's images, or in a new user account, and

@@ -112,21 +112,22 @@ ask it to find out why a CSV export failed, write up a task and delegate the fix
 
 #### A tour of the Mac app
 
-Start with **Overview** to see which agents are running and what needs your attention.
-These screenshots use demo projects. Click any image to see it full size.
+Start with Overview to see which agents are running and what needs your attention.
+These screenshots show the Mac app with sample projects. Click any image to see it full size.
 
-[![Overview with Answer, Sign and Review buttons, running agents and account limits](.github/assets/overview.png)](.github/assets/overview.png)
+[![Overview showing approvals, running agents, network traffic and account limits](.github/assets/overview.png)](.github/assets/overview.png)
 
-| [![Task board with running and blocked work](.github/assets/tasks.png)](.github/assets/tasks.png) | [![Claude, Codex and Grok accounts and usage limits](.github/assets/accounts.png)](.github/assets/accounts.png) |
+| [![Task board with running and blocked work](.github/assets/tasks.png)](.github/assets/tasks.png) | [![Needs you with approvals, questions, fork reviews and unsigned commits](.github/assets/needs-you.png)](.github/assets/needs-you.png) |
 | --- | --- |
-| **Tasks** · Follow work across projects and see which decisions need you. | **Accounts** · Compare limits and reset times across providers and accounts. |
-| [![Fork summary with commits and changed files](.github/assets/fork.png)](.github/assets/fork.png) | [![Unpushed commits with Sign and Push controls](.github/assets/branch.png)](.github/assets/branch.png) |
+| **Tasks** · Follow work across projects and see which tasks are blocked. | **Needs you** · Answer questions, approve access and sign commits. |
+| [![Fork summary with steps to try the change and three reviewed tasks](.github/assets/fork.png)](.github/assets/fork.png) | [![Three unsigned commits above a Super Agent conversation about which forks can merge](.github/assets/branch.png)](.github/assets/branch.png) |
 | **Review** · Read the agent's summary and check the changes before merging. | **Git** · See which commits are still local, sign them and push when you're ready. |
-| [![Agent boxes and database services grouped by project](.github/assets/boxes.png)](.github/assets/boxes.png) | [![Network map of connections from each box](.github/assets/network.png)](.github/assets/network.png) |
-| **Boxes** · See how much CPU and memory your agents, Postgres and Redis are using. | **Network** · See which sites each box reached and which connections the filter blocked. |
+| [![A preset with a lead agent, three helpers and a fallback model](.github/assets/loadout.png)](.github/assets/loadout.png) | [![Claude and Codex accounts with usage limits and reset times](.github/assets/accounts.png)](.github/assets/accounts.png) |
+| **Loadout** · Choose the presets, skills, MCP servers, secrets and SSH keys your agents can use. | **Accounts** · Compare usage limits and reset times for each account. |
+| [![Agent boxes, a running dev server and database services grouped by project](.github/assets/boxes.png)](.github/assets/boxes.png) | [![Network map of allowed and blocked connections beside the connection log](.github/assets/network.png)](.github/assets/network.png) |
+| **Boxes** · See how much CPU and memory your agents, Postgres and Redis are using. | **Network** · See which sites each box reached and which the filter blocked. |
 
-In **Loadout**, choose the presets, skills, MCP servers, secrets and SSH keys your agents
-can use. To try a change in a running app, open [a development preview](#your-projects-tools-and-services).
+To try a change in a running app, open [a development preview](#your-projects-tools-and-services).
 
 ## Install
 

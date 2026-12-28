@@ -63,7 +63,7 @@ and skips the real project, account, network and container readers.
 
 | Key | Does |
 | --- | --- |
-| ctrl-1 to ctrl-8 | Overview, Needs you, Tasks, Review, Secrets, Network, Boxes, Accounts |
+| ctrl-1 to ctrl-8 | Overview, Needs you, Tasks, Review, Loadout, Network, Boxes, Accounts |
 | cmd-[ and cmd-] | Go back and forward |
 | cmd-j | Ask the project agent |
 | cmd-p | Go to a project, fork, task or command tab by typing, or run a command |
@@ -1419,6 +1419,17 @@ when the app starts.
 
 `run` also builds a local history reader with the Go toolchain used by co:op.
 The first build compiles about 400 crates and writes about 1.5 GB to `gui/target`.
+
+## README screenshots
+
+From the repository root, run `make readme-shots` on a Retina Mac with `jq` and
+at least 1600 × 980 points available. It builds the app, renders the views with
+sample projects in a temporary home and checks every frame before replacing
+the gallery in `.github/assets/`. Review the images and captions together.
+
+`make readme-shots-check` checks the links, PNGs and desktop source fingerprint
+without starting the app. It flags even a source change with no visible effect.
+The charts, clocks and sample agents move between captures.
 
 ## Checking it
 

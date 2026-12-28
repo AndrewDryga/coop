@@ -16,6 +16,12 @@ From `gui/`, `cargo build --locked` followed by
 `target/debug/coop-gui --selftest` drives the hidden macOS window. Set
 `COOP_GUI_SNAPS` to an existing directory to inspect the rendered checkpoints.
 
+The [README gallery](rules/readme-shots-use-current-app.md) uses that same Shell.
+`--demo` supplies sample data, while `--shot` draws the window contents without
+macOS window controls. A render error can print a message and still exit zero.
+Use a fresh directory and check the output size. AppKit can shrink a window to
+fit the screen.
+
 Cargo enables `shots` by default. The packaged binary uses
 `--release --no-default-features`. Rust type-checks the `COOP_GUI_TASKS` handlers
 in both builds, even when a handler only runs during a screenshot. See
@@ -1267,6 +1273,7 @@ Loadout selects a native provider or a model server. Account and effort
 live together in the options menu for leads and Codex helpers.
 
 ## Changelog
+- 2026-12-27 — Traced the native README captures and the demo branch's editor action.
 - 2026-12-27 — Checked fresh project conversations, a refused reset and a queued prompt.
 - 2026-12-27 — Scoped project conversations and checked All Projects exclusions, old replies and automatic fork ownership.
 - 2026-12-27 — Checked task ordering, label filters, saved plans and the

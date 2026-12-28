@@ -126,6 +126,7 @@ updated: <YYYY-MM-DD>                # last edit
 - [docs-one-word-per-thing](docs-one-word-per-thing.md) — one term for each thing across the README, docs, help text and messages; the table of terms to use and the words they replace
 - [docs-pages-live-in-one-menu](docs-pages-live-in-one-menu.md) — every public docs page has one entry in the one menu, and published docs are linked on the site, never as a detour to GitHub
 - [docs-describe-the-current-product](docs-describe-the-current-product.md) — README and guides describe the product as it is today; what only older releases need stays in code, MIGRATING.md or CHANGELOG.md
+- [readme-shots-use-current-app](readme-shots-use-current-app.md) — capture the README gallery with the current Mac build and check for drift before release
 - [site-external-links-nofollow](site-external-links-nofollow.md) — every link off coop.dryga.com opens in a new tab with rel="nofollow noopener"; the site generator (tools/gendocs) adds both, never the page by hand
 - [site-ryker-product-link](site-ryker-product-link.md) — website Ryker links point to https://ryker.emisar.dev
 - [site-emisar-production-pitch](site-emisar-production-pitch.md) — connect unattended sandbox work to controlled access to real production environments when promoting Emisar

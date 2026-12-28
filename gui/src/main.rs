@@ -221,7 +221,6 @@ fn window_keys() -> Vec<KeyBinding> {
         KeyBinding::new("ctrl-2", GoNeeds, None),
         KeyBinding::new("ctrl-3", GoTasks, None),
         KeyBinding::new("ctrl-4", GoReview, None),
-        // In the sidebar's order: Secrets is above Network.
         KeyBinding::new("ctrl-5", GoLoadout, None),
         KeyBinding::new("ctrl-6", GoNetwork, None),
         KeyBinding::new("ctrl-7", GoBoxes, None),
@@ -757,7 +756,7 @@ OPTIONS
                     the window, for real, and print what was printed
 
 KEYS
-  ctrl-1 to 8       Overview, Needs you, Tasks, Review, Secrets, Network, Boxes,
+  ctrl-1 to 8       Overview, Needs you, Tasks, Review, Loadout, Network, Boxes,
                     Accounts
   cmd-[ and cmd-]   back and forward
   cmd-j             ask the Super Agent

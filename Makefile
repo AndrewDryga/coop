@@ -51,6 +51,12 @@ desktop-test: desktop-unit ## Desktop unit tests, the window self-test on simula
 	@cd gui && $(DESKTOP_ENV) cargo build --locked && ./target/debug/coop-gui --selftest
 	@VERSION="$(VERSION)" gui/package.sh app
 
+readme-shots: ## Capture the README gallery from the current desktop app (Retina Mac)
+	@$(DESKTOP_ENV) gui/readme-shots.sh
+
+readme-shots-check: ## Check the gallery against its desktop sources and linked PNGs without opening a window
+	@gui/readme-shots.sh --check
+
 desktop-dmg: ## Build the desktop disk image with an Applications shortcut, signed ad hoc for this Mac (macOS)
 	@VERSION="$(VERSION)" gui/package.sh dmg
 
@@ -610,7 +616,7 @@ help: ## List targets
 .PHONY: deadcode install-deadcode live-qualification
 .PHONY: install-npm npm-audit install-shellcheck install-trivy image-vuln build install test test-minimal-path cover fmt-check lint install-staticcheck govulncheck-version vuln shellcheck snapshot doctor docs docs-check align rules-check build-all race check provider-scripted-e2e live-process-control provider-live-e2e provider-live-e2e-all provider-resume-live-e2e provider-resume-live-e2e-all provider-network-live-e2e provider-network-live-e2e-all provider-loop-live-e2e provider-loop-live-e2e-all provider-consult-live-e2e provider-consult-live-e2e-all acp-scripted-e2e acp-e2e review-writes-e2e native-roles-e2e skills-e2e mcp-e2e box-runtime-e2e task-channel-e2e private-folders-e2e ssh-channel-e2e ssh-access-e2e ssh-route-e2e network-runtime-e2e clean help
 .PHONY: provider-delegate-live-e2e-all provider-accounts-live-e2e-all
-.PHONY: desktop desktop-install desktop-unit desktop-test desktop-dmg desktop-release
+.PHONY: desktop desktop-install desktop-unit desktop-test desktop-dmg desktop-release readme-shots readme-shots-check
 .PHONY: check-local docs-tests bench-tools-test services-bench lifecycle-bench require-services-workspace
 .PHONY: full-gate trim-gate-cache check-static check-unit check-process check-race
 .PHONY: check-process-loop check-process-rest check-race-rest check-race-sessionsvc-1 check-race-sessionsvc-2

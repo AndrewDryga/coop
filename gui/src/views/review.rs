@@ -3497,7 +3497,13 @@ fn checkout_button(id: &'static str, project: &str, fork: Option<&str>, cx: &mut
     }
 }
 
-fn checkout_options(watch: Option<&super::checkout::Watch>, project: &str, fork: Option<&str>, cx: &Context<Shell>) -> Vec<Stateful<Div>> {
+fn checkout_options(
+    watch: Option<&super::checkout::Watch>,
+    mode: Mode,
+    project: &str,
+    fork: Option<&str>,
+    cx: &Context<Shell>,
+) -> Vec<Stateful<Div>> {
     let history = if watch.is_some_and(|w| !w.history.is_empty()) {
         let name = project.to_owned();
         let in_fork = fork.is_some();
@@ -3512,7 +3518,7 @@ fn checkout_options(watch: Option<&super::checkout::Watch>, project: &str, fork:
             }),
         )
     } else {
-        let why = if watch.is_some_and(|w| w.history_loaded) {
+        let why = if mode == Mode::Demo || watch.is_some_and(|w| w.history_loaded) {
             "No discarded changes in the last 7 days"
         } else {
             "Checking for discarded changes…"
@@ -3544,19 +3550,18 @@ fn checkout_options(watch: Option<&super::checkout::Watch>, project: &str, fork:
 }
 
 fn checkout_action(shell: &Shell, project: &str, fork: Option<&str>, cx: &mut Context<Shell>) -> Option<Div> {
-    if shell.mode != Mode::Live {
-        return None;
-    }
+    // A sample project has no watcher. Its clean branch offers the same simulated editor action as a sample fork.
     let watch = shell.checkout_watch.as_ref().filter(|w| w.for_checkout(project, fork));
+    let choices = (shell.run_menu == Some("checkout-more")).then(|| {
+        crate::pieces::menu_card("menu-checkout", theme::MENU_PICKER, cx).children(checkout_options(watch, shell.mode, project, fork, cx))
+    });
     let id = "local-changes";
     // With no change and nothing discarded to bring back there is nothing to review: a project
     // offers its folder, which a fork has in its own menu.
     if !matches!(watch.and_then(|w| w.count), Some(Ok(1..) | Err(_))) && watch.is_none_or(|w| w.history.is_empty()) {
         let name = project.to_owned();
-        let choices = (fork.is_none() && shell.run_menu == Some("checkout-more"))
-            .then(|| crate::pieces::menu_card("menu-checkout", theme::MENU_PICKER, cx).children(checkout_options(watch, project, fork, cx)));
         return fork.is_none().then(|| {
-            let face = button("checkout-open", "Open in editor", false)
+            let face = crate::controls::probe(button("checkout-open", "Open in editor", false), || "branch open in editor")
                 .tipped(format!("Opens {name}"))
                 .on_click(cx.listener(move |this, _, _, cx| this.open_folder_in_editor(&name, cx)));
             split_action(face, "checkout-more", choices, false, "More checkout actions", cx)
@@ -3569,8 +3574,6 @@ fn checkout_action(shell: &Shell, project: &str, fork: Option<&str>, cx: &mut Co
             .gap(px(theme::SPACE_8))
             .when_some(result.ok(), |d, n| d.child(num(n.to_string()).text_color(theme::muted()))),
     };
-    let choices = (shell.run_menu == Some("checkout-more"))
-        .then(|| crate::pieces::menu_card("menu-checkout", theme::MENU_PICKER, cx).children(checkout_options(watch, project, fork, cx)));
     Some(split_action(changes, "checkout-more", choices, false, "More checkout actions", cx))
 }
 
