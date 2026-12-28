@@ -4,6 +4,7 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- **Start boxes faster in large projects with their own Dockerfile.** co:op no longer walks folders the box's `.dockerignore` leaves out, so an unreadable folder there, such as a database's data, no longer stops the build.
 - **Set up more kinds of projects with `coop init`.** co:op recognizes a Gradle project with only a `settings.gradle` at its root and a .NET project with an `.slnx` solution or a `.vbproj`, and takes the Rust version from `rust-toolchain.toml`.
 - **Build PHP and run .NET in the box.** The Dockerfile `coop init --stack asdf` writes now installs the system libraries that PHP and .NET need, and Ruby builds with `fiddle`.
 - **Build the box from more `.tool-versions` files.** A file with a `system` or `path:` version, or with Windows line endings, no longer stops the build. The box installs the other versions and uses its own copy of a `system` tool when it has one.

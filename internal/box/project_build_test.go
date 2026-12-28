@@ -23,7 +23,7 @@ import (
 // gitProject is a Git repository with a box Dockerfile, under a Git config that is only the test's
 // own: ignoredBuildPaths reads the ambient one, and a developer's excludes must not change what is
 // selected.
-func gitProject(t *testing.T, dockerfile string) (string, func(rel, body string)) {
+func gitProject(t testing.TB, dockerfile string) (string, func(rel, body string)) {
 	t.Helper()
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not available")

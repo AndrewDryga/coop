@@ -2,6 +2,8 @@ package box
 
 import (
 	"context"
+	"fmt"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"slices"
@@ -9,6 +11,8 @@ import (
 	"testing"
 
 	"github.com/AndrewDryga/coop/internal/scaffold"
+	"github.com/moby/patternmatcher"
+	"github.com/moby/patternmatcher/ignorefile"
 )
 
 func TestBuildContextHonorsDockerignore(t *testing.T) {
@@ -115,6 +119,96 @@ func TestDockerignoreCannotRestoreSanitizedInputs(t *testing.T) {
 		rel := filepath.ToSlash(entry.rel)
 		if rel == ".env" || rel == ".agent/project.yaml" || strings.HasPrefix(rel, ".git/") || strings.HasPrefix(rel, "build/") {
 			t.Fatalf("Dockerignore restored sanitized input %s", rel)
+		}
+	}
+}
+
+// Skipping an excluded folder must select exactly the files Docker's matcher keeps one by one,
+// whatever the order, wildcards and nesting of the rules.
+func TestExcludedFoldersHideNoSelectedFile(t *testing.T) {
+	var files []string
+	for _, a := range []string{"", "src/", "srcs/", "docs/"} {
+		for _, b := range []string{"", "gen/", "a.b/"} {
+			for _, c := range []string{"", "deep/"} {
+				for _, name := range []string{"x.go", "y.txt", "gen"} {
+					if b == "" && c == "" && name == "gen" {
+						continue // a folder elsewhere in this tree
+					}
+					files = append(files, a+b+c+name)
+				}
+			}
+		}
+	}
+	rules := []string{"**", "*", "src", "src/", "src/gen", "src/**", "*/gen", "**/gen", "docs", "**/*.go", "src/gen/deep", "a.b", "src?", "[ds]*",
+		"!src", "!src/gen", "!src/gen/deep/x.go", "!**/x.go", "!*/gen", "!src/*/deep", "!src/**", "!sr*/gen/x.go", "!docs/a.b", "!/docs/y.txt", "!src/[g]en", "!x.go"}
+	random := rand.New(rand.NewPCG(1, 20))
+	skipped := 0
+	for range 20000 {
+		patterns := make([]string, 1+random.IntN(5))
+		for i := range patterns {
+			patterns[i] = rules[random.IntN(len(rules))]
+		}
+		cleaned, err := ignorefile.ReadAll(strings.NewReader(strings.Join(patterns, "\n")))
+		if err != nil {
+			t.Fatal(err)
+		}
+		matcher, err := patternmatcher.New(cleaned)
+		if err != nil {
+			t.Fatal(err)
+		}
+		exclusions := buildExclusions{active: ".dockerignore", dockerfile: ".agent/Dockerfile", matcher: matcher}
+		for _, file := range files {
+			for dir := filepath.Dir(file); dir != "."; dir = filepath.Dir(dir) {
+				skip, err := exclusions.excludesTree(dir)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !skip {
+					continue
+				}
+				skipped++
+				if excluded, err := matcher.MatchesOrParentMatches(file); err != nil || !excluded {
+					t.Fatalf("rules %q skip %s, and Docker sends %s (%v)", patterns, dir, file, err)
+				}
+			}
+		}
+	}
+	if skipped < 10000 {
+		t.Fatalf("only %d skipped folders checked", skipped)
+	}
+}
+
+// A database container leaves its data folder unreadable to the person who builds. Naming it in the
+// ignore file is what Docker's own refusal asks for, so the build must not try to read it.
+func TestExcludedUnreadableFolderDoesNotStopTheBuild(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads every folder")
+	}
+	pinHome(t)
+	repo, write := gitProject(t, reusableDockerfile)
+	write(".dockerignore", "data\n")
+	write("data/postgres/PG_VERSION", "17\n")
+	data := filepath.Join(repo, "data/postgres")
+	if err := os.Chmod(data, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(data, 0o755) })
+	if _, err := buildContextSelection(t.Context(), repo); err != nil {
+		t.Fatalf("an excluded folder stopped the build: %v", err)
+	}
+}
+
+// Every filtered launch of a project with a box Dockerfile selects its build context.
+func BenchmarkBuildContextSelection(b *testing.B) {
+	repo, write := gitProject(b, reusableDockerfile)
+	write(".agent/Dockerfile.dockerignore", scaffold.ToolchainDockerignore)
+	write(".tool-versions", "python 3.12.12\n")
+	for i := range 20000 {
+		write(fmt.Sprintf("src/pkg%03d/file%d.go", i/50, i), "package x\n")
+	}
+	for b.Loop() {
+		if _, err := buildContextSelection(b.Context(), repo); err != nil {
+			b.Fatal(err)
 		}
 	}
 }

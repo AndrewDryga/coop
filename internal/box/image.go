@@ -736,10 +736,11 @@ type contextEntry struct {
 // buildContextSelection is the one decision about what a project build may read: every path under
 // repo EXCEPT .git, Coop's own files in the project, a shadowed path (NewShadowDecider — the same
 // denylist that hides secrets from a run) and gitignored build output, then filtered by Docker's
-// context exclusions. Tracked files remain even when a later Git ignore rule matches them, as do
-// ordinary untracked inputs an agent is still authoring; irregular files are left out. It is
-// recomputed for every build: an ignore rule, a .coopignore or the built-in denylist changing what
-// is selected has to change what is built, so the selection itself must never be cached.
+// context exclusions (a folder they leave out whole is never entered). Tracked files remain even
+// when a later Git ignore rule matches them, as do ordinary untracked inputs an agent is still
+// authoring; irregular files are left out. It is recomputed for every build: an ignore rule, a
+// .coopignore or the built-in denylist changing what is selected has to change what is built, so the
+// selection itself must never be cached.
 //
 // Coop's own files are the settings a person edits to add a network rule and the markers approving
 // it leaves. A file out of the context can neither change a build's digest nor reach an image,
@@ -749,8 +750,12 @@ type contextEntry struct {
 func buildContextSelection(ctx context.Context, repo string) ([]contextEntry, error) {
 	shadowed := NewShadowDecider(repo)
 	ignored := ignoredBuildPaths(repo)
+	rules, err := readBuildExclusions(repo)
+	if err != nil {
+		return nil, err
+	}
 	var entries []contextEntry
-	err := filepath.WalkDir(repo, func(p string, d fs.DirEntry, walkErr error) error {
+	err = filepath.WalkDir(repo, func(p string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
@@ -779,11 +784,19 @@ func buildContextSelection(ctx context.Context, repo string) ([]contextEntry, er
 			if hidden || ignored(slash) {
 				return fs.SkipDir // source control, secrets, and generated output never enter the context
 			}
+			if excluded, err := rules.excludesTree(rel); err != nil {
+				return err
+			} else if excluded {
+				return fs.SkipDir
+			}
 			entries = append(entries, contextEntry{rel: rel, mode: fs.ModeDir})
 			return nil
 		}
 		if hidden || ignored(slash) || slash == project.File || slash == networkstate.ProjectApprovalMarker || slash == serviceApprovalMarker {
 			return nil // a COPY fails loudly instead of baking a secret or depending on generated output
+		}
+		if excluded, err := rules.excludes(rel); err != nil || excluded {
+			return err
 		}
 		info, err := d.Info()
 		if err != nil {
@@ -804,9 +817,8 @@ func buildContextSelection(ctx context.Context, repo string) ([]contextEntry, er
 	if err != nil {
 		return nil, err
 	}
-	entries, err = filterDockerBuildContext(ctx, repo, entries)
-	if err != nil {
-		return nil, err
+	if rules.active != "" && !slices.ContainsFunc(entries, func(entry contextEntry) bool { return entry.rel == rules.active }) {
+		return nil, fmt.Errorf("build exclusions %s must not be hidden or ignored by Git", rules.active)
 	}
 	return withoutEmptyDirectories(entries), nil
 }
