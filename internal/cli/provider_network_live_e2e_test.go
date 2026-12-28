@@ -388,18 +388,8 @@ func providerNetworkLiveDestinations(capture *box.CapturedEgress) ([]networkview
 }
 
 func providerNetworkLiveExecutions(evidence *networkstate.Evidence) ([]networkstate.ExecutionSummary, error) {
-	var executions []networkstate.ExecutionSummary
-	for cursor := ""; ; {
-		page, err := evidence.Executions(cursor)
-		if err != nil {
-			return nil, err
-		}
-		executions = append(executions, page.Executions...)
-		if page.Next == "" {
-			return executions, nil
-		}
-		cursor = page.Next
-	}
+	page, err := evidence.ExecutionInventory()
+	return page.Executions, err
 }
 
 // A client that replaces its settings sees a fresh home on every run.

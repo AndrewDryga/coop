@@ -273,9 +273,10 @@ func TestExecutionKnownDetailLossCannotProduceCompleteReceipt(t *testing.T) {
 	}
 }
 
-func TestExecutionListingHasBoundedSummaryPagesAndContinuation(t *testing.T) {
+func TestExecutionInventorySummarizesEveryRunInOrder(t *testing.T) {
 	s, record := executionFixture(t)
-	for range ExecutionPageSize {
+	const more = 100 // past one read of the folder's names
+	for range more {
 		if _, err := executionSmoke(t, s).CreateExecution(context.Background(), ExecutionSpec{Project: record.Project, PolicyFingerprint: record.Snapshot.PolicyFingerprint,
 			Runtime: record.Runtime, DaemonID: record.DaemonID, Endpoint: record.Endpoint, GatewayImage: record.GatewayImage, ClientImage: record.ClientImage}); err != nil {
 			t.Fatal(err)
@@ -286,17 +287,9 @@ func TestExecutionListingHasBoundedSummaryPagesAndContinuation(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer evidence.Close()
-	first, err := evidence.Executions("")
-	if err != nil || len(first.Executions) != ExecutionPageSize || first.Next == "" || first.Incomplete {
-		t.Fatal("first summary page lost continuation", err)
-	}
-	second, err := evidence.Executions(first.Next)
-	if err != nil || len(second.Executions) != 1 || second.Next != "" || second.Incomplete || second.Executions[0].ID <= first.Next {
-		t.Fatal("summary pagination lost or repeated execution", err)
-	}
 	all, err := evidence.ExecutionInventory()
-	if err != nil || all.Next != "" || all.Incomplete || !reflect.DeepEqual(all.Executions, append(first.Executions, second.Executions...)) {
-		t.Fatalf("complete census differs from pages: %+v, %v", all, err)
+	if err != nil || all.Incomplete || len(all.Executions) != more+1 {
+		t.Fatalf("inventory = %d runs, incomplete %v, %v; want %d", len(all.Executions), all.Incomplete, err, more+1)
 	}
 	for i, summary := range all.Executions {
 		record, err := evidence.Execution(summary.ID)
@@ -304,7 +297,7 @@ func TestExecutionListingHasBoundedSummaryPagesAndContinuation(t *testing.T) {
 			t.Fatalf("summary does not describe its own record: %+v, %v", summary, err)
 		}
 		if i > 0 && all.Executions[i-1].ID >= summary.ID {
-			t.Fatal("execution summaries are not in cursor order")
+			t.Fatal("execution summaries are not in id order")
 		}
 	}
 	unreadable := []string{"execution-copy.json", "execution-" + strings.Repeat("0", 32) + ".json", "execution-" + strings.Repeat("f", 32) + ".json"}
@@ -315,7 +308,7 @@ func TestExecutionListingHasBoundedSummaryPagesAndContinuation(t *testing.T) {
 	}
 	for range 3 {
 		current, err := evidence.ExecutionInventory()
-		if err != nil || !current.Incomplete || current.Unreadable != len(unreadable) || !slices.Equal(current.UnreadableNames, unreadable) || !reflect.DeepEqual(current.Executions, all.Executions) || current.Next != "" {
+		if err != nil || !current.Incomplete || current.Unreadable != len(unreadable) || !slices.Equal(current.UnreadableNames, unreadable) || !reflect.DeepEqual(current.Executions, all.Executions) {
 			t.Fatalf("complete census lost records or unreadable names: %+v, %v", current, err)
 		}
 	}
@@ -333,12 +326,8 @@ func TestExecutionsCountAStrayFileOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer evidence.Close()
-	first, err := evidence.Executions("")
-	if err != nil || first.Unreadable != 1 || !slices.Equal(first.UnreadableNames, []string{"execution-copy.json"}) {
-		t.Fatalf("first page = %+v, %v; want the stray file counted and named", first, err)
-	}
-	later, err := evidence.Executions(strings.Repeat("0", 32))
-	if err != nil || later.Unreadable != 0 || len(later.UnreadableNames) != 0 {
-		t.Fatalf("a later page = %+v, %v; want the stray file counted once", later, err)
+	page, err := evidence.ExecutionInventory()
+	if err != nil || page.Unreadable != 1 || !slices.Equal(page.UnreadableNames, []string{"execution-copy.json"}) {
+		t.Fatalf("inventory = %+v, %v; want the stray file counted once and named", page, err)
 	}
 }

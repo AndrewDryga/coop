@@ -33,7 +33,6 @@ const (
 	// each runtime resource is gone; whether one that is not exists is asked of the runtime by its
 	// fixed name and labels.
 	ExecutionVersion     = 2
-	ExecutionPageSize    = 100
 	ExecutionLockTimeout = 5 * time.Second
 )
 
@@ -613,7 +612,6 @@ func (s *Store) writeExecution(record *Execution, changed bool) error {
 
 type ExecutionPage struct {
 	Executions []ExecutionSummary
-	Next       string
 	Incomplete bool
 	Unreadable int
 	// UnreadableNames are the files the page counts as Unreadable, in the store's folder, so an
@@ -650,18 +648,20 @@ func summarize(record Execution) ExecutionSummary {
 	return summary
 }
 
-// Owner inspection is deliberately explicit about incompleteness. A caller must
-// not infer that no live execution exists from a page with unreadable records.
-// It reads the whole directory: retention keeps it small, and a scan cut short
+// ExecutionInventory validates every retained record, in the order of their ids. It is explicit
+// about incompleteness: a caller must not infer that no live execution exists from a listing with
+// unreadable records. It reads the whole folder: retention keeps it small, and a scan cut short
 // would hide runs, cleanup-pending ones included.
-func (e *Evidence) Executions(after string) (ExecutionPage, error) {
-	return e.executions(after, ExecutionPageSize)
-}
-
-// ExecutionInventory validates all retained records with one directory scan.
-// Recovery needs the complete census, including every unreadable record.
 func (e *Evidence) ExecutionInventory() (ExecutionPage, error) {
-	return e.executions("", 0)
+	ids, invalid, err := e.executionNames()
+	if err != nil {
+		return ExecutionPage{}, err
+	}
+	page := e.files.summaries(ids, e.completed)
+	page.Incomplete = page.Incomplete || len(invalid) != 0
+	page.Unreadable += len(invalid)
+	page.UnreadableNames = append(invalid, page.UnreadableNames...)
+	return page, nil
 }
 
 // ExecutionIDs lists the ids of the retained run records, sorted, without reading any record: a
@@ -720,36 +720,6 @@ func (e *Evidence) executionNames() (ids, invalid []string, err error) {
 	}
 	slices.Sort(ids)
 	return ids, invalid, nil
-}
-
-func (e *Evidence) executions(after string, limit int) (ExecutionPage, error) {
-	if after != "" && !lowerHex(after, 32) {
-		return ExecutionPage{}, errors.New("invalid network execution cursor")
-	}
-	all, invalid, err := e.executionNames()
-	if err != nil {
-		return ExecutionPage{}, err
-	}
-	var page ExecutionPage
-	// Every page lists the whole folder, so only the first counts a name no run has.
-	if after == "" && len(invalid) != 0 {
-		page.Incomplete, page.Unreadable, page.UnreadableNames = true, len(invalid), invalid
-	}
-	var ids []string
-	for _, id := range all {
-		if id > after {
-			ids = append(ids, id)
-		}
-	}
-	if limit > 0 && len(ids) > limit {
-		ids, page.Next = ids[:limit], ids[limit-1]
-	}
-	read := e.files.summaries(ids, e.completed)
-	page.Executions = read.Executions
-	page.Incomplete = page.Incomplete || read.Incomplete
-	page.Unreadable += read.Unreadable
-	page.UnreadableNames = append(page.UnreadableNames, read.UnreadableNames...)
-	return page, nil
 }
 
 // summaries reads and validates the named records. Recovery reads every retained record, so the

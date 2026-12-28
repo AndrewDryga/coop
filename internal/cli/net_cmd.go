@@ -1026,9 +1026,7 @@ func netWithRecords(runs []netRun, records map[string]networkstate.ExecutionSumm
 	return out
 }
 
-// netExecutions reads every retained run, newest first. Paging is internal: the
-// store's cursor is lexical over random ids, so a user-facing page would show
-// an arbitrary hundred rather than the recent ones anybody asked for.
+// netExecutions reads every retained run, newest first: the store's own order is that of random ids.
 func netExecutions() (networkstate.ExecutionPage, error) {
 	evidence, err := openNetEvidence()
 	if errors.Is(err, fs.ErrNotExist) {
@@ -1042,22 +1040,9 @@ func netExecutions() (networkstate.ExecutionPage, error) {
 }
 
 func netExecutionsOf(evidence *networkstate.Evidence) (networkstate.ExecutionPage, error) {
-	var all networkstate.ExecutionPage
-	after := ""
-	// No page bound: the cursor only moves forward, and a bound would cut the
-	// history short without marking it incomplete.
-	for {
-		page, err := evidence.Executions(after)
-		if err != nil {
-			return networkstate.ExecutionPage{}, err
-		}
-		all.Executions = append(all.Executions, page.Executions...)
-		all.Incomplete = all.Incomplete || page.Incomplete
-		all.Unreadable += page.Unreadable
-		if page.Next == "" || page.Next <= after {
-			break
-		}
-		after = page.Next
+	all, err := evidence.ExecutionInventory()
+	if err != nil {
+		return networkstate.ExecutionPage{}, err
 	}
 	slices.SortStableFunc(all.Executions, func(x, y networkstate.ExecutionSummary) int {
 		return y.StartedAt.Compare(x.StartedAt)

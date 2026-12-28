@@ -74,7 +74,7 @@ func TestExecutionInspectionRetainsGoodRecordsAndDoesNotInventPartialCursor(t *t
 		t.Fatal(err)
 	}
 	defer evidence.Close()
-	page, err := evidence.Executions("")
+	page, err := evidence.ExecutionInventory()
 	if err != nil || !page.Incomplete || page.Unreadable != 2 || len(page.Executions) != 1 || page.Executions[0].ID != r.ID {
 		t.Fatal("one bad record hid good custody", page, err)
 	}
@@ -95,8 +95,8 @@ func TestExecutionInspectionRetainsGoodRecordsAndDoesNotInventPartialCursor(t *t
 			t.Fatal(err)
 		}
 	}
-	page, err = evidence.Executions("")
-	if err != nil || page.Incomplete || page.Unreadable != 0 || page.Next != "" || len(page.Executions) != 1 || page.Executions[0].ID != r.ID {
-		t.Fatal("a large directory hid a run or invented a lexical cursor", page, err)
+	page, err = evidence.ExecutionInventory()
+	if err != nil || page.Incomplete || page.Unreadable != 0 || len(page.Executions) != 1 || page.Executions[0].ID != r.ID {
+		t.Fatal("a large directory hid a run", page, err)
 	}
 }

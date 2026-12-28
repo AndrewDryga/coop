@@ -94,7 +94,7 @@ func TestRetentionRemovesOnlyFinishedRunsPastNinetyDays(t *testing.T) {
 	}
 
 	later := time.Now().Add(ExecutionRetention + time.Hour)
-	page, err := evidence.Executions("")
+	page, err := evidence.ExecutionInventory()
 	if err != nil || page.Incomplete || len(page.Executions) != 3 {
 		t.Fatalf("listing = %+v, %v", page, err)
 	}
@@ -114,7 +114,7 @@ func TestRetentionRemovesOnlyFinishedRunsPastNinetyDays(t *testing.T) {
 	if removed, err := evidence.RemoveExpired(ctx, finished.ID, later); removed || err != nil {
 		t.Fatalf("second removal = %v, %v", removed, err)
 	}
-	if page, err := evidence.Executions(""); err != nil || page.Incomplete || len(page.Executions) != 2 {
+	if page, err := evidence.ExecutionInventory(); err != nil || page.Incomplete || len(page.Executions) != 2 {
 		t.Fatalf("listing after retention = %+v, %v", page, err)
 	}
 }
@@ -141,7 +141,7 @@ func TestRetentionKeepsASessionsRunsForAsLongAsTheSession(t *testing.T) {
 	}
 	defer evidence.Close()
 	later := time.Now().Add(10 * ExecutionRetention)
-	page, err := evidence.Executions("")
+	page, err := evidence.ExecutionInventory()
 	if err != nil || page.Incomplete {
 		t.Fatalf("listing = %+v, %v", page, err)
 	}
