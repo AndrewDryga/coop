@@ -626,7 +626,10 @@ func (b *secretBroker) transport(host string) (*http.Transport, bool) {
 		TLSClientConfig:   &tls.Config{MinVersion: tls.VersionTLS12, ServerName: host, RootCAs: b.roots},
 		ForceAttemptHTTP2: true, MaxConnsPerHost: maxCredentialBrokerFlows, MaxIdleConnsPerHost: maxCredentialBrokerFlows,
 		MaxIdleConns: maxCredentialBrokerFlows, IdleConnTimeout: time.Minute, TLSHandshakeTimeout: credentialBrokerTimeout,
-		MaxResponseHeaderBytes: 1 << 20}
+		MaxResponseHeaderBytes: 1 << 20,
+		// A request on a path that sleep or a network change cut would never end. gRPC servers close
+		// a client that pings more often than every five minutes.
+		HTTP2: &http.HTTP2Config{SendPingTimeout: 6 * time.Minute, PingTimeout: 2 * time.Minute}}
 	b.transports[host] = transport
 	return transport, true
 }

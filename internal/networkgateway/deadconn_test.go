@@ -238,3 +238,44 @@ func TestMCPBrokerEndsACallWhoseConnectionDied(t *testing.T) {
 		})
 	}
 }
+
+func TestSecretBrokerEndsARequestWhoseConnectionDied(t *testing.T) {
+	handler, held := holdingUpstream(t)
+	f := newSecretFixture(t, nil, handler)
+	var relay *deadPathRelay
+	direct := f.broker.dial
+	f.broker.dial = func(pattern, host string) func(context.Context, string, string) (net.Conn, error) {
+		return func(ctx context.Context, network, address string) (net.Conn, error) {
+			if relay == nil {
+				conn, err := direct(pattern, host)(ctx, network, address)
+				if err != nil {
+					return nil, err
+				}
+				relay = startDeadPathRelay(t, conn.RemoteAddr().String())
+				_ = conn.Close()
+			}
+			return (&net.Dialer{}).DialContext(ctx, network, relay.Addr().String())
+		}
+	}
+	transport, ok := f.broker.transport("api.github.test")
+	if !ok {
+		t.Fatal("no transport for the secret's host")
+	}
+	// gRPC servers close a client whose pings come less than five minutes apart. An idle connection
+	// is dropped long before its first ping, so only one with an open request is ever pinged.
+	if health := transport.HTTP2; health == nil || health.SendPingTimeout <= 5*time.Minute || transport.IdleConnTimeout >= health.SendPingTimeout {
+		t.Fatalf("health check = %+v, idle limit = %s", health, transport.IdleConnTimeout)
+	}
+	shortenHealthCheck(t, transport)
+	request := func(method, path string) int {
+		response, _ := f.do(t, method, "https://api.github.test"+path, http.Header{"Authorization": {"Bearer " + testSecretDecoy}})
+		return response.StatusCode
+	}
+	if status := request(http.MethodGet, "/repos/o/r/issues"); status != http.StatusOK {
+		t.Fatalf("first request = %d", status)
+	}
+	failsInFlight(t, relay, held, func() int { return request(http.MethodPost, "/graphql") })
+	if status := request(http.MethodGet, "/repos/o/r/issues"); status != http.StatusOK {
+		t.Fatalf("request after the dead connection = %d", status)
+	}
+}

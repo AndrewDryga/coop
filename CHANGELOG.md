@@ -17,6 +17,7 @@
 - **Keep fork commits that a merge didn't take.** `coop fork merge` no longer deletes a fork that has commits on another branch, on no branch, in a stash or in a submodule. It names what is left, and `coop fork rm` asks for `--force` before it discards them.
 - **Keep edits made inside a merge commit.** When a fork's merge commit holds a change that is in none of its other commits, `coop fork merge` now stops and says how to keep it. Before, it merged without the change and deleted the fork.
 - **Merge forks that change Git LFS files.** `coop fork merge` now brings the fork's Git LFS files into your checkout. Before, the merge failed and left files missing, or landed only the pointers and deleted the fork with the files.
+- **Stop waiting on a secret's host you lost.** After sleep or a network change, a request that uses a `box.secrets` value over HTTP/2 now fails within about eight minutes. It could wait forever.
 - **Stop waiting on an MCP server you lost.** After sleep or a network change, a call to a remote MCP server over HTTP/2 now fails within about six minutes. It could wait forever.
 - **Keep quiet connections open in a filtered box.** An SSH session, WebSocket or slow tool call to an approved host is closed after an hour without traffic instead of five minutes.
 - **Get slow DNS answers over TCP.** In a filtered box, a lookup over TCP that took almost three seconds closed the connection without an answer. The answer now has its own three seconds.

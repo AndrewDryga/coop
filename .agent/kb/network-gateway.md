@@ -282,7 +282,8 @@ Facts the code cannot say twice, all still true:
   not a dead peer. It is one hour, so quiet SSH, WebSocket and tool-call connections stay open.
 - An MCP route pings its HTTP/2 connection after a quiet minute and gives it up after five more
   without an answer (`setTransport`): shorter would cut a server busy in one tool, and the agent
-  would repeat a change. An HTTP/1 MCP connection has no such check.
+  would repeat a change. A secret route pings after six quiet minutes, because gRPC servers close a
+  client that pings more often than every five. An HTTP/1 connection has no such check.
 - An admitted AAAA question gets a local NOERROR/NODATA answer, never REFUSED: refusing makes a
   dual-stack musl client (the Codex image) discard its valid A answer (`Resolver.Answer`). HTTPS,
   SVCB and SRV questions get the same (`answeredEmpty`), so an approved host is not listed as denied.
