@@ -116,7 +116,11 @@ func (r listRequest) readsArchive() bool {
 // the queue's folders open and several at a time, not one by one as each done task prints.
 func (r listRequest) readQueue(root string) ([]Item, error) {
 	if r.readsArchive() {
-		return ReadTaskTree(root)
+		if items, err := ReadTaskTree(root); err == nil {
+			return items, nil
+		}
+		// A done task nobody can read must not hide the open ones: they print, and printTaskTree
+		// reports it when it comes to that task.
 	}
 	return ReadOpenTaskTree(root)
 }
@@ -4016,6 +4020,7 @@ func printTaskTree(root, heading string, items []Item, waits queueIndex, r listR
 	for _, s := range only {
 		show[s] = true
 	}
+	var unread error // the first task a filter could not read, reported after the matches
 	if r.filtered() {
 		// A done task's title and labels are read only to match it, and only when done is shown.
 		var matched []Item
@@ -4025,7 +4030,8 @@ func printTaskTree(root, heading string, items []Item, waits queueIndex, r listR
 			}
 			t, err := ParsedTask(t)
 			if err != nil {
-				return -1, err
+				unread = err
+				break
 			}
 			if r.matches(t) {
 				matched = append(matched, t)
@@ -4089,6 +4095,9 @@ func printTaskTree(root, heading string, items []Item, waits queueIndex, r listR
 		if more != "" {
 			fmt.Printf("  %s\n", p.Dim(more))
 		}
+	}
+	if unread != nil {
+		return -1, unread
 	}
 	if !printed {
 		// A filter that matched nothing — say so plainly rather than an empty block.

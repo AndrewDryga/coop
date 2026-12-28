@@ -3201,3 +3201,43 @@ func TestBannerEscapesTheQueuePath(t *testing.T) {
 		}
 	}
 }
+
+// A done task nobody can read fails a listing that needs it, but the open tasks print first: with
+// --all, with a filter, and in a roll-up of several queues.
+func TestTasksListPrintsOpenTasksBeforeAnUnreadableArchivedOne(t *testing.T) {
+	repo := t.TempDir()
+	root := filepath.Join(repo, TasksRoot)
+	writeTaskFile(t, filepath.Join(root, StateTodo, "open-one", "task.md"), "---\nlabels: [cli]\n---\n# Fix the open thing\n")
+	locked := filepath.Join(root, StateDone, "shipped", "task.md")
+	writeTaskFile(t, locked, "# Shipped\n")
+	if err := os.Chmod(locked, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o644) })
+	if _, err := os.ReadFile(locked); err == nil {
+		t.Skip("this user can read a mode-0 file")
+	}
+	for name, list := range map[string]func() (int, error){
+		"all":   func() (int, error) { return listTasks(root, listRequest{all: true}) },
+		"text":  func() (int, error) { return listTasks(root, listRequest{text: "open"}) },
+		"label": func() (int, error) { return listTasks(root, listRequest{label: "cli"}) },
+		"queues": func() (int, error) {
+			return tasksListAll(repo, []string{TasksRoot, "b/.agent/tasks"}, []string{"--all"}, "")
+		},
+		"no match": func() (int, error) { return listTasks(root, listRequest{text: "absent"}) },
+	} {
+		var code int
+		var err error
+		out := captureStdout(t, func() { code, err = list() })
+		if code != -1 || err == nil || !strings.Contains(err.Error(), "shipped") {
+			t.Errorf("%s = %d, %v; want the unreadable task named", name, code, err)
+		}
+		if name == "no match" {
+			if out != "" {
+				t.Errorf("%s printed %q over a task it could not check", name, out)
+			}
+		} else if !strings.Contains(out, "Fix the open thing") {
+			t.Errorf("%s hid the open task:\n%s", name, out)
+		}
+	}
+}
