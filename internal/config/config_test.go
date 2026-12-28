@@ -312,6 +312,23 @@ func TestMainConfSyntaxAndDynamicKeys(t *testing.T) {
 	}
 }
 
+// TestSettingsFilesMayStartWithAByteOrderMark: some editors write one, and it is no part of the
+// first line.
+func TestSettingsFilesMayStartWithAByteOrderMark(t *testing.T) {
+	clearAgentEnv(t)
+	t.Setenv("COOP_CONF", writeMainConf(t, "\ufeffCOOP_CPUS=2\r\nCOOP_MEMORY=4g\r\n"))
+	if cfg := mustLoad(t); cfg.CPUs != "2" || cfg.Memory != "4g" {
+		t.Errorf("cpus = %q, memory = %q; want 2 and 4g", cfg.CPUs, cfg.Memory)
+	}
+	c := &Config{ConfigDir: t.TempDir()}
+	if err := os.WriteFile(c.DefaultsFile(), []byte("\ufeffclaude=work\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if m := loadDefaultsFile(c.DefaultsFile()); m["claude"] != "work" {
+		t.Errorf("defaults = %v, want claude=work", m)
+	}
+}
+
 func TestInvalidFileValueIsNotHiddenByEnvironment(t *testing.T) {
 	for _, key := range []string{"COOP_HOMES", "COOP_ALLOW_CASE_EXPOSED_SECRETS"} {
 		t.Run(key, func(t *testing.T) {

@@ -4,6 +4,7 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- **Edit `coop.conf` in any editor.** A file saved with a byte order mark no longer stops every command with an unknown setting on line 1.
 - **See each subproject's tasks once.** A folder listed twice under `subprojects:` in `.agent/project.yaml`, such as `api` and `./api`, no longer shows its tasks twice.
 - **Keep your notes in the default accounts file.** `coop credentials <agent> <account> default` changes only that agent's line in `~/.config/coop/agents/defaults`. It used to drop comments, and when it could not read the file, the other agents' defaults.
 - **Find the versions a monorepo's box lacks.** `coop init` lists each `.tool-versions` below the root that names a version the root file does not.

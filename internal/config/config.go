@@ -1149,6 +1149,9 @@ func (c *Config) ModelSettingFallback(agent string) (model, effort bool) {
 		c.activeEfforts[agent] == "" && c.targetEfforts[agent] == ""
 }
 
+// byteOrderMark may start a settings file some editor saved; it is no part of the first setting.
+const byteOrderMark = "\ufeff"
+
 // loadMainConf reads the operator-owned coop.conf. Only the implicit default may be absent;
 // once a path is explicit or exists, malformed state is an error rather than permission to fall
 // back to Coop's comparatively permissive defaults.
@@ -1175,7 +1178,7 @@ func loadMainConf(path string, explicit bool) (map[string]string, error) {
 	lineNumber := 0
 	for scanner.Scan() {
 		lineNumber++
-		line := strings.TrimSpace(scanner.Text())
+		line := strings.TrimSpace(strings.TrimPrefix(scanner.Text(), byteOrderMark))
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
@@ -1479,7 +1482,7 @@ func loadDefaultsFile(path string) map[string]string {
 // defaultsEntry is the agent and profile one line of the defaults file marks; a blank line, a
 // comment or a malformed one marks none.
 func defaultsEntry(line string) (key, val string, ok bool) {
-	line = strings.TrimSpace(line)
+	line = strings.TrimSpace(strings.TrimPrefix(line, byteOrderMark))
 	if strings.HasPrefix(line, "#") {
 		return "", "", false
 	}
