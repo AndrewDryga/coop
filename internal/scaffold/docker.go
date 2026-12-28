@@ -3,6 +3,7 @@ package scaffold
 import (
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -150,7 +151,11 @@ func asdfDockerfile(tools map[string]bool) (string, error) {
 				pkgs = append(pkgs, p)
 			}
 		}
-		env = append(env, toolchainEnv[t]...)
+		for _, e := range toolchainEnv[t] {
+			if !slices.Contains(env, e) { // dotnet and dotnet-core set the same one
+				env = append(env, e)
+			}
+		}
 		if s, ok := toolchainPreinstall[t]; ok {
 			pre = append(pre, s)
 		}
@@ -168,6 +173,36 @@ func asdfDockerfile(tools map[string]bool) (string, error) {
 	return out, nil
 }
 
+// asdfDockerfileTools is every tool a Dockerfile asdfDockerfile rendered is ready to install: the ones
+// whose packages, environment and steps it holds. Rendering that set gives the same file
+// again, so a file for which it does not is not one setup wrote. A tool that needs nothing of the
+// Dockerfile is not listed.
+func asdfDockerfileTools(dockerfile string) map[string]bool {
+	_, layer, _ := strings.Cut(dockerfile, installPackages)
+	line, _, _ := strings.Cut(layer, " \\\n")
+	have := strings.Fields(line)
+	out := map[string]bool{}
+	for _, t := range toolsNeedingSetup() {
+		out[t] = !slices.ContainsFunc(toolSystemDeps[t], func(p string) bool { return !slices.Contains(have, p) }) &&
+			!slices.ContainsFunc(toolchainEnv[t], func(e string) bool { return !strings.Contains(dockerfile, e) }) &&
+			strings.Contains(dockerfile, toolchainPreinstall[t]) && strings.Contains(dockerfile, toolchainSeed[t])
+	}
+	maps.DeleteFunc(out, func(_ string, ready bool) bool { return !ready })
+	return out
+}
+
+// toolsNeedingSetup are the tools that need something of the Dockerfile beyond their .tool-versions
+// line, sorted.
+func toolsNeedingSetup() []string {
+	names := slices.Concat(slices.Collect(maps.Keys(toolSystemDeps)), slices.Collect(maps.Keys(toolchainEnv)),
+		slices.Collect(maps.Keys(toolchainPreinstall)), slices.Collect(maps.Keys(toolchainSeed)))
+	slices.Sort(names)
+	return slices.Compact(names)
+}
+
+// installPackages comes before the package names in the layer systemPackagesLayer renders.
+const installPackages = " && apt-get install -y --no-install-recommends \\\n      "
+
 // systemPackagesLayer is the apt layer for the packages this repo's tools need beyond Coop's box, or
 // a pointer to where one goes when they need none — so a repo whose toolchain downloads binaries
 // pays no apt-get at build time.
@@ -176,7 +211,7 @@ func systemPackagesLayer(pkgs []string) string {
 		return "\n# Add an apt-get layer here, as root, if a tool you add to .tool-versions needs system packages.\n"
 	}
 	return "\n# Packages this project's tools need beyond co:op's box.\n# Add build dependencies here when you add tools to .tool-versions.\n" +
-		"USER root\nRUN apt-get update \\\n && apt-get install -y --no-install-recommends \\\n      " + strings.Join(pkgs, " ") +
+		"USER root\nRUN apt-get update \\\n" + installPackages + strings.Join(pkgs, " ") +
 		" \\\n && apt-get clean && rm -rf /var/lib/apt/lists/*\nUSER node\n"
 }
 

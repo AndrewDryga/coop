@@ -4,6 +4,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -131,6 +132,47 @@ func TestStockNeedsThePathAndTheBytes(t *testing.T) {
 	for _, rel := range []string{".codex/settings.json", ".claude/missing.json", "Makefile"} {
 		if Stock(repo, rel) {
 			t.Errorf("%s reads as stock", rel)
+		}
+	}
+}
+
+// Setup's Dockerfile stays its own when .tool-versions changes, whatever tools it was written for: every
+// tool that needs something of the file is found in it again.
+func TestStockDockerfileForAnyTools(t *testing.T) {
+	repo := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(repo, ".agent"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	needing := toolsNeedingSetup()
+	sets := [][]string{nil, needing}
+	for i, tool := range needing {
+		sets = append(sets, []string{tool}, []string{tool, needing[(i+1)%len(needing)]})
+	}
+	for _, tools := range sets {
+		pins := ""
+		for _, tool := range tools {
+			pins += tool + " 1.0.0\n"
+		}
+		dockerfile, err := ToolchainDockerfile([]byte(pins))
+		if err != nil {
+			t.Fatal(err)
+		}
+		write := func(name, body string) {
+			if err := os.WriteFile(filepath.Join(repo, name), []byte(body), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		write(".agent/Dockerfile", dockerfile)
+		write(".tool-versions", "kubectl 1.30.0\n")
+		if !Stock(repo, ".agent/Dockerfile") {
+			t.Errorf("the Dockerfile for %v is not stock", tools)
+		}
+		if lacks := DockerfileLacks(repo, strings.Split(pins, "\n")); len(lacks) > 0 {
+			t.Errorf("the Dockerfile for %v lacks %v", tools, lacks)
+		}
+		write(".agent/Dockerfile", dockerfile+"RUN true\n")
+		if Stock(repo, ".agent/Dockerfile") {
+			t.Errorf("an edited Dockerfile for %v is stock", tools)
 		}
 	}
 }

@@ -990,7 +990,9 @@ RUN apt-get update \
 USER node
 ```
 
-After you change `.agent/Dockerfile` or `.tool-versions`, run `coop build`.
+After you change `.agent/Dockerfile` or `.tool-versions`, run `coop build`. A tool added to
+`.tool-versions` later, such as PHP, can need packages the generated file lacks. While you have not
+edited that file, `coop init` names those tools and the commands that write it again.
 
 co:op keeps an `.agent/Dockerfile` that exists, so a newer co:op's fixes to how a tool installs
 don't reach it. When co:op 10.1.2 to 20.1.0 wrote the file and nobody edited it, `coop init` in a

@@ -1231,7 +1231,9 @@ RUN apt-get update \
  &amp;&amp; apt-get clean &amp;&amp; rm -rf /var/lib/apt/lists/*
 USER node
 </code></pre></div>
-<p>After you change <code>.agent/Dockerfile</code> or <code>.tool-versions</code>, run <code>coop build</code>.</p>
+<p>After you change <code>.agent/Dockerfile</code> or <code>.tool-versions</code>, run <code>coop build</code>. A tool added to
+<code>.tool-versions</code> later, such as PHP, can need packages the generated file lacks. While you have not
+edited that file, <code>coop init</code> names those tools and the commands that write it again.</p>
 <p>co:op keeps an <code>.agent/Dockerfile</code> that exists, so a newer co:op&#39;s fixes to how a tool installs
 don&#39;t reach it. When co:op 10.1.2 to 20.1.0 wrote the file and nobody edited it, <code>coop init</code> in a
 terminal offers to write it again, and <code>coop doctor</code> names it. To get the fixes in a file with your

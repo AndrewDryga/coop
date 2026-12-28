@@ -844,10 +844,12 @@ func initActions(cfg *config.Config, repo string, langs, services, agentDirs []s
 	dfRel := project.DockerfilePath(repo)
 	ownImage := fileExists(filepath.Join(repo, dfRel))
 	var missing []scaffold.Toolchain
+	var lacks []string
 	// Setup's own Dockerfile installs what .tool-versions lists, so a language that file lacks is
 	// missing from that box too. A Dockerfile the project wrote decides its tools itself.
-	if !ownImage || scaffold.Stock(repo, filepath.ToSlash(dfRel)) {
+	if !ownImage || scaffold.SetupDockerfile(repo) {
 		missing = scaffold.Toolchains(repo, langs)
+		lacks = scaffold.DockerfileLacks(repo, nil)
 	}
 	switch {
 	case len(missing) > 0:
@@ -855,9 +857,16 @@ func initActions(cfg *config.Config, repo string, langs, services, agentDirs []s
 		// agents cannot build the project and every commit skips its format check.
 		action := toolchainAction(missing)
 		if ownImage {
-			action.keepDockerfile(repo, dfRel, missing)
+			action.keepDockerfile(repo, missing)
 		}
 		out = append(out, action)
+	case len(lacks) > 0:
+		out = append(out, initAction{
+			title: "Write the box's Dockerfile again",
+			note:  dockerfileLacks(lacks) + " Write it again, then build this project's box:",
+			// Setup keeps a file that is there, so the old one goes first.
+			actions: []string{"rm " + project.DefaultDockerfile, "coop init --stack asdf", "coop build"},
+		})
 	case ownImage:
 		out = append(out, initAction{title: "Build the box", note: "Review " + ui.SafeInline(dfRel) + ", then run:", actions: []string{"coop build"}})
 	}
@@ -916,21 +925,30 @@ func toolchainAction(missing []scaffold.Toolchain) initAction {
 	return action
 }
 
-// keepDockerfile fits the action to a project that already has the Dockerfile setup writes at dfRel.
+// keepDockerfile fits the action to a project that already has the Dockerfile setup writes.
 // Setup keeps a file that is there, so one that lacks the packages or settings of a new tool has to go
 // first; one that fits needs only the build.
-func (g *initAction) keepDockerfile(repo, dfRel string, missing []scaffold.Toolchain) {
+func (g *initAction) keepDockerfile(repo string, missing []scaffold.Toolchain) {
 	var pins []string
 	for _, tc := range missing {
 		pins = append(pins, tc.Pins...)
 	}
 	last := len(g.actions) - 2 // coop init --stack asdf, coop build
-	if scaffold.StockDockerfileFits(repo, pins) {
+	if len(scaffold.DockerfileLacks(repo, pins)) == 0 {
 		g.actions = append(g.actions[:last], g.actions[last+1:]...)
 	} else {
-		g.actions = slices.Insert(g.actions, last, "rm "+ui.SafeInline(filepath.ToSlash(dfRel)))
+		g.actions = slices.Insert(g.actions, last, "rm "+project.DefaultDockerfile)
 	}
 	g.note = strings.Replace(g.note, "The default box", "The box", 1)
+}
+
+// dockerfileLacks says what the Dockerfile setup wrote misses for tools .tool-versions lists.
+func dockerfileLacks(tools []string) string {
+	need := "needs"
+	if len(tools) > 1 {
+		need = "need"
+	}
+	return project.DefaultDockerfile + " lacks packages or a setup step that " + ui.List(tools, "and") + " " + need + "."
 }
 
 // replaceLine is the edit of .tool-versions lines that name a tool and install none, such as

@@ -536,17 +536,26 @@ func SetupPinnedTools(repo string, langs []string, committed []byte, tracked boo
 	return false
 }
 
-// StockDockerfileFits reports whether the box Dockerfile setup would write once .tool-versions also
-// had pins is the one the project has now. When it is not, pins such as Python's need packages the
-// present file does not install.
-func StockDockerfileFits(repo string, pins []string) bool {
-	data, _ := readToolVersions(repo)
-	want, err := ToolchainDockerfile([]byte(string(data) + "\n" + strings.Join(pins, "\n") + "\n"))
-	if err != nil {
-		return false
+// DockerfileLacks lists the tools .tool-versions would install, once it also had pins, that need
+// packages or a step the Dockerfile setup wrote does not have, sorted. Setup renders that file for the
+// tools listed when it runs. A build can fail without them, or each run download the tool's packages
+// again. It lists none where the box is not built from that file.
+func DockerfileLacks(repo string, pins []string) []string {
+	if !SetupDockerfile(repo) {
+		return nil
 	}
-	have, err := initDockerfile(repo, "asdf")
-	return err == nil && have == want
+	root, err := os.OpenRoot(repo)
+	if err != nil {
+		return nil
+	}
+	defer root.Close()
+	dockerfile, err := readRegular(root, filepath.FromSlash(project.DefaultDockerfile), project.DefaultDockerfile)
+	if err != nil {
+		return nil
+	}
+	data, _ := readToolVersions(repo)
+	installed, ready := installedTools([]byte(string(data)+"\n"+strings.Join(pins, "\n"))), asdfDockerfileTools(string(dockerfile))
+	return slices.DeleteFunc(toolsNeedingSetup(), func(tool string) bool { return !installed[tool] || ready[tool] })
 }
 
 // goVersion is the Go release go.mod names, the way asdf installs it, and the line it is from:

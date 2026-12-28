@@ -66,7 +66,7 @@ func isOldRecipe(dockerfile string) bool {
 // DockerfileOutdated reports whether the project's box Dockerfile is the recipe an earlier co:op wrote,
 // unedited, and this one can write it again from .tool-versions.
 func DockerfileOutdated(repo string) bool {
-	if project.DockerfilePath(repo) != project.DefaultDockerfile {
+	if !defaultDockerfilePath(repo) {
 		return false
 	}
 	root, err := os.OpenRoot(repo)

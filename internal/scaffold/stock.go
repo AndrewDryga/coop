@@ -14,7 +14,7 @@ import (
 // Stock reports whether rel, a repository-relative slash-separated path, holds exactly what this
 // Coop's init writes there: a template's bytes, a hook or commit gate for some choice of
 // languages, the project settings for this repository's members and some choice of services, the
-// Compose file for a choice of services, the Dockerfile for its .tool-versions, or the link init
+// Compose file for a choice of services, the Dockerfile for some .tool-versions, or the link init
 // makes. coop secrets find leaves these out of the files it asks a person to review: they are
 // Coop's own, and sixteen of them buried a fresh project's secret result. A file that differs by
 // one byte, or a link to anywhere else, is not stock.
@@ -42,6 +42,18 @@ func Stock(repo, rel string) bool {
 	return err == nil && slices.Contains(stockContents(repo, rel, string(data)), string(data))
 }
 
+// SetupDockerfile reports whether the project's box is built from the Dockerfile this co:op's init
+// wrote, with no edit. A box can write project.yaml, so a path it names is never setup's, whatever
+// that file holds.
+func SetupDockerfile(repo string) bool {
+	return defaultDockerfilePath(repo) && Stock(repo, project.DefaultDockerfile)
+}
+
+// defaultDockerfilePath reports whether the box is built from the file at setup's own path.
+func defaultDockerfilePath(repo string) bool {
+	return filepath.ToSlash(project.DockerfilePath(repo)) == project.DefaultDockerfile
+}
+
 // stockLink is the target of the link init makes at rel, or "" when it makes none there: an
 // instruction file pointing at AGENTS.md, or an agent's skills folder pointing at the shared one.
 func stockLink(repo, rel string) string {
@@ -67,8 +79,8 @@ func stockLink(repo, rel string) string {
 
 // stockContents is every content init can write at rel that could be data, the file's bytes now.
 // Where a person's answers shape the file, it holds the file for each possible answer, except the
-// choice of services, which data itself names (servicesIn); where the repository does, the file
-// for the repository as it is now.
+// choice of services or tools, which data itself names (servicesIn, asdfDockerfileTools); where the
+// repository does, the file for the repository as it is now.
 func stockContents(repo, rel, data string) []string {
 	var out []string
 	template := func(src string) {
@@ -113,7 +125,9 @@ func stockContents(repo, rel, data string) []string {
 			out = append(out, compose)
 		}
 	case project.DefaultDockerfile:
-		if dockerfile, err := initDockerfile(repo, "asdf"); err == nil {
+		// Whatever tools .tool-versions listed then: a list changed since does not make the file a
+		// person's.
+		if dockerfile, err := asdfDockerfile(asdfDockerfileTools(data)); err == nil {
 			out = append(out, dockerfile)
 		}
 	case project.DefaultDockerfile + ".dockerignore":
