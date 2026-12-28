@@ -181,6 +181,40 @@ func TestInstallVersion(t *testing.T) {
 	}
 }
 
+// The version is outside input that goes into the download address, so the installer takes only the
+// characters a release tag has: from a checksums file that names another path or holds two
+// archives, and from COOP_VERSION.
+func TestInstallRefusesAVersionThatIsNoReleaseTag(t *testing.T) {
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("sh not available")
+	}
+	for _, tc := range []struct{ name, pinned, latest, shown string }{
+		{"path in the checksums", "", "0  coop_9.9.9/../v9.9.8_linux_amd64.tar.gz\n", "v9.9.9/../v9.9.8"},
+		{"parent folder in the checksums", "", "0  coop_.._linux_amd64.tar.gz\n", ".."},
+		{"two archives in the checksums", "", "0  coop_9.9.9_linux_amd64.tar.gz\n0  coop_9.9.8_linux_amd64.tar.gz\n", "v9.9.99.9.8"},
+		{"terminal codes in the checksums", "", "0  coop_9.9.9\x1b[2J_linux_amd64.tar.gz\n", "v9.9.9[2J"},
+		{"path in COOP_VERSION", "v9.9.9/x", "", "v9.9.9/x"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			bin := installerFixture(t, root)
+			if tc.latest != "" {
+				writeFixture(t, filepath.Join(root, "checksums"), tc.latest, 0o600)
+			}
+			bindir := filepath.Join(root, "installed")
+			cmd := exec.Command(sh, "./install.sh")
+			cmd.Env = []string{"PATH=" + bin, "HOME=" + root, "TMPDIR=" + root, "SHELL=/bin/sh",
+				"COOP_VERSION=" + tc.pinned, "COOP_NO_BUILD=1", "COOP_BIN_DIR=" + bindir, "TEST_ROOT=" + root}
+			out, err := cmd.CombinedOutput()
+			var exit *exec.ExitError
+			if want := "Unexpected release version: " + tc.shown + "\n"; !errors.As(err, &exit) || exit.ExitCode() != 1 || string(out) != want {
+				t.Errorf("exit %v with %q, want exit 1 with only %q", err, out, want)
+			}
+		})
+	}
+}
+
 // Alpine and other small systems ship wget and no curl. The installer finds the latest release,
 // installs it and reports failures the same way with either one, and names what is missing on a
 // system that has neither, or no tar.

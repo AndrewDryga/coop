@@ -33,6 +33,7 @@
 - **Count tasks in `coop prompt` when one queue is broken.** In a monorepo, a queue that cannot be read no longer empties the counts of every other queue.
 - **Check a large task queue faster.** `coop tasks lint` takes less than half the time in a project with thousands of finished tasks.
 - **Start each `coop loop` task sooner in a project with many finished tasks.** The check that no finished task changed reads the archive in less than half the time.
+- **Install only a real release version.** `install.sh` refuses a version with characters no release tag has, whether it comes from `COOP_VERSION` or the release's checksums.
 - **Find out that Apple Container is too old.** A release that cannot report its status is no longer called stopped. The error shows what it said and names the release to install.
 - **Read the runtime's own error.** When Docker or Apple Container fails to list, create or remove something, the message includes what it said instead of only `exit status 1`.
 - **Stop boxes and services that are already ending.** A container that exits by itself during `coop down`, `coop fork stop` or cleanup no longer fails the command and leaves the other containers running.

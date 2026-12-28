@@ -159,6 +159,13 @@ fi
 case "$ver" in
   [0-9]*) ver="v$ver" ;;
 esac
+# It goes into the download address and the output, so it may hold only what a release tag does.
+case "$ver" in
+  *..* | *[!0-9A-Za-z.+-]*)
+    echo "Unexpected release version: $(printf '%s' "$ver" | LC_ALL=C tr -cd '[:print:]')" >&2
+    exit 1
+    ;;
+esac
 
 asset="coop_${ver#v}_${os}_${arch}.tar.gz"
 url="https://github.com/$repo/releases/download/$ver/$asset"
