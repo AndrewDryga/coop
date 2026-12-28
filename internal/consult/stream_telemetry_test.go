@@ -43,6 +43,7 @@ func TestConsultWrapperStreamingReplyAndTelemetry(t *testing.T) {
 				{"malformed", "not-json", "", 1, false, false},
 			} {
 				t.Run(sample.name, func(t *testing.T) {
+					t.Parallel()
 					body := "printf '%s\\n' '" + sample.stream + "'\n" + sample.suffix
 					out, code, row, resumable := runConsultWrapperStub(t, "stream-peer", tc.peer, body, "shift 3\nexec \"$@\"", "stream-run")
 					if code != sample.code || resumable != sample.reply || (row != "") != sample.row {

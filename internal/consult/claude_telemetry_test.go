@@ -23,6 +23,7 @@ func TestConsultWrapperClaudeJSONReplyAndTelemetry(t *testing.T) {
 		{"multiple objects", result + "\n" + result, "", 1, false, false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			body := "printf '%s\\n' '" + tc.output + "'\n" + tc.suffix
 			out, code, row, resumable := runConsultWrapperStub(t, "claude-json", "claude", body, passTimeout, "claude-run")
 			if code != tc.code || resumable != tc.resumable || (row != "") != tc.row {

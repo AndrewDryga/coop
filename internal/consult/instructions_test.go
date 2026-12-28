@@ -92,7 +92,18 @@ func writeConsultWrapper(t *testing.T, path string) {
 	if _, err := exec.LookPath("jq"); err != nil {
 		t.Skip("jq not installed; the consult wrapper reads replies with it")
 	}
-	if err := os.WriteFile(path, []byte(ConsultWrapper()), 0o755); err != nil {
+	writeExecutable(t, path, ConsultWrapper())
+}
+
+// writeExecutable writes a script this test then runs. Holding the fork lock keeps a command that a
+// parallel test starts at that moment from inheriting the open file: Linux refuses to run a file
+// that any process has open for writing ("text file busy", golang/go#22315).
+func writeExecutable(t *testing.T, path, body string) {
+	t.Helper()
+	syscall.ForkLock.RLock()
+	err := os.WriteFile(path, []byte(body), 0o755)
+	syscall.ForkLock.RUnlock()
+	if err != nil {
 		t.Fatal(err)
 	}
 }
@@ -560,9 +571,7 @@ func runConsultWrapperStub(t *testing.T, role, peer, providerBody, timeoutBody, 
 	writeConsultWrapper(t, wrapper)
 	write := func(name, body string) {
 		t.Helper()
-		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil {
-			t.Fatal(err)
-		}
+		writeExecutable(t, filepath.Join(dir, name), "#!/bin/sh\n"+body+"\n")
 	}
 	write(peerBinary(t, peer), providerBody)
 	write("timeout", timeoutBody)
@@ -705,6 +714,7 @@ exec "$@"`
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			role := "codexreply-" + strings.ReplaceAll(tc.name, " ", "-")
 			out, code, telemetry, resumable := runConsultWrapperStub(t, role, "codex", tc.body, passTimeout, "reply-run")
 			if code != tc.wantCode {
@@ -889,6 +899,7 @@ exec "$@"`
 	for _, peer := range []string{"claude", "antigravity", "grok"} {
 		peer := peer
 		t.Run(peer+" ordinary failure", func(t *testing.T) {
+			t.Parallel()
 			out, code, _, resumable := runConsultWrapperStub(t, "failure-"+peer, peer, `echo PROVIDER_DIAGNOSTIC >&2; exit 7`, passTimeout, "")
 			if code != 7 || !strings.Contains(out, "PROVIDER_DIAGNOSTIC") {
 				t.Fatalf("ordinary failure = exit %d:\n%s", code, out)
@@ -898,6 +909,7 @@ exec "$@"`
 			}
 		})
 		t.Run(peer+" stderr only success", func(t *testing.T) {
+			t.Parallel()
 			role := "stderr-only-" + peer
 			out, code, _, resumable := runConsultWrapperStub(t, role, peer, `echo PROVIDER_WARNING >&2`, passTimeout, "")
 			wantRejection := map[string]string{"claude": "Claude", "antigravity": "Antigravity", "grok": "Grok"}[peer] + " returned malformed output or no usable reply"
@@ -1746,6 +1758,7 @@ func TestConsultWrapperSkipsTheRetryWhenALoginIsRefused(t *testing.T) {
 		{"broken-invocation words in the reply", "antigravity", `echo "antigravity $*" >>"$CALLS"; ` + agyFailed("sh: foo: command not found", "[API Error: 500 internal]"), false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			fallback := "antigravity"
 			if tc.provider == "antigravity" {
 				fallback = "claude"
@@ -1755,9 +1768,7 @@ func TestConsultWrapperSkipsTheRetryWhenALoginIsRefused(t *testing.T) {
 			writeConsultWrapper(t, wrapper)
 			calls := filepath.Join(dir, "calls")
 			for name, body := range map[string]string{peerBinary(t, tc.provider): tc.body, peerBinary(t, fallback): fallbackOK[fallback], "timeout": `shift 3; exec "$@"`} {
-				if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil {
-					t.Fatal(err)
-				}
+				writeExecutable(t, filepath.Join(dir, name), "#!/bin/sh\n"+body+"\n")
 			}
 			cmd := exec.Command(wrapper, "critic", "--fresh", "question")
 			cmd.Dir = dir
