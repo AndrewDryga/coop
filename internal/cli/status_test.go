@@ -8,6 +8,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -712,6 +713,58 @@ func TestStatusClosingCommitsAndWorktree(t *testing.T) {
 	}
 	if !statusWorktreeOf(linked).Dirty {
 		t.Error("an untracked file does not make the worktree dirty")
+	}
+}
+
+// A new HEAD reads only the commits it adds to the log already read, with a merged branch's commits
+// in their place by commit time, and gives what a search of the whole history gives. A HEAD that
+// does not descend from the last one is searched whole.
+func TestStatusClosingLogContinuesFromTheLastHead(t *testing.T) {
+	repo := initRepo(t)
+	commit := func(minute int, id string) {
+		t.Helper()
+		at := fmt.Sprintf("2026-12-20T10:%02d:00Z", minute)
+		t.Setenv("GIT_AUTHOR_DATE", at)
+		t.Setenv("GIT_COMMITTER_DATE", at)
+		git(t, repo, "commit", "-q", "--allow-empty", "-m", "Close "+id+"\n\nCoop-Task: "+id)
+	}
+	whole := func() closingAt {
+		t.Helper()
+		log, err := readClosingLog(repo, forkspace.GitOut(repo, "rev-parse", "HEAD"), closingAt{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return log
+	}
+	commit(1, "first")
+	git(t, repo, "checkout", "-q", "-b", "side")
+	commit(2, "side")
+	git(t, repo, "checkout", "-q", "main")
+	commit(3, "second")
+	before := statusClosingLog(repo)
+	if !slices.Equal(before.order, []string{"second", "first"}) {
+		t.Fatalf("the first read = %v", before.order)
+	}
+	t.Setenv("GIT_COMMITTER_DATE", "2026-12-20T10:04:00Z")
+	git(t, repo, "merge", "-q", "--no-ff", "-m", "Merge side", "side")
+	commit(5, "third")
+	if got, want := statusClosingLog(repo), whole(); !slices.Equal(got.order, []string{"third", "second", "side", "first"}) || !reflect.DeepEqual(got, want) {
+		t.Errorf("continued = %+v, the whole history = %+v", got, want)
+	}
+
+	// Only the read log knows this name, so a search of the older commits would lose it.
+	statusGitCache.Lock()
+	statusGitCache.closing[repo].records[3].commit.Subject = "from the last read"
+	statusGitCache.Unlock()
+	commit(6, "fourth")
+	if got := statusClosingLog(repo).byTask["first"]; len(got) != 1 || got[0].Subject != "from the last read" {
+		t.Errorf("the older commits were searched again: %+v", got)
+	}
+
+	git(t, repo, "reset", "-q", "--hard", "HEAD~2")
+	commit(7, "fifth")
+	if got, want := statusClosingLog(repo), whole(); !slices.Equal(got.order, []string{"fifth", "second", "side", "first"}) || !reflect.DeepEqual(got, want) {
+		t.Errorf("after a reset = %+v, the whole history = %+v", got, want)
 	}
 }
 

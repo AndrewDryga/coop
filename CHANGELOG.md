@@ -39,6 +39,7 @@
 - **Download only over HTTPS.** With `curl`, `install.sh` refuses a redirect to plain HTTP instead of following it.
 - **Learn that a download stalled.** `install.sh` stops with an error when the server sends nothing for a minute, or for three tries of a minute with `wget`. It used to wait forever.
 - **Install only a real release version.** `install.sh` refuses a version with characters no release tag has, whether it comes from `COOP_VERSION` or the release's checksums.
+- **Watch a repository with a long history.** After each commit, `coop status --watch` reads only the new commits for the done tasks they closed. In a repository of 300,000 commits it searched the whole history each time.
 - **See why an MCP server is missing in the editor.** When a shared server's token or `${VAR}` has no value, a Claude session starts without it. The first thread now names the server, the variable and the file to add it to.
 - **Leave no box behind when you close the editor.** A box that stopped reading while over 128 MB of messages waited for it kept running after the editor quit. co:op now restarts it after a minute.
 - **Finish turns of a long Codex session sooner.** After each `coop sessions` turn, co:op read the whole Codex session record to count its tokens. It now reads from the end back to where the turn began.

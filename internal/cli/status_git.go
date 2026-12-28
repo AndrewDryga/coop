@@ -38,8 +38,8 @@ const (
 )
 
 // statusGitCache keeps what a HEAD decides, so a --watch that reads the project every few seconds
-// runs the slow git log once per commit, not once per read. A commit's line counts never change,
-// so they are kept by commit across HEADs.
+// runs the slow git log once, then reads only the commits a new HEAD adds. A commit's line counts
+// never change, so they are kept by commit across HEADs.
 var statusGitCache = struct {
 	sync.Mutex
 	closing  map[string]closingAt // by repo
@@ -56,6 +56,15 @@ type closingAt struct {
 	// written is when each commit was written, by commit: the time a rebase keeps. It tells apart
 	// two done tasks of one id in two queues of a project (closingOwner).
 	written map[string]time.Time
+	records []closingRecord // what the rest is built from, newest first
+}
+
+// closingRecord is one trailer commit as git log listed it. committed orders the commits a new HEAD
+// adds among those already read: a merge can bring in commits older than some of them.
+type closingRecord struct {
+	commit             tasks.ClosingCommit
+	ids                []string
+	written, committed time.Time
 }
 
 type unpushedAt struct {
@@ -77,7 +86,10 @@ func statusClosingLog(repo string) closingAt {
 	cached, ok := statusGitCache.closing[repo]
 	statusGitCache.Unlock()
 	if !ok || cached.head != head {
-		cached = readClosingLog(repo, head)
+		var err error
+		if cached, err = readClosingLog(repo, head, cached); err != nil {
+			return closingAt{} // not kept, so the next read asks git again
+		}
 		statusGitCache.Lock()
 		statusGitCache.closing[repo] = cached
 		statusGitCache.Unlock()
@@ -184,31 +196,66 @@ func countClosingLines(repo string, log closingAt, ids []string) {
 	}
 }
 
-// readClosingLog lists the newest closingCommitScan commits with a Coop-Task trailer reachable
-// from head, by the task ids their trailers name.
-func readClosingLog(repo, head string) closingAt {
-	out := forkspace.GitOut(repo, "log", "-n", strconv.Itoa(closingCommitScan), "--grep=^Coop-Task: ",
-		"--format=%H%x1f%s%x1f%(trailers:key=Coop-Task,valueonly,separator=%x1d)%x1f%at%x1e", head)
-	log := closingAt{head: head, byTask: map[string][]tasks.ClosingCommit{}, written: map[string]time.Time{}}
-	for record := range strings.SplitSeq(out, "\x1e") {
-		fields := strings.Split(strings.TrimSpace(record), "\x1f")
-		if len(fields) != 4 {
-			continue
+// readClosingLog lists the newest closingCommitScan commits with a Coop-Task trailer reachable from
+// head, by the task ids their trailers name. The limit counts matches, so git walks the whole history
+// where few commits match. When head descends from the HEAD of known, the log read before it, only
+// the commits since are read.
+func readClosingLog(repo, head string, known closingAt) (closingAt, error) {
+	args := []string{"log", "-n", strconv.Itoa(closingCommitScan), "--grep=^Coop-Task: ",
+		"--format=%H%x1f%s%x1f%(trailers:key=Coop-Task,valueonly,separator=%x1d)%x1f%at%x1f%ct%x1e", head}
+	if known.head != "" && forkspace.GitOut(repo, "merge-base", known.head, head) == known.head {
+		args = append(args, "^"+known.head)
+	} else {
+		known = closingAt{}
+	}
+	out, err := forkspace.GitOutErr(repo, args...)
+	if err != nil {
+		return closingAt{}, err
+	}
+	records := parseClosingLog(out)
+	if len(known.records) != 0 {
+		records = append(records, known.records...)
+		slices.SortStableFunc(records, func(a, b closingRecord) int { return b.committed.Compare(a.committed) })
+		records = records[:min(closingCommitScan, len(records))]
+	}
+	log := closingAt{head: head, byTask: map[string][]tasks.ClosingCommit{}, written: map[string]time.Time{}, records: records}
+	for _, record := range records {
+		if !record.written.IsZero() {
+			log.written[record.commit.SHA] = record.written
 		}
-		if seconds, err := strconv.ParseInt(fields[3], 10, 64); err == nil {
-			log.written[fields[0]] = time.Unix(seconds, 0)
-		}
-		for id := range strings.SplitSeq(fields[2], "\x1d") {
-			if id = strings.TrimSpace(id); id == "" {
-				continue
-			}
+		for _, id := range record.ids {
 			if _, seen := log.byTask[id]; !seen {
 				log.order = append(log.order, id)
 			}
-			log.byTask[id] = append(log.byTask[id], tasks.ClosingCommit{SHA: fields[0], Subject: fields[1]})
+			log.byTask[id] = append(log.byTask[id], record.commit)
 		}
 	}
-	return log
+	return log, nil
+}
+
+// parseClosingLog reads readClosingLog's format: commit, subject, task ids, author and commit time.
+func parseClosingLog(out string) []closingRecord {
+	var records []closingRecord
+	for raw := range strings.SplitSeq(out, "\x1e") {
+		fields := strings.Split(strings.TrimSpace(raw), "\x1f")
+		if len(fields) != 5 {
+			continue
+		}
+		record := closingRecord{commit: tasks.ClosingCommit{SHA: fields[0], Subject: fields[1]}}
+		if seconds, err := strconv.ParseInt(fields[3], 10, 64); err == nil {
+			record.written = time.Unix(seconds, 0)
+		}
+		if seconds, err := strconv.ParseInt(fields[4], 10, 64); err == nil {
+			record.committed = time.Unix(seconds, 0)
+		}
+		for id := range strings.SplitSeq(fields[2], "\x1d") {
+			if id = strings.TrimSpace(id); id != "" {
+				record.ids = append(record.ids, id)
+			}
+		}
+		records = append(records, record)
+	}
+	return records
 }
 
 // numstatCalls is how many git calls count the lines of closing commits at once. Git diffs each
