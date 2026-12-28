@@ -283,7 +283,9 @@ Facts the code cannot say twice, all still true:
 - An MCP route pings its HTTP/2 connection after a quiet minute and gives it up after five more
   without an answer (`setTransport`): shorter would cut a server busy in one tool, and the agent
   would repeat a change. A secret route pings after six quiet minutes, because gRPC servers close a
-  client that pings more often than every five. An HTTP/1 connection has no such check.
+  client that pings more often than every five. An HTTP/1 connection has no ping: Envoy's
+  `tcp_keepalive` on the upstream cluster ends one whose path died after about six minutes. The far
+  end's kernel answers it, so a busy server is not cut.
 - An admitted AAAA question gets a local NOERROR/NODATA answer, never REFUSED: refusing makes a
   dual-stack musl client (the Codex image) discard its valid A answer (`Resolver.Answer`). HTTPS,
   SVCB and SRV questions get the same (`answeredEmpty`), so an approved host is not listed as denied.
@@ -556,6 +558,7 @@ and its separate liveness check.
 
 ## Changelog
 
+- 2026-12-28 — Envoy probes a quiet upstream connection, so a dead HTTP/1 path no longer waits an hour.
 - 2026-12-28 — A service lookup under an approved host (`_http._tcp.<host>`) gets the empty answer
   (owner decision A).
 - 2026-12-28 — Lease requests queue in the guard; a burst of flows no longer overruns the

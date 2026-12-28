@@ -16,6 +16,9 @@ package networkgateway
 // idle_timeout ends a connection with no byte in either direction, however alive both ends are.
 // One hour is Envoy's own default: a shorter one cuts an open shell, a quiet WebSocket or a slow
 // tool call, and no limit would keep connections whose end was lost.
+//
+// tcp_keepalive ends a connection whose path died, about six minutes after the last answer. The far
+// end's kernel answers the probe, so a server busy in one request is never cut.
 const EnvoyBootstrap = `admin:
   address:
     pipe: {path: /private/admin.sock, mode: 384}
@@ -106,6 +109,8 @@ static_resources:
   clusters:
     - name: validated_destination
       connect_timeout: 3s
+      upstream_connection_options:
+        tcp_keepalive: {keepalive_probes: 5, keepalive_time: 60, keepalive_interval: 60}
       lb_policy: CLUSTER_PROVIDED
       cluster_type:
         name: envoy.clusters.original_dst

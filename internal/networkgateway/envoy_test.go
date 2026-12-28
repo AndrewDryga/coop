@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"strings"
 	"testing"
+	"time"
 
 	"go.yaml.in/yaml/v3"
 
@@ -42,6 +43,37 @@ func TestEnvoyLogFormatProducesRealNewlineFraming(t *testing.T) {
 	visit(&root)
 	if found != 1 {
 		t.Fatalf("wanted exactly one bounded log format, got %d", found)
+	}
+}
+
+// The idle limit is an hour and an HTTP/1 request has no ping, so only the kernel's own probes find
+// a path that died under one.
+func TestEnvoyProbesAQuietUpstreamConnection(t *testing.T) {
+	var bootstrap struct {
+		Static struct {
+			Clusters []struct {
+				Name    string `yaml:"name"`
+				Options struct {
+					Keepalive struct {
+						Probes   int `yaml:"keepalive_probes"`
+						Time     int `yaml:"keepalive_time"`
+						Interval int `yaml:"keepalive_interval"`
+					} `yaml:"tcp_keepalive"`
+				} `yaml:"upstream_connection_options"`
+			} `yaml:"clusters"`
+		} `yaml:"static_resources"`
+	}
+	if err := yaml.Unmarshal([]byte(EnvoyBootstrap), &bootstrap); err != nil {
+		t.Fatal(err)
+	}
+	if len(bootstrap.Static.Clusters) != 1 {
+		t.Fatalf("clusters = %+v, want the one every flow uses", bootstrap.Static.Clusters)
+	}
+	probe := bootstrap.Static.Clusters[0].Options.Keepalive
+	dead := time.Duration(probe.Time+probe.Probes*probe.Interval) * time.Second
+	// Each of the three left out would take the kernel's default: two hours before the first probe.
+	if probe.Time <= 0 || probe.Probes <= 0 || probe.Interval <= 0 || dead > 10*time.Minute {
+		t.Errorf("a dead connection is found after %v with %+v, want a set time of at most 10m", dead, probe)
 	}
 }
 
