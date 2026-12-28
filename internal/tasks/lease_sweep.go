@@ -3,9 +3,9 @@ package tasks
 import (
 	"encoding/json"
 	"errors"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"syscall"
 
@@ -43,8 +43,8 @@ func writeLeaseIdentity(registry *os.Root, key, canonical, id string) {
 }
 
 // SweepGoneLeaseRecords removes the lease records (lock, lease metadata, last holder and identity)
-// of queues that are gone, looking at no more than limit identity records, and says how many keys it
-// cleared. Every other record of such a task (reopen authority, departures, owner records) stays.
+// of queues that are gone, looking at no more than limit identity records, picked at random, and says
+// how many keys it cleared. Every other record of such a task (reopen authority, departures, owner records) stays.
 func SweepGoneLeaseRecords(limit int) (int, error) {
 	dir, err := leaseAuthorityRoot()
 	if err != nil {
@@ -72,7 +72,8 @@ func SweepGoneLeaseRecords(limit int) (int, error) {
 			keys = append(keys, key)
 		}
 	}
-	slices.Sort(keys)
+	// In a new order each pass: past limit records, a fixed order would never reach the last ones.
+	rand.Shuffle(len(keys), func(i, j int) { keys[i], keys[j] = keys[j], keys[i] })
 	removed := 0
 	var errs []error
 	for _, key := range keys[:min(len(keys), max(limit, 0))] {

@@ -1,6 +1,7 @@
 package tasks
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -92,6 +93,33 @@ func TestSweepGoneLeaseRecordsRemovesOnlyGoneQueues(t *testing.T) {
 	if _, err := os.Lstat(old); err != nil {
 		t.Errorf("a lock with no identity record was removed: %v", err)
 	}
+}
+
+// A registry can hold more live records than one pass looks at. Later passes look at others, so a gone
+// queue's records go wherever their key sorts.
+func TestSweepGoneLeaseRecordsReachesEveryRecord(t *testing.T) {
+	t.Setenv(TestLeaseAuthorityRootEnv, t.TempDir())
+	parent, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, gone := leasedQueue(t, parent, "gone", "task-a")
+	for i, first := 0, false; !first; i++ { // until a live record sorts before the gone one
+		_, live := leasedQueue(t, parent, "live", fmt.Sprintf("task-%d", i))
+		first = live < gone
+	}
+	if err := os.RemoveAll(filepath.Join(parent, "gone")); err != nil {
+		t.Fatal(err)
+	}
+	removed := 0
+	for range 10_000 {
+		if removed, err = SweepGoneLeaseRecords(1); err != nil {
+			t.Fatal(err)
+		} else if removed == 1 {
+			return
+		}
+	}
+	t.Error("no pass reached the gone queue's records")
 }
 
 // A lock unlinked between its open and its flock is not the task's lock any more: the acquire takes
