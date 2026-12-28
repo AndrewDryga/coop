@@ -308,7 +308,11 @@ func (a *app) removeSecret(args []string) (int, error) {
 				return -1, err
 			}
 			ui.OK("%s no longer uses %s", filepath.Base(repo), name)
-			ui.Note("\n%s still use the value.", ui.Count(len(secrets[at].Projects)-1, "project"))
+			verb := "use"
+			if len(secrets[at].Projects) == 2 {
+				verb = "uses"
+			}
+			ui.Note("\n%s still %s the value.", ui.Count(len(secrets[at].Projects)-1, "project"), verb)
 			return 0, nil
 		}
 	}

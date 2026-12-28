@@ -13,6 +13,7 @@
 - **Reclaim more interrupted editor copies.** When co:op was stopped just as it finished copying a project for a new editor session, that copy stayed on disk for good. It is now removed after a day, like other interrupted copies.
 - **Keep a long-running session worker responsive.** The storage check that runs every minute no longer re-reads the full job of every session the worker ever discarded, which held up all other requests on a worker with thousands of them.
 - **Keep editor saves in sync through a build.** If a build replaced a folder while co:op was reading the project, files stopped syncing between your project and the agent until the session ended. co:op now retries, both during the session and when you close it.
+- **Read correct grammar in `coop secrets rm`.** It now says "1 project still uses the value."
 - **Find out why no box starts with `coop doctor`.** Doctor now names a `.agent/project.yaml` or MCP file that every launch refuses, with the lines to fix, and warns when the disk that holds your home folder has less than 5 GB free.
 - **See a runtime you just started in `coop models`.** After Docker was stopped once, the model list no longer keeps saying for an hour that no container runtime is installed.
 - **Sign in to a model server without a container runtime.** `coop login openrouter`, `coop login local` and your own servers no longer need Docker or Apple Container. A mistyped `coop login` or `coop doctor` command is reported as such, instead of as a missing runtime.

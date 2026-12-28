@@ -137,6 +137,34 @@ func TestSecretsRemoveAsksBeforeDeleting(t *testing.T) {
 	}
 }
 
+// Removing a secret from one project keeps it for the others and says how many still use it.
+func TestSecretsRemoveCountsTheProjectsStillUsingIt(t *testing.T) {
+	a, _ := secretsApp(t, "ghp_fixture_value_1", true)
+	projects := []string{t.TempDir(), t.TempDir(), t.TempDir()}
+	a.cfg.RepoOverride = projects[0]
+	captureStderr(t, func() {
+		if code, err := a.cmdSecrets([]string{"add", "GH_TOKEN", "api.github.com"}); code != 0 || err != nil {
+			t.Fatalf("add = %d, %v", code, err)
+		}
+	})
+	for _, repo := range projects[1:] {
+		if err := box.UseSecret(a.cfg, repo, "GH_TOKEN", ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i, want := range []string{"2 projects still use the value.", "1 project still uses the value."} {
+		a.cfg.RepoOverride = projects[i]
+		out := captureStderr(t, func() {
+			if code, err := a.cmdSecrets([]string{"rm", "GH_TOKEN"}); code != 0 || err != nil {
+				t.Fatalf("rm = %d, %v", code, err)
+			}
+		})
+		if !strings.Contains(out, want) {
+			t.Errorf("rm in project %d printed %q, want %q", i, out, want)
+		}
+	}
+}
+
 // A secret with many hosts names two and counts the rest, so it widens no row; --json lists every
 // host, and a leading --json is the listing's.
 func TestSecretsListNamesTwoHostsAndJSONListsEvery(t *testing.T) {
