@@ -33,6 +33,7 @@
 - **Count tasks in `coop prompt` when one queue is broken.** In a monorepo, a queue that cannot be read no longer empties the counts of every other queue.
 - **Check a large task queue faster.** `coop tasks lint` takes less than half the time in a project with thousands of finished tasks.
 - **Start each `coop loop` task sooner in a project with many finished tasks.** The check that no finished task changed reads the archive in less than half the time.
+- **Never install over an unchecked connection.** `install.sh` stops when the only download tool is a BusyBox `wget` that does not check HTTPS certificates, and asks you to install curl.
 - **Download only over HTTPS.** With `curl`, `install.sh` refuses a redirect to plain HTTP instead of following it.
 - **Learn that a download stalled.** `install.sh` stops with an error when the server sends nothing for a minute, or for three tries of a minute with `wget`. It used to wait forever.
 - **Install only a real release version.** `install.sh` refuses a version with characters no release tag has, whether it comes from `COOP_VERSION` or the release's checksums.

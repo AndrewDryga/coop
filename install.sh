@@ -92,7 +92,15 @@ fetch() {
   if command -v curl >/dev/null 2>&1; then
     curl -fsSL --proto '=https' --connect-timeout 30 --speed-limit 1 --speed-time 60 -o "$2" "$1" 2>"$tmp/fetch.err"
   else
-    wget -T 60 -t 3 -O "$2" "$1" 2>"$tmp/fetch.err"
+    fe_status=0
+    wget -T 60 -t 3 -O "$2" "$1" 2>"$tmp/fetch.err" || fe_status=$?
+    # BusyBox's own TLS code accepts any certificate and only prints this note. The checksums would
+    # then come over the same unproven connection as the archive.
+    if grep -q 'TLS certificate validation not implemented' "$tmp/fetch.err"; then
+      echo "This wget does not check HTTPS certificates, so the download cannot be trusted. Install curl, then try again." >&2
+      exit 1
+    fi
+    return "$fe_status"
   fi
 }
 

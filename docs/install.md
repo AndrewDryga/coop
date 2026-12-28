@@ -169,7 +169,8 @@ installed, it also verifies the release signature, which proves `checksums.txt` 
 release workflow for that tag, and stops if the signature is missing or does not match.
 
 `curl` refuses a redirect to plain HTTP. `wget` cannot refuse one, so on a system without `curl`,
-install cosign first to be sure of the files.
+install cosign first to be sure of the files. The script stops if `wget` does not check HTTPS
+certificates, as in some BusyBox builds.
 
 To verify a release yourself before you run anything, download the release files. Set `VER` to a
 tag from the [releases page](https://github.com/AndrewDryga/coop/releases). The Mac example is for

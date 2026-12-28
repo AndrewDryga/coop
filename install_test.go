@@ -272,6 +272,35 @@ func TestInstallWithoutCurl(t *testing.T) {
 	}
 }
 
+// A BusyBox wget built with its own TLS code accepts any certificate and only prints a note, so the
+// checksums it fetches prove nothing. The installer stops at the first such download.
+func TestInstallRefusesAWgetThatChecksNoCertificates(t *testing.T) {
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("sh not available")
+	}
+	for _, version := range []string{"", "v9.9.9", "v9.9.8"} {
+		root := t.TempDir()
+		bin := installerFixture(t, root)
+		real := filepath.Join(bin, "real", "wget")
+		if err := errors.Join(os.Mkdir(filepath.Dir(real), 0o755), os.Rename(filepath.Join(bin, "curl"), real)); err != nil {
+			t.Fatal(err)
+		}
+		writeFixture(t, filepath.Join(bin, "wget"), "#!/bin/sh\necho 'wget: note: TLS certificate validation not implemented' >&2\nexec "+real+" \"$@\"\n", 0o755)
+		bindir := filepath.Join(root, "installed")
+		cmd := exec.Command(sh, "./install.sh")
+		cmd.Env = []string{"PATH=" + bin, "HOME=" + root, "TMPDIR=" + root, "SHELL=/bin/sh",
+			"COOP_VERSION=" + version, "COOP_NO_BUILD=1", "COOP_BIN_DIR=" + bindir, "TEST_ROOT=" + root}
+		var stderr strings.Builder
+		cmd.Stderr = &stderr
+		err := cmd.Run()
+		const want = "This wget does not check HTTPS certificates, so the download cannot be trusted. Install curl, then try again.\n"
+		if _, statErr := os.Stat(bindir); err == nil || !os.IsNotExist(statErr) || stderr.String() != want {
+			t.Errorf("COOP_VERSION=%s: exit %v, install folder %v, errors %q; want a refusal with %q", version, err, statErr, stderr.String(), want)
+		}
+	}
+}
+
 // The installer asks for the build of this machine, not of the process that runs it: a terminal under
 // Rosetta reports x86_64 on Apple silicon. An unsupported machine is named, with what co:op supports,
 // before any download.
