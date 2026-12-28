@@ -104,8 +104,8 @@ func (e *Evidence) RemoveGoneProjectBuilds(ctx context.Context, imageOf func(pro
 }
 
 // projectBuildFiles finds, for each project whose build a person approved, that approval's name,
-// first, and the other build records it owns. A record of no such project is in none of the lists, since
-// nothing says which project it is for.
+// first, and the other build records it owns. A record of no such project, or of an image name two of
+// them share, is in none of the lists, since nothing says which project it is for.
 func (s *Store) projectBuildFiles(names []string, imageOf func(project string) string) map[string][]string {
 	files, images := map[string][]string{}, map[string]string{}
 	present := map[string]bool{}
@@ -120,7 +120,12 @@ func (s *Store) projectBuildFiles(names []string, imageOf func(project string) s
 			continue
 		}
 		files[record.Project] = []string{name}
-		images[imageOf(record.Project)] = record.Project
+		image := imageOf(record.Project)
+		if _, shared := images[image]; shared {
+			images[image] = ""
+		} else {
+			images[image] = record.Project
+		}
 	}
 	for project := range files {
 		for _, name := range []string{buildTextName(project, false), buildTextName(project, true)} {
@@ -143,7 +148,7 @@ func (s *Store) projectBuildFiles(names []string, imageOf func(project string) s
 			continue
 		}
 		image, _, _ := strings.Cut(record.Tag, ":")
-		if project, ok := images[image]; ok {
+		if project := images[image]; project != "" {
 			files[project] = append(files[project], name)
 		}
 	}

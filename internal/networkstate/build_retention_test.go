@@ -117,6 +117,48 @@ func TestBuildRecordsGoOnlyWithAGoneProjectAfterRetention(t *testing.T) {
 	check(busy, false)
 }
 
+// The image name holds only part of the path's hash, so two folders of one name can share it. The
+// live one's old build records must not go with the deleted one.
+func TestBuildRecordsStayWhenTwoProjectsShareTheirImageName(t *testing.T) {
+	s := openStore(t)
+	evidence := retentionEvidence(t, s)
+	image, inputs := "sha256:"+strings.Repeat("1", 64), strings.Repeat("a", 64)
+	home := t.TempDir()
+	live, gone := filepath.Join(home, "live"), filepath.Join(home, "gone")
+	if err := os.Mkdir(live, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	const tag = "coop-shared-filtered:0123456789abcdef"
+	if err := s.ApproveProjectBuild(tag, inputs, image); err != nil {
+		t.Fatal(err)
+	}
+	record, _ := s.projectBuildID(tag)
+	ageRecord(t, s, projectBuildRecordName(record))
+	for _, project := range []string{live, gone} {
+		if err := s.RecordProjectBuildReview(project, inputs, nil); err != nil {
+			t.Fatal(err)
+		}
+		ageRecord(t, s, projectBuildReviewName(projectBuildReviewID(project)))
+	}
+	// The listing comes in no fixed order, so either project could have claimed the records.
+	names := []string{projectBuildRecordName(record), projectBuildReviewName(projectBuildReviewID(live)), projectBuildReviewName(projectBuildReviewID(gone))}
+	shared := func(string) string { return "coop-shared-filtered" }
+	for range 2 {
+		for project, files := range s.projectBuildFiles(names, shared) {
+			if len(files) != 1 {
+				t.Errorf("%s owns %v, want its review alone", filepath.Base(project), files)
+			}
+		}
+		names[1], names[2] = names[2], names[1]
+	}
+	if removed, err := evidence.RemoveGoneProjectBuilds(t.Context(), shared, time.Now()); err != nil || removed != 1 {
+		t.Fatalf("RemoveGoneProjectBuilds = %d, %v, want the gone project's review", removed, err)
+	}
+	if s.ApprovedProjectBuild(tag, inputs) != image || s.ProjectBuildReviewed(gone, inputs) {
+		t.Error("the live project lost its approved build, or the gone one kept its review")
+	}
+}
+
 func TestImageMemosGoOnlyWithAGoneImageAfterRetention(t *testing.T) {
 	s := openStore(t)
 	evidence := retentionEvidence(t, s)
