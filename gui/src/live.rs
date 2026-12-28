@@ -5793,6 +5793,7 @@ fn document(path: &str, v: Value) -> Option<Document> {
     let secrets = secrets_from(&v);
     let branch = v.get("branch").filter(|b| !b.is_null()).map(|b| Branch {
         name: text(b, "name"),
+        unborn: flag(b, "unborn"),
         upstream: text(b, "upstream"),
         ahead: list(b, "ahead")
             .iter()
@@ -10253,6 +10254,43 @@ mod tests {
         status["project"] = json!("/other");
         assert!(!apply_status(&live, path, &status.to_string(), false));
         assert_eq!(snapshot().counts, [3, 0, 0, 48]);
+    }
+
+    #[test]
+    fn a_branch_with_no_commit_yet_is_not_offered_for_a_push() {
+        let (dir, git) = scratch_repo("unborn-branch");
+        git(&["remote", "add", "origin", "https://github.com/example/repo.git"]);
+        let path = dir.to_string_lossy().into_owned();
+        let read = |branch: Value| {
+            let part = ProjectPart {
+                project: Project { path: path.clone(), ..Default::default() },
+                unsigned: false,
+                commits: vec![],
+                unlanded: vec![],
+                running: vec![],
+                history_stale: false,
+                log: vec![],
+                log_head: String::new(),
+                log_more: false,
+            };
+            let live = Live {
+                shared: Arc::new(Shared::default()),
+                parts: Mutex::new(Parts { projects: vec![part], ..Default::default() }),
+                coop: PathBuf::new(),
+                watching: Mutex::new(HashSet::new()),
+                reads: Mutex::default(),
+                snapshots: Mutex::default(),
+            };
+            let status = json!({"project":path,"version":2,"queues":[],"branch":branch});
+            assert!(apply_status(&live, &path, &status.to_string(), false));
+            let parts = live.parts.lock().unwrap();
+            parts.projects[0].project.branch.clone().unwrap()
+        };
+        let unborn = read(json!({"name":"main","unborn":true,"ahead":[],"behind":0}));
+        assert_eq!(unborn.name, "main");
+        assert_eq!(unborn.publish_remote(), Err("No commits yet, so there is nothing to push"));
+        assert_eq!(read(json!({"name":"main","ahead":[],"behind":0})).publish_remote(), Ok("origin"));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

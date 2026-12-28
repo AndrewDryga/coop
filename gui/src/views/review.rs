@@ -5026,7 +5026,7 @@ fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, width:
         Some("This checkout is on no branch, so there is nothing to push. Switch to a branch first.")
     } else if b.upstream.is_empty() {
         // A new branch: Push publishes it, to the remote this names.
-        crate::git::publish_remote(&b.remotes, &b.name).err()
+        b.publish_remote().err()
     } else if b.ahead.is_empty() {
         Some("No local commits to push")
     } else {
@@ -5093,7 +5093,7 @@ fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, width:
                 .tipped("Signs unsigned commits and their descendants with your key. Their IDs change. Nothing is pushed.\nRuns coop sign.")
                 .on_click(cx.listener(|this, _, _, cx| this.start_op(OpKind::Sign, cx)))
         } else {
-            let publish = crate::git::publish_remote(&b.remotes, &b.name).ok().filter(|_| b.upstream.is_empty());
+            let publish = b.publish_remote().ok().filter(|_| b.upstream.is_empty());
             crate::controls::probe(button("branch-push", "Push", !offers_push), || "branch push")
                 .map(|d| match publish {
                     Some(remote) => d.tipped(format!(
@@ -5344,6 +5344,8 @@ fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, width:
             (Glyph::Branch, "No comparison available", "")
         } else if worktree {
             (Glyph::Merged, "No commits to merge", "")
+        } else if b.unborn {
+            (Glyph::Branch, "No commits yet", "")
         } else if b.upstream.is_empty() {
             (Glyph::Branch, "Not published yet", "")
         } else {
@@ -6358,7 +6360,13 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
                 let on = shell.landing == Some(Landing::Branch { project: p.name.clone() });
                 let project = p.name.clone();
                 let ring = shell.step_row(ListStep::Landing(Landing::Branch { project: project.clone() }), "landing", list.len());
-                let word = if b.upstream.is_empty() { "Not published" } else { "Nothing to push" };
+                let word = if b.unborn {
+                    "No commits yet"
+                } else if b.upstream.is_empty() {
+                    "Not published"
+                } else {
+                    "Nothing to push"
+                };
                 list.push(
                     crate::controls::ring_row(item(SharedString::from(format!("group-{gi}")), on), &ring)
                         .on_click(cx.listener(move |this, _, _, cx| this.open_branch(&project, cx)))
@@ -8301,7 +8309,7 @@ impl Shell {
                         if b.upstream.is_empty() {
                             // A new branch: pushed to the remote by name, to the same branch name, then
                             // set to follow it. Never forced.
-                            let remote = match crate::git::publish_remote(&b.remotes, &b.name) {
+                            let remote = match b.publish_remote() {
                                 Ok(remote) => remote.to_string(),
                                 Err(why) => return self.warn(why, cx),
                             };

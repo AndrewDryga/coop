@@ -810,6 +810,27 @@ func TestStatusCountsClosingLinesAgainAfterAFailure(t *testing.T) {
 	}
 }
 
+// A repository before its first commit is on a branch, marked unborn. A detached HEAD keeps its
+// name HEAD.
+func TestStatusNamesTheBranchBeforeTheFirstCommit(t *testing.T) {
+	repo := initRepo(t)
+	if got := statusBranchOf(repo); got == nil || got.Name != "main" || got.Unborn {
+		t.Errorf("after a commit the branch = %+v", got)
+	}
+	git(t, repo, "checkout", "-q", "--orphan", "feature/é")
+	if got := statusBranchOf(repo); got == nil || got.Name != "feature/é" || !got.Unborn || got.Upstream != "" || got.Ahead == nil || len(got.Ahead) != 0 {
+		t.Errorf("before the first commit the branch = %+v", got)
+	}
+	git(t, repo, "checkout", "-q", "main")
+	git(t, repo, "checkout", "-q", "--detach")
+	if got := statusBranchOf(repo); got == nil || got.Name != "HEAD" || got.Unborn {
+		t.Errorf("a detached HEAD = %+v", got)
+	}
+	if got := statusBranchOf(t.TempDir()); got != nil {
+		t.Errorf("a folder outside Git has the branch %+v", got)
+	}
+}
+
 // The network part names the services a filtered box of the project would be refused for, as
 // coop approve finds them, from the one reading of the project's network access.
 func TestStatusNetworkNamesServicesThatNeedRules(t *testing.T) {

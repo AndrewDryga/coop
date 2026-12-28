@@ -605,7 +605,8 @@ answer. When the runtime cannot be read, both are null and `problems` says why.
 `branch` is the checked-out branch, its `upstream`, and `ahead`: the commits the upstream does not
 have, newest first and at most 2000, each with `id`, `subject`, `signed` and `committed_at`. A
 commit counts as signed when it carries a signature, as `coop sign` decides. `behind` is how many
-commits the upstream has that the branch lacks, as of the last fetch.
+commits the upstream has that the branch lacks, as of the last fetch. `unborn` is true while the
+branch has no commit yet.
 
 `box_build` is set when a filtered project needs its image built. `reason` gives the cause.
 When `approved` is true, the desktop can run `["coop", "build", "--approved-only"]` in

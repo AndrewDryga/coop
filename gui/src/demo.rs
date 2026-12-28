@@ -2227,7 +2227,7 @@ pub fn op_script(w: &World, kind: OpKind, project: &str, target: &str, projects:
                     lines.push((400, "  Signing commits…".to_string()));
                     lines.push((800, "  ✓ signed with your host key".to_string()));
                 }
-                match crate::git::publish_remote(&b.remotes, &b.name) {
+                match b.publish_remote() {
                     Ok(remote) if b.upstream.is_empty() => lines.push((400, format!("  Publishing {} to {remote}", b.name))),
                     _ => lines.push((400, format!("  Pushing {} to {}", commits(count), b.upstream))),
                 }
@@ -2251,10 +2251,15 @@ pub fn op_script(w: &World, kind: OpKind, project: &str, target: &str, projects:
 
 /// The demo's "new-branch:<project>": that project's branch follows no remote branch yet, with
 /// `how` its remotes: "" one origin, "none", "several" (none named origin) or "local" (a folder).
+/// "unborn" is one origin and a branch with no commit yet.
 pub fn new_branch(w: &mut World, project: &str, how: &str) {
     let Some(b) = w.projects.iter_mut().find(|p| p.name == project).and_then(|p| p.branch.as_mut()) else { return };
     let remote = |name: &str, url: String| (name.to_string(), url);
     b.upstream.clear();
+    if how == "unborn" {
+        b.unborn = true;
+        b.ahead.clear();
+    }
     b.remotes = match how {
         "none" => Vec::new(),
         "several" => vec![remote("upstream", format!("https://github.com/acme/{project}.git")), remote("mine", format!("git@github.com:pat/{project}.git"))],
@@ -2290,7 +2295,7 @@ pub fn op_apply(w: &mut World, kind: OpKind, project: &str, target: &str, projec
                 if let Some(branch) = p.branch.as_mut() {
                     branch.ahead.clear();
                     if branch.upstream.is_empty()
-                        && let Ok(remote) = crate::git::publish_remote(&branch.remotes, &branch.name)
+                        && let Ok(remote) = branch.publish_remote().map(str::to_string)
                     {
                         branch.upstream = format!("{remote}/{}", branch.name);
                         branch.remotes.clear();

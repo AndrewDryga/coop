@@ -1204,7 +1204,8 @@ answer. When the runtime cannot be read, both are null and <code>problems</code>
 <p><code>branch</code> is the checked-out branch, its <code>upstream</code>, and <code>ahead</code>: the commits the upstream does not
 have, newest first and at most 2000, each with <code>id</code>, <code>subject</code>, <code>signed</code> and <code>committed_at</code>. A
 commit counts as signed when it carries a signature, as <code>coop sign</code> decides. <code>behind</code> is how many
-commits the upstream has that the branch lacks, as of the last fetch.</p>
+commits the upstream has that the branch lacks, as of the last fetch. <code>unborn</code> is true while the
+branch has no commit yet.</p>
 <p><code>box_build</code> is set when a filtered project needs its image built. <code>reason</code> gives the cause.
 When <code>approved</code> is true, the desktop can run <code>[&#34;coop&#34;, &#34;build&#34;, &#34;--approved-only&#34;]</code> in
 the project folder. That command rechecks approval against the staged build inputs and

@@ -758,6 +758,8 @@ pub enum Signing {
 #[derive(Clone, Default)]
 pub struct Branch {
     pub name: String,
+    /// It has no commit yet, as in a new repository.
+    pub unborn: bool,
     /// Empty when the branch tracks nothing.
     pub upstream: String,
     pub ahead: Vec<Ahead>,
@@ -765,11 +767,19 @@ pub struct Branch {
     pub behind: usize,
     pub signing: Signing,
     /// The repository's remotes, (name, push addresses one per line), read only while `upstream`
-    /// is empty: where Push publishes the branch (`git::publish_remote`).
+    /// is empty: where Push publishes the branch (`publish_remote`).
     pub remotes: Vec<(String, String)>,
 }
 
 impl Branch {
+    /// The remote Push publishes this branch to while it follows none, or why there is none.
+    pub fn publish_remote(&self) -> Result<&str, &'static str> {
+        if self.unborn {
+            return Err("No commits yet, so there is nothing to push");
+        }
+        crate::git::publish_remote(&self.remotes, &self.name)
+    }
+
     /// The commits a push signs first: none for a person who does not sign commits.
     pub fn unsigned(&self) -> usize {
         if self.signs() { self.without_signature() } else { 0 }

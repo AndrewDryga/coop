@@ -1612,7 +1612,7 @@ branch, signing first when it has unsigned commits (`dispatch`); `push-refused:<
 branch's push as the remote refuses it for commits this Mac lacks, with Update from the remote as its main button.
 `push-auth:<project>` ends that branch's push as Git needs a password it cannot ask for, with **Push in a terminal** beside the reason.
 `new-branch:<project>` makes that branch follow no remote branch yet, with one origin, so Push publishes it;
-`new-branch:<project>:none`, `:several` (none named origin) or `:local` (a folder) show why Push is disabled;
+`new-branch:<project>:none`, `:several` (none named origin), `:local` (a folder) or `:unborn` (no commit yet) show why Push is disabled;
 `:submodule` ends that branch's push as published from a submodule, with **Copy the command** beside the notice.
 `pulling:<project>` holds that project as an Update from the remote does, until the window closes: its
 branch's actions wait and say why.

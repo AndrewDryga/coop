@@ -4,6 +4,7 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- **See a new repository's branch.** `coop status --json` now names `branch` before the first commit and marks it `unborn`. The Mac app says **No commits yet** there and doesn't offer **Push**.
 - **List every matching task past one that cannot be read.** `coop tasks ls` with a search, a label or `--all` now prints the finished tasks after a damaged one too, then names the damaged one.
 - **See why a task command cannot start its bookkeeping.** When co:op cannot open its folder of task leases, the error now names that folder. It used to be only `mkdir …: permission denied`.
 - **Leave no session data behind after a crash.** An editor session that ended while it restarted left its handoff file in the temp folder. The daily cleanup now removes that file, and what a killed image build or commit message draft left.
