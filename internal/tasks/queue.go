@@ -759,7 +759,11 @@ func tasksAcrossQueues(repo string, rels []string, sub string, rest []string) (i
 		if err != nil {
 			return lookupExit(err), err
 		}
-		return CmdTasksFolder(repo, filepath.Join(repo, rel), rest)
+		queues := make([]string, len(rels))
+		for i, r := range rels {
+			queues[i] = filepath.Join(repo, r)
+		}
+		return tasksFolderEditAmong(filepath.Join(repo, rel), queues, args)
 	default:
 		for _, x := range args {
 			if !strings.HasPrefix(x, "-") {

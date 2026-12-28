@@ -25,6 +25,7 @@
 - **Get slow DNS answers over TCP.** In a filtered box, a lookup over TCP that took almost three seconds closed the connection without an answer. The answer now has its own three seconds.
 - **Reach an approved host behind a CDN name with an underscore.** A host whose DNS alias looks like `_x.cdn.example` could not be reached from a filtered box, even when approved. The final address is still checked as before.
 - **See only real denials in network reports.** A browser or `curl` that also asks for an approved host's HTTPS record now gets an empty answer. co:op used to refuse the lookup and list the host as denied.
+- **Wait for a task in another queue.** In a monorepo, `coop tasks edit <id> --waits-on <id>` takes a task from any of the project's queues, as the loop and agents already did. It used to accept only the same queue.
 - **List tasks in the box when one queue is broken.** In a monorepo, `tasks_list` lists the other queues' tasks and names the queue it could not read. It used to refuse the whole list.
 - **Count tasks in `coop prompt` when one queue is broken.** In a monorepo, a queue that cannot be read no longer empties the counts of every other queue.
 - **Check a large task queue faster.** `coop tasks lint` takes less than half the time in a project with thousands of finished tasks.

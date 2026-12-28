@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -256,6 +257,12 @@ func editQueueOf(repo string, rels []string, id string) (string, error) {
 }
 
 func tasksFolderEdit(root string, args []string) (int, error) {
+	return tasksFolderEditAmong(root, []string{root}, args)
+}
+
+// tasksFolderEditAmong edits a task or idea of the queue at root. queues are all the project's, root
+// included: a task may wait for one in any of them, as the loop reads a wait.
+func tasksFolderEditAmong(root string, queues, args []string) (int, error) {
 	e, err := parseEditArgs(args)
 	if err != nil {
 		return 2, err
@@ -277,7 +284,7 @@ func tasksFolderEdit(root string, args []string) (int, error) {
 	if t.State == StateDone && !labelsOnly {
 		return 1, ui.CommandFailed("Could not edit "+ui.SafeInline(t.ID), "Its state is done.")
 	}
-	on, waitNote, code, err := editWaitsOn(root, items, t, e)
+	on, waitNote, code, err := editWaitsOn(queues, items, t, e)
 	if err != nil {
 		return code, err
 	}
@@ -369,24 +376,28 @@ func tasksFolderEdit(root string, args []string) (int, error) {
 	return 0, nil
 }
 
-// editWaitsOn checks --waits-on and --no-waits-on as SetWaitsOn does, in t's queue, for the person
-// at the terminal or the program that runs the command. The other task is matched as --before
-// matches one, and task.md keeps its exact id. It returns the waits_on value and log.md note to
+// editWaitsOn checks --waits-on and --no-waits-on as SetWaitsOn does, in the project's queues, for the
+// person at the terminal or the program that runs the command. The other task is matched as --before
+// matches one, a task of t's own queue (items) before an equal match in another, and task.md keeps its exact id. It returns the waits_on value and log.md note to
 // write ("" when nothing changes), or the exit code and error of a refusal. It writes nothing.
-func editWaitsOn(root string, items []Item, t Item, e editArgs) (string, string, int, error) {
+func editWaitsOn(queues []string, items []Item, t Item, e editArgs) (string, string, int, error) {
 	if e.waitsOn == "" && !e.noWaitsOn {
 		return "", "", 0, nil
 	}
 	on := ""
 	if e.waitsOn != "" {
-		target, err := MatchTask(items, e.waitsOn, "coop tasks")
+		candidates, err := waitCandidates(queues, items, e.waitsOn)
+		if err != nil {
+			return "", "", 1, err
+		}
+		target, err := MatchTask(candidates, e.waitsOn, "coop tasks")
 		if err != nil {
 			return "", "", lookupExit(err), err
 		}
 		on = target.ID
 	}
 	by := JournalActor(captureClaimActor(realClaimActorProbe, os.Getppid(), ui.IsTerminal(os.Stdin), ClaimActor{}))
-	note, err := waitsOnChange([]string{root}, t, on, by)
+	note, err := waitsOnChange(queues, t, on, by)
 	if err != nil {
 		cause := err.Error()
 		if !strings.HasPrefix(cause, t.ID) && (on == "" || !strings.HasPrefix(cause, on)) { // an id keeps its letters
@@ -395,6 +406,37 @@ func editWaitsOn(root string, items []Item, t Item, e editArgs) (string, string,
 		return "", "", 1, ui.CommandFailed("Could not edit "+ui.SafeInline(t.ID), ui.SafeInline(cause)+".")
 	}
 	return on, note, 0, nil
+}
+
+// waitCandidates is the tasks id names best among the project's queues (matchRank), those of the
+// task's own queue (items) alone when it holds one of them. An ID that several queues hold is there
+// once; waitsOnChange then refuses it, as the loop would.
+func waitCandidates(queues []string, items []Item, id string) ([]Item, error) {
+	if len(queues) < 2 {
+		return items, nil
+	}
+	own, all := map[string]bool{}, slices.Clone(items)
+	for _, t := range items {
+		own[t.ID] = true
+	}
+	seen := maps.Clone(own)
+	for _, root := range queues {
+		others, err := ReadOpenTaskTree(root)
+		if err != nil {
+			return nil, err
+		}
+		for _, t := range others {
+			if !seen[t.ID] {
+				seen[t.ID] = true
+				all = append(all, t)
+			}
+		}
+	}
+	hits := bestMatches(all, id)
+	if slices.ContainsFunc(hits, func(t Item) bool { return own[t.ID] }) {
+		hits = slices.DeleteFunc(hits, func(t Item) bool { return !own[t.ID] })
+	}
+	return hits, nil
 }
 
 // rankMove is a rank: line one task's task.md needs.

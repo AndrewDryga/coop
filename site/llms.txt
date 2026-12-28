@@ -1034,10 +1034,10 @@ OPTIONS
   loop takes them in the new order. A task with no rank comes after the
   ranked ones. --priority clears a task's rank.
 
-  --waits-on names a task in the same queue. The loop and forks skip the
-  task until the other one is done. Edit refuses a wait on the task itself,
-  on a done task, or on a task that waits for this one in turn. log.md
-  records who set or removed the wait.
+  --waits-on names a task in any queue of the project. The loop and forks
+  skip the task until the other one is done. Edit refuses a wait on the
+  task itself, on a done task, or on a task that waits for this one in turn.
+  log.md records who set or removed the wait.
 
 EXAMPLES
   coop tasks edit login-retries --priority high

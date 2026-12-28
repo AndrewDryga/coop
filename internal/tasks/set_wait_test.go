@@ -294,3 +294,49 @@ func TestSetWaitsOnPutsTaskMDBackWhenTheNoteFails(t *testing.T) {
 		t.Fatalf("edit with a full log = %d, task.md:\n%s", code, got)
 	}
 }
+
+// With several queues, --waits-on takes a task from any of them, as the loop and a box's
+// tasks_set_waits_on do. Of equal matches its own queue's wins, and a circle through
+// another queue or an ID two queues hold is refused.
+func TestTasksEditWaitsOnATaskInAnotherQueue(t *testing.T) {
+	repo := t.TempDir()
+	rels := []string{"api/.agent/tasks", "web/.agent/tasks"}
+	api, web := filepath.Join(repo, rels[0]), filepath.Join(repo, rels[1])
+	lintedTask(t, api, StateTodo, "2026-12-10-api-schema", "")
+	lintedTask(t, api, StateTodo, "2026-12-10-cache", "")
+	lintedTask(t, api, StateTodo, "2026-12-10-twice", "")
+	lintedTask(t, web, StateTodo, "2026-12-10-web-form", "")
+	lintedTask(t, web, StateTodo, "2026-12-10-cache-warmup", "")
+	lintedTask(t, web, StateTodo, "2026-12-10-twice", "")
+	edit := func(args ...string) (int, error) {
+		t.Helper()
+		var code int
+		var err error
+		captureStdout(t, func() {
+			captureStderr(t, func() { code, err = tasksAcrossQueues(repo, rels, "edit", append([]string{"edit"}, args...)) })
+		})
+		return code, err
+	}
+	for _, c := range []struct{ on, want string }{
+		{"api-schema", "2026-12-10-api-schema"},
+		{"cach", "2026-12-10-cache-warmup"}, // its own queue's
+		{"cache", "2026-12-10-cache"},       // a whole slug wins anywhere
+		{"2026-12-10-api-schema", "2026-12-10-api-schema"},
+	} {
+		if code, err := edit("web-form", "--waits-on", c.on); code != 0 || err != nil {
+			t.Errorf("--waits-on %s = %d, %v", c.on, code, err)
+		}
+		if form, _ := mustCurrentTask(t, web, "2026-12-10-web-form"); form.WaitsOn != c.want {
+			t.Errorf("--waits-on %s wrote %q, want %q", c.on, form.WaitsOn, c.want)
+		}
+	}
+	for _, c := range []struct{ id, on, want string }{
+		{"api-schema", "web-form", "waits for this task in turn"},
+		{"web-form", "2026-12-10-twice", "more than one"},
+		{"web-form", "nothing-here", "No task matching"},
+	} {
+		if code, err := edit(c.id, "--waits-on", c.on); code == 0 || err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s --waits-on %s = %d, %v; want %q", c.id, c.on, code, err, c.want)
+		}
+	}
+}
