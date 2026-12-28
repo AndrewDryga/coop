@@ -1138,6 +1138,17 @@ func TestRuntimeCallsKeepTheClientsOwnWords(t *testing.T) {
 	}
 }
 
+// A Ctrl-C that came before the client started must not start it: a `docker run` sent and killed at
+// once can leave its container behind.
+func TestRunContextStartsNothingOnceCanceled(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	cmd := exec.Command("true")
+	if code, err := runForegroundCommand(ctx, cmd); code != -1 || !errors.Is(err, context.Canceled) || cmd.Process != nil {
+		t.Errorf("run = %d, %v, process %v; want a cancellation and no process", code, err, cmd.Process)
+	}
+}
+
 // Two live Responder turns rotated onto a healthy credential, then stopped
 // before launching it because Docker's --rm teardown and Coop's explicit reap
 // overlapped. "Removal already in progress" is ambiguous until a fresh owned

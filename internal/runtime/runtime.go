@@ -425,6 +425,9 @@ func (r Runtime) RunContext(ctx context.Context, stdin io.Reader, stdout, stderr
 // before the daemon was ever told to start it. Cancellation therefore signals this exact process
 // — the caller owns its containers by ID and removes them itself.
 func runForegroundCommand(ctx context.Context, cmd *exec.Cmd) (int, error) {
+	if err := ctx.Err(); err != nil {
+		return -1, err // a stop that came first must not start a container only to end it
+	}
 	if err := cmd.Start(); err != nil {
 		return -1, fmt.Errorf("%s: %w", cmd.Path, err)
 	}
