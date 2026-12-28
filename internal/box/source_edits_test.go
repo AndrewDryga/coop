@@ -472,8 +472,23 @@ func (e *sourceEdits) reconcile(ctx context.Context, names []string) (sourceChan
 	return e.reconcileAt(ctx, names, e.Git)
 }
 
+func TestEditorLiveSaveCadence(t *testing.T) {
+	// Each side can answer the other as soon as a write lands. A slow
+	// policy check in one direction must not delay the next reply.
+	w := sourceWatch{edits: &sourceEdits{editor: true}, transferred: true, walk: 35 * time.Millisecond}
+	for range 4 {
+		if got := w.nextScan(800 * time.Millisecond); got != w.walk {
+			t.Fatalf("delay after editor save: %v, want %v", got, w.walk)
+		}
+	}
+	w.transferred = false
+	if got := w.nextScan(800 * time.Millisecond); got != 800*time.Millisecond {
+		t.Fatalf("lost idle backoff: %v", got)
+	}
+}
+
 func TestSourceWatchFollowUp(t *testing.T) {
-	w := sourceWatch{transferred: true, walk: time.Millisecond}
+	w := sourceWatch{edits: &sourceEdits{}, transferred: true, walk: time.Millisecond}
 	if got := w.nextScan(300 * time.Millisecond); got != 25*time.Millisecond {
 		t.Fatalf("delayed formatter reply: %v", got)
 	}

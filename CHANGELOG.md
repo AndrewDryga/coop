@@ -4,7 +4,7 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
-- **See editor saves as you work.** An ACP agent can keep editing a file after you stage it. The changes appear in your project folder and your staged draft stays intact. If the agent's commit includes your work, co:op tells you which file synced and keeps the Git changes in the session.
+- **See editor saves in both directions.** Save a file locally and the ACP agent sees it in the sandbox. The agent's edits appear in your project folder, even after you stage a draft. Consecutive saves sync faster and your staged copy stays intact. If the agent's commit includes your work, co:op tells you which file synced and keeps the commit in the session.
 - **See changed pictures before you commit.** In **Review → Uncommitted changes**, a new or modified PNG, JPEG, WebP, GIF, ICO or BMP appears under its file with its size in pixels, and a changed SVG appears rendered above its text diff. A modified picture shows the earlier version beside the new one, and a deleted picture shows what was removed. Click a picture to open the viewer, where the two versions are compared.
 - **Read changed Markdown as a page.** In **Review → Uncommitted changes**, turn on **Rendered** in a Markdown file’s heading to see the page instead of its diff lines. Turn it off to comment on lines or stage parts of the file.
 

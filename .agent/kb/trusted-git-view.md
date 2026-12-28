@@ -610,10 +610,11 @@ replacement. It requires a pinned parent, no remaining link to the installed
 inode and a new single-link ordinary file. Record the bytes just transferred
 before the next path can interrupt the batch. Queue the newer version for
 another comparison. Approvals, publication and recovery remain strict.
-A successful transfer allows one early scan for a formatter reply. Wait
-at least as long as the directory walk and at least 25 ms. A second
-consecutive transfer waits for its full elapsed time with the same 25 ms
-minimum. Idle and failed scans keep the longer 150 ms minimum.
+After the initial scan on open or resume, the watcher starts a 150 ms
+timer. During editing, each successful ACP transfer waits only for the
+duration of the directory walk, with a 25 ms minimum. Other workers get one
+early scan for a formatter reply and wait the full elapsed time after a
+second transfer. Idle and failed scans keep the 150 ms minimum.
 
 Apple Container can cache the old path for a second after an exchange,
 even when the host editor saved in place. Keep the atomic exchange and
@@ -639,6 +640,7 @@ after relay selection and before launching the workload, with diagnostics on std
 
 ## Changelog
 
+- 2026-12-27 — Traced alternating Zed saves through the live watcher and removed the second delay after consecutive editor transfers.
 - 2026-12-27 — Verified editor saves across staging and same-branch commits, including a mid-transfer index change.
 
 - 2026-12-27 — Measured fresh and packed exports. Checked desktop startup

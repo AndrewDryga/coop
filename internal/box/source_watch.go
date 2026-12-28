@@ -421,14 +421,11 @@ func (w *sourceWatch) exchange(ctx context.Context) error {
 	return nil
 }
 
-// A successful save can trigger a quick reply from a formatter or
-// service. Give it one earlier scan. Idle, blocked or failed scans
-// keep the ordinary backoff, including on very large workspaces.
+// Editor and agent can take turns saving. Pace each reply by the walk
+// without charging the previous transfer's checks a second time.
+// Other workers get one fast follow-up before backing off.
 func (w *sourceWatch) nextScan(elapsed time.Duration) time.Duration {
-	// A slow Git check or copy need not delay a reply on a small tree.
-	// Pace the next scan by the walk. Under sustained writes alternate
-	// with the full backoff so the watcher cannot spin.
-	w.followUp = w.transferred && !w.followUp
+	w.followUp = w.transferred && (w.edits.editor || !w.followUp)
 	if w.transferred {
 		if w.followUp {
 			elapsed = w.walk

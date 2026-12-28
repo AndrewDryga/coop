@@ -2,8 +2,8 @@
 name: acp-saves-follow-working-files
 description: keep ordinary editor saves live while protecting the user's staged work
 scope: box
-sources: [internal/box/source_watch.go, internal/box/editor_checkout.go, internal/box/editor_checkout_test.go, internal/box/session_publication.go, internal/forkspace/gitobserve.go, internal/cli/acp_checkpoint.go]
-check: go test ./internal/box -run 'TestEditorLiveSaves|TestEditorLiveSaveBoundaries'
+sources: [internal/box/source_watch.go, internal/box/source_edits_test.go, internal/box/editor_checkout.go, internal/box/editor_checkout_test.go, internal/box/session_publication.go, internal/forkspace/gitobserve.go, internal/cli/acp_checkpoint.go]
+check: go test ./internal/box -run 'TestEditorLiveSave'
 updated: 2026-12-27
 ---
 
@@ -14,9 +14,14 @@ Staging a draft or committing a save before the next scan must leave
 later saves visible. Preserve both versions on overlapping edits and
 keep Git publication separate from file sync.
 
+Test saves in both directions through the editor's actual executable.
+Check consecutive replies as well as the first save after an idle period.
+
 **Why:** A staged README still matched the last shared draft. The editor
 withheld the agent's next save because the index had changed.
 
 ## Changelog
+
+- 2026-12-27 — Checked the installed Zed command and the separate desktop bundle. Confirmed a local build alone leaves the old watcher running. Kept the longer backoff for non-editor workloads and idle scans.
 
 - 2026-12-27 — Swept the editor, session, service and task watchers. Fixed the shared ACP supervisor path. Other workers retain their staging rules.
