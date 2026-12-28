@@ -54,7 +54,7 @@ func TestWaitReturnsTheAssignedTaskToTodo(t *testing.T) {
 	if err != nil || !ok || item.State != tasks.StateTodo || item.WaitsOn != "t2" {
 		t.Fatalf("waiting task = %+v, %v, %v", item, ok, err)
 	}
-	if listed := sess.mustCall("tasks_list", map[string]any{"state": "todo"}); !strings.Contains(listed, `"waits_on": "t2"`) {
+	if listed := sess.mustCall("tasks_list", map[string]any{"state": "todo"}); !strings.Contains(listed, `"waits_on":"t2"`) {
 		t.Fatalf("tasks_list = %s", listed)
 	}
 }

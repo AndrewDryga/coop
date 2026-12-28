@@ -195,12 +195,12 @@ func TestTaskSearchSerializedByteBound(t *testing.T) {
 	for i := 0; i < 3; i++ {
 		id := fmt.Sprintf("size-%d", i)
 		writeTask(t, filepath.Join(root, tasks.StateDone, id), id)
-		if err := os.WriteFile(filepath.Join(root, tasks.StateDone, id, "task.md"), []byte("# size "+strings.Repeat("<", 5000)+"\n"), 0o600); err != nil {
+		if err := os.WriteFile(filepath.Join(root, tasks.StateDone, id, "task.md"), []byte("# size "+strings.Repeat("<", 5500)+"\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
 	got := searchTasks(t, sess, map[string]any{"query": "size"})
-	if got.Matched != 3 || got.Returned != 1 || got.Tasks[0].ID != "size-0" || got.Tasks[0].Title != "size "+strings.Repeat("<", 5000) {
+	if got.Matched != 3 || got.Returned != 1 || got.Tasks[0].ID != "size-0" || got.Tasks[0].Title != "size "+strings.Repeat("<", 5500) {
 		t.Fatalf("wrong serialized-size prefix: matched=%d returned=%d", got.Matched, got.Returned)
 	}
 	path := filepath.Join(root, tasks.StateDone, "size-0", "task.md")

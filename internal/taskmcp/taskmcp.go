@@ -20,6 +20,7 @@ import (
 	"io"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 
 	"github.com/AndrewDryga/coop/internal/mcp"
@@ -507,12 +508,16 @@ func textResult(text string) *toolResult {
 	return &toolResult{Content: []toolContent{{Type: "text", Text: text}}}
 }
 
+// jsonResult is one line, since every byte is an agent's context, and keeps <, > and & as they are:
+// task text is full of them, and escaped an agent reads "\u003c" and may write it back.
 func jsonResult(v any) *toolResult {
-	data, err := json.MarshalIndent(v, "", "  ")
-	if err != nil {
+	var text strings.Builder
+	encoder := json.NewEncoder(&text)
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(v); err != nil {
 		return refusal("encode result: " + err.Error())
 	}
-	return textResult(string(data))
+	return textResult(strings.TrimSuffix(text.String(), "\n"))
 }
 
 func refusal(text string) *toolResult {

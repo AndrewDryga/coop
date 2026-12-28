@@ -201,7 +201,7 @@ func TestSessionClaimsWorksAndCompletesATask(t *testing.T) {
 	if text := sess.mustRefuse("tasks_complete", map[string]any{"id": "work", "unrun_checks": []string{}, "outcome": "already_satisfied", "reason": "r", "evidence": "e"}); !strings.Contains(text, "without outcome") {
 		t.Fatalf("a session's no-change completion must explain the plain path: %s", text)
 	}
-	if text := sess.mustCall("tasks_get", map[string]any{"id": "work"}); !strings.Contains(text, `"claim": "yours"`) {
+	if text := sess.mustCall("tasks_get", map[string]any{"id": "work"}); !strings.Contains(text, `"claim":"yours"`) {
 		t.Fatalf("the session's own claim must read as yours: %s", text)
 	}
 	sess.mustCall("tasks_complete", map[string]any{"id": "work", "unrun_checks": []string{}})
@@ -308,7 +308,7 @@ func TestSessionClaimAndReleaseRefuseWhatTheSessionDoesNotOwn(t *testing.T) {
 	defer lease.Release()
 
 	sess := newSession(t, newSessionServer(t, root, sessionActor(t, "claude", os.Getpid())))
-	if text := sess.mustCall("tasks_get", map[string]any{"id": "theirs"}); !strings.Contains(text, `"claim": "claimed by codex (PID`) {
+	if text := sess.mustCall("tasks_get", map[string]any{"id": "theirs"}); !strings.Contains(text, `"claim":"claimed by codex (PID`) {
 		t.Fatalf("another session's claim must be named: %s", text)
 	}
 	// Another live session's claim keeps every write off its task, not just a second claim.
@@ -500,7 +500,7 @@ func TestSessionClaimRefusesATaskBeforeItsTime(t *testing.T) {
 		t.Fatalf("a refused claim left a claim: %t, %v", owned, err)
 	}
 	listed := sess.mustCall("tasks_list", map[string]any{"state": "todo"})
-	for _, want := range []string{`"not_before": "2999-06-15T12:00:00Z"`, `"not_before": "2000-01-01T00:00:00Z"`} {
+	for _, want := range []string{`"not_before":"2999-06-15T12:00:00Z"`, `"not_before":"2000-01-01T00:00:00Z"`} {
 		if !strings.Contains(listed, want) {
 			t.Fatalf("tasks_list = %s\nwant it to contain %s", listed, want)
 		}
@@ -873,7 +873,7 @@ func checkCompletionPending(t *testing.T, sess *session, state string, pending b
 		sess.mustCall("tasks_get", map[string]any{"id": "work"}),
 		sess.mustCall("tasks_list", map[string]any{"query": "work", "state": state}),
 	} {
-		if !strings.Contains(text, `"state": "`+state+`"`) || strings.Contains(text, `"completion_pending": true`) != pending {
+		if !strings.Contains(text, `"state":"`+state+`"`) || strings.Contains(text, `"completion_pending":true`) != pending {
 			t.Fatalf("want %s, completion pending %v: %s", state, pending, text)
 		}
 	}

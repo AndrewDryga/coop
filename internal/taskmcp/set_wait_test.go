@@ -46,7 +46,7 @@ func TestSessionOrdersTheQueueWithSetWaitsOn(t *testing.T) {
 	if log := taskLog(t, root, "second"); !strings.Contains(log, "- Set to wait for first by claude (PID ") {
 		t.Fatalf("log.md = %q", log)
 	}
-	if listed := sess.mustCall("tasks_list", map[string]any{"state": "todo"}); !strings.Contains(listed, `"waits_on": "first"`) {
+	if listed := sess.mustCall("tasks_list", map[string]any{"state": "todo"}); !strings.Contains(listed, `"waits_on":"first"`) {
 		t.Fatalf("tasks_list = %s", listed)
 	}
 

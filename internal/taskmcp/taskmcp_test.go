@@ -413,6 +413,28 @@ func TestListAndGet(t *testing.T) {
 	sess.mustRefuse("tasks_get", map[string]any{"id": "b-doing", "verbose": true})
 }
 
+// An agent reads a result's text as it is, and pays for every byte of it.
+func TestResultsKeepTaskTextReadableAndCompact(t *testing.T) {
+	root := queue(t, map[string]string{"t1": tasks.StateTodo})
+	note := "\nRun `a && b < c` for <name> -> done.\n"
+	path := filepath.Join(root, tasks.StateTodo, "t1", "task.md")
+	body, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, append(body, note...), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s := newSession(t, newServer(t, root, ""))
+	text := s.mustCall("tasks_get", map[string]any{"id": "t1"})
+	if !strings.Contains(text, "`a && b < c` for <name> -> done.") {
+		t.Fatalf("tasks_get escaped the task's text: %s", text)
+	}
+	if strings.Contains(text, "\n") {
+		t.Fatalf("tasks_get spends bytes on layout: %s", text)
+	}
+}
+
 func TestStateLogAndSubtasksOnTheAssignedTask(t *testing.T) {
 	root := queue(t, map[string]string{"t1": tasks.StateInProgress})
 	sess := newSession(t, newServer(t, root, "t1"))

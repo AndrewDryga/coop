@@ -4,6 +4,7 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- **Spend less of an agent's context on task lists.** `tasks_list` answers in the box are about a quarter smaller, and task text keeps `<`, `>` and `&` instead of codes such as `\u003c`.
 - **Know which side to update when a worker and its controller do not match.** `coop sessions connect` now says `update co:op on the worker` or `update the controller`, and prints the reason a controller gives when it refuses a poll instead of only `HTTP 400`.
 - **Keep a worker busy when a transfer stalls.** When a file transfer with the controller stops moving for a minute, the worker now gives it up and tries again. It used to hold every later change for that worker.
 - **Reconnect a worker after sleep or a network change.** `coop sessions connect` drops a connection that stopped working within 30 seconds. It used to keep polling on it until the system gave up, which can take many minutes.
