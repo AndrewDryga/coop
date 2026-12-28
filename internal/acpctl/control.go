@@ -725,20 +725,17 @@ func (c *Control) maybeRecoverAuthentication(line []byte) (out []byte, restart, 
 		}
 		if next != "" {
 			c.autoAccount = next
-			if canResend {
-				c.resend[session] = true
-			}
 		}
 		c.mu.Unlock()
 		if next != "" {
 			if canResend {
 				acpproxy.Trace("authentication failed on %s@%s: rotating to %s + auto-resending", provider, currentAccount, next)
-				return c.configOptionUpdate(session), true, true
+				return c.resendAfterRotation(session, nil), true, true
 			}
 			currentTarget, nextTarget := loginTarget(provider, currentAccount), loginTarget(provider, next)
 			msg := fmt.Sprintf("%s\n\nco:op switched this session to %s. Send your last message again.",
 				signInText(currentTarget), agents.DisplayTarget(nextTarget))
-			return rewriteErrorMessage(line, msg), true, true
+			return append(rewriteErrorMessage(line, msg), c.resendAfterRotation("", nil)...), true, true
 		}
 	}
 	return rewriteAuthenticationRecovery(line, provider, currentAccount), false, true
@@ -800,20 +797,42 @@ func nativeTargetKey(provider, field string) string {
 	return provider + "\x00" + field
 }
 
-// armPromptResendsLocked keeps already-admitted turns alive across an intentional child replacement.
-// Called with c.mu held.
-func (c *Control) armPromptResendsLocked(reason string) {
+// armPromptResendsLocked keeps already-admitted turns alive across an intentional child replacement,
+// and returns their sessions. Called with c.mu held.
+func (c *Control) armPromptResendsLocked(reason string) (armed []string) {
 	for id, sid := range c.promptSession {
-		if c.lastPrompt[sid] == nil {
+		if c.lastPrompt[sid] == nil || c.supersededLocked(sid, json.RawMessage(id)) {
 			continue
 		}
+		armed = append(armed, sid)
 		c.resend[sid] = true
 		delete(c.turnActive, sid)
 		delete(c.echoPreamble, sid)
 		delete(c.heldChunk, sid)
-		delete(c.waits, sid)
 		acpproxy.Trace("%s: re-sending the in-flight prompt %s for session %s after the swap", reason, id, sid)
 	}
+	slices.Sort(armed)
+	return armed
+}
+
+// resendAfterRotation arms session's failed prompt, if any, for the box that replaces this one, and with
+// it every prompt this box was still answering for another thread: the replacement ends those turns too.
+// It returns each thread's new toolbar and notice.
+func (c *Control) resendAfterRotation(session string, notice func(session string) []byte) (out []byte) {
+	c.mu.Lock()
+	sessions := c.armPromptResendsLocked("rotation")
+	if session != "" {
+		c.resend[session] = true
+		sessions = append([]string{session}, sessions...)
+	}
+	c.mu.Unlock()
+	for _, sid := range sessions {
+		out = append(out, c.configOptionUpdate(sid)...)
+		if notice != nil {
+			out = append(out, notice(sid)...)
+		}
+	}
+	return out
 }
 
 func (c *Control) registerNativeTarget(id, field, value, session string, translated bool) {
@@ -955,6 +974,7 @@ func (c *Control) commitNativeTarget(line []byte) nativeTargetResult {
 				c.recreate[session] = true
 			}
 			c.recreate[change.session] = true
+			clear(c.waits)
 			c.armPromptResendsLocked("model migration to " + change.value)
 		}
 		if change.field == "model" {
@@ -1196,18 +1216,19 @@ func (c *Control) maybeRotate(line []byte) (out []byte, rotated bool) {
 		} else if c.sel.Preset == "" { // a dropdown may have picked a preset since sel was read
 			c.sel.Account = next
 		}
-		if canResend {
-			c.resend[session] = true
-		}
 		c.mu.Unlock()
+		notice := func(session string) []byte {
+			return c.statusMessage(session, fmt.Sprintf(
+				"%s account %q reached its usage limit. Trying %s account %q. Your message will send automatically.",
+				displayName(provider), currentAccount, displayName(provider), next))
+		}
 		if canResend {
 			acpproxy.Trace("rate limit on %s@%s: rotating to %s + auto-resending", provider, currentAccount, next)
-			return append(c.configOptionUpdate(session), c.statusMessage(session, fmt.Sprintf(
-				"%s account %q reached its usage limit. Trying %s account %q. Your message will send automatically.",
-				displayName(provider), currentAccount, displayName(provider), next))...), true
+			return c.resendAfterRotation(session, notice), true
 		}
 		// Couldn't identify the prompt — fall back to switching + asking the user to resend.
-		return rewriteErrorMessage(line, fmt.Sprintf("%s account %q reached its usage limit. Switched to %s account %q. Send your last message again.", displayName(provider), currentAccount, displayName(provider), next)), true
+		return append(rewriteErrorMessage(line, fmt.Sprintf("%s account %q reached its usage limit. Switched to %s account %q. Send your last message again.", displayName(provider), currentAccount, displayName(provider), next)),
+			c.resendAfterRotation("", notice)...), true
 	}
 
 	// Nothing free right now: wait for the nearest reset, then re-send on that account. Needs a known
@@ -1230,11 +1251,12 @@ func (c *Control) maybeRotate(line []byte) (out []byte, rotated bool) {
 	} else if c.sel.Preset == "" { // a dropdown may have picked a preset since sel was read
 		c.sel.Account = acct
 	}
-	c.resend[session] = true
 	c.mu.Unlock()
 	acpproxy.Trace("rate limited with no account to move to: waiting for %s until %s + auto-resending", acct, at.Format(time.RFC3339))
 	// Move the dropdown to the account we'll resume on, then the "waiting…" status line.
-	return append(c.configOptionUpdate(session), c.waitStatus(session, provider, acct, at, now)...), true
+	return c.resendAfterRotation(session, func(session string) []byte {
+		return c.waitStatus(session, provider, acct, at, now)
+	}), true
 }
 
 // rotatePreset advances the active preset's model ladder on a rate limit: mark the current rung
@@ -1256,24 +1278,22 @@ func (c *Control) rotatePreset(session string, canResend bool, until, now time.T
 	c.mu.Unlock()
 	if sleep <= 0 {
 		c.clearWait(session) // a free rung breaks the consecutive-wait chain
-		c.mu.Lock()
-		c.resend[session] = true
-		c.mu.Unlock()
 		acpproxy.Trace("preset rate limit on %s: rotating to %s + auto-resending", prev, next)
-		return append(c.configOptionUpdate(session), c.statusMessage(session, fmt.Sprintf(
-			"%s reached its usage limit. Trying %s. Your message will send automatically.",
-			agents.DisplayTarget(prev.String()), agents.DisplayTarget(next.String())))...), true
+		return c.resendAfterRotation(session, func(session string) []byte {
+			return c.statusMessage(session, fmt.Sprintf(
+				"%s reached its usage limit. Trying %s. Your message will send automatically.",
+				agents.DisplayTarget(prev.String()), agents.DisplayTarget(next.String())))
+		}), true
 	}
 	if c.bumpWait(session) > maxACPLimitWaits {
 		c.clearWait(session)
 		acpproxy.Trace("preset: %d consecutive all-limited waits — forwarding the limit error", maxACPLimitWaits)
 		return nil, false
 	}
-	c.mu.Lock()
-	c.resend[session] = true
-	c.mu.Unlock()
 	acpproxy.Trace("preset: all rungs rate limited — waiting for %s until %s + auto-resending", next, resetAt.Format(time.RFC3339))
-	return append(c.configOptionUpdate(session), c.waitStatus(session, next.Provider, next.Account(), resetAt, now)...), true
+	return c.resendAfterRotation(session, func(session string) []byte {
+		return c.waitStatus(session, next.Provider, next.Account(), resetAt, now)
+	}), true
 }
 
 // configOptionUpdate builds an ACP config_option_update notification (session/update carrying the full
@@ -3163,6 +3183,7 @@ func (c *Control) fromEditor(line []byte) (handled bool, resp []byte, toAdapter 
 		c.mu.Lock()
 		// The restart kills any in-flight turn mid-stream. Arm the same transparent resend a
 		// rate-limit rotation uses so the turn completes on the new selected target.
+		clear(c.waits)
 		c.armPromptResendsLocked(fmt.Sprintf("switch to %+v", next))
 		c.mu.Unlock()
 	}
