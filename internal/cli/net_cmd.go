@@ -1306,16 +1306,27 @@ func (a *app) cmdNetRun(verb string, args []string) (int, error) {
 	if err != nil {
 		return 2, err
 	}
-	// An open run has no network record, only its SSH log, so inspect looks there first.
 	var logs []sshagent.RunLogFile
 	if verb == "inspect" {
 		if logs, _, err = netSSHLogs(); err != nil {
 			return 1, err
 		}
-		page, err := netExecutions()
+	}
+	// A host that recorded no run has no store, and an empty page.
+	var page networkstate.ExecutionPage
+	evidence, err := openNetEvidence()
+	recorded := !errors.Is(err, fs.ErrNotExist)
+	if recorded {
 		if err != nil {
 			return 1, err
 		}
+		defer evidence.Close()
+		if page, err = netExecutionsOf(evidence); err != nil {
+			return 1, err
+		}
+	}
+	// An open run has no network record, only its SSH log, so inspect looks there first.
+	if verb == "inspect" {
 		open, err := a.netSSHOnlyRun(logs, page, opts.id, "coop net inspect")
 		if err != nil {
 			return 1, err
@@ -1328,14 +1339,8 @@ func (a *app) cmdNetRun(verb string, args []string) (int, error) {
 			return 0, netRender(os.Stdout, func(b *bytes.Buffer) { writeNetSSHRun(b, p, *open) })
 		}
 	}
-	evidence, err := openNetRunEvidence(opts.id)
-	if err != nil {
-		return 1, err
-	}
-	defer evidence.Close()
-	page, err := netExecutionsOf(evidence)
-	if err != nil {
-		return 1, err
+	if !recorded {
+		return 1, netNoRunRecordedErr(opts.id)
 	}
 	id, err := a.netSelectRun(verb, page, opts.id)
 	if err != nil {
@@ -1734,12 +1739,17 @@ func openNetEvidence() (*networkstate.Evidence, error) {
 func openNetRunEvidence(ref string) (*networkstate.Evidence, error) {
 	evidence, err := openNetEvidence()
 	if errors.Is(err, fs.ErrNotExist) {
-		if ref != "" {
-			return nil, netUnknownRunErr(ref)
-		}
-		return nil, errors.New("no filtered run has been recorded on this host yet — start one with 'coop shell --egress filtered'")
+		return nil, netNoRunRecordedErr(ref)
 	}
 	return evidence, err
+}
+
+// netNoRunRecordedErr answers a run asked for on a host that has recorded none.
+func netNoRunRecordedErr(ref string) error {
+	if ref != "" {
+		return netUnknownRunErr(ref)
+	}
+	return errors.New("no filtered run has been recorded on this host yet — start one with 'coop shell --egress filtered'")
 }
 
 // netProject is the project a view reads: the one `coop run` uses here (box.ResolveRepo), so a
