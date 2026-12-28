@@ -1093,6 +1093,51 @@ fi
 	}
 }
 
+// "exit status 1" tells nobody what to fix. These calls keep what the client said, and name the
+// deadline when that is what ended them.
+func TestRuntimeCallsKeepTheClientsOwnWords(t *testing.T) {
+	dir := t.TempDir()
+	status := `{"paths":{"appRoot":"/store","installRoot":"/usr/local"},"server":{"version":"1.8.0","commit":"x"}}`
+	owned := `[{"id":"owned","configuration":{"labels":{"k":"v"}}}]`
+	script := "#!/bin/sh\ncase \"$*\" in\n'system status '*) echo '" + status + "' ;;\n'network list '*) echo '" + owned + "' ;;\n" +
+		"*) [ -z \"$COOP_TEST_HANG\" ] || exec sleep 10; echo 'XPC connection broke' >&2; exit 1 ;;\nesac\n"
+	for _, name := range []string{"docker", "container"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	docker := Runtime{Name: filepath.Join(dir, "docker")}
+	apple, err := (Runtime{Name: filepath.Join(dir, "container"), appleReady: true}).FreezeCompose(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner := map[string]string{"k": "v"}
+	for name, call := range map[string]func(context.Context) error{
+		"running box": func(ctx context.Context) error { _, err := docker.AgentContainerByLabel(ctx, "k", "v"); return err },
+		"images":      func(ctx context.Context) error { _, err := apple.LocalImageTags(ctx); return err },
+		"volumes":     func(ctx context.Context) error { _, err := apple.AppleResources(ctx, "volume", true, nil); return err },
+		"network rm": func(ctx context.Context) error {
+			_, err := apple.RemoveAppleResources(ctx, "network", owner)
+			return err
+		},
+		"volume":       func(ctx context.Context) error { return apple.CreateAppleVolume(ctx, "data") },
+		"resource use": func(ctx context.Context) error { _, err := apple.ContainersUse(ctx, []string{"one"}); return err },
+	} {
+		if err := call(t.Context()); err == nil || !strings.Contains(err.Error(), "XPC connection broke") {
+			t.Errorf("%s = %v, want the client's own words", name, err)
+		}
+	}
+	if _, _, err := docker.BuildPlatform(); err == nil || !strings.Contains(err.Error(), "XPC connection broke") {
+		t.Errorf("BuildPlatform = %v, want the client's own words", err)
+	}
+	t.Setenv("COOP_TEST_HANG", "1")
+	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	defer cancel()
+	if _, err := docker.AgentContainerByLabel(ctx, "k", "v"); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("a hung client = %v, want the deadline", err)
+	}
+}
+
 // Two live Responder turns rotated onto a healthy credential, then stopped
 // before launching it because Docker's --rm teardown and Coop's explicit reap
 // overlapped. "Removal already in progress" is ambiguous until a fresh owned

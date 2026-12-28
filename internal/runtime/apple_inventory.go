@@ -69,7 +69,7 @@ func (r Runtime) appleImages(ctx context.Context, key string) ([]LabeledImage, e
 	}
 	body, err := contextCommand(ctx, r.Name, "image", "list", "--format", "json").Output()
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("list Apple Container images: %w", clientError(ctx, err))
 	}
 	if len(body) > 64<<20 || json.Unmarshal(body, &items) != nil || items == nil {
 		return nil, errors.New("invalid Apple Container image list")

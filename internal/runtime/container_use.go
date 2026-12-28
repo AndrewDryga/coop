@@ -113,7 +113,7 @@ func (r Runtime) ContainersUse(ctx context.Context, ids []string) (map[string]Co
 	if r.IsApple() {
 		data, err := contextCommand(ctx, r.Name, "stats", "--no-stream", "--format", "json").Output()
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("read container use: %w", clientError(ctx, err))
 		}
 		var rows []struct {
 			ID               string

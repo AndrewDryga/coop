@@ -90,7 +90,7 @@ func (r Runtime) AppleResources(ctx context.Context, kind string, all bool, labe
 	}
 	data, err := contextCommand(ctx, r.Name, args...).Output()
 	if err != nil {
-		return nil, fmt.Errorf("list Apple %s resources: %w", kind, err)
+		return nil, fmt.Errorf("list Apple %s resources: %w", kind, clientError(ctx, err))
 	}
 	var rows []AppleResource
 	if len(data) > 32<<20 || json.Unmarshal(data, &rows) != nil || rows == nil {
@@ -248,8 +248,8 @@ func (r Runtime) RemoveAppleResources(ctx context.Context, kind string, labels m
 		return 0, err
 	}
 	for i, row := range rows {
-		if err = contextCommand(ctx, r.Name, kind, "rm", row.ID).Run(); err != nil {
-			return i, fmt.Errorf("remove %s %s: %w", kind, row.ID, err)
+		if _, err = contextCommand(ctx, r.Name, kind, "rm", row.ID).Output(); err != nil {
+			return i, fmt.Errorf("remove %s %s: %w", kind, row.ID, clientError(ctx, err))
 		}
 	}
 	return len(rows), nil
@@ -305,5 +305,10 @@ func (r Runtime) CreateAppleVolume(ctx context.Context, name string) error {
 	if err := r.checkAppleBinding(ctx); err != nil {
 		return err
 	}
-	return contextCommand(ctx, r.Name, "volume", "create", name).Run()
+	ctx, cancel := context.WithTimeout(ctx, DockerCreateTimeout)
+	defer cancel()
+	if _, err := contextCommand(ctx, r.Name, "volume", "create", name).Output(); err != nil {
+		return fmt.Errorf("create volume %s: %w", name, clientError(ctx, err))
+	}
+	return nil
 }

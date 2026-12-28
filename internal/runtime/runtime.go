@@ -375,7 +375,7 @@ func (r Runtime) BuildPlatform() (platform string, flags []string, err error) {
 	defer cancel()
 	out, err := contextCommand(ctx, r.Name, "info", "--format", "{{.OSType}}/{{.Architecture}}").Output()
 	if err != nil {
-		return "", nil, fmt.Errorf("%s did not say which platform it builds for: %w", filepath.Base(r.Name), err)
+		return "", nil, fmt.Errorf("%s did not say which platform it builds for: %w", filepath.Base(r.Name), clientError(ctx, err))
 	}
 	system, machine, ok := strings.Cut(strings.TrimSpace(string(out)), "/")
 	if !ok || system == "" || machine == "" || strings.ContainsAny(machine, "/ \n") {
@@ -471,6 +471,15 @@ func contextCommand(ctx context.Context, name string, args ...string) *exec.Cmd 
 	}
 	cmd.WaitDelay = time.Second
 	return cmd
+}
+
+// clientError is why a client command that ran under ctx failed, for its caller to show: the end of
+// ctx, which reads as "signal: killed" otherwise, or the failure with what the client wrote to stderr.
+func clientError(ctx context.Context, err error) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	return commandOutputError(err, nil)
 }
 
 func commandOutputError(err error, output []byte) error {
@@ -1019,7 +1028,7 @@ func (r Runtime) AgentContainerByLabel(ctx context.Context, key, value string) (
 	}
 	out, err := contextCommand(ctx, r.Name, "ps", "--filter", "label="+key+"="+value, "--format", "{{.ID}} {{.Names}}").Output()
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("list running containers: %w", clientError(ctx, err))
 	}
 	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
 		id, name, ok := strings.Cut(line, " ")

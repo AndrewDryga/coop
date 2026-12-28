@@ -4,6 +4,7 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- **Read the runtime's own error.** When Docker or Apple Container fails to list, create or remove something, the message includes what it said instead of only `exit status 1`.
 - **Stop boxes and services that are already ending.** A container that exits by itself during `coop down`, `coop fork stop` or cleanup no longer fails the command and leaves the other containers running.
 - **Find out that Docker runs on another machine.** When `DOCKER_HOST` or a Docker context selects a remote Docker, the error names its address and the setting to change.
 - **See why Docker did not answer.** When your user may not use Docker, or Docker takes too long to answer, commands say so and name the fix instead of telling you to start it.
