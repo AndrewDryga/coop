@@ -683,6 +683,56 @@ func TestDefaultProfileMark(t *testing.T) {
 	}
 }
 
+// TestSetDefaultProfileKeepsTheRestOfTheFile: marking one agent's default leaves every other line of
+// a file people edit by hand as it was.
+func TestSetDefaultProfileKeepsTheRestOfTheFile(t *testing.T) {
+	c := &Config{ConfigDir: t.TempDir()}
+	const before = "# which account each agent uses\nexport codex='team'\nclaude=old # not a comment\n\nfuture-setting: kept\nclaude=home\nfoo=bar"
+	const want = "# which account each agent uses\nexport codex='team'\nclaude=work\n\nfuture-setting: kept\nfoo=bar\n"
+	if err := os.WriteFile(c.DefaultsFile(), []byte(before), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.SetDefaultProfile("claude", "work"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(c.DefaultsFile()); err != nil || string(got) != want {
+		t.Errorf("defaults = %q, %v; want %q", got, err, want)
+	}
+	if err := c.SetDefaultProfile("bar", "new"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(c.DefaultsFile()); err != nil || string(got) != want+"bar=new\n" {
+		t.Errorf("defaults = %q, %v; want the new agent added at the end", got, err)
+	}
+}
+
+// TestSetDefaultProfileRefusesAnUnreadableFile: a file co:op cannot read holds other agents'
+// defaults, so writing one agent's mark over it would lose theirs.
+func TestSetDefaultProfileRefusesAnUnreadableFile(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads every file")
+	}
+	c := &Config{ConfigDir: t.TempDir()}
+	if err := os.WriteFile(c.DefaultsFile(), []byte("codex=team\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(c.DefaultsFile(), 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.SetDefaultProfile("claude", "work"); err == nil || !strings.Contains(err.Error(), c.DefaultsFile()) {
+		t.Errorf("SetDefaultProfile = %v, want a refusal that names the file", err)
+	}
+	if got := c.DefaultProfileOf("claude"); got != DefaultProfile {
+		t.Errorf("in-memory default = %q after a refused write", got)
+	}
+	if err := os.Chmod(c.DefaultsFile(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(c.DefaultsFile()); err != nil || string(got) != "codex=team\n" {
+		t.Errorf("defaults = %q, %v; want codex's mark kept", got, err)
+	}
+}
+
 // TestWithLockFailsClosed: an unusable lock refuses the mutation instead of running it unlocked.
 // A directory sitting where <path>.lock belongs is the deterministic stand-in for "the lock file
 // can't be opened".

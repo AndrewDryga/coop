@@ -11,7 +11,6 @@ import (
 	"math"
 	"os"
 	"path/filepath"
-	"sort"
 	"strconv"
 	"strings"
 	"syscall"
@@ -533,18 +532,27 @@ func (c *Config) SetDefaultProfile(agent, name string) error {
 		return err
 	}
 	err := WithLock(c.DefaultsFile(), func() error {
-		m := loadDefaultsFile(c.DefaultsFile())
-		m[agent] = name
-		keys := make([]string, 0, len(m))
-		for k := range m {
-			keys = append(keys, k)
+		data, err := os.ReadFile(c.DefaultsFile())
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("read the other agents' default accounts: %w", err)
 		}
-		sort.Strings(keys)
-		var b strings.Builder
-		for _, k := range keys {
-			b.WriteString(k + "=" + m[k] + "\n")
+		// Only this agent's line changes: the file is one people edit by hand too.
+		var lines []string
+		marked := false
+		for line := range strings.Lines(string(data)) {
+			line = strings.TrimSuffix(line, "\n")
+			if key, _, ok := defaultsEntry(line); ok && key == agent {
+				if marked {
+					continue // the last of a repeated entry wins on a read, so none may stay
+				}
+				marked, line = true, agent+"="+name
+			}
+			lines = append(lines, line)
 		}
-		return WriteFileAtomic(c.DefaultsFile(), []byte(b.String()))
+		if !marked {
+			lines = append(lines, agent+"="+name)
+		}
+		return WriteFileAtomic(c.DefaultsFile(), []byte(strings.Join(lines, "\n")+"\n"))
 	})
 	if err != nil {
 		return err
@@ -1456,34 +1464,33 @@ func decimalDigits(value string) bool {
 // the main config reader above stays strict.
 func loadDefaultsFile(path string) map[string]string {
 	out := map[string]string{}
-	f, err := os.Open(path)
+	data, err := os.ReadFile(path)
 	if err != nil {
 		return out
 	}
-	defer f.Close()
-	sc := bufio.NewScanner(f)
-	for sc.Scan() {
-		line := strings.TrimSpace(sc.Text())
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		line = strings.TrimPrefix(line, "export ")
-		key, val, ok := strings.Cut(line, "=")
-		if !ok {
-			continue
-		}
-		key = strings.TrimSpace(key)
-		val = strings.TrimSpace(val)
-		// Strip one matched pair of surrounding quotes (not a greedy cutset): claude="work" reads
-		// as the profile work, and a value with quotes only inside keeps them.
-		if len(val) >= 2 && (val[0] == '"' || val[0] == '\'') && val[len(val)-1] == val[0] {
-			val = val[1 : len(val)-1]
-		}
-		if key != "" {
+	for line := range strings.Lines(string(data)) {
+		if key, val, ok := defaultsEntry(line); ok {
 			out[key] = val
 		}
 	}
 	return out
+}
+
+// defaultsEntry is the agent and profile one line of the defaults file marks; a blank line, a
+// comment or a malformed one marks none.
+func defaultsEntry(line string) (key, val string, ok bool) {
+	line = strings.TrimSpace(line)
+	if strings.HasPrefix(line, "#") {
+		return "", "", false
+	}
+	key, val, ok = strings.Cut(strings.TrimPrefix(line, "export "), "=")
+	key, val = strings.TrimSpace(key), strings.TrimSpace(val)
+	// Strip one matched pair of surrounding quotes (not a greedy cutset): claude="work" reads
+	// as the profile work, and a value with quotes only inside keeps them.
+	if len(val) >= 2 && (val[0] == '"' || val[0] == '\'') && val[len(val)-1] == val[0] {
+		val = val[1 : len(val)-1]
+	}
+	return key, val, ok && key != ""
 }
 
 // Clone returns a copy that can be mutated without touching the original. A plain `*cfg` is NOT
