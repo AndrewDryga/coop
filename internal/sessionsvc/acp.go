@@ -3460,7 +3460,8 @@ func sessionACPUpdateTranscriptBytes(raw json.RawMessage, frameBytes int, imageF
 }
 
 func readSessionACPFrames(reader io.Reader, stop <-chan struct{}, frames chan<- sessionACPFrame) {
-	br := bufio.NewReaderSize(reader, sessionACPFrameLimit)
+	// A longer frame is put together from pieces, so an idle child does not hold its whole bound.
+	br := bufio.NewReaderSize(reader, 64<<10)
 	for {
 		line, err := readSessionACPLine(br)
 		if len(line) > 0 {
