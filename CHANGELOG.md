@@ -17,6 +17,7 @@
 - **Keep fork commits that a merge didn't take.** `coop fork merge` no longer deletes a fork that has commits on another branch, on no branch, in a stash or in a submodule. It names what is left, and `coop fork rm` asks for `--force` before it discards them.
 - **Keep edits made inside a merge commit.** When a fork's merge commit holds a change that is in none of its other commits, `coop fork merge` now stops and says how to keep it. Before, it merged without the change and deleted the fork.
 - **Merge forks that change Git LFS files.** `coop fork merge` now brings the fork's Git LFS files into your checkout. Before, the merge failed and left files missing, or landed only the pointers and deleted the fork with the files.
+- **Get slow DNS answers over TCP.** In a filtered box, a lookup over TCP that took almost three seconds closed the connection without an answer. The answer now has its own three seconds.
 - **Reach an approved host behind a CDN name with an underscore.** A host whose DNS alias looks like `_x.cdn.example` could not be reached from a filtered box, even when approved. The final address is still checked as before.
 - **See only real denials in network reports.** A browser or `curl` that also asks for an approved host's HTTPS record now gets an empty answer. co:op used to refuse the lookup and list the host as denied.
 - **Find out that Apple Container is too old.** A release that cannot report its status is no longer called stopped. The error shows what it said and names the release to install.

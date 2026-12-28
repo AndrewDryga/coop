@@ -13,6 +13,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"golang.org/x/net/dns/dnsmessage"
@@ -583,6 +584,50 @@ func TestGuardServesBoundedDNSOverTCPAndUDP(t *testing.T) {
 	if totals.DeniedDNS != 3 || len(events) != 3 || events[2].Name != "" || events[2].Reason != "dns_query_invalid" {
 		t.Fatalf("DNS diagnostics: %#v %#v", totals, events)
 	}
+}
+
+// A client that sends its query late and a slow lookup together outlast one deadline. The answer
+// gets its own time to be written, and a client that never reads it still ends the connection.
+func TestGuardWritesADNSOverTCPAnswerAfterASlowLookup(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		answer := answerExchange(t, func(name string) []dnsmessage.Resource {
+			return []dnsmessage.Resource{aRecord(name, "93.184.216.34", 60)}
+		})
+		g := &Guard{events: NewGuardEvents(testBootClock()), resolver: newTestResolver(t, func(ctx context.Context, wire []byte) ([]byte, error) {
+			time.Sleep(DNSQueryTimeout - 500*time.Millisecond)
+			return answer(ctx, wire)
+		})}
+		server, client := net.Pipe()
+		defer client.Close()
+		done := make(chan struct{})
+		go func() { g.dnsTCP(t.Context(), server); _ = server.Close(); close(done) }()
+
+		time.Sleep(time.Second)
+		query, _ := makeQuery("api.example.com")
+		wire, _ := query.Pack()
+		framed := append(binary.BigEndian.AppendUint16(nil, uint16(len(wire))), wire...)
+		if err := writeAll(client, framed); err != nil {
+			t.Fatal(err)
+		}
+		var prefix [2]byte
+		if _, err := io.ReadFull(client, prefix[:]); err != nil {
+			t.Fatalf("no answer after a slow lookup: %v", err)
+		}
+		reply := make([]byte, binary.BigEndian.Uint16(prefix[:]))
+		var message dnsmessage.Message
+		if _, err := io.ReadFull(client, reply); err != nil || message.Unpack(reply) != nil || len(message.Answers) != 1 {
+			t.Fatalf("answer after a slow lookup = %#v, %v", message, err)
+		}
+
+		if err := writeAll(client, framed); err != nil {
+			t.Fatal(err)
+		}
+		started := time.Now()
+		<-done
+		if waited := time.Since(started); waited != DNSQueryTimeout {
+			t.Fatalf("an unread answer held the connection for %s", waited)
+		}
+	})
 }
 
 func TestGuardEventQueueBoundsSequencesAndReportsLoss(t *testing.T) {

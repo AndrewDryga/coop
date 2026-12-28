@@ -530,6 +530,10 @@ func (g *Guard) dnsTCP(ctx context.Context, conn net.Conn) {
 		if len(reply) == 0 {
 			return
 		}
+		// The lookup may have used up the deadline the query was read under.
+		if err := conn.SetWriteDeadline(time.Now().Add(DNSQueryTimeout)); err != nil {
+			return
+		}
 		binary.BigEndian.PutUint16(prefix[:], uint16(len(reply)))
 		if writeAll(conn, prefix[:]) != nil || writeAll(conn, reply) != nil {
 			return
