@@ -2536,6 +2536,8 @@ func importedForkTask(proposals []tasks.ImportedForkProposal) bool {
 
 // forkCanonicalQueues is the project queues a fork loop schedules from, in the order coop loop takes
 // them: each --tasks queue as given (overrides), else the project's own queues in project.yaml order.
+// A queue whose open tasks cannot be read is refused; a finished task nobody can read is not work a
+// fork takes, and coop tasks lint reports it.
 func forkCanonicalQueues(repo string, overrides []string) ([]string, error) {
 	if len(overrides) > 0 {
 		var roots []string
@@ -2548,7 +2550,7 @@ func forkCanonicalQueues(repo string, overrides []string) ([]string, error) {
 			if _, err := os.Lstat(root); err != nil {
 				return nil, ui.InvalidOptionValue(override, "--tasks", "coop fork", "It is not a task queue.", forkTasksExample)
 			}
-			if _, err := tasks.ReadTaskTree(root); err != nil {
+			if _, err := tasks.ReadOpenTaskTree(root); err != nil {
 				return nil, ui.CommandFailed(fmt.Sprintf("Cannot read the task queue %q", override), safeErrorText(err))
 			}
 			if !slices.Contains(roots, root) { // a queue named twice is still one queue
@@ -2569,7 +2571,7 @@ func forkCanonicalQueues(repo string, overrides []string) ([]string, error) {
 		} else if err != nil {
 			return nil, err
 		}
-		if _, err := tasks.ReadTaskTree(root); err != nil {
+		if _, err := tasks.ReadOpenTaskTree(root); err != nil {
 			return nil, err
 		}
 		roots = append(roots, filepath.Clean(root))

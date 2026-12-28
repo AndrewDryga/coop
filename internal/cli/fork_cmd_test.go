@@ -2279,6 +2279,37 @@ func TestForkQueueThatCannotBeReadIsACommandFailure(t *testing.T) {
 	}
 }
 
+// A fork takes open work, so a finished task nobody can read does not refuse it; an open one does.
+func TestForkCanonicalQueuesReadOnlyOpenTasks(t *testing.T) {
+	repo := t.TempDir()
+	root := filepath.Join(repo, tasksRoot)
+	writeTaskFile(t, filepath.Join(root, stateTodo, "next", "task.md"), "# Next\n")
+	archived, open := filepath.Join(root, stateDone, "shipped", "task.md"), filepath.Join(root, stateTodo, "broken", "task.md")
+	writeTaskFile(t, archived, "# Shipped\n")
+	if err := os.Chmod(archived, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(archived, 0o644) })
+	if _, err := os.ReadFile(archived); err == nil {
+		t.Skip("this user can read a mode-0 file")
+	}
+	for _, given := range [][]string{nil, {root}} {
+		if got, err := forkCanonicalQueues(repo, given); err != nil || !slices.Equal(got, []string{root}) {
+			t.Errorf("--tasks %q over an unreadable finished task = %q, %v", given, got, err)
+		}
+	}
+	writeTaskFile(t, open, "# Broken\n")
+	if err := os.Chmod(open, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(open, 0o644) })
+	for _, given := range [][]string{nil, {root}} {
+		if _, err := forkCanonicalQueues(repo, given); err == nil {
+			t.Errorf("--tasks %q over an unreadable open task was accepted", given)
+		}
+	}
+}
+
 // A fork loop takes its queues in the order coop loop does: each --tasks queue as given, else the
 // project's own in project.yaml order, never sorted by folder name. A queue named twice is one queue.
 func TestForkCanonicalQueuesKeepTheirConfiguredOrder(t *testing.T) {
