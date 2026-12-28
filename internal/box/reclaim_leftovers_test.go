@@ -191,3 +191,58 @@ func TestNetworkBuildRecordsGoWithTheirImageOrProject(t *testing.T) {
 		t.Error("the deleted project kept its approved build")
 	}
 }
+
+// Docker and Podman print sha256: before an id with --no-trunc. A listing spelled any other way
+// matches no record, so it must not read as "every image is gone".
+func TestNetworkRecordsStayWhenImageIDsAreSpelledAnotherWay(t *testing.T) {
+	image, other := strings.Repeat("1", 64), strings.Repeat("2", 64)
+	for _, tc := range []struct {
+		why, runtime, listing string
+		kept                  bool
+	}{
+		{"docker, image here", "docker", "sha256:" + image + "\nsha256:" + other, true},
+		{"docker, image gone", "docker", "sha256:" + other, false},
+		{"podman, image here", "podman", "sha256:" + image, true},
+		{"podman, image gone", "podman", "sha256:" + other, false},
+		{"docker, no images", "docker", "", false},
+		{"bare ids", "podman", image + "\n" + other, true},
+		{"short ids", "podman", image[:12], true},
+		{"one id of another form", "docker", "sha256:" + other + "\n" + image, true},
+		{"apple container", "container", "", true},
+	} {
+		t.Run(tc.why, func(t *testing.T) {
+			t.Setenv("XDG_STATE_HOME", t.TempDir())
+			root, err := NetworkStatePath()
+			if err != nil {
+				t.Fatal(err)
+			}
+			store, err := networkstate.Open(root, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer store.Close()
+			if err := store.RememberImageTree("sha256:"+image, "/opt/client", networkstate.ImageTree{Size: 1, SHA256: other}); err != nil {
+				t.Fatal(err)
+			}
+			tag, inputs := "coop-app-filtered:0123456789abcdef", strings.Repeat("a", 64)
+			if err := store.ApproveBuildOf(networkstate.BuildOwner{Project: t.TempDir(), Daemon: "daemon-a"}, tag, inputs, "sha256:"+image); err != nil {
+				t.Fatal(err)
+			}
+			shim, _ := imageAnswersRuntime(t, map[string]string{"info --format {{.ID}}": "daemon-a", "image ls --all --quiet --no-trunc": tc.listing})
+			named := filepath.Join(filepath.Dir(shim.Name), tc.runtime)
+			if named != shim.Name {
+				if err := os.Rename(shim.Name, named); err != nil {
+					t.Fatal(err)
+				}
+			}
+			_, err = SweepGoneNetworkRecords(t.Context(), runtime.Runtime{Name: named}, time.Now().Add(networkstate.ExecutionRetention+time.Hour))
+			if _, kept := store.ImageTreeDigest("sha256:"+image, "/opt/client"); kept != tc.kept {
+				t.Errorf("memo kept = %v, want %v (%v)", kept, tc.kept, err)
+			}
+			// Only Docker names a daemon, so only there can a live project's record go.
+			if kept := store.ApprovedProjectBuild(tag, inputs) != ""; kept != (tc.kept || tc.runtime != "docker") {
+				t.Errorf("build record kept = %v (%v)", kept, err)
+			}
+		})
+	}
+}

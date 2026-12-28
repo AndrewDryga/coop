@@ -793,8 +793,9 @@ func (r Runtime) LocalImageTags(ctx context.Context) ([]string, error) {
 	return tags, nil
 }
 
-// LocalImageIDs lists the id of every image the daemon holds, untagged ones too, as an inspection
-// spells it. Like LocalImageTags, a runtime that cannot answer is an error, never an empty list.
+// LocalImageIDs lists the id of every image the daemon holds, untagged ones too, each as sha256: and
+// its 64 hex digits. Like LocalImageTags, a runtime that cannot answer is an error, never an empty
+// list. So is an id spelled any other way: a caller that looks for an image would find it missing.
 func (r Runtime) LocalImageIDs(ctx context.Context) ([]string, error) {
 	if r.kind() == runtimeAppleContainer {
 		return nil, errors.New("image id listing is unsupported by Apple container")
@@ -806,7 +807,13 @@ func (r Runtime) LocalImageIDs(ctx context.Context) ([]string, error) {
 		}
 		return nil, fmt.Errorf("run: %s image ls: %w", r.Name, commandOutputError(err, nil))
 	}
-	return strings.Fields(string(out)), nil
+	ids := strings.Fields(string(out))
+	for _, id := range ids {
+		if digest, ok := strings.CutPrefix(id, "sha256:"); !ok || len(digest) != 64 || strings.Trim(digest, "0123456789abcdef") != "" {
+			return nil, fmt.Errorf("%s image ls printed %q, not a full image id", r.Name, id)
+		}
+	}
+	return ids, nil
 }
 
 // LabeledImage is one image carrying a label: its ID, its tags and that label's value.
