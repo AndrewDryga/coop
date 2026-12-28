@@ -1,11 +1,17 @@
 package acpctl
 
 import (
+	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
+	"io"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/AndrewDryga/coop/internal/acpproxy"
+	"github.com/AndrewDryga/coop/internal/mcp"
 	"github.com/AndrewDryga/coop/internal/testutil/threadtext"
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/extension"
@@ -276,4 +282,72 @@ func TestThreadMessagesAreStructured(t *testing.T) {
 	c := newTestControl(t)
 	notice := noticeTextRaw(t, c.statusMessage("S", ProblemText(Problem{Title: "A title.", Command: "coop presets", Purpose: "on the host"})))
 	threadtext.Check(t, "The agent said this."+notice+"And then this.")
+}
+
+// A shared MCP server whose variable has no value is missing from the session. The first thread says
+// which one and why; it used to be left out without a word.
+func TestEditorHearsWhichMCPServerIsMissing(t *testing.T) {
+	c := newTestControl(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	editorIn, editor := io.Pipe()
+	boxOut, box := io.Pipe()
+	boxIn, toBox := io.Pipe()
+	lines, out := io.Pipe()
+	factory := func(context.Context) (*acpproxy.Child, error) {
+		return &acpproxy.Child{In: toBox, Out: boxOut, Stop: func() { _ = box.Close() }, Provider: "claude", MCPServers: func() (mcp.SessionServers, error) {
+			return mcp.SessionServers{Omitted: []mcp.OmittedServer{{Name: "emisar", Variable: "EMISAR_TOKEN"}}}, nil
+		}}, nil
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = acpproxy.RunWith(ctx, editorIn, out, factory, c.Hooks(), acpproxy.RunOpts{})
+		_ = out.Close()
+	}()
+	go func() { // the box answers each request as it comes
+		requests := bufio.NewScanner(boxIn)
+		for requests.Scan() {
+			var request struct {
+				ID     json.RawMessage `json:"id"`
+				Method string          `json:"method"`
+			}
+			if json.Unmarshal(requests.Bytes(), &request) != nil || request.ID == nil {
+				continue
+			}
+			result := `{}`
+			if request.Method == "session/new" {
+				result = `{"sessionId":"S"}`
+			}
+			if _, err := io.WriteString(box, `{"jsonrpc":"2.0","id":`+string(request.ID)+`,"result":`+result+"}\n"); err != nil {
+				return
+			}
+		}
+	}()
+	go func() {
+		_, _ = io.WriteString(editor, `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1}}`+"\n"+
+			`{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"/w","mcpServers":[]}}`+"\n")
+	}()
+	heard := make(chan string, 1)
+	go func() {
+		output := bufio.NewScanner(lines)
+		for output.Scan() {
+			if strings.Contains(output.Text(), "isn't available") {
+				heard <- output.Text()
+				break
+			}
+		}
+		_, _ = io.Copy(io.Discard, lines)
+	}()
+	select {
+	case line := <-heard:
+		if !strings.Contains(line, "emisar") || !strings.Contains(line, "EMISAR") || !strings.Contains(line, "no value in") {
+			t.Fatalf("the thread heard %s", line)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the thread never heard that the server is missing")
+	}
+	_ = editor.Close()
+	<-done
+	_ = boxIn.Close()
 }

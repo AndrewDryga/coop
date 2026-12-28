@@ -10,6 +10,20 @@ import (
 
 var errSessionMCPHandoff = errors.New("could not configure this session's shared tools; reconnect the co:op editor connection")
 
+// sessionMCP is projectSessionMCP, and tells the owner which shared servers child does without.
+func (p *proxy) sessionMCP(child *Child, line []byte) ([]byte, error) {
+	projected, err := projectSessionMCP(child, line)
+	if err != nil || child == nil || child.MCPServers == nil || p.hooks == nil || p.hooks.MCPOmitted == nil || !isSessionSetup(parse(line).Method) {
+		return projected, err
+	}
+	if shared, err := child.MCPServers(); err == nil {
+		for _, server := range shared.Omitted {
+			p.hooks.MCPOmitted(server.Name, server.Variable)
+		}
+	}
+	return projected, nil
+}
+
 // projectSessionMCP combines editor-owned servers with the current child's shared projection.
 // Stored editor params stay unchanged so a replacement cannot inherit old broker stand-ins.
 func projectSessionMCP(child *Child, line []byte) ([]byte, error) {

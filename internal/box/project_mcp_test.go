@@ -10,6 +10,7 @@ import (
 	agents "github.com/AndrewDryga/coop/internal/agent"
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/egress"
+	"github.com/AndrewDryga/coop/internal/mcp"
 	"github.com/AndrewDryga/coop/internal/project"
 )
 
@@ -208,6 +209,27 @@ func TestSessionHandoffNamesProjectServers(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !slices.Equal(servers.NativeNames, []string{"emisar"}) || !slices.Equal(servers.ProjectNames, []string{"github"}) {
+		t.Fatalf("handoff = %+v", servers)
+	}
+}
+
+// Claude takes its servers over ACP, so one it cannot authenticate is left out; the list it gets says
+// which and why.
+func TestSessionMCPHandoffNamesTheServersItLeavesOut(t *testing.T) {
+	dir := t.TempDir()
+	snapshot, target := filepath.Join(dir, "mcp.json"), filepath.Join(dir, "handoff.json")
+	if err := os.WriteFile(snapshot, []byte(`{"mcpServers":{"emisar":{"url":"https://mcp.example/mcp","bearer_token_env_var":"EMISAR_TOKEN"},"local":{"command":"x"}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	claude, _ := agents.Get("claude")
+	if err := writeSessionMCPHandoff(target, "run", claude, snapshot, agents.MCPConfig{}, mcpStandIns{}, nil); err != nil {
+		t.Fatal(err)
+	}
+	servers, err := ReadSessionMCPHandoff(target, "run")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(servers.Forwarded) != 1 || !slices.Equal(servers.Omitted, []mcp.OmittedServer{{Name: "emisar", Variable: "EMISAR_TOKEN"}}) {
 		t.Fatalf("handoff = %+v", servers)
 	}
 }

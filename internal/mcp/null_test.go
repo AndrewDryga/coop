@@ -13,7 +13,7 @@ func TestMCPNullServerDefinitionIsRejected(t *testing.T) {
 		"Codex":       func() error { _, _, err := GenerateCodex(path, ""); return err },
 		"Grok":        func() error { _, _, err := GenerateGrok(path, ""); return err },
 		"Antigravity": func() error { _, _, err := GenerateAntigravity(path); return err },
-		"ACP":         func() error { _, err := ACPServers(path, os.LookupEnv); return err },
+		"ACP":         func() error { _, _, err := ACPServers(path, os.LookupEnv); return err },
 		"snapshot":    func() error { _, _, err := ReadValidatedSnapshot(path); return err },
 	} {
 		t.Run(name, func(t *testing.T) {

@@ -345,6 +345,14 @@ type SessionServers struct {
 	// editor's own server of the same name wins against one of them, since a repository never
 	// replaces a server the person configured.
 	ProjectNames []string `json:"projectMCPServerNames,omitempty"`
+	// Omitted are the shared servers this session does without, for the editor to say so.
+	Omitted []OmittedServer `json:"omittedMCPServers,omitempty"`
+}
+
+// OmittedServer is a shared server left out because a variable it authenticates with has no value.
+type OmittedServer struct {
+	Name     string `json:"name"`
+	Variable string `json:"variable"`
 }
 
 // WireName matches an editor definition with the identity its adapter will use.
@@ -373,31 +381,35 @@ func (s SessionServers) WireName(name string) string {
 //
 // lookupEnv resolves bearer_token_env_var, which the adapter has no equivalent for — it accepts
 // inline headers only — so the token is read here and sent as Authorization. A server whose token
-// does not resolve is DROPPED: the adapter would otherwise hold an unauthenticated tool the model
+// does not resolve is DROPPED, and returned as omitted: the adapter would otherwise hold an unauthenticated tool the model
 // spends its turn getting 401s from. A missing mcpFile, or one with no servers, is an empty list
 // and no error, unlike the file generators: an agent that gets no MCP still runs.
-func ACPServers(mcpFile string, lookupEnv func(string) (string, bool)) ([]map[string]any, error) {
-	out := []map[string]any{}
+func ACPServers(mcpFile string, lookupEnv func(string) (string, bool)) (out []map[string]any, omitted []OmittedServer, err error) {
+	out = []map[string]any{}
 	if mcpFile == "" {
-		return out, nil
+		return out, nil, nil
 	}
 	_, servers, present, err := loadServerViewsOptional(mcpFile)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if !present {
-		return out, nil
+		return out, nil, nil
 	}
 	for _, name := range sortedKeys(servers) {
-		if rendered := acpServer(name, servers[name], lookupEnv); rendered != nil {
+		rendered, unset := acpServer(name, servers[name], lookupEnv)
+		if rendered != nil {
 			out = append(out, rendered)
+		} else if unset != "" {
+			omitted = append(omitted, OmittedServer{Name: name, Variable: unset})
 		}
 	}
-	return out, nil
+	return out, omitted, nil
 }
 
-// acpServer renders one entry, or nil for one the adapter must not be given.
-func acpServer(name string, s server, lookupEnv func(string) (string, bool)) map[string]any {
+// acpServer renders one entry, or nil for one the adapter must not be given, with the variable that
+// has no value when that is why.
+func acpServer(name string, s server, lookupEnv func(string) (string, bool)) (rendered map[string]any, unset string) {
 	switch {
 	case s.URL != "":
 		headers := make([]map[string]any, 0, len(s.Headers)+1)
@@ -406,9 +418,9 @@ func acpServer(name string, s server, lookupEnv func(string) (string, bool)) map
 			// `${VAR}` left in one travels upstream as those characters. Resolve it here, from
 			// the same environment the bearer token below is read from, and drop a server whose
 			// variable has no value rather than authenticate it with the reference itself.
-			value, ok := resolveHeaderReferences(envValueString(s.Headers[key]), lookupEnv)
+			value, unset, ok := resolveHeaderReferences(envValueString(s.Headers[key]), lookupEnv)
 			if !ok {
-				return nil // unauthenticatable — see ACPServers
+				return nil, unset // unauthenticatable — see ACPServers
 			}
 			headers = append(headers, map[string]any{"name": key, "value": value})
 		}
@@ -418,7 +430,7 @@ func acpServer(name string, s server, lookupEnv func(string) (string, bool)) map
 				token, _ = lookupEnv(s.BearerTokenEnvVar)
 			}
 			if strings.TrimSpace(token) == "" {
-				return nil // unauthenticatable — see ACPServers
+				return nil, s.BearerTokenEnvVar // unauthenticatable — see ACPServers
 			}
 			headers = append(headers, map[string]any{"name": "Authorization", "value": "Bearer " + token})
 		}
@@ -428,7 +440,7 @@ func acpServer(name string, s server, lookupEnv func(string) (string, bool)) map
 		if s.Type == "sse" {
 			transport = "sse"
 		}
-		return map[string]any{"type": transport, "name": name, "url": s.URL, "headers": headers}
+		return map[string]any{"type": transport, "name": name, "url": s.URL, "headers": headers}, ""
 	case s.Command != "":
 		// No "type" key: the adapter reads a stdio server by the ABSENCE of one, so declaring
 		// the "stdio" that mcp.json is entitled to write would drop the server silently.
@@ -440,10 +452,10 @@ func acpServer(name string, s server, lookupEnv func(string) (string, bool)) map
 		for _, key := range sortedKeys(s.Env) {
 			env = append(env, map[string]any{"name": key, "value": envValueString(s.Env[key])})
 		}
-		return map[string]any{"name": name, "command": s.Command, "args": args, "env": env}
+		return map[string]any{"name": name, "command": s.Command, "args": args, "env": env}, ""
 	}
 	// No transport — skip this malformed/empty entry, as the native TOML writer does.
-	return nil
+	return nil, ""
 }
 
 // envValueString renders an MCP env value as the string Codex (and the shell) will see. MCP env is
@@ -580,10 +592,10 @@ const (
 )
 
 // resolveHeaderReferences replaces every ${VAR} in a header value with what lookupEnv answers,
-// keeping the literal text around it. ok is false when a reference has no usable value: the caller
+// keeping the literal text around it. ok is false when a reference, unset, has no usable value: the caller
 // must then drop that server, because sending the reference itself authenticates nothing and looks
 // to the server like a malformed credential.
-func resolveHeaderReferences(value string, lookupEnv func(string) (string, bool)) (string, bool) {
+func resolveHeaderReferences(value string, lookupEnv func(string) (string, bool)) (resolved, unset string, ok bool) {
 	var replacements []string
 	for _, name := range headerReferences(value) {
 		resolved := ""
@@ -591,12 +603,12 @@ func resolveHeaderReferences(value string, lookupEnv func(string) (string, bool)
 			resolved, _ = lookupEnv(name)
 		}
 		if strings.TrimSpace(resolved) == "" {
-			return "", false
+			return "", name, false
 		}
 		replacements = append(replacements, "${"+name+"}", resolved)
 	}
 	// Replace only the original template: a secret may itself contain reference syntax.
-	return strings.NewReplacer(replacements...).Replace(value), true
+	return strings.NewReplacer(replacements...).Replace(value), "", true
 }
 
 // headerEnvNames lists every ${VARIABLE} one server's headers name, so a launch refuses an

@@ -1434,7 +1434,7 @@ func (codexAgent) ACPMCPServers(wiring MCPConfig, path string, lookupEnv func(st
 			return projection, nil
 		}
 	}
-	servers, err := mcp.ACPServers(path, lookupEnv)
+	servers, _, err := mcp.ACPServers(path, lookupEnv) // a launch refuses a Codex server with an unset variable
 	if err != nil {
 		return mcp.SessionServers{}, err
 	}

@@ -159,6 +159,9 @@ type Hooks struct {
 	// synthesized model set translated to session/set_model). handled=false with a non-nil resp writes
 	// resp to the editor before the line goes anywhere, so it is the first the editor hears of that request.
 	FromEditor func(line []byte) (handled bool, resp []byte, toAdapter []byte, restart bool)
+	// MCPOmitted hears, before each session setup, of every shared MCP server the child does without
+	// and the variable it needs a value for.
+	MCPOmitted func(server, variable string)
 	// SwitchSetting sees an editor session/set_config_option that arrives while a switch has no box.
 	// A non-nil answer goes to the editor and the request goes nowhere else: the owner keeps the
 	// choice and applies it through SessionReady once the replacement is up. nil leaves the request
@@ -1271,7 +1274,7 @@ func (p *proxy) forwardClientControlled(line []byte, origin clientOrigin, contro
 	p.mu.Lock()
 	projectionChild := p.child
 	p.mu.Unlock()
-	projected, err := projectSessionMCP(projectionChild, line)
+	projected, err := p.sessionMCP(projectionChild, line)
 	if err != nil {
 		p.writeControllerResponse(sessionMCPErrorResponse(h.ID, err))
 		return
@@ -1891,7 +1894,7 @@ func (p *proxy) reloadAsNewLocked(op sessionRequest, request json.RawMessage, fa
 // parameters, just as for session/new. controlMu is held. A broken pipe leaves
 // the request pending for the replacement child or the final shutdown response.
 func (p *proxy) writeReload(child *Child, msg []byte) {
-	line, err := projectSessionMCP(child, msg)
+	line, err := p.sessionMCP(child, msg)
 	if err == nil {
 		_, _ = child.In.Write(line)
 		return
@@ -2827,7 +2830,7 @@ func (p *proxy) replayAt(c *Child, br *bufio.Reader, epoch uint64) error {
 		}
 		projected := make([][]byte, 0, len(msgs))
 		for _, msg := range msgs {
-			line, err := projectSessionMCP(c, msg)
+			line, err := p.sessionMCP(c, msg)
 			if err != nil {
 				return err
 			}

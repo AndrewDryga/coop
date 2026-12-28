@@ -763,7 +763,7 @@ func TestMCPConsumersRejectAmbiguousAuthorization(t *testing.T) {
 		{"Codex", func(path string) error { _, _, err := GenerateCodex(path, ""); return err }},
 		{"Grok", func(path string) error { _, _, err := GenerateGrok(path, ""); return err }},
 		{"Antigravity", func(path string) error { _, _, err := GenerateAntigravity(path); return err }},
-		{"ACP", func(path string) error { _, err := ACPServers(path, os.LookupEnv); return err }},
+		{"ACP", func(path string) error { _, _, err := ACPServers(path, os.LookupEnv); return err }},
 		{"box snapshot", func(path string) error { _, _, err := ReadValidatedSnapshot(path); return err }},
 	}
 	for _, test := range tests {
@@ -794,7 +794,7 @@ func TestACPServersKeepRequiredEmptyArrays(t *testing.T) {
 		"stdio-args":{"command":"x","args":["fixture"]},
 		"stdio-env":{"command":"x","env":{"PORT":"8080"}}
 	}}`
-	servers, err := ACPServers(writeTmp(t, "mcp.json", src), nil)
+	servers, _, err := ACPServers(writeTmp(t, "mcp.json", src), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -860,7 +860,7 @@ func TestACPServersRenderTheShapeTheClaudeAdapterReads(t *testing.T) {
 		},
 		"no servers is an empty list": {`{"mcpServers":{}}`, `[]`},
 	} {
-		servers, err := ACPServers(writeTmp(t, "mcp.json", expect.src), lookup)
+		servers, _, err := ACPServers(writeTmp(t, "mcp.json", expect.src), lookup)
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
@@ -885,7 +885,7 @@ func TestACPServersDropAServerWhoseBearerTokenCannotBeResolved(t *testing.T) {
 		"spaces":  {"url":"https://c.example/mcp","bearer_token_env_var":"SPACES"},
 		"present": {"url":"https://d.example/mcp","bearer_token_env_var":"PRESENT"}
 	}}`
-	servers, err := ACPServers(writeTmp(t, "mcp.json", src), func(key string) (string, bool) {
+	servers, omitted, err := ACPServers(writeTmp(t, "mcp.json", src), func(key string) (string, bool) {
 		v, ok := env[key]
 		return v, ok
 	})
@@ -900,13 +900,16 @@ func TestACPServersDropAServerWhoseBearerTokenCannotBeResolved(t *testing.T) {
 	if string(got) != want {
 		t.Errorf("unauthenticatable servers were not dropped:\n--- got ---\n%s\n--- want ---\n%s", got, want)
 	}
+	if want := []OmittedServer{{"absent", "NOT_IN_ENV"}, {"blank", "BLANK"}, {"spaces", "SPACES"}}; !slices.Equal(omitted, want) {
+		t.Errorf("omitted = %v, want %v", omitted, want)
+	}
 	// The same for a secret written as a header: an unresolvable reference is no credential.
 	headers := `{"mcpServers":{
 		"absent":  {"url":"https://a.example/mcp","headers":{"X-Api-Key":"key ${NOT_IN_ENV}"}},
 		"blank":   {"url":"https://b.example/mcp","headers":{"X-Api-Key":"${BLANK}"}},
 		"present": {"url":"https://d.example/mcp","headers":{"X-Api-Key":"key ${PRESENT}"}}
 	}}`
-	servers, err = ACPServers(writeTmp(t, "headers.json", headers), func(key string) (string, bool) {
+	servers, omitted, err = ACPServers(writeTmp(t, "headers.json", headers), func(key string) (string, bool) {
 		v, ok := env[key]
 		return v, ok
 	})
@@ -921,6 +924,9 @@ func TestACPServersDropAServerWhoseBearerTokenCannotBeResolved(t *testing.T) {
 	if string(got) != want {
 		t.Errorf("servers with an unresolvable header secret were not dropped:\n--- got ---\n%s\n--- want ---\n%s", got, want)
 	}
+	if want := []OmittedServer{{"absent", "NOT_IN_ENV"}, {"blank", "BLANK"}}; !slices.Equal(omitted, want) {
+		t.Errorf("omitted = %v, want %v", omitted, want)
+	}
 }
 
 // A missing mcp.json is not an error here (unlike the file generators): an agent with no MCP still
@@ -931,7 +937,7 @@ func TestACPServersAreAnEmptyListWhenThereIsNoMCPFile(t *testing.T) {
 		"missing file":   filepath.Join(t.TempDir(), "nope.json"),
 		"no file at all": "",
 	} {
-		servers, err := ACPServers(path, nil)
+		servers, _, err := ACPServers(path, nil)
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
@@ -944,7 +950,7 @@ func TestACPServersAreAnEmptyListWhenThereIsNoMCPFile(t *testing.T) {
 // A present-but-malformed mcp.json is an error, so the caller can say the session lost its tools
 // instead of starting one that quietly has none.
 func TestACPServersRefuseAMalformedMCPFile(t *testing.T) {
-	if _, err := ACPServers(writeTmp(t, "mcp.json", "{not json"), nil); err == nil {
+	if _, _, err := ACPServers(writeTmp(t, "mcp.json", "{not json"), nil); err == nil {
 		t.Error("malformed mcp.json should error")
 	}
 }
@@ -960,7 +966,7 @@ func TestControllerToolsBindingMergesWithoutExposingItsToken(t *testing.T) {
 	if strings.Contains(string(snapshot), "secret-token") || !strings.Contains(string(snapshot), `"other":{"preserved":true}`) {
 		t.Fatalf("bound snapshot = %s", snapshot)
 	}
-	servers, err := ACPServers(writeTmp(t, "bound.json", string(snapshot)), func(key string) (string, bool) {
+	servers, _, err := ACPServers(writeTmp(t, "bound.json", string(snapshot)), func(key string) (string, bool) {
 		if key == ControllerToolsTokenEnv {
 			return "secret-token", true
 		}
@@ -1046,7 +1052,7 @@ func TestTaskToolsBindingRendersForEveryConsumer(t *testing.T) {
 	if tasks := agy.Servers[TaskToolsServer]; tasks.Command != "socat" || strings.Join(tasks.Args, " ") != "STDIO UNIX-CONNECT:/coop/tasks/mcp.sock" {
 		t.Fatalf("antigravity mcp_config.json = %s", antigravity)
 	}
-	servers, err := ACPServers(file, nil)
+	servers, _, err := ACPServers(file, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1139,7 +1145,7 @@ func TestACPHeaderSubstitutionsPreserveOpaqueSecrets(t *testing.T) {
 	if err := os.WriteFile(file, []byte(`{"mcpServers":{"s":{"url":"https://example.test/mcp","headers":{"X-Key":"${A}:${B}:${A}"}}}}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	servers, err := ACPServers(file, func(name string) (string, bool) {
+	servers, _, err := ACPServers(file, func(name string) (string, bool) {
 		value, ok := map[string]string{"A": "${B}", "B": "secret"}[name]
 		return value, ok
 	})

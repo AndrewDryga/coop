@@ -3,7 +3,7 @@ name: mcp-authority-projection
 description: one validated shared snapshot fans out to native configs, direct command args, nested wrappers, and ACP without widening credential scope
 subsystem: box
 sources: [internal/mcp/mcp.go, internal/mcp/broker.go, internal/config/config.go, internal/box/mcp_broker.go, internal/box/open_broker.go, internal/networkgateway/open_broker.go, internal/agent/agent.go, internal/agent/claude.go, internal/agent/codex.go, internal/agent/antigravity.go, internal/agent/grok.go, internal/box/auth.go, internal/box/run.go, internal/box/mcp_env.go, internal/box/taskchannel.go, internal/consult/wrapper.go, internal/preset/wrapper.go, internal/sessionsvc/acp.go, internal/cli/acp_cmd.go, internal/cli/eval_loop.go, internal/acpproxy/mcp.go, internal/acpproxy/proxy.go, internal/box/launch_sections.go, internal/box/credential_broker.go, internal/networkgateway/service.go, internal/networkgateway/credential_broker.go, internal/runtime/runtime.go, internal/box/filtered.go, internal/box/project_mcp.go, internal/project/mcp.go, internal/cli/mcp_approve.go]
-updated: 2026-12-23
+updated: 2026-12-28
 ---
 
 `COOP_MCP_FILE` is one host authority, but a box has four different consumers. `box.Run` captures
@@ -159,7 +159,8 @@ admission already refused `${`, so only bearer servers get here. `SecretServer.B
 on the wire but are rewritten in different places. A header the gateway would reject
 (`networkgateway.MCPSecretHeader`) is refused HERE, by server name; an ACP adapter takes inline
 headers only, so `acpServer` resolves every `${VAR}` in a header from the same environment the
-bearer token is read from and DROPS a server whose reference has no value — a stand-in left
+bearer token is read from and DROPS a server whose reference has no value (the handoff names it in
+`Omitted`, and the editor's first thread says which variable is missing) — a stand-in left
 unresolved would 401 that server for the whole session. The rewrite happens ONCE, before any projection:
 `mcp.RouteThroughBroker` points each server at `http://127.0.0.1:<port><path>` and renames its
 variable to `COOP_MCP_TOKEN_<i>` (renaming is required — two servers sharing one operator variable
@@ -252,6 +253,7 @@ Native Codex TOML still owns its distinct exact-reference restriction.
 
 ## Changelog
 
+- 2026-12-28 — a server left out of an editor session for an unset variable is named in the thread.
 - 2026-12-23 — Antigravity personal server names come from its approved config group. The shared overlay and its resolved headers stay out of drafts.
 - 2026-12-23 — pin Grok settings before matching names. A generated overlay never becomes a personal draft.
 - 2026-12-23 — pin approved Codex settings for name checks, native launches and controller jobs.

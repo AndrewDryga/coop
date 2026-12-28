@@ -257,6 +257,7 @@ func (c *Control) Hooks() *acpproxy.Hooks {
 		Initialized:           c.initialized,
 		FromEditor:            c.fromEditor,
 		SwitchSetting:         c.switchSetting,
+		MCPOmitted:            c.mcpOmitted,
 		PromptForwarded:       c.promptForwarded,
 		PromptHeld:            c.promptHeld,
 		PromptCancelled:       c.promptCancelled,

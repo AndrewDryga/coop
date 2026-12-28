@@ -122,6 +122,12 @@ func (c *Control) AddStartProblems(problems ...Problem) {
 	}
 }
 
+// mcpOmitted tells the editor why a shared MCP server is missing from its session.
+func (c *Control) mcpOmitted(server, variable string) {
+	c.AddStartProblems(Problem{Title: `The MCP server "` + server + `" isn't available.`,
+		Detail: "It needs " + variable + ", which has no value in " + c.cfg.EnvFile() + ". Add it there, then reopen the editor session."})
+}
+
 // startNoticeFor returns a thread's start message when line is the result that established an
 // editor session (it carries a sessionId, as session/new does), or nil. The sessionId alone decides:
 // Grok answers session/new with models but no configOptions. Only answers to the editor's
