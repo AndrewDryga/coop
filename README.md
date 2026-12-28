@@ -5,7 +5,7 @@
   <img src="brand/assets/coop-lockup-light.svg" alt="co:op" width="420">
 </picture>
 
-Run Claude Code, Codex, Antigravity CLI and Grok in a sandbox where they can't read your secrets, API keys or other projects. Then give them a task queue and let them work through it overnight.
+Run Claude Code, Codex, Antigravity CLI, Grok or models from OpenRouter in a sandbox that keeps your secret files, SSH keys and other projects out of reach. Then give them a task queue and let them work through it overnight.
 
 [![CI](https://github.com/AndrewDryga/coop/actions/workflows/ci.yml/badge.svg)](https://github.com/AndrewDryga/coop/actions/workflows/ci.yml)
 [![Release](https://badgen.net/github/release/AndrewDryga/coop/latest)](https://github.com/AndrewDryga/coop/releases/latest)
@@ -13,38 +13,139 @@ Run Claude Code, Codex, Antigravity CLI and Grok in a sandbox where they can't r
 
 </div>
 
+## What is co:op?
+
+We believe AI security should be practical, accessible to everyone and easy to fit into the way
+you already work. You should be able to set limits on what an agent can do and check that
+they hold, even if you've never written a firewall rule. You can do that locally with co:op, for free.
+
+co:op started as a sandbox. We work with a lot of sensitive infrastructure, and we wanted to
+use coding agents without giving them the same access we have. An agent fixing a test in one
+repo has no reason to read our SSH keys or poke around in another project. That idea grew
+into a workspace for coding agents.
+
+1. The [sandbox](#sandbox) keeps your secret files, SSH keys and other repos out of the agent's reach.
+2. The [orchestrator](#orchestrator) lets agents from different providers work through a task queue
+   and review each other's work.
+3. [Distributed agents](#distributed-agents) let you run jobs across multiple machines from
+   one controller.
+4. The [Mac app](#agent-workspace-app) lets you plan, delegate and review work without editing
+   code by hand.
+
+[Install co:op](#install) · [Quickstart](#quickstart) · [Website](https://coop.dryga.com) · [Documentation](https://coop.dryga.com/docs.html)
+
+### Sandbox
+
 A coding agent needs to edit files and run commands. On your computer, those same permissions let
 it read your SSH keys, upload your code or delete the wrong folder, whether by mistake or because
 a web page told it to.
 
-co:op runs the agent in a box: a container with your project mounted inside and nothing else of
-yours. Your home folder, SSH keys, cloud logins and other repos aren't in the box, and the box can
-reach only your AI provider and the sites you approve. Inside those limits, the agent works without
-asking you to approve each command.
+co:op runs the agent in a box, a container with a private copy of your project. Your home folder,
+SSH keys, cloud logins and other repos stay outside. By default, the box can reach only your AI
+provider and the sites you approve. Inside those limits, the agent can work for hours without
+stopping to ask you to approve each new command.
 
-```bash
-cd ~/code/your-repo && coop claude
-```
-
-[Install co:op](#install) and follow the [quickstart](#quickstart) to run your first agent.
-
-The [website](https://coop.dryga.com) shows how it works, and the
-[docs](https://coop.dryga.com/docs.html) cover every feature.
-
-## Why a box
-
-Agents act on what they read in code, docs, issues and web pages, even when an attacker wrote it:
+<a name="why-a-box"></a>
 
 - A comment hidden in a README can tell your agent to post your SSH key in an issue. In the box
   there is no key to post.
-- A package the agent installs can try to send your `.env` to a stranger's server. In the box,
-  `.env` can't be read, and with filtered networking, the default, that server can't be reached.
+- A package the agent installs can try to send your `.env` to a stranger's server. The box hides
+  `.env`, and filtered networking blocks the connection unless you approved that server.
 
 The agent can still change or delete files in the project you give it. For a cleanup or a large
 refactor, use a [fork](https://coop.dryga.com/forks.html), so you review the changes before they
 reach your checkout.
 
+See [what stays out of the box](#what-stays-out-of-the-box), how
+[eBPF and mount protection](https://coop.dryga.com/secrets.html#how-hiding-works) hide files
+and [where the limits are](#limitations).
+
+### Orchestrator
+
+We wanted to be able to queue up a few hundred tasks, run a loop in a fork overnight and
+review the results in the morning. Here's how the pieces fit together.
+
+- A [task](#a-task-queue-that-works-overnight) keeps the problem, the plan and what counts as
+  done in one folder. As the agent works, it leaves notes there so another agent can pick up
+  where it left off, even if the original conversation gets cut short or summarized.
+- A [loop](https://coop.dryga.com/loop.html) starts a fresh agent for each task. If one task
+  needs your input, the loop moves on to the next one. A final review sends unfinished work
+  back for another pass.
+- A [fork](#forks) is a local Git clone with its own copy of the Git objects that worktrees
+  normally share. You can keep working in your checkout while the loop runs in the fork.
+
+With a [preset](#accounts-models-and-presets), you can have one model plan the work, ask a
+second for a critique and delegate parts of the implementation to a third, even across
+providers. In the morning, you can review the commits alongside the screenshots and other
+artifacts each agent saved with its task.
+
+If an account hits a usage limit, the loop tries the next configured account or model. If
+they're all at their limits, it waits and retries the same task when one becomes available.
+
+### Distributed agents
+
+If you want to run agents on several machines, co:op gives you the pieces to build your own
+platform. We built [Ryker](https://ryker.emisar.dev) on co:op's
+[worker API](https://coop.dryga.com/session-api.html). One controller sends jobs to workers
+on different hosts and collects the results. Each worker runs the agent in a box. Git
+credentials stay on the worker's host, outside the box.
+
+For example, put two workers in the same pool. If one is busy, the other can pick up the
+next job if it has the right model account. If both are offline, the job waits.
+[Set up a controller and two workers](https://coop.dryga.com/session-api.html#run-your-own-controller).
+
+### Agent workspace app
+
+We built the Mac app for vibe coders who want to work locally without having to edit code
+by hand. You can start a loop in a fork, switch models or providers and review the changes
+without leaving the app. You can also manage boxes, network access, presets, skills, MCP
+servers and SSH keys there.
+
+There's one Super Agent for all your projects and one for each project. Ask the global
+Super Agent, “What needs my attention this morning?” It reads the project summaries you
+share with it and can offer buttons right in the conversation. Choose **Review** to inspect
+a fork or **Hand off** to see the message it drafted for a project's Super Agent. You decide
+whether to send it.
+
+The project's Super Agent can read the code and act as your project manager. For example,
+ask it to find out why a CSV export failed, write up a task and delegate the fix.
+
+#### A tour of the Mac app
+
+Start with **Overview** to see which agents are running and what needs your attention.
+These screenshots use demo projects. Click any image to see it full size.
+
+[![Overview with Answer, Sign and Review buttons, running agents and account limits](.github/assets/overview.png)](.github/assets/overview.png)
+
+| [![Task board with running and blocked work](.github/assets/tasks.png)](.github/assets/tasks.png) | [![Claude, Codex and Grok accounts and usage limits](.github/assets/accounts.png)](.github/assets/accounts.png) |
+| --- | --- |
+| **Tasks** · Follow work across projects and see which decisions need you. | **Accounts** · Compare limits and reset times across providers and accounts. |
+| [![Fork summary with commits and changed files](.github/assets/fork.png)](.github/assets/fork.png) | [![Unpushed commits with Sign and Push controls](.github/assets/branch.png)](.github/assets/branch.png) |
+| **Review** · Read the agent's summary and check the changes before merging. | **Git** · See which commits are still local, sign them and push when you're ready. |
+| [![Agent boxes and database services grouped by project](.github/assets/boxes.png)](.github/assets/boxes.png) | [![Network map of connections from each box](.github/assets/network.png)](.github/assets/network.png) |
+| **Boxes** · See how much CPU and memory your agents, Postgres and Redis are using. | **Network** · See which sites each box reached and which connections the filter blocked. |
+
+In **Loadout**, choose the presets, skills, MCP servers, secrets and SSH keys your agents
+can use. To try a change in a running app, open [a development preview](#your-projects-tools-and-services).
+
 ## Install
+
+You need Git and a [container runtime](https://coop.dryga.com/install.html#container-runtimes).
+Use Docker on macOS or Linux, or Apple Container on a supported Apple silicon Mac.
+
+Choose the [Mac app](#mac-app) or the [command line](#command-line). They share your
+projects, accounts and task queues, so you can start a loop in the terminal and review
+the result in the app.
+
+### Mac app
+
+On Apple silicon with macOS 13 or later, download the `.dmg` from the
+[latest release](https://github.com/AndrewDryga/coop/releases/latest) and drag co:op to
+Applications. The app includes the CLI. To use `coop` from a terminal, choose
+**Install Command-Line Tool** in the app menu.
+The [Mac setup guide](https://coop.dryga.com/install.html#desktop-app-for-macos) also covers Homebrew.
+
+### Command line
 
 ```bash
 curl -fsSL https://coop.dryga.com/install.sh | sh
@@ -58,25 +159,45 @@ and `sha256sum` or `shasum`. If it finds Docker or Apple Container, it also buil
 coop build --egress open && coop doctor
 ```
 
-co:op runs on macOS and Linux with Docker, or on Apple silicon with [Apple Container](https://coop.dryga.com/install.html#container-runtimes). `coop` is one static binary. To build it from
-source, run `git clone https://github.com/AndrewDryga/coop && cd coop && make install`.
+`coop` is one static binary. To build it from source, run
+`git clone https://github.com/AndrewDryga/coop && cd coop && make install`.
 
 <a name="verifying-a-download"></a>
 To check a download yourself, follow [Verifying a download](https://coop.dryga.com/install.html#verifying-a-download).
 
 ## Quickstart
 
+[Mac app quickstart](#mac-app-quickstart) · [CLI quickstart](#cli-quickstart)
+
+### Mac app quickstart
+
+1. Choose **Open a project** (⌘O) and select your repo. To explore with sample data first,
+   choose **Try a demo project**.
+2. Follow the setup prompts to sign in, review the project settings and build the sandbox.
+3. Press ⌘J to open the Super Agent. Choose an agent and model above the message box.
+4. Ask “How do I run the tests in this project? Show me where you found the command.”
+
+You can keep working in the app. Open **Tasks** to queue work or **Review** to inspect changes.
+
+### CLI quickstart
+
+From the root of a Git repo, sign in once, set up the project and start your agent.
+
 ```bash
-coop login claude          # 1. sign in, once per account
-cd ~/code/your-repo        # 2. any Git repo
-coop init                  # 3. set up the project
-coop claude                # 4. start the agent in the box
+coop login claude
+coop init
+coop claude
 ```
+
+For Codex, use `coop login codex`, `coop init` and `coop codex`. When the agent starts,
+ask “How do I run the tests in this project?”
 
 `coop init` adds project settings with filtered networking, a task queue, formatting checks on
 commit, and shared instructions and skills for the
 [agents you're signed in to](https://coop.dryga.com/agents.html#instructions). That is why you sign
 in first.
+
+### How the box handles permissions and edits
 
 Every agent starts with its permission prompts off. That's on purpose: the box limits what the
 agent can reach, so you don't have to approve every command.
@@ -88,8 +209,13 @@ agent can reach, so you don't have to approve every command.
 | Antigravity CLI | `--dangerously-skip-permissions` |
 | Grok CLI | `--permission-mode bypassPermissions` |
 
-The agent edits your checkout directly, at the same path it has on your computer, so you and your
-editor see its changes as it makes them.
+The agent works in a private folder. Ordinary saves sync both ways, so you see changes in
+your editor as the agent works. When the command ends, co:op checks the branch, staged files
+and working files before bringing back Git changes. If the agent changes startup
+settings, review them with `coop approve` on your computer.
+See [your checkout and Git](https://coop.dryga.com/box.html#your-checkout-and-git).
+
+### CLI options
 
 Arguments after `coop claude` go to Claude Code:
 
@@ -119,18 +245,27 @@ limits yourself.
 
 ## What stays out of the box
 
-- Your home folder, SSH keys, cloud logins and other repos. The box mounts one folder: your project.
-- Secret files in the project. The box can't read `.env`, private keys or the files you list in
-  `.coopignore`, and `coop secrets find` finds secrets left in your code.
-- Your app's API tokens. With [`coop secrets add`](https://coop.dryga.com/secrets.html#api-secrets),
-  the box gets a fake value for each token, and co:op replaces it with the real token only on
-  requests you approve.
-- Your AI provider's keys and sign-in tokens. co:op adds them to the agent's requests from outside
-  the box.
-- Other projects' agent history and settings. Each repository has its own.
-- Git credentials. The agent commits in your name, and you decide what leaves your computer.
-- Every site you haven't approved. Networking is filtered by default: the box reaches your AI
-  provider and the domains you approve, and nothing else.
+With the default settings, here's what stays on your computer and what the agent can use.
+
+- **Personal files.** Your home folder, cloud logins and other repos stay outside the box.
+  Each repo has its own agent history and settings.
+- **Local settings.** In a Git repo, co:op hides ignored dotfiles and ignored files inside
+  dot folders. For example, the agent can edit a tracked `.vscode/settings.json` while an
+  ignored `.vscode/tasks.json` stays private.
+- **Secret files.** The box can't read `.env`, private keys or files you list in
+  `.coopignore`. It can read `.env.example`. Run `coop secrets find` to look for secrets
+  pasted into source files.
+- **Git and SSH credentials.** Your Git configuration, private keys and SSH agent stay on
+  the host. If you approve SSH access, the agent can use the remote account's permissions
+  without seeing your key.
+- **Provider and MCP credentials.** co:op adds your provider's credentials to requests
+  outside the box. With filtered networking, it also keeps MCP bearer tokens configured
+  through `bearer_token_env_var` outside the box.
+- **Your app's API tokens.** With [`coop secrets add`](https://coop.dryga.com/secrets.html#api-secrets),
+  the box gets a fake value. co:op substitutes the real token only for approved requests.
+- **Network access.** Filtered networking lets the box reach your provider and approved
+  destinations. In the Mac app, open **Network** to see which connections went through
+  and which were blocked.
 
 `coop doctor` tests secret hiding, host access, credential isolation and offline networking
 against the real box on your computer, and CI runs it on every push. See
@@ -141,41 +276,81 @@ computer can enforce filtered networking.
 
 ### A task queue that works overnight
 
-A task is a folder in `.agent/tasks` that says what the problem is, what done means and how to
-approach it. `coop loop` works through the queue unattended, with a fresh agent for every task, so
-no agent's context window fills up with the tasks before it. A final review reopens unfinished
-work. A task that needs your decision waits for you while the loop continues with the others.
+Each task has a folder in `.agent/tasks` with the problem, the plan and what counts as done.
+For example, suppose your load balancer needs a way to check that your app is running.
+
+**Mac app** · Open **Tasks → New task**. Ask for a `/health` endpoint that returns
+`200` and `{"ok":true}`, with a test for both. Choose **Start** in the Todo column to
+work through the queue, or [assign the task to a fork](#forks) first.
+
+**CLI** · Add the same task and check what else is in the queue.
 
 ```bash
 coop tasks add "Add a /health endpoint" \
   --context "The load balancer needs a cheap liveness check." \
-  --acceptance "GET /health returns 200 with {\"ok\":true}, and a test covers it." \
+  --acceptance 'GET /health returns 200 with {"ok":true}, and a test covers it.' \
   --approach "Add the route beside the others, then a handler test." \
   --subtask "Route and handler" --subtask "Test"
-coop loop claude
+coop tasks ls --todo --in-progress
 ```
+
+Run `coop loop claude` to work through eligible tasks in this checkout. To review the work
+before it reaches your branch, leave the task in the queue and start the loop in a fork.
 
 See [task queues and loops](https://coop.dryga.com/loop.html).
 
 ### Forks
 
-A fork is a temporary local clone of your repo for the agent to work in, so you can keep working
-in yours. You review the fork like a pull request. When you merge it, co:op rebases it onto your
-branch and runs your checks before your branch changes.
+A fork starts from your last commit. Commit the files the agent needs, including project
+settings and instructions. If you just ran `coop init`, use `coop init --commit` to review
+and commit the setup files. Leave the task queue uncommitted.
+
+**Mac app** · In **Tasks**, switch to **Forks**, choose **New fork** and name it `api`.
+Drag the task onto the fork and choose **Start**. When the loop finishes, open **Review**,
+select the fork and inspect the commits, changed files and checks before you merge.
+
+**CLI** · Start the loop in an isolated fork. This command can run every eligible task in
+the queue. Use `codex` in place of `claude` if that's the agent you signed in to.
 
 ```bash
-coop fork api codex --loop -d     # work the queue in a fork, in the background
-coop fork review api --stat       # its commits and changed files
-coop fork merge api               # rebase, run your checks, merge
+coop fork api claude --isolated --loop -d
 ```
 
-See [forks and review](https://coop.dryga.com/forks.html).
+In the morning, check how the loop ended and review the changes.
+
+```bash
+coop fork ls
+coop fork logs api
+coop fork review api --stat
+coop fork review api --gate
+```
+
+For the health check, look for both the route and its test. If you set `gate:` in
+`.agent/project.yaml`, `--gate` runs that command. Without it, a clean rebase is enough
+for the check to pass. When you're ready, run `coop fork merge api`.
+
+See the [overnight walkthrough](https://coop.dryga.com/overnight-guide.html) and
+[forks and review](https://coop.dryga.com/forks.html).
 
 ### Accounts, models and presets
 
-You pick the model, reasoning effort and account in the target, as in
-`coop claude:opus/xhigh@work`. If you sign in to more than one account, a loop or an editor session
-that hits a usage limit switches to the next account or fallback model and continues.
+**Mac app** · Sign in under **Accounts**. You can add OpenRouter there too. Choose an
+agent and model above the Super Agent message box, or build a team in **Loadout → Presets**.
+
+**CLI** · Pick the model, reasoning effort and account in the target, as in
+`coop claude:opus/xhigh@work`. A loop or an editor session can switch accounts at a usage
+limit. An interactive CLI run stays on the account you chose.
+
+To use [OpenRouter](https://coop.dryga.com/agents.html#other-inference-servers), sign in
+and list its models. This example runs one through Codex.
+
+```bash
+coop login openrouter
+coop models openrouter
+coop openrouter:gpt-mini-latest
+```
+
+You choose OpenRouter explicitly. If the server stops responding, the run stops.
 
 A preset is a team of models in one file: a lead, its fallback models, and the roles it consults
 or delegates work to. `coop presets init` writes a starter preset called `frontier` for you to
@@ -189,13 +364,21 @@ See [accounts, models and presets](https://coop.dryga.com/agents.html).
 
 ## Your project's tools and services
 
+**Mac app** · For a project with a configured preview, choose **Start preview** on
+**Overview**, review what will run and choose **Open preview** when it's ready.
+In **Boxes**, choose **Start dev server** to run the app. If the project has no dev server,
+choose **Start services** to run dependencies such as Postgres and Redis.
+
+**CLI** · Run `coop up --serve` for a project with `serve.command` configured, or `coop up`
+for services alone.
+
 The box starts with the agents and a few basic tools. If your repo pins versions in
 `.tool-versions`, `coop init` writes an `.agent/Dockerfile` that installs them, and `coop build`
 builds the box image from it. For anything else, edit `.agent/Dockerfile` yourself.
 
 Postgres, Redis and anything else in your Compose file run as project services, each in its own
 container. With filtered networking, they share a private network with no direct internet access.
-`coop up` starts them, `coop down` stops them and keeps their data, and
+`coop down` stops them and keeps their data, and
 `coop down --delete-volumes` also deletes their data.
 
 See [files, images and services](https://coop.dryga.com/box.html).
@@ -203,9 +386,9 @@ See [files, images and services](https://coop.dryga.com/box.html).
 ## Editors, MCP and your own platform
 
 - Editors: use the agent in the box from Zed, or any editor that supports ACP. Editor sessions
-  switch accounts at a usage limit too.
-- MCP servers: define them once, outside your repo, and co:op gives them to every agent that
-  supports MCP.
+  can switch accounts at a usage limit unless pinned to one account.
+- MCP servers: add them in **Loadout → MCP servers** or configure them once outside your
+  repo. co:op makes them available to every agent that supports MCP.
 - Your own platform: run co:op as a worker that takes jobs from your controller. Your Git
   credentials stay on the worker's host, outside the box.
 
@@ -227,7 +410,9 @@ To compare agents on your own code,
 
 ## Updating
 
-`coop update` installs the newest co:op release, then rebuilds the box image for this project's
+In the Mac app, choose **co:op → Check for Updates…**.
+
+From the CLI, `coop update` installs the newest co:op release, then rebuilds the box image for this project's
 network mode.
 
 ## Agent skill
@@ -248,18 +433,18 @@ You can paste it into a coding agent without installing the skill.
 
 ## Limitations
 
-- The agent can change or delete anything in your project folder. That includes work you haven't
-  committed or pushed, and files that later run code on your computer, such as commit hooks and the
-  Makefile. With an [isolated fork](https://coop.dryga.com/forks.html#isolated-write-forks), the agent
-  can't reach your checkout or its Git history.
-- co:op hides secret files, not secrets inside other files. A key pasted into source code stays
-  readable. `coop secrets find` looks for those.
+- The agent can change or delete working files, including uncommitted edits. Your editor
+  may load changes to tracked settings before you've reviewed them. An
+  [isolated fork](https://coop.dryga.com/forks.html#isolated-write-forks) keeps your checkout
+  and later commits out of reach. The agent can still read the history copied into the fork,
+  including secrets committed there.
+- A key pasted into an ordinary source file stays readable.
 - Whatever the agent can read can go to your AI provider and to any domain you approve.
 - A compromised agent can keep using the account it runs on, which costs you subscription limits
   or API charges. A hook it adds to its own settings runs again in later boxes for the same
   repository.
 - Filtered networking reaches IPv4 addresses only.
-- A secret file you add while a box is running can stay readable until that box restarts.
+- On a shared mount, a new secret file can stay readable until the box restarts.
   [eBPF protection](https://coop.dryga.com/secrets.html#how-hiding-works) hides a new file at once
   when it matches the built-in list, such as `.env` or `*.pem`.
 - co:op relies on your container runtime for isolation, so it can't protect you from a bug in that
