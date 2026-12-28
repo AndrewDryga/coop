@@ -222,6 +222,78 @@ sleep 5
 	}
 }
 
+// `curl | sh` runs what arrived. A script cut short at any line must fail and install nothing: cut
+// after a complete command, it would otherwise install the binary, skip the rest and exit 0.
+func TestInstallCutShortInstallsNothing(t *testing.T) {
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("sh not available")
+	}
+	script, err := os.ReadFile("install.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, steps, ok := strings.Cut(string(script), "\natomic_install ")
+	if !ok {
+		t.Fatal("install.sh no longer calls atomic_install")
+	}
+	root := t.TempDir()
+	bin := installerFixture(t, root)
+	bindir := filepath.Join(root, "installed")
+	for i := range steps {
+		if steps[i] != '\n' || i == len(steps)-1 {
+			continue
+		}
+		cut := string(script[:len(script)-len(steps)+i+1])
+		cmd := exec.Command(sh)
+		cmd.Stdin = strings.NewReader(cut)
+		cmd.Env = []string{"PATH=" + bin, "HOME=" + root, "TMPDIR=" + root, "SHELL=/bin/sh",
+			"COOP_VERSION=v9.9.9", "COOP_NO_BUILD=1", "COOP_BIN_DIR=" + bindir, "TEST_ROOT=" + root}
+		out, err := cmd.CombinedOutput()
+		if _, statErr := os.Stat(bindir); err == nil || !os.IsNotExist(statErr) {
+			t.Fatalf("install.sh cut after line %d: exit %v, install folder %v\n%s", strings.Count(cut, "\n"), err, statErr, out)
+		}
+	}
+}
+
+// The installer's commands inherit its standard input, which under `curl | sh` is the script. One
+// that reads it must not swallow the steps still to run.
+func TestInstallSurvivesACommandThatReadsItsInput(t *testing.T) {
+	root := t.TempDir()
+	bin := installerFixture(t, root)
+	cat, err := exec.LookPath("cat")
+	if err != nil {
+		t.Skip("cat not available")
+	}
+	// The real tar reads no input here; this one drains it first.
+	tarPath, err := os.Readlink(filepath.Join(bin, "tar"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(bin, "tar")); err != nil {
+		t.Fatal(err)
+	}
+	writeFixture(t, filepath.Join(bin, "tar"), "#!/bin/sh\n"+cat+" >/dev/null\nexec "+tarPath+" \"$@\"\n", 0o755)
+	script, err := os.ReadFile("install.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, shell := range []string{"sh", "dash", "bash"} {
+		path, err := exec.LookPath(shell)
+		if err != nil {
+			continue
+		}
+		cmd := exec.Command(path)
+		cmd.Stdin = bytes.NewReader(script)
+		cmd.Env = []string{"PATH=" + bin, "HOME=" + root, "TMPDIR=" + root, "SHELL=/bin/sh",
+			"COOP_VERSION=v9.9.9", "COOP_NO_BUILD=1", "COOP_BIN_DIR=" + filepath.Join(root, shell), "TEST_ROOT=" + root}
+		out, err := cmd.CombinedOutput()
+		if err != nil || !strings.Contains(string(out), "Done.") {
+			t.Errorf("%s stopped after a command read its input: %v\n%s", shell, err, out)
+		}
+	}
+}
+
 // installStub is the coop binary in the fixture release: it prints its version, and records the
 // build and doctor calls with the exit codes the test chose.
 const installStub = `#!/bin/sh

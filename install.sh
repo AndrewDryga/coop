@@ -5,6 +5,11 @@
 #      COOP_NO_BUILD=1 (skip building the box image).
 set -eu
 
+# `curl | sh` runs a script as it arrives. sh reads this whole brace group before it runs any of
+# it, so a download cut short is a syntax error that installs nothing, and a command below cannot
+# read the rest of the script as its input.
+{
+
 repo="AndrewDryga/coop"
 bindir="${COOP_BIN_DIR:-$HOME/.local/bin}"
 
@@ -229,3 +234,5 @@ printf '\nDone. Now run in any repo:\n\n'
 printf '  coop claude   # start a sandboxed agent\n\n'
 printf 'For more information:\n\n'
 printf '  coop help\n'
+
+}
