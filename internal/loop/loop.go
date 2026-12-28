@@ -1239,11 +1239,13 @@ reviewAgain:
 			// Coop-Recovery receipt); otherwise a landed Coop-Task commit (a crash after commit before
 			// the folder-move) gets the crash/reopen disambiguation line. Empty prefix → prompt unchanged.
 			workRepo := repo
+			// Preparing and publishing the private checkout parse the same few Git configs many times.
+			configCtx := forkspace.WithConfigRecords(iterCtx)
 			var worker *forkWorkerAttempt
 			if forkName == "" || spec.PublishWorker != nil {
 				var err error
 				if forkName == "" {
-					worker, err = c.beginLocalWorker(iterCtx, repo, assigned, hosts, lease, reviewPlan, noChangeAuthority)
+					worker, err = c.beginLocalWorker(configCtx, repo, assigned, hosts, lease, reviewPlan, noChangeAuthority)
 				} else {
 					worker, err = c.beginForkWorker(iterCtx, repo, forkName, assigned.Item.ID, hosts)
 				}
@@ -2149,7 +2151,7 @@ reviewAgain:
 						refRelease()
 						return 1, err
 					}
-					hostRelease, publishErr := worker.publishLocal(iterCtx, c, *assignedCompletion, lease, reviewPlan, headAfter, leftUncommitted, len(custom) > 0)
+					hostRelease, publishErr := worker.publishLocal(configCtx, c, *assignedCompletion, lease, reviewPlan, headAfter, leftUncommitted, len(custom) > 0)
 					privateRelease := refRelease
 					refRelease = func() { hostRelease(); privateRelease() }
 					if publishErr != nil {
