@@ -353,7 +353,7 @@ type candidateStage struct {
 func newCandidateStage(repo string, queues []string, review CandidateReviewSpec, prompt string) (candidateStage, error) {
 	held := map[string][]string{}
 	for _, queue := range queues {
-		items, err := tasks.ReadTaskTree(filepath.Join(repo, queue))
+		items, err := tasks.ReadOpenTaskTree(filepath.Join(repo, queue))
 		if err != nil {
 			return candidateStage{}, err
 		}

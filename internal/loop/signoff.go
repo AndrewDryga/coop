@@ -19,7 +19,7 @@ func shouldRunBetweenAudit(iterationSucceeded, auditAvailable, protected bool) b
 func doneTaskDirs(hosts []string) (map[string]string, error) {
 	out := map[string]string{}
 	for _, h := range hosts {
-		items, err := tasks.ReadTaskTree(h)
+		items, err := tasks.ReadOpenTaskTree(h)
 		if err != nil {
 			return nil, err
 		}

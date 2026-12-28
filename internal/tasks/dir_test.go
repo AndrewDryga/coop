@@ -74,6 +74,67 @@ func writeArchivedQueue(tb testing.TB, done int) string {
 	return root
 }
 
+// Every reader that needs only an archived task's id and state leaves its task.md closed: a lookup by
+// part of an ID, a wait, the sweep guard, and each queue read of a loop iteration.
+func TestQueueReadersOpenNoArchivedTask(t *testing.T) {
+	root := writeArchivedQueue(t, 3)
+	repo := filepath.Dir(filepath.Dir(root))
+	writeTaskFile(t, filepath.Join(root, StateDone, "2026-01-01-shipped", "task.md"), "# Shipped\n")
+	writeTaskFile(t, filepath.Join(root, StateTodo, "2026-01-02-next", "task.md"), "---\nwaits_on: done-0000\n---\n# Next\n")
+	writeTaskFile(t, filepath.Join(root, StateBlocked, "stuck", "task.md"), "# Stuck\n")
+	locked := filepath.Join(root, StateDone, "done-0000", "task.md")
+	if err := os.Chmod(locked, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o644) })
+	if _, err := ReadTaskTree(root); err == nil {
+		t.Skip("this user can read a mode-0 file, so the test cannot tell a read")
+	}
+	hosts := []string{root}
+	for name, read := range map[string]func() error{
+		"find":        func() error { _, err := FindTask(root, "2-next"); return err },
+		"held":        func() error { _, err := heldTaskFolders(hosts, nil); return err },
+		"waiting":     func() error { _, err := waitingTaskFolders(hosts); return err },
+		"not yet due": func() error { _, err := TasksNotYetDue(hosts); return err },
+		"check wait":  func() error { return CheckNewWaitsOn(hosts, "todo-0") },
+		"progress":    func() error { _, _, err := QueueProgress(hosts); return err },
+		"snapshot":    func() error { _, err := QueueSnapshot(hosts); return err },
+		"duplicates":  func() error { _, err := NonArchivedDuplicateTaskIDs(hosts); return err },
+		"unblock":     func() error { _, err := UnblockResolved(hosts); return err },
+		"release":     func() error { _, err := ReleaseGoneOwners(hosts); return err },
+		"decisions": func() error {
+			_, err := tasksDecisionsAll(repo, []string{TasksRoot, "b/.agent/tasks"}, nil)
+			return err
+		},
+		"settle waits": func() error { _, err := SettleTaskWaits(hosts, testLeaseOwner()); return err },
+		"edit":         func() error { _, err := tasksFolderEdit(root, []string{"2-next", "--priority", "high"}); return err },
+	} {
+		var err error
+		captureStdout(t, func() { err = read() })
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	assignment, err := assignLoopTask(hosts, testLeaseOwner())
+	if err != nil || assignment.Lease == nil {
+		t.Fatalf("assign over an unreadable archived task = %+v, %v", assignment, err)
+	}
+	if err := assignment.Lease.Release(); err != nil {
+		t.Fatal(err)
+	}
+	// A finished task found by a part of its ID is read in full: its title, not its ID.
+	if got, err := FindTask(root, "shipped"); err != nil || got.Title != "Shipped" || got.skimmed {
+		t.Errorf("FindTask(shipped) = %+v, %v", got, err)
+	}
+	if got, err := FindTaskAcrossQueues(repo, []string{TasksRoot, "b/.agent/tasks"}, "shipped"); err != nil || got.Title != "Shipped" || got.skimmed {
+		t.Errorf("FindTaskAcrossQueues(shipped) = %+v, %v", got, err)
+	}
+	// Asked for by name, the task nobody can read is still an error.
+	if _, err := FindTask(root, "one-0000"); err == nil {
+		t.Error("FindTask returned a task whose task.md cannot be read")
+	}
+}
+
 // coop prompt counts the open tasks and never lists the archive: a done folder nobody can read
 // leaves its counts right.
 func TestCountOpenTasksNeverListsTheArchive(t *testing.T) {

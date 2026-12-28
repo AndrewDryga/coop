@@ -283,7 +283,7 @@ func ProtectedGateChanges(repo, base, head string, projectSources []string) ([]s
 func QueueSnapshot(hosts []string) (map[string]string, error) {
 	m := map[string]string{}
 	for _, h := range hosts {
-		items, err := ReadTaskTree(h)
+		items, err := ReadOpenTaskTree(h)
 		if err != nil {
 			return nil, err
 		}
@@ -306,7 +306,7 @@ func taskIDDuplicates(hosts []string, requireLive bool) ([]string, error) {
 	counts := map[string]int{}
 	live := map[string]bool{}
 	for _, host := range hosts {
-		items, err := ReadTaskTree(host)
+		items, err := ReadOpenTaskTree(host)
 		if err != nil {
 			return nil, err
 		}
@@ -1688,7 +1688,7 @@ func FinalizeQueuedCompletion(task QueuedTask) error {
 func RecoverInterruptedCompletions(hosts []string, recoverLocal func(QueuedTask, bool) (bool, error)) error {
 	var restoreErrs []error
 	for _, host := range hosts {
-		items, err := ReadTaskTree(host)
+		items, err := ReadOpenTaskTree(host)
 		if err != nil {
 			restoreErrs = append(restoreErrs, err)
 			continue
@@ -5147,7 +5147,7 @@ func selectLoopAssignment(hosts []string, owner TaskLeaseOwner, onlyID string, w
 		var inProgress, todo []QueuedTask
 		index := queueIndex{}
 		for _, root := range hosts {
-			items, err := ReadTaskTree(root)
+			items, err := ReadOpenTaskTree(root)
 			if err != nil {
 				return TaskAssignment{}, err
 			}
@@ -5345,7 +5345,7 @@ func selectLoopAssignment(hosts []string, owner TaskLeaseOwner, onlyID string, w
 func UnblockResolved(hosts []string) ([]string, error) {
 	var ids []string
 	for _, host := range hosts {
-		items, err := ReadTaskTree(host)
+		items, err := ReadOpenTaskTree(host)
 		if err != nil {
 			return nil, err
 		}
@@ -5378,7 +5378,7 @@ func UnblockResolved(hosts []string) ([]string, error) {
 func ReleaseGoneOwners(hosts []string) ([]string, error) {
 	var ids []string
 	for _, host := range hosts {
-		items, err := ReadTaskTree(host)
+		items, err := ReadOpenTaskTree(host)
 		if err != nil {
 			return nil, err
 		}

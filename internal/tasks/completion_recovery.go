@@ -122,7 +122,7 @@ func (a NoChangeCompletionAuthority) acceptedCommits(repo string, candidates map
 	accepted := map[string]string{}
 	seen := map[string]bool{}
 	for _, root := range a.QueueRoots {
-		items, err := ReadTaskTree(root)
+		items, err := ReadOpenTaskTree(root)
 		if err != nil {
 			return nil, fmt.Errorf("inspect accepted no-change tasks: %w", err)
 		}

@@ -420,12 +420,12 @@ func lookupExit(err error) int {
 // names an idea there says so, with the command that promotes it.
 func FindTask(root, id string) (Item, error) {
 	// An exact ID opens only that task's folders, so the lookup costs the same with any number of
-	// archived tasks. Anything else, and any doubt, takes the whole read: it ranks a slug or a part of
-	// an ID and names the error.
+	// archived tasks. Anything else, and any doubt, takes the open read: it ranks a slug or a part of
+	// an ID, which the archive's folder names answer too, and names the error.
 	if item, ok, err := exactTask(root, id); ok && err == nil {
 		return item, nil
 	}
-	items, err := ReadTaskTree(root)
+	items, err := ReadOpenTaskTree(root)
 	if err != nil {
 		return Item{}, err
 	}
@@ -434,7 +434,11 @@ func FindTask(root, id string) (Item, error) {
 			return Item{}, refusal
 		}
 	}
-	return MatchTask(items, id, "coop tasks")
+	t, err := MatchTask(items, id, "coop tasks")
+	if err != nil {
+		return Item{}, err
+	}
+	return ParsedTask(t)
 }
 
 // exactTask is the task whose folder is named exactly id, read alone (CurrentTask, which also refuses
@@ -4302,7 +4306,7 @@ func tasksFolderDecisions(project, root string, args []string) (int, error) {
 			return 2, decisionsArgumentErr(a)
 		}
 	}
-	items, err := ReadTaskTree(root)
+	items, err := ReadOpenTaskTree(root)
 	if err != nil {
 		return -1, err
 	}

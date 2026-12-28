@@ -321,7 +321,7 @@ func resolveReviewTasks(repo string, queues, ids, taskFlags []string) (int, erro
 	}
 	found := map[string][]tasks.Item{}
 	for _, queue := range queues {
-		items, err := tasks.ReadTaskTree(filepath.Join(repo, queue))
+		items, err := tasks.ReadOpenTaskTree(filepath.Join(repo, queue))
 		if err != nil {
 			return 1, err
 		}
@@ -369,7 +369,7 @@ func dropDoneTasks(repo string, queues, ids []string) ([]string, []string, error
 		if !filepath.IsAbs(root) {
 			root = filepath.Join(repo, queue)
 		}
-		items, err := tasks.ReadTaskTree(root)
+		items, err := tasks.ReadOpenTaskTree(root)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -402,7 +402,7 @@ func resolveOnlyTasks(repo string, queues, ids []string) (int, error) {
 		if !filepath.IsAbs(root) {
 			root = filepath.Join(repo, queue)
 		}
-		items, err := tasks.ReadTaskTree(root)
+		items, err := tasks.ReadOpenTaskTree(root)
 		if err != nil {
 			return 1, err
 		}

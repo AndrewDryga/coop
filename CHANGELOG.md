@@ -8,6 +8,7 @@
 - **Start services named with digits.** A Compose service with a numeric name, such as `"123"`, and an `expose` port or a hidden file no longer stops every start.
 - **Retry a service image that did not download.** When the registry does not answer, `coop loop` keeps going and tries again with its next box instead of stopping, and the error names the image, the service and Docker's reason.
 - **Stop a service start with Ctrl-C.** Ctrl-C now ends the wait while `coop up`, a box or a loop starts the project's services. It used to wait until the services were healthy, and `coop up` left Compose running after it exited.
+- **Work faster in a project with many finished tasks.** `coop loop` and commands that look up a task by part of its name, list open questions or check what a task waits for no longer open every finished task. With 3,300 finished tasks they take about half the time.
 - **Look up many hosts at once in a filtered box.** When a program looked up more than 32 names together, the rest failed or waited five seconds for a retry. They now wait for a free lookup.
 - **Keep the network record during heavy local tests.** A test suite that opens thousands of short local connections in a filtered box no longer makes co:op lose track of the box’s live connections and mark the record incomplete.
 - **Get a clear answer for a mistyped host name.** In a filtered box, looking up an approved name that doesn’t exist now fails at once as an unknown host, instead of retrying and reporting a temporary DNS failure.

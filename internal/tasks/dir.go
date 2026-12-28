@@ -485,8 +485,8 @@ func parseTaskFolderIn(root *os.Root, dir, state string) (Item, bool, error) {
 func ReadTaskTree(root string) ([]Item, error) { return readTaskTree(root) }
 
 // ReadOpenTaskTree is ReadTaskTree with each done task known by its folder alone: its ID, State and
-// Dir, and its ID as its Title. The archive only grows, so a view that shows few or no done tasks
-// (a listing, shell completion) reads no archived task.md; ParsedTask reads one it shows.
+// Dir, and its ID as its Title. The archive only grows, so a reader that needs no more of a done task
+// (a listing, a lookup, a wait, the loop's next pick) opens no archived task.md; ParsedTask reads one.
 func ReadOpenTaskTree(root string) ([]Item, error) { return readTaskTree(root, StateDone) }
 
 func (c *TaskCounts) count(state string) {

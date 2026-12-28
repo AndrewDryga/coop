@@ -81,7 +81,7 @@ func validateForkAssignmentRequest(request ForkAssignmentRequest) error {
 func forkAssignmentCandidates(hosts []string, fork forkspace.Identity) (owned, unowned []QueuedTask, foreign bool, err error) {
 	index := queueIndex{}
 	for _, root := range hosts {
-		items, readErr := ReadTaskTree(root)
+		items, readErr := ReadOpenTaskTree(root)
 		if readErr != nil {
 			return nil, nil, false, readErr
 		}
@@ -225,7 +225,7 @@ func assignForkTask(hosts []string, request ForkAssignmentRequest, differ *[]Pro
 	// A queue that cannot be read stops the fork even when the check below closes this generation:
 	// a drained fork goes on to review and publish its candidate.
 	for _, root := range hosts {
-		if _, err := ReadTaskTree(root); err != nil {
+		if _, err := ReadOpenTaskTree(root); err != nil {
 			return ForkAssignment{}, err
 		}
 	}
@@ -500,12 +500,12 @@ type LocatedForkAssignment struct {
 }
 
 func ForkAssignments(repo string, identity forkspace.Identity) ([]LocatedForkAssignment, error) {
-	return forkAssignmentsIn(repo, identity, map[string][]Item{})
+	return forkAssignmentsIn(repo, identity, nil)
 }
 
 // ForkAssignments is the package ForkAssignments over the queues this snapshot already read, so a
-// listing of every fork reads each queue once, not once per fork. A queue the snapshot could not
-// read, or did not read, is read here.
+// listing of every fork reads each queue once, not once per fork. A task of a queue the
+// snapshot could not read, or did not read, is read here.
 func (s ProjectSnapshot) ForkAssignments(identity forkspace.Identity) ([]LocatedForkAssignment, error) {
 	trees := map[string][]Item{}
 	for _, queue := range s.Queues {
@@ -521,9 +521,8 @@ func (s ProjectSnapshot) ForkAssignments(identity forkspace.Identity) ([]Located
 	return forkAssignmentsIn(s.Repository, identity, trees)
 }
 
-// forkAssignmentsIn reads each canonical queue at most once for the whole call, not once per
-// assignment and again per owner record: these trees hold every archived task. trees holds the
-// queues already read and gains the ones read here.
+// forkAssignmentsIn looks each assignment's task up in trees, the queues already read, or reads that
+// task alone: a queue holds every archived task, and a fork has a few assignments.
 func forkAssignmentsIn(repo string, identity forkspace.Identity, trees map[string][]Item) ([]LocatedForkAssignment, error) {
 	indexes, problems := IndexedForkAssignments(repo, identity)
 	if len(problems) > 0 {
@@ -531,19 +530,21 @@ func forkAssignmentsIn(repo string, identity forkspace.Identity, trees map[strin
 	}
 	var out []LocatedForkAssignment
 	for _, index := range indexes {
-		items, read := trees[index.CanonicalRoot]
-		if !read {
+		var item Item
+		var found bool
+		if items, read := trees[index.CanonicalRoot]; read {
+			if i := slices.IndexFunc(items, func(item Item) bool { return item.ID == index.Task.Ref.ID }); i >= 0 {
+				item, found = items[i], true
+			}
+		} else {
 			var err error
-			if items, err = ReadTaskTree(index.CanonicalRoot); err != nil {
+			if item, found, err = CurrentTask(index.CanonicalRoot, index.Task.Ref.ID); err != nil {
 				return nil, err
 			}
-			trees[index.CanonicalRoot] = items
 		}
-		i := slices.IndexFunc(items, func(item Item) bool { return item.ID == index.Task.Ref.ID })
-		if i < 0 {
+		if !found {
 			return nil, fmt.Errorf("indexed fork assignment %s lost canonical task %s", index.AssignmentID, index.Task.Ref.ID)
 		}
-		item := items[i]
 		instance, err := ReadTaskInstance(index.CanonicalRoot, item)
 		if err != nil || !sameTaskInstance(index.Task, instance) {
 			return nil, errors.Join(err, fmt.Errorf("indexed fork assignment %s names a replaced task", index.AssignmentID))

@@ -814,7 +814,7 @@ func queueOfTask(repo string, rels []string, id string) (string, error) {
 	if hit, ok := exactTaskAcrossQueues(repo, rels, id); ok {
 		return hit.rel, nil
 	}
-	return queueOfTaskWith(repo, rels, id, "coop tasks", ReadTaskTree)
+	return queueOfTaskWith(repo, rels, id, "coop tasks", ReadOpenTaskTree)
 }
 
 // exactTaskAcrossQueues is FindTask's exact lookup (exactTask) in every queue. It reports a task only
@@ -854,8 +854,11 @@ func FindTaskAcrossQueues(repo string, rels []string, id string) (Item, error) {
 	if id == "" {
 		return Item{}, taskLookupRefusal("Missing task ID", "coop tasks")
 	}
-	hit, err := findTaskAcrossQueuesWith(repo, rels, id, "coop tasks", ReadTaskTree)
-	return hit.task, err
+	hit, err := findTaskAcrossQueuesWith(repo, rels, id, "coop tasks", ReadOpenTaskTree)
+	if err != nil {
+		return Item{}, err
+	}
+	return ParsedTask(hit.task)
 }
 
 type queueTask struct {
@@ -993,7 +996,7 @@ func tasksDecisionsAll(repo string, rels []string, args []string) (int, error) {
 			if !exists {
 				continue
 			}
-			items, err := ReadTaskTree(root)
+			items, err := ReadOpenTaskTree(root)
 			if err != nil {
 				return -1, err
 			}
@@ -1042,7 +1045,7 @@ func tasksDecisionsRollup(repo string, rels []string, merges []readyMerge) (int,
 		}
 		// Only surface a queue that actually has an open decision, so the roll-up never prints a
 		// bare "# path" header over nothing (the per-queue "none" note goes to stderr).
-		items, err := ReadTaskTree(root)
+		items, err := ReadOpenTaskTree(root)
 		if err != nil {
 			return -1, err
 		}
@@ -1088,7 +1091,7 @@ func noQueueConfigured(command string) error {
 func heldTaskFolders(roots []string, own []int) ([]string, error) {
 	var held []string
 	for _, root := range roots {
-		items, err := ReadTaskTree(root)
+		items, err := ReadOpenTaskTree(root)
 		if err != nil {
 			return nil, err
 		}

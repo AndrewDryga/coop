@@ -468,7 +468,7 @@ func (n notYetDue) line(now time.Time) string {
 // holds back is not actionable: the report counts it apart.
 func queueTaskLines(hosts []string, scopes map[string]string, early notYetDue, inFork bool) (actionable, blocked []taskLine, err error) {
 	for _, host := range hosts {
-		items, readErr := tasks.ReadTaskTree(host)
+		items, readErr := tasks.ReadOpenTaskTree(host)
 		if readErr != nil {
 			return nil, nil, readErr
 		}

@@ -244,7 +244,7 @@ func editQueueOf(repo string, rels []string, id string) (string, error) {
 		return rel, nil
 	}
 	for _, r := range rels {
-		items, rerr := ReadTaskTree(filepath.Join(repo, r))
+		items, rerr := ReadOpenTaskTree(filepath.Join(repo, r))
 		if rerr != nil || len(bestMatches(items, id)) > 0 {
 			return "", err
 		}
@@ -260,13 +260,16 @@ func tasksFolderEdit(root string, args []string) (int, error) {
 	if err != nil {
 		return 2, err
 	}
-	items, err := ReadTaskTree(root)
+	items, err := ReadOpenTaskTree(root)
 	if err != nil {
 		return lookupExit(err), err
 	}
 	t, err := findEditableTask(root, e.id, items)
 	if err != nil {
 		return lookupExit(err), err
+	}
+	if t, err = ParsedTask(t); err != nil {
+		return 1, err
 	}
 	// A finished task keeps its record. Its labels are how a person files it, so they alone
 	// can still change.

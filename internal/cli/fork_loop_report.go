@@ -123,7 +123,7 @@ func forkNoWork(ws string, identity forkspace.Identity, queues []string, detache
 func forkTasksNeedingHost(queues []string) ([]tasks.Item, error) {
 	var hostTasks []tasks.Item
 	for _, queue := range queues {
-		items, err := tasks.ReadTaskTree(queue)
+		items, err := tasks.ReadOpenTaskTree(queue)
 		if err != nil {
 			return nil, err
 		}

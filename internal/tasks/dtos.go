@@ -37,7 +37,7 @@ func QueueState(hosts []string) (TaskCounts, QueuedTask, bool, error) {
 	var firstTodo, firstDoing QueuedTask
 	haveTodo, haveDoing := false, false
 	for _, h := range hosts {
-		items, err := ReadTaskTree(h)
+		items, err := ReadOpenTaskTree(h)
 		if err != nil {
 			return TaskCounts{}, QueuedTask{}, false, err
 		}

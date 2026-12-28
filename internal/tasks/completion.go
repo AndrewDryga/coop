@@ -732,7 +732,7 @@ func completionWindowBaselineChanges(root string, record CompletionWindowRecord)
 	// A window of one task holds at most that task in its baseline: look it up alone.
 	lookup := func(id string) (Item, bool, error) { return exactTask(root, id) }
 	if record.OnlyTask == "" {
-		items, err := ReadTaskTree(root)
+		items, err := ReadOpenTaskTree(root)
 		if err != nil {
 			return nil, nil, err
 		}

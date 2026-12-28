@@ -322,8 +322,8 @@ func TestProjectSnapshotReportsQueueEntriesTheTaskReaderCannotTrust(t *testing.T
 // A queue keeps every archived task, so one whole-tree read costs a few file calls per task. The
 // snapshot behind coop tasks watch and coop fork ls once re-read the whole tree for every owned
 // task, and fork ls read the snapshot again per fork: with four forks and 1,300 done tasks one
-// listing took 20 seconds. Each queue is read once per snapshot and once per ForkAssignments call,
-// however many tasks the forks own.
+// listing took 20 seconds. Each queue is read once per snapshot, however many tasks the forks own,
+// and ForkAssignments reads only its fork's tasks.
 func TestProjectSnapshotReadsEachQueueOnceHoweverManyTasksAreOwned(t *testing.T) {
 	repo := filepath.Join(t.TempDir(), "project")
 	root := filepath.Join(repo, TasksRoot)
@@ -367,8 +367,8 @@ func TestProjectSnapshotReadsEachQueueOnceHoweverManyTasksAreOwned(t *testing.T)
 		if err != nil || len(assignments) != 1 {
 			t.Fatalf("fork %s assignments = %+v, %v", identity.Name, assignments, err)
 		}
-		if reads := taskTreeReads.Load() - before; reads != 1 {
-			t.Fatalf("ForkAssignments for %s read the queue %d times", identity.Name, reads)
+		if reads := taskTreeReads.Load() - before; reads != 0 {
+			t.Fatalf("ForkAssignments for %s read the whole queue %d times", identity.Name, reads)
 		}
 		// fork ls asks the snapshot it already read, which finds the same assignment without a read
 		before = taskTreeReads.Load()
@@ -381,14 +381,14 @@ func TestProjectSnapshotReadsEachQueueOnceHoweverManyTasksAreOwned(t *testing.T)
 			t.Fatalf("the snapshot's ForkAssignments for %s read the queue %d times", identity.Name, reads)
 		}
 	}
-	// A queue the snapshot could not read is read again, so its error is the one reported.
+	// In a queue the snapshot could not read, the fork's own task is read alone.
 	broken := ProjectSnapshot{Repository: repo, Queues: []ProjectQueueSnapshot{{Root: root, Error: "unreadable"}}}
 	before = taskTreeReads.Load()
 	if assignments, err := broken.ForkAssignments(forks[0]); err != nil || len(assignments) != 1 {
 		t.Fatalf("assignments past an unread queue = %+v, %v", assignments, err)
 	}
-	if reads := taskTreeReads.Load() - before; reads != 1 {
-		t.Fatalf("an unread queue was read %d times", reads)
+	if reads := taskTreeReads.Load() - before; reads != 0 {
+		t.Fatalf("an unread queue was read whole %d times", reads)
 	}
 }
 

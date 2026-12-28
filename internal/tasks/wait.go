@@ -248,7 +248,7 @@ func todoTasks(roots []string) ([]Item, queueIndex, error) {
 	index := queueIndex{}
 	var todo []Item
 	for _, root := range roots {
-		items, err := ReadTaskTree(root)
+		items, err := ReadOpenTaskTree(root)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -266,7 +266,7 @@ func readQueueIndex(hosts []string) (queueIndex, []QueuedTask, error) {
 	index := queueIndex{}
 	var waits []QueuedTask
 	for _, root := range hosts {
-		items, err := ReadTaskTree(root)
+		items, err := ReadOpenTaskTree(root)
 		if err != nil {
 			return nil, nil, err
 		}
