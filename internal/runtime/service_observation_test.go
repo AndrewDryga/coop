@@ -56,6 +56,65 @@ func TestFrozenServiceObservationAsksOneDaemon(t *testing.T) {
 	}
 }
 
+// One pass lists and inspects a project's containers once, whatever the number of services, and
+// answers for each as asking Docker about that service alone does.
+func TestServiceObserverReadsAProjectOnce(t *testing.T) {
+	row := func(id, service, extra string) string {
+		return `{"ID":"` + strings.Repeat(id, 64) + `","Labels":{"com.docker.compose.project":"shop","com.docker.compose.service":"` + service + `"` + extra + `},"Status":"running",` +
+			`"ExitCode":0,"Running":true,"Paused":false,"Healthcheck":false,"Health":"","Ports":{},"Networks":{}}`
+	}
+	db, web := row("a", "db", ""), row("b", "web", "")
+	twice, moved := row("c", "db", ""), strings.Replace(web, `"shop"`, `"other"`, 1)
+	id := func(names ...string) string {
+		for i := range names {
+			names[i] = strings.Repeat(names[i], 64)
+		}
+		return strings.Join(names, " ")
+	}
+	for _, tc := range []struct {
+		name, ps, inspect string // what the project's listing and inspection do
+		calls             int
+		db, web, cache    string // "found", "none" or the error
+	}{
+		{"every service", "echo " + id("a", "b"), "printf '%s\n' '" + db + "' '" + web + "'", 2, "found", "found", "none"},
+		{"no containers", ":", "exit 99", 1, "none", "none", "none"},
+		{"two containers for one service", "echo " + id("a", "c", "b"), "printf '%s\n' '" + db + "' '" + twice + "' '" + web + "'", 2, "ambiguous", "found", "none"},
+		// The answers below are the single-service calls', which the project's failed read falls back to.
+		{"a container left before the inspection", "echo " + id("a", "b"), "printf '%s\n' '" + db + "'; exit 1", 7, "found", "found", "none"},
+		{"a container changed project", "echo " + id("a", "b"), "printf '%s\n' '" + db + "' '" + moved + "'", 7, "found", "found", "none"},
+		{"the listing failed", "exit 1", "exit 99", 6, "found", "found", "none"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			docker, calls := filepath.Join(dir, "docker"), filepath.Join(dir, "calls")
+			script := "#!/bin/sh\necho \"$1\" >> '" + calls + "'\ncase \"$*\" in\n" +
+				"'ps -q -a --no-trunc --filter label=com.docker.compose.project=shop') " + tc.ps + " ;;\n" +
+				"*'service=db') echo " + id("a") + " ;;\n*'service=web') echo " + id("b") + " ;;\n*'service=cache') ;;\n" +
+				"'inspect --format '*'} " + id("a") + "') echo '" + db + "' ;;\n'inspect --format '*'} " + id("b") + "') echo '" + web + "' ;;\n" +
+				"'inspect --format '*) " + tc.inspect + " ;;\n*) exit 98 ;;\nesac\n"
+			if err := os.WriteFile(docker, []byte(script), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			observe := (Runtime{Name: docker}).ServiceObserver(t.Context())
+			for service, want := range map[string]string{"db": tc.db, "web": tc.web, "cache": tc.cache} {
+				got, found, err := observe(map[string]string{"com.docker.compose.project": "shop", "com.docker.compose.service": service})
+				switch {
+				case want == "found" && (err != nil || !found || !got.Running), want == "none" && (err != nil || found),
+					want == "ambiguous" && (found || err == nil || !strings.Contains(err.Error(), want)):
+					t.Errorf("%s = %+v, %v, %v; want %s", service, got, found, err, want)
+				}
+			}
+			data, err := os.ReadFile(calls)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if n := strings.Count(string(data), "\n"); n != tc.calls {
+				t.Errorf("%d runtime calls, want %d:\n%s", n, tc.calls, data)
+			}
+		})
+	}
+}
+
 // A failed start names each service that exited badly or turned unhealthy, with its last output
 // (stdout and stderr), and leaves out a one-shot step that completed and a service that is fine.
 func TestFailedServicesNamesWhatStoppedAndWhy(t *testing.T) {

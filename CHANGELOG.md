@@ -33,7 +33,7 @@
 - **See how to sign in again when Antigravity's login is refused.** In the editor, a rejected Antigravity key or sign-in now shows the `coop login` command to run, or moves an automatic account to the next one, as it does for the other agents.
 - **Get an answer to every message you send.** In the editor, when two messages waited in one thread and the first failed on a usage limit or an expired sign-in, its turn never ended. It now shows the error, and the second message moves to your next account as before.
 - **Send a large message while another thread works.** In the editor, a long prompt or a pasted screenshot sent while an agent was printing output in another thread could freeze the whole session, and closing the editor left the box running. Both now work.
-- **Start boxes faster in projects with services.** co:op resolves the Compose file once per start instead of twice.
+- **Start boxes faster in projects with services.** co:op resolves the Compose file once per start instead of twice, and reads the state of all services with one listing and one inspection instead of one of each per service.
 - **Start services named with digits.** A Compose service with a numeric name, such as `"123"`, and an `expose` port or a hidden file no longer stops every start.
 - **Retry a service image that did not download.** When the registry does not answer, `coop loop` keeps going and tries again with its next box instead of stopping, and the error names the image, the service and Docker's reason.
 - **Stop a service start with Ctrl-C.** Ctrl-C now ends the wait while `coop up`, a box or a loop starts the project's services. It used to wait until the services were healthy, and `coop up` left Compose running after it exited.

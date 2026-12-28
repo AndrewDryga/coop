@@ -242,6 +242,8 @@ func TestRunKeepsOnlyObservedServicePortsAfterPartialStartup(t *testing.T) {
 		"  *'up -d --wait --remove-orphans'*) printf '%s\\n' 'keycloak failed its healthcheck' >&2; exit 1 ;;\n" +
 		"  *'ps -q -a --no-trunc'*'com.docker.compose.service=db'*) printf '%s\\n' \"$COOP_TEST_DB_ID\" ;;\n" +
 		"  *'ps -q -a --no-trunc'*'com.docker.compose.service=keycloak'*) printf '%s\\n' \"$COOP_TEST_KEYCLOAK_ID\" ;;\n" +
+		"  *'ps -q -a --no-trunc --filter label=com.docker.compose.project='*) printf '%s\\n' \"$COOP_TEST_DB_ID\" \"$COOP_TEST_KEYCLOAK_ID\" ;;\n" +
+		"  *'inspect --format'*\"$COOP_TEST_DB_ID $COOP_TEST_KEYCLOAK_ID\"*) printf '%s\\n' \"$COOP_TEST_DB_INSPECT\" \"$COOP_TEST_KEYCLOAK_INSPECT\" ;;\n" +
 		"  *'inspect --format'*\"$COOP_TEST_DB_ID\"*) printf '%s\\n' \"$COOP_TEST_DB_INSPECT\" ;;\n" +
 		"  *'inspect --format'*\"$COOP_TEST_KEYCLOAK_ID\"*) printf '%s\\n' \"$COOP_TEST_KEYCLOAK_INSPECT\" ;;\n" +
 		"esac\n"

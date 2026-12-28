@@ -96,6 +96,10 @@ func newOpenSessionDaemon(t *testing.T) *openSessionDaemon {
 		"    *'service=db'*) test -s " + strconv.Quote(d.inspectDB) + " && printf '%s\\n' " + strings.Repeat("a", 64) + " ;;\n" +
 		"    *'service=migrate'*) test -s " + strconv.Quote(d.inspectMigrate) + " && printf '%s\\n' " + strings.Repeat("b", 64) + " ;;\n" +
 		"  esac ;;\n" +
+		"  'ps -q -a --no-trunc --filter label=" + composeProjectLabel + "='*) case \"$*\" in *'--filter'*'--filter'*) exit 0 ;; esac\n" +
+		"    if test -s " + strconv.Quote(d.inspectDB) + "; then printf '%s\\n' " + strings.Repeat("a", 64) + "; fi\n" +
+		"    if test -s " + strconv.Quote(d.inspectMigrate) + "; then printf '%s\\n' " + strings.Repeat("b", 64) + "; fi ;;\n" +
+		"  'inspect --format'*" + strings.Repeat("a", 64) + "*" + strings.Repeat("b", 64) + "*) cat " + strconv.Quote(d.inspectDB) + "; echo; cat " + strconv.Quote(d.inspectMigrate) + " ;;\n" +
 		"  'inspect --format'*" + strings.Repeat("a", 64) + "*) cat " + strconv.Quote(d.inspectDB) + " ;;\n" +
 		"  'inspect --format'*" + strings.Repeat("b", 64) + "*) cat " + strconv.Quote(d.inspectMigrate) + " ;;\n" +
 		"esac\n"
