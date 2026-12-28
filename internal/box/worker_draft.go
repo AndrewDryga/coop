@@ -34,6 +34,7 @@ type workerDraft struct {
 }
 
 type workerDraftRecord struct {
+	EditorHold                string                    `json:",omitempty"`
 	DeclinedProposal          string                    `json:",omitempty"`
 	Declined                  string                    `json:",omitempty"`
 	Session                   *sessionBinding           `json:",omitempty"`

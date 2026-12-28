@@ -341,6 +341,15 @@ func (g *GateCheckout) PublishSession(ctx context.Context) error {
 		if !d.initial.objectTimes(g.git, true) {
 			d.initial = nil
 		}
+		var held *EditorGitHeld
+		if errors.As(err, &held) {
+			held.TasksPending = len(p.TaskRequests) != 0
+			version, _ := e.editorVersion(ctx)
+			d.record.EditorHold = e.holdVersion(ctx, version, p.TaskRequests)
+			if saveErr := d.write(); saveErr != nil {
+				return saveErr
+			}
+		}
 		if err != nil {
 			return err
 		}

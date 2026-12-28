@@ -149,6 +149,7 @@ func (g *GateCheckout) ContinueSession(ctx context.Context) error {
 		}
 	}
 	next := d.record
+	next.EditorHold = ""
 	next.Declined, next.DeclinedProposal = "", ""
 	next.Base, next.InitialIndex, next.EditsID = p.Tip, index, randid.Hex(8)
 	if err := d.state.Mkdir(next.editsName(), 0700); err != nil {

@@ -606,11 +606,11 @@ func TestSourceIndexChangeBeforeFirstCommit(t *testing.T) {
 	if err != nil || initial.Checkout == "" || len(initial.Staged) != 1 {
 		t.Fatalf("intent: %+v, %v", initial, err)
 	}
-	if now, index, err := ObserveSourceIndexChange(ctx, repo, before); err != nil || now != before || index.Checkout != "" {
+	if now, index, err := ObserveSourceIndexChange(ctx, repo, before, ""); err != nil || now != before || index.Checkout != "" {
 		t.Fatalf("unchanged: %q %+v, %v", now, index, err)
 	}
 	git("add", "empty")
-	after, changed, err := ObserveSourceIndexChange(ctx, repo, before)
+	after, changed, err := ObserveSourceIndexChange(ctx, repo, before, "")
 	if err != nil || after == before || changed.Checkout != initial.Checkout || len(changed.Staged) != 1 || changed.Staged[0] != "empty" {
 		t.Fatalf("staged: %q %+v, %v", after, changed, err)
 	}

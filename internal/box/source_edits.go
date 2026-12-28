@@ -234,6 +234,7 @@ type saveRecord struct {
 
 type sourceEdits struct {
 	service *serviceSources
+	editor  bool
 	nested  atomic.Bool
 	saveRecord
 	roots          [2]*os.File

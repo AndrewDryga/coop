@@ -22,6 +22,25 @@ import (
 	"github.com/yuin/goldmark/extension"
 )
 
+func TestEditorCheckpointNotice(t *testing.T) {
+	const key = "private-checkout-key"
+	text := editorCheckpointNotice(key, fmt.Errorf("publish: %w", &box.EditorGitHeld{Path: "README.md"}))
+	threadtext.Check(t, text)
+	if !strings.Contains(text, acpctl.MarkdownText("README.md")) || !strings.Contains(text, "staging area is unchanged") || strings.Contains(text, key) || strings.Contains(text, "pending") {
+		t.Fatal(text)
+	}
+	text = editorCheckpointNotice(key, &box.EditorGitHeld{Path: "README.md", TasksPending: true})
+	threadtext.Check(t, text)
+	if !strings.Contains(text, "Task completion is still pending") {
+		t.Fatal(text)
+	}
+	text = editorCheckpointNotice(key, errors.New("concurrent edit"))
+	threadtext.Check(t, text)
+	if !strings.Contains(text, key) || !strings.Contains(text, "concurrent edit") || strings.Contains(text, "up to date") {
+		t.Fatal(text)
+	}
+}
+
 // A saved sign-in that can no longer work is named in the editor with the login that fixes it: the
 // provider alone when no account of it works any more, each dead account when another still does.
 func TestEditorSignInProblemsNameWhatToFix(t *testing.T) {

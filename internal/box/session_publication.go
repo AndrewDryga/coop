@@ -22,6 +22,35 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// EditorGitHeld means the working file is already in the project, but
+// applying the session's Git changes would also claim the owner's work.
+type EditorGitHeld struct {
+	Path         string
+	TasksPending bool
+}
+
+func (err *EditorGitHeld) Error() string {
+	msg := fmt.Sprintf("%q is up to date in the project. Git changes stayed in the editor session", err.Path)
+	if err.TasksPending {
+		msg += ". Task completion is still pending"
+	}
+	return msg
+}
+
+func (e *sourceEdits) preserveGit(name string, reason error) error {
+	common := e.Common[name]
+	if !e.editor || len(e.conflicts) != 0 || common.Sum == "" || !e.authority.allows(name) {
+		return reason
+	}
+	for _, root := range e.roots {
+		file, ok := e.readEdit(root, name)
+		if !ok || !file.matches(common.Sum, common.Mode) {
+			return reason
+		}
+	}
+	return &EditorGitHeld{Path: name}
+}
+
 // A session has three independent results: its commits, its staging
 // area and the actual files. Check each commit, not just the final diff.
 // A later revert must not hide a change to an automatic startup input.
@@ -46,14 +75,20 @@ func (e *sourceEdits) sessionChanges(ctx context.Context, tip string, update for
 				}
 			}
 			key := hostsurface.Key(name)
-			if (names[key] != "" && names[key] != name) || e.Outside[key] || e.Outside[name] {
+			if names[key] != "" && names[key] != name {
 				return fmt.Errorf("preserving an outside change to %q", name)
+			}
+			if e.Outside[key] || e.Outside[name] {
+				return e.preserveGit(name, fmt.Errorf("preserving an outside change to %q", name))
 			}
 			if names[key] == "" {
 				old, err := checkoutVersion(ctx, e.roots[0].Name(), fields[2], name, strings.TrimPrefix(fields[0], ":"), &budget, !e.authority.allows(name))
 				original := e.Original[name]
-				if err != nil || !original.matchesGit(old) && (original.Mode&0100 != old.Mode&0100 || !forkspace.MatchesHydratedLFS(ctx, e.roots[0].Name(), e.Host.Head, name, original.Sum)) {
-					return errors.Join(err, fmt.Errorf("preserving work that preceded the session at %q", name))
+				if err != nil {
+					return fmt.Errorf("preserving work that preceded the session at %q: %w", name, err)
+				}
+				if !original.matchesGit(old) && (original.Mode&0100 != old.Mode&0100 || !forkspace.MatchesHydratedLFS(ctx, e.roots[0].Name(), e.Host.Head, name, original.Sum)) {
+					return e.preserveGit(name, fmt.Errorf("preserving work that preceded the session at %q", name))
 				}
 			}
 			if !e.authority.allows(name) {
@@ -239,8 +274,11 @@ func (e *sourceEdits) prepareSession(ctx context.Context, initial, declined stri
 	}
 	for _, name := range slices.Sorted(maps.Values(names)) {
 		review := !e.authority.allows(name) || !now.allows(name)
-		if staged[hostsurface.Key(name)] || !e.authority.eligible(name, review) || !now.eligible(name, review) || hasNestedStore(e.roots[0], name) || hasNestedStore(e.roots[1], name) {
+		if !e.authority.eligible(name, review) || !now.eligible(name, review) || hasNestedStore(e.roots[0], name) || hasNestedStore(e.roots[1], name) {
 			return p, fmt.Errorf("kept %q for session review", name)
+		}
+		if staged[hostsurface.Key(name)] {
+			return p, e.preserveGit(name, fmt.Errorf("kept %q for session review", name))
 		}
 		live, ok := readWorkingSource(e.roots[0], name, review)
 		src, found := readWorkingSource(e.roots[1], name, review)

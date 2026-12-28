@@ -598,6 +598,12 @@ fresh read matching the saved digest and mode. Keep the sender's stamp so a
 concurrent save there schedules the next scan. A post-rename stat alone can
 hide a second edit of the same size.
 
+For ordinary ACP saves the watcher may compare the checkout identity at
+the original commit after proving it is an ancestor in the same Git view.
+Store identity, symbolic HEAD and replacements still have to match.
+Recheck the actual tip and index on both sides at transfer time. Keep
+this comparison out of Git publication and out of other worker types.
+
 A formatter can save again between the exchange and the final name check.
 Only live sync can accept the specific superseded result after a verified
 replacement. It requires a pinned parent, no remaining link to the installed
@@ -632,6 +638,8 @@ resolves includes. Only the guest Git sees all three layers together. Keep this 
 after relay selection and before launching the workload, with diagnostics on stderr and no values.
 
 ## Changelog
+
+- 2026-12-27 — Verified editor saves across staging and same-branch commits, including a mid-transfer index change.
 
 - 2026-12-27 — Measured fresh and packed exports. Checked desktop startup
   without a prompt, staged objects and exclusion of unreachable objects.

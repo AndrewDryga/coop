@@ -411,7 +411,7 @@ func replacementDigest(ctx context.Context, repo string, env []string) (digest [
 // affect. Read HEAD and the requested index entries from the same private
 // snapshot. Never refresh the actual index or run a worktree filter.
 func ObserveReviewBase(ctx context.Context, repo string, paths []string, linkedConfig []byte, fold bool) (string, error) {
-	return observeBase(ctx, repo, paths, linkedConfig, fold, false, nil, "")
+	return observeBase(ctx, repo, paths, linkedConfig, fold, false, nil)
 }
 
 // ObserveSourceBase detects branch moves and changes to any staged entry,
@@ -421,7 +421,7 @@ func ObserveSourceBase(ctx context.Context, repo string) (string, error) {
 	if err := CheckGitPublication(repo); err != nil {
 		return "", err
 	}
-	return observeBase(ctx, repo, nil, nil, false, true, nil, "")
+	return observeBase(ctx, repo, nil, nil, false, true, nil)
 }
 
 // SourceIndex describes the non-index checkout identity (including HEAD)
@@ -431,22 +431,30 @@ type SourceIndex struct {
 	Checkout string
 	Staged   []string
 	Skipped  []string `json:",omitempty"`
+	Flagged  []string `json:",omitempty"`
 }
 
 func ObserveSourceIndex(ctx context.Context, repo string) (string, SourceIndex, error) {
-	return ObserveSourceIndexChange(ctx, repo, "")
+	return ObserveSourceIndexChange(ctx, repo, "", "")
+}
+
+type sourceObservation struct {
+	SourceIndex
+	previous, editorBase string
 }
 
 // ObserveSourceIndexChange always fingerprints a fresh view. If it differs
 // from previous, read staged and skipped names from that very same view.
 // An unchanged fingerprint returns a zero SourceIndex.
-func ObserveSourceIndexChange(ctx context.Context, repo, previous string) (string, SourceIndex, error) {
-	var index SourceIndex
+// For live editor saves only, compare the checkout at editorBase if the
+// branch advanced. The full transfer fingerprint always uses the real tip.
+func ObserveSourceIndexChange(ctx context.Context, repo, previous, editorBase string) (string, SourceIndex, error) {
+	index := sourceObservation{previous: previous, editorBase: editorBase}
 	if err := CheckGitPublication(repo); err != nil {
-		return "", index, err
+		return "", SourceIndex{}, err
 	}
-	full, err := observeBase(ctx, repo, nil, nil, false, true, &index, previous)
-	return full, index, err
+	full, err := observeBase(ctx, repo, nil, nil, false, true, &index)
+	return full, index.SourceIndex, err
 }
 
 func (index *SourceIndex) capture(ctx context.Context, repo string, env []string, base string) error {
@@ -466,8 +474,12 @@ func (index *SourceIndex) capture(ctx context.Context, repo string, env []string
 				if len(row) < 3 || row[1] != ' ' {
 					return errors.New("invalid index flags")
 				}
-				if index.Checkout != "" && (row[0] == 'S' || row[0] == 's') {
-					index.Skipped = append(index.Skipped, row[2:])
+				if index.Checkout != "" {
+					if row[0] == 'S' || row[0] == 's' {
+						index.Skipped = append(index.Skipped, row[2:])
+					} else {
+						index.Flagged = append(index.Flagged, row[2:])
+					}
 				}
 				row = row[2:]
 			}
@@ -490,7 +502,7 @@ func (index *SourceIndex) capture(ctx context.Context, repo string, env []string
 	return nil
 }
 
-func observeBase(ctx context.Context, repo string, paths []string, linkedConfig []byte, fold, whole bool, index *SourceIndex, previous string) (string, error) {
+func observeBase(ctx context.Context, repo string, paths []string, linkedConfig []byte, fold, whole bool, index *sourceObservation) (string, error) {
 	view, err := snapshotGitView(ctx, repo, linkedConfig)
 	if err != nil {
 		return "", err
@@ -628,9 +640,17 @@ func observeBase(ctx context.Context, repo string, paths []string, linkedConfig 
 		}
 	}
 	full := hex.EncodeToString(sum.Sum(nil))
-	if index != nil && full != previous {
+	if index != nil && full != index.previous {
 		identity := sha256.New()
-		_ = json.NewEncoder(identity).Encode([]any{stores, tip, digest})
+		identityTip := tip
+		if base := index.editorBase; base != "" && len(tip) != 0 && string(tip) != base+"\n" {
+			// Keep the saved identity format, including for parked editors.
+			// A different branch, store or replacement ref still won't match.
+			if ValidObjectID(base) && TrustedGitCommand(ctx, repo, env, "merge-base", "--is-ancestor", base, "HEAD").Run() == nil {
+				identityTip = []byte(base + "\n")
+			}
+		}
+		_ = json.NewEncoder(identity).Encode([]any{stores, identityTip, digest})
 		index.Checkout = hex.EncodeToString(identity.Sum(nil))
 		// diff-index includes intent-to-add paths, which git diff --cached
 		// can silently omit. Keep that behavior on an unborn branch too.

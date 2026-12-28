@@ -1,0 +1,22 @@
+---
+name: acp-saves-follow-working-files
+description: keep ordinary editor saves live while protecting the user's staged work
+scope: box
+sources: [internal/box/source_watch.go, internal/box/editor_checkout.go, internal/box/editor_checkout_test.go, internal/box/session_publication.go, internal/forkspace/gitobserve.go, internal/cli/acp_checkpoint.go]
+check: go test ./internal/box -run 'TestEditorLiveSaves|TestEditorLiveSaveBoundaries'
+updated: 2026-12-27
+---
+
+# Keep ordinary ACP saves visible in the project
+
+Use the last shared file content and mode to decide which side changed.
+Staging a draft or committing a save before the next scan must leave
+later saves visible. Preserve both versions on overlapping edits and
+keep Git publication separate from file sync.
+
+**Why:** A staged README still matched the last shared draft. The editor
+withheld the agent's next save because the index had changed.
+
+## Changelog
+
+- 2026-12-27 — Swept the editor, session, service and task watchers. Fixed the shared ACP supervisor path. Other workers retain their staging rules.

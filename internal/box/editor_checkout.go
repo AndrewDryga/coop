@@ -96,6 +96,7 @@ func OpenEditorCheckout(cfg *config.Config, rt runtime.Runtime, spec RunSpec, ke
 	// A provider switch or editor disconnect may cancel the launching
 	// context. Retain the watcher through the bounded final scan in Stop.
 	watch, cancel := context.WithCancel(context.WithoutCancel(spec.Ctx))
+	d.edits.editor = true
 	stop, err := d.edits.watch(watch)
 	if err != nil {
 		cancel()
@@ -219,9 +220,13 @@ func (e *EditorCheckout) CheckpointDue(ctx context.Context) bool {
 	}
 	edits := e.g.draft.edits
 	pending, err := edits.sessionTasks()
-	if err != nil || len(pending) == 0 {
+	held := e.g.draft.record.EditorHold
+	if err != nil || len(pending) == 0 || held != "" {
 		version, changed := edits.editorVersion(ctx)
-		if !changed || version == e.g.draft.record.Declined {
+		if len(pending) == 0 && (!changed || version == e.g.draft.record.Declined) {
+			return false
+		}
+		if held != "" && err == nil && held == edits.holdVersion(ctx, version, pending) {
 			return false
 		}
 	}
@@ -229,6 +234,18 @@ func (e *EditorCheckout) CheckpointDue(ctx context.Context) bool {
 	// base. Keep the private session running instead of retiring all its
 	// writers just to discover the conflict. Stop still checks again.
 	return (localPublication{Base: edits.Host}).checked(ctx, edits) == nil
+}
+
+// A held commit cannot land just because the editor saved another file.
+// Only suppress automatic retries. Stop always verifies publication again.
+func (edits *sourceEdits) holdVersion(ctx context.Context, version string, requests []json.RawMessage) string {
+	host, err := forkspace.ObserveSourceBase(ctx, edits.roots[0].Name())
+	if err != nil || version == "" {
+		return ""
+	}
+	body, _ := json.Marshal([]any{version, host, requests})
+	sum := sha256.Sum256(body)
+	return hex.EncodeToString(sum[:])
 }
 
 // An unchanged declined proposal stays private across later turns and

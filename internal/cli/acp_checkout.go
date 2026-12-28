@@ -231,7 +231,11 @@ func (a *app) finishEditor(cleanup error, reload bool) (key string, err error) {
 		return key, nil
 	}
 	commits, err := a.publishStoppedSession(ctx, s.project, g)
+	var held *box.EditorGitHeld
 	switch {
+	case errors.As(err, &held):
+		ui.Note("%s. Reopen with coop shell --resume-checkout %s", ui.SafeInline(held.Error()), key)
+		return key, nil
 	case errors.Is(err, box.ErrSessionApproval):
 		ui.Note("%s. After your decision, reopen with coop shell --resume-checkout %s", box.ErrSessionApproval, key)
 		return key, nil

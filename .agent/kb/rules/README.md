@@ -135,6 +135,7 @@ updated: <YYYY-MM-DD>                # last edit
 - [site-stories-use-mobile-cards](site-stories-use-mobile-cards.md) — mobile landing stories pair their pinned animation with readable sticky cards
 
 **The box**
+- [acp-saves-follow-working-files](acp-saves-follow-working-files.md) — keep ordinary editor saves live while protecting the user's staged work
 - [update-prepares-the-effective-project-image](update-prepares-the-effective-project-image.md) — updates use installed definitions and effective mode; missing project builds are handled before slow setup
 - [box-logins-device-code](box-logins-device-code.md) — boxed agent logins use device-code/paste flows; browser OAuth hangs in a container
 - [box-toolchain-on-login-path](box-toolchain-on-login-path.md) — a box toolchain goes on the login PATH too, not just `ENV PATH`

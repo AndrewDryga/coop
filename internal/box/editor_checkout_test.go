@@ -10,6 +10,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/runtime"
+	"github.com/AndrewDryga/coop/internal/testutil/wait"
 )
 
 func editorFixture(t *testing.T) (*config.Config, runtime.Runtime, RunSpec) {
@@ -217,6 +218,136 @@ func TestEditorCheckoutRequiresRetirement(t *testing.T) {
 	if _, err := editor.Stop(t.Context(), nil); !errors.Is(err, ErrHostFilesChanged) {
 		t.Fatal("stopped twice")
 	}
+}
+
+func TestEditorLiveSaves(t *testing.T) {
+	cfg, rt, spec := editorFixture(t)
+	ctx, host := t.Context(), spec.Repo
+	head := localFixtureGit(t, host, "rev-parse", "HEAD")
+	e, err := OpenEditorCheckout(cfg, rt, spec, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stop := func() *GateCheckout {
+		t.Helper()
+		g, err := e.Stop(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return g
+	}
+	work, key := e.Workspace(), e.Key()
+	await := func(dir, want string) {
+		t.Helper()
+		wait.For(t, "live save of "+want, func() bool {
+			b, err := os.ReadFile(filepath.Join(dir, "source"))
+			return err == nil && string(b) == want
+		})
+	}
+	putHostFile(t, host, "source", "my draft", 0644)
+	await(work, "my draft")
+	localFixtureGit(t, host, "add", "source")
+	putHostFile(t, work, "source", "polished", 0644)
+	localFixtureGit(t, work, "commit", "-qm", "polish", "--only", "source")
+	// Include a save made after the commit, regardless of watcher timing.
+	putHostFile(t, work, "source", "final", 0644)
+	g := stop()
+	defer g.Close()
+	assertSource(t, host, "source", "final")
+	// Task completion waits for Git publication. The same pending request
+	// must not trigger a checkpoint after every message either.
+	requests := g.draft.edits.stage.Name()
+	putHostFile(t, requests, sessionTasksFile, `[{"task":"first"}]`, 0600)
+	var held *EditorGitHeld
+	if err := g.PublishSession(ctx); !errors.As(err, &held) || held.Path != "source" || !held.TasksPending {
+		t.Fatalf("expected a saved working file with Git changes held, got %v", err)
+	}
+	if err := g.Close(); err != nil {
+		t.Fatal(err)
+	}
+	e, err = OpenEditorCheckout(cfg, rt, spec, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { stop().Close() }()
+	putHostFile(t, work, "source", "another turn", 0644)
+	await(host, "another turn")
+	if localFixtureGit(t, host, "show", ":source") != "my draft" || localFixtureGit(t, host, "rev-parse", "HEAD") != head {
+		t.Fatal("live save changed the host index or branch")
+	}
+	if localFixtureGit(t, work, "show", "HEAD:source") != "polished" {
+		t.Fatal("lost the private commit")
+	}
+	if e.CheckpointDue(ctx) {
+		t.Fatal("an ordinary save would restart the adapter for the same held commit")
+	}
+	putHostFile(t, requests, sessionTasksFile, `[{"task":"first"},{"task":"next"}]`, 0600)
+	if !e.CheckpointDue(ctx) {
+		t.Fatal("missed a new task request")
+	}
+	putHostFile(t, requests, sessionTasksFile, `[{"task":"first"}]`, 0600)
+	localFixtureGit(t, host, "restore", "--staged", "--", "source")
+	if !e.CheckpointDue(ctx) {
+		t.Fatal("did not reconsider the update after the host index changed")
+	}
+}
+
+func TestEditorLiveSaveBoundaries(t *testing.T) {
+	ctx := t.Context()
+	host, work, stage, git := sourcePair(t)
+	git("update-index", "--assume-unchanged", "src/gone")
+	e := seedSourcePair(t, host, work, stage)
+	e.editor = true
+	e.conflicts = map[string]bool{}
+	if ready, _ := e.independentSaves(ctx, []string{"src/gone"}); len(ready) != 0 {
+		t.Fatal("ignored an existing index flag")
+	}
+	w := sourceWatch{edits: e, last: e.first, pending: map[string]bool{}}
+	scan := func() {
+		t.Helper()
+		if err := w.scan(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// src/draft was already partially staged when the editor opened.
+	putHostFile(t, work, "src/draft", "private stage", 0644)
+	git("-C", work, "add", "src/draft")
+	putHostFile(t, work, "src/draft", "editor save", 0644)
+	putHostFile(t, work, "src/check.sh", "review first", 0644)
+	putHostFile(t, host, "source", "outside", 0644)
+	putHostFile(t, work, "source", "inside", 0644)
+	scan()
+	assertSource(t, host, "src/draft", "editor save")
+	assertSource(t, host, "src/check.sh", "old helper")
+	assertSource(t, host, "source", "outside")
+	assertSource(t, work, "source", "inside")
+	if !e.conflicts["source"] || localFixtureGit(t, host, "show", ":src/draft") != "staged" || localFixtureGit(t, work, "show", ":src/draft") != "private stage" {
+		t.Fatal("lost a concurrent edit or an index entry")
+	}
+	git("update-index", "--no-assume-unchanged", "src/gone")
+	git("update-index", "--skip-worktree", "src/gone")
+	git("update-index", "--assume-unchanged", "source")
+	git("-C", work, "commit", "-qm", "save draft", "--only", "src/draft")
+	ready, observed := e.independentSaves(ctx, []string{"src/gone", "source", "src/draft"})
+	if len(ready) != 1 || ready[0] != "src/draft" {
+		t.Fatalf("unexpected live paths %q", ready)
+	}
+	putHostFile(t, work, "src/draft", "later", 0644)
+	git("add", "src/draft")
+	if _, err := e.reconcileAt(ctx, ready, observed); !errors.Is(err, errSourceTransition) {
+		t.Fatalf("did not notice staging during transfer: %v", err)
+	}
+	assertSource(t, host, "src/draft", "editor save")
+	git("-C", work, "switch", "-qc", "other")
+	scan()
+	assertSource(t, host, "src/draft", "editor save")
+	git("-C", work, "switch", "-q", "main")
+	scan()
+	assertSource(t, host, "src/draft", "later")
+	git("commit", "-qm", "host commit", "--only", "src/draft")
+	putHostFile(t, work, "after", "still live", 0644)
+	scan()
+	assertSource(t, host, "after", "still live")
 }
 
 func TestEditorCheckpointKeepsTheWriterWhenTheHostMoved(t *testing.T) {

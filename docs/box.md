@@ -201,6 +201,14 @@ the two working folders. In a Git repository you can add a remote, set an
 upstream or use sparse checkout. Files outside the sparse selection stay on
 your computer. A new nested repository or linked worktree stays in the private
 checkout. A folder without Git also supports ordinary saves.
+
+In an ACP editor session, you can stage a draft and keep editing it with
+the agent. Each save appears in the project folder while your staged copy
+stays intact. Use `git diff` to see the edits since staging. If both sides
+edit the same file before a save reaches the other side, co:op keeps both
+versions. If an agent commit includes your staged work, the commit stays
+in the session. Review the working file before committing it yourself.
+
 When the command ends, co:op checks the branch, staged files and working files
 before bringing your changes back. If the update includes startup settings,
 review it in `coop approve`. The host keeps its own Git configuration.

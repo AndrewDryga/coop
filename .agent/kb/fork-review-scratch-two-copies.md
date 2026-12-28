@@ -194,6 +194,15 @@ currently staged and flagged paths pending, including their ancestors
 and descendants. Recheck both full index fingerprints before the write.
 Never replace the original publication baseline with this observation.
 
+ACP exchanges ordinary saves even on a staged path. If the receiving
+file still matches the last shared content and mode, a save can arrive
+after either side commits on the same branch. The editor still holds
+sparse and flagged paths. The Git checkpoint separately protects edits
+from the owner. Report a saved file only after verifying both copies.
+An unchanged held update skips automatic retries until the host Git
+state, private proposal or pending task requests change. The final
+publication check still runs on exit.
+
 The session checkout owner has no assigned task. Its host checkpoint
 binds one generation, execution kind, session and queue set. Close parks
 the checkout even after successful publication. Stashes and unsubmitted
@@ -251,6 +260,7 @@ it only after continuation, while the editor still owns the checkout alone.
 
 ## Changelog
 
+- 2026-12-27 — Traced a staged editor draft through a private commit, reopening and another save.
 - 2026-12-27 — Checked fresh editor retirement, interrupted preparation and retained changes.
 - 2026-12-27 — Checked editor refresh, host changes, brief writes and legacy review records.
 

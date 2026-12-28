@@ -154,9 +154,13 @@ func (e *sourceEdits) observeIndexes(ctx context.Context) ([2]string, [2]forkspa
 	var full [2]string
 	var failures [2]error
 	index := e.Index
+	var editorBase string
+	if e.editor && !e.Host.Unborn {
+		editorBase = e.Host.Head
+	}
 	for i, root := range e.roots {
 		check.Go(func() {
-			now, changed, err := forkspace.ObserveSourceIndexChange(ctx, root.Name(), e.Git[i])
+			now, changed, err := forkspace.ObserveSourceIndexChange(ctx, root.Name(), e.Git[i], editorBase)
 			full[i], failures[i] = now, err
 			if now != e.Git[i] {
 				index[i] = changed
@@ -184,7 +188,7 @@ func (e *sourceEdits) matchesGit(ctx context.Context, observed [2]string) bool {
 }
 
 // An index operation on a different file must not freeze the whole
-// editor. A changed branch, commit or operation still holds every path.
+// editor. A changed branch or active operation still holds every path.
 // Never adopt the transient index as a publication or recovery baseline.
 func (e *sourceEdits) independentSaves(ctx context.Context, names []string) ([]string, [2]string) {
 	observed := e.Git
@@ -223,6 +227,11 @@ func (e *sourceEdits) independentSaves(ctx context.Context, names []string) ([]s
 			for _, name := range index.Skipped {
 				_ = hold(name)
 			}
+			if e.editor {
+				for _, name := range index.Flagged {
+					_ = hold(name)
+				}
+			}
 		}
 		if skipped != nil {
 			ready := names[:0]
@@ -250,7 +259,13 @@ func (e *sourceEdits) independentSaves(ctx context.Context, names []string) ([]s
 		if observed[i] == e.Git[i] || e.service != nil && i == 0 && after.Checkout != before.Checkout {
 			before.Staged = nil
 		}
-		for _, changes := range [][]string{before.Staged, after.Staged} {
+		heldPaths := [][]string{before.Staged, after.Staged}
+		if e.editor {
+			// Staging snapshots the file. Keep exchanging later saves against
+			// Common without writing either index or claiming the staged work.
+			heldPaths = [][]string{before.Skipped, after.Skipped, before.Flagged, after.Flagged}
+		}
+		for _, changes := range heldPaths {
 			for _, name := range changes {
 				key := hostsurface.Key(name)
 				if !fs.ValidPath(key) || key == "." {

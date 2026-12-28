@@ -220,12 +220,29 @@ func (a *app) checkpointEditor(pool *acpctl.WarmPool, ctrl *acpctl.Control, chan
 	case err != nil:
 		// A private operation or simultaneous edit can be resolved in
 		// the same checkout. Never replace it with a fresh working copy.
-		note := fmt.Sprintf("Your work is still in the private editor checkout %s. %s", key, ui.SafeInline(err.Error()))
-		ctrl.Notify(acpctl.MarkdownText(note))
+		ctrl.Notify(editorCheckpointNotice(key, err))
 		return nil
 	}
 	if s.fork == nil {
 		a.signSession(s.project, commits)
 	}
 	return nil
+}
+
+func editorCheckpointNotice(key string, err error) string {
+	var held *box.EditorGitHeld
+	if errors.As(err, &held) {
+		detail := fmt.Sprintf("“%s” is up to date in your project. Your staging area is unchanged. Review the file before committing.", ui.SafeInline(held.Path))
+		if held.TasksPending {
+			detail += " Task completion is still pending."
+		}
+		return acpctl.ProblemText(acpctl.Problem{
+			Title:  "Git changes stayed in this session.",
+			Detail: detail,
+		})
+	}
+	return acpctl.ProblemText(acpctl.Problem{
+		Title:  "Some changes stayed in this session.",
+		Detail: ui.SafeInline(err.Error()),
+	}) + "\n\nPrivate checkout " + acpctl.MarkdownText(key)
 }
