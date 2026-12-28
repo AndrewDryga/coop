@@ -103,6 +103,9 @@ func TestMergeNeverOverwritesAnIgnoredFile(t *testing.T) {
 	if landed || err == nil || !strings.Contains(err.Error(), "local.cfg") || forkspace.GitOut(repo, "rev-parse", "HEAD") != head {
 		t.Fatalf("merge = %v, %v", landed, err)
 	}
+	if !strings.Contains(err.Error(), "move or delete") || strings.Contains(err.Error(), "check git status") {
+		t.Fatalf("git status hides an ignored file, so the refusal must say what to do with it: %v", err)
+	}
 	if got, err := os.ReadFile(filepath.Join(repo, "local.cfg")); err != nil || string(got) != "mine\n" {
 		t.Fatalf("local.cfg = %q, %v", got, err)
 	}

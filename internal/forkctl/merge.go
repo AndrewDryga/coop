@@ -1412,8 +1412,8 @@ func fastForward(repo, ws, name, from, head string) error {
 	}
 	// Under the trusted view Git LFS finds no payload and fails the checkout partway, so it leaves the
 	// pointers and hydrateLanded writes the files. Git overwrites an ignored file, such as your local
-	// .env, unless told not to.
-	merge, err := forkspace.GitCommandWithEnv(ctx, repo, append(os.Environ(), "GIT_LFS_SKIP_SMUDGE=1"), "merge", "--ff-only", "--no-overwrite-ignore", head)
+	// .env, unless told not to. LANGUAGE keeps the words matched below in English.
+	merge, err := forkspace.GitCommandWithEnv(ctx, repo, append(os.Environ(), "GIT_LFS_SKIP_SMUDGE=1", "LANGUAGE=en"), "merge", "--ff-only", "--no-overwrite-ignore", head)
 	if err != nil {
 		return err
 	}
@@ -1423,6 +1423,10 @@ func fastForward(repo, ws, name, from, head string) error {
 	}
 	if forkspace.GitOut(repo, "rev-parse", "HEAD") != from {
 		return fmt.Errorf("%s: the parent advanced during the merge — nothing landed; re-run to rebase onto the new HEAD", name)
+	}
+	if said := string(out); strings.Contains(said, "untracked working tree files would be") || strings.Contains(said, "would lose untracked files") {
+		// git status does not list an ignored file, so only git's own list names it.
+		return fmt.Errorf("%s: the fork changes files that %s has and Git does not track, so nothing landed: %s — move or delete those files, then merge again", name, repo, strings.TrimSpace(said))
 	}
 	return fmt.Errorf("%s: git could not update the files in %s, and the branch did not move: %w: %s — check git status there, since some files may have changed, then merge again", name, repo, err, strings.TrimSpace(string(out)))
 }
