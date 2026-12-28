@@ -1062,6 +1062,48 @@ esac
 	}
 }
 
+// An image deleted between the listing and its inspect fails the whole inspect. The sweep of removed
+// checkouts' images skipped its pass over that; now only images a second listing no longer shows are
+// left out, and any other failure still is one.
+func TestImagesLabeledLeavesOutOnlyADeletedImage(t *testing.T) {
+	for _, tc := range []struct {
+		name, relist, detail string
+		want                 int
+	}{
+		{name: "deleted", relist: "echo sha256:live", want: 1},
+		{name: "all deleted", relist: ":"},
+		{name: "still listed", relist: "printf 'sha256:live\\nsha256:gone\\n'", detail: "No such image"},
+		{name: "second listing failed", relist: "echo 'daemon query broke' >&2; exit 42", detail: "daemon query broke"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			cli, listed := filepath.Join(dir, "docker"), filepath.Join(dir, "listed")
+			script := `#!/bin/sh
+case "$*" in
+"image ls -q --no-trunc --filter label=coop.checkout")
+	if [ -e ` + strconv.Quote(listed) + ` ]; then ` + tc.relist + `; else : > ` + strconv.Quote(listed) + `; printf 'sha256:live\nsha256:gone\nsha256:live\n'; fi ;;
+"image inspect --format "*" sha256:live") echo '["sha256:live",["demo:latest"],"/repo"]' ;;
+"image inspect --format "*) echo '["sha256:live",["demo:latest"],"/repo"]'; echo 'Error: No such image: sha256:gone' >&2; exit 1 ;;
+*) exit 99 ;;
+esac
+`
+			if err := os.WriteFile(cli, []byte(script), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			images, err := (Runtime{Name: cli}).ImagesLabeled(t.Context(), "coop.checkout")
+			if tc.detail != "" {
+				if err == nil || images != nil || !strings.Contains(err.Error(), tc.detail) {
+					t.Fatalf("images = %+v, %v; want the failure and no listing", images, err)
+				}
+				return
+			}
+			if err != nil || len(images) != tc.want || tc.want == 1 && (images[0].ID != "sha256:live" || images[0].Value != "/repo") {
+				t.Fatalf("images = %+v, %v; want %d", images, err, tc.want)
+			}
+		})
+	}
+}
+
 func TestRemoveByLabelPreservesRuntimeDiagnostics(t *testing.T) {
 	for _, tc := range []struct {
 		name, failure, command, detail string

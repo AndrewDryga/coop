@@ -817,7 +817,8 @@ type LabeledImage struct {
 }
 
 // ImagesLabeled lists every image carrying key, with its tags and key's value, in two runtime calls:
-// `image ls` cannot print a label. A listing it cannot read is an error, never an empty list.
+// `image ls` cannot print a label. An image deleted between them is left out. A listing it cannot read
+// is an error, never an empty list.
 func (r Runtime) ImagesLabeled(ctx context.Context, key string) ([]LabeledImage, error) {
 	if key != "" && r.AppleReady() {
 		return r.appleImages(ctx, key)
@@ -828,29 +829,47 @@ func (r Runtime) ImagesLabeled(ctx context.Context, key string) ([]LabeledImage,
 	if key == "" || strings.ContainsAny(key, "=\"{}") {
 		return nil, errors.New("an image label key is required")
 	}
-	out, err := contextCommand(ctx, r.Name, "image", "ls", "-q", "--no-trunc", "--filter", "label="+key).Output()
+	list := func() ([]string, error) {
+		out, err := contextCommand(ctx, r.Name, "image", "ls", "-q", "--no-trunc", "--filter", "label="+key).Output()
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			return nil, fmt.Errorf("run: %s image ls: %w", r.Name, commandOutputError(err, nil))
+		}
+		var ids []string
+		for _, id := range strings.Fields(string(out)) {
+			if !slices.Contains(ids, id) { // an image with several tags is listed once for each
+				ids = append(ids, id)
+			}
+		}
+		return ids, nil
+	}
+	ids, err := list()
 	if err != nil {
+		return nil, err
+	}
+	format := `[{{json .Id}},{{json .RepoTags}},{{json (index .Config.Labels "` + key + `")}}]`
+	var out []byte
+	for attempt := 0; len(ids) > 0; attempt++ {
+		out, err = contextCommand(ctx, r.Name, append([]string{"image", "inspect", "--format", format}, ids...)...).Output()
+		if err == nil {
+			break
+		}
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		return nil, fmt.Errorf("run: %s image ls: %w", r.Name, commandOutputError(err, nil))
-	}
-	var ids []string
-	for _, id := range strings.Fields(string(out)) {
-		if !slices.Contains(ids, id) {
-			ids = append(ids, id)
+		// One image deleted since the listing fails the whole call. Leave out only those the same
+		// listing, run again, no longer shows; with none gone, the failure stands.
+		present, listErr := list()
+		remaining := slices.DeleteFunc(slices.Clone(ids), func(id string) bool { return !slices.Contains(present, id) })
+		if listErr != nil || len(remaining) == len(ids) || attempt == 2 {
+			return nil, fmt.Errorf("run: %s image inspect: %w", r.Name, errors.Join(commandOutputError(err, nil), listErr))
 		}
+		ids = remaining
 	}
 	if len(ids) == 0 {
 		return nil, nil
-	}
-	format := `[{{json .Id}},{{json .RepoTags}},{{json (index .Config.Labels "` + key + `")}}]`
-	out, err = contextCommand(ctx, r.Name, append([]string{"image", "inspect", "--format", format}, ids...)...).Output()
-	if err != nil {
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		return nil, fmt.Errorf("run: %s image inspect: %w", r.Name, commandOutputError(err, nil))
 	}
 	var images []LabeledImage
 	for _, line := range strings.Split(string(out), "\n") {
