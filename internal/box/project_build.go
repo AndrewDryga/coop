@@ -184,6 +184,48 @@ func contextCopySources(instruction string) []string {
 	return sources[:len(sources)-1] // the last one is the destination
 }
 
+// withMissingCopy adds to err, a failed build of repo from the context staged in dir, a file its
+// Dockerfile copies that Coop left out of the context. Docker says only that a file the person can see
+// was not found. It explains after the failure and refuses nothing before one, because a build stage
+// nothing uses may copy such a file and still build.
+func withMissingCopy(err error, repo, dir, dfRel string) error {
+	dockerfile, readErr := readRepositoryRegularFileNoFollow(dir, dfRel, imageInputFileLimit)
+	if readErr != nil {
+		return err
+	}
+	missing := ""
+	dockerfileInstructions(dockerfile, func(instruction string) bool {
+		for _, source := range contextCopySources(instruction) {
+			rel := path.Clean("/" + source)[1:]
+			if rel == "" || strings.ContainsAny(source, "*?[$\\<") || strings.Contains(source, "://") {
+				continue
+			}
+			if _, statErr := os.Lstat(filepath.Join(dir, rel)); !errors.Is(statErr, fs.ErrNotExist) {
+				continue
+			}
+			if _, statErr := os.Lstat(filepath.Join(repo, rel)); statErr == nil {
+				missing = rel
+				return false
+			}
+		}
+		return true
+	})
+	if missing == "" {
+		return err
+	}
+	why, fix := "it is an empty folder or not an ordinary file", "Remove it from that line"
+	if hidden, _ := NewShadowDecider(repo)(missing); hidden {
+		why, fix = "co:op hides it as a secret", "Remove it from that line and write the settings the build needs, without the secret, in the Dockerfile"
+	} else if ignoredBuildPaths(repo)(missing) {
+		why, fix = "Git ignores it", "Create it in the Dockerfile, or stop ignoring it"
+	} else if rules, rulesErr := readBuildExclusions(repo); rulesErr == nil {
+		if excluded, _ := rules.excludes(filepath.FromSlash(missing)); excluded {
+			why, fix = filepath.ToSlash(rules.active)+" excludes it", "Add !"+missing+" to that file"
+		}
+	}
+	return fmt.Errorf("%w; %s copies %s, which is not in the build because %s. %s", err, filepath.ToSlash(dfRel), ui.SafeInline(missing), why, fix)
+}
+
 // broadContextFiles is how many staged files a Dockerfile can leave uncopied before a build says so.
 const broadContextFiles = 100
 

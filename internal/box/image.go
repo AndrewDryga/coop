@@ -528,6 +528,8 @@ func BuildPlanned(ctx context.Context, rt runtime.Runtime, cfg *config.Config, r
 	if err == nil {
 		StampImageInputs(cfg, repo, plan.Image) // record inputs so a later run can flag drift
 		removeReplacedImages(ctx, rt, previous)
+	} else if ctx.Err() == nil {
+		err = withMissingCopy(err, repo, dir, plan.Dockerfile)
 	}
 	return err
 }

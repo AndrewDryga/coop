@@ -4,6 +4,7 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- **See why a Dockerfile's `COPY` failed.** When a build fails because co:op left out a copied file, such as `.npmrc`, the error names the file, the reason and what to change.
 - **Start boxes faster in large projects with their own Dockerfile.** co:op no longer walks folders the box's `.dockerignore` leaves out, so an unreadable folder there, such as a database's data, no longer stops the build.
 - **Set up more kinds of projects with `coop init`.** co:op recognizes a Gradle project with only a `settings.gradle` at its root and a .NET project with an `.slnx` solution or a `.vbproj`, and takes the Rust version from `rust-toolchain.toml`.
 - **Build PHP and run .NET in the box.** The Dockerfile `coop init --stack asdf` writes now installs the system libraries that PHP and .NET need, and Ruby builds with `fiddle`.

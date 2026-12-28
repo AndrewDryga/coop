@@ -292,6 +292,9 @@ func buildPreparedFilteredProject(ctx context.Context, rt runtime.Runtime, cfg *
 		// A staged file Coop refuses to build from is refused before the builder runs, and again on the
 		// same files, so it is remembered like a refusal of the image.
 		rememberRefusal(store, tag, inputs, err)
+		if ctx.Err() == nil {
+			err = withMissingCopy(err, prepared.repo, prepared.dir, dfRel)
+		}
 		return ImageChange{}, fmt.Errorf("this project's %s did not build on coop's client image: %w", dfRel, err)
 	}
 	named := false

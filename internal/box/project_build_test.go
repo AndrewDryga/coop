@@ -17,6 +17,7 @@ import (
 	agents "github.com/AndrewDryga/coop/internal/agent"
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/networkstate"
+	"github.com/AndrewDryga/coop/internal/runtime"
 	"github.com/AndrewDryga/coop/internal/testutil/wait"
 )
 
@@ -603,5 +604,44 @@ func TestFilteredProjectImageReusesAnUnchangedBuild(t *testing.T) {
 	f.store.Close()
 	if _, err := buildFilteredProject(context.Background(), frozenProjectRuntime(t, script), reuseCfg, d, f.store, repo, fixtureCandidate(), io.Discard); err == nil || !strings.Contains(err.Error(), "approval could not be saved") {
 		t.Fatalf("approval publication failure was hidden: %v", err)
+	}
+}
+
+// Docker reports a file Coop left out of the build as "not found", though the person can see it. The
+// failed build names the file, why it was left out and what to do; a build that fails for another
+// reason gets no guess.
+func TestFailedBuildNamesTheCopiedFileCoopLeftOut(t *testing.T) {
+	pinHome(t)
+	docker := filepath.Join(t.TempDir(), "docker")
+	if err := os.WriteFile(docker, []byte("#!/bin/sh\ncase \"$1\" in build) exit 1 ;; info) echo linux/arm64 ;; esac\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	rt := runtime.Runtime{Name: docker}
+	for name, tc := range map[string]struct{ copies, want string }{
+		"a secret":              {"COPY package.json .npmrc ./", ".npmrc, which is not in the build because co:op hides it as a secret. Remove it from that line and write the settings the build needs, without the secret, in the Dockerfile"},
+		"a Git-ignored file":    {`COPY ["build/app.jar", "/opt/"]`, "build/app.jar, which is not in the build because Git ignores it. Create it in the Dockerfile, or stop ignoring it"},
+		"an excluded file":      {"ADD --chown=node ./notes.txt /opt/", "notes.txt, which is not in the build because .dockerignore excludes it. Add !notes.txt to that file"},
+		"a file nobody has":     {"COPY absent.txt /opt/", ""},
+		"another stage's file":  {"COPY --from=deps .npmrc /opt/", ""},
+		"an ordinary failure":   {"COPY main.go package.json /opt/", ""},
+		"a pattern may be bare": {"COPY .npmrc* /opt/", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			repo, write := gitProject(t, "FROM debian\n"+tc.copies+"\n")
+			write(".npmrc", "//registry.example/:_authToken=x\n")
+			write("package.json", "{}\n")
+			write("build/app.jar", "x")
+			write("notes.txt", "x")
+			write(".dockerignore", "notes.txt\n")
+			cfg := &config.Config{BaseImage: "coop-box", ConfigDir: t.TempDir()}
+			err := BuildPlanned(t.Context(), rt, cfg, repo, BuildPlan{Project: true, Dockerfile: ".agent/Dockerfile", Image: "coop-x"}, false, "v", nil, io.Discard)
+			want := "docker build exited with status 1"
+			if tc.want != "" {
+				want += "; .agent/Dockerfile copies " + tc.want
+			}
+			if err == nil || err.Error() != want {
+				t.Fatalf("build error = %v\nwant %s", err, want)
+			}
+		})
 	}
 }
