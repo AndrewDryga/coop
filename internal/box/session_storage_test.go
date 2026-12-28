@@ -12,7 +12,7 @@ import (
 )
 
 func TestSessionStorage(t *testing.T) {
-	for _, mode := range []string{"unused", "young", "live", "missing", "changed", "saved", "empty", "extra", "displaced", "marker contents", "active stage"} {
+	for _, mode := range []string{"unused", "stopped mid-write", "young", "live", "missing", "changed", "saved", "empty", "extra", "displaced", "marker contents", "active stage"} {
 		t.Run(mode, func(t *testing.T) {
 			repo, _, _, _ := sourcePair(t)
 			key := strings.Repeat("a", 32)
@@ -60,6 +60,9 @@ func TestSessionStorage(t *testing.T) {
 					putHostFile(t, dir, work+"-edits/displaced", "work", 0600)
 				case "marker contents":
 					putHostFile(t, dir, preparingMarker(work, id)+"/unknown", "work", 0600)
+				case "stopped mid-write":
+					// config.WriteFileAtomicMode was filling its temporary file.
+					putHostFile(t, dir, work+"-edits/.common.json-123456", "base", 0600)
 				case "active stage", "unused":
 					putHostFile(t, dir, work+"-edits/common.json", "baseline", 0600)
 					if mode == "active stage" {
@@ -83,8 +86,9 @@ func TestSessionStorage(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			unused := mode == "unused" || mode == "stopped mid-write"
 			report := ScanSessionStorage(t.Context(), []string{repo}, false)
-			if (report.Reclaimable > 0) != (mode == "unused") {
+			if (report.Reclaimable > 0) != unused {
 				t.Fatalf("storage %+v", report)
 			}
 			if _, err := os.Stat(dir); err != nil {
@@ -92,7 +96,7 @@ func TestSessionStorage(t *testing.T) {
 			}
 			ScanSessionStorage(t.Context(), []string{repo}, true)
 			_, err = os.Stat(dir)
-			if (mode == "unused" || mode == "empty") != os.IsNotExist(err) {
+			if (unused || mode == "empty") != os.IsNotExist(err) {
 				t.Fatalf("unexpected cleanup %v", err)
 			}
 		})

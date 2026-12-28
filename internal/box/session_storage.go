@@ -111,6 +111,7 @@ func (total *SessionStorage) inspect(repo, key string, scan *forkspace.UsageScan
 	if err != nil {
 		return
 	}
+	var baselines []string
 	abandoned := old && marker == preparingMarker(work, id)
 	for _, e := range entries {
 		if !e.IsDir() || (e.Name() != work && e.Name() != marker && e.Name() != work+"-edits") {
@@ -124,8 +125,13 @@ func (total *SessionStorage) inspect(repo, key string, scan *forkspace.UsageScan
 		if err == nil {
 			defer stage.Close()
 			items, err := stage.ReadDir(-1)
-			abandoned = err == nil && unix.Flock(int(stage.Fd()), unix.LOCK_EX|unix.LOCK_NB) == nil &&
-				(len(items) == 0 || len(items) == 1 && items[0].Name() == "common.json" && items[0].Type().IsRegular())
+			abandoned = err == nil && unix.Flock(int(stage.Fd()), unix.LOCK_EX|unix.LOCK_NB) == nil
+			for _, item := range items {
+				// A stop during its atomic write leaves the temporary name.
+				abandoned = abandoned && item.Type().IsRegular() &&
+					(item.Name() == "common.json" || strings.HasPrefix(item.Name(), ".common.json-"))
+				baselines = append(baselines, work+"-edits/"+item.Name())
+			}
 			if !reap {
 				_ = stage.Close()
 			}
@@ -143,8 +149,10 @@ func (total *SessionStorage) inspect(repo, key string, scan *forkspace.UsageScan
 		if err != nil || !gateDirectoryMatches(base, lock) || !gateDirectoryMatches(filepath.Join(base, work), dir) {
 			return
 		}
-		if err := state.Remove(work + "-edits/common.json"); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return
+		for _, name := range baselines {
+			if err := state.Remove(name); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				return
+			}
 		}
 		if err := state.Remove(work + "-edits"); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return
