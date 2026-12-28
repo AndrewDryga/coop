@@ -102,7 +102,7 @@ creator on darwin, and a collision whose reopen finds the file unlinked elects a
 [[task-state-is-the-folder]] for the repo-local queue, which did NOT move.
 
 **The daily pass removes a gone queue's lease records.** A key is a hash, so each lock a lease may
-create (every one but a completion window's) gets `<key>.task.json` naming its resolved queue root
+create (every one but a completion window's and a loop's run lock) gets `<key>.task.json` naming its resolved queue root
 and task id (`writeLeaseIdentity`, under the held lock, once). `SweepGoneLeaseRecords`
 (`internal/tasks/lease_sweep.go`, from `cli.reapTemp`, bounded per pass) reads those records, and
 for a queue whose repository `forkspace.ProjectGone` calls gone (`<repo>/.agent/tasks` is judged by
@@ -114,10 +114,16 @@ come back. A lock from before identity records names nothing and stays until a l
 again: on 2026-12-14 the owner's registry held 87,905 such locks, about 74k from September test
 queues, which no record can tie to a queue.
 
-**Nobody removes an unnamed lock.** `coop tasks rm --old-locks` and the run lock's `<key>.run.json`
-mark that kept it out of that removal are gone (owner decision 2026-12-21). On that day the owner's
-registry held no empty unnamed lock, a day after 68,946 were removed, so nothing creates them any
-more. A `.run.json` file left from before is read by nothing.
+**Nobody removes an unnamed lock, and run locks still make new ones.** `coop tasks rm --old-locks`
+and the run lock's `<key>.run.json` mark that kept it out of that removal are gone (owner decision
+2026-12-21). A `.run.json` file left from before is read by nothing. `lockLoopRun`
+(`internal/tasks/audit.go`) keys a lock by a folder's device and inode, not by a queue and task,
+so it writes no identity record. A loop takes one for its checkout (`HoldLoopRun`). A close of a task
+that several commits are bound to takes one for the queue folder and for every folder above it, up to
+`/` (`lockLoopRunsAbove`). Each is an empty file that stays, one per folder: a later loop or close
+reuses it, and a folder made again gets a new one. On 2026-12-28 the owner's registry held 6,705
+empty unnamed locks. Eight made in the same minute of 2026-12-27 were the run locks of this
+checkout's `.agent/tasks` and the seven folders above it. They take no disk blocks.
 
 **Tests never touch the real registry.** A test binary must set `COOP_TEST_LEASE_AUTHORITY_ROOT`
 (its `TestMain` calls `teststate.Isolate`, which sets it with co:op's other state roots; see
@@ -146,11 +152,14 @@ completion-window scan treat that task as changed, which can move it out of done
 2026-10-05-task-lease-authority-keeps-every-lock-file-it-ev.
 
 ## Changelog
+- 2026-12-28 — run locks (`lockLoopRun`) still create empty unnamed locks; the card said nothing does.
+  Traced by matching the registry's lock names to folder keys (task
+  2026-12-28-kb-card-says-nothing-creates-empty-unnamed-locks).
 - 2026-12-28 — a window's pass opens no archived task.md and walks each folder through one handle;
   recorded why an earlier fingerprint cannot be reused (task
   2026-12-28-every-attempt-fingerprints-the-whole-archive).
-- 2026-12-21 — removed `coop tasks rm --old-locks` and the run-lock mark: no unnamed empty lock is
-  created any more (checked on the owner's registry: 0 of 29,538 files).
+- 2026-12-21 — removed `coop tasks rm --old-locks` and the run-lock mark (that day the owner's
+  registry held no empty unnamed lock among 29,538 files).
 - 2026-12-14 — `coop tasks rm --old-locks`, the person-run removal of old locks no record names,
   under a shared non-blocking lock (same task).
 - 2026-12-14 — lease identity records, the daily sweep of gone queues' lease records, and the
