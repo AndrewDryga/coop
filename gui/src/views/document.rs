@@ -8,6 +8,8 @@ use crate::ui::*;
 /// Where a page is drawn: two pages never share their fields.
 pub const SKILL: usize = 1;
 const FILE: usize = 2;
+/// A changed Markdown file shown rendered in a diff: this and the file's place in the list.
+pub const CHANGED: usize = 16;
 
 /// The largest file the reader opens. A longer one goes to Quick Look.
 const MOST: u64 = 512 * 1024;

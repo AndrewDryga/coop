@@ -1,8 +1,8 @@
 ---
 name: desktop-diff-pictures
-description: how the desktop app draws changed pictures and SVG files in a diff, and the limits each byte passes first
+description: how the desktop app draws changed pictures, SVG files and rendered Markdown in a diff, and the limits each byte passes first
 subsystem: gui
-sources: [gui/src/picture.rs, gui/src/svg_picture.rs, gui/src/views/checkout/feed.rs, gui/src/git/checkout.rs, gui/src/housekeeping.rs]
+sources: [gui/src/views/document.rs, gui/src/picture.rs, gui/src/svg_picture.rs, gui/src/views/checkout/feed.rs, gui/src/git/checkout.rs, gui/src/housekeeping.rs]
 updated: 2026-12-27
 ---
 
@@ -27,6 +27,13 @@ Kept pictures are looked up by `Review::kept_key`: the base commit for the earli
 working file's fingerprint for the new one, plus the path. A row asks for a missing version
 through `Feed::kept_wanted`; `load_kept` reads it off the window's thread, two at a time.
 
+A changed Markdown file has a **Rendered** toggle in its heading (`can_render`). On, the file's
+slot is one row (`Slot::rendered`, height 1) that holds the page drawn by `document::page` from
+the working file (`load_page`, `checkout::working_bytes`, at most 512 KiB). The flag follows the
+path across refreshes. A comment or a hunk jump on the file switches it back to the diff
+(`Feed::unrender`), because both point at diff lines. A comment being written on a rendered or
+folded file shows above the list, as it already did for a folded one.
+
 Traps:
 
 - An SVG is untrusted. Never hand one to `gpui::img` or `gpui::svg` by path: GPUI parses with
@@ -38,6 +45,9 @@ Traps:
   `cargo test` cannot exercise the child: the test binary is not the app. Check it with a `--shot`.
 - `screenshot_tile` puts a mark under the picture, which shows through a transparent picture.
   Diff pictures use `picture_tile` without the mark.
+- Screenshot steps in `COOP_GUI_TASKS` run before the changed files load. To press something in
+  the diff for a shot, use real clicks with a first click that only spends time:
+  `COOP_GUI_CLICK_WAIT=1500 COOP_GUI_TASKS="checkout=<project>,click=<x>x<y>,click=<x>x<y>"`.
 - Screenshot mode waits for these pictures through `Shell::checkout_pictures_late`; a new async
   picture source must be counted there or the shot is taken before it loads.
 - Commit, fork and branch diffs do not draw pictures yet. A fork's objects are in the fork's own
@@ -45,4 +55,4 @@ Traps:
 
 ## Changelog
 
-- 2026-12-27: created with the picture, earlier version, ICO and BMP, and SVG work.
+- 2026-12-27: created with the picture, earlier version, ICO and BMP, SVG and rendered Markdown work.

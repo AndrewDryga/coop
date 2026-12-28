@@ -115,6 +115,8 @@ pub(super) struct Slot {
     signatures: Arc<[[u8; 32]]>,
     /// The preview had a hidden or reordering character: kept when the preview is evicted.
     hidden: bool,
+    /// The file is shown as the page it renders to, in one row, in place of its diff rows.
+    rendered: bool,
 }
 
 impl Slot {
@@ -130,11 +132,18 @@ impl Slot {
             can_jump,
             folded: false,
             hidden,
+            rendered: false,
         }
     }
 
     fn height(&self) -> usize {
-        if self.folded { 0 } else { self.rows.max(1) }
+        if self.folded {
+            0
+        } else if self.rendered {
+            1
+        } else {
+            self.rows.max(1)
+        }
     }
 }
 
@@ -224,6 +233,11 @@ pub(super) struct Feed {
     kept_loading: HashSet<KeptKey>,
     /// The file and version (true: the new one) a row asked for while it was drawn.
     kept_wanted: Rc<Cell<Option<(usize, bool)>>>,
+    /// The text of each rendered file, by its version and path, or why there is none.
+    pages: HashMap<KeptKey, Result<Rc<str>, &'static str>>,
+    pages_loading: HashSet<KeptKey>,
+    /// The file a rendered row asked to be read while it was drawn.
+    page_wanted: Rc<Cell<Option<usize>>>,
 }
 
 type KeptKey = (String, String);
@@ -250,6 +264,9 @@ impl Default for Feed {
             kept: HashMap::new(),
             kept_loading: HashSet::new(),
             kept_wanted: Rc::default(),
+            pages: HashMap::new(),
+            pages_loading: HashSet::new(),
+            page_wanted: Rc::default(),
         }
     }
 }
@@ -265,6 +282,8 @@ impl Feed {
                 Some((i.min(after.files.len().checked_sub(1)?), 0))
             })
         });
+        // A file shown rendered stays so while it is edited or committed around.
+        let rendered: HashSet<&String> = before.files.iter().zip(&self.slots).filter(|(_, slot)| slot.rendered).map(|(f, _)| &f.path).collect();
         let mut previous: HashMap<_, _> = if before.same_base(after) {
             before.files.iter().zip(self.slots.drain(..)).map(|(f, s)| (&f.path, (f, s))).collect()
         } else {
@@ -279,6 +298,10 @@ impl Feed {
                     *slot = prior;
                 }
             }
+        }
+        // One that can no longer be read as a page, such as a deleted file, goes back to its diff.
+        for (f, slot) in after.files.iter().zip(&mut slots) {
+            slot.rendered = rendered.contains(&f.path) && can_render(f);
         }
         self.pairs = after.rename_pairs();
         self.slots = slots;
@@ -474,6 +497,8 @@ impl Feed {
 
     pub fn show_comment(&mut self, i: usize, n: usize, ix: usize) {
         self.show_file(i);
+        // A comment is on a line of the diff.
+        self.unrender(i);
         if let Some(row) = self.visible_row(i, n) {
             self.jump.set(Some(Jump::Comment(i, ix)));
             self.state.scroll_to(ListOffset { item_ix: row, offset_in_item: -px(FILE_ROW + ROW) });
@@ -497,6 +522,29 @@ impl Feed {
         }
         self.jump.set(Some(Jump::File(i)));
         self.state.scroll_to(ListOffset { item_ix: self.headers[p], offset_in_item: px(0.) });
+    }
+
+    /// Whether file `i` is shown as its rendered page.
+    pub fn rendered(&self, i: usize) -> bool {
+        self.slots.get(i).is_some_and(|slot| slot.rendered)
+    }
+
+    /// Shows file `i` as its rendered page, or as its diff again.
+    fn render(&mut self, i: usize, on: bool) {
+        let Some(slot) = self.slots.get_mut(i).filter(|slot| slot.rendered != on) else { return };
+        let old = slot.height();
+        slot.rendered = on;
+        self.jump.set(None);
+        self.resize(i, old);
+    }
+
+    /// The diff of file `i` again, for what points at one of its lines.
+    fn unrender(&mut self, i: usize) {
+        if self.rendered(i) {
+            let old = self.slots[i].height();
+            self.slots[i].rendered = false;
+            self.resize(i, old);
+        }
     }
 
     fn fold(&mut self, i: usize) {
@@ -569,6 +617,8 @@ impl Feed {
 
     fn scroll(&mut self, i: usize, n: usize) {
         let Ok(p) = self.files.binary_search(&i) else { return };
+        // A hunk is a place in the diff.
+        self.unrender(i);
         let mut row = self.headers[p];
         let mut offset = 0.;
         if let Some(preview) = &self.slots[i].preview {
@@ -681,6 +731,19 @@ fn heading(shell: &Shell, p: usize, cx: &mut Context<Shell>) -> AnyElement {
         .child(div().min_w_0().flex_1().font_family(MONO).type_base().clipped_path(shown))
         .when(r.feed.hidden(i), |d| d.child(review::hidden_mark(("checkout-hidden", i))))
         .when_some(stats.filter(|s| *s != (0, 0)), |d, (a, b)| d.child(review::counts(a, b)))
+        .when(can_render(file), |d| {
+            let (ticket, on) = (r.snapshot.clone(), slot.rendered);
+            d.child(
+                header_toggle(("checkout-file-rendered", i), check_mark(CheckState::of(on, false), true), "Rendered", on, true, "").on_click(cx.listener(
+                    move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        if let Some(path) = this.checkout.as_ref().filter(|r| Arc::ptr_eq(&r.snapshot, &ticket)).and_then(|r| r.snapshot.files.get(i)).map(|f| f.path.clone()) {
+                            this.render_checkout_file(&path, !on, cx);
+                        }
+                    },
+                )),
+            )
+        })
         .when(file.selectable(), |d| {
             d.child(
                 header_toggle(
@@ -722,6 +785,14 @@ fn line(
     let slot = &r.feed.slots[i];
     if local > slot.height() {
         return div().h(px(FILE_GAP)).into_any_element();
+    }
+    if slot.rendered {
+        let wanted = r.feed.page_wanted.clone();
+        let page = rendered_page(shell, r, i, cx);
+        if let Some(i) = wanted.take() {
+            shell.load_page(i, cx);
+        }
+        return page;
     }
     let Some(preview) = slot.preview.as_ref() else {
         // An evicted file keeps its old height. Show one hint even when
@@ -888,6 +959,38 @@ fn binary_picture(shell: &Shell, r: &Review, i: usize, n: usize, preview: &Previ
     picture_row(i, before, after, &reasons, cx)
 }
 
+/// Whether a changed file can be shown as a rendered page: a Markdown file, by its name, that
+/// the app reads and that is still there.
+fn can_render(file: &Change) -> bool {
+    file.selectable() && file.folder.is_none() && file.version().is_some() && super::super::document::is_markdown(&file.path)
+}
+
+/// The largest Markdown file shown rendered, as the document reader's.
+const PAGE_MOST: u64 = 512 * 1024;
+
+/// A changed Markdown file as the page it renders to: the working file the review read, drawn
+/// by the document reader. Links lead from the file's own folder.
+fn rendered_page(shell: &Shell, r: &Review, i: usize, cx: &mut Context<Shell>) -> AnyElement {
+    let frame = || div().w_full().px(px(theme::SPACE_24)).py(px(theme::SPACE_16));
+    let note = |text: &'static str| frame().type_base().text_color(theme::muted()).child(text).into_any_element();
+    let Some(key) = r.kept_key(i, true) else { return note("This file is gone") };
+    match r.feed.pages.get(&key) {
+        Some(Ok(text)) if text.trim().is_empty() => note("This file is empty"),
+        Some(Ok(text)) => {
+            let from = std::path::Path::new(&r.dir).join(&key.1);
+            let dir = from.parent().and_then(|dir| dir.to_str()).unwrap_or(&r.dir).to_string();
+            frame().child(super::super::document::page(shell, super::super::document::CHANGED + i, text, &dir, cx)).into_any_element()
+        }
+        Some(Err(why)) => note(why),
+        None => {
+            if shell.mode == Mode::Live {
+                r.feed.page_wanted.set(Some(i));
+            }
+            frame().h(px(ROW)).into_any_element()
+        }
+    }
+}
+
 /// Whether a changed file is drawn as an SVG, by its name: its content is checked when it is
 /// rendered.
 fn is_svg(path: &str) -> bool {
@@ -933,7 +1036,7 @@ impl Shell {
         let files = r.feed.files.iter().filter_map(|&i| std::path::Path::new(&r.dir).join(&r.snapshot.files[i].path).to_str().map(String::from));
         let new = files.filter_map(|at| self.agent_picture(&r.dir, &at).ok());
         let kept = r.feed.kept.values().flatten().filter_map(|kept| crate::picture::picture(std::path::Path::new(&kept.path)).ok());
-        r.feed.kept_loading.len() + usize::from(r.feed.kept_wanted.get().is_some()) + new.chain(kept).filter(|p| p.decoded(cx).is_none()).count()
+        r.feed.kept_loading.len() + r.feed.pages_loading.len() + usize::from(r.feed.kept_wanted.get().is_some()) + new.chain(kept).filter(|p| p.decoded(cx).is_none()).count()
     }
 
     /// Reads one version of a changed file off the window's thread and keeps it as a picture of
@@ -973,6 +1076,51 @@ impl Shell {
                         r.feed.kept.clear();
                     }
                     r.feed.kept.insert(key, kept);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Shows the changed Markdown file at `path` as its rendered page, or as its diff again.
+    fn render_checkout_file(&mut self, path: &str, on: bool, cx: &mut Context<Self>) {
+        let Some(r) = self.checkout.as_mut() else { return };
+        if let Some(i) = r.snapshot.files.iter().position(|f| f.path == path && can_render(f)) {
+            r.feed.render(i, on);
+            cx.notify();
+        }
+    }
+
+    /// Reads a rendered file's text off the window's thread: the working file the review read,
+    /// up to the document reader's size.
+    fn load_page(&mut self, i: usize, cx: &mut Context<Self>) {
+        let Some(r) = self.checkout.as_mut() else { return };
+        let (Some(file), Some(key)) = (r.snapshot.files.get(i).cloned(), r.kept_key(i, true)) else { return };
+        if r.feed.pages.contains_key(&key) || !r.feed.pages_loading.insert(key.clone()) {
+            return;
+        }
+        let dir = r.dir.clone();
+        cx.spawn(async move |this, cx| {
+            let from = dir.clone();
+            let read = cx.background_executor().spawn(async move {
+                // One byte over the limit is read to tell a long file from a missing one.
+                match checkout::working_bytes(&from, &file, PAGE_MOST + 1) {
+                    Some(bytes) if bytes.len() as u64 > PAGE_MOST => Err("This file is too long to show rendered"),
+                    Some(bytes) => String::from_utf8(bytes).map_err(|_| "This file is not text"),
+                    None => Err("This file changed while it was read"),
+                }
+            });
+            let text = read.await;
+            let _ = this.update(cx, |this, cx| {
+                if let Some(r) = this.checkout.as_mut().filter(|r| r.dir == dir) {
+                    r.feed.pages_loading.remove(&key);
+                    // Only the pages of the files shown rendered now are worth their text.
+                    if r.feed.pages.len() >= 16 {
+                        r.feed.pages.clear();
+                    }
+                    r.feed.pages.insert(key, text.map(Rc::from));
+                    r.remeasure();
                     cx.notify();
                 }
             });
@@ -1103,6 +1251,37 @@ mod tests {
 
     fn slots(files: &Snapshot) -> Vec<Slot> {
         files.files.iter().map(|f| Slot::new(preview(f))).collect()
+    }
+
+    // A Markdown file shown rendered is one row in place of its diff rows; it stays rendered
+    // across a refresh, and goes back to its diff for what points at one of its lines.
+    #[test]
+    fn a_rendered_file_is_one_row_until_a_line_of_it_is_wanted() {
+        let files = checkout::simulated_read(&["notes.md".into(), "code.rs".into()]);
+        assert!(can_render(&files.files[0]) && !can_render(&files.files[1]));
+        // A file with nothing to read, as a deleted one, has no page.
+        assert!(!can_render(&checkout::simulated(&["notes.md".into()]).files[0]));
+        let mut feed = Feed::default();
+        feed.refresh(&Snapshot::default(), &files, slots(&files));
+        feed.display(vec![0, 1], true);
+        let plain = feed.slots[0].height();
+        assert!(plain > 1 && feed.visible_row(0, plain - 1).is_some());
+        feed.render(0, true);
+        assert!(feed.rendered(0) && feed.slots[0].height() == 1 && feed.visible_row(0, 1).is_none());
+        assert_eq!(*feed.headers, vec![0, 3]);
+        // Folded, it takes no row; unfolded, it is still the page.
+        feed.fold(0);
+        assert_eq!(feed.slots[0].height(), 0);
+        feed.fold(0);
+        assert_eq!(feed.slots[0].height(), 1);
+        feed.refresh(&files, &files, slots(&files));
+        assert!(feed.rendered(0) && !feed.rendered(1));
+        feed.display(vec![0, 1], true);
+        feed.show_comment(0, plain - 1, 0);
+        assert!(!feed.rendered(0) && feed.visible_row(0, plain - 1).is_some());
+        feed.render(0, true);
+        feed.jump((0, 0));
+        assert!(!feed.rendered(0));
     }
 
     #[test]

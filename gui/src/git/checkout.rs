@@ -210,6 +210,16 @@ pub fn simulated(paths: &[String]) -> Snapshot {
     }
 }
 
+/// `simulated`, with each file read: it has content the review can name, as a live one has.
+#[cfg(test)]
+pub fn simulated_read(paths: &[String]) -> Snapshot {
+    let mut snapshot = simulated(paths);
+    for file in &mut snapshot.files {
+        file.fingerprint = Some([1; 32]);
+    }
+    snapshot
+}
+
 fn output(mut cmd: Command) -> Result<Vec<u8>> {
     let out = cmd.stdin(Stdio::null()).output()?;
     ensure!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr).trim().chars().take(500).collect::<String>());
