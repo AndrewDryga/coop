@@ -56,6 +56,10 @@ kernel truncates both ioctl names to the same prefix. The two guards handle
 native and compat flags and fsxattr before the kernel translates a compat call.
 Setters need read and write access. In `name_step` keep the column check explicit.
 Clang can prove the mapping fits even where the 6.12 verifier cannot.
+Keep the ignore component length in the task scratch buffer after normalization.
+Tracking it on the loop callback stack exceeded the 6.12 branch limit. The
+ownership check reads both the untyped value pointer and its counted bytes
+with the kernel read helper. Either failed read requires full write access.
 Doctor's throwaway projects live in `<state>/coop-doctor`, beside co:op's state (never inside,
 which no box may mount), because `/tmp` is tmpfs on Fedora. On native Linux the image layers share
 the project's disk, so a dead owner denies the box's own programs too (fail closed). ext4 and xfs
@@ -1526,6 +1530,9 @@ driver options to rewrite and no changed volume definition to prompt about.
 Check the exact target inside a real service, including a second session.
 
 ## Changelog
+
+- 2026-12-27 — Verified the grouped ignore walk and ownership hook load on
+  Debian 6.12.117 and the native attribute hooks on newer guests.
 
 - 2026-12-27 — Reproduced the Ubuntu controller OOM and compared verification
   on Linux 7.0 through 7.3. Kept the Docker memory limit and all hooks.

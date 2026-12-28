@@ -97,7 +97,10 @@ struct settings { u32 normalize, fold, ignored; };
 struct owner { struct task_struct __attribute__((btf_type_tag("kptr"))) *task; u64 token, published; };
 struct scratch {
     struct name_key names[MAX_DEPTH];
-    u32 input[MAX_RUNES], output[MAX_RUNES];
+    u32 input[MAX_RUNES];
+    /* After normalization reuse its output for the ignore walk. Keeping
+     * the counter off the callback stack bounds verifier paths on 6.12. */
+    union { u32 output[MAX_RUNES]; u32 component; };
     u8 name[256];
     u32 used, hidden, capture;
 };
@@ -464,7 +467,7 @@ static long walk_step(u32 i, void *data) {
 #define IGNORE_EXCEPTION (1U << 22)
 #define IGNORE_DISTANCE 24
 struct ignore_context {
-    void *paths; struct path_text *text; u32 used, root, state, parent, error, hidden, component, ordinary;
+    void *paths; struct path_text *text; u32 used, root, state, parent, error, hidden, ordinary;
     struct scratch *scratch;
     u32 width, start;
 };
@@ -479,7 +482,7 @@ static long ignore_step(u32 i, void *data) {
     asm volatile("" : "+r"(group));
     if (group >= MAX_IGNORE_GROUPS) { c->error = 1; return 1; }
     if (!group) {
-        if (!c->component && ch == '.') c->hidden = 1;
+        if (!c->scratch->component && ch == '.') c->hidden = 1;
         if (ch == '/' && (c->state & IGNORE_DIR)) {
             if (!c->hidden) { c->ordinary = 1; return 1; }
             c->parent = 1;
@@ -498,7 +501,7 @@ static long ignore_step(u32 i, void *data) {
     u32 state = *next;
     /* The spelling buffer is reversed. Never look into a previous component. */
     u32 back = state >> IGNORE_DISTANCE;
-    if (back && back <= c->component) {
+    if (back && back <= c->scratch->component) {
         if (at + back >= MAX_TEXT) { c->error = 1; return 1; }
         k.b = ((u32)c->text->bytes[at + back] << 8) | ch;
         next = lookup(c->paths, &k);
@@ -508,7 +511,7 @@ static long ignore_step(u32 i, void *data) {
     u32 prior = group ? c->state : 0;
     c->state = (prior & ~((state & IGNORE_MATCHES) << 2)) | (state & (IGNORE_FILE | IGNORE_DIR | IGNORE_EXCEPTION));
     if (group + 1 < width) return 0;
-    c->component = ch == '/' ? 0 : c->component + 1;
+    c->scratch->component = ch == '/' ? 0 : c->scratch->component + 1;
     return 0;
 }
 
@@ -525,6 +528,7 @@ NOINLINE int ignored_path(void *paths, struct scratch *s, u32 root, struct inode
         if (!width || width > MAX_IGNORE_GROUPS) return 1;
         start = 2;
     }
+    s->component = 0;
     struct ignore_context c = {.paths=paths, .text=text, .used=s->used, .root=root, .scratch=s, .width=width, .start=start};
     if (c.used > MAX_TEXT || loop(c.used * width, ignore_step, &c, 0) < 0 || c.error) return 1;
     /* Let the verifier check the name loop once, before the file type splits its paths. */
@@ -729,9 +733,12 @@ NOINLINE int keeps_ownership(u64 *ctx) {
 
     static const char prefix[] = "{\"UID\":-1,\"GID\":-1,\"mode\":";
     char value[sizeof(prefix) + 4] = {};
+    /* Linux 6.12 requires a probe read for the untyped value pointer too. */
+    void *bytes;
     u64 size = ctx[4];
     if (size <= sizeof(prefix) || size > sizeof(value) ||
-        read_bytes(value, size, (void *)ctx[3]) ||
+        read_bytes(&bytes, sizeof(bytes), &ctx[3]) ||
+        read_bytes(value, size, bytes) ||
         __builtin_memcmp(value, prefix, sizeof(prefix)-1)) return 0;
     #pragma unroll
     for (u32 i = sizeof(prefix)-1; i < sizeof(value); i++) {
