@@ -262,6 +262,9 @@ func TestProjectGateControllerExit(t *testing.T) {
 	}
 	sibling.expect(t, 'G')
 	sibling.stop()
+	// The child can exit between the sibling's queue scan and slot lock.
+	// Force a full scan after exit before checking the abandoned tickets.
+	requestGate(t, t.Context(), next, 'G').stop()
 	entries, err := os.ReadDir(g.base + "-queue")
 	if err != nil || len(entries) != 1 || !strings.HasSuffix(entries[0].Name(), g.launch) {
 		t.Fatalf("abandoned tickets: %v %v", entries, err)

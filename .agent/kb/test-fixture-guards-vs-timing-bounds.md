@@ -2,8 +2,8 @@
 name: test-fixture-guards-vs-timing-bounds
 description: a test wait that guards a broken fixture is generous (testutil/wait, 60 s); a tight wall-clock bound is reserved for timing that IS the behavior under test, and then attributes its phases
 subsystem: testing
-sources: [internal/box/filtered_test.go, internal/box/filtered_review_test.go, internal/box/service_launch_wait.go, internal/box/service_launch_wait_test.go, internal/forkspace/execution.go, Makefile, internal/testutil/wait/wait.go, internal/testutil/procharness/harness_test.go, internal/box/runtime_init_e2e_test.go, internal/cli/fork_cmd_test.go, internal/forkctl/testhelpers_test.go, internal/forkctl/supervise_test.go, internal/forkctl/supervise.go, internal/cli/acp_cmd.go, internal/cli/acp_execution_test.go, internal/acpproxy/scripted_matrix_e2e_test.go, internal/consult/instructions_test.go, internal/consult/capture_ownership_test.go, internal/box/run_test.go, internal/runtime/runtime_test.go, internal/sessionsvc/acp.go, internal/sessionsvc/acp_test.go, internal/sessionsvc/service_test.go, internal/sessionsvc/helpers_test.go, internal/sessionsvc/storage_test.go, tools/lifecyclebench/cases.go, tools/lifecyclebench/cases_test.go, internal/agent/usage_report_test.go, internal/workerconnector/job_sources.go, internal/workerconnector/job_sources_refresh_test.go]
-updated: 2026-12-02
+sources: [internal/box/project_gate.go, internal/box/project_gate_test.go, internal/box/filtered_test.go, internal/box/filtered_review_test.go, internal/box/service_launch_wait.go, internal/box/service_launch_wait_test.go, internal/forkspace/execution.go, Makefile, internal/testutil/wait/wait.go, internal/testutil/procharness/harness_test.go, internal/box/runtime_init_e2e_test.go, internal/cli/fork_cmd_test.go, internal/forkctl/testhelpers_test.go, internal/forkctl/supervise_test.go, internal/forkctl/supervise.go, internal/cli/acp_cmd.go, internal/cli/acp_execution_test.go, internal/acpproxy/scripted_matrix_e2e_test.go, internal/consult/instructions_test.go, internal/consult/capture_ownership_test.go, internal/box/run_test.go, internal/runtime/runtime_test.go, internal/sessionsvc/acp.go, internal/sessionsvc/acp_test.go, internal/sessionsvc/service_test.go, internal/sessionsvc/helpers_test.go, internal/sessionsvc/storage_test.go, tools/lifecyclebench/cases.go, tools/lifecyclebench/cases_test.go, internal/agent/usage_report_test.go, internal/workerconnector/job_sources.go, internal/workerconnector/job_sources_refresh_test.go]
+updated: 2026-12-28
 ---
 
 Two kinds of waits look alike in a test and fail alike on a loaded host, but mean opposite things.
@@ -154,7 +154,14 @@ callback. Keep the waiter in its callback until each fixture transition finishes
 acknowledge it; cancellation unblocks and joins the waiter before stderr capture closes.
 A holder that remains present is named on the next poll; production locking stays unchanged.
 
+A gate grant proves a slot became free. In `projectGate.try`, the queue scan can precede a
+controller’s exit while the slot lock succeeds just after it. `TestProjectGateControllerExit`
+starts a fresh request after reaping the child and releasing the waiting sibling. That request
+scans the same queue after exit, so the test can check the exact surviving ticket.
+
 ## Changelog
+
+- 2026-12-28 — recorded the scan and grant ordering after reproducing it with a test overlay.
 - 2026-12-02 — A 400 ms launch delay reproduced the filtered gateway test recovering on its first probe.
   The daemon fixture now waits for five watch calls to reach their deadlines before answering.
 - 2026-11-29 — controlled record-snapshot/holder-note ordering reproduced the exact missing-loop
