@@ -47,6 +47,9 @@ desktop-unit: ## Desktop unit tests including the native checkout watcher (macOS
 	@cd gui && $(DESKTOP_ENV) cargo test --locked -- --exact $(DESKTOP_WATCH_TEST)
 	@cd gui && $(DESKTOP_ENV) cargo test --locked -- --exact --skip $(DESKTOP_WATCH_TEST)
 
+desktop-history-test: ## Tests of the network-history reader the desktop app bundles
+	@go test -count=1 ./gui/blocked
+
 desktop-test: desktop-unit ## Desktop unit tests, the window self-test on simulated data, and a packaged bundle that checks itself (macOS)
 	@cd gui && $(DESKTOP_ENV) cargo build --locked && ./target/debug/coop-gui --selftest
 	@VERSION="$(VERSION)" gui/package.sh app
@@ -518,12 +521,24 @@ skills-e2e: ## Offline skill discovery for Codex/Grok; Claude validates skill la
 mcp-e2e: ## Offline shared MCP handshake for Codex/Grok; Claude is live-only (needs locked image)
 	@go test -tags boxruntimee2e -run '^TestRuntimeSharedMCPServersAreReachedByEveryProbeableClient$$' -count=1 -v $(LIVE_TEST_FLAGS) ./internal/box/
 
+# The Apple Container workflow's own checks: the first two need a Mac but no VM, the third the boot
+# files coop net setup keeps.
+.PHONY: apple-unit apple-live-compile apple-boot-assets
+apple-unit: ## Tests of Apple runtime selection, service plans and desktop integration (macOS)
+	@go test -count=1 -run 'Apple|DesktopRuntime|RejectChangedKernel' -skip '^TestAppleBootAssets$$' ./internal/runtime ./internal/applevm ./internal/box ./internal/cli ./gui/blocked
+
+apple-live-compile: ## Compile the live runtime tests without starting VMs
+	@go test -c -o /dev/null -tags boxruntimee2e,networkruntimee2e,filesystemruntimee2e,reviewwritee2e ./internal/box
+
+apple-boot-assets: ## Check the Apple VM boot files coop net setup installed (macOS)
+	@go test -count=1 -run '^TestAppleBootAssets$$' ./internal/applevm
+
 # Copies only the boot cache into isolated test homes. Ensure checks the
 # pinned kernel and the init image identity on each launch.
 .PHONY: apple-runtime-e2e apple-filesystem-e2e
 apple-runtime-e2e: export COOP_RUNTIME := container
 apple-runtime-e2e: export COOP_TEST_SERVICE_RELAY := 1
-apple-runtime-e2e: export COOP_TEST_APPLE_BOOT := $(if $(COOP_TEST_APPLE_BOOT),$(COOP_TEST_APPLE_BOOT),$(if $(XDG_STATE_HOME),$(XDG_STATE_HOME),$(HOME)/.local/state)/coop)
+apple-runtime-e2e apple-boot-assets: export COOP_TEST_APPLE_BOOT := $(if $(COOP_TEST_APPLE_BOOT),$(COOP_TEST_APPLE_BOOT),$(if $(XDG_STATE_HOME),$(XDG_STATE_HOME),$(HOME)/.local/state)/coop)
 apple-runtime-e2e: ## Exercise real Apple VMs after coop net setup, without live model calls
 	@test -d "$$COOP_TEST_APPLE_BOOT/apple-vm" || { echo 'Run COOP_RUNTIME=container coop net setup first or set COOP_TEST_APPLE_BOOT to the co:op state directory'; exit 2; }
 	@$(MAKE) --no-print-directory box-runtime-e2e
@@ -616,7 +631,7 @@ help: ## List targets
 .PHONY: deadcode install-deadcode live-qualification
 .PHONY: install-npm npm-audit install-shellcheck install-trivy image-vuln build install test test-minimal-path cover fmt-check lint install-staticcheck govulncheck-version vuln shellcheck snapshot doctor docs docs-check align rules-check build-all race check provider-scripted-e2e live-process-control provider-live-e2e provider-live-e2e-all provider-resume-live-e2e provider-resume-live-e2e-all provider-network-live-e2e provider-network-live-e2e-all provider-loop-live-e2e provider-loop-live-e2e-all provider-consult-live-e2e provider-consult-live-e2e-all acp-scripted-e2e acp-e2e review-writes-e2e native-roles-e2e skills-e2e mcp-e2e box-runtime-e2e task-channel-e2e private-folders-e2e ssh-channel-e2e ssh-access-e2e ssh-route-e2e network-runtime-e2e clean help
 .PHONY: provider-delegate-live-e2e-all provider-accounts-live-e2e-all
-.PHONY: desktop desktop-install desktop-unit desktop-test desktop-dmg desktop-release readme-shots readme-shots-check
+.PHONY: desktop desktop-install desktop-unit desktop-history-test desktop-test desktop-dmg desktop-release readme-shots readme-shots-check
 .PHONY: check-local docs-tests bench-tools-test services-bench lifecycle-bench require-services-workspace
 .PHONY: full-gate trim-gate-cache check-static check-unit check-process check-race
 .PHONY: check-process-loop check-process-rest check-race-rest check-race-sessionsvc-1 check-race-sessionsvc-2

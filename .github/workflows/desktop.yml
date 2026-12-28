@@ -53,7 +53,7 @@ jobs:
         working-directory: gui
         run: rustup show active-toolchain || rustup toolchain install
       - name: history reader tests
-        run: go test ./gui/blocked
+        run: make desktop-history-test
       # The window self-test (make desktop-test) is not run here: on a hosted runner its checks
       # that click and type at a place in the window fail, 49 of 161 on the first run, while the
       # same build passes them all on a Mac with a display. Run it on such a Mac before a tag.

@@ -34,9 +34,9 @@ jobs:
       - name: Check Apple runtime selection, service plans and desktop integration
         run: |
           test "$(uname -m)" = arm64
-          go test -count=1 -run 'Apple|DesktopRuntime|RejectChangedKernel' -skip '^TestAppleBootAssets$' ./internal/runtime ./internal/applevm ./internal/box ./internal/cli ./gui/blocked
+          make apple-unit
       - name: Compile the live tests without starting VMs
-        run: go test -run '^$' -tags boxruntimee2e,networkruntimee2e,filesystemruntimee2e,reviewwritee2e ./internal/box
+        run: make apple-live-compile
 
   # The runner group must allow only this workflow on main. Never register a developer Mac.
   live:
@@ -71,7 +71,7 @@ jobs:
           go build -o "$RUNNER_TEMP/coop" .
           "$RUNNER_TEMP/coop" net setup
           "$RUNNER_TEMP/coop" doctor
-          COOP_TEST_APPLE_BOOT="$XDG_STATE_HOME/coop" go test -count=1 -run '^TestAppleBootAssets$' ./internal/applevm
+          make apple-boot-assets
           make live-qualification VERSION="$GITHUB_SHA" OUT="$RUNNER_TEMP/apple-qualification"
       - name: Report qualification results
         if: always()

@@ -616,6 +616,24 @@ func TestEveryWorkflowJobIsBoundedAndCheckoutKeepsNoCredentials(t *testing.T) {
 	}
 }
 
+// A package list or -run pattern kept in a workflow drifts from the one a person runs, so every
+// go test line belongs to a Make target.
+func TestWorkflowsRunTestsThroughMake(t *testing.T) {
+	paths, err := filepath.Glob(".github/workflows/*.yml")
+	if err != nil || len(paths) == 0 {
+		t.Fatalf("no workflows found: %v", err)
+	}
+	for _, path := range paths {
+		for id, job := range readReleaseWorkflow(t, path).Jobs {
+			for _, step := range job.Steps {
+				if strings.Contains(step.Run, "go test") {
+					t.Errorf("%s %s runs go test itself; add a Make target and run that: %s", path, id, step.Run)
+				}
+			}
+		}
+	}
+}
+
 func TestReleaseWorkflowQualification(t *testing.T) {
 	ci := readReleaseWorkflow(t, ".github/workflows/ci.yml")
 	release := readReleaseWorkflow(t, ".github/workflows/release.yml")

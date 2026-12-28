@@ -3,8 +3,8 @@ name: gate-is-one-recipe
 description: "Make owns the broad check union and its CI partitions, never a second workflow check list"
 scope: agent-workflow
 sources: [Makefile, .github/workflows/ci.yml, release_test.go]
-check: "go test ./. -run 'TestReleaseModuleHygiene|TestReleaseLocalGateRunsEveryCIOwner|TestReleaseShardPatternsSplitTheirSuites|TestReleaseWorkflowQualification|TestReleaseCIAggregateRejectsFalseGreenDependencyStates'"
-updated: 2026-12-18
+check: "go test ./. -run 'TestReleaseModuleHygiene|TestReleaseLocalGateRunsEveryCIOwner|TestReleaseShardPatternsSplitTheirSuites|TestReleaseWorkflowQualification|TestReleaseCIAggregateRejectsFalseGreenDependencyStates|TestWorkflowsRunTestsThroughMake'"
+updated: 2026-12-28
 ---
 
 # There is ONE gate recipe: `make check`
@@ -47,6 +47,7 @@ on the machine where the code was written, and main rotted red with no local gat
   using a program.
 - Needs a container runtime? That's the one separate CI job: its own job, plus a Makefile comment on
   `check` saying it's CI-only and why — `make check` stays runtime-independent.
+- No workflow runs `go test` itself: give the tests a Make target, so a person runs the same line.
 - Pin a tool's version ONCE, in the Makefile or its dedicated dependency graph, and have CI use
   the Makefile install target instead of repeating the literal. If compatibility requires a
   transitive dependency pin, verify that pin too; the analyzer's version alone is insufficient.
@@ -58,6 +59,8 @@ route narrows it. Never reuse low-privilege caches or artifacts in the signing p
 Related: [[ci-free-checks]], [[static-bounded-supervision]].
 
 ## Changelog
+- 2026-12-28 — moved the four `go test` lines of apple-container.yml and desktop.yml into Make targets;
+  `TestWorkflowsRunTestsThroughMake` refuses a new one. The other workflows had none.
 - 2026-10-17 — the 2026-08-09 entry names ci.yml's `run: make check` step and the comment beside the
   Makefile's `check:` target instead of line numbers.
 - 2026-10-17 — `check-unit` now also runs the unit tests with only the required host programs on
