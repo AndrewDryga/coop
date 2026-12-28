@@ -90,6 +90,7 @@ func parentRefusal(err error, journaled bool) *ui.UsageError {
 
 // observeContext lets observed reuse Git's parse of the same config bytes: every call reads the
 // repository's files again, and a merge would otherwise start Git about thirty times to parse them.
+// It lives as long as the process and keeps the parses of at most four configs.
 var observeContext = forkspace.WithConfigRecords(context.Background())
 
 func observed(repo string, args ...string) (string, error) {

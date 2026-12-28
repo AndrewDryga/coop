@@ -54,8 +54,12 @@ func TestGitConfigRecordsForOneCommand(t *testing.T) {
 			t.Fatalf("stale read %q: %v", records, err)
 		}
 	}
+	// A process that outlives four configs, such as the editor's server, still reuses the newest.
+	if _, kept := cache.values["[user]\nname = five\n"]; !kept {
+		t.Fatal("a full cache stopped taking new configs")
+	}
 	if len(cache.values) != 4 || len(WithConfigRecords(ctx).Value(configRecordsKey{}).(*configRecordsCache).values) != 0 {
-		t.Fatal("config records exceeded the per-command bound")
+		t.Fatal("config records exceeded their bound")
 	}
 }
 

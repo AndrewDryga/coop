@@ -108,13 +108,18 @@ type configRecordsKey struct{}
 
 const maxCachedConfig = 32 << 10
 
+// A command reads a few configs. A box chooses the bytes, so the count is bounded
+// too: a context can live as long as its process.
+const maxConfigRecords = 4
+
 type configRecordsCache struct {
 	sync.Mutex
 	values map[string][]byte
 }
 
-// WithConfigRecords reuses only Git's parsing of exact byte sequences
-// within one command. Each view reads its own files and filters anew.
+// WithConfigRecords reuses only Git's parsing of exact byte sequences while
+// ctx is in use, up to maxConfigRecords of them. Each view reads its own files
+// and filters anew.
 func WithConfigRecords(ctx context.Context) context.Context {
 	return context.WithValue(ctx, configRecordsKey{}, &configRecordsCache{values: make(map[string][]byte)})
 }
@@ -152,9 +157,13 @@ func gitConfigRecords(ctx context.Context, data []byte) ([][]byte, error) {
 	}
 	if cache != nil && len(data) <= maxCachedConfig && len(out) <= 2*maxCachedConfig {
 		cache.Lock()
-		if len(cache.values) < 4 {
-			cache.values[string(data)] = bytes.Clone(out)
+		if len(cache.values) >= maxConfigRecords {
+			for old := range cache.values { // any one: a config still in use is parsed again
+				delete(cache.values, old)
+				break
+			}
 		}
+		cache.values[string(data)] = bytes.Clone(out)
 		cache.Unlock()
 	}
 	return bytes.Split(out, []byte{0}), nil
