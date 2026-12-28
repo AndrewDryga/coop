@@ -8039,7 +8039,9 @@ impl Shell {
         // A quick trip through the sidebar must not start a box in each project.
         let ready = {
             let world = self.live.world.lock().unwrap_or_else(|e| e.into_inner());
-            !world.runtime_down && world.project(&project).is_some_and(|p| p.live_status && p.box_build.is_none() && p.status_problems.is_empty())
+            world.free_disk.is_some_and(|free| free >= LOW_DISK_BYTES)
+                && !world.runtime_down
+                && world.project(&project).is_some_and(|p| p.live_status && p.box_build.is_none() && p.status_problems.is_empty())
         };
         if elapsed < 1.5 || !ready {
             self.warm_project = Some((project, loading_presets));

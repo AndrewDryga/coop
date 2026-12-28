@@ -799,14 +799,12 @@ fn disk_loop(live: Arc<Live>) {
         // Walking older checkouts can cost much more than reading free space.
         if Instant::now() >= next_storage {
             let storage = live.coop(&[STATUS, "--storage"], None).and_then(|s| serde_json::from_str(&s).ok());
-            if storage.is_some() {
-                next_storage = Instant::now() + Duration::from_secs(30 * 60);
-            }
+            next_storage = Instant::now() + Duration::from_secs(if storage.is_some() { 30 * 60 } else { 60 });
             if storage != live.parts.lock().unwrap_or_else(|e| e.into_inner()).checkout_storage {
                 live.update_aux(|parts| parts.checkout_storage = storage);
             }
         }
-        std::thread::sleep(Duration::from_secs(60));
+        std::thread::sleep(next_storage.saturating_duration_since(Instant::now()).min(Duration::from_secs(60)));
     }
 }
 
