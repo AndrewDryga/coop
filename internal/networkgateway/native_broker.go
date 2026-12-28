@@ -973,7 +973,7 @@ func (b *NativeBroker) refusePublicOrigin(w http.ResponseWriter, host, portText 
 	if b.events != nil {
 		b.events.emit(GuardEvent{Kind: "tls_denied", Name: host, Port: port, Reason: reason})
 	}
-	http.Error(w, "destination is not in the approved network policy", http.StatusForbidden)
+	refuseProxied(w, refusedDestination(host, port))
 }
 
 func (b *NativeBroker) isStopped() bool {

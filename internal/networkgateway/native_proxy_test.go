@@ -232,3 +232,32 @@ func TestNativeOrdinaryProxyKeepsTheClientOpenAfterTheUpstreamHalfCloses(t *test
 		t.Fatalf("upload after the upstream's half-close = %q, %v", got, err)
 	}
 }
+
+// pip, gem, Go and Java print a proxy's status line when it refuses a CONNECT, and curl and apt the
+// answer to a plain request. Either says what was refused; an invalid request is never echoed.
+func TestNativeOrdinaryFilteredProxySaysWhatItRefused(t *testing.T) {
+	fixture := startGuardFixture(t)
+	proxy := newNativeOrdinaryProxy(t.Context(), fixture.guard)
+	defer proxy.close()
+	server := httptest.NewServer(proxy)
+	defer server.Close()
+	for request, want := range map[string]string{
+		"CONNECT Forbidden.example.com:443 HTTP/1.1\r\nHost: Forbidden.example.com:443\r\n\r\n": "coop: forbidden.example.com:443 is not in the approved network rules",
+		"CONNECT api.example.com:8443 HTTP/1.1\r\nHost: api.example.com:8443\r\n\r\n":           "coop: api.example.com:8443 is not in the approved network rules",
+		"CONNECT api.example.com HTTP/1.1\r\nHost: api.example.com\r\n\r\n":                     "coop: proxy request refused",
+		"GET http://api.example.com/ HTTP/1.1\r\nHost: api.example.com\r\n\r\n":                 "coop: this proxy carries only HTTPS",
+	} {
+		client := guardClient(t, strings.TrimPrefix(server.URL, "http://"))
+		if _, err := io.WriteString(client, request); err != nil {
+			t.Fatal(err)
+		}
+		method, _, _ := strings.Cut(request, " ")
+		response, err := http.ReadResponse(bufio.NewReader(client), &http.Request{Method: method})
+		if err != nil || response.Status != "403 "+want || !response.Close {
+			t.Fatalf("%q = %+v, %v; want the reason %q", request, response, err, want)
+		}
+		if body, err := io.ReadAll(response.Body); err != nil || strings.TrimSpace(string(body)) != want {
+			t.Fatalf("%q body = %q, %v", request, body, err)
+		}
+	}
+}

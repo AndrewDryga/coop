@@ -530,7 +530,7 @@ func (p *nativeOrdinaryProxy) ServeHTTP(w http.ResponseWriter, request *http.Req
 			// Every HTTPS client in a filtered box comes through here, so its refusals are recorded
 			// as the guard's service proxy records them: nothing else sees these names.
 			p.events.emit(GuardEvent{Service: p.service, Kind: "tls_denied", Reason: "tls_proxy_request_invalid"})
-			http.Error(w, "proxy request refused", http.StatusForbidden)
+			refuseProxied(w, "403 coop: this proxy carries only HTTPS")
 			return
 		}
 		if request.URL == nil || request.URL.Scheme != "http" || request.URL.Host == "" ||
@@ -556,14 +556,14 @@ func (p *nativeOrdinaryProxy) ServeHTTP(w http.ResponseWriter, request *http.Req
 		request.URL.Host != request.Host || request.URL.Path != "" || request.ContentLength > 0 ||
 		len(request.TransferEncoding) != 0 || request.Header.Get("Proxy-Authorization") != ""
 	if invalid || p.policy != nil && !p.policy.Domain(name, port).Allowed {
+		reason, status := "tls_proxy_request_invalid", "403 coop: proxy request refused"
+		if !invalid {
+			reason, status = "unapproved_name", refusedDestination(name, port)
+		}
 		if p.policy != nil {
-			reason := "unapproved_name"
-			if invalid {
-				reason = "tls_proxy_request_invalid"
-			}
 			p.events.emit(GuardEvent{Service: p.service, Kind: "tls_denied", Name: name, Port: port, Reason: reason})
 		}
-		http.Error(w, "proxy request refused", http.StatusForbidden)
+		refuseProxied(w, status)
 		return
 	}
 	conn, buffered, err := http.NewResponseController(w).Hijack()
@@ -626,6 +626,26 @@ func (p *nativeOrdinaryProxy) ServeHTTP(w http.ResponseWriter, request *http.Req
 	if proxyStatus(conn, "200 Connection Established") {
 		pipeBoth(stream, upstream)
 	}
+}
+
+// refuseProxied answers a refused proxy request with text as its status line and as its body.
+// net/http writes only the standard phrase in a status line, so this takes the connection over.
+// HTTP/2 has no status line: there the body carries the text.
+func refuseProxied(w http.ResponseWriter, status string) {
+	text := strings.TrimPrefix(status, "403 ")
+	conn, _, err := http.NewResponseController(w).Hijack()
+	if err != nil {
+		http.Error(w, text, http.StatusForbidden)
+		return
+	}
+	defer conn.Close()
+	if conn.SetWriteDeadline(time.Now().Add(GuardAdmissionTimeout)) != nil {
+		return
+	}
+	response := http.Response{Status: status, StatusCode: http.StatusForbidden, ProtoMajor: 1, ProtoMinor: 1, Close: true,
+		Header:        http.Header{"Content-Type": {"text/plain; charset=utf-8"}},
+		ContentLength: int64(len(text) + 1), Body: io.NopCloser(strings.NewReader(text + "\n"))}
+	_ = response.Write(conn)
 }
 
 func (g *GuardRuntime) prepareNative(config LaunchConfig, clock *BootClock, controller ControllerClient) ([]*Resolver, error) {

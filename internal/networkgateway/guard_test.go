@@ -84,7 +84,7 @@ func TestServiceProxyRoutesOnlyAnApprovedMatchingTLSName(t *testing.T) {
 		t.Fatal(err)
 	}
 	response, err = bufio.NewReader(deniedClient).ReadString('\n')
-	if err != nil || response != "HTTP/1.1 403 Forbidden\r\n" {
+	if err != nil || response != "HTTP/1.1 403 coop: forbidden.example.com:443 is not in the approved network rules\r\n" {
 		t.Fatalf("denied CONNECT response = %q, %v", response, err)
 	}
 	var events []GuardEvent

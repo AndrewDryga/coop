@@ -288,12 +288,12 @@ func (g *Guard) serviceProxy(ctx context.Context, client net.Conn, dataSocket st
 	port := int(port64)
 	decision := g.policy.Domain(name, port)
 	if err != nil || portErr != nil || nameErr != nil || !decision.Allowed {
-		reason := "unapproved_name"
+		reason, status := "unapproved_name", refusedDestination(name, port)
 		if err != nil || portErr != nil || nameErr != nil {
-			reason = "tls_proxy_request_invalid"
+			reason, status = "tls_proxy_request_invalid", "403 Forbidden"
 		}
 		g.events.emit(GuardEvent{Kind: "tls_denied", Name: name, Service: service, Port: port, Reason: reason})
-		proxyStatus(client, "403 Forbidden")
+		proxyStatus(client, status)
 		return
 	}
 	pending, _ := reader.Peek(reader.Buffered())
@@ -327,6 +327,12 @@ func (g *Guard) serviceProxyClient(peer net.Addr) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// refusedDestination answers a CONNECT to a destination the policy does not allow. pip, gem, Go and
+// Java show a proxy's status line and nothing else of its answer, so the line says who refused what.
+func refusedDestination(name string, port int) string {
+	return "403 coop: " + net.JoinHostPort(name, strconv.Itoa(port)) + " is not in the approved network rules"
 }
 
 func proxyStatus(conn net.Conn, status string) bool {
