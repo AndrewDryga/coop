@@ -2,12 +2,14 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/AndrewDryga/coop/internal/box"
@@ -661,5 +663,36 @@ func TestCheckToolsUsesReadOnlyProject(t *testing.T) {
 	spec := toolSpec(t.Context(), repo)
 	if spec.Repo != repo || !spec.RepoReadOnly || spec.AgentCommand || !spec.Batch || !slices.Equal(spec.Cmd, []string{"sh", toolCheckScript}) {
 		t.Fatal("version probes need the actual project on a read-only mount")
+	}
+}
+
+// Two checks of one project may finish together: each save succeeds and the record is always whole.
+func TestSaveToolCheckTogether(t *testing.T) {
+	repo := t.TempDir()
+	var wg sync.WaitGroup
+	for i := range 8 {
+		wg.Go(func() {
+			for range 5 {
+				if err := saveToolCheck(repo, savedToolCheck{Image: strings.Repeat("x", 1000*(i+1)), Result: &toolCheckJSON{Version: 1}}); err != nil {
+					t.Errorf("save: %v", err)
+				}
+			}
+		})
+	}
+	wg.Wait()
+	root, err := forkspace.OpenStateRoot(repo, toolCheckFolder, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	data, err := root.ReadFile(toolCheckFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved := (savedToolCheck{}); json.Unmarshal(data, &saved) != nil || saved.Result == nil {
+		t.Errorf("the record is not whole: %.80q", data)
+	}
+	if entries, err := os.ReadDir(root.Name()); err != nil || len(entries) != 1 {
+		t.Errorf("left in the folder: %v (%v)", entries, err)
 	}
 }

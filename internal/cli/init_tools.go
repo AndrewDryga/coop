@@ -13,6 +13,7 @@ import (
 	"unicode"
 
 	"github.com/AndrewDryga/coop/internal/box"
+	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/egress"
 	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/project"
@@ -488,11 +489,7 @@ func saveToolCheck(repo string, saved savedToolCheck) error {
 		return err
 	}
 	defer root.Close()
-	// Written whole under another name first, so a reader never sees half a result.
-	if err := root.WriteFile(toolCheckFile+".tmp", append(data, '\n'), 0o600); err != nil {
-		return err
-	}
-	return root.Rename(toolCheckFile+".tmp", toolCheckFile)
+	return config.WriteFileAtomic(filepath.Join(root.Name(), toolCheckFile), append(data, '\n'))
 }
 
 // currentToolCheck returns the saved result while it still describes this project's box: the same
