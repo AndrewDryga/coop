@@ -9702,6 +9702,17 @@ impl Shell {
     /// A message's markdown as blocks, parsed again when `version` (as `Thread::version`) moves,
     /// and linked again when the names of the project's tasks, forks and commits change.
     pub fn blocks(&self, key: (usize, usize), version: u64, text: &str, dir: &str) -> Rc<Vec<crate::markdown::Block>> {
+        self.blocks_in(key, version, text, dir, None)
+    }
+
+    pub fn blocks_in(
+        &self,
+        key: (usize, usize),
+        version: u64,
+        text: &str,
+        dir: &str,
+        picture_root: Option<&str>,
+    ) -> Rc<Vec<crate::markdown::Block>> {
         // The project's tasks and forks open from their names; a fork's name only as code.
         let (names, generation) = {
             let names = self.names.borrow();
@@ -9714,7 +9725,7 @@ impl Shell {
             Some(m) if m.version == version && m.dir == dir => m.plain.clone(),
             _ => {
                 let base = (!dir.is_empty() && self.mode != Mode::Demo).then(|| std::path::Path::new(dir));
-                Rc::new(crate::markdown::parse(text, base))
+                Rc::new(crate::markdown::parse_page(text, base, picture_root.map(std::path::Path::new)))
             }
         };
         let linked = Rc::new(link_message(&plain, &names.unwrap_or_default(), dir));
@@ -9862,14 +9873,8 @@ impl Shell {
         link_left_its_root(std::path::Path::new(path), &self.link_roots())
     }
 
-    /// Whether the window may draw a picture an agent's text names: inside a folder the app works
-    /// in, as `link_stays_inside`, and one `picture::check` passes. What comes back holds the bytes
-    /// that were checked, and the tile draws those. The simulation's pictures are the app's own,
-    /// so only their size is checked.
-    ///
-    /// A frame calls this while it holds the projects' lock, so the folders come from what the
-    /// frame noted of them (`note_offers`): the same folders as `link_roots`, without the lock.
-    /// Whether the path stays in those folders is asked of the disk at most once a second.
+    /// Project pictures must stay within the supplied root, including after
+    /// following links. The simulation's pictures belong to the app itself.
     pub(crate) fn agent_picture(&self, dir: &str, path: &str) -> Result<crate::picture::Picture, crate::picture::Refused> {
         let file = std::path::Path::new(path);
         if self.mode != Mode::Live {
@@ -9878,7 +9883,7 @@ impl Shell {
         if dir.is_empty() || !file.starts_with(dir) {
             return Err(crate::picture::Refused::Outside);
         }
-        crate::picture::picture_in(file, || vec![dir.to_string()])
+        crate::picture::picture_in(file, std::path::Path::new(dir))
     }
 
     /// Opens pictures the person chose themselves: ones attached to a message being written, or

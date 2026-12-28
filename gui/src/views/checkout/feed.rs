@@ -985,7 +985,8 @@ fn rendered_page(shell: &Shell, r: &Review, i: usize, cx: &mut Context<Shell>) -
         Some(Ok(text)) => {
             let from = std::path::Path::new(&r.dir).join(&key.1);
             let dir = from.parent().and_then(|dir| dir.to_str()).unwrap_or(&r.dir).to_string();
-            frame().child(super::super::document::page(shell, super::super::document::CHANGED + i * super::super::document::CHANGED_APART, text, &dir, cx)).into_any_element()
+            let place = super::super::document::CHANGED + i * super::super::document::CHANGED_APART;
+            frame().child(super::super::document::page(shell, place, text, &dir, Some(&r.dir), cx)).into_any_element()
         }
         Some(Err(why)) => note(why),
         None => {
@@ -1038,11 +1039,16 @@ impl Shell {
     /// How many changed pictures a screenshot still waits for: versions being read or rendered,
     /// and pictures not decoded yet. Asking for a picture starts its decoding.
     pub(crate) fn checkout_pictures_late(&self, cx: &mut gpui::App) -> usize {
-        let Some(r) = self.checkout.as_ref().filter(|r| r.history.is_none()) else { return 0 };
+        #[cfg(feature = "shots")]
+        let pending = crate::picture::pending(cx);
+        #[cfg(not(feature = "shots"))]
+        let pending = 0;
+        let Some(r) = self.checkout.as_ref().filter(|r| r.history.is_none()) else { return pending };
         let files = r.feed.files.iter().filter_map(|&i| std::path::Path::new(&r.dir).join(&r.snapshot.files[i].path).to_str().map(String::from));
         let new = files.filter_map(|at| self.agent_picture(&r.dir, &at).ok());
         let kept = r.feed.kept.values().flatten().filter_map(|kept| crate::picture::picture(std::path::Path::new(&kept.path)).ok());
-        r.feed.kept_loading.len() + r.feed.pages_loading.len() + usize::from(r.feed.kept_wanted.get().is_some()) + new.chain(kept).filter(|p| p.decoded(cx).is_none()).count()
+        let loading = r.feed.kept_loading.len() + r.feed.pages_loading.len() + usize::from(r.feed.kept_wanted.get().is_some());
+        loading + pending.max(new.chain(kept).filter(|p| p.decoded(cx).is_none()).count())
     }
 
     /// Reads one version of a changed file off the window's thread and keeps it as a picture of

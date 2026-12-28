@@ -523,7 +523,7 @@ pub fn panel(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<S
                     let text = form.body.read(cx).text();
                     let page = match text.trim().is_empty() {
                         true => hint("Nothing written yet"),
-                        false => super::document::page(shell, super::document::SKILL, &text, "", cx),
+                        false => super::document::page(shell, super::document::SKILL, &text, "", None, cx),
                     };
                     div().child(
                         div()

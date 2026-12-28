@@ -11,6 +11,11 @@ pub const MAX_FILE: usize = 1 << 20;
 /// The rendered picture's longer side, in pixels: a small icon is enlarged to the first so it can
 /// be judged, and nothing is rendered larger than the second.
 const LONG_SIDE: (f32, f32) = (256., 1024.);
+// RGBA plus one filter byte per row. The PNG encoder falls back to stored deflate
+// blocks (five bytes per 65535), with zlib framing and one IHDR, IDAT and IEND.
+const RAW: u64 = (4 * LONG_SIDE.1 as u64 + 1) * LONG_SIDE.1 as u64;
+const MAX_PNG: u64 = RAW + RAW.div_ceil(65535) * 5 + 6 + 57;
+const MEMORY: u64 = 192 << 20;
 /// The most pixels a picture embedded in the SVG as data may have.
 const EMBEDDED_PIXELS: u64 = 4_000_000;
 /// How long the rendering process may take.
@@ -24,19 +29,8 @@ pub struct Rendered {
     pub declared: (u32, u32),
 }
 
-/// Renders an SVG in this process. Only `child` and the tests call it: anything else goes
-/// through `render_apart`, which survives an SVG made to hang or crash the renderer.
-///
-/// No file is opened for the SVG: a reference to a path is dropped, a compressed SVG is refused,
-/// and a picture embedded as data is taken only when `picture::measure` passes it. Text is set
-/// in the fonts installed on this Mac.
-fn render(bytes: &[u8]) -> Result<Rendered, Refused> {
-    use resvg::{tiny_skia, usvg};
-    if bytes.len() > MAX_FILE {
-        return Err(Refused::TooLarge);
-    }
-    // Text only: usvg would otherwise unpack a compressed file of any size.
-    let text = std::str::from_utf8(bytes).map_err(|_| Refused::Unreadable)?;
+fn options() -> resvg::usvg::Options<'static> {
+    use resvg::usvg;
     let mut options = usvg::Options {
         image_href_resolver: usvg::ImageHrefResolver {
             resolve_data: Box::new(|_, data, _| {
@@ -54,7 +48,23 @@ fn render(bytes: &[u8]) -> Result<Rendered, Refused> {
         ..Default::default()
     };
     options.fontdb_mut().load_system_fonts();
-    let tree = usvg::Tree::from_str(text, &options).map_err(|_| Refused::Unreadable)?;
+    options
+}
+
+/// Renders an SVG in this process. Only `child` and the tests call it: anything else goes
+/// through `render_apart`, which survives an SVG made to hang or crash the renderer.
+///
+/// No file is opened for the SVG: a reference to a path is dropped, a compressed SVG is refused,
+/// and a picture embedded as data is taken only when `picture::measure` passes it. Text is set
+/// in system fonts.
+fn render(bytes: &[u8], options: &resvg::usvg::Options) -> Result<Rendered, Refused> {
+    use resvg::{tiny_skia, usvg};
+    if bytes.len() > MAX_FILE {
+        return Err(Refused::TooLarge);
+    }
+    // Text only: usvg would otherwise unpack a compressed file of any size.
+    let text = std::str::from_utf8(bytes).map_err(|_| Refused::Unreadable)?;
+    let tree = usvg::Tree::from_str(text, options).map_err(|_| Refused::Unreadable)?;
     let (w, h) = (tree.size().width(), tree.size().height());
     let long = w.max(h);
     if !(long.is_finite() && long > 0.) {
@@ -76,16 +86,70 @@ fn render(bytes: &[u8]) -> Result<Rendered, Refused> {
     Ok(Rendered { png: png.into_inner(), declared: (whole(w), whole(h)) })
 }
 
+/// Limit growth before handling any project bytes. Darwin already maps the shared
+/// cache into a large address space, so an absolute 192 MiB limit would fail.
+fn limit_memory() -> bool {
+    #[cfg(target_os = "macos")]
+    let baseline = {
+        let mut info = std::mem::MaybeUninit::<libc::proc_taskinfo>::uninit();
+        let size = size_of::<libc::proc_taskinfo>() as i32;
+        // SAFETY: proc_pidinfo initializes exactly one task info record on success.
+        unsafe {
+            if libc::proc_pidinfo(libc::getpid(), libc::PROC_PIDTASKINFO, 0, info.as_mut_ptr().cast(), size) != size {
+                return false;
+            }
+            info.assume_init().pti_virtual_size
+        }
+    };
+    #[cfg(not(target_os = "macos"))]
+    let baseline = 0;
+    let max = baseline + MEMORY;
+    let limit = libc::rlimit { rlim_cur: max, rlim_max: max };
+    // SAFETY: the limit is initialized and only this disposable process is affected.
+    unsafe { libc::setrlimit(libc::RLIMIT_AS, &limit) == 0 }
+}
+
+#[cfg(target_os = "macos")]
+fn sandbox() -> bool {
+    unsafe extern "C" {
+        fn sandbox_init(profile: *const libc::c_char, flags: u64, error: *mut *mut libc::c_char) -> libc::c_int;
+        fn sandbox_free_error(error: *mut libc::c_char);
+    }
+    // fontdb reopens a font when laying out text. No project or home access.
+    let profile = cr#"(version 1)
+            (deny default)
+            (allow file-read* (subpath "/System/Library/Fonts") (subpath "/Library/Fonts"))"#;
+    let mut error = std::ptr::null_mut();
+    // SAFETY: the profile is a static C string. sandbox_init owns the error allocation.
+    unsafe {
+        let result = sandbox_init(profile.as_ptr(), 0, &mut error);
+        if !error.is_null() {
+            sandbox_free_error(error);
+        }
+        result == 0
+    }
+}
+
 /// What the app does when started with `FLAG`: reads one SVG from its input, writes the
 /// declared size (two numbers of four bytes) and the PNG to its output, and returns the exit
 /// code. It opens no window and reads nothing else.
 pub fn child() -> i32 {
     use std::io::{Read, Write};
+    #[cfg(target_os = "macos")]
+    if !sandbox() {
+        return 2;
+    }
+    // Enumerating system fonts temporarily maps large files. Measure the
+    // rendering allowance once that setup is over, before reading stdin.
+    let options = options();
+    if !limit_memory() {
+        return 2;
+    }
     let mut bytes = Vec::new();
     if std::io::stdin().take(MAX_FILE as u64 + 1).read_to_end(&mut bytes).is_err() {
         return 2;
     }
-    match render(&bytes) {
+    match render(&bytes, &options) {
         Ok(drawn) => {
             let mut out = std::io::stdout().lock();
             let head = [drawn.declared.0.to_le_bytes(), drawn.declared.1.to_le_bytes()].concat();
@@ -120,7 +184,11 @@ pub fn render_apart(scratch: &Path, bytes: &[u8]) -> Result<Rendered, Refused> {
     let input = hand_over().map_err(|_| Refused::Unreadable)?;
     let mut cmd = std::process::Command::new(program);
     cmd.arg(FLAG).env_clear().current_dir("/").stdin(input);
-    let out = crate::git::output_within(cmd, TIME).map_err(|_| Refused::Unreadable)?;
+    // Darwin's medium malloc zone can reserve more than the entire allowance
+    // for a single small allocation. Keep the allocator's reservations small.
+    #[cfg(target_os = "macos")]
+    cmd.env("MallocSpaceEfficient", "1");
+    let out = crate::git::capped_output(cmd, TIME, 8 + MAX_PNG).map_err(|_| Refused::Unreadable)?;
     match out.status.code() {
         Some(0) if out.stdout.len() > 8 => {
             let number = |at: usize| u32::from_le_bytes([out.stdout[at], out.stdout[at + 1], out.stdout[at + 2], out.stdout[at + 3]]);
@@ -135,6 +203,56 @@ pub fn render_apart(scratch: &Path, bytes: &[u8]) -> Result<Rendered, Refused> {
 mod tests {
     use super::*;
 
+    fn render(bytes: &[u8]) -> Result<Rendered, Refused> {
+        super::render(bytes, &options())
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn renderer_limits_are_enforced() {
+        // Never sandbox the test runner that owns the rest of the suite.
+        const PROBE: &str = "COOP_TEST_SVG_LIMITS";
+        if std::env::var_os(PROBE).is_none() {
+            let mut probe = std::process::Command::new(std::env::current_exe().unwrap());
+            probe.args(["--exact", "svg_picture::tests::renderer_limits_are_enforced"]).env(PROBE, "1");
+            assert_eq!(probe.status().unwrap().code(), Some(42));
+            return;
+        }
+        assert!(std::fs::File::open("/etc/hosts").is_ok());
+        assert!(sandbox());
+        assert!(limit_memory());
+        assert_eq!(std::fs::File::open("/etc/hosts").unwrap_err().kind(), std::io::ErrorKind::PermissionDenied);
+        assert_eq!(std::net::TcpListener::bind("127.0.0.1:0").unwrap_err().kind(), std::io::ErrorKind::PermissionDenied);
+        // SAFETY: an anonymous mapping with no fixed address, in this disposable process.
+        let map = unsafe {
+            libc::mmap(
+                std::ptr::null_mut(),
+                2 * MEMORY as usize,
+                libc::PROT_READ | libc::PROT_WRITE,
+                libc::MAP_ANON | libc::MAP_PRIVATE,
+                -1,
+                0,
+            )
+        };
+        assert_eq!(map, libc::MAP_FAILED);
+        assert_eq!(std::io::Error::last_os_error().raw_os_error(), Some(libc::ENOMEM));
+        std::process::exit(42);
+    }
+
+    #[test]
+    fn the_largest_incompressible_canvas_fits_the_pipe() {
+        let mut n = 1u32;
+        let canvas = image::RgbaImage::from_fn(1024, 1024, |_, _| {
+            n ^= n << 13;
+            n ^= n >> 17;
+            n ^= n << 5;
+            image::Rgba(n.to_le_bytes())
+        });
+        let mut png = std::io::Cursor::new(Vec::new());
+        canvas.write_to(&mut png, image::ImageFormat::Png).unwrap();
+        assert!(png.position() <= MAX_PNG);
+    }
+
     fn size(png: &[u8]) -> (u32, u32) {
         let (_, w, h) = crate::picture::measure(png.len() as u64, std::io::Cursor::new(png), u64::MAX).unwrap();
         (w, h)
@@ -147,7 +265,10 @@ mod tests {
     // An icon is enlarged, a poster is reduced, and both keep their shape and declared size.
     #[test]
     fn an_svg_is_rendered_to_a_bounded_picture() {
-        let icon = render(br##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="12"><rect width="24" height="12" fill="#ff0000"/></svg>"##).unwrap();
+        let icon = render(
+            br##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="12"><rect width="24" height="12" fill="#ff0000"/></svg>"##,
+        )
+        .unwrap();
         assert_eq!((icon.declared, size(&icon.png)), ((24, 12), (256, 128)));
         assert_eq!(pixel(&icon.png, 100, 60), [255, 0, 0, 255]);
         let poster = render(br#"<svg xmlns="http://www.w3.org/2000/svg" width="100000" height="50000"><rect width="100%" height="100%" fill="blue"/></svg>"#).unwrap();
@@ -171,7 +292,9 @@ mod tests {
         image::RgbaImage::from_pixel(8, 8, image::Rgba([255, 0, 0, 255])).write_to(&mut png, image::ImageFormat::Png).unwrap();
         std::fs::write(&secret, png.get_ref()).unwrap();
         let page = |href: &str| {
-            format!(r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="256" height="256"><image width="256" height="256" xlink:href="{href}"/></svg>"#)
+            format!(
+                r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="256" height="256"><image width="256" height="256" xlink:href="{href}"/></svg>"#
+            )
         };
         for href in [secret.to_str().unwrap().to_string(), format!("file://{}", secret.display())] {
             assert_eq!(pixel(&render(page(&href).as_bytes()).unwrap().png, 128, 128), [0, 0, 0, 0], "{href}");

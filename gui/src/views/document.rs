@@ -61,15 +61,16 @@ fn as_code(path: &str, text: &str) -> String {
     format!("{fence}{kind}\n{}\n{fence}\n", text.trim_end())
 }
 
-/// `text` as a page. `dir` is where its links lead from, or empty for none.
-pub fn page(shell: &Shell, place: usize, text: &str, dir: &str, cx: &mut Context<Shell>) -> Div {
+/// Links lead from the document's folder. Pictures must stay within the checkout
+/// when known, otherwise within that same folder.
+pub fn page(shell: &Shell, place: usize, text: &str, dir: &str, checkout: Option<&str>, cx: &mut Context<Shell>) -> Div {
     use std::hash::{Hash, Hasher};
     let text = plain(super::tasks::front_matter(text).1);
     let mut hash = std::collections::hash_map::DefaultHasher::new();
-    (&text, dir).hash(&mut hash);
+    (&text, dir, checkout).hash(&mut hash);
     let (key, version) = ((DOC_READERS, place), hash.finish());
-    let blocks = shell.blocks(key, version, &text, dir);
-    super::tasks::rich_view(shell, (key, version), &blocks, dir, None, None, false, cx)
+    let blocks = shell.blocks_in(key, version, &text, dir, checkout);
+    super::tasks::rich_view(shell, (key, version), &blocks, checkout.unwrap_or(dir), None, None, false, cx)
 }
 
 impl Shell {
@@ -121,8 +122,8 @@ impl Shell {
             .child(Self::close_sheet_button(cx));
         let page = match of.text.trim().is_empty() {
             true => div().type_base().text_color(theme::muted()).child("This file is empty"),
-            false if is_markdown(&of.path) => page(self, FILE, &of.text, dir, cx),
-            false => page(self, FILE, &as_code(&of.path, &of.text), "", cx),
+            false if is_markdown(&of.path) => page(self, FILE, &of.text, dir, None, cx),
+            false => page(self, FILE, &as_code(&of.path, &of.text), "", None, cx),
         };
         let body = div()
             .id("document-page")

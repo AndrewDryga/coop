@@ -546,6 +546,8 @@ thread_local! {
     /// A bare file name written after one, as in a list under "saved in docs/shots/", is looked
     /// for there. Set for the outermost parse only.
     static FOLDERS: std::cell::RefCell<Vec<std::path::PathBuf>> = const { std::cell::RefCell::new(Vec::new()) };
+    // Only a rendered checkout page has a link base below the project root.
+    static PAGE_ROOT: std::cell::RefCell<Option<std::path::PathBuf>> = const { std::cell::RefCell::new(None) };
 }
 
 /// The folders under `base` that `text` names with a slash: `docs/shots/`, `.agent/tmp/nav`.
@@ -598,12 +600,19 @@ fn is_file(path: &Path) -> bool {
 /// Cuts markdown into blocks. `base` is the project folder: a path that names a file in it
 /// becomes a link to that file.
 pub fn parse(text: &str, base: Option<&Path>) -> Vec<Block> {
+    parse_page(text, base, None)
+}
+
+/// A project page can name a picture above its own directory. Conversations
+/// keep the usual restriction on parent components.
+pub fn parse_page(text: &str, base: Option<&Path>, picture_root: Option<&Path>) -> Vec<Block> {
     /// Ends the outermost parse's record of files, also when the parse panics.
     struct Forget;
     impl Drop for Forget {
         fn drop(&mut self) {
             FILES.with_borrow_mut(|seen| *seen = None);
             FOLDERS.with_borrow_mut(Vec::clear);
+            PAGE_ROOT.set(None);
         }
     }
     let _forget = Forget;
@@ -611,6 +620,7 @@ pub fn parse(text: &str, base: Option<&Path>) -> Vec<Block> {
     if let Some(base) = base {
         FOLDERS.set(named_folders(text, base));
     }
+    PAGE_ROOT.set(picture_root.map(Path::to_path_buf));
     parse_blocks(text, base)
 }
 
@@ -923,7 +933,7 @@ fn pictures(line: &str, base: Option<&Path>) -> Option<Vec<(String, String)>> {
         rest = rest.strip_prefix('\\').unwrap_or(rest);
         let (caption, target, len) = link_at(rest.strip_prefix('!')?)
             .or_else(|| rest.strip_prefix("![](").and_then(|r| r.find(')').map(|end| ("", &r[..end], 3 + end + 1))))?;
-        let file = local(target, base).filter(|f| crate::model::is_image(f))?;
+        let file = link_path(target, base).filter(|f| crate::model::is_image(f))?;
         found.push((line_text(caption), file));
         rest = rest[1 + len..].trim_start();
     }
@@ -1474,6 +1484,25 @@ fn words(text: &str, flags: u16, link: Option<&str>, out: &mut Rich, base: Optio
     out.push(&plain, flags, None);
 }
 
+/// Only explicit links on a checkout page can traverse parent directories.
+/// Keep the original path so the picture reader still verifies the open file.
+fn link_path(path: &str, base: Option<&Path>) -> Option<String> {
+    if !path.split('/').any(|p| p == "..") {
+        return local(path, base);
+    }
+    if path.len() > 400 || Path::new(path).is_absolute() {
+        return None;
+    }
+    let file = base?.join(path);
+    PAGE_ROOT.with_borrow(|root| {
+        let root = root.as_ref()?;
+        if !file.starts_with(root) || !stays_inside(&file, root) || !is_file(&file) {
+            return None;
+        }
+        file.to_str().map(String::from)
+    })
+}
+
 /// A link's target that names a file here, with its line when it has one.
 fn file_target(target: &str, label: &str, base: Option<&Path>) -> Option<String> {
     // The line is written after the path as `:13`, `:13:5`, `#L13` or `#L13-L20`, or only in
@@ -1488,9 +1517,14 @@ fn file_target(target: &str, label: &str, base: Option<&Path>) -> Option<String>
     let named = parts.next().and_then(digits);
     let labelled = || label.trim_matches('`').split(':').nth(1).and_then(|part| part.parse::<u32>().ok());
     let line = named.or(mark).or_else(labelled).unwrap_or(1);
-    // A picture may sit anywhere on this Mac. Any other file opens only from the project folder.
-    let inside = |file: &str| base.is_some_and(|base| Path::new(file).starts_with(base) && stays_inside(Path::new(file), base));
-    local(path, base).filter(|file| crate::model::is_image(file) || inside(file)).map(|file| format!("file:{file}:{line}"))
+    // A chat picture can come from elsewhere on this Mac. A checkout page stays inside its project.
+    let inside = |file: &str| {
+        let file = Path::new(file);
+        PAGE_ROOT.with_borrow(|root| root.as_deref().or(base).is_some_and(|root| file.starts_with(root) && stays_inside(file, root)))
+    };
+    link_path(path, base)
+        .filter(|file| inside(file) || (crate::model::is_image(file) && PAGE_ROOT.with_borrow(Option::is_none)))
+        .map(|file| format!("file:{file}:{line}"))
 }
 
 /// `path` or `path:line` that names a file in the project folder, as a link target.
@@ -1771,6 +1805,35 @@ pub fn selftest() -> Vec<String> {
     );
     let _ = std::fs::remove_dir_all(&dir);
     failed
+}
+
+#[test]
+fn a_page_resolves_links_from_its_folder_and_pictures_within_the_checkout() {
+    let dir = std::env::temp_dir().join(format!("coop-page-{}", std::process::id()));
+    let root = dir.join("project");
+    let docs = root.join("docs");
+    std::fs::create_dir_all(&docs).unwrap();
+    std::fs::create_dir_all(root.join("assets")).unwrap();
+    std::fs::write(docs.join("notes.md"), "").unwrap();
+    std::fs::write(root.join("index.md"), "").unwrap();
+    std::fs::write(root.join("assets/icon.png"), "").unwrap();
+    std::fs::write(dir.join("outside.png"), "").unwrap();
+    std::os::unix::fs::symlink(dir.join("outside.png"), root.join("linked.png")).unwrap();
+    std::os::unix::fs::symlink(dir.join("outside.png"), docs.join("linked.png")).unwrap();
+    let page = |text: &str| parse_page(text, Some(&docs), Some(&root));
+    let text = "[notes](notes.md)\n\n![](../assets/icon.png)";
+    let blocks = page(text);
+    let [Block::Text(links), Block::Images(shots)] = &blocks[..] else { panic!("missing link or picture") };
+    assert!(links.links[0].1.ends_with("/docs/notes.md:1"));
+    assert_eq!(std::fs::canonicalize(&shots[0].1).unwrap(), root.join("assets/icon.png").canonicalize().unwrap());
+    let inline = page("See [index](../index.md) and ![icon](../assets/icon.png) but [outside](../../outside.png)");
+    assert!(matches!(&inline[..], [Block::Text(line)] if line.links.len() == 2));
+    let outside = page(&format!("See ![link](linked.png) and ![absolute]({})", dir.join("outside.png").display()));
+    assert!(matches!(&outside[..], [Block::Text(line)] if line.links.is_empty()));
+    for blocks in [page("![](../../outside.png)"), page("![](../linked.png)"), parse(text, Some(&docs))] {
+        assert!(!blocks.iter().any(|block| matches!(block, Block::Images(_))));
+    }
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]

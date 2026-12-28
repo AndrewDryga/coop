@@ -272,7 +272,7 @@ fn place(file: &std::fs::File) -> Option<PathBuf> {
 /// `root` is the folder the opened file must be in. The system names an open file by one of its
 /// names. When that name is outside `root` and the file has several names (hard links), the
 /// path is followed once more: the file is taken when the path still leads into `root` and to
-/// this same file. When the system gives no name, the folder check made before stands alone.
+/// this same file. Verify the same way when the system cannot name the opened file.
 fn read_checked(path: &Path, seen: Option<Seen>, root: Option<&Path>, most: u64) -> Result<(Measured, ImageFormat, Vec<u8>), Refused> {
     use rustix::fs::{Mode, OFlags};
     use std::io::Read;
@@ -288,11 +288,15 @@ fn read_checked(path: &Path, seen: Option<Seen>, root: Option<&Path>, most: u64)
     if meta.len() > MAX_FILE {
         return Err(Refused::TooLarge);
     }
-    if let (Some(root), Some(real)) = (root, place(&file))
-        && !real.starts_with(root)
-    {
-        let same = |at: PathBuf| at.starts_with(root) && std::fs::metadata(&at).is_ok_and(|m| (m.dev(), m.ino()) == (meta.dev(), meta.ino()));
-        if meta.nlink() < 2 || !std::fs::canonicalize(path).is_ok_and(same) {
+    if let Some(root) = root {
+        let inside = match place(&file) {
+            Some(at) if at.starts_with(root) => true,
+            Some(_) if meta.nlink() < 2 => false,
+            _ => std::fs::canonicalize(path).is_ok_and(|at| {
+                at.starts_with(root) && std::fs::metadata(at).is_ok_and(|m| (m.dev(), m.ino()) == (meta.dev(), meta.ino()))
+            }),
+        };
+        if !inside {
             return Err(Refused::Outside);
         }
     }
@@ -371,11 +375,17 @@ thread_local! {
     /// The folder a path was inside when `picture_in` last followed its links, and when that
     /// was: a frame asks for every picture it draws, and following the links of the path and of
     /// every folder each time is work done under the projects' lock. No folder: it was outside.
-    /// A folder the system gave no name for holds the opened file to nothing more.
-    static INSIDE: std::cell::RefCell<std::collections::HashMap<PathBuf, (std::time::Instant, Option<Option<PathBuf>>)>> = Default::default();
+    static INSIDE: std::cell::RefCell<std::collections::HashMap<(PathBuf, PathBuf), (std::time::Instant, Option<PathBuf>)>> = Default::default();
     /// What the window last asked GPUI to draw for each path, and the ones the file has changed
     /// under since: GPUI still holds what it decoded of those.
     static DRAWN: std::cell::RefCell<(std::collections::HashMap<Drawn, Shown>, Vec<Shown>)> = Default::default();
+}
+
+/// A rendered page can refer to pictures outside the changed files. Wait only for
+/// the ones the window has actually asked GPUI to decode.
+#[cfg(feature = "shots")]
+pub fn pending(cx: &mut gpui::App) -> usize {
+    DRAWN.with_borrow(|(drawn, _)| drawn.values().filter(|p| cx.has_asset::<Decode>(p) && cx.fetch_asset::<Decode>(p).is_none()).count())
 }
 
 /// How long `picture_in` trusts what it found about a path's folder.
@@ -467,40 +477,28 @@ pub fn drop_retired(cx: &mut gpui::App) {
     }
 }
 
-/// Whether a path is inside one of `roots` by its text and still inside that one once every
-/// symbolic link on the way is followed: what a file link is held to when it is clicked. With
-/// it, the folder as the system names an open one, when it does. `roots` is asked for only when
-/// the answer of the last second is not at hand.
-fn inside(path: &Path, roots: impl FnOnce() -> Vec<String>) -> Option<Option<PathBuf>> {
+/// Cache the folder check for this path and this root together. The same
+/// file can appear in a project page and a more narrowly scoped document.
+pub fn picture_in(path: &Path, root: &Path) -> Result<Picture, Refused> {
+    let key = (path.to_path_buf(), root.to_path_buf());
     let now = std::time::Instant::now();
-    if let Some(known) = INSIDE.with_borrow(|held| held.get(path).filter(|k| now.duration_since(k.0) < INSIDE_FOR).map(|k| k.1.clone())) {
-        return known;
-    }
-    let roots = roots();
-    let root = roots.iter().filter(|root| !root.is_empty() && path.starts_with(root)).find(|root| crate::markdown::stays_inside(path, Path::new(root)));
-    let found = root.map(|root| std::fs::File::open(root).ok().and_then(|folder| place(&folder)));
-    INSIDE.with_borrow_mut(|held| {
-        if held.len() >= 2048 {
-            held.clear();
-        }
-        held.insert(path.to_path_buf(), (now, found.clone()));
+    let known = INSIDE.with_borrow(|held| held.get(&key).filter(|k| now.duration_since(k.0) < INSIDE_FOR).map(|k| k.1.clone()));
+    let inside = known.unwrap_or_else(|| {
+        let found = if !root.as_os_str().is_empty() && path.starts_with(root) {
+            std::fs::canonicalize(root).ok().filter(|folder| std::fs::canonicalize(path).is_ok_and(|at| at.starts_with(folder)))
+        } else {
+            None
+        };
+        INSIDE.with_borrow_mut(|held| {
+            if held.len() >= 2048 {
+                held.clear();
+            }
+            held.insert(key, (now, found.clone()));
+        });
+        found
     });
-    found
-}
-
-/// `picture` for one an agent named: it must also be inside one of the folders the app works
-/// in, links followed. The file the decoder opens is held to that folder too, not only the
-/// path: a link changed after the folder was looked at leads to a file that is somewhere else,
-/// and that file is not decoded.
-pub fn picture_in(path: &Path, roots: impl FnOnce() -> Vec<String>) -> Result<Picture, Refused> {
-    let Some(root) = inside(path, roots) else { return Err(if path.exists() { Refused::Outside } else { Refused::Missing }) };
-    shown(path, root)
-}
-
-/// `measured` for a picture an agent named, as `picture_in`.
-#[cfg(test)]
-pub fn check_in(path: &Path, roots: impl FnOnce() -> Vec<String>) -> Result<Measured, Refused> {
-    picture_in(path, roots).map(|p| p.measured)
+    let Some(folder) = inside else { return Err(if path.exists() { Refused::Outside } else { Refused::Missing }) };
+    shown(path, Some(folder))
 }
 
 /// Takes a picture's pixels out of what its message may still show (`MESSAGE_PIXELS` at the
@@ -514,12 +512,6 @@ pub fn within(left: &mut u64, picture: Result<Measured, Refused>) -> Option<Refu
         }
         Err(why) => Some(why),
     }
-}
-
-/// For a test: forgets what `check_in` found, as a second's wait does.
-#[cfg(test)]
-fn forget_inside() {
-    INSIDE.with_borrow_mut(|held| held.clear());
 }
 
 #[cfg(test)]
@@ -839,31 +831,31 @@ mod tests {
         std::fs::write(other.join("secret.png"), png(9, 9)).unwrap();
         let link = project.join("shown.png");
         std::os::unix::fs::symlink(project.join("shots/in.png"), &link).unwrap();
-        let roots = vec![project.to_string_lossy().to_string()];
-        let first = picture_in(&link, || roots.clone()).unwrap();
+        let first = picture_in(&link, &project).unwrap();
         assert_eq!(read_shown(&first.shown).map(|i| i.bytes().len()).ok(), Some(png(8, 8).len()));
         // Within the second the folder check is trusted for, the link is pointed outside. The
         // window asks GPUI for the file now at the path, held to the folder: the file that is
         // opened is somewhere else, and is not decoded.
         std::fs::remove_file(&link).unwrap();
         std::os::unix::fs::symlink(other.join("secret.png"), &link).unwrap();
-        let moved = picture_in(&link, || panic!("asked for the folders again")).unwrap();
+        let moved = picture_in(&link, &project).unwrap();
         assert_eq!(read_shown(&moved.shown).err(), Some(Refused::Outside));
         // The same for a folder on the way.
         let inner = project.join("shots/in.png");
-        let _ = picture_in(&inner, || roots.clone()).unwrap();
+        let _ = picture_in(&inner, &project).unwrap();
         std::fs::rename(project.join("shots"), project.join("was")).unwrap();
         std::os::unix::fs::symlink(&other, project.join("shots")).unwrap();
         std::fs::write(other.join("in.png"), png(9, 9)).unwrap();
-        let moved = picture_in(&inner, || panic!("asked for the folders again")).unwrap();
+        let moved = picture_in(&inner, &project).unwrap();
         assert_eq!(read_shown(&moved.shown).err(), Some(Refused::Outside));
         // A file of the project that has another name elsewhere (a hard link) is the project's
         // own under whichever name the system gives: the path still leads to it, inside.
         std::fs::write(project.join("linked.png"), png(8, 8)).unwrap();
         std::fs::hard_link(project.join("linked.png"), other.join("alias.png")).unwrap();
-        let linked = picture_in(&project.join("linked.png"), || roots.clone()).unwrap();
+        let linked = picture_in(&project.join("linked.png"), &project).unwrap();
         assert!(read_shown(&linked.shown).is_ok());
-        // With no folder to hold it to (the system named none), the folder check stands alone.
+        assert_eq!(linked.shown.root, Some(project.canonicalize().unwrap()));
+        // A picture the app itself kept has no checkout root.
         assert!(read_shown(&Shown { root: None, ..linked.shown.clone() }).is_ok());
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -898,8 +890,7 @@ mod tests {
         std::os::unix::fs::symlink(other.join("secret.png"), project.join("shots/link.png")).unwrap();
         std::os::unix::fs::symlink(&other, project.join("away")).unwrap();
         std::os::unix::fs::symlink(project.join("shots/in.png"), project.join("near.png")).unwrap();
-        let roots = vec![String::new(), project.to_string_lossy().to_string()];
-        let seen = |path: PathBuf| check_in(&path, || roots.clone()).map(|m| m.size);
+        let seen = |path: PathBuf| picture_in(&path, &project).map(|p| p.measured.size);
         assert_eq!(seen(project.join("shots/in.png")), Ok((8, 8)));
         // A link that stays in the folder is the project's own picture.
         assert_eq!(seen(project.join("near.png")), Ok((8, 8)));
@@ -908,13 +899,12 @@ mod tests {
         assert_eq!(seen(project.join("away/secret.png")), Err(Refused::Outside));
         assert_eq!(seen(project.join("shots/../../other/secret.png")), Err(Refused::Outside));
         assert_eq!(seen(project.join("shots/none.png")), Err(Refused::Missing));
-        // With no folder to hold it to, nothing an agent names is shown.
-        forget_inside();
-        assert_eq!(check_in(&project.join("shots/in.png"), Vec::new), Err(Refused::Outside));
-        // What was found is kept for a moment, so a frame does not follow every link again.
-        assert_eq!(check_in(&project.join("shots/in.png"), || panic!("asked for the folders again")), Err(Refused::Outside));
-        forget_inside();
-        assert_eq!(seen(project.join("shots/in.png")), Ok((8, 8)));
+        // A cached result cannot pass a narrower root or deny the project version.
+        let file = project.join("shots/in.png");
+        for root in [Path::new(""), &other] {
+            assert_eq!(picture_in(&file, root).err(), Some(Refused::Outside));
+        }
+        assert_eq!(seen(file), Ok((8, 8)));
         let _ = std::fs::remove_dir_all(&root);
     }
 }

@@ -634,19 +634,29 @@ fn plain_git() -> Command {
 }
 
 /// Runs a command that should take a moment, stopping it after `limit`.
-pub(crate) fn output_within(mut cmd: Command, limit: Duration) -> std::io::Result<std::process::Output> {
+pub(crate) fn output_within(cmd: Command, limit: Duration) -> std::io::Result<std::process::Output> {
+    capped_output(cmd, limit, u64::MAX)
+}
+
+/// Reject a long reply without buffering the rest or waiting for the writer to exit.
+pub(crate) fn capped_output(mut cmd: Command, limit: Duration, max: u64) -> std::io::Result<std::process::Output> {
     let mut child = cmd.stdout(Stdio::piped()).stderr(Stdio::null()).spawn()?;
-    let mut pipe = child.stdout.take().expect("piped stdout");
+    let pipe = child.stdout.take().expect("piped stdout");
     let (send, recv) = std::sync::mpsc::sync_channel(1);
     std::thread::spawn(move || {
         let mut data = Vec::new();
-        let result = pipe.read_to_end(&mut data).map(|_| data);
+        let result = pipe.take(max.saturating_add(1)).read_to_end(&mut data).map(|_| data);
         let _ = send.send(result);
     });
     // Wait for output without polling a slow network command. The same
     // deadline covers a child that closes stdout before exiting.
     let started = Instant::now();
     if let Ok(stdout) = recv.recv_timeout(limit) {
+        if stdout.as_ref().is_ok_and(|bytes| bytes.len() as u64 > max) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "Command output too large"));
+        }
         loop {
             if let Some(status) = child.try_wait()? {
                 return Ok(std::process::Output { status, stdout: stdout?, stderr: Vec::new() });

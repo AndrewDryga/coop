@@ -2,8 +2,8 @@
 name: desktop-diff-pictures
 description: how the desktop app draws changed pictures, SVG files and rendered Markdown in a diff, and the limits each byte passes first
 subsystem: gui
-sources: [gui/src/views/document.rs, gui/src/picture.rs, gui/src/svg_picture.rs, gui/src/views/checkout/feed.rs, gui/src/git/checkout.rs, gui/src/housekeeping.rs]
-updated: 2026-12-27
+sources: [gui/src/views/document.rs, gui/src/picture.rs, gui/src/svg_picture.rs, gui/src/views/checkout/feed.rs, gui/src/git/checkout.rs, gui/src/housekeeping.rs, gui/src/markdown.rs, gui/tests/svg_child.rs]
+updated: 2026-12-28
 ---
 
 Review → Uncommitted changes draws a changed picture under its "Binary file" note
@@ -34,15 +34,22 @@ path across refreshes. A comment or a hunk jump on the file switches it back to 
 (`Feed::unrender`), because both point at diff lines. A comment being written on a rendered or
 folded file shows above the list, as it already did for a folded one.
 
+The page resolves relative links from the file’s folder. Only a page with a checkout root can
+follow a parent component, and the destination must resolve inside that root. A picture cache
+entry includes the root that allowed it. The decoder checks the opened file again.
+
 Traps:
 
 - An SVG is untrusted. Never hand one to `gpui::img` or `gpui::svg` by path: GPUI parses with
   usvg's default options, which open any local path an `<image href>` names and unpack a
   compressed file of any size. `svg_picture::render` refuses both and takes an embedded picture
   only through `picture::measure`.
-- The SVG is rendered in a child process (this program started with `--render-svg`, no
-  environment, stopped after 5 seconds), because nesting can make rendering run without end.
-  `cargo test` cannot exercise the child: the test binary is not the app. Check it with a `--shot`.
+- The SVG child runs with a five-second deadline. On macOS it denies access by default,
+  permits system fonts, and uses the space-efficient allocator. After loading fonts it limits
+  additional address space to 192 MiB before reading the SVG. The shared cache already occupies
+  hundreds of GiB of virtual space on some Macs. The parent bounds the reply by the PNG encoder’s
+  maximum and eight dimension bytes. `cargo test --test svg_child` runs the actual app on text
+  and deeply nested layers. A separate subprocess test checks denied file, socket and memory calls.
 - `screenshot_tile` puts a mark under the picture, which shows through a transparent picture.
   Diff pictures use `picture_tile` without the mark.
 - Screenshot steps in `COOP_GUI_TASKS` run before the changed files load. To press something in
@@ -54,6 +61,8 @@ Traps:
   copy, and the app never runs Git in a fork folder.
 
 ## Changelog
+
+- 2026-12-28: documented the renderer limits and the separate link base and picture root.
 
 - 2026-12-27: created with the picture, earlier version, ICO and BMP, SVG and rendered Markdown work.
 - 2026-12-27: after review: a kept picture's folder is named by the whole SHA-256, each write uses its own part file, a rendered file answers no diff row, page places are 1024 apart, an SVG Git calls binary draws once.

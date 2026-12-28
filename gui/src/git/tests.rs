@@ -956,6 +956,13 @@ fn bounded_commands_drain_large_outputs_and_time_out_with_or_without_stdout() {
     let output = output_within(cmd, Duration::from_secs(5)).unwrap();
     assert!(output.status.success());
     assert_eq!(output.stdout.len(), 200_000);
+    let capped = |script: &str| {
+        let mut cmd = Command::new("/bin/sh");
+        cmd.args(["-c", script]);
+        capped_output(cmd, Duration::from_secs(2), 4)
+    };
+    assert_eq!(capped("printf 1234").unwrap().stdout, b"1234");
+    assert_eq!(capped("printf 12345; exec /bin/sleep 5").unwrap_err().kind(), std::io::ErrorKind::InvalidData);
     for script in ["exec /bin/sleep 5", "exec 1>&-; exec /bin/sleep 5"] {
         let mut cmd = Command::new("/bin/sh");
         cmd.args(["-c", script]);
