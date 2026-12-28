@@ -4823,13 +4823,14 @@ func TestRunScopesSidecarsBesideAnotherRecordedBox(t *testing.T) {
 
 	dir := t.TempDir()
 	recorder := filepath.Join(dir, "runtime-args")
-	discovered := filepath.Join(dir, "ports-discovered")
+	started := filepath.Join(dir, "services-started")
 	shim := filepath.Join(dir, "rt")
 	script := "#!/bin/sh\n" +
 		"echo \"$@\" >> " + strconv.Quote(recorder) + "\n" +
 		"case \"$*\" in\n" +
 		"  *\"config --services\"*) printf '%s\\n' db ;;\n" +
-		"  *\"config --format json\"*) touch " + strconv.Quote(discovered) + "; printf '%s\\n' '{\"services\":{\"db\":{\"expose\":[\"5432\"]}}}' ;;\n" +
+		"  *\"config --format json\"*) printf '%s\\n' '{\"services\":{\"db\":{\"expose\":[\"5432\"]}}}' ;;\n" +
+		"  *\"up -d --wait\"*) touch " + strconv.Quote(started) + " ;;\n" +
 		"esac\n"
 	if err := os.WriteFile(shim, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
@@ -4849,7 +4850,7 @@ func TestRunScopesSidecarsBesideAnotherRecordedBox(t *testing.T) {
 		_, _ = Run(cfg, runtime.Runtime{Name: shim}, spec)
 		close(done)
 	}()
-	wait.ForFile(t, discovered)
+	wait.ForFile(t, started) // a stop before this keeps the services from starting at all
 	cancel()
 	<-done
 
