@@ -1495,7 +1495,7 @@ func TestMergeRecoversInterruptedRebase(t *testing.T) {
 		}
 	})
 
-	t.Run("an abort that fails surfaces the manual recovery", func(t *testing.T) {
+	t.Run("state in the fork's own git dir surfaces the manual recovery", func(t *testing.T) {
 		if _, err := exec.LookPath("git"); err != nil {
 			t.Skip("git not available")
 		}
@@ -1504,14 +1504,14 @@ func TestMergeRecoversInterruptedRebase(t *testing.T) {
 		if err != nil {
 			t.Fatalf("forkspace.Setup: %v", err)
 		}
-		// State git itself cannot abort: an am-backend directory with no rebase behind it.
+		// State co:op does not run Git against: it is not in co:op's own view of the fork.
 		if err := os.Mkdir(filepath.Join(ws, ".git", "rebase-apply"), 0o755); err != nil {
 			t.Fatal(err)
 		}
 		c := &Control{cfg: &config.Config{}}
 		if err := c.rebaseForkOntoParent(repo, ws, "perf", forkspace.GitOut(repo, "rev-parse", "HEAD"), nil); err == nil ||
-			!strings.Contains(err.Error(), "could not abort") || !strings.Contains(err.Error(), ws) {
-			t.Fatalf("failed abort = %v, want a loud error carrying git's reason and the manual recovery", err)
+			!strings.Contains(err.Error(), "has a rebase in progress") || !strings.Contains(err.Error(), ForkGitCommand(ws, "rebase", "--abort")) {
+			t.Fatalf("merge over a rebase co:op did not start = %v, want the manual recovery", err)
 		}
 	})
 }

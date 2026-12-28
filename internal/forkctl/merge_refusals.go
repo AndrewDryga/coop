@@ -64,6 +64,7 @@ func mergeRefusal(err error) *ui.UsageError {
 	var start *gateStartError
 	var tracked *forkTrackedChangesError
 	var activity *forkspace.ForkActivityError
+	var rebase *rebaseFailedError
 	var block *ui.UsageError
 	switch {
 	case errors.As(err, &start) && start.interrupted():
@@ -79,6 +80,8 @@ func mergeRefusal(err error) *ui.UsageError {
 			[2]string{"Open the fork:", "coop fork open " + tracked.name})
 	case errors.As(err, &activity):
 		return forkBusyBlock(activity)
+	case errors.As(err, &rebase):
+		return rebase.block()
 	case errors.As(err, &block):
 		return block
 	}

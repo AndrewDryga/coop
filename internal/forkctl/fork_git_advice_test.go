@@ -102,11 +102,17 @@ func TestForkGitAdviceIsHardenedAtEverySite(t *testing.T) {
 	t.Run("merge commits", func(t *testing.T) {
 		want(t, rows(t, MergeCommitsError(ws, "f", onto, nil, "")), hardenedPrefix(ws)+"rebase "+onto+" && coop fork f --loop")
 	})
-	t.Run("merge rebase failed", func(t *testing.T) {
-		msg := (&rebaseFailedError{name: "f", branch: "main", ws: ws, onto: onto}).Error()
-		if !strings.Contains(msg, hardenedPrefix(ws)+"rebase "+onto+" f") || !strings.Contains(msg, forkGitDrivers) || strings.Contains(msg, "cd ") {
-			t.Errorf("rebase failure advice = %q", msg)
+	// The one-line form, which a log keeps, still says what the flags leave on.
+	line := func(t *testing.T, err error) {
+		t.Helper()
+		if msg := err.Error(); !strings.Contains(msg, forkGitDrivers) || strings.Contains(msg, "cd ") {
+			t.Errorf("advice in one line = %q", msg)
 		}
+	}
+	t.Run("merge rebase failed", func(t *testing.T) {
+		line(t, &rebaseFailedError{name: "f", branch: "main", ws: ws, onto: onto})
+		want(t, rows(t, mergeRefusal(&rebaseFailedError{name: "f", branch: "main", ws: ws, onto: onto, conflicts: []string{"a.txt"}})),
+			hardenedPrefix(ws)+"rebase "+onto+" f", continueRebase)
 	})
 
 	t.Run("rebase in the fork's own git dir", func(t *testing.T) {
@@ -118,9 +124,16 @@ func TestForkGitAdviceIsHardenedAtEverySite(t *testing.T) {
 		want(t, rows(t, err), hardenedPrefix(repo)+"status", hardenedPrefix(repo)+"rebase --abort",
 			hardenedPrefix(repo)+"add -u && "+hardenedPrefix(repo)+"rebase --continue")
 		err = recoverInterruptedRebase(repo, repo, "main")
-		if err == nil || !strings.Contains(err.Error(), hardenedPrefix(repo)+"status; "+hardenedPrefix(repo)+"rebase --abort") ||
-			!strings.Contains(err.Error(), forkGitDrivers) {
-			t.Errorf("interrupted rebase advice = %v", err)
+		line(t, err)
+		want(t, rows(t, err), hardenedPrefix(repo)+"status", hardenedPrefix(repo)+"rebase --abort")
+	})
+	t.Run("a locked index", func(t *testing.T) {
+		repo := initRepo(t)
+		writeTaskFile(t, filepath.Join(repo, ".git", "index.lock"), "")
+		err := checkForkOperation(repo, "main")
+		want(t, rows(t, err), hardenedPrefix(repo)+"status")
+		if block := mergeRefusal(err); block == nil || strings.Contains(block.Headline+block.Cause, "core.hooksPath") {
+			t.Errorf("the refusal's sentence holds the git command: %#v", block)
 		}
 	})
 	t.Run("off its branch", func(t *testing.T) {

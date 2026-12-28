@@ -1253,8 +1253,31 @@ type rebaseFailedError struct {
 	cause                  error
 }
 
-func (e *rebaseFailedError) Error() string {
-	return fmt.Sprintf("%s: rebase onto %s failed (conflicts or signing) — fix it in the fork (%s), then re-run. %s", e.name, e.branch, ForkGitCommand(e.ws, "rebase", e.onto, e.name), forkGitDrivers)
+func (e *rebaseFailedError) Error() string { return e.block().Error() }
+
+func (e *rebaseFailedError) block() *ui.UsageError {
+	onto := parentBranchWords(e.branch)
+	again := "coop fork merge " + e.name
+	byHand := [][2]string{
+		{"Rebase it by hand:", ForkGitCommand(e.ws, "rebase", e.onto, e.name)},
+		{"After resolving conflicts, continue:", continueRebaseCommand(e.ws)},
+		ForkGitDrivers,
+		{"Then merge it:", again},
+	}
+	switch {
+	case len(e.conflicts) > 0:
+		return ui.CommandFailed("Fork "+e.name+"'s commits conflict with "+onto,
+			"They conflict in "+fileList(e.conflicts)+". Nothing was merged.", byHand...)
+	case e.signing:
+		return ui.CommandFailed("Fork "+e.name+"'s commits could not be signed onto "+onto,
+			"Git stopped while signing them. Its output is above. Nothing was merged.",
+			[2]string{"Fix the signing, then merge again:", again})
+	}
+	cause := "Git stopped the rebase. Nothing was merged."
+	if e.cause != nil {
+		cause += "\n" + ui.SafeInline(e.cause.Error())
+	}
+	return ui.CommandFailed("Fork "+e.name+"'s commits could not be rebased onto "+onto, cause, byHand...)
 }
 
 // leftoverRebaseState returns the state directory of an unfinished rebase in ws, or "". Git keeps it
@@ -1294,11 +1317,24 @@ func rebaseStateAt(merge string) string {
 	return ""
 }
 
+// forkGitError is Git's own error in a fork, drawn as block: the command that helps carries the many
+// flags that keep the fork's hooks off, so it needs a line of its own.
+type forkGitError struct {
+	block *ui.UsageError
+	cause error
+}
+
+func (e *forkGitError) Error() string   { return e.block.Error() }
+func (e *forkGitError) Unwrap() []error { return []error{e.block, e.cause} }
+
 // A clean staging area is possible halfway through a Git operation.
 // Only Coop's private rebase state belongs to the recovery path.
 func checkForkOperation(ws, name string) error {
 	if err := forkspace.CheckGitPublication(ws); err != nil {
-		return fmt.Errorf("%s: %w. Check the fork with %s and finish the operation before retrying", name, err, ForkGitCommand(ws, "status"))
+		return &forkGitError{cause: err, block: ui.CommandFailed("Fork "+name+" has an unfinished Git operation",
+			ui.SafeInline(err.Error())+".",
+			[2]string{"Check the fork:", ForkGitCommand(ws, "status")}, ForkGitDrivers,
+			[2]string{"", "Finish the operation, then try again."})}
 	}
 	return nil
 }
@@ -1310,7 +1346,9 @@ func checkForkOperation(ws, name string) error {
 // outcomes are loud: what was found and what was done, or who owns it and how to stop them.
 func recoverInterruptedRebase(repo, ws, name string) error {
 	if dir := untrustedRebaseState(ws); dir != "" {
-		return fmt.Errorf("%s: could not abort the unfinished rebase in %s: its state (%s) is in the fork's own git dir, which co:op does not run checkouts against — finish it by hand (%s; %s), then re-run the merge. %s", name, ws, filepath.Base(dir), ForkGitCommand(ws, "status"), ForkGitCommand(ws, "rebase", "--abort"), forkGitDrivers)
+		return ui.CommandFailed("Fork "+name+" has a rebase in progress",
+			"Its state ("+filepath.Base(dir)+") is in the fork's own git dir, which co:op does not run Git against. Nothing was merged.",
+			unfinishedRebaseRows(ws, [2]string{"Then merge it:", "coop fork merge " + name})...)
 	}
 	if err := checkForkOperation(ws, name); err != nil {
 		return err
@@ -1329,7 +1367,11 @@ func recoverInterruptedRebase(repo, ws, name string) error {
 	ui.Warn("fork %s has an unfinished rebase (%s) from an interrupted land — aborting it to recover the worktree", name, filepath.Base(dir))
 	// forkspace.GitOutErr, not forkspace.GitRun: git's own stderr is the only explanation a human gets for a failed abort.
 	if _, err := forkspace.GitOutErr(ws, "rebase", "--abort"); err != nil {
-		return fmt.Errorf("%s: could not abort the unfinished rebase in %s: %w — finish it by hand (%s; %s), then re-run the merge. %s", name, filepath.Base(dir), err, ForkGitCommand(ws, "status"), ForkGitCommand(ws, "rebase", "--abort"), forkGitDrivers)
+		return &forkGitError{cause: err, block: ui.CommandFailed("co:op could not abort fork "+name+"'s interrupted rebase",
+			ui.SafeInline(err.Error()),
+			[2]string{"See where it stopped:", ForkGitCommand(ws, "status")},
+			[2]string{"Abort it by hand:", ForkGitCommand(ws, "rebase", "--abort")}, ForkGitDrivers,
+			[2]string{"Then merge it:", "coop fork merge " + name})}
 	}
 	ui.Detail("aborted the unfinished rebase; %s is back on its branch", name)
 	return nil
