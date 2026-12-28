@@ -133,6 +133,60 @@ func TestAsdfDockerfileFitsThePinnedToolchain(t *testing.T) {
 	}
 }
 
+// asdf install exits 1 for a "system" or "path:" version, and asdf plugin add refuses the carriage
+// return a CRLF file leaves on its blank lines. Either stopped the build of a .tool-versions that
+// works on its owner's computer, so the install step drops both. The step runs here as rendered,
+// with an asdf that records what it is asked for.
+func TestAsdfDockerfileInstallsOnlyWhatAsdfCanInstall(t *testing.T) {
+	for name, tc := range map[string]struct {
+		toolVersions  string
+		plugins, pins string
+		wantPackages  bool
+	}{
+		"exact versions":     {"golang 1.26.5\npython 3.12.4 3.11.9\n", "golang python", "golang 1.26.5\npython 3.12.4 3.11.9\n", true},
+		"system tools":       {"python system\nnodejs 24.1.0\n", "nodejs", "nodejs 24.1.0\n", false},
+		"a system fallback":  {"python 3.12.4 system\n", "python", "python 3.12.4\n", true},
+		"a path on the host": {"elixir path:~/src/elixir\nerlang ref:master\n", "erlang", "erlang ref:master\n", true},
+		"CRLF line ends":     {"# tools\r\n\r\ngolang 1.26.5\r\n", "golang", "golang 1.26.5\n", false},
+		"comments":           {"golang 1.26.5 # go.mod\n  # python 3.12.4\nkubectl 1.30.0#x\n", "golang kubectl", "golang 1.26.5\nkubectl 1.30.0\n", false},
+		"nothing pinned":     {"# nothing yet\n", "", "", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dockerfile, err := ToolchainDockerfile([]byte(tc.toolVersions))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := strings.Contains(dockerfileInstructions(dockerfile), "build-essential"); got != tc.wantPackages {
+				t.Errorf("build packages installed = %v, want %v:\n%s", got, tc.wantPackages, dockerfile)
+			}
+			_, step, _ := strings.Cut(dockerfile, "RUN cd /home/node ")
+			step, _, _ = strings.Cut(step, "\n\n")
+			home, bin := t.TempDir(), t.TempDir()
+			if err := os.WriteFile(filepath.Join(home, ".tool-versions"), []byte(tc.toolVersions), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			for tool, body := range map[string]string{"asdf": `[ "$1" = plugin ] && printf '%s\n' "$3" >> plugins; exit 0`, "nproc": "echo 1", "mix": "exit 0"} {
+				if err := os.WriteFile(filepath.Join(bin, tool), []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			cmd := exec.Command("sh", "-c", "true "+step)
+			cmd.Dir = home
+			cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("install step: %v\n%s", err, out)
+			}
+			plugins, _ := os.ReadFile(filepath.Join(home, "plugins"))
+			if got := strings.Join(strings.Split(strings.TrimSuffix(string(plugins), "\n"), "\n"), " "); got != tc.plugins {
+				t.Errorf("plugins added = %q, want %q", got, tc.plugins)
+			}
+			if got, err := os.ReadFile(filepath.Join(home, ".tool-versions")); err != nil || string(got) != tc.pins {
+				t.Errorf("asdf install read %q (%v), want %q", got, err, tc.pins)
+			}
+		})
+	}
+}
+
 // dockerfileInstructions strips comment lines so an assertion about what the image INSTALLS
 // can't be satisfied (or defeated) by the template's explanatory prose.
 func dockerfileInstructions(dockerfile string) string {

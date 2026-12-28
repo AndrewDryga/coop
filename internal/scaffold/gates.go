@@ -542,6 +542,15 @@ func (e ToolVersionsUnreadable) Unwrap() error { return e.Err }
 // FIFO, a device or a link there, so it reads only a regular file of at most 1 MiB, without
 // waiting, and refuses anything else with a message naming .tool-versions.
 func toolVersions(repo string) (map[string]bool, error) {
+	data, err := readToolVersions(repo)
+	if err != nil {
+		return nil, err
+	}
+	return parseToolVersions(data), nil
+}
+
+// readToolVersions is the bytes of the repo's .tool-versions, none when it has no such file.
+func readToolVersions(repo string) ([]byte, error) {
 	root, err := os.OpenRoot(repo)
 	if err != nil {
 		return nil, fmt.Errorf("open scaffold root %s: %w", repo, err)
@@ -549,11 +558,11 @@ func toolVersions(repo string) (map[string]bool, error) {
 	defer root.Close()
 	data, err := readRegular(root, ".tool-versions", ".tool-versions")
 	if errors.Is(err, os.ErrNotExist) {
-		return map[string]bool{}, nil
+		return nil, nil
 	} else if err != nil {
 		return nil, ToolVersionsUnreadable{err}
 	}
-	return parseToolVersions(data), nil
+	return data, nil
 }
 
 // parseToolVersions names the tools a .tool-versions file pins, lowercased.
@@ -562,6 +571,21 @@ func parseToolVersions(data []byte) map[string]bool {
 	for _, line := range strings.Split(string(data), "\n") {
 		f := strings.Fields(line)
 		if len(f) > 0 && !strings.HasPrefix(f[0], "#") {
+			out[strings.ToLower(f[0])] = true
+		}
+	}
+	return out
+}
+
+// installedTools names the tools in a .tool-versions that the box image installs, lowercased: those
+// with a version other than "system" or a "path:", which name a tool on the host. The asdf Dockerfile
+// drops the same entries before it installs.
+func installedTools(data []byte) map[string]bool {
+	out := map[string]bool{}
+	for line := range strings.Lines(string(data)) {
+		line, _, _ = strings.Cut(line, "#")
+		f := strings.Fields(line)
+		if len(f) > 1 && slices.ContainsFunc(f[1:], func(v string) bool { return v != "system" && !strings.HasPrefix(v, "path:") }) {
 			out[strings.ToLower(f[0])] = true
 		}
 	}

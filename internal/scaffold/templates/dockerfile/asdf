@@ -9,10 +9,13 @@ FROM ${COOP_BASE_IMAGE}
 ENV PATH="/opt/coop/bin:/home/node/.asdf/shims:${PATH}"@TOOLCHAIN_ENV@
 
 # Install the tool versions declared by the project.
-# Installation failures stop the build.
+# Installation failures stop the build. A "system" or "path:" version names a tool on your computer,
+# which asdf refuses to install, so the box leaves it out and uses its own copy when it has one.
 COPY --chown=node:node .tool-versions /home/node/.tool-versions
 RUN cd /home/node \
- && awk 'NF && $1 !~ /^#/ {print $1}' .tool-versions | while read -r tool; do asdf plugin add "$tool" || exit 1; done \
+ && awk '{sub(/#.*/, ""); gsub(/\r/, ""); line=$1; for (i=2; i<=NF; i++) if ($i != "system" && $i !~ /^path:/) line=line " " $i; if (line != $1) print line}' .tool-versions > .tool-versions.box \
+ && mv .tool-versions.box .tool-versions \
+ && awk '{print $1}' .tool-versions | while read -r tool; do asdf plugin add "$tool" || exit 1; done \
  && MAKEFLAGS="-j$(nproc)" asdf install \
  && asdf reshim@TOOLCHAIN_SEED@
 

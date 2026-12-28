@@ -280,11 +280,11 @@ func initDockerfile(repo, stack string) (string, error) {
 		// guessing which directory it was expected in when init ran from a subdirectory.
 		return "", fmt.Errorf("%s does not exist", toolVersionsPath)
 	}
-	tools, err := toolVersions(repo)
+	data, err := readToolVersions(repo)
 	if err != nil {
 		return "", err
 	}
-	return asdfDockerfile(tools)
+	return ToolchainDockerfile(data)
 }
 
 // CheckStack validates a --stack argument and its prerequisites without writing or printing

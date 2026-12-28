@@ -945,8 +945,9 @@ coop build              # the image for the project's network mode
 ```
 
 The generated Dockerfile installs the exact versions in `.tool-versions`, so keep the versions
-there and don't repeat them in the Dockerfile. For a different setup, write an `.agent/Dockerfile`
-that meets [the box contract](#the-box-contract).
+there and don't repeat them in the Dockerfile. It leaves out a `system` or `path:` version, which
+names a tool on your computer: with `python system`, the box runs its own Python. For a
+different setup, write an `.agent/Dockerfile` that meets [the box contract](#the-box-contract).
 
 When the box needs a new system package, add it to the Dockerfile's `apt-get install` step. The
 generated file has that step, or a comment that marks where it goes. For a `.tool-versions` that lists

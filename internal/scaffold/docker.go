@@ -71,7 +71,7 @@ const ToolchainDockerignore = "# The box image installs tools. The project's fil
 // `coop init --stack asdf` writes. Coop builds it itself for a project that has a .tool-versions
 // and no box Dockerfile, so the tools live in an image no box can change.
 func ToolchainDockerfile(toolVersions []byte) (string, error) {
-	return asdfDockerfile(parseToolVersions(toolVersions))
+	return asdfDockerfile(installedTools(toolVersions))
 }
 
 // asdfDockerfile renders the asdf box image for the tools this repo pins. Unknown tools are fine
