@@ -538,7 +538,19 @@ change and `coop approve` has no answer for yet), `checks`
 (`configured`, and `list`: the `name` and `command` of each check a merge runs, in run order) and
 `accounts` (the `coop credentials --json` document). A part that could not be read is left out and
 named in `problems`. Account usage is not in it, because reading it takes seconds. The document
-has `"version": 2`.
+also has its `version`, 2, the project's folder as `project`, and `generated_at`.
+
+For what `coop up` can start, `auto_services` is true when a `uses:` dependency has `start: auto`, and
+`auto_service_projects` lists the projects it starts. `dev_server` is true when
+[`serve:`](box.md#running-the-dev-server-yourself) names a command. `serve_ports` lists the ports under `serve:`: each has its `port`
+in the box, the `host` port co:op publishes it on, its `name` and its `scheme`. A run's
+`published_ports`, below, say which are open now.
+
+When the Mac app reads the document, it also has `secrets` (the project's secrets and what an agent
+asked for, without values), `fork_approvals` (by fork folder, what waits for approval there: its
+`reason`, `refused`, and `runs_on_approval` when agents still start with the access approved before)
+and, in a first partial document, `loading_archive` (the done task IDs whose details follow).
+Another program does not get these.
 
 Each task also has `priority` (`high`, `low`, or empty for a normal task), `labels`, `subtasks`
 (each with `done` and `text`), `updated_at` (the `updated:` time in its `task.md`, or the time
@@ -573,7 +585,8 @@ runs an agent, who works in it: `agent`, `target` (`agent:model/effort@account`)
 or `review`, for a loop's box) and `roles`, each with its `name`, `mode` (`consult`, `delegate` or
 `native`) and `target`. A loop's box also has the run's `tokens_in` and `tokens_out` over the
 stages it finished before this box started, and `reported_cost_usd` once a provider reported a
-cost. Before the run's first stage finished they are absent, not zero. A background loop's own
+cost. Before the run's first stage finished they are absent, not zero. `waiting_for_services` is true
+while the box waits for another box to finish starting the project's services. A background loop's own
 process is listed there too, with `kind` `local-loop` and `role` `detached-worker`.
 
 One `coop acp` process keeps several boxes: the one the editor talks to and a warm one for each
