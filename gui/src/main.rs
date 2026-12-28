@@ -3616,7 +3616,11 @@ fn fps_report() -> Option<u32> {
 /// What the open viewer still waits for: the one or two pictures it shows, their comparison, and
 /// the picture that marks their differences. Asking for a picture starts its load.
 fn loading_pictures(shell: &Shell, cx: &mut gpui::App) -> Vec<String> {
-    let Some(view) = shell.lightbox.as_ref() else { return Vec::new() };
+    let Some(view) = shell.lightbox.as_ref() else {
+        // No viewer: the pictures among the uncommitted changes, when that page is open.
+        let waits = if shell.page == Page::Review { shell.checkout_pictures() } else { Vec::new() };
+        return waits.iter().filter(|p| p.decoded(cx).is_none()).map(|_| "changed picture".to_string()).collect();
+    };
     let marks = view.diff.as_ref().filter(|_| view.marks && view.pair().is_some());
     let mut late: Vec<String> = [Some(view.at), view.other].into_iter().flatten().filter_map(|i| view.shots.get(i).cloned()).collect();
     match marks.map(|d| d.result.as_ref()) {

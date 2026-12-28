@@ -749,7 +749,75 @@ fn line(
         }
         None => content,
     };
+    let content = match binary_picture(shell, r, i, n, preview, cx) {
+        Some(picture) => div().w_full().flex().flex_col().child(content).child(picture).into_any_element(),
+        None => content,
+    };
     comments::line(r, i, n, preview, can_comment, content, cx)
+}
+
+/// The most room a picture takes in the diff, in the window's points.
+const PICTURE_MOST: (f32, f32) = (560., 320.);
+
+/// How large a picture of `size` pixels is drawn: whole, with its shape kept, never enlarged.
+fn picture_box((w, h): (u32, u32)) -> (f32, f32) {
+    let (w, h) = (w.max(1) as f32, h.max(1) as f32);
+    let scale = (PICTURE_MOST.0 / w).min(PICTURE_MOST.1 / h).min(1.);
+    ((w * scale).clamp(1., PICTURE_MOST.0), (h * scale).clamp(1., PICTURE_MOST.1))
+}
+
+/// The picture under a changed file's "Binary file" note: the file in the working tree, checked
+/// as any picture a box wrote and held to this checkout's folder. Nothing for a deleted file or
+/// a binary file that is no picture; the reason for a picture the app does not decode.
+fn binary_picture(shell: &Shell, r: &Review, i: usize, n: usize, preview: &Preview, cx: &mut Context<Shell>) -> Option<Div> {
+    use crate::picture::Refused;
+    // A file staged and then changed again has the note twice: the one picture goes under the last.
+    let note = |row: &crate::model::DiffRow| row.kind == crate::model::RowKind::Note && row.text.starts_with("Binary file");
+    let rows = &preview.diff.rows;
+    if !note(&rows[n]) || rows[n + 1..].iter().any(note) {
+        return None;
+    }
+    let file = std::path::Path::new(&r.dir).join(&r.snapshot.files[i].path);
+    let at = file.to_str()?.to_string();
+    let frame = div().w_full().px(px(theme::SPACE_12)).pb(px(theme::SPACE_8)).flex().items_end().gap(px(theme::SPACE_8));
+    match shell.agent_picture(&r.dir, &at) {
+        Ok(picture) => {
+            let (w, h) = picture_box(picture.measured.size);
+            let (pw, ph) = picture.measured.size;
+            Some(
+                frame
+                    .child(
+                        super::super::tasks::screenshot_tile(format!("checkout-picture-{i}"), Some(picture.source()), h)
+                            .w(px(w))
+                            .flex_none()
+                            .max_w_full()
+                            .on_click(cx.listener(move |this, _, _, cx| this.open_checkout_picture(at.clone(), cx))),
+                    )
+                    .child(num(format!("{pw} × {ph}")).type_xs().text_color(theme::muted())),
+            )
+        }
+        Err(Refused::Missing | Refused::NotAFile | Refused::Unreadable) => None,
+        Err(why) => Some(frame.type_xs().text_color(theme::muted()).child(why.reason())),
+    }
+}
+
+impl Shell {
+    /// The changed files that are pictures, for a screenshot to wait on: it is taken once they
+    /// are decoded.
+    pub(crate) fn checkout_pictures(&self) -> Vec<crate::picture::Picture> {
+        let Some(r) = self.checkout.as_ref().filter(|r| r.history.is_none()) else { return Vec::new() };
+        let files = r.feed.files.iter().filter_map(|&i| std::path::Path::new(&r.dir).join(&r.snapshot.files[i].path).to_str().map(String::from));
+        files.filter_map(|at| self.agent_picture(&r.dir, &at).ok()).collect()
+    }
+
+    /// Opens a changed picture in the viewer. It belongs to no task and no fork, so the viewer
+    /// offers no note to an agent.
+    fn open_checkout_picture(&mut self, path: String, cx: &mut Context<Self>) {
+        self.open_lightbox(vec![path], 0, cx);
+        if let Some(view) = self.lightbox.as_mut() {
+            view.about = None;
+        }
+    }
 }
 
 pub(super) fn pane(shell: &Shell, r: &Review, cx: &mut Context<Shell>) -> Div {
@@ -781,6 +849,20 @@ mod tests {
 
     fn preview(file: &Change) -> Arc<Preview> {
         Preview::new(file, Ok("Working tree\ndiff --git a/x b/x\n@@ -1 +1 @@\n-a\n+b\n".to_owned()))
+    }
+
+    // A picture in the diff is drawn whole and never enlarged; a large one fits the room it is
+    // given with its shape kept.
+    #[test]
+    fn a_diff_picture_fits_its_room_and_keeps_its_shape() {
+        assert_eq!(picture_box((200, 100)), (200., 100.));
+        assert_eq!(picture_box((2240, 1280)), (560., 320.));
+        assert_eq!(picture_box((1120, 1280)), (280., 320.));
+        assert_eq!(picture_box((5600, 320)), (560., 32.));
+        assert_eq!(picture_box((1, 1)), (1., 1.));
+        let (w, h) = picture_box((40_000, 2));
+        assert!(w == 560. && h >= 1.);
+        assert_eq!(picture_box((0, 0)), (1., 1.));
     }
 
     #[test]

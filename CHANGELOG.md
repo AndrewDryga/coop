@@ -4,6 +4,8 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- **See changed pictures before you commit.** In **Review → Uncommitted changes**, a new or modified PNG, JPEG, WebP or GIF appears under its file with its size in pixels. Click it to open the picture viewer.
+
 ## 20.1.0
 
 - **Plan parallel work in Tasks → Forks.** Name a fork, drag in Todo tasks from the same project and press **Start** to run its loop. You can rearrange a draft until you start it. Running forks and forks under review keep their task lists.
