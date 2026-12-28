@@ -214,7 +214,8 @@ static int seed_policy(FILE *in, const uint32_t *header, const char *root_path) 
         if (read_exact(in, &key, sizeof(key)) || read_exact(in, &flags, sizeof(flags))) return -1;
         if (!flags || !key.root || key.root > header[0] || key.reserved > 1 ||
             (!key.reserved && (flags & ~(SECRET|READONLY|CUSTODY|FROZEN|FOLDER|LOCAL_FOLDER))) ||
-            (key.reserved && (!key.a || key.a > 100000 || key.b > 65535 || (flags & (1U << 23)) ||
+            (key.reserved && (!key.a || key.a > 100000 || key.b > 65535 ||
+             ((flags & (1U << 23)) && (key.a != 1 || key.b || flags <= (1U << 23) || flags > (1U << 23) + 192)) ||
              ((flags >> 24) && (!key.b || key.b > 255 || key.b == '/'))))) { errno = EINVAL; return -1; }
         if (bpf_map_update_elem(paths, &key, &flags, BPF_NOEXIST)) return -1;
     }

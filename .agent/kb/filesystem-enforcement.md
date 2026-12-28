@@ -1048,7 +1048,13 @@ between literals in a component like Phoenix’s digested filenames uses a byte 
 on the closing literal. Both evaluators look back in the same normalized component.
 Older loaders reject this encoding. Budget errors name the input line or an active
 contributor when several patterns together exhaust the limit. The table is part of
-session identity.
+session identity. When a single table exceeds the budget, one retry uses
+consecutive groups of up to 12 rules from the same file. All groups share one
+20-million-operation and 200,000-instruction allowance for that retry. The
+combined map still holds at most 100,000 entries. State 1's default with bit 23
+set declares the group count. In each byte step the last matching line wins
+separately for files and directories, including explicit negations. The kernel
+uses the normalization scratch array after normalization has finished.
 Drafts from earlier development builds can require the original build to finish.
 
 On the host a private copy checks every inventory entry with `ValidateSource`.
@@ -1508,6 +1514,9 @@ driver options to rewrite and no changed volume definition to prompt about.
 Check the exact target inside a real service, including a second session.
 
 ## Changelog
+
+- 2026-12-27 — Checked larger nested ignore files and the shared parallel guard
+  loader. Docker records and pins the loaded program instances in hook order.
 
 - 2026-12-27 — Separated private source validation from mounted admission. Checked
   independent checkouts with generated links and large hidden inventories.

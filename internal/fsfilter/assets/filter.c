@@ -455,41 +455,59 @@ static long walk_step(u32 i, void *data) {
 /* Process the same normalized names as the path guard, in root-to-leaf order.
  * State 1 is the start. The reserved key space contains exact byte transitions
  * and one default (column zero) per state. No fingerprint grants an exception. */
-#define IGNORE_STATE ((1U << 20) - 1)
+#define IGNORE_STATE ((1U << 18) - 1)
+#define IGNORE_MATCHES (3U << 18)
+#define IGNORE_GROUPS (1U << 23)
+#define MAX_IGNORE_GROUPS 192
 #define IGNORE_FILE (1U << 20)
 #define IGNORE_DIR (1U << 21)
 #define IGNORE_EXCEPTION (1U << 22)
 #define IGNORE_DISTANCE 24
 struct ignore_context {
     void *paths; struct path_text *text; u32 used, root, state, parent, error, hidden, component, ordinary;
+    struct scratch *scratch;
+    u32 width, start;
 };
 static long ignore_step(u32 i, void *data) {
     struct ignore_context *c = data;
-    if (i >= c->used) return 1;
-    u32 at = c->used - i - 1;
+    u32 width = c->width;
+    u32 pos = i / width;
+    u32 at = c->used - pos - 1;
     if (at >= MAX_TEXT) { c->error = 1; return 1; }
     u32 ch = c->text->bytes[at];
-    if (!c->component && ch == '.') c->hidden = 1;
-    if (ch == '/' && (c->state & IGNORE_DIR)) {
-        if (!c->hidden) { c->ordinary = 1; return 1; }
-        c->parent = 1;
+    u64 group = (u64)i % width;
+    asm volatile("" : "+r"(group));
+    if (group >= MAX_IGNORE_GROUPS) { c->error = 1; return 1; }
+    if (!group) {
+        if (!c->component && ch == '.') c->hidden = 1;
+        if (ch == '/' && (c->state & IGNORE_DIR)) {
+            if (!c->hidden) { c->ordinary = 1; return 1; }
+            c->parent = 1;
+        }
     }
-    struct key k = {c->state & IGNORE_STATE, ch, c->root, 1};
+    /* Normalization has finished. Its per-task input array is free until
+     * the next walk. Only the fallback needs more than one state. */
+    u32 from = pos ? c->scratch->input[group] : group + c->start;
+    struct key k = {from, ch, c->root, 1};
     u32 *next = lookup(c->paths, &k);
     if (!next) {
         k.b = 0;
         next = lookup(c->paths, &k);
     }
     if (!next) { c->error = 1; return 1; }
-    c->state = *next;
+    u32 state = *next;
     /* The spelling buffer is reversed. Never look into a previous component. */
-    u32 back = c->state >> IGNORE_DISTANCE;
+    u32 back = state >> IGNORE_DISTANCE;
     if (back && back <= c->component) {
         if (at + back >= MAX_TEXT) { c->error = 1; return 1; }
         k.b = ((u32)c->text->bytes[at + back] << 8) | ch;
         next = lookup(c->paths, &k);
-        if (next) c->state = *next;
+        if (next) state = *next;
     }
+    c->scratch->input[group] = state & IGNORE_STATE;
+    u32 prior = group ? c->state : 0;
+    c->state = (prior & ~((state & IGNORE_MATCHES) << 2)) | (state & (IGNORE_FILE | IGNORE_DIR | IGNORE_EXCEPTION));
+    if (group + 1 < width) return 0;
     c->component = ch == '/' ? 0 : c->component + 1;
     return 0;
 }
@@ -498,8 +516,17 @@ NOINLINE int ignored_path(void *paths, struct scratch *s, u32 root, int director
     if (!s->hidden) return 0;
     struct path_text *text = task_storage(&spelling, current_task(), 0, 0);
     if (!text) return 1;
-    struct ignore_context c = {paths, text, s->used, root, 1, 0, 0, 0, 0, 0};
-    if (loop(MAX_TEXT, ignore_step, &c, 0) < 0 || c.error) return 1;
+    struct key first = {1, 0, root, 1};
+    u32 *header = lookup(paths, &first);
+    if (!header) return 1;
+    u32 width = 1, start = 1;
+    if (*header & IGNORE_GROUPS) {
+        width = *header ^ IGNORE_GROUPS;
+        if (!width || width > MAX_IGNORE_GROUPS) return 1;
+        start = 2;
+    }
+    struct ignore_context c = {.paths=paths, .text=text, .used=s->used, .root=root, .scratch=s, .width=width, .start=start};
+    if (c.used > MAX_TEXT || loop(c.used * width, ignore_step, &c, 0) < 0 || c.error) return 1;
     return !c.ordinary && !(c.state & IGNORE_EXCEPTION) && (c.parent || (c.state & (directory ? IGNORE_DIR : IGNORE_FILE)));
 }
 struct path_context { void *paths; struct scratch *s; struct key key; u32 depth; int operation, denied; };

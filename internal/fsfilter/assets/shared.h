@@ -107,6 +107,8 @@ static int sync_output(FILE *out, const char *temporary, const char *destination
     if (dir < 0) return -1;
     result = fsync(dir);close(dir);return result;
 }
+static struct bpf_program *loaded_program(struct bpf_program *program);
+
 static int controller_birth(FILE *out, const char *root, const char *boot) {
     struct stat cg, pin;
     if (fstat(group,&cg) || lstat(pin_directory,&pin)) return -1;
@@ -121,7 +123,9 @@ static int controller_birth(FILE *out, const char *root, const char *boot) {
     }
     fputs("],\"programs\":[",out);struct bpf_program *program;count=0;
     bpf_object__for_each_program(program,object) {
-        uint32_t id=object_id(bpf_program__fd(program),'p');if(!id)return -1;
+        struct bpf_program *loaded=loaded_program(program);
+        if(!loaded)return -1;
+        uint32_t id=object_id(bpf_program__fd(loaded),'p');if(!id)return -1;
         fprintf(out,"%s{\"name\":\"%s\",\"id\":%u}",count++?",":"",bpf_program__name(program),id);
     }
     return fputs("]}",out)<0?-1:0;
@@ -150,9 +154,8 @@ static int matching_guards(void) {
     return !memchr(seen,0,sizeof(seen));
 }
 
-#ifdef FS_VM
 #include <pthread.h>
-/* Each guest has its own verifier. Load the control programs and maps
+/* Load the control programs and maps
  * first, then split independent hooks across CPUs with those exact maps.
  * Only the initializing thread attaches, after all workers succeed. */
 struct guard_batch {
@@ -169,7 +172,7 @@ static void *load_batch(void *arg) {
     return NULL;
 }
 
-static int load_vm(const char *file) {
+static int load_parallel(const char *file) {
     long cpus=sysconf(_SC_NPROCESSORS_ONLN);
     if(cpus<2)return bpf_object__load(object);
     batch_count=cpus>4?4:(unsigned)cpus;
@@ -207,19 +210,25 @@ static int load_vm(const char *file) {
     if(err){errno=err;return -1;}
     return 0;
 }
-#endif
 
-static int load_guards(const char *root,int vm) {
+/* The primary object defines the canonical order for recovery and pinning.
+ * Use the loaded instance for every operation that needs a program FD. */
+static struct bpf_program *loaded_program(struct bpf_program *program) {
+    if(bpf_program__fd(program)>=0)return program;
+    for(unsigned i=0;i<batch_count;i++) {
+        struct bpf_program *p=bpf_object__find_program_by_name(batches[i].obj,bpf_program__name(program));
+        if(p&&bpf_program__fd(p)>=0)return p;
+    }
+    errno=ENOENT;
+    return NULL;
+}
+
+static int load_guards(const char *root) {
     struct bpf_object_open_opts options={.sz=sizeof(options),.kernel_log_buf=verifier_log,.kernel_log_size=sizeof(verifier_log)};
     if(validate_hooks())return -1;
     const char *file=ioctl_attrs?"/usr/local/libexec/coop-fs/ioctl.o":"/usr/local/libexec/coop-fs/filter.o";
     object=bpf_object__open_file(file,&options);
-#ifdef FS_VM
-    if(vm) {
-        if(!object||!matching_guards()||load_vm(file))return -1;
-    } else
-#endif
-    if(!object||!matching_guards()||bpf_object__load(object))return -1;
+    if(!object||!matching_guards()||load_parallel(file))return -1;
     struct bpf_program *inspect=bpf_object__find_program_by_name(object,"hierarchy_root");
     uint64_t ancestors[64]={0};struct bpf_test_run_opts run={.sz=sizeof(run),.ctx_in=ancestors,.ctx_size_in=sizeof(ancestors)};
     struct stat hierarchy;
@@ -259,14 +268,8 @@ static int attach_guards(void) {
     bpf_object__for_each_program(program,object) {
         if(strncmp(bpf_program__name(program),"guard_",6))continue;
         if(nattached>=32){errno=E2BIG;return -1;}
-        struct bpf_program *guard=program;
-#ifdef FS_VM
-        if(batch_count) {
-            struct bpf_object *obj=batches[nattached%batch_count].obj;
-            guard=bpf_object__find_program_by_name(obj,bpf_program__name(program));
-            if(!guard||bpf_program__fd(guard)<0)return -1;
-        }
-#endif
+        struct bpf_program *guard=loaded_program(program);
+        if(!guard)return -1;
         struct bpf_link *link=bpf_program__attach_lsm(guard);if(!link)return -1;
         attached[nattached]=link;
         if(path_at(link_paths[nattached],pin_directory,bpf_program__name(program))||bpf_link__pin(link,link_paths[nattached]))return -1;
@@ -279,7 +282,7 @@ static int install_controller(const char *root,const char *boot) {
     if(!owned_name(root,"coop-fs-controller-") || strlen(boot)!=36 || kernel_filesystems())return -1;
     char path[PATH_MAX];if(controller_path(path,root)||(!systemd_slices()&&mkdir(path,0700)))return -1;
     group=open(path,O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);if(group<0||empty_group(group))return -1;
-    if(load_guards(root,0))return -1;
+    if(load_guards(root))return -1;
     FILE *out=fopen("/state/birth.json.new","wx");if(!out)return -1;
     if(controller_birth(out,root,boot)){fclose(out);return -1;}
     if(sync_output(out,"/state/birth.json.new","/state/birth.json"))return -1;
@@ -290,7 +293,8 @@ static int install_controller(const char *root,const char *boot) {
     }
     struct bpf_program *program;
     bpf_object__for_each_program(program,object) {
-        if(object_path(path,'p',bpf_program__name(program))||bpf_program__pin(program,path))return -1;
+        struct bpf_program *loaded=loaded_program(program);
+        if(!loaded||object_path(path,'p',bpf_program__name(program))||bpf_program__pin(loaded,path))return -1;
     }
     if(attach_guards())return -1;
     fputs("{\"status\":\"controller-ready\",\"birth\":",stdout);
@@ -302,6 +306,7 @@ static int install_controller(const char *root,const char *boot) {
         printf("%s{\"name\":\"%s\",\"id\":%u,\"program\":%u}",i?",":"",strrchr(link_paths[i],'/')+1,info.id,info.prog_id);
     }
     puts("]}");if(fflush(stdout))return -1;
+    for(unsigned i=0;i<batch_count;i++)bpf_object__close(batches[i].obj);
     for(;;)pause();
 }
 
@@ -612,7 +617,7 @@ static int vm_owner(const char *name) {
     struct stat st;
     if(group<0||empty_group(group)||fstat(group,&st))return -1;
     custody_phase="load VM guards";
-    if(load_guards("coop",1)||attach_guards()||nattached!=sizeof(hooks)/sizeof(hooks[0]))return -1;
+    if(load_guards("coop")||attach_guards()||nattached!=sizeof(hooks)/sizeof(hooks[0]))return -1;
     for(unsigned i=0;i<batch_count;i++)bpf_object__close(batches[i].obj);
     int outer[4];
     for(int i=0;i<4;i++) {

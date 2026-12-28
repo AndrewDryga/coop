@@ -117,3 +117,51 @@ func TestIgnoredHiddenDraftIdentity(t *testing.T) {
 		t.Fatalf("existing draft ignore table changed: %s", got)
 	}
 }
+
+// Each word can occur independently in a name. A single table would
+// remember every subset of words until it saw the extension.
+func overlappingIgnorePatterns() string {
+	var b strings.Builder
+	for i := range 24 {
+		fmt.Fprintf(&b, "*word%02d*.txt\n", i)
+	}
+	return b.String() + "!.word03-public.txt\n"
+}
+
+func TestIgnoreGroupOrder(t *testing.T) {
+	pinHome(t)
+	root, _ := gitrepo.New(t)
+	writeRepoFile(t, filepath.Join(root, "src/.gitignore"), overlappingIgnorePatterns()+".word03-public.txt/\n")
+	m, err := ignoredHidden(root, nil, fsfilter.Profile{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.steps[0].To&fsfilter.IgnoreGroups == 0 {
+		t.Fatal("fixture no longer exercises ordered groups")
+	}
+	if _, err := (fsfilter.Policy{Ignored: m.steps}).Compile(1); err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for i := range 26 {
+		for _, s := range []string{"src/.word%02dx.txt", "src/.word%02d-public.txt", "src/nested/.word%02d.txt", "src/.word%02d.md", ".word%02dx.txt"} {
+			names = append(names, fmt.Sprintf(s, i))
+		}
+	}
+	cmd := exec.Command("git", "check-ignore", "--no-index", "-z", "--stdin")
+	cmd.Dir = root
+	cmd.Env = append(gitrepo.Environ(), "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_CONFIG_NOSYSTEM=1")
+	cmd.Stdin = strings.NewReader(strings.Join(names, "\x00") + "\x00")
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range names {
+		if m.private(name, false, fsfilter.Profile{}) != strings.Contains("\x00"+string(out), "\x00"+name+"\x00") {
+			t.Errorf("Git disagrees for %s", name)
+		}
+	}
+	if !m.private("src/.word03-public.txt", true, fsfilter.Profile{}) || !m.private("src/.word03-public.txt/a", false, fsfilter.Profile{}) || m.private("src/.git/.word03x.txt", false, fsfilter.Profile{}) {
+		t.Fatal("lost directory or subtree exception")
+	}
+}

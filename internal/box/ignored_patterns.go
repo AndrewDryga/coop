@@ -188,6 +188,15 @@ func (m ignoreMachine) private(rel string, dir bool, profile fsfilter.Profile) b
 	}
 	rel = fsfilter.NormalizeName(rel, profile)
 	state := uint32(1)
+	var states [fsfilter.MaxIgnoreGroups]uint32
+	n := 1
+	states[0] = 1
+	if h := m.steps[0].To; h&fsfilter.IgnoreGroups != 0 {
+		n = int(h & fsfilter.IgnoreState)
+		for i := range n {
+			states[i] = uint32(i + 2)
+		}
+	}
 	component := 0
 	parent := false
 	hidden := false
@@ -204,14 +213,18 @@ func (m ignoreMachine) private(rel string, dir bool, profile fsfilter.Profile) b
 			}
 			parent = true
 		}
-		from := state & fsfilter.IgnoreState
-		state = m.edges[[2]uint32{from, uint32(c)}]
-		if state == 0 {
-			state = m.edges[[2]uint32{from, 0}]
-		} else if back := int(state >> fsfilter.IgnoreDistance); back != 0 && i-component >= back {
-			if step := m.edges[[2]uint32{from, uint32(rel[i-back])<<8 | uint32(c)}]; step != 0 {
-				state = step
+		state = 0
+		for k, from := range states[:n] {
+			next := m.edges[[2]uint32{from, uint32(c)}]
+			if next == 0 {
+				next = m.edges[[2]uint32{from, 0}]
+			} else if back := int(next >> fsfilter.IgnoreDistance); back != 0 && i-component >= back {
+				if step := m.edges[[2]uint32{from, uint32(rel[i-back])<<8 | uint32(c)}]; step != 0 {
+					next = step
+				}
 			}
+			states[k] = next & fsfilter.IgnoreState
+			state = state&^((next&fsfilter.IgnoreMatches)<<2) | next&(fsfilter.IgnoreFile|fsfilter.IgnoreDir|fsfilter.IgnoreException)
 		}
 		if c == '/' {
 			component = i + 1
@@ -269,10 +282,122 @@ func compactIgnoreGap(expr *syntax.Regexp) uint32 {
 	return uint32(distance)
 }
 
+// The original pass and the single compact retry are both bounded. The
+// retry shares one allowance across all files, including the instruction cap.
+type ignoreBudget struct{ work, instructions int }
+
 // Build a sparse deterministic table. Each state only needs entries for
 // bytes that change its answer, plus a default for all other bytes.
 // Bound both the compiled policy and the work spent on repository input.
 func compileIgnore(rules []ignoreRule) (ignoreMachine, error) {
+	// Existing draft identities include the table. Keep its byte encoding for
+	// every ruleset the single automaton can already represent.
+	budget := ignoreBudget{20_000_000, 200000}
+	m, err := compileIgnoreTable(rules, &budget, false)
+	if err == nil || len(rules) < 2 || len(rules) > 10000 {
+		return m, err
+	}
+	if split, ok := compileIgnoreGroups(rules); ok {
+		return split, nil
+	}
+	return ignoreMachine{}, err
+}
+
+// Overlapping globs in one large or deeply nested project can multiply
+// states. Small consecutive tables add instead. Both evaluators fold the last
+// matching file and directory decisions independently, in file order.
+func compileIgnoreGroups(rules []ignoreRule) (ignoreMachine, bool) {
+	var groups [][]ignoreRule
+	for i := 0; i < len(rules); {
+		j := i
+		for j < len(rules) && j < i+12 && rules[j].file == rules[i].file {
+			if len(rules[j].expr) > 8192 {
+				return ignoreMachine{}, false
+			}
+			j++
+		}
+		groups = append(groups, rules[i:j])
+		if len(groups) > fsfilter.MaxIgnoreGroups {
+			return ignoreMachine{}, false
+		}
+		i = j
+	}
+	header := fsfilter.IgnoreStep{From: 1, To: fsfilter.IgnoreGroups | uint32(len(groups))}
+	m := ignoreMachine{steps: []fsfilter.IgnoreStep{header}, edges: map[[2]uint32]uint32{}}
+	budget := ignoreBudget{20_000_000, 200000}
+	last := uint32(len(groups) + 1)
+	for i, grp := range groups {
+		table, err := compileIgnoreTable(groupIgnoreRules(grp), &budget, true)
+		if err != nil || len(m.steps)+len(table.steps) > fsfilter.MaxPaths {
+			return ignoreMachine{}, false
+		}
+		offset := last - 1
+		remap := func(id uint32) uint32 {
+			if id == 1 {
+				return uint32(i + 2)
+			}
+			return offset + id
+		}
+		for _, step := range table.steps {
+			step.From = remap(step.From)
+			last = max(last, step.From)
+			step.To = step.To&^fsfilter.IgnoreState | remap(step.To&fsfilter.IgnoreState)
+			m.steps = append(m.steps, step)
+			m.edges[[2]uint32{step.From, step.Char}] = step.To
+		}
+	}
+	return m, true
+}
+
+// Factor shared wildcard prefixes and suffixes inside a run of rules
+// that all make the same decision. Never reorder across a negation.
+func groupIgnoreRules(rules []ignoreRule) []ignoreRule {
+	type class struct {
+		prefix, suffix string
+		dir            bool
+	}
+	groups := map[class]int{}
+	out := make([]ignoreRule, 0, len(rules))
+	var bodies []string
+	var keys []class
+	for i, r := range rules {
+		if i > 0 && (rules[i-1].negate != r.negate || rules[i-1].exception || r.exception) {
+			clear(groups)
+		}
+		base, body, ok := strings.Cut(r.expr, "(?:.*/)?")
+		if !ok || r.exception || len(r.expr) > 8192 || strings.Contains(body, "[^/][^/]") {
+			out = append(out, r)
+			bodies = append(bodies, "")
+			keys = append(keys, class{})
+			continue
+		}
+		key := class{prefix: base + "(?:.*/)?", dir: r.dir}
+		if rest, star := strings.CutPrefix(body, "[^/]*"); star {
+			key.prefix += "[^/]*"
+			body = rest
+			if j := strings.LastIndex(body, "[^/]*"); j >= 0 {
+				key.suffix = body[j:]
+				body = body[:j]
+			}
+		}
+		if j, ok := groups[key]; ok && len(bodies[j])+len(r.expr)+5 <= 8192 {
+			bodies[j] += "|" + body
+			continue
+		}
+		groups[key] = len(out)
+		out = append(out, r)
+		bodies = append(bodies, body)
+		keys = append(keys, key)
+	}
+	for i, k := range keys {
+		if k.prefix != "" {
+			out[i].expr = k.prefix + "(?:" + bodies[i] + ")" + k.suffix
+		}
+	}
+	return out
+}
+
+func compileIgnoreTable(rules []ignoreRule, remaining *ignoreBudget, grouped bool) (ignoreMachine, error) {
 	m := ignoreMachine{edges: map[[2]uint32]uint32{}}
 	if len(rules) == 0 {
 		return m, nil
@@ -286,8 +411,8 @@ func compileIgnore(rules []ignoreRule) (ignoreMachine, error) {
 	programs := make([]pattern, len(rules))
 	var saved int64
 	var start, restart []position
-	size := 0
-	budget := 20_000_000
+	budget := remaining.work
+	defer func() { remaining.work = budget }()
 	limit := func(rule ignoreRule) error {
 		err := errors.New("the Git ignore rules exceed the filesystem policy budget")
 		if rule.file != "" {
@@ -323,8 +448,8 @@ func compileIgnore(rules []ignoreRule) (ignoreMachine, error) {
 				pat.tail = pc
 			}
 		}
-		size += len(program.Inst)
-		if size > 200000 {
+		remaining.instructions -= len(program.Inst)
+		if remaining.instructions < 0 {
 			return m, limit(rule)
 		}
 		start = append(start, position{i, program.Start})
@@ -377,8 +502,14 @@ func compileIgnore(rules []ignoreRule) (ignoreMachine, error) {
 				case rule.exception:
 					flags |= fsfilter.IgnoreException
 				case rule.negate:
+					if grouped {
+						flags |= bits >> 2
+					}
 					flags &^= bits
 				default:
+					if grouped {
+						flags |= bits >> 2
+					}
 					flags |= bits
 				}
 			default:
@@ -403,7 +534,7 @@ func compileIgnore(rules []ignoreRule) (ignoreMachine, error) {
 		// Keep the original table (part of checkout identity) for simpler
 		// sets. A final * supersedes earlier matches through this component
 		// only. Keep exceptions and anything that can cross a slash.
-		for i := len(active) - 1; saved > int64(budget) && i >= 0; i-- {
+		for i := len(active) - 1; (grouped || saved > int64(budget)) && i >= 0; i-- {
 			win := active[i]
 			if win.pc != programs[win.rule].tail {
 				continue
@@ -417,6 +548,14 @@ func compileIgnore(rules []ignoreRule) (ignoreMachine, error) {
 			}
 			active = append(active[:n], active[i:]...)
 			break
+		}
+		if grouped {
+			slices.SortFunc(active, func(a, b position) int {
+				if a.rule != b.rule {
+					return a.rule - b.rule
+				}
+				return a.pc - b.pc
+			})
 		}
 		key = key[:0]
 		for _, p := range active {

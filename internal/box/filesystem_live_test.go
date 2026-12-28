@@ -3375,7 +3375,7 @@ func TestFilesystemIgnoredHiddenRuntime(t *testing.T) {
 	write(".gitignore", ".vscode/*.json\n!.vscode/open.json\n.local-*\n.private/\n*.tfstate.*\n*-????????????????????????????????.*\n")
 	write(".vscode/tasks.json", "host")
 	write(".vscode/settings.json", "first")
-	write("src/.gitignore", ".zed/*.json\n!.zed/open.json\n")
+	write("src/.gitignore", ".zed/*.json\n!.zed/open.json\n"+overlappingIgnorePatterns())
 	git("add", "-f", ".vscode/settings.json", ".gitignore", "src/.gitignore")
 	git("commit", "-qm", "first settings")
 	git("switch", "-qc", "second")
@@ -3414,7 +3414,7 @@ long.mkdir(parents=True)
 (long/'public').write_text('ok')
 # A change to checkout rules cannot change a running box.
 Path('.gitignore').write_text('')
-for name in [long/'.local-new','.vscode/tasks.json','.vscode/new.json','src/.zed/local.json','.local-new','.local-été',
+for name in ['src/.word03x.txt','src/.word22x.txt',long/'.local-new','.vscode/tasks.json','.vscode/new.json','src/.zed/local.json','.local-new','.local-été',
              '.image-'+'a'*32+'.png', '.image-'+'π'*16+'.png', '.plan.tfstate.backup']:
     try: Path(name).write_text('box')
     except OSError as e:
@@ -3425,7 +3425,7 @@ try: Path('.private').mkdir()
 except PermissionError: pass
 else: raise AssertionError('created private folder')
 git('restore','--','.gitignore')
-for name in ['src/.zed/open.json','.vscode/open.json','public','.image-'+'a'*31+'.png','.image-'+'a'*33+'.png']:
+for name in ['src/.word03-public.txt','src/.zed/open.json','.vscode/open.json','public','.image-'+'a'*31+'.png','.image-'+'a'*33+'.png']:
     Path(name).write_text('ok')
 `)
 	check := func(name, want string) {

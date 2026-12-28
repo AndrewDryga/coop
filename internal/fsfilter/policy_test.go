@@ -194,6 +194,8 @@ func (failingWriter) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }
 func TestIgnorePolicyRejectsBrokenTransitions(t *testing.T) {
 	const back = 33 << IgnoreDistance
 	for _, steps := range [][]IgnoreStep{
+		{{1, 0, IgnoreGroups}}, {{1, 0, IgnoreGroups | 2}, {2, 0, 2}}, {{1, 0, IgnoreGroups | 1}, {2, 0, 1}},
+		{{1, 0, IgnoreGroups | MaxIgnoreGroups + 1}}, {{1, 0, IgnoreMatches | 1}},
 		{{1, 0, 1 | back}}, {{1, 0, 1}, {1, '/', 1 | back}}, {{1, 0, 1}, {1, '.', 1}, {1, '-'<<8 | '.', 1}},
 		{{1, 0, 2}}, {{1, 0, 1}, {1, 0, 1}}, {{1, 0, 1}, {1, 256, 1}}, {{1, 1, 1}}, {{1, 0, IgnoreDir}}, {{2, 0, 2}},
 	} {
