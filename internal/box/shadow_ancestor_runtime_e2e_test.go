@@ -4,6 +4,7 @@ package box
 
 import (
 	"bytes"
+	"context"
 	"io"
 	"os"
 	"path/filepath"
@@ -28,7 +29,7 @@ func TestRuntimeComposeHiddenAncestors(t *testing.T) {
 					return
 				}
 				var out bytes.Buffer
-				if err := runCompose(rt, &out, &out, "down", append(append([]string(nil), args...), "down", "--volumes")); err != nil {
+				if err := runCompose(context.Background(), rt, &out, &out, "down", append(append([]string(nil), args...), "down", "--volumes")); err != nil {
 					t.Errorf("fixture cleanup: %v\n%s", err, out.String())
 				}
 			}()
@@ -65,7 +66,7 @@ echo 'hidden descendants protected; ordinary write succeeded'
 				composeExec(t, rt, repo, file, "", "set -e\n"+probe)
 				// Exec returns before the service relay publishes the guest edit.
 				waitForServiceSave(t, repo, "public/notes.txt", "ordinary write\n")
-			} else if err := runCompose(rt, &out, &out, "run", runArgs); err != nil {
+			} else if err := runCompose(t.Context(), rt, &out, &out, "run", runArgs); err != nil {
 				t.Fatalf("descendant protection: %v\n%s", err, out.String())
 			}
 			for rel, want := range map[string]string{

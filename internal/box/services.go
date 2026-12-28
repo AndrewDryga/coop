@@ -151,7 +151,7 @@ func startServicesFileOnce(ctx context.Context, rt runtime.Runtime, workspace, f
 	// override (the base file's `expose` publishes nothing, so this adds the only host mapping).
 	var ports []ServicePort
 	if controller == nil {
-		ports = servicePortsWithArgs(rt, servicePortScope(workspace, owner), args)
+		ports = servicePortsWithArgs(ctx, rt, servicePortScope(workspace, owner), args)
 	}
 	if sp := ports; len(sp) > 0 {
 		override, cleanup, err := writeServiceOverride(sp, workspace, exposedRoots...)
@@ -161,7 +161,7 @@ func startServicesFileOnce(ctx context.Context, rt runtime.Runtime, workspace, f
 		defer cleanup()
 		args = append(args, "-f", override)
 	}
-	services, err := resolvedComposeServices(rt, args, data, stderr)
+	services, err := resolvedComposeServices(ctx, rt, args, data, stderr)
 	if err != nil {
 		return started, err
 	}
@@ -234,14 +234,10 @@ func startServicesFileOnce(ctx context.Context, rt runtime.Runtime, workspace, f
 		upArgs = append(upArgs, "--remove-orphans")
 	}
 	upArgs = append(upArgs, selected...)
-	composeCtx := context.Background()
-	if controller != nil || ctx.Value(trackServiceStartsKey{}) != nil {
-		composeCtx = ctx
-	}
 	if err := checkout.check(workspace); err != nil {
 		return started, err
 	}
-	upCode, upErr := rt.RunComposeContext(composeCtx, nil, stdout, stderr, upArgs...)
+	upCode, upErr := rt.RunComposeContext(ctx, nil, stdout, stderr, upArgs...)
 	if upErr == nil && upCode != 0 {
 		upErr = fmt.Errorf("compose up exited with status %d", upCode)
 	}
@@ -563,10 +559,10 @@ func privateTempDirUnder(base, workspace, pattern string, exposedRoots ...string
 
 // resolvedComposeServices lists the services Compose resolves, in the order data, the Compose
 // file, declares them: `config --services` prints them in an order that changes between runs.
-func resolvedComposeServices(rt runtime.Runtime, args []string, data []byte, stderr io.Writer) ([]string, error) {
+func resolvedComposeServices(ctx context.Context, rt runtime.Runtime, args []string, data []byte, stderr io.Writer) ([]string, error) {
 	var stdout bytes.Buffer
 	configArgs := append(append([]string(nil), args...), "config", "--services")
-	if err := runCompose(rt, &stdout, stderr, "config --services", configArgs); err != nil {
+	if err := runCompose(ctx, rt, &stdout, stderr, "config --services", configArgs); err != nil {
 		return nil, err
 	}
 	var services []string
@@ -667,7 +663,7 @@ func DownServicesFile(rt runtime.Runtime, workspace, file string, volumes bool, 
 	if volumes {
 		args = append(args, "--volumes")
 	}
-	if err := runCompose(bound, stdout, stderr, "down", args); err != nil {
+	if err := runCompose(context.Background(), bound, stdout, stderr, "down", args); err != nil {
 		return err
 	}
 	// The original file does not declare networks added by the filtered-service override.
@@ -930,9 +926,9 @@ func networkGone(ctx context.Context, rt runtime.Runtime, network runtime.Networ
 	return err == nil && !slices.ContainsFunc(still, func(n runtime.Network) bool { return n.ID == network.ID })
 }
 
-func runCompose(rt runtime.Runtime, stdout, stderr io.Writer, action string, args []string) error {
+func runCompose(ctx context.Context, rt runtime.Runtime, stdout, stderr io.Writer, action string, args []string) error {
 	if rt.AppleReady() && action == "config --services" {
-		data, err := appleResolvedConfig(context.Background(), args)
+		data, err := appleResolvedConfig(ctx, args)
 		if err != nil {
 			return err
 		}
@@ -948,14 +944,14 @@ func runCompose(rt runtime.Runtime, stdout, stderr io.Writer, action string, arg
 		return err
 	}
 	if rt.AppleReady() && strings.HasPrefix(action, "config") {
-		data, err := appleResolvedConfig(context.Background(), args)
+		data, err := appleResolvedConfig(ctx, args)
 		if err != nil {
 			return err
 		}
 		_, err = stdout.Write(data)
 		return err
 	}
-	code, err := rt.RunCompose(nil, stdout, stderr, args...)
+	code, err := rt.RunComposeContext(ctx, nil, stdout, stderr, args...)
 	if err != nil {
 		return err
 	}

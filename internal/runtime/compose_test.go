@@ -120,7 +120,7 @@ func TestComposeUsesProxyFreeConfigAndFrozenDaemon(t *testing.T) {
 	}
 	t.Setenv("DOCKER_HOST", "unix:///other.sock")
 	var stdout bytes.Buffer
-	if code, err := rt.RunCompose(nil, &stdout, &stdout, "compose", "config", "--services"); err != nil || code != 0 {
+	if code, err := rt.RunComposeContext(t.Context(), nil, &stdout, &stdout, "compose", "config", "--services"); err != nil || code != 0 {
 		t.Fatalf("bound Compose command = (%d, %v)", code, err)
 	}
 	observed, err := os.ReadFile(recorder)
@@ -131,7 +131,7 @@ func TestComposeUsesProxyFreeConfigAndFrozenDaemon(t *testing.T) {
 		t.Fatalf("original Docker config was changed: %v", err)
 	}
 	t.Setenv("COOP_TEST_DAEMON", "daemon-two")
-	if _, err := rt.RunCompose(nil, &stdout, &stdout, "compose", "config", "--services"); err == nil {
+	if _, err := rt.RunComposeContext(t.Context(), nil, &stdout, &stdout, "compose", "config", "--services"); err == nil {
 		t.Fatal("frozen Compose followed a replaced Docker daemon")
 	}
 }

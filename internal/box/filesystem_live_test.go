@@ -3769,7 +3769,7 @@ func TestFilesystemLinkedWorktreeServiceRuntime(t *testing.T) {
 	defer cleanup()
 	defer func() {
 		var out bytes.Buffer
-		if err := runCompose(rt, &out, &out, "down", append(slices.Clone(args), "down", "--volumes")); err != nil {
+		if err := runCompose(context.Background(), rt, &out, &out, "down", append(slices.Clone(args), "down", "--volumes")); err != nil {
 			t.Errorf("service cleanup: %v\n%s", err, out.String())
 		}
 	}()
@@ -3779,7 +3779,7 @@ if (printf extra >>/project/.git) 2>/dev/null; then exit 5; fi
 if [ -e /project/.GIT ] && (printf extra >>/project/.GIT) 2>/dev/null; then exit 6; fi
 printf worked >/project/ordinary`
 	run := append(slices.Clone(args), "run", "--rm", "--no-deps", "--pull", "never", "--cap-drop", "ALL", "-T", "probe", "sh", "-ec", script)
-	if err := runCompose(rt, &out, &out, "run", run); err != nil || readFile(t, pointer) != before || readFile(t, filepath.Join(repo, "ordinary")) != "worked" {
+	if err := runCompose(t.Context(), rt, &out, &out, "run", run); err != nil || readFile(t, pointer) != before || readFile(t, filepath.Join(repo, "ordinary")) != "worked" {
 		t.Fatalf("worktree service: %v\n%s", err, out.String())
 	}
 }
@@ -3928,7 +3928,7 @@ func TestFilesystemServiceConfigRuntime(t *testing.T) {
 	}
 	defer func() {
 		var out bytes.Buffer
-		if err := runCompose(rt, &out, &out, "down", append(slices.Clone(args), "down", "--volumes")); err != nil {
+		if err := runCompose(context.Background(), rt, &out, &out, "down", append(slices.Clone(args), "down", "--volumes")); err != nil {
 			t.Errorf("service cleanup: %v\n%s", err, out.String())
 		}
 		if err := start.abort(); err != nil {
@@ -3951,7 +3951,7 @@ echo ordinary > output
 git add output
 test "$(git show :output)" = ordinary`
 	run := append(slices.Clone(start.args), "run", "--rm", "--no-deps", "--pull", "never", "--cap-drop", "ALL", "-T", "probe", "sh", "-ec", script)
-	if err := runCompose(rt, &out, &out, "run", run); err != nil {
+	if err := runCompose(t.Context(), rt, &out, &out, "run", run); err != nil {
 		t.Fatalf("config service: %v\n%s", err, out.String())
 	}
 	if _, err := os.Stat(filepath.Join(repo, ".git/hooks/probe")); !os.IsNotExist(err) {
@@ -3988,14 +3988,14 @@ func TestFilesystemServiceGitRestartRuntime(t *testing.T) {
 	defer cleanup()
 	defer func() {
 		var out bytes.Buffer
-		if err := runCompose(rt, &out, &out, "down", append(slices.Clone(args), "down", "--volumes")); err != nil {
+		if err := runCompose(context.Background(), rt, &out, &out, "down", append(slices.Clone(args), "down", "--volumes")); err != nil {
 			t.Errorf("service cleanup: %v\n%s", err, out.String())
 		}
 	}()
 	run := func(base []string, command ...string) string {
 		t.Helper()
 		var out, stderr bytes.Buffer
-		if err := runCompose(rt, &out, &stderr, command[0], append(slices.Clone(base), command...)); err != nil {
+		if err := runCompose(t.Context(), rt, &out, &stderr, command[0], append(slices.Clone(base), command...)); err != nil {
 			t.Fatalf("%v: %v\n%s", command, err, stderr.String())
 		}
 		return strings.TrimSpace(out.String())

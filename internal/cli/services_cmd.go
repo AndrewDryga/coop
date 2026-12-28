@@ -275,15 +275,18 @@ func (a *app) upServices(repo string, p *project.Project, serving bool, answers 
 		progress.volumes = append(progress.volumes, volume.Name)
 	}
 	// Keep normal interrupt handling at approval prompts. Compose runs in a
-	// separate process group, so forward cancellation only during startup.
-	if a.desktop != nil {
-		interrupt, stop := signal.NotifyContext(launch, os.Interrupt, syscall.SIGTERM)
-		defer stop()
-		defer context.AfterFunc(interrupt, cancelLaunch)()
-	}
+	// separate process group, so forward cancellation only during startup. A
+	// second signal takes its default action, should the cleanup hang.
+	interrupt, stop := signal.NotifyContext(launch, os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	defer context.AfterFunc(interrupt, func() { stop(); cancelLaunch() })()
 	started, err := start.Up(file, review, out, progress, box.ConfigExposureRoots(a.cfg)...)
 	progress.flush()
 	if launch.Err() != nil {
+		if a.desktop == nil {
+			ui.Note("")
+			ui.Note("Stopped before the services were ready. Some may already be running: coop down stops them.")
+		}
 		return 130, nil
 	}
 	if out.seen || errOut.seen {

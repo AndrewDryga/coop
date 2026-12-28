@@ -148,7 +148,7 @@ func TestRuntimeComposeSubpathRefusesASwapBeforeUp(t *testing.T) {
 	}
 	swapForEscape(t, repo, daemonCanary(t, rt))
 	var stderr bytes.Buffer
-	err = runCompose(rt, io.Discard, &stderr, "up", append(append([]string(nil), args...), "up", "-d"))
+	err = runCompose(t.Context(), rt, io.Discard, &stderr, "up", append(append([]string(nil), args...), "up", "-d"))
 	if err == nil {
 		logs, _ := dockerOutput(t, rt, "compose", "-p", ComposeProject(repo), "logs")
 		t.Fatalf("a service started through a swapped link; its output:\n%s", logs)

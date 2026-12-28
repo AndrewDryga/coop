@@ -624,10 +624,9 @@ func preflightCompositionArtifactExposure(cfg *config.Config, rt runtime.Runtime
 // ctxStep is the step-boundary Ctx check threaded between runWithCompositionArtifacts' discrete
 // setup phases (filesystem projection, sibling services, network inspection, argument assembly —
 // see the OnRuntimeLaunch boundary these same names describe). A canceled Ctx aborts HERE, at the
-// next boundary, naming the phase it would have started — never mid-syscall: a wedged `compose up`
-// or `network inspect` runs via plain exec with no context of its own, so there is no lever to pull
-// inside one. A nil Ctx or a live, uncanceled one always returns nil: zero behavior change unless
-// a caller both sets Ctx AND cancels it.
+// next boundary, naming the phase it would have started. A step that runs Compose stops early on its
+// own; a `network inspect` runs without a context, so it finishes first. A nil Ctx or a live,
+// uncanceled one always returns nil: zero behavior change unless a caller both sets Ctx AND cancels it.
 func ctxStep(ctx context.Context, step string) error {
 	if ctx == nil {
 		return nil
@@ -2906,6 +2905,9 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 			}
 			sections.serviceSecrets(started.hidden, cf)
 			servicePorts = started.ports
+			if stopped := ctxStep(serviceCtx, "the services were ready"); stopped != nil {
+				return finish(-1, stopped) // stopping the wait is not a service that failed
+			}
 			if err != nil {
 				var refused *ComposeRefused
 				if sections.loop && errors.As(err, &refused) {

@@ -495,7 +495,7 @@ func (s *preparedFilteredServices) startOnce(ctx context.Context) (result error)
 			return err
 		}
 	} else {
-		if err := runCompose(s.runtime, io.Discard, &stderr, "up --no-start", create); err != nil {
+		if err := runCompose(ctx, s.runtime, io.Discard, &stderr, "up --no-start", create); err != nil {
 			return composeFailure("prepare filtered services at launch", err, stderr.String())
 		}
 	}
@@ -505,7 +505,7 @@ func (s *preparedFilteredServices) startOnce(ctx context.Context) (result error)
 	if err := s.checkout.check(s.repo); err != nil {
 		return err
 	}
-	if err := runCompose(s.runtime, io.Discard, &stderr, "up", upArgs); err != nil {
+	if err := runCompose(ctx, s.runtime, io.Discard, &stderr, "up", upArgs); err != nil {
 		return &ServicesNotStarted{Err: composeFailure("a filtered box needs this project's approved sidecars running, and starting them failed", err, stderr.String())}
 	}
 	if err := filesystem.retain(); err != nil {
@@ -694,7 +694,7 @@ func resolveServiceBindings(ctx context.Context, docker filteredDocker, rt runti
 		}
 		seedArgs := append(append([]string(nil), args...), "-f", seedPath, "up", "--no-start", "--force-recreate")
 		seedArgs = append(seedArgs, selected...)
-		err = runCompose(rt, io.Discard, &composeErr, "up --no-start", seedArgs)
+		err = runCompose(ctx, rt, io.Discard, &composeErr, "up --no-start", seedArgs)
 		cleanupSeed()
 		if err != nil {
 			return "", nil, nil, nil, composeFailure("prepare filtered services", err, composeErr.String())
@@ -723,7 +723,7 @@ func resolveServiceBindings(ctx context.Context, docker filteredDocker, rt runti
 	createArgs := append(append([]string(nil), finalArgs...), "up", "--no-start", "--force-recreate")
 	createArgs = append(createArgs, selected...)
 	composeErr.Reset() // a failure here reports this run's output, not the seed run's
-	if err := runCompose(rt, io.Discard, &composeErr, "up --no-start", createArgs); err != nil {
+	if err := runCompose(ctx, rt, io.Discard, &composeErr, "up --no-start", createArgs); err != nil {
 		cleanupFinal()
 		return "", nil, nil, nil, composeFailure("prepare filtered services", err, composeErr.String())
 	}

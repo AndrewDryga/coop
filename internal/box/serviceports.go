@@ -54,13 +54,13 @@ func SessionServicePorts(rt runtime.Runtime, workspacePath, composeFile, owner s
 		return nil
 	}
 	defer cleanup()
-	return servicePortsWithArgs(rt, servicePortScope(workspacePath, owner), args)
+	return servicePortsWithArgs(context.Background(), rt, servicePortScope(workspacePath, owner), args)
 }
 
-func servicePortsWithArgs(rt runtime.Runtime, workspacePath string, args []string) []ServicePort {
+func servicePortsWithArgs(ctx context.Context, rt runtime.Runtime, workspacePath string, args []string) []ServicePort {
 	var buf bytes.Buffer
 	configArgs := append(append([]string(nil), args...), "config", "--format", "json")
-	if err := runCompose(rt, &buf, io.Discard, "config --format json", configArgs); err != nil {
+	if err := runCompose(ctx, rt, &buf, io.Discard, "config --format json", configArgs); err != nil {
 		return nil
 	}
 	return parseServicePorts(buf.Bytes(), workspacePath)

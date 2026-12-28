@@ -62,7 +62,7 @@ func TestRuntimeComposeSnapshot(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out, stderr bytes.Buffer
-	if err := runCompose(rt, &out, &stderr, "config", append(args, "config", "--format", "json")); err != nil {
+	if err := runCompose(t.Context(), rt, &out, &stderr, "config", append(args, "config", "--format", "json")); err != nil {
 		t.Fatalf("resolve snapshot: %v: %s", err, stderr.String())
 	}
 	var doc struct {
@@ -119,7 +119,7 @@ func TestRuntimeComposeShadowsRepoSecretsIntoSidecars(t *testing.T) {
 	}
 	defer cleanup()
 	var out, stderr bytes.Buffer
-	if err := runCompose(rt, &out, &stderr, "config", append(args, "config", "--format", "json")); err != nil {
+	if err := runCompose(t.Context(), rt, &out, &stderr, "config", append(args, "config", "--format", "json")); err != nil {
 		t.Fatalf("compose config: %v\n%s", err, stderr.String())
 	}
 	var doc struct {
@@ -346,7 +346,7 @@ func TestRuntimeComposeTwoWorkspacesStartTheirServicesTogether(t *testing.T) {
 					err = stack.command(t.Context(), "create", "--network", network, "--name", project+"-probe", "--label", composeProjectLabel+"="+project, "--label", composeServiceLabel+"=probe", "alpine:3.25.1", "sleep", "300")
 				}
 			} else {
-				err = runCompose(rt, io.Discard, &stderr, "up --no-start", append(slices.Clone(w.args), "up", "--no-start"))
+				err = runCompose(t.Context(), rt, io.Discard, &stderr, "up --no-start", append(slices.Clone(w.args), "up", "--no-start"))
 			}
 			prepared.Done()
 			if err == nil {
@@ -373,7 +373,7 @@ func TestRuntimeComposeTwoWorkspacesStartTheirServicesTogether(t *testing.T) {
 				results <- nil
 				return
 			}
-			results <- runCompose(rt, io.Discard, &stderr, "up", append(slices.Clone(w.args), "up", "-d", "--wait"))
+			results <- runCompose(t.Context(), rt, io.Discard, &stderr, "up", append(slices.Clone(w.args), "up", "-d", "--wait"))
 		}()
 	}
 	for range workspaces {

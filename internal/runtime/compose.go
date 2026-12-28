@@ -103,12 +103,12 @@ func (r Runtime) ComposeImageID(ctx context.Context, image string) (string, erro
 // PullComposeImage fetches a service image a review or a start names that the
 // daemon lacks. The reference is an argument, never a Docker option or shell
 // fragment.
-func (r Runtime) PullComposeImage(image string) error {
+func (r Runtime) PullComposeImage(ctx context.Context, image string) error {
 	if r.AppleReady() && r.composeDaemon != "" && dockerToken(image, 512) && !strings.HasPrefix(image, "-") {
-		if err := r.checkAppleBinding(context.Background()); err != nil {
+		if err := r.checkAppleBinding(ctx); err != nil {
 			return err
 		}
-		code, err := r.Run(nil, io.Discard, io.Discard, "image", "pull", image)
+		code, err := r.RunInterruptible(ctx, nil, io.Discard, io.Discard, "image", "pull", image)
 		if code != 0 || err != nil {
 			return errors.Join(errors.New("pull Apple service image"), err)
 		}
@@ -117,7 +117,7 @@ func (r Runtime) PullComposeImage(image string) error {
 	if r.composeEndpoint == "" || r.composeDaemon == "" || !dockerToken(image, 512) || strings.HasPrefix(image, "-") {
 		return errors.New("invalid service image reference or unfrozen Docker daemon")
 	}
-	code, err := r.RunCompose(nil, io.Discard, io.Discard, "pull", image)
+	code, err := r.RunComposeContext(ctx, nil, io.Discard, io.Discard, "pull", image)
 	if err != nil {
 		return err
 	}
@@ -127,15 +127,9 @@ func (r Runtime) PullComposeImage(image string) error {
 	return nil
 }
 
-// RunCompose uses a private Docker config containing registry authentication
+// RunComposeContext uses a private Docker config containing registry authentication
 // but never the host's proxy injection rules. It pins a frozen operation to its
 // inspected local daemon. Other runtime dialects retain their existing runner.
-func (r Runtime) RunCompose(stdin io.Reader, stdout, stderr io.Writer, args ...string) (int, error) {
-	return r.RunComposeContext(context.Background(), stdin, stdout, stderr, args...)
-}
-
-// RunComposeContext keeps the same frozen daemon and private registry config
-// while allowing admission and cleanup observations to honor their deadline.
 func (r Runtime) RunComposeContext(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer, args ...string) (int, error) {
 	if r.kind() != runtimeDocker {
 		return r.RunInterruptible(ctx, stdin, stdout, stderr, args...)

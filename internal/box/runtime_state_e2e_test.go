@@ -83,7 +83,7 @@ func composeExec(t *testing.T, rt runtime.Runtime, repo, source, owner, command 
 		"exec", "-T", "probe", "sh", "-c", command,
 	}
 	var stdout, stderr bytes.Buffer
-	if err := runCompose(rt, &stdout, &stderr, "exec", args); err != nil {
+	if err := runCompose(t.Context(), rt, &stdout, &stderr, "exec", args); err != nil {
 		t.Fatalf("compose exec for owner %q: %v: %s", owner, err, stderr.String())
 	}
 	return strings.TrimSpace(stdout.String())
