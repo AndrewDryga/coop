@@ -2440,9 +2440,13 @@ reviewAgain:
 								return 1, err
 							}
 						}
-						if promptErr == nil {
+						for reruns := 0; promptErr == nil; {
 							btRun, rerr = c.runReviewVerdict(iterCtx, repo, img, activeRotations.between, forkName, prompt, reviewActivity(stage, finishedIDs), reviewCmd, hosts, finishedIDs, "", &reviewPlan, lc.Between.Writes, sink, peers, hardStop, observe)
 							checkpointReviewRecords(betweenRecords, btRun)
+							if iterCtx.Err() != nil || !rerunChangedReview(rerr, lc.Between.Writes, &reruns) {
+								break
+							}
+							reviewBaseline = reviewBaselineAfterVerdict(reviewBaseline, nil, nil, btRun.concurrent)
 						}
 						reviewBaseline = reviewBaselineAfterVerdict(reviewBaseline, nil, nil, btRun.concurrent)
 						reopenedIDs := btRun.reopened
@@ -2738,6 +2742,7 @@ reviewAgain:
 		}
 		unreviewed := subjects
 		plannedParts := 0 // the parts the last split left for what is unreviewed
+		reruns := 0
 		for part := 1; len(unreviewed) > 0; part++ {
 			unreviewedIDs := taskIDsOf(unreviewed)
 			roundHead, err := tasks.BeginPendingReviewRound(hosts, unreviewedIDs, signoffRound)
@@ -2818,6 +2823,11 @@ reviewAgain:
 			}
 			if errors.As(serr, new(box.UnreadableCoopignore)) {
 				return 1, serr // drawn by the CLI, the folder names a box chose escaped
+			}
+			if !softStop.Load() && iterCtx.Err() == nil && rerunChangedReview(serr, lc.Signoff.Writes, &reruns) {
+				roundConcurrent = append(roundConcurrent, soRun.concurrent...)
+				part-- // the same part, on the project as it is now
+				continue
 			}
 			if serr != nil {
 				ui.Failure("Could not complete the final review", serr.Error(), [2]string{"Continue:", continueCmd})
@@ -2962,8 +2972,9 @@ reviewAgain:
 			var verifyReopened, verifyConcurrent, settled, requeued []string
 			unverified := verifyIDs
 			plannedParts := 0 // the parts the last split left for what is unverified
+			reruns := 0
 			for part := 1; part == 1 || len(unverified) > 0; part++ {
-				if part > 1 {
+				if part > 1 || reruns > 0 {
 					if cs, verr = verifyChanges(); verr != nil {
 						verificationFailed = true
 						ui.Alert("The final checks could not run",
@@ -3028,6 +3039,11 @@ reviewAgain:
 					c.notePendingFinalReview(withoutReviewIDs(verifyIDs, settled))
 					c.closeWith(func() { printInterrupted(cf, continueCmd, true) })
 					return LoopInterruptedExitCode, nil
+				}
+				if !softStop.Load() && iterCtx.Err() == nil && rerunChangedReview(verr, lc.Verify.Writes, &reruns) {
+					reviewBaseline = reviewBaselineAfterVerdict(reviewBaseline, nil, nil, vRun.concurrent)
+					part-- // the same part, on the project as it is now
+					continue
 				}
 				if stopsTheRun(verr) || errors.Is(verr, tasks.ErrCompletionWindowAudit) {
 					return 1, verr

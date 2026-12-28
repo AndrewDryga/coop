@@ -467,6 +467,23 @@ func validateReviewSource(repo string, snapshot reviewSourceSnapshot) error {
 
 var errReviewSourceChanged = errors.New("review source changed after the reviewer returned")
 
+// maxReviewReruns bounds how often one stage reviews again because the project changed under it.
+const maxReviewReruns = 2
+
+// rerunChangedReview reports whether a review that failed with err should run again: a review that
+// can only report ended, but someone committed, saved or staged a tracked file while it read the
+// project. No verdict was applied, so a new review of the project as it is now is the same one a
+// person gets by continuing the loop.
+func rerunChangedReview(err error, writes loopcfg.ReviewWrites, reruns *int) bool {
+	if !errors.Is(err, errReviewSourceChanged) || !reviewRepoReadOnly(writes) || *reruns >= maxReviewReruns {
+		return false
+	}
+	*reruns++
+	ui.Alert("The project changed during the review",
+		fmt.Sprintf("A commit or a changed tracked file arrived while the reviewer worked, so its result was not used.\nReviewing again, rerun %d of %d.", *reruns, maxReviewReruns))
+	return true
+}
+
 // validateReviewSourceAfterConcurrent checks the checkout a review left against its snapshot.
 // Uncommitted tracked changes are never accepted. A completion observed by the host-owned review
 // window may advance HEAD: the loop enrolls that task into the next review round. Only a
@@ -739,7 +756,7 @@ func (c *Control) runReviewVerdict(ctx context.Context, repo, img string, rev *l
 		}
 		commits, err := validateReviewSourceAfterConcurrent(repo, sourceSnapshot, run.concurrent, runBase, writes)
 		if err != nil {
-			return fmt.Errorf("%w: %v", tasks.ErrCompletionWindowAudit, err)
+			return fmt.Errorf("%w: %w", tasks.ErrCompletionWindowAudit, err)
 		}
 		run.commits = commits
 		return nil
