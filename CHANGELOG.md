@@ -4,6 +4,7 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- **Get back to work right after sleep or a network change.** In a filtered box, name lookups recover within seconds instead of failing for minutes, and model requests stop waiting on a connection that no longer works.
 - **Get the whole response when a server answers early.** In a filtered or audited box, a server that finished its answer before the client finished sending, such as a rejected large upload, no longer cuts the connection and loses the error message.
 - **See why a Dockerfile's `COPY` failed.** When a build fails because co:op left out a copied file, such as `.npmrc`, the error names the file, the reason and what to change.
 - **Start boxes faster in large projects with their own Dockerfile.** co:op no longer walks folders the box's `.dockerignore` leaves out, so an unreadable folder there, such as a database's data, no longer stops the build.

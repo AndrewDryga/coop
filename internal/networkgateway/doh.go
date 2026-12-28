@@ -66,6 +66,9 @@ func NewDoH(peers []netip.AddrPort, serverName string, roots *x509.CertPool, clo
 		MaxConnsPerHost: MaxDNSInFlight, MaxIdleConns: 2, MaxIdleConnsPerHost: 2,
 		IdleConnTimeout: time.Minute, TLSHandshakeTimeout: DNSQueryTimeout,
 		ResponseHeaderTimeout: DNSQueryTimeout, MaxResponseHeaderBytes: MaxDNSMessage,
+		// Sleep or a network change kills the path without closing the connection. Every query would
+		// keep joining it and time out until the kernel gives up, minutes later.
+		HTTP2: &http.HTTP2Config{SendPingTimeout: DNSQueryTimeout, PingTimeout: DNSQueryTimeout},
 	}
 	doh.transport, doh.url = transport, "https://"+name+"/dns-query"
 	doh.client = &http.Client{

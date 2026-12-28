@@ -380,7 +380,8 @@ func NewNativeBroker(parent context.Context, binding NativeBrokerBinding, origin
 			TLSClientConfig:   &tls.Config{MinVersion: tls.VersionTLS12, ServerName: host},
 			ForceAttemptHTTP2: true, DisableCompression: true, MaxConnsPerHost: maxCredentialBrokerFlows,
 			MaxIdleConnsPerHost: maxCredentialBrokerFlows, MaxIdleConns: maxCredentialBrokerFlows,
-			IdleConnTimeout: time.Minute, TLSHandshakeTimeout: credentialBrokerTimeout, MaxResponseHeaderBytes: 1 << 20}
+			IdleConnTimeout: time.Minute, TLSHandshakeTimeout: credentialBrokerTimeout, MaxResponseHeaderBytes: 1 << 20,
+			HTTP2: providerConnectionHealth()}
 		clientAccountHeaders := accountHeaders.Clone()
 		for name, value := range declared.ClientAccountHeaders {
 			if accountHeaders.Get(name) == "" || value == "" || len(value) > 4096 || strings.ContainsAny(value, "\x00\r\n") {

@@ -157,13 +157,21 @@ func newOpenCredentialBroker(route CredentialBrokerRoute, host netip.Addr, index
 	return b, nil
 }
 
+// providerConnectionHealth drops a provider connection that stopped answering. Sleep or a network
+// change kills the path without closing it, and every request multiplexed onto it would hang until
+// the kernel gives up, many minutes later.
+func providerConnectionHealth() *http.HTTP2Config {
+	return &http.HTTP2Config{SendPingTimeout: credentialBrokerTimeout, PingTimeout: credentialBrokerTimeout / 2}
+}
+
 func (b *credentialBroker) setTransport(dial func(context.Context, string, string) (net.Conn, error)) {
 	// A provider streams its headers at once. An MCP server answering a tool call with JSON sends
 	// them only when the tool finishes — minutes for a long runbook — and a 502 there makes the
 	// agent retry a mutation, so only the run's own lifetime bounds that wait.
-	headerTimeout := credentialBrokerTimeout
+	headerTimeout, health := credentialBrokerTimeout, providerConnectionHealth()
 	if b.route.Kind == CredentialBrokerMCP || b.route.Kind == CredentialBrokerMCPSSE || b.route.Kind == CredentialBrokerControllerTools {
-		headerTimeout = 0
+		// A server busy inside one tool may not answer a ping either.
+		headerTimeout, health = 0, nil
 	}
 	transport := &http.Transport{
 		Proxy:                  nil,
@@ -178,6 +186,7 @@ func (b *credentialBroker) setTransport(dial func(context.Context, string, strin
 		TLSHandshakeTimeout:    credentialBrokerTimeout,
 		ResponseHeaderTimeout:  headerTimeout,
 		MaxResponseHeaderBytes: 1 << 20,
+		HTTP2:                  health,
 	}
 	b.transport = transport
 	b.setProxy(transport)
