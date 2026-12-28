@@ -94,7 +94,7 @@ func TestAsdfDockerfileFitsThePinnedToolchain(t *testing.T) {
 	}, {
 		name:    "php builds from source with the extensions its plugin turns on",
 		tools:   []string{"php"},
-		want:    []string{"re2c", "bison", "autoconf", "libxml2-dev", "libonig-dev", "libsqlite3-dev", "libzip-dev"},
+		want:    []string{"re2c", "bison", "autoconf", "libxml2-dev", "libonig-dev", "libsqlite3-dev", "libzip-dev", "libtidy-dev", "libbz2-dev", "libsodium-dev"},
 		notWant: []string{"python3-pip", "KERL_"},
 	}, {
 		name:    "ruby builds fiddle",

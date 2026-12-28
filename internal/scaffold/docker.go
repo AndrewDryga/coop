@@ -29,9 +29,10 @@ var toolSystemDeps = map[string][]string{
 	"erlang": {"build-essential", "autoconf", "m4", "libncurses-dev", "libssl-dev"},
 	"python": {"build-essential", "libssl-dev", "zlib1g-dev", "libbz2-dev", "libreadline-dev", "libsqlite3-dev", "libffi-dev", "liblzma-dev"},
 	"ruby":   {"build-essential", "libssl-dev", "zlib1g-dev", "libyaml-dev", "libffi-dev"}, // no libffi, no fiddle, and the build says nothing
-	"php": {"autoconf", "bison", "build-essential", "gettext", "libcurl4-openssl-dev", "libedit-dev", "libgd-dev", "libicu-dev", "libjpeg-dev",
-		"libonig-dev", "libpng-dev", "libpq-dev", "libreadline-dev", "libsqlite3-dev", "libssl-dev", "libxml2-dev", "libxslt1-dev", "libzip-dev",
-		"pkg-config", "re2c", "zlib1g-dev"},
+	// The plugin refuses to build without tidy and bzip2, and drops the sodium extension without libsodium.
+	"php": {"autoconf", "bison", "build-essential", "gettext", "libbz2-dev", "libcurl4-openssl-dev", "libedit-dev", "libgd-dev", "libicu-dev",
+		"libjpeg-dev", "libonig-dev", "libpng-dev", "libpq-dev", "libreadline-dev", "libsodium-dev", "libsqlite3-dev", "libssl-dev",
+		"libtidy-dev", "libxml2-dev", "libxslt1-dev", "libzip-dev", "pkg-config", "re2c", "zlib1g-dev"},
 	"rust": {"build-essential"}, // cargo shells out to a linker
 	// Release archives that need a verifier or an extractor beyond the base.
 	"terraform": {"gnupg"}, // the plugin checks HashiCorp's signature
