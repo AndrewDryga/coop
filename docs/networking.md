@@ -1115,7 +1115,11 @@ session that starts no box for 90 days may need to be started again. A copy made
 record of what it proved. When a newer setup proves the same images, co:op removes the older
 record once no running box uses it and nothing has used it for 90 days.
 
-No rule removes the other files in co:op's network folder, such as the records of built images
+Records of what an image holds are removed once the image is gone and the record is 90 days old. The
+approved build of a deleted project is removed 90 days after its last build. If you create a project
+at the same path later, it needs a new `coop build --egress filtered`.
+
+No rule removes the other files in co:op's network folder, such as build records that name no project
 and copies of rules saved before co:op marked the copies it may remove. `coop doctor` counts
 those files and their size by kind. co:op does not remove them.
 

@@ -793,6 +793,22 @@ func (r Runtime) LocalImageTags(ctx context.Context) ([]string, error) {
 	return tags, nil
 }
 
+// LocalImageIDs lists the id of every image the daemon holds, untagged ones too, as an inspection
+// spells it. Like LocalImageTags, a runtime that cannot answer is an error, never an empty list.
+func (r Runtime) LocalImageIDs(ctx context.Context) ([]string, error) {
+	if r.kind() == runtimeAppleContainer {
+		return nil, errors.New("image id listing is unsupported by Apple container")
+	}
+	out, err := contextCommand(ctx, r.Name, "image", "ls", "--all", "--quiet", "--no-trunc").Output()
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, fmt.Errorf("run: %s image ls: %w", r.Name, commandOutputError(err, nil))
+	}
+	return strings.Fields(string(out)), nil
+}
+
 // LabeledImage is one image carrying a label: its ID, its tags and that label's value.
 type LabeledImage struct {
 	ID    string

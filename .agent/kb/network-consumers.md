@@ -2,8 +2,8 @@
 name: network-consumers
 description: how the loop, direct/ACP runs and remote sessions consume one frozen network capture per box, and which surface reads which evidence
 subsystem: networking
-sources: [internal/networkstate/execution.go, internal/networkstate/execution_index.go, internal/networkstate/diagnostic.go, internal/egress/snapshot.go, internal/networkreport/report.go, internal/box/run.go, internal/box/launch_sections.go, internal/box/network_summary.go, internal/box/network_admission.go, internal/cli/launch_box.go, internal/loop/network.go, internal/loop/host.go, internal/cli/commands.go, internal/cli/acp_cmd.go, internal/acpproxy/proxy.go, internal/acpctl/warm.go, internal/cli/fork_cmd.go, internal/cli/fork_acp.go, internal/cli/boxsweep.go, internal/forkctl/meta.go, internal/forkctl/merge.go, internal/forkctl/status.go, internal/forkctl/ls.go, internal/cli/net_cmd.go, internal/cli/net_diagnostic.go, internal/cli/net_ssh.go, internal/sshagent/record.go, internal/box/network_session.go, internal/box/network_recover.go, internal/sessionsvc/network.go, internal/sessionsvc/service.go, internal/sessionsvc/acp.go, internal/sessionsvc/http.go, internal/networkstate/admission.go, internal/networkstate/job.go, internal/networkstate/execution_retention.go, internal/networkstate/session_retention.go, internal/sessionsvc/network_retention.go, internal/networkstate/snapshot_retention.go, internal/networkstate/unretained.go, internal/networkstate/qualification.go, internal/box/network_setup.go, internal/session/schema.go, internal/workerproto/protocol.go, internal/cli/acp_refresh.go, internal/networkgateway/resolver.go, internal/networkgateway/collector.go, internal/networkstate/inspection.go, internal/box/project_preparation.go, internal/box/derived_image.go, internal/box/credential_broker.go, internal/box/network_bundles.go, internal/box/native_remote.go, internal/box/filtered.go, internal/sessionsvc/models.go, internal/box/staleness.go, internal/ui/section.go, internal/box/repo.go, internal/box/apple_execution.go, internal/box/apple.go, gui/src/acp_host.rs, internal/cli/desktop_acp.go]
-updated: 2026-12-27
+sources: [internal/networkstate/execution.go, internal/networkstate/execution_index.go, internal/networkstate/build_retention.go, internal/networkstate/diagnostic.go, internal/egress/snapshot.go, internal/networkreport/report.go, internal/box/run.go, internal/box/launch_sections.go, internal/box/network_summary.go, internal/box/network_admission.go, internal/cli/launch_box.go, internal/loop/network.go, internal/loop/host.go, internal/cli/commands.go, internal/cli/acp_cmd.go, internal/acpproxy/proxy.go, internal/acpctl/warm.go, internal/cli/fork_cmd.go, internal/cli/fork_acp.go, internal/cli/boxsweep.go, internal/forkctl/meta.go, internal/forkctl/merge.go, internal/forkctl/status.go, internal/forkctl/ls.go, internal/cli/net_cmd.go, internal/cli/net_diagnostic.go, internal/cli/net_ssh.go, internal/sshagent/record.go, internal/box/network_session.go, internal/box/network_recover.go, internal/sessionsvc/network.go, internal/sessionsvc/service.go, internal/sessionsvc/acp.go, internal/sessionsvc/http.go, internal/networkstate/admission.go, internal/networkstate/job.go, internal/networkstate/execution_retention.go, internal/networkstate/session_retention.go, internal/sessionsvc/network_retention.go, internal/networkstate/snapshot_retention.go, internal/networkstate/unretained.go, internal/networkstate/qualification.go, internal/box/network_setup.go, internal/session/schema.go, internal/workerproto/protocol.go, internal/cli/acp_refresh.go, internal/networkgateway/resolver.go, internal/networkgateway/collector.go, internal/networkstate/inspection.go, internal/box/project_preparation.go, internal/box/derived_image.go, internal/box/credential_broker.go, internal/box/network_bundles.go, internal/box/native_remote.go, internal/box/filtered.go, internal/sessionsvc/models.go, internal/box/staleness.go, internal/ui/section.go, internal/box/repo.go, internal/box/apple_execution.go, internal/box/apple.go, gui/src/acp_host.rs, internal/cli/desktop_acp.go]
+updated: 2026-12-28
 ---
 
 Admission happens ONCE per unit of work and the resulting `*box.CapturedEgress` is passed down; a
@@ -221,7 +221,15 @@ lost the snapshot it had just admitted. Accepted limit: a process holding a capt
 box for 90 days after its last run ended (an idle `coop acp` supervisor) can find its snapshot gone;
 its next child is refused with "start the session again" (`CapturedEgressFromReference`).
 
-**What no rule removes** — image tree/file records, project build records and their locks, unmarked
+**Image memos and project build records** (`networkstate/build_retention.go`) go in the daily pass
+(`box.SweepGoneNetworkRecords`, from `reapTemp`), 90 days after they were written: an
+`imagefiles-`/`imagetree-` memo when the runtime's own image listing lacks its image, and a project's
+approval, builds, refusals, comparison text and lock together when `forkspace.ProjectGone` says the
+project was deleted. Only `projectreview-` names a project's path; builds join it by image name
+(`box.FilteredProjectImageName`), so a build of no reviewed project, and every `apple-` one, stays. A
+memo another daemon's image still needs may go too; that costs one read of the image.
+
+**What no rule removes** — build records and locks of no approved project, unmarked
 snapshots no worker session's run names, `.publish-*` leftovers and any name this co:op does not
 write (such as `bundle-*` and `qualification-evidence-*`) — `coop doctor` only counts, by kind
 with ids folded to `*` (`networkstate/unretained.go`, `UnretainedFiles`, from a run listing read
@@ -306,6 +314,7 @@ Test with a real lookup. Address-family discovery can fail before DNS when
 the guest has no non-loopback interface.
 
 ## Changelog
+- 2026-12-28 — image memos and the build records of deleted projects are removed after 90 days.
 - 2026-12-27 — Document controller model admission and the shared execution ID for filtered jobs.
 
 - 2026-12-26. Recorded the shared grace period for filtered and Apple editor children.

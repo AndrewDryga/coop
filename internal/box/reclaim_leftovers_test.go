@@ -10,6 +10,7 @@ import (
 
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/fsimage"
+	"github.com/AndrewDryga/coop/internal/networkstate"
 	"github.com/AndrewDryga/coop/internal/runtime"
 )
 
@@ -112,5 +113,70 @@ func TestImageRecordsGoWithTheirImages(t *testing.T) {
 				t.Errorf("%s record of %s kept: %v, want %v", kind, image, err == nil, want)
 			}
 		}
+	}
+}
+
+// The network store's memos of images and build records of projects had no rule: they stayed after
+// both were gone. The daily pass removes them by the names Coop really gives them, and keeps every
+// memo when the runtime cannot list its images.
+func TestNetworkBuildRecordsGoWithTheirImageOrProject(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	if removed, err := SweepGoneNetworkRecords(t.Context(), runtime.Runtime{Name: "absent-runtime"}, time.Now()); err != nil || removed != 0 {
+		t.Fatalf("with no network store = %d, %v", removed, err)
+	}
+	root, err := NetworkStatePath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := networkstate.Open(root, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	home, inputs := canonicalWorkspace(t.TempDir()), strings.Repeat("a", 64)
+	kept, gone := "sha256:"+strings.Repeat("1", 64), "sha256:"+strings.Repeat("2", 64)
+	live, deleted := filepath.Join(home, "live"), filepath.Join(home, "deleted")
+	for _, image := range []string{kept, gone} {
+		if err := store.RememberImageTree(image, "/opt/client", networkstate.ImageTree{Size: 1, SHA256: inputs}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tags := map[string]string{}
+	for _, project := range []string{live, deleted} {
+		if err := os.Mkdir(project, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		tags[project] = filteredProjectTag(project, kept)
+		if err := store.ApproveProjectBuild(tags[project], inputs, kept); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.RecordProjectBuildReview(project, inputs, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Remove(deleted); err != nil {
+		t.Fatal(err)
+	}
+	later := time.Now().Add(networkstate.ExecutionRetention + time.Hour)
+	broken, _ := imageAnswersRuntime(t, map[string]string{"image ls --all --quiet --no-trunc": "!fail"})
+	if removed, err := SweepGoneNetworkRecords(t.Context(), broken, later); err == nil || removed != 1 {
+		t.Fatalf("with a runtime that cannot list = %d, %v, want the deleted project's records alone", removed, err)
+	}
+	if _, ok := store.ImageTreeDigest(gone, "/opt/client"); !ok {
+		t.Fatal("a memo went without a listing of the images")
+	}
+	rt, _ := imageAnswersRuntime(t, map[string]string{"image ls --all --quiet --no-trunc": kept + "\n" + kept})
+	if removed, err := SweepGoneNetworkRecords(t.Context(), rt, later); err != nil || removed != 1 {
+		t.Fatalf("SweepGoneNetworkRecords = %d, %v, want the gone image's memo", removed, err)
+	}
+	_, goneKept := store.ImageTreeDigest(gone, "/opt/client")
+	if _, ok := store.ImageTreeDigest(kept, "/opt/client"); !ok || goneKept {
+		t.Errorf("memo of the image still here kept = %v, of the gone one = %v", ok, goneKept)
+	}
+	if store.ApprovedProjectBuild(tags[live], inputs) != kept || !store.ProjectBuildReviewed(live, inputs) {
+		t.Error("the live project lost its approved build")
+	}
+	if store.ApprovedProjectBuild(tags[deleted], inputs) != "" || store.ProjectBuildReviewed(deleted, inputs) {
+		t.Error("the deleted project kept its approved build")
 	}
 }

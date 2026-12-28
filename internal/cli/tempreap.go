@@ -158,6 +158,8 @@ func reapTemp(rt runtime.Runtime, cfg *config.Config, stamp string) {
 	// helper's image with no build step to reclaim after, and a removed image leaves its records.
 	_, _ = box.ReclaimFilesystemImages(ctx, ambient, cfg)
 	_, _ = box.DropImageRecordsWithoutImages(ctx, ambient, cfg)
+	// Network build records of gone projects and memos of gone images, both kept for 90 days.
+	_, _ = box.SweepGoneNetworkRecords(ctx, ambient, time.Now())
 	// Agent homes of projects gone for 30 days; last, as removing one can take a while.
 	_, _ = box.SweepGoneProjectHomes(ctx, rt, cfg, time.Now())
 	if err := os.MkdirAll(filepath.Dir(stamp), 0o755); err == nil {

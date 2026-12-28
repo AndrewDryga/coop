@@ -384,7 +384,7 @@ func unretainedNetworkRecords() (string, []networkstate.UnretainedKind, error) {
 		return root, nil, err
 	}
 	defer evidence.Close()
-	kinds, err := evidence.UnretainedFiles()
+	kinds, err := evidence.UnretainedFiles(box.FilteredProjectImageName)
 	return root, kinds, err
 }
 

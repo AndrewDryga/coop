@@ -1,6 +1,7 @@
 package box
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -11,6 +12,8 @@ import (
 	"time"
 
 	"github.com/AndrewDryga/coop/internal/forkspace"
+	"github.com/AndrewDryga/coop/internal/networkstate"
+	"github.com/AndrewDryga/coop/internal/runtime"
 	"golang.org/x/sys/unix"
 )
 
@@ -189,4 +192,33 @@ func removeGoneServiceApproval(path string, now time.Time) (bool, error) {
 		return false, err
 	}
 	return true, nil
+}
+
+// SweepGoneNetworkRecords removes the network store's build records of projects that no longer exist
+// and its memos of images rt no longer has, both once networkstate.ExecutionRetention has passed. A
+// runtime that cannot list its images keeps every memo.
+func SweepGoneNetworkRecords(ctx context.Context, rt runtime.Runtime, now time.Time) (int, error) {
+	root, err := NetworkStatePath()
+	if err != nil {
+		return 0, err
+	}
+	evidence, err := networkstate.OpenEvidence(root, nil)
+	if errors.Is(err, fs.ErrNotExist) {
+		return 0, nil // no filtered run was ever recorded on this host
+	}
+	if err != nil {
+		return 0, err
+	}
+	defer evidence.Close()
+	removed, buildErr := evidence.RemoveGoneProjectBuilds(ctx, FilteredProjectImageName, now)
+	ids, err := rt.LocalImageIDs(ctx)
+	if err != nil {
+		return removed, errors.Join(buildErr, err)
+	}
+	present := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		present[id] = true
+	}
+	memos, err := evidence.RemoveGoneImageRecords(ctx, present, now)
+	return removed + memos, errors.Join(buildErr, err)
 }

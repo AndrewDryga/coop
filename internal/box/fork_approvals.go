@@ -97,7 +97,7 @@ func SnapshotForkApprovals(ctx context.Context, cfg *config.Config, parent, fork
 	if err := forkspace.ExcludeIfRepository(fork, "/"+networkstate.ProjectApprovalMarker); err != nil {
 		return err
 	}
-	return store.SnapshotForkApprovals(ctx, parent, fork, ComposeProject(fork)+"-filtered")
+	return store.SnapshotForkApprovals(ctx, parent, fork, FilteredProjectImageName(fork))
 }
 
 // RetireForkApprovals retires the host approvals a fork checkout holds, before Coop deletes it:
@@ -158,7 +158,7 @@ func RetireForkApprovals(ctx context.Context, parent, fork string, exposedRoots 
 		return err
 	}
 	defer store.Close()
-	return store.RetireForkApprovals(ctx, fork, ComposeProject(fork)+"-filtered")
+	return store.RetireForkApprovals(ctx, fork, FilteredProjectImageName(fork))
 }
 
 // snapshotForkUses copies the parent's uses: record to the fork: its overrides, its uses: grants with

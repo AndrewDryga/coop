@@ -152,6 +152,10 @@ func (s *Store) ProjectBuildRefusal(tag, inputs string) string {
 	return record.Reason
 }
 
+func projectBuildLockName(project string) string {
+	return "projectbuild-lock-" + projectBuildReviewID(project)[:32]
+}
+
 // projectBuildLockTry is how long a build waits for the project's lock before saying it is waiting.
 const projectBuildLockTry = 200 * time.Millisecond
 
@@ -274,7 +278,7 @@ func (s *Store) LockProjectBuild(ctx context.Context, project string, waiting fu
 	if !filepath.IsAbs(project) {
 		return errors.New("project build lock requires a project directory")
 	}
-	name := "projectbuild-lock-" + projectBuildReviewID(project)[:32]
+	name := projectBuildLockName(project)
 	started := false
 	run := func() error {
 		started = true

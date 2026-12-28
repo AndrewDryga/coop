@@ -70,8 +70,11 @@ func filteredProjectDockerfile(repo string) string {
 // with one folder name never share a tag and take turns rebuilding over each other.
 func filteredProjectTag(repo, lockedImage string) string {
 	sum := sha256.Sum256([]byte(lockedImage))
-	return ComposeProject(repo) + "-filtered:" + hex.EncodeToString(sum[:])[:16]
+	return FilteredProjectImageName(repo) + ":" + hex.EncodeToString(sum[:])[:16]
 }
+
+// FilteredProjectImageName is the image name every filtered build of repo is tagged under.
+func FilteredProjectImageName(repo string) string { return ComposeProject(repo) + "-filtered" }
 
 // filteredProjectImage consumes an approved build, never executing repository build instructions:
 // admission does any automatic rebuild, before the launch gets here. Both results are empty without

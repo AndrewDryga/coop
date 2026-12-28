@@ -1328,7 +1328,10 @@ session that starts no box for 90 days may need to be started again. A copy made
 <code>coop net setup</code> is removed along with that check&#39;s run record. Each <code>coop net setup</code> also keeps a
 record of what it proved. When a newer setup proves the same images, co:op removes the older
 record once no running box uses it and nothing has used it for 90 days.</p>
-<p>No rule removes the other files in co:op&#39;s network folder, such as the records of built images
+<p>Records of what an image holds are removed once the image is gone and the record is 90 days old. The
+approved build of a deleted project is removed 90 days after its last build. If you create a project
+at the same path later, it needs a new <code>coop build --egress filtered</code>.</p>
+<p>No rule removes the other files in co:op&#39;s network folder, such as build records that name no project
 and copies of rules saved before co:op marked the copies it may remove. <code>coop doctor</code> counts
 those files and their size by kind. co:op does not remove them.</p>
 <h3 id="check-a-destination-before-a-run">Check a destination before a run</h3>
