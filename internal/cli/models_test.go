@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	agents "github.com/AndrewDryga/coop/internal/agent"
 	"github.com/AndrewDryga/coop/internal/config"
@@ -216,6 +217,20 @@ func TestProbeBoxRuntimeNamesTheRuntimeLikeOtherCommands(t *testing.T) {
 	var fetch modelFetchError
 	if err := a.probeBoxRuntime(); !errors.As(err, &fetch) || fetch.cause != "Docker is unavailable." {
 		t.Errorf("probeBoxRuntime = %v, want the cause \"Docker is unavailable.\"", err)
+	}
+}
+
+// A stopped or missing runtime is not the provider's failure: once it is back, the next menu asks
+// the provider instead of repeating for an hour that there is no runtime.
+func TestModelsAsksAgainOnceTheRuntimeIsBack(t *testing.T) {
+	a := &app{cfg: &config.Config{ConfigDir: t.TempDir(), RuntimeName: "coop-no-such-runtime-xyz"}}
+	var causes map[string]string
+	captureStderr(t, func() { causes = a.refreshDueCatalogs([]string{"claude"}, false) })
+	if !strings.Contains(causes["claude"], "coop-no-such-runtime-xyz") {
+		t.Errorf("cause = %q, want the wrong COOP_RUNTIME named", causes["claude"])
+	}
+	if mc, _ := loadModelsCache(a.cfg, "claude"); !mc.due(time.Now()) {
+		t.Errorf("the missing runtime was recorded as a failed attempt: %+v", mc)
 	}
 }
 

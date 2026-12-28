@@ -329,9 +329,8 @@ func (a *app) refreshDueCatalogs(names []string, forced bool) map[string]string 
 
 // refreshCatalog fetches one agent's catalog and persists the outcome: the models on success, the
 // attempt and its cause on failure — so the next menu read backs off instead of paying the same
-// bounded timeout again. blocked short-circuits the fetch with a cause already known (an
-// unavailable runtime), which still counts as the attempt. It reports whether the fetch failed and
-// the human cause when there is one.
+// bounded timeout again. blocked short-circuits the fetch with a cause already known: no usable
+// runtime. It reports whether the fetch failed and the human cause when there is one.
 func (a *app) refreshCatalog(agent string, blocked error) (string, bool) {
 	var models []agents.Model
 	var account string
@@ -351,9 +350,10 @@ func (a *app) refreshCatalog(agent string, blocked error) (string, bool) {
 	}
 	cause := modelFetchCause(agent, err)
 	// A refusal is about this folder and its settings, but the cache is the agent's and every folder
-	// reads it. No provider was asked, so there is nothing to back off from either.
+	// reads it. No provider was asked, so there is nothing to back off from either, and none was with
+	// a stopped runtime: recorded, the menu would go on saying so for an hour after it was started.
 	var refusal modelFetchError
-	if errors.As(err, &refusal) && refusal.refused {
+	if blocked != nil || errors.As(err, &refusal) && refusal.refused {
 		return cause, true
 	}
 	_ = recordModelsFetchFailure(a.cfg, agent, cause) // best-effort: a lost note costs one refetch
@@ -364,7 +364,7 @@ func (a *app) refreshCatalog(agent string, blocked error) (string, bool) {
 // missing so the menu can say it in one line instead of surfacing a paragraph of remedy.
 func (a *app) probeBoxRuntime() error {
 	if err := a.ensureRuntime(); err != nil {
-		return modelFetchError{cause: "No container runtime is installed.", err: err}
+		return modelFetchError{cause: sentence(firstLine(err)), err: err} // none installed, or a wrong COOP_RUNTIME
 	}
 	if err := a.rt.EnsureDaemon(); err != nil {
 		return modelFetchError{cause: runtimeTitle(a.rt.Name) + " is unavailable.", err: err}

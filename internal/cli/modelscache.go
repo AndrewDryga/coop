@@ -32,8 +32,8 @@ import (
 //     coop's job and not a chore the help has to teach.
 //   - modelsCacheRetention — past this a list is too old to show even as last-known, and the
 //     release-bundled examples are the honest thing to print.
-//   - modelsRetryAfter — how long a FAILED attempt suppresses the next one, so a stopped runtime or
-//     a provider that will not answer is paid for once an hour, not on every invocation.
+//   - modelsRetryAfter — how long a FAILED attempt suppresses the next one, so a provider that will
+//     not answer is paid for once an hour, not on every invocation.
 const (
 	modelsRefreshAfter   = 24 * time.Hour
 	modelsCacheRetention = 14 * 24 * time.Hour
