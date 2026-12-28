@@ -217,7 +217,15 @@ pub(super) struct Feed {
     loading: HashSet<usize>,
     jump: Rc<Cell<Option<Jump>>>,
     restore: Option<(usize, usize)>,
+    /// A changed picture's earlier version, kept as a file of the app's own: by the commit the
+    /// changes are measured from and the file's path. None: that commit has no picture there.
+    old: HashMap<OldKey, Option<String>>,
+    old_loading: HashSet<OldKey>,
+    /// The file whose earlier version a row asked for while it was drawn.
+    old_wanted: Rc<Cell<Option<usize>>>,
 }
+
+type OldKey = (String, String);
 
 impl Default for Feed {
     fn default() -> Self {
@@ -230,6 +238,9 @@ impl Default for Feed {
             loading: HashSet::new(),
             jump: Rc::default(),
             restore: None,
+            old: HashMap::new(),
+            old_loading: HashSet::new(),
+            old_wanted: Rc::default(),
         }
     }
 }
@@ -753,69 +764,141 @@ fn line(
         Some(picture) => div().w_full().flex().flex_col().child(content).child(picture).into_any_element(),
         None => content,
     };
-    comments::line(r, i, n, preview, can_comment, content, cx)
+    let wanted = r.feed.old_wanted.clone();
+    let line = comments::line(r, i, n, preview, can_comment, content, cx);
+    if let Some(i) = wanted.take() {
+        shell.load_old_picture(i, cx);
+    }
+    line
 }
 
-/// The most room a picture takes in the diff, in the window's points.
+/// The most room the pictures of one file take in the diff, in the window's points.
 const PICTURE_MOST: (f32, f32) = (560., 320.);
 
-/// How large a picture of `size` pixels is drawn: whole, with its shape kept, never enlarged.
-fn picture_box((w, h): (u32, u32)) -> (f32, f32) {
+/// How large a picture of `size` pixels is drawn in a room of `most`: whole, with its shape
+/// kept, never enlarged.
+fn picture_box((w, h): (u32, u32), most: (f32, f32)) -> (f32, f32) {
     let (w, h) = (w.max(1) as f32, h.max(1) as f32);
-    let scale = (PICTURE_MOST.0 / w).min(PICTURE_MOST.1 / h).min(1.);
-    ((w * scale).clamp(1., PICTURE_MOST.0), (h * scale).clamp(1., PICTURE_MOST.1))
+    let scale = (most.0 / w).min(most.1 / h).min(1.);
+    ((w * scale).clamp(1., most.0), (h * scale).clamp(1., most.1))
 }
 
-/// The picture under a changed file's "Binary file" note: the file in the working tree, checked
-/// as any picture a box wrote and held to this checkout's folder. Nothing for a deleted file or
-/// a binary file that is no picture; the reason for a picture the app does not decode.
+/// The pictures under a changed file's "Binary file" note: the file in the working tree, checked
+/// as any picture a box wrote and held to this checkout's folder, and beside it the version the
+/// last commit has, when the file was modified or deleted. Nothing for a binary file that is no
+/// picture; the reason for a picture the app does not decode.
 fn binary_picture(shell: &Shell, r: &Review, i: usize, n: usize, preview: &Preview, cx: &mut Context<Shell>) -> Option<Div> {
     use crate::picture::Refused;
-    // A file staged and then changed again has the note twice: the one picture goes under the last.
+    // A file staged and then changed again has the note twice: the pictures go under the last.
     let note = |row: &crate::model::DiffRow| row.kind == crate::model::RowKind::Note && row.text.starts_with("Binary file");
     let rows = &preview.diff.rows;
     if !note(&rows[n]) || rows[n + 1..].iter().any(note) {
         return None;
     }
-    let file = std::path::Path::new(&r.dir).join(&r.snapshot.files[i].path);
+    let change = &r.snapshot.files[i];
+    let file = std::path::Path::new(&r.dir).join(&change.path);
     let at = file.to_str()?.to_string();
-    let frame = div().w_full().px(px(theme::SPACE_12)).pb(px(theme::SPACE_8)).flex().items_end().gap(px(theme::SPACE_8));
-    match shell.agent_picture(&r.dir, &at) {
-        Ok(picture) => {
-            let (w, h) = picture_box(picture.measured.size);
-            let (pw, ph) = picture.measured.size;
-            Some(
-                frame
-                    .child(
-                        super::super::tasks::screenshot_tile(format!("checkout-picture-{i}"), Some(picture.source()), h)
-                            .w(px(w))
-                            .flex_none()
-                            .max_w_full()
-                            .on_click(cx.listener(move |this, _, _, cx| this.open_checkout_picture(at.clone(), cx))),
-                    )
-                    .child(num(format!("{pw} × {ph}")).type_xs().text_color(theme::muted())),
-            )
+    let after = shell.agent_picture(&r.dir, &at);
+    // The earlier version is read once for a commit and a path. Until it is, the new one shows alone.
+    let key = (r.snapshot.base().to_string(), change.path.clone());
+    let before = match r.feed.old.get(&key) {
+        Some(kept) => kept.as_ref().and_then(|path| crate::picture::picture(std::path::Path::new(path)).ok().map(|p| (path.clone(), p))),
+        None => {
+            if shell.mode == Mode::Live && change.selectable() {
+                r.feed.old_wanted.set(Some(i));
+            }
+            None
         }
-        Err(Refused::Missing | Refused::NotAFile | Refused::Unreadable) => None,
-        Err(why) => Some(frame.type_xs().text_color(theme::muted()).child(why.reason())),
+    };
+    let pair = before.is_some() && after.is_ok();
+    let most = if pair { ((PICTURE_MOST.0 - theme::SPACE_12) / 2., PICTURE_MOST.1) } else { PICTURE_MOST };
+    // Both versions open together in the viewer, compared; one alone opens alone.
+    let shots: Vec<String> = before.iter().map(|(path, _)| path.clone()).chain(after.is_ok().then(|| at.clone())).collect();
+    let tile = |what: &'static str, at: usize, picture: &crate::picture::Picture, cx: &mut Context<Shell>| {
+        let (w, h) = picture_box(picture.measured.size, most);
+        let (pw, ph) = picture.measured.size;
+        let shots = shots.clone();
+        let caption = if what.is_empty() { format!("{pw} × {ph}") } else { format!("{what} · {pw} × {ph}") };
+        div()
+            .flex_none()
+            .max_w_full()
+            .flex()
+            .flex_col()
+            .gap(px(theme::SPACE_4))
+            .child(
+                super::super::tasks::screenshot_tile(format!("checkout-picture-{i}-{at}"), Some(picture.source()), h)
+                    .w(px(w))
+                    .max_w_full()
+                    .on_click(cx.listener(move |this, _, _, cx| this.open_checkout_pictures(shots.clone(), at, cx))),
+            )
+            .child(num(caption).type_xs().text_color(theme::muted()))
+    };
+    let frame = div().w_full().px(px(theme::SPACE_12)).pb(px(theme::SPACE_8)).flex().flex_wrap().items_end().gap(px(theme::SPACE_12));
+    let reason = |why: Refused| div().type_xs().text_color(theme::muted()).child(why.reason());
+    match (&before, &after) {
+        (Some((_, old)), Ok(new)) => Some(frame.child(tile("Before", 0, old, cx)).child(tile("After", 1, new, cx))),
+        (Some((_, old)), Err(Refused::Missing)) => Some(frame.child(tile("Before", 0, old, cx))),
+        (Some((_, old)), Err(why)) => Some(frame.child(tile("Before", 0, old, cx)).child(reason(*why))),
+        (None, Ok(new)) => Some(frame.child(tile("", 0, new, cx))),
+        (None, Err(Refused::Missing | Refused::NotAFile | Refused::Unreadable)) => None,
+        (None, Err(why)) => Some(frame.child(reason(*why))),
     }
 }
 
 impl Shell {
-    /// The changed files that are pictures, for a screenshot to wait on: it is taken once they
-    /// are decoded.
-    pub(crate) fn checkout_pictures(&self) -> Vec<crate::picture::Picture> {
-        let Some(r) = self.checkout.as_ref().filter(|r| r.history.is_none()) else { return Vec::new() };
+    /// How many changed pictures a screenshot still waits for: earlier versions being read, and
+    /// pictures not decoded yet. Asking for a picture starts its decoding.
+    pub(crate) fn checkout_pictures_late(&self, cx: &mut gpui::App) -> usize {
+        let Some(r) = self.checkout.as_ref().filter(|r| r.history.is_none()) else { return 0 };
         let files = r.feed.files.iter().filter_map(|&i| std::path::Path::new(&r.dir).join(&r.snapshot.files[i].path).to_str().map(String::from));
-        files.filter_map(|at| self.agent_picture(&r.dir, &at).ok()).collect()
+        let new = files.filter_map(|at| self.agent_picture(&r.dir, &at).ok());
+        let old = r.feed.old.values().flatten().filter_map(|path| crate::picture::picture(std::path::Path::new(path)).ok());
+        r.feed.old_loading.len() + new.chain(old).filter(|p| p.decoded(cx).is_none()).count()
     }
 
-    /// Opens a changed picture in the viewer. It belongs to no task and no fork, so the viewer
-    /// offers no note to an agent.
-    fn open_checkout_picture(&mut self, path: String, cx: &mut Context<Self>) {
-        self.open_lightbox(vec![path], 0, cx);
+    /// Reads a changed file's earlier version off the window's thread, for `binary_picture`:
+    /// at most a picture file's size from Git, checked and kept by `picture::keep_old`.
+    fn load_old_picture(&mut self, i: usize, cx: &mut Context<Self>) {
+        let Some(r) = self.checkout.as_mut() else { return };
+        let Some(file) = r.snapshot.files.get(i).cloned() else { return };
+        let key = (r.snapshot.base().to_string(), file.path.clone());
+        if r.feed.old.contains_key(&key) || r.feed.old_loading.len() >= 2 || !r.feed.old_loading.insert(key.clone()) {
+            return;
+        }
+        let (snapshot, dir) = (r.snapshot.clone(), r.dir.clone());
+        cx.spawn(async move |this, cx| {
+            let from = dir.clone();
+            let read = cx.background_executor().spawn(async move {
+                let bytes = snapshot.old_bytes(&from, &file, crate::picture::MAX_FILE)?;
+                let folder = std::path::PathBuf::from(std::env::var("HOME").ok().filter(|home| !home.is_empty())?).join(".cache/coop-gui/diff");
+                crate::picture::keep_old(&folder, &bytes, &file.path).ok()?.to_str().map(String::from)
+            });
+            let kept = read.await;
+            let _ = this.update(cx, |this, cx| {
+                if let Some(r) = this.checkout.as_mut().filter(|r| r.dir == dir) {
+                    r.feed.old_loading.remove(&key);
+                    // A window open for days sees many commits: the record starts over.
+                    if r.feed.old.len() >= 512 {
+                        r.feed.old.clear();
+                    }
+                    r.feed.old.insert(key, kept);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Opens changed pictures in the viewer: the earlier and the new version compared, or one
+    /// alone. They belong to no task and no fork, so the viewer offers no note to an agent.
+    fn open_checkout_pictures(&mut self, shots: Vec<String>, at: usize, cx: &mut Context<Self>) {
+        let pair = shots.len() == 2;
+        self.open_lightbox(shots, at, cx);
         if let Some(view) = self.lightbox.as_mut() {
             view.about = None;
+            if pair {
+                view.compare_pair(0, 1);
+            }
         }
     }
 }
@@ -855,14 +938,17 @@ mod tests {
     // given with its shape kept.
     #[test]
     fn a_diff_picture_fits_its_room_and_keeps_its_shape() {
-        assert_eq!(picture_box((200, 100)), (200., 100.));
-        assert_eq!(picture_box((2240, 1280)), (560., 320.));
-        assert_eq!(picture_box((1120, 1280)), (280., 320.));
-        assert_eq!(picture_box((5600, 320)), (560., 32.));
-        assert_eq!(picture_box((1, 1)), (1., 1.));
-        let (w, h) = picture_box((40_000, 2));
+        let room = |size| picture_box(size, PICTURE_MOST);
+        assert_eq!(room((200, 100)), (200., 100.));
+        assert_eq!(room((2240, 1280)), (560., 320.));
+        assert_eq!(room((1120, 1280)), (280., 320.));
+        assert_eq!(room((5600, 320)), (560., 32.));
+        assert_eq!(room((1, 1)), (1., 1.));
+        let (w, h) = room((40_000, 2));
         assert!(w == 560. && h >= 1.);
-        assert_eq!(picture_box((0, 0)), (1., 1.));
+        assert_eq!(room((0, 0)), (1., 1.));
+        // Beside an earlier version, each has half the room.
+        assert_eq!(picture_box((2240, 1280), (274., 320.)).0, 274.);
     }
 
     #[test]

@@ -320,6 +320,38 @@ pub fn read(path: &Path) -> Result<(Measured, Vec<u8>), Refused> {
     read_checked(path, None, None, SHOWN_PIXELS).map(|(measured, _, bytes)| (measured, bytes))
 }
 
+/// Keeps an earlier version of a picture, read from Git, as a file of the app's own, so the
+/// window and the viewer draw it as they draw any picture file. The bytes are measured first, as
+/// a file a box wrote is: a kind the app draws, within `SHOWN_PIXELS`. The file is named by what
+/// it holds, in `folder` (the cache the daily sweep empties), and ends with `name`'s last part
+/// after `before-`, which the viewer reads as the earlier side of a pair.
+pub fn keep_old(folder: &Path, bytes: &[u8], name: &str) -> Result<PathBuf, Refused> {
+    use sha2::{Digest, Sha256};
+    use std::io::Write;
+    let mut cursor = std::io::Cursor::new(bytes);
+    let (format, w, h) = measure(bytes.len() as u64, &mut cursor, SHOWN_PIXELS)?;
+    if (u64::from(w) * u64::from(h)).saturating_mul(frames(format, &mut cursor)) > SHOWN_PIXELS {
+        return Err(Refused::TooLarge);
+    }
+    // The name is shown in the viewer: only plain characters of it are kept.
+    let last = name.rsplit('/').next().unwrap_or(name);
+    let plain: String = last.chars().filter(|c| c.is_alphanumeric() || matches!(c, '.' | '-' | '_' | ' ')).take(80).collect();
+    let sum: [u8; 32] = Sha256::digest(bytes).into();
+    let held = folder.join(sum[..12].iter().map(|b| format!("{b:02x}")).collect::<String>());
+    let file = held.join(format!("before-{}", plain.trim_start_matches('.')));
+    if std::fs::symlink_metadata(&file).is_ok_and(|m| m.is_file() && m.len() == bytes.len() as u64) {
+        return Ok(file);
+    }
+    let write = || -> std::io::Result<()> {
+        std::fs::create_dir_all(&held)?;
+        let part = held.join(format!(".part-{}", std::process::id()));
+        let _ = std::fs::remove_file(&part);
+        std::fs::OpenOptions::new().write(true).create_new(true).open(&part)?.write_all(bytes)?;
+        std::fs::rename(&part, &file)
+    };
+    write().map(|_| file).map_err(|_| Refused::Unreadable)
+}
+
 /// A path and the folder it is held to: what `Shown` is besides the file.
 type Drawn = (PathBuf, Option<PathBuf>);
 
@@ -557,6 +589,15 @@ mod tests {
         claims_bmp[22..26].copy_from_slice(&60_000u32.to_le_bytes());
         assert_eq!(check(&put("claims.bmp", &claims_bmp)), Err(Refused::TooLarge));
         assert_eq!(check(&put("cut.ico", &icon[..12])), Err(Refused::Unreadable));
+        // An earlier version from Git is measured the same way before it is kept, under a name
+        // made of plain characters only.
+        let kept = keep_old(&root.join("old"), &good, "docs/../we\u{202e}ird:name.png").unwrap();
+        assert_eq!(kept.file_name().unwrap().to_str(), Some("before-weirdname.png"));
+        assert_eq!(check(&kept), Ok((40, 30)));
+        assert_eq!(keep_old(&root.join("old"), &good, "other.png").unwrap().parent(), kept.parent());
+        assert_eq!(keep_old(&root.join("old"), &claims(60_000, 60_000), "a.png"), Err(Refused::TooLarge));
+        assert_eq!(keep_old(&root.join("old"), b"not a picture", "a.png"), Err(Refused::Unreadable));
+        assert_eq!(keep_old(&root.join("old"), &gif(4000, 4000, 3), "a.gif"), Err(Refused::TooLarge));
         assert_eq!(check(&root.join("none.png")), Err(Refused::Missing));
         std::fs::create_dir(root.join("folder.png")).unwrap();
         assert_eq!(check(&root.join("folder.png")), Err(Refused::NotAFile));

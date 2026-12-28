@@ -1611,6 +1611,41 @@ fn checkout_history_restores_an_older_action_and_refuses_conflicts() {
     assert!(history(dir, true).is_empty());
 }
 
+// An earlier version is read from the commit the changes are measured from, exactly as stored,
+// only for a file that commit can have, and never past the limit.
+#[test]
+fn a_changed_files_earlier_version_is_read_from_the_last_commit_within_a_limit() {
+    let s = Scratch::new("checkout-old-bytes");
+    let repo = s.dir.join("work");
+    std::fs::create_dir_all(repo.join("art")).unwrap();
+    let dir = repo.to_str().unwrap();
+    s.ok(&repo, &["init", "-q"]);
+    let put = |name: &str, bytes: &[u8]| std::fs::write(repo.join(name), bytes).unwrap();
+    put("art/logo.png", b"old\0picture");
+    put("gone.png", b"gone\0picture");
+    put("big.bin", &[7u8; 4096]);
+    s.ok(&repo, &["add", "."]);
+    s.ok(&repo, &["commit", "-m", "base"]);
+    put("art/logo.png", b"new\0picture");
+    s.ok(&repo, &["add", "art/logo.png"]);
+    put("art/logo.png", b"newer\0picture");
+    std::fs::remove_file(repo.join("gone.png")).unwrap();
+    put("big.bin", &[8u8; 4096]);
+    put("fresh.png", b"fresh\0picture");
+    put("added.png", b"added\0picture");
+    s.ok(&repo, &["add", "added.png"]);
+    let snapshot = checkout::inspect(dir).unwrap();
+    let old = |name: &str, limit: u64| snapshot.old_bytes(dir, snapshot.files.iter().find(|f| f.path == name).unwrap(), limit);
+    // Staged and changed again: still the commit's version, not the staged one.
+    assert_eq!(old("art/logo.png", 1024).as_deref(), Some(&b"old\0picture"[..]));
+    assert_eq!(old("gone.png", 1024).as_deref(), Some(&b"gone\0picture"[..]));
+    assert_eq!(old("big.bin", 4096).map(|b| b.len()), Some(4096));
+    assert_eq!(old("big.bin", 4095), None);
+    assert_eq!(old("fresh.png", 1024), None);
+    assert_eq!(old("added.png", 1024), None);
+    assert_eq!(snapshot.base().len(), 40);
+}
+
 #[test]
 fn checkout_history_previews_the_saved_commit_after_head_moves() {
     use checkout::undo::{assess, history};

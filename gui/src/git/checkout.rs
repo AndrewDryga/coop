@@ -82,6 +82,32 @@ impl Snapshot {
         Self { files, ..Self::default() }
     }
 
+    /// The commit the changes are measured from, as Git names it: what an earlier version read
+    /// with `old_bytes` belongs to.
+    pub fn base(&self) -> &str {
+        &self.head
+    }
+
+    /// A changed file's bytes as that commit has it, exactly as stored: no filter and no
+    /// conversion runs. None when the commit has no such file, the file is over `limit` bytes,
+    /// or the name is not one the app reads. Reads at most `limit` bytes and one more.
+    pub fn old_bytes(&self, dir: &str, file: &Change, limit: u64) -> Option<Vec<u8>> {
+        // A full object name only, so nothing in it is read as an option or another revision.
+        let named = matches!(self.head.len(), 40 | 64) && self.head.bytes().all(|b| b.is_ascii_hexdigit());
+        if !named || file.unsafe_name.is_some() || file.folder.is_some() || matches!(file.status.as_str(), "??" | "A " | "AM") {
+            return None;
+        }
+        // From the folder the changes are listed in, as their paths are.
+        let spec = format!("{}:./{}", self.head, file.path);
+        let mut cmd = reader(dir, &["cat-file", "blob", &spec]).ok()?;
+        let mut child = cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
+        let mut bytes = Vec::new();
+        let read = child.stdout.take()?.take(limit + 1).read_to_end(&mut bytes);
+        // Past the limit the pipe is closed, and Git stops writing.
+        let status = child.wait().ok()?;
+        (read.is_ok() && status.success() && bytes.len() as u64 <= limit).then_some(bytes)
+    }
+
     pub fn same_base(&self, other: &Self) -> bool {
         self.branch == other.branch && self.head == other.head && self.staged == other.staged
     }
