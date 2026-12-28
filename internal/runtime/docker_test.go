@@ -895,6 +895,34 @@ func TestDockerEndpointAndCreationGrammarRefuseEscapes(t *testing.T) {
 	}
 }
 
+// A Docker on another machine cannot be bound. The refusal names the endpoint, never its user or
+// query, and the setting to change, since the reader may not know which one selected it.
+func TestRemoteDockerEndpointNamesItselfAndTheFix(t *testing.T) {
+	docker := filepath.Join(t.TempDir(), "docker")
+	script := `#!/bin/sh
+case "$1 $2" in
+'context show') echo builder ;;
+'context inspect') echo '{"Host":"ssh://me:hunter2@build.example?token=hunter2","SkipTLSVerify":false}' ;;
+*) exit 99 ;;
+esac
+`
+	if err := os.WriteFile(docker, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	const required = "an absolute local unix:// Docker endpoint is required and Docker uses "
+	for _, tc := range []struct{ host, context, want string }{
+		{want: `"ssh://build.example"; choose a local context with 'docker context use'`},
+		{context: "builder", want: `"ssh://build.example"; unset DOCKER_CONTEXT or set it to a local context`},
+		{host: "tcp://10.0.0.5:2375", context: "builder", want: `"tcp://10.0.0.5:2375"; unset DOCKER_HOST`},
+	} {
+		t.Setenv("DOCKER_HOST", tc.host)
+		t.Setenv("DOCKER_CONTEXT", tc.context)
+		if _, err := InspectDocker(t.Context(), Runtime{Name: docker}); err == nil || err.Error() != required+tc.want {
+			t.Errorf("DOCKER_HOST=%q DOCKER_CONTEXT=%q: %v, want %q", tc.host, tc.context, err, required+tc.want)
+		}
+	}
+}
+
 func TestDockerRebindUsesCapturedBinaryAndEndpoint(t *testing.T) {
 	rt, _ := fixtureDocker(t, dockerFixture{})
 	d, err := BindDocker(context.Background(), rt, fixtureSock(), "")

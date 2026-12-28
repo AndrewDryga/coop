@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -87,7 +88,7 @@ func bindDocker(ctx context.Context, rt Runtime, endpoint, expectedID string, la
 		}
 	}
 	if !validDockerEndpoint(endpoint) {
-		return nil, errors.New("an absolute local unix:// Docker endpoint is required")
+		return nil, remoteEndpoint(endpoint)
 	}
 	pluginConfig := ""
 	for _, item := range env {
@@ -275,6 +276,24 @@ func validDockerEndpoint(value string) bool {
 	u, err := url.Parse(value)
 	return err == nil && u.Scheme == "unix" && u.Host == "" && u.User == nil && u.Opaque == "" && u.RawQuery == "" && !u.ForceQuery && u.Fragment == "" &&
 		filepath.IsAbs(u.Path) && filepath.Clean(u.Path) == u.Path && u.Path != "/" && !strings.ContainsAny(u.Path, "\x00\r\n")
+}
+
+// remoteEndpoint refuses an endpoint that is no local socket. It names the endpoint, without a user
+// or query that may hold a secret, and what selected it, in discoverDockerEndpoint's order: the
+// reader often does not know that Docker talks to another machine.
+func remoteEndpoint(endpoint string) error {
+	using := ""
+	if u, err := url.Parse(endpoint); err == nil && u.Scheme != "" && len(endpoint) <= 256 {
+		using = " and Docker uses " + strconv.Quote(u.Scheme+"://"+u.Host+u.Path)
+	}
+	fix := "choose a local context with 'docker context use'"
+	switch {
+	case os.Getenv("DOCKER_HOST") != "":
+		fix = "unset DOCKER_HOST"
+	case os.Getenv("DOCKER_CONTEXT") != "":
+		fix = "unset DOCKER_CONTEXT or set it to a local context"
+	}
+	return fmt.Errorf("an absolute local unix:// Docker endpoint is required%s; %s", using, fix)
 }
 
 func boundDockerEnvironment(env []string) []string {
