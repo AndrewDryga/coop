@@ -754,6 +754,34 @@ esac
 	}
 }
 
+// A filtered launch binds the daemon before any other probe, so a Docker that is stopped, or that
+// never answers, has to be told to the person here: what is wrong and what to start.
+func TestBindDockerSaysWhenTheDaemonDoesNotAnswer(t *testing.T) {
+	rt, _ := fixtureDocker(t, dockerFixture{})
+	t.Setenv("DOCKER_HOST", "")
+	t.Setenv("DOCKER_CONTEXT", "")
+	stopped := "unix://" + filepath.Join(t.TempDir(), "docker.sock")
+	_, err := BindDocker(context.Background(), rt, stopped, "")
+	if !errors.Is(err, ErrDaemonUnavailable) || !strings.Contains(err.Error(), "start it") {
+		t.Errorf("a stopped daemon = %v, want ErrDaemonUnavailable with its fix", err)
+	}
+
+	old := daemonInfoTimeout
+	daemonInfoTimeout = 50 * time.Millisecond
+	t.Cleanup(func() { daemonInfoTimeout = old })
+	silent := dockersock.ServeHandler(t, http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() }))
+	_, err = BindDocker(context.Background(), rt, silent, "")
+	if !errors.Is(err, ErrDaemonUnavailable) || !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("a silent daemon = %v, want ErrDaemonUnavailable and its deadline", err)
+	}
+	// The caller's own end is the caller's, not the daemon's.
+	ended, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err = BindDocker(ended, rt, silent, ""); !errors.Is(err, context.Canceled) || errors.Is(err, ErrDaemonUnavailable) {
+		t.Errorf("a cancelled bind = %v, want the cancellation alone", err)
+	}
+}
+
 // The daemon's identity is GET /info on the bound socket, not a docker process. A daemon that
 // cannot say who it is, or answers with something that is not an identity, binds nothing.
 func TestDockerIdentityRequestRefusesBadAnswers(t *testing.T) {
@@ -767,7 +795,7 @@ func TestDockerIdentityRequestRefusesBadAnswers(t *testing.T) {
 		answer http.HandlerFunc
 		want   string
 	}{
-		"unavailable": {func(w http.ResponseWriter, _ *http.Request) { http.Error(w, "down", http.StatusInternalServerError) }, "observation failed"},
+		"unavailable": {func(w http.ResponseWriter, _ *http.Request) { http.Error(w, "down", http.StatusInternalServerError) }, "Docker is unavailable"},
 		"not JSON":    {write(valid), "observation is invalid"},
 		"no identity": {write(strings.Replace(valid, `"ID":"daemon",`, "", 1) + "}"), "observation is invalid"},
 		"over bound":  {write(valid + `,"Pad":"` + strings.Repeat("x", 1<<20) + `"}`), "exceeded its bound"},

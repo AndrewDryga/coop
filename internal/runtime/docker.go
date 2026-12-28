@@ -483,32 +483,40 @@ func (d *Docker) read(ctx context.Context, timeout time.Duration, consume func(i
 	return nil
 }
 
+// daemonInfoTimeout bounds one readInfo. A var so a test need not wait this long.
+var daemonInfoTimeout = 15 * time.Second
+
 // readInfo asks the daemon who it is: GET /info on the bound socket, the request the docker CLI
 // would send there for `docker info`. A filtered launch asks 74 times, and a CLI process for each
-// cost about 40 ms where the request itself takes 4.
-func (d *Docker) readInfo(ctx context.Context) (DockerInfo, error) {
+// cost about 40 ms where the request itself takes 4. A daemon that does not answer, or answers that
+// it cannot serve, is a daemonDown, as `docker info` failing is for EnsureDaemon: a filtered launch
+// asks nothing else first, so this error is all a person with a stopped Docker reads.
+func (d *Docker) readInfo(caller context.Context) (DockerInfo, error) {
 	if d.closed.Load() {
 		return DockerInfo{}, errors.Join(errDockerCommandNotStarted, errors.New("Docker lifecycle binding is closed"))
 	}
-	if ctx == nil {
+	if caller == nil {
 		return DockerInfo{}, errors.Join(errDockerCommandNotStarted, errors.New("invalid bounded Docker operation"))
 	}
-	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	ctx, cancel := context.WithTimeout(caller, daemonInfoTimeout)
 	defer cancel()
+	unanswered := func() (DockerInfo, error) {
+		if caller.Err() != nil {
+			return DockerInfo{}, caller.Err()
+		}
+		if ctx.Err() != nil {
+			return DockerInfo{}, fmt.Errorf("%w: %w", daemonDown(), ctx.Err())
+		}
+		return DockerInfo{}, daemonDown()
+	}
 	response, err := d.daemonGet(ctx, "/info")
 	if err != nil {
-		if ctx.Err() != nil {
-			return DockerInfo{}, ctx.Err()
-		}
-		return DockerInfo{}, errors.New("Docker daemon observation failed" + daemonSelectionNote())
+		return unanswered()
 	}
 	defer response.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(response.Body, 1<<20+1))
-	if err != nil && ctx.Err() != nil {
-		return DockerInfo{}, ctx.Err()
-	}
 	if err != nil || response.StatusCode != http.StatusOK {
-		return DockerInfo{}, errors.New("Docker daemon observation failed")
+		return unanswered()
 	}
 	if len(data) > 1<<20 {
 		return DockerInfo{}, errors.New("Docker observation exceeded its bound; outcome unknown")
