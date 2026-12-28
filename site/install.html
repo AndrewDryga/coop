@@ -124,9 +124,11 @@
 downloads one static binary:</p>
 <div class="reference-code-frame code-file" data-copy-kind="install"><p class="code-file-name">Shell</p><pre class="code" role="region" aria-label="Overview code example" tabindex="0" data-copy-source=""><code class="language-copy-install">curl -fsSL https://coop.dryga.com/install.sh | sh
 </code></pre></div>
-<p>The script puts <code>coop</code> in <code>~/.local/bin</code>. It needs <code>curl</code>, <code>tar</code>, and <code>sha256sum</code> or <code>shasum</code>. If
-it finds Docker or Apple Container, it also builds the box image and runs <code>coop doctor</code> to test the box. If you
-install the runtime later, run those two steps yourself:</p>
+<p>The script puts <code>coop</code> in <code>~/.local/bin</code>. It needs <code>curl</code> or <code>wget</code>, <code>tar</code>, and <code>sha256sum</code> or
+<code>shasum</code>. Without <code>curl</code>, as on Alpine, start it with
+<code>wget -qO- https://coop.dryga.com/install.sh | sh</code>.</p>
+<p>If the script finds Docker or Apple Container, it also builds the box image and runs <code>coop doctor</code> to
+test the box. If you install the runtime later, run those two steps yourself:</p>
 <div class="reference-code-frame code-file" data-copy-kind="command"><p class="code-file-name">Shell</p><pre class="code" role="region" aria-label="Overview code example" tabindex="0" data-copy-source=""><code class="language-copy">coop build --egress open &amp;&amp; coop doctor
 </code></pre></div>
 <p>To change what the script does, set these variables before <code>sh</code>:</p>

@@ -7,9 +7,12 @@ downloads one static binary:
 curl -fsSL https://coop.dryga.com/install.sh | sh
 ```
 
-The script puts `coop` in `~/.local/bin`. It needs `curl`, `tar`, and `sha256sum` or `shasum`. If
-it finds Docker or Apple Container, it also builds the box image and runs `coop doctor` to test the box. If you
-install the runtime later, run those two steps yourself:
+The script puts `coop` in `~/.local/bin`. It needs `curl` or `wget`, `tar`, and `sha256sum` or
+`shasum`. Without `curl`, as on Alpine, start it with
+`wget -qO- https://coop.dryga.com/install.sh | sh`.
+
+If the script finds Docker or Apple Container, it also builds the box image and runs `coop doctor` to
+test the box. If you install the runtime later, run those two steps yourself:
 
 ```bash copy
 coop build --egress open && coop doctor

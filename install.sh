@@ -81,6 +81,22 @@ atomic_install() {
   return 0
 }
 
+# fetch URL DEST — download URL to DEST with curl, or with wget on systems that ship only that, such
+# as Alpine. The tool's own messages go to $tmp/fetch.err, so the caller decides what to show.
+fetch() {
+  if command -v curl >/dev/null 2>&1; then
+    curl -fsSL -o "$2" "$1" 2>"$tmp/fetch.err"
+  else
+    wget -O "$2" "$1" 2>"$tmp/fetch.err"
+  fi
+}
+
+# fetch_error — the last fetch's error: its last line that says anything, since wget reports its
+# progress first.
+fetch_error() {
+  awk 'NF { line = $0 } END { if (line != "") print line }' "$tmp/fetch.err" >&2
+}
+
 # Tests source this file (COOP_INSTALL_LIB=1) to reach the functions above without running
 # the installer — stop here before any uname probing or network access.
 if [ "${COOP_INSTALL_LIB:-}" = 1 ]; then
@@ -99,10 +115,28 @@ case "$os" in
   *) echo "Unsupported operating system: $os. co:op supports Linux and macOS." >&2; exit 1 ;;
 esac
 
+if ! command -v curl >/dev/null 2>&1 && ! command -v wget >/dev/null 2>&1; then
+  echo "curl or wget is needed to download co:op. Install one of them, then try again." >&2
+  exit 1
+fi
+if ! command -v tar >/dev/null 2>&1; then
+  echo "tar is needed to unpack co:op. Install it, then try again." >&2
+  exit 1
+fi
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+# dash, sh on Debian and Ubuntu, skips the EXIT trap when a signal ends it; exiting runs it.
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
 ver="${COOP_VERSION:-}"
 if [ -z "$ver" ]; then
-  ver=$(curl -fsSL "https://api.github.com/repos/$repo/releases/latest" |
-    grep '"tag_name"' | head -1 | cut -d '"' -f 4)
+  if fetch "https://api.github.com/repos/$repo/releases/latest" "$tmp/latest.json"; then
+    ver=$(grep '"tag_name"' "$tmp/latest.json" | head -1 | cut -d '"' -f 4)
+  else
+    fetch_error
+  fi
 fi
 [ -n "$ver" ] || { echo "Could not find the latest release. Set COOP_VERSION to choose a release." >&2; exit 1; }
 # Release tags start with v, but a release binary prints its version without it (coop 12.1.0), so
@@ -114,25 +148,20 @@ esac
 asset="coop_${ver#v}_${os}_${arch}.tar.gz"
 url="https://github.com/$repo/releases/download/$ver/$asset"
 
-tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
-# dash, sh on Debian and Ubuntu, skips the EXIT trap when a signal ends it; exiting runs it.
-trap 'exit 130' INT
-trap 'exit 143' TERM
 printf 'Installing co:op %s\n' "${ver#v}"
 printf '  Downloading %s…\n\n' "$asset"
 # Every release ships this archive for each supported system, so a 404 means there is no such
-# release. Say that plainly: curl's own error reads like a network problem. Any other failure keeps
-# curl's error.
-http_code=$(curl -fsSL -w '%{http_code}' -o "$tmp/coop.tar.gz" "$url" 2>"$tmp/curl.err") || {
-  if [ "$http_code" = 404 ]; then
+# release. Say that plainly: the tool's own error reads like a network problem. Any other failure
+# keeps the tool's error.
+if ! fetch "$url" "$tmp/coop.tar.gz"; then
+  if grep -Eq '(error: |ERROR )404|404 Not Found' "$tmp/fetch.err"; then
     echo "No co:op release $ver. Release tags look like v12.1.0." >&2
   else
-    cat "$tmp/curl.err" >&2
+    fetch_error
     echo "Download failed: $url" >&2
   fi
   exit 1
-}
+fi
 
 # Verify the download against the release's published checksums — defends against a
 # tampered or MITM'd asset. Fails closed on a mismatch, a missing entry, or a host with no
@@ -144,12 +173,13 @@ http_code=$(curl -fsSL -w '%{http_code}' -o "$tmp/coop.tar.gz" "$url" 2>"$tmp/cu
 # left to that attacker. Without cosign we fall back to the plain checksum and say the signature
 # was not verified. The checksum file itself is mandatory either way: no release metadata means
 # no install.
-if ! curl -fsSL "https://github.com/$repo/releases/download/$ver/checksums.txt" -o "$tmp/checksums.txt"; then
+if ! fetch "https://github.com/$repo/releases/download/$ver/checksums.txt" "$tmp/checksums.txt"; then
+  fetch_error
   echo "Could not download checksums.txt for $ver. Installation stopped." >&2
   exit 1
 fi
 if command -v cosign >/dev/null 2>&1; then
-  if curl -fsSL "https://github.com/$repo/releases/download/$ver/checksums.txt.bundle" -o "$tmp/checksums.txt.bundle"; then
+  if fetch "https://github.com/$repo/releases/download/$ver/checksums.txt.bundle" "$tmp/checksums.txt.bundle"; then
     if cosign verify-blob "$tmp/checksums.txt" \
         --bundle "$tmp/checksums.txt.bundle" \
         --certificate-identity "https://github.com/AndrewDryga/coop/.github/workflows/release.yml@refs/tags/$ver" \
@@ -161,6 +191,7 @@ if command -v cosign >/dev/null 2>&1; then
       exit 1
     fi
   elif bundle_required "$ver"; then
+    fetch_error
     echo "checksums.txt.bundle is missing for $ver. Releases from v2.2.2 require this file, so installation stopped. This release cannot be trusted without it. Retry, or set COOP_VERSION to a release with a bundle." >&2
     exit 1
   else

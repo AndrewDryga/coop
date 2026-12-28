@@ -180,6 +180,55 @@ func TestInstallPinnedVersion(t *testing.T) {
 	}
 }
 
+// Alpine and other small systems ship wget and no curl. The installer finds the latest release,
+// installs it and reports failures the same way with either one, and names what is missing on a
+// system that has neither, or no tar.
+func TestInstallWithoutCurl(t *testing.T) {
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("sh not available")
+	}
+	const release = "https://github.com/AndrewDryga/coop/releases/download/"
+	for _, tc := range []struct{ name, version, remove, refusal string }{
+		{"latest release", "", "", ""},
+		{"no such release", "v9.9.8", "", "No co:op release v9.9.8. Release tags look like v12.1.0.\n"},
+		{"server error", "v5.0.0", "", "2026-12-28 13:00:00 ERROR 500: Nope.\n" +
+			"Download failed: " + release + "v5.0.0/coop_5.0.0_linux_amd64.tar.gz\n"},
+		{"no wget either", "", "wget", "curl or wget is needed to download co:op. Install one of them, then try again.\n"},
+		{"no tar", "", "tar", "tar is needed to unpack co:op. Install it, then try again.\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			bin := installerFixture(t, root)
+			if err := os.Rename(filepath.Join(bin, "curl"), filepath.Join(bin, "wget")); err != nil {
+				t.Fatal(err)
+			}
+			if tc.remove != "" {
+				if err := os.Remove(filepath.Join(bin, tc.remove)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			bindir := filepath.Join(root, "installed")
+			cmd := exec.Command(sh, "./install.sh")
+			cmd.Env = []string{"PATH=" + bin, "HOME=" + root, "TMPDIR=" + root, "SHELL=/bin/sh",
+				"COOP_VERSION=" + tc.version, "COOP_NO_BUILD=1", "COOP_BIN_DIR=" + bindir, "TEST_ROOT=" + root}
+			var stderr strings.Builder
+			cmd.Stderr = &stderr
+			out, err := cmd.Output()
+			if tc.refusal == "" {
+				got, readErr := os.ReadFile(filepath.Join(bindir, "coop"))
+				if err != nil || readErr != nil || string(got) != installStub {
+					t.Errorf("install with wget: %v %v\n%s%s", err, readErr, out, stderr.String())
+				}
+				return
+			}
+			if _, statErr := os.Stat(bindir); err == nil || !os.IsNotExist(statErr) || stderr.String() != tc.refusal {
+				t.Errorf("exit %v, install folder %v, errors %q; want a refusal with %q", err, statErr, stderr.String(), tc.refusal)
+			}
+		})
+	}
+}
+
 // Ctrl-C during the download removes the installer's temporary folder. dash, which is sh on Debian
 // and Ubuntu, skips an EXIT trap when a signal ends the shell, so the script traps INT and TERM too.
 func TestInstallInterruptRemovesTemporaryFolder(t *testing.T) {
@@ -323,7 +372,7 @@ func installerFixture(t *testing.T, root string) string {
 	if err := os.Mkdir(bin, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"tr", "mktemp", "rm", "awk", "cut", "tar", "gzip", "dirname", "mkdir", "install", "mv", "cp", "cat"} {
+	for _, name := range []string{"tr", "mktemp", "rm", "awk", "cut", "tar", "gzip", "dirname", "mkdir", "install", "mv", "cp", "cat", "grep", "head"} {
 		path, err := exec.LookPath(name)
 		if err != nil {
 			t.Skipf("%s unavailable: %v", name, err)
@@ -360,16 +409,16 @@ func installerFixture(t *testing.T, root string) string {
 	writeFixture(t, filepath.Join(root, "archive"), archive.String(), 0o600)
 	writeFixture(t, filepath.Join(root, "checksums"), fmt.Sprintf("%x  coop_9.9.9_linux_amd64.tar.gz\n", sha256.Sum256(archive.Bytes())), 0o600)
 	writeFixture(t, filepath.Join(bin, "uname"), "#!/bin/sh\ncase \"$1\" in -s) echo Linux;; -m) echo x86_64;; *) exit 97;; esac\n", 0o755)
-	// It takes only the forms install.sh uses: -fsSL, an optional -w '%{http_code}', -o <file> and
-	// one URL. Like curl, a failed request writes no file and still prints its status.
+	// It takes only the forms install.sh uses: curl -fsSL -o <file> <URL>, and wget -O <file> <URL>
+	// where a test renames it. Like curl, a failed request writes no file; like wget, it leaves an
+	// empty one and ends its log with the error and a blank line.
 	writeFixture(t, filepath.Join(bin, "curl"), `#!/bin/sh
-out= url= print_code=
+out= url= tool=${0##*/}
 while [ "$#" -gt 0 ]; do
-  case "$1" in
-    -fsSL) ;;
-    -w) test "$2" = '%{http_code}' || exit 97; print_code=1; shift ;;
-    -o) out=$2; shift ;;
-    https://*) test -z "$url" || exit 97; url=$1 ;;
+  case "$tool $1" in
+    'curl -fsSL') ;;
+    'curl -o' | 'wget -O') out=$2; shift ;;
+    *' https://'*) test -z "$url" || exit 97; url=$1 ;;
     *) exit 97 ;;
   esac
   shift
@@ -377,6 +426,8 @@ done
 test -n "$out" && test -n "$url" || exit 97
 release=https://github.com/AndrewDryga/coop/releases/download
 case "$url" in
+  https://api.github.com/repos/AndrewDryga/coop/releases/latest)
+    printf '{\n  "tag_name": "v9.9.9",\n  "name": "v9.9.9"\n}\n' > "$out"; code=200 ;;
   "$release"/v9.9.9/coop_9.9.9_linux_amd64.tar.gz) cp "$TEST_ROOT/archive" "$out"; code=200 ;;
   "$release"/v9.9.9/checksums.txt) cp "$TEST_ROOT/checksums" "$out"; code=200 ;;
   "$release"/v9.9.9/checksums.txt.bundle) printf fixture > "$out"; code=200 ;;
@@ -384,8 +435,13 @@ case "$url" in
   "$release"/*) code=404 ;;
   *) exit 97 ;;
 esac
-test -z "$print_code" || printf %s "$code"
 test "$code" = 200 && exit 0
+if test "$tool" = wget; then
+  : > "$out"
+  printf '%s\n' "--2026-12-28 13:00:00--  $url" "HTTP request sent, awaiting response... $code Nope" \
+    "2026-12-28 13:00:00 ERROR $code: Nope." '' >&2
+  exit 8
+fi
 echo "curl: (22) The requested URL returned error: $code" >&2
 exit 22
 `, 0o755)
