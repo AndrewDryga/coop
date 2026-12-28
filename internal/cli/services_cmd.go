@@ -923,7 +923,11 @@ func (a *app) downResult(err error, deleteVolumes bool, targets []box.ServiceVol
 	deleting := deleteVolumes && len(targets) > 0
 	switch {
 	case err != nil && deleting:
-		return 1, reported("Could not finish stopping services and deleting their data",
+		code := 1
+		if errors.Is(err, context.Canceled) {
+			code = interruptedStatus // Ctrl-C while the volumes were being deleted
+		}
+		return code, reported("Could not finish stopping services and deleting their data",
 			sentence(firstLine(err)),
 			fmt.Sprintf("Check %s before retrying coop down --delete-volumes.", runtimeTitle(a.rt.Name)),
 			"Some services or volumes may already have been removed.")

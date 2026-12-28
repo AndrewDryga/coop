@@ -9,10 +9,13 @@ import (
 	"io"
 	"maps"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"syscall"
 	"time"
 
 	"github.com/AndrewDryga/coop/internal/config"
@@ -759,6 +762,12 @@ func StopDevelopmentServices(ctx context.Context, rt runtime.Runtime, workspace 
 	return removeServiceVolumes(rt, volumes, stdout, stderr)
 }
 
+// volumeRemovalCheck is how often a volume removal asks whether Docker still answers.
+var volumeRemovalCheck = 15 * time.Second
+
+// removeServiceVolumes has no time limit, since deleting a large volume can take minutes. It ends when
+// Docker does not answer three probes in a row, more than a loaded one that is still deleting misses, or
+// when coop is told to stop, so no runtime client is left behind.
 func removeServiceVolumes(rt runtime.Runtime, volumes []ServiceVolume, stdout, stderr io.Writer) error {
 	if len(volumes) == 0 {
 		return nil
@@ -767,8 +776,34 @@ func removeServiceVolumes(rt runtime.Runtime, volumes []ServiceVolume, stdout, s
 	for _, volume := range volumes {
 		args = append(args, volume.Name)
 	}
-	code, err := rt.Run(nil, stdout, stderr, args...)
-	if err != nil {
+	signaled, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	ctx, cancel := context.WithCancelCause(signaled)
+	var watch sync.WaitGroup
+	defer watch.Wait()
+	defer cancel(nil)
+	watch.Go(func() {
+		for silent := 0; ; {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(volumeRemovalCheck):
+			}
+			err := rt.EnsureDaemonContext(ctx)
+			if !errors.Is(err, runtime.ErrDaemonUnavailable) {
+				silent = 0
+			} else if silent++; silent == 3 {
+				cancel(err)
+			}
+		}
+	})
+	code, err := rt.RunContext(ctx, nil, stdout, stderr, args...)
+	switch {
+	case signaled.Err() != nil && err != nil:
+		return fmt.Errorf("stopped before the volumes were deleted: %w", context.Canceled)
+	case ctx.Err() != nil && err != nil:
+		return fmt.Errorf("delete the service volumes: %w", context.Cause(ctx))
+	case err != nil:
 		return err
 	}
 	if code != 0 {
