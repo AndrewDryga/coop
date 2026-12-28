@@ -137,11 +137,8 @@ func (p publicationHost) savePublicationProgress(intent workerproto.PublishInten
 	if len(data) > maxPublicationProgressBytes {
 		return errors.New("publication progress exceeds its byte limit")
 	}
-	if err := config.WriteFileAtomic(path, data); err != nil {
-		return err
-	}
-	// WriteFileAtomic syncs the file; sync the renamed entry before Git can run.
-	return syncPublicationDirectory(filepath.Dir(path))
+	// Durable, its name included, before Git can run.
+	return config.WriteFileAtomic(path, data)
 }
 
 // publicationProgressRetention is the least time a journal file is kept, counted from its last write.

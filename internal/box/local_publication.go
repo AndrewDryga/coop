@@ -113,10 +113,7 @@ func (p localPublication) save(e *sourceEdits) error {
 	if err != nil {
 		return err
 	}
-	if err := config.WriteFileAtomicMode(filepath.Join(e.stage.Name(), localJournal), data, 0600); err != nil {
-		return err
-	}
-	return e.stage.Sync()
+	return config.WriteFileAtomicMode(filepath.Join(e.stage.Name(), localJournal), data, 0600)
 }
 
 // Git stores only the owner executable bit. The working copy and

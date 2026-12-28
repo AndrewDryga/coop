@@ -63,10 +63,7 @@ func (g *GateCheckout) SessionTaskWriter() (func(json.RawMessage) error, []json.
 		if err != nil || len(data) > sessionTasksLimit {
 			return errors.Join(err, errors.New("too many pending session tasks"))
 		}
-		if err := config.WriteFileAtomicMode(filepath.Join(e.stage.Name(), sessionTasksFile), data, 0600); err != nil {
-			return err
-		}
-		return e.stage.Sync()
+		return config.WriteFileAtomicMode(filepath.Join(e.stage.Name(), sessionTasksFile), data, 0600)
 	}, previous, nil
 }
 

@@ -628,7 +628,8 @@ func WithLock(path string, fn func() error) error {
 // WriteFileAtomic is the one path-based atomic writer for Coop's own files: data goes to a
 // uniquely-named temp file beside path, is fsynced, and is renamed into place, so a crash leaves
 // the old contents or the new ones, never a truncated file, and concurrent writers never clobber a
-// shared "<path>.tmp". A new file is owner-only. The variants that write through a held directory
+// shared "<path>.tmp". The folder is fsynced too, so after a nil return a power loss cannot bring
+// the old contents back. A new file is owner-only. The variants that write through a held directory
 // descriptor or compare before replacing stay with their callers.
 func WriteFileAtomic(path string, data []byte) error {
 	return writeFileAtomic(path, data, 0o600, false)
@@ -677,7 +678,29 @@ func writeFileAtomic(path string, data []byte, perm os.FileMode, preserveMode bo
 		os.Remove(name)
 		return err
 	}
+	if err := syncFolder(filepath.Dir(path)); err != nil && !folderSyncUnsupported(err) {
+		return fmt.Errorf("make the new %s durable: %w", path, err)
+	}
 	return nil
+}
+
+// syncFolder makes the names in a folder durable; a variable so a test can observe it.
+var syncFolder = func(path string) error {
+	dir, err := os.Open(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil // moved or removed since the rename, which took effect
+	}
+	if err != nil {
+		return err
+	}
+	return errors.Join(dir.Sync(), dir.Close())
+}
+
+// folderSyncUnsupported reports an error that says only that this folder cannot be synced: it can be
+// written but not read, or its filesystem does not sync folders. The rename took effect, so the write
+// is no failure. EIO and the rest are.
+func folderSyncUnsupported(err error) bool {
+	return errors.Is(err, os.ErrPermission) || errors.Is(err, syscall.EINVAL) || errors.Is(err, syscall.ENOTTY) || errors.Is(err, errors.ErrUnsupported)
 }
 
 // SetActiveProfile selects which credential profile of agent AgentDir resolves to —

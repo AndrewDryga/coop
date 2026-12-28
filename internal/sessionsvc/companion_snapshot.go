@@ -292,15 +292,7 @@ func writeCompanionSnapshotReceipt(directory string, receipt companionSnapshotRe
 	if err != nil {
 		return err
 	}
-	if err = config.WriteFileAtomic(filepath.Join(directory, "receipt.json"), data); err != nil {
-		return err
-	}
-	dir, err := os.Open(directory)
-	if err != nil {
-		return err
-	}
-	defer dir.Close()
-	return dir.Sync()
+	return config.WriteFileAtomic(filepath.Join(directory, "receipt.json"), data)
 }
 
 func verifyCompanionSnapshot(ctx context.Context, entry, key string, binding session.CompanionRepository) error {

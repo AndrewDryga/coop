@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 )
 
@@ -1451,5 +1452,64 @@ func TestDropboxRules(t *testing.T) {
 	}
 	if DropboxRules(t.TempDir()) {
 		t.Error("a folder outside Dropbox counted")
+	}
+}
+
+// A rename lives in the folder, so WriteFileAtomic must sync that folder after it, and a failed sync
+// must reach the caller: "saved" would otherwise be true only until a power loss.
+func TestWriteFileAtomicSyncsTheFolderAfterTheRename(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "record")
+	if err := os.WriteFile(path, []byte("old"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	original := syncFolder
+	t.Cleanup(func() { syncFolder = original })
+	var synced []string
+	fail := error(nil)
+	syncFolder = func(dir string) error {
+		data, _ := os.ReadFile(path)
+		synced = append(synced, dir+" "+string(data))
+		return errors.Join(original(dir), fail)
+	}
+	if err := WriteFileAtomic(path, []byte("new")); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{filepath.Dir(path) + " new"}; !slices.Equal(synced, want) {
+		t.Errorf("synced = %q, want %q", synced, want)
+	}
+	fail = syscall.EIO
+	if err := WriteFileAtomicMode(path, []byte("newer"), 0o600); !errors.Is(err, syscall.EIO) {
+		t.Errorf("err = %v, want the folder's sync failure", err)
+	}
+	// A filesystem that cannot sync a folder has still taken the write.
+	for _, fail = range []error{syscall.ENOTTY, syscall.EINVAL, syscall.ENOTSUP, syscall.ENOSYS} {
+		if err := WriteFileAtomic(path, []byte(fail.Error())); err != nil {
+			t.Errorf("a folder sync that fails with %v: %v", fail, err)
+		}
+		if data, err := os.ReadFile(path); err != nil || string(data) != fail.Error() {
+			t.Errorf("after %v the file holds %q, %v", fail, data, err)
+		}
+	}
+	// So has a folder that another process moves before the sync.
+	moved := filepath.Join(t.TempDir(), "stage")
+	if err := os.Mkdir(moved, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	syncFolder = func(dir string) error { return errors.Join(os.Rename(dir, dir+"-done"), original(dir)) }
+	if err := WriteFileAtomic(filepath.Join(moved, "record"), []byte("kept")); err != nil {
+		t.Errorf("a folder moved before its sync: %v", err)
+	}
+	if data, err := os.ReadFile(filepath.Join(moved+"-done", "record")); err != nil || string(data) != "kept" {
+		t.Errorf("the moved folder's file holds %q, %v", data, err)
+	}
+	// So has a folder that cannot be opened to sync.
+	syncFolder = original
+	writeOnly := filepath.Join(t.TempDir(), "write-only")
+	if err := os.Mkdir(writeOnly, 0o300); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(writeOnly, 0o700) }) // so TempDir can remove it
+	if err := WriteFileAtomic(filepath.Join(writeOnly, "record"), nil); err != nil {
+		t.Errorf("write-only folder: %v", err)
 	}
 }

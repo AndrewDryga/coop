@@ -75,14 +75,7 @@ func filesystemJSON(path string, value any) error {
 	if err != nil {
 		return err
 	}
-	if err := config.WriteFileAtomicMode(path, data, 0600); err != nil {
-		return err
-	}
-	dir, err := os.Open(filepath.Dir(path))
-	if err != nil {
-		return err
-	}
-	return errors.Join(dir.Sync(), dir.Close())
+	return config.WriteFileAtomicMode(path, data, 0600)
 }
 
 func (a *filesystemAdmission) persist() error {
