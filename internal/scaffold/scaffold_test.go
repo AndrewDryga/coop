@@ -151,8 +151,9 @@ func TestAsdfDockerfileFitsThePinnedToolchain(t *testing.T) {
 // asdf install exits 1 for a "system" or "path:" version, and asdf plugin add refuses the carriage
 // return a CRLF file leaves on its blank lines. Either stopped the build of a .tool-versions that
 // works on its owner's computer, so the install step drops both. mise's "go" and "node" are no asdf
-// plugins, so the step writes the names asdf knows. The step runs here as rendered, with an asdf that
-// records what it is asked for.
+// plugins, and asdf hands a plugin the word "latest" as if it were a release, so the step writes the
+// names and numbers asdf installs. The step runs here as rendered, with an asdf that records what it
+// is asked for.
 func TestAsdfDockerfileInstallsOnlyWhatAsdfCanInstall(t *testing.T) {
 	for name, tc := range map[string]struct {
 		toolVersions  string
@@ -167,6 +168,8 @@ func TestAsdfDockerfileInstallsOnlyWhatAsdfCanInstall(t *testing.T) {
 		"comments":           {"golang 1.26.5 # go.mod\n  # python 3.12.4\nkubectl 1.30.0#x\n", "golang kubectl", "golang 1.26.5\nkubectl 1.30.0\n", false},
 		"nothing pinned":     {"# nothing yet\n", "", "", false},
 		"mise names":         {"go 1.26.5\nnode 24.1.0\ngo-jsonnet 0.21.0\n", "golang nodejs go-jsonnet", "golang 1.26.5\nnodejs 24.1.0\ngo-jsonnet 0.21.0\n", false},
+		"the newest release": {"go latest\nkubectl latest:1.30 1.29.0\n", "golang kubectl", "golang 9.9.9\nkubectl 1.30.9 1.29.0\n", false},
+		"shell syntax":       {"kubectl $(touch${IFS}ran) `touch${IFS}ran` ;touch${IFS}ran *\n", "kubectl", "kubectl $(touch${IFS}ran) `touch${IFS}ran` ;touch${IFS}ran *\n", false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			dockerfile, err := ToolchainDockerfile([]byte(tc.toolVersions))
@@ -176,21 +179,8 @@ func TestAsdfDockerfileInstallsOnlyWhatAsdfCanInstall(t *testing.T) {
 			if got := strings.Contains(dockerfileInstructions(dockerfile), "build-essential"); got != tc.wantPackages {
 				t.Errorf("build packages installed = %v, want %v:\n%s", got, tc.wantPackages, dockerfile)
 			}
-			_, step, _ := strings.Cut(dockerfile, "RUN cd /home/node ")
-			step, _, _ = strings.Cut(step, "\n\n")
-			home, bin := t.TempDir(), t.TempDir()
-			if err := os.WriteFile(filepath.Join(home, ".tool-versions"), []byte(tc.toolVersions), 0o644); err != nil {
-				t.Fatal(err)
-			}
-			for tool, body := range map[string]string{"asdf": `[ "$1" = plugin ] && printf '%s\n' "$3" >> plugins; exit 0`, "nproc": "echo 1", "mix": "exit 0"} {
-				if err := os.WriteFile(filepath.Join(bin, tool), []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil {
-					t.Fatal(err)
-				}
-			}
-			cmd := exec.Command("sh", "-c", "true "+step)
-			cmd.Dir = home
-			cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-			if out, err := cmd.CombinedOutput(); err != nil {
+			out, home, err := runAsdfInstall(t, tc.toolVersions)
+			if err != nil {
 				t.Fatalf("install step: %v\n%s", err, out)
 			}
 			plugins, _ := os.ReadFile(filepath.Join(home, "plugins"))
@@ -200,7 +190,62 @@ func TestAsdfDockerfileInstallsOnlyWhatAsdfCanInstall(t *testing.T) {
 			if got, err := os.ReadFile(filepath.Join(home, ".tool-versions")); err != nil || string(got) != tc.pins {
 				t.Errorf("asdf install read %q (%v), want %q", got, err, tc.pins)
 			}
+			if _, err := os.Stat(filepath.Join(home, "ran")); err == nil {
+				t.Error("the step ran a command .tool-versions names")
+			}
+			// The project's own file still says "latest", so its shim looks for a release of that name.
+			for name, version := range map[string]string{"golang/latest": "9.9.9", "kubectl/latest:1.30": "1.30.9"} {
+				got, err := os.Readlink(filepath.Join(home, ".asdf/installs", name))
+				if wanted := strings.Contains(tc.toolVersions, "latest"); wanted && got != version || !wanted && err == nil {
+					t.Errorf("%s links to %q (%v), want %q only for a file that names it", name, got, err, version)
+				}
+			}
 		})
+	}
+}
+
+// runAsdfInstall runs the install step rendered for toolVersions in a home folder of its own.
+func runAsdfInstall(t *testing.T, toolVersions string) (out, home string, err error) {
+	t.Helper()
+	dockerfile, err := ToolchainDockerfile([]byte(toolVersions))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, step, _ := strings.Cut(dockerfile, "RUN cd /home/node ")
+	step, _, _ = strings.Cut(step, "\n\n")
+	home, bin := t.TempDir(), t.TempDir()
+	if err := os.WriteFile(filepath.Join(home, ".tool-versions"), []byte(toolVersions), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for tool, body := range map[string]string{"asdf": fakeAsdf, "nproc": "echo 1", "mix": "exit 0"} {
+		if err := os.WriteFile(filepath.Join(bin, tool), []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cmd := exec.Command("sh", "-c", "true "+step)
+	cmd.Dir = home
+	cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	data, err := cmd.CombinedOutput()
+	return string(data), home, err
+}
+
+// fakeAsdf records the plugins it adds, knows one newest release and one for 1.30, and makes the
+// folders asdf install makes.
+const fakeAsdf = `case "$1 $2" in
+"plugin add") printf '%s\n' "$3" >> plugins ;;
+latest*) case "$3" in "") echo 9.9.9 ;; 1.30) echo 1.30.9 ;; *) echo "No compatible versions available" >&2; exit 1 ;; esac ;;
+install*) while read -r tool version; do mkdir -p ".asdf/installs/$tool"; done < .tool-versions ;;
+esac
+exit 0`
+
+// A release asdf cannot find stops the build with the line to change.
+func TestAsdfDockerfileNamesALatestThatHasNoRelease(t *testing.T) {
+	out, home, err := runAsdfInstall(t, "golang 1.26.5\nkubectl latest:7\n")
+	if err == nil || !strings.Contains(out, `no release for "kubectl latest:7" in .tool-versions`) {
+		t.Errorf("install step = %v:\n%s\nwant a refusal naming the line", err, out)
+	}
+	if _, err := os.Stat(filepath.Join(home, ".asdf/installs")); err == nil {
+		t.Error("asdf install ran after the refusal")
 	}
 }
 
