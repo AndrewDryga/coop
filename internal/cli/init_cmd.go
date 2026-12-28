@@ -904,7 +904,7 @@ func toolchainAction(missing []scaffold.Toolchain) initAction {
 }
 
 // keepDockerfile fits the action to a project that already has the Dockerfile setup writes at dfRel.
-// Setup keeps a file that is there, so one that lacks the packages a new tool builds with has to go
+// Setup keeps a file that is there, so one that lacks the packages or settings of a new tool has to go
 // first; one that fits needs only the build.
 func (g *initAction) keepDockerfile(repo, dfRel string, missing []scaffold.Toolchain) {
 	var pins []string

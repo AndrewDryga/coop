@@ -211,6 +211,8 @@ box cannot change the modules another project&#39;s box uses. An ordinary fork s
 Each isolated fork keeps its own downloads across runs. A new fork starts with an empty cache,
 even if it reuses the same name. Checks have a separate cache for each candidate tree.
 Rechecking that tree reuses its downloads. These caches can grow until you remove the fork.
+The Dockerfile <code>coop init</code> writes keeps Go modules, NuGet packages and the gems <code>bundle install</code> adds in
+this volume. Without it they would go to a folder that each run starts without.
 Claude&#39;s MCP logs in <code>~/.cache/claude-cli-nodejs</code>
 are not in the volume: each run starts with an empty log folder.</p>
 <p>co:op labels each cache volume with its project&#39;s folder. Once a day, co:op checks those folders.
@@ -1216,6 +1218,12 @@ RUN apt-get update \
 USER node
 </code></pre></div>
 <p>After you change <code>.agent/Dockerfile</code> or <code>.tool-versions</code>, run <code>coop build</code>.</p>
+<p>co:op never changes an <code>.agent/Dockerfile</code> that exists, so a newer co:op&#39;s fixes to how a tool
+installs don&#39;t reach it. To get them, remove the file, write it again and add your own changes back:</p>
+<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Your own image: .agent/Dockerfile code example" tabindex="0"><code class="language-bash">rm .agent/Dockerfile
+coop init --stack asdf
+coop build
+</code></pre></div>
 <h3 id="check-the-tools-in-the-box">Check the tools in the box</h3>
 <p><code>coop init --check-tools</code> runs the version command of each language co:op detects in the project,
 such as <code>go version</code>, <code>node --version</code> and <code>cargo --version</code>. They run in one box of the project

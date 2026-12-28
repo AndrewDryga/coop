@@ -1651,8 +1651,8 @@ func TestInitActions(t *testing.T) {
 }
 
 // Setup writes a box Dockerfile for any .tool-versions, so a language that file does not install is
-// missing from that box too. "golang system" is the line to change; a tool that builds with packages
-// the Dockerfile lacks needs the file written again.
+// missing from that box too. "golang system" is the line to change; a tool that needs packages or
+// settings the Dockerfile lacks needs the file written again.
 func TestInitActionsReadTheDockerfileSetupWrote(t *testing.T) {
 	cfg := &config.Config{ConfigDir: t.TempDir()}
 	for name, tc := range map[string]struct {
@@ -1661,8 +1661,11 @@ func TestInitActionsReadTheDockerfileSetupWrote(t *testing.T) {
 	}{
 		"a system version": {map[string]string{"go.mod": "module x\n\ngo 1.26.5\n", ".tool-versions": "golang system\n"}, initAction{
 			title: "Add Go to the box", note: "The box has no Go toolchain. Pin it, then build this project's box:",
-			actions: []string{`In .tool-versions, change "golang system" to "golang 1.26.5"`, "coop build"},
+			actions: []string{`In .tool-versions, change "golang system" to "golang 1.26.5"`, "rm .agent/Dockerfile", "coop init --stack asdf", "coop build"},
 			until:   "Until then, agents' commits skip the Go format check."}},
+		"a language that needs nothing else": {map[string]string{"package.json": "{}", ".nvmrc": "22.12.0\n", ".tool-versions": "kubectl 1.30.0\n"}, initAction{
+			title: "Add Node.js 22.12.0 to the box", note: "The box has no Node.js 22.12.0. .nvmrc names nodejs 22.12.0. The box has Node.js 26. Pin it, then build this project's box:",
+			actions: []string{`echo "nodejs 22.12.0" >> .tool-versions`, "coop build"}}},
 		"a language with packages": {map[string]string{"setup.py": "", ".python-version": "3.12.4\n", ".tool-versions": "golang 1.26.5\n"}, initAction{
 			title: "Add Python to the box", note: "The box has no Python toolchain. Pin it, then build this project's box:",
 			actions: []string{`echo "python 3.12.4" >> .tool-versions`, "rm .agent/Dockerfile", "coop init --stack asdf", "coop build"}}},

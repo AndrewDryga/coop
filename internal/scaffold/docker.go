@@ -57,7 +57,15 @@ var toolSystemDeps = map[string][]string{
 // reads from the environment, and a post-install step. Kept beside toolSystemDeps so adding a
 // stack is one edit. Erlang's kerl options cut the GUI/doc build a headless box can't use;
 // Elixir seeds hex + rebar so `mix deps.get` doesn't stop to prompt for them unattended.
+//
+// A box keeps only ~/.cache between runs, and these tools put the packages a project downloads
+// elsewhere: in the image's own tool folder, or in ~/.nuget. Each run would download them again,
+// which a filtered or offline one may not be allowed to.
 var toolchainEnv = map[string][]string{
+	"golang":      {`GOMODCACHE=/home/node/.cache/go-mod`},
+	"ruby":        {`BUNDLE_PATH=/home/node/.cache/bundle`},
+	"dotnet":      {`NUGET_PACKAGES=/home/node/.cache/nuget`},
+	"dotnet-core": {`NUGET_PACKAGES=/home/node/.cache/nuget`},
 	"erlang": {
 		`KERL_BUILD_DOCS=no`,
 		`KERL_CONFIGURE_OPTIONS="--without-wx --without-observer --without-debugger --without-et --without-megaco --without-javac"`,

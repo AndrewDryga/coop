@@ -99,12 +99,12 @@ func TestAsdfDockerfileFitsThePinnedToolchain(t *testing.T) {
 	}, {
 		name:    "ruby builds fiddle",
 		tools:   []string{"ruby"},
-		want:    []string{"build-essential", "libyaml-dev", "libffi-dev"},
+		want:    []string{"build-essential", "libyaml-dev", "libffi-dev", "BUNDLE_PATH=/home/node/.cache/bundle"},
 		notWant: []string{"re2c", "KERL_"},
 	}, {
 		name:    "dotnet downloads a runtime that loads ICU",
 		tools:   []string{"dotnet"},
-		want:    []string{"libicu-dev"},
+		want:    []string{"libicu-dev", "NUGET_PACKAGES=/home/node/.cache/nuget"},
 		notWant: []string{"build-essential"},
 	}, {
 		name:    "yarn verifies its download",
@@ -114,6 +114,7 @@ func TestAsdfDockerfileFitsThePinnedToolchain(t *testing.T) {
 	}, {
 		name:  "a binary-download toolchain needs nothing extra",
 		tools: []string{"golang", "kubectl"},
+		want:  []string{"GOMODCACHE=/home/node/.cache/go-mod"},
 		// The universal base only — no compiler, no interpreter, no seed step.
 		notWant: []string{"build-essential", "python3-pip", "KERL_", "mix local.hex", "gnupg"},
 	}} {
