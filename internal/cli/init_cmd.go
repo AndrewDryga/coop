@@ -350,7 +350,7 @@ func (a *app) cmdInit(args []string) (int, error) {
 	}
 	if !already && atTerminal {
 		if len(langs) == 0 {
-			langs = promptGateLangs(ask)
+			langs = promptGateLangs(ask, scaffold.ToolProbes(repo))
 		}
 		// Sibling services (db/redis) are opt-in — coop doesn't add a compose file a project may
 		// not want. Ask at a terminal unless --services named them; a bare --services asks too.
@@ -1079,13 +1079,25 @@ func promptServices(ask *bufio.Scanner) []string {
 	}, scaffold.ComposeServices, "Services", "service")
 }
 
-// promptGateLangs asks (on a tty) which languages the project will use, when coop couldn't detect
-// a stack — the commit format checks follow from the answer. Blank → no formatting check.
-func promptGateLangs(ask *bufio.Scanner) []string {
-	return promptExactTokens(ask, []string{
+// promptGateLangs asks (on a tty) which languages the project will use, when coop detected none it
+// writes a commit format check for — the checks follow from the answer. found is the languages it did
+// detect, which have none. Blank → no formatting check.
+func promptGateLangs(ask *bufio.Scanner, found []scaffold.ToolProbe) []string {
+	intro := []string{
 		"co:op couldn't detect which languages this project will use.",
 		"Choose one or more. co:op will check their formatting before every commit.",
-	}, scaffold.GateLangs, "Languages", "language")
+	}
+	if len(found) > 0 {
+		var names []string
+		for _, l := range found {
+			names = append(names, l.Name)
+		}
+		intro = []string{
+			"co:op found " + ui.List(names, "and") + ", which it has no format check for.",
+			"Choose any of these the project also uses. co:op will check their formatting before every commit.",
+		}
+	}
+	return promptExactTokens(ask, intro, scaffold.GateLangs, "Languages", "language")
 }
 
 // promptExactTokens asks for a space-separated subset of valid and keeps asking until every token

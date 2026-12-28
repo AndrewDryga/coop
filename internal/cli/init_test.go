@@ -23,6 +23,23 @@ import (
 	"github.com/AndrewDryga/coop/internal/scaffold"
 )
 
+// A project in a language co:op recognizes and writes no format check for is asked about the others,
+// not told that nothing was detected.
+func TestPromptGateLangsNamesDetectedLanguages(t *testing.T) {
+	repo := t.TempDir()
+	for _, name := range []string{"Gemfile", "package.json"} {
+		if err := os.WriteFile(filepath.Join(repo, name), []byte("{}\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out := captureStderr(t, func() {
+		promptGateLangs(bufio.NewScanner(strings.NewReader("\n")), scaffold.ToolProbes(repo))
+	})
+	if !strings.Contains(out, "co:op found JavaScript and Ruby, which it has no format check for.") || strings.Contains(out, "couldn't detect") {
+		t.Errorf("the prompt does not name the languages found:\n%s", out)
+	}
+}
+
 // The first-run menus offer the exact tokens they accept, and refuse to guess at anything else:
 // an unknown answer is named and the question comes back, so half an answer is never silently
 // applied as if it were the whole one.
@@ -32,7 +49,7 @@ func TestPromptExactTokens(t *testing.T) {
 		sc := bufio.NewScanner(strings.NewReader(input))
 		var langs, services []string
 		out := captureStderr(t, func() {
-			langs = promptGateLangs(sc)
+			langs = promptGateLangs(sc, nil)
 			services = promptServices(sc)
 		})
 		return out, langs, services
