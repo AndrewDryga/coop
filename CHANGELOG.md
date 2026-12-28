@@ -4,6 +4,7 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- **See each subproject's tasks once.** A folder listed twice under `subprojects:` in `.agent/project.yaml`, such as `api` and `./api`, no longer shows its tasks twice.
 - **Keep your notes in the default accounts file.** `coop credentials <agent> <account> default` changes only that agent's line in `~/.config/coop/agents/defaults`. It used to drop comments, and when it could not read the file, the other agents' defaults.
 - **Find the versions a monorepo's box lacks.** `coop init` lists each `.tool-versions` below the root that names a version the root file does not.
 - **Get pnpm and Yarn in the box.** The box has npm alone. `coop init` offers the exact version `packageManager` in `package.json` names, or says that a project with a pnpm or Yarn lock file needs one.

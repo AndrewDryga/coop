@@ -523,3 +523,15 @@ func TestLoadBoxPrivate(t *testing.T) {
 		}
 	}
 }
+
+// TestParseNamesEachSubprojectOnce: a member written twice, or under two spellings, is one queue.
+// Members that nest are different ones.
+func TestParseNamesEachSubprojectOnce(t *testing.T) {
+	p, err := Parse([]byte("subprojects: [web, api, ./api, api/, api/v2, web]\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"web", "api", "api/v2"}; !slices.Equal(p.Subprojects, want) {
+		t.Errorf("subprojects = %v, want %v", p.Subprojects, want)
+	}
+}

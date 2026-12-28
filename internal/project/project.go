@@ -471,13 +471,17 @@ func Parse(data []byte) (*Project, error) {
 			return nil, err
 		}
 	}
-	for i, sub := range p.Subprojects {
+	members := p.Subprojects[:0]
+	for _, sub := range p.Subprojects {
 		clean := filepath.Clean(sub)
 		if clean == "." || clean == ".." || filepath.IsAbs(clean) || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
 			return nil, fmt.Errorf("%s: subproject %q must be a relative path inside the repo", File, sub)
 		}
-		p.Subprojects[i] = clean
+		if !slices.Contains(members, clean) { // "api" and "./api" are one queue, listed and counted once
+			members = append(members, clean)
+		}
 	}
+	p.Subprojects = members
 	for i, path := range p.Services.RequireRealFiles {
 		clean := filepath.Clean(path)
 		if path == "" || filepath.IsAbs(clean) || clean == "." || clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
