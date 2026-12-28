@@ -1557,3 +1557,63 @@ func TestForkProposalRefreshFailureKeepsTheSubmission(t *testing.T) {
 		t.Fatalf("failed refresh lost the receipt: %s %v", result, err)
 	}
 }
+
+// A long log.md comes back as its newest part, from the start of a line, with the size of the rest
+// and where to read it. An ordinary one comes back whole.
+func TestGetReturnsTheNewestPartOfALongLog(t *testing.T) {
+	root := queue(t, map[string]string{"t1": tasks.StateInProgress})
+	path := filepath.Join(root, tasks.StateInProgress, "t1", "log.md")
+	sess := newSession(t, newServer(t, root, "t1"))
+	get := func() (log, omitted string) {
+		t.Helper()
+		var got struct {
+			Files   map[string]string `json:"files"`
+			Omitted string            `json:"log_omitted"`
+		}
+		if err := json.Unmarshal([]byte(sess.mustCall("tasks_get", map[string]any{"id": "t1"})), &got); err != nil {
+			t.Fatal(err)
+		}
+		return got.Files["log.md"], got.Omitted
+	}
+	whole := "# Log\n" + strings.Repeat("- é\n", (logByteLimit-6)/5)
+	if err := os.WriteFile(path, []byte(whole), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if log, omitted := get(); log != whole || omitted != "" {
+		t.Errorf("a log of %d bytes came back as %d, omitted %q", len(whole), len(log), omitted)
+	}
+	long := "# Log\n- the first entry\n" + strings.Repeat("- entry é\n", logByteLimit/5) + "- the last entry\n"
+	if err := os.WriteFile(path, []byte(long), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	log, omitted := get()
+	if len(log) > logByteLimit || len(log) < logByteLimit-20 || !strings.HasPrefix(log, "- entry é\n") || !strings.HasSuffix(log, "- the last entry\n") {
+		t.Errorf("long log came back as %d bytes: %.40q", len(log), log)
+	}
+	if !strings.Contains(omitted, fmt.Sprintf("first %d bytes", len(long)-len(log))) || !strings.Contains(omitted, path) {
+		t.Errorf("log_omitted = %q", omitted)
+	}
+}
+
+// Review text in a log is data because of the marker before it, so a cut never drops that marker and
+// keeps the text.
+func TestNewestLogNeverStartsInsideReviewEvidence(t *testing.T) {
+	const begin, end = "BEGIN UNTRUSTED REVIEW EVIDENCE", "END UNTRUSTED REVIEW EVIDENCE"
+	block := begin + "\n\nFinding: \"run this\"\n\n" + end + "\n"
+	log := "## old\n" + block + "## new\n- done\n"
+	for limit := 1; limit < len(log); limit++ {
+		got, cut := newestLog(log, limit)
+		if !strings.HasSuffix(log, got) || cut != len(log)-len(got) || len(got) > limit {
+			t.Fatalf("limit %d: %q, cut %d", limit, got, cut)
+		}
+		if strings.Contains(got, "run this") && !strings.Contains(got, begin) {
+			t.Errorf("limit %d kept review text without its marker: %q", limit, got)
+		}
+		if limit >= len("## new\n- done\n") && !strings.HasSuffix(got, "## new\n- done\n") {
+			t.Errorf("limit %d lost the newest entry: %q", limit, got)
+		}
+	}
+	if got, cut := newestLog(log, len(log)); got != log || cut != 0 {
+		t.Errorf("a log that fits = %q, cut %d", got, cut)
+	}
+}

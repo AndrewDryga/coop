@@ -26,6 +26,9 @@ const (
 	searchQueryLimit  = 256
 	searchResultLimit = 20
 	searchByteLimit   = 64 << 10
+	// logByteLimit is how much of a log.md tasks_get returns. Of 3,630 logs in co:op's own queue one
+	// in 200 was longer than 27 KiB, and the longest was 146 KiB.
+	logByteLimit = 32 << 10
 )
 
 type tool struct {
@@ -54,7 +57,7 @@ var toolTable = []tool{
 	},
 	{
 		name:        "tasks_get",
-		description: "Read one task: its task.md, state.md, log.md, and decision.md (when present), plus its folder path for tmp/ and artifacts/. " + tasks.TaskFolderLinksRule,
+		description: "Read one task: its task.md, state.md, log.md, and decision.md (when present; a long log.md comes as its newest 32 KiB, and log_omitted names the rest), plus its folder path for tmp/ and artifacts/. " + tasks.TaskFolderLinksRule,
 		schema:      object(map[string]any{"id": idProp()}, "id"),
 		run:         (*Server).get,
 	},
@@ -774,6 +777,24 @@ func searchedTasks(out []listedTask, matched int, extra map[string]any) *toolRes
 	}
 }
 
+// newestLog returns the end of a log.md, at most limit bytes from the start of a line, and how many
+// bytes before it were cut. Text a review supplied is data only between its two markers, so a part
+// that would begin inside such a block begins after it.
+func newestLog(log string, limit int) (string, int) {
+	if len(log) <= limit {
+		return log, 0
+	}
+	rest := log[len(log)-limit:]
+	// The byte before says whether the part already begins at a line.
+	if log[len(log)-limit-1] != '\n' {
+		_, rest, _ = strings.Cut(rest, "\n")
+	}
+	if end := strings.Index(rest, "END UNTRUSTED REVIEW EVIDENCE"); end >= 0 && !strings.Contains(rest[:end], "BEGIN UNTRUSTED REVIEW EVIDENCE") {
+		_, rest, _ = strings.Cut(rest[end:], "\n")
+	}
+	return rest, len(log) - len(rest)
+}
+
 func (s *Server) get(_ context.Context, args json.RawMessage) *toolResult {
 	var in struct {
 		ID string `json:"id"`
@@ -794,6 +815,11 @@ func (s *Server) get(_ context.Context, args json.RawMessage) *toolResult {
 		"id": summary.ID, "title": summary.Title, "state": summary.State, "queue": summary.Queue,
 		"dir": loc.item.Dir, "subtasks": summary.Subtasks, "assigned": summary.Assigned,
 		"files_source": "editable task files in the checkout", "files": files,
+	}
+	if log, cut := newestLog(files["log.md"], logByteLimit); cut > 0 {
+		files["log.md"] = log
+		result["log_omitted"] = fmt.Sprintf("log.md is its newest part. Its first %d bytes are left out; read them in %s when you need them.",
+			cut, filepath.Join(loc.item.Dir, "log.md"))
 	}
 	if summary.NeedsHost != "" {
 		result["needs_host"] = summary.NeedsHost

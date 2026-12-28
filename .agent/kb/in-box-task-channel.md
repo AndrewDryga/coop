@@ -350,6 +350,11 @@ no state still covers finished tasks. A queue that cannot be read is left out an
 one damaged member of a monorepo hides only its own tasks; with no readable queue the call is
 refused. The fork proposal outbox and backlog are never searched.
 
+`tasks_get` returns a `log.md` over 32 KiB as its newest part, from the start of a line, and says in
+`log_omitted` how many bytes it left out and the file that holds them (`newestLog`). The part never
+begins inside a `BEGIN/END UNTRUSTED REVIEW EVIDENCE` block: without its first marker, review text
+would read as a note.
+
 The loop prompt uses that bounded lookup before proposing related work, reads plausible
 matches with `tasks_get`, and records an existing owner's ID/new evidence in the assigned
 log without modifying the other task. Proposal context/acceptance descriptions distinguish
@@ -388,6 +393,8 @@ through files opened before the move. The archived folder keeps its prior bytes.
 
 ## Changelog
 
+- 2026-12-28 — `tasks_get` returns the newest 32 KiB of a long log.md (task
+  2026-12-28-tasks-get-returns-the-whole-log-md).
 - 2026-12-28 — `tasks_list` without a state lists open tasks and counts finished ones (task
   2026-12-28-in-box-tasks-list-with-no-state-returns-every-do).
 - 2026-12-28 — `tasks_list` names a queue it cannot read instead of refusing every queue (task
