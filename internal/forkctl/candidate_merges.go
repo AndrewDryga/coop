@@ -142,7 +142,7 @@ func refuseLostMergeWork(ws, name, parent, tip, rebased string) error {
 	if tip == rebased {
 		return nil
 	}
-	merges, err := tasks.MergeCommitsOutside(ws, parent, tip)
+	merges, err := ownMergeCommits(ws, parent, tip)
 	if err != nil {
 		return fmt.Errorf("%s: check its commits for merge commits: %w", name, err)
 	}
@@ -171,11 +171,10 @@ func refuseLostMergeWork(ws, name, parent, tip, rebased string) error {
 
 // refuseLostIsolatedMergeWork is refuseLostMergeWork for an isolated fork without a reviewed
 // candidate. Its rebase ran in the private copy, so the fork itself never moved.
-func refuseLostIsolatedMergeWork(repo, name string, candidate isolatedCandidate) error {
-	ws := forkspace.Workspace(repo, name)
-	merges, err := tasks.MergeCommitsOutside(ws, candidate.upstream, candidate.sourceHead)
+func refuseLostIsolatedMergeWork(name string, candidate isolatedCandidate) error {
+	merges, err := ownMergeCommits(candidate.dir, candidate.upstream, candidate.sourceHead)
 	if err != nil {
-		return isolatedShallowRefusal(repo, ws, name, fmt.Errorf("%s: check its commits for merge commits: %w", name, err))
+		return fmt.Errorf("%s: check its commits for merge commits: %w", name, err)
 	}
 	if len(merges) == 0 {
 		return nil
@@ -192,6 +191,14 @@ func refuseLostIsolatedMergeWork(repo, name string, candidate isolatedCandidate)
 		return nil
 	}
 	return lostMergeWorkError(name, candidate.upstream, merges)
+}
+
+// ownMergeCommits is the merge commits in head's history that below's lacks, as Git walks it.
+// tasks.MergeCommitsOutside reads every commit of the project from raw objects and refuses a history
+// of more than 100,000, which a fork without reviewed work must still merge.
+func ownMergeCommits(dir, below, head string) ([]string, error) {
+	out, err := observed(dir, "rev-list", "--merges", below+".."+head)
+	return strings.Fields(out), err
 }
 
 func lostMergeWorkError(name, base string, merges []string) error {

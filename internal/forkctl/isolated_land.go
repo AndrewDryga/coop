@@ -547,7 +547,7 @@ func (c *Control) mergeIsolatedLocked(repo string, plan gatePlan, name string, i
 			return mergeOutcome{}, err
 		}
 		original = &taskCandidate
-	} else if err := refuseLostIsolatedMergeWork(repo, name, candidate); err != nil {
+	} else if err := refuseLostIsolatedMergeWork(name, candidate); err != nil {
 		return mergeOutcome{}, err
 	}
 	// Asked only now: the reviewed-round checks above read and refuse, and change nothing a person's
