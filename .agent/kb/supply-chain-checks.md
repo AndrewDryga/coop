@@ -2,7 +2,7 @@
 name: supply-chain-checks
 description: Lockfile auditing and final-image vulnerability coverage
 subsystem: development
-sources: [internal/box/image.go, internal/gatewayimage/Dockerfile, Makefile, .github/workflows/ci.yml, tools/imagevuln/main.go, tools/imagevuln/waivers.go, tools/installtrivy/main.go, tools/installtrivy/checksums.txt, internal/box/base_candidate.go, internal/fsimage/Dockerfile, .agent/project.yaml, agent_config_test.go, .agent/Dockerfile, internal/box/locked_image.go]
+sources: [internal/box/image.go, internal/gatewayimage/Dockerfile, Makefile, .github/workflows/ci.yml, tools/imagevuln/main.go, tools/imagevuln/waivers.go, tools/installtrivy/main.go, tools/installtrivy/checksums.txt, tools/internal/releaseasset/releaseasset.go, internal/box/base_candidate.go, internal/fsimage/Dockerfile, .agent/project.yaml, agent_config_test.go, .agent/Dockerfile, internal/box/locked_image.go]
 updated: 2026-12-25
 ---
 
@@ -15,7 +15,8 @@ empty global config must have a distinct temporary path.
 `image-vuln` builds all four release-owned final images and scans immutable IDs through the captured
 Docker endpoint. The ordinary base candidate deliberately skips operator metadata publication and
 image reclamation. Trivy is installed from a versioned archive whose hash is reviewed in-tree,
-without adding its dependency graph to co:op's Go module. Every run retains JSON and build logs in a
+without adding its dependency graph to co:op's Go module; `tools/internal/releaseasset` does the
+download, digest check and extraction for it and for ShellCheck. Every run retains JSON and build logs in a
 fresh directory, including failed scans. The owner-selected policy blocks HIGH/CRITICAL findings
 with a nonempty fixed version. Findings without published fixes remain in JSON and per-image
 counts. Trivy exits zero for findings; the report evaluator applies the policy after validating

@@ -1,48 +1,30 @@
 package main
 
 import (
-	"archive/tar"
-	"bytes"
-	"compress/gzip"
-	"crypto/sha256"
-	"encoding/hex"
+	"os"
+	"path"
+	"strings"
 	"testing"
 )
 
-func TestInstallerChecksDigestAndExtractsOnlyExecutable(t *testing.T) {
-	const name = "shellcheck-v0.11.0/shellcheck"
-	for _, link := range []bool{false, true} {
-		var data bytes.Buffer
-		gz := gzip.NewWriter(&data)
-		tw := tar.NewWriter(gz)
-		kind := byte(tar.TypeReg)
-		body := []byte("reviewed executable")
-		if link {
-			kind = tar.TypeSymlink
-			body = nil
-		}
-		if err := tw.WriteHeader(&tar.Header{Name: name, Typeflag: kind, Size: int64(len(body)), Linkname: "/outside"}); err != nil {
+// Every supported host's archive has a reviewed digest at the version Make pins.
+func TestReleaseAssetHasAReviewedDigestOnEveryHost(t *testing.T) {
+	makefile, err := os.ReadFile("../../Makefile")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, version, _ := strings.Cut(string(makefile), "\nSHELLCHECK_VERSION := ")
+	version, _, _ = strings.Cut(version, "\n")
+	for _, host := range [][2]string{{"linux", "amd64"}, {"linux", "arm64"}, {"darwin", "amd64"}, {"darwin", "arm64"}} {
+		asset, err := releaseAsset(version, host[0], host[1])
+		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := tw.Write(body); err != nil {
-			t.Fatal(err)
+		if !strings.Contains(asset.Checksums, "  "+path.Base(asset.URL)+"\n") {
+			t.Errorf("checksums.txt has no digest for %s", path.Base(asset.URL))
 		}
-		if err := tw.Close(); err != nil {
-			t.Fatal(err)
-		}
-		if err := gz.Close(); err != nil {
-			t.Fatal(err)
-		}
-		hash := sha256.Sum256(data.Bytes())
-		bin, err := verifiedBinary(data.Bytes(), hex.EncodeToString(hash[:]), name)
-		if link && err == nil || !link && (err != nil || !bytes.Equal(bin, body)) {
-			t.Fatalf("link=%v binary=%q error=%v", link, bin, err)
-		}
-		if _, err := verifiedBinary(data.Bytes(), "wrong", name); err == nil {
-			t.Fatal("unverified archive accepted")
-		}
-		if _, err := verifiedBinary(data.Bytes(), hex.EncodeToString(hash[:]), "shellcheck-v0.10.0/shellcheck"); err == nil {
-			t.Fatal("an archive of another version was accepted")
-		}
+	}
+	if _, err := releaseAsset(version, "windows", "amd64"); err == nil {
+		t.Error("an unsupported host was accepted")
 	}
 }
