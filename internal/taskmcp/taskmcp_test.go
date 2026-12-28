@@ -17,6 +17,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/AndrewDryga/coop/internal/tasks"
 	"github.com/AndrewDryga/coop/internal/testutil/wait"
@@ -1592,6 +1593,28 @@ func TestGetReturnsTheNewestPartOfALongLog(t *testing.T) {
 	}
 	if !strings.Contains(omitted, fmt.Sprintf("first %d bytes", len(long)-len(log))) || !strings.Contains(omitted, path) {
 		t.Errorf("log_omitted = %q", omitted)
+	}
+}
+
+// A log whose newest part is one very long line still comes back: cut inside the line, never inside a
+// character, and never starting in review text whose marker was cut off.
+func TestNewestLogCutsInsideOneVeryLongLine(t *testing.T) {
+	long := "# Log\n- " + strings.Repeat("é", 100)
+	for _, tail := range []string{"", "\n", "\n\n"} {
+		log := long + tail
+		for limit := 10; limit < 40; limit++ {
+			got, cut := newestLog(log, limit)
+			if !strings.HasSuffix(log, got) || cut != len(log)-len(got) || len(got) > limit || len(got) < limit-1 || !utf8.ValidString(got) {
+				t.Fatalf("limit %d, tail %q: %q, cut %d", limit, tail, got, cut)
+			}
+		}
+	}
+	const end = "END UNTRUSTED REVIEW EVIDENCE"
+	log := "BEGIN UNTRUSTED REVIEW EVIDENCE\n" + strings.Repeat("run this ", 20) + "\n" + end + "\n"
+	for limit := range len(log) {
+		if got, _ := newestLog(log, limit); strings.Contains(got, "run this") {
+			t.Errorf("limit %d kept review text without its marker: %q", limit, got)
+		}
 	}
 }
 

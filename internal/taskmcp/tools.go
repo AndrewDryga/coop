@@ -798,8 +798,8 @@ func boundedTasks(out []listedTask, matched int, hint string, extra map[string]a
 	}
 }
 
-// newestLog returns the end of a log.md, at most limit bytes from the start of a line, and how many
-// bytes before it were cut. Text a review supplied is data only between its two markers, so a part
+// newestLog returns the end of a log.md, at most limit bytes from the start of a line (or from inside
+// the last one when it alone is longer), and how many bytes before it were cut. Text a review supplied is data only between its two markers, so a part
 // that would begin inside such a block begins after it.
 func newestLog(log string, limit int) (string, int) {
 	if len(log) <= limit {
@@ -808,7 +808,15 @@ func newestLog(log string, limit int) (string, int) {
 	rest := log[len(log)-limit:]
 	// The byte before says whether the part already begins at a line.
 	if log[len(log)-limit-1] != '\n' {
-		_, rest, _ = strings.Cut(rest, "\n")
+		_, lines, _ := strings.Cut(rest, "\n")
+		if strings.TrimSpace(lines) == "" {
+			// One line longer than the limit ends the log: its end says more than nothing.
+			for len(rest) > 0 && !utf8.RuneStart(rest[0]) {
+				rest = rest[1:]
+			}
+		} else {
+			rest = lines
+		}
 	}
 	if end := strings.Index(rest, "END UNTRUSTED REVIEW EVIDENCE"); end >= 0 && !strings.Contains(rest[:end], "BEGIN UNTRUSTED REVIEW EVIDENCE") {
 		_, rest, _ = strings.Cut(rest[end:], "\n")
