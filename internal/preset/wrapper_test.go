@@ -22,7 +22,7 @@ import (
 )
 
 const (
-	wrapperTestDeadlockTimeout = 15 * time.Second
+	wrapperTestDeadlockTimeout = wait.Deadline // a fixture guard: a busy host only starts slowly
 	wrapperTestProviderTimeout = 3 * time.Second
 )
 
@@ -64,6 +64,19 @@ func shellcheckPath(t *testing.T) string {
 // 0.11.0 does not — so gate on real warnings and errors, not on style that varies by version.
 func shellcheckArgs(sc, f string) *exec.Cmd { return exec.Command(sc, "--severity=warning", f) }
 
+// writeExecutable writes a script this test then runs. Holding the fork lock keeps a command that a
+// parallel test starts at that moment from inheriting the open file: Linux refuses to run a file
+// that any process has open for writing ("text file busy", golang/go#22315).
+func writeExecutable(t *testing.T, path, body string) {
+	t.Helper()
+	syscall.ForkLock.RLock()
+	err := os.WriteFile(path, []byte(body), 0o755)
+	syscall.ForkLock.RUnlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
 // delegateHarness lays out everything a wrapper run needs: the script, a stub agent
 // binary that records its argv (and can run extra shell), a git repo to run in, and a
 // contract file. It returns a runner bound to that environment.
@@ -74,6 +87,7 @@ type delegateHarness struct {
 	argsLog string // where stubs record their argv
 	lock    string
 	env     []string
+	gitEnv  []string // the fixture's own git commands: no developer config, and no stub git
 }
 
 func newDelegateHarness(t *testing.T) *delegateHarness {
@@ -86,53 +100,40 @@ func newDelegateHarness(t *testing.T) *delegateHarness {
 	if _, err := exec.LookPath("jq"); err != nil {
 		t.Skip("jq not installed; the delegate wrapper reads replies with it")
 	}
-	// Both config doors shut before the first git command, and in the process environment: h.env
+	h := &delegateHarness{t: t, dir: t.TempDir(), repo: t.TempDir()}
+	// Both config doors shut before the first git command, and in every command's environment: h.env
 	// below is built from it, so the wrapper under test — which runs `git status`, `git rev-parse`,
 	// and `git config` to decide whether the delegate committed — sees the same empty config as the
-	// fixture repo (.agent/kb/rules/hermetic-git-tests.md).
-	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(t.TempDir(), "noglobal"))
-	t.Setenv("GIT_CONFIG_SYSTEM", filepath.Join(t.TempDir(), "nosystem"))
-	h := &delegateHarness{t: t, dir: t.TempDir(), repo: t.TempDir()}
+	// fixture repo (.agent/kb/rules/hermetic-git-tests.md). Never t.Setenv: it bars a parallel test.
+	h.gitEnv = append(os.Environ(),
+		"GIT_CONFIG_GLOBAL="+filepath.Join(h.dir, "noglobal"), "GIT_CONFIG_SYSTEM="+filepath.Join(h.dir, "nosystem"))
 	h.argsLog = filepath.Join(h.dir, "argv")
 	h.lock = filepath.Join(h.dir, "lock")
-	if err := os.WriteFile(filepath.Join(h.dir, "coop-delegate"), []byte(DelegateWrapper()), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	writeExecutable(t, filepath.Join(h.dir, "coop-delegate"), DelegateWrapper())
 	testBinary, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
 	flock := fmt.Sprintf("#!/bin/sh\nexec %q -test.run=^TestDelegateFlockHelper$ -- \"$@\"\n", testBinary)
-	if err := os.WriteFile(filepath.Join(h.dir, "flock"), []byte(flock), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	writeExecutable(t, filepath.Join(h.dir, "flock"), flock)
 	setsid := fmt.Sprintf("#!/bin/sh\nexec %q -test.run=^TestDelegateSetsidHelper$ -- \"$@\"\n", testBinary)
-	if err := os.WriteFile(filepath.Join(h.dir, "setsid"), []byte(setsid), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	writeExecutable(t, filepath.Join(h.dir, "setsid"), setsid)
 	timeout := fmt.Sprintf("#!/bin/sh\nexec %q -test.run=^TestDelegateTimeoutHelper$ -- \"$@\"\n", testBinary)
-	if err := os.WriteFile(filepath.Join(h.dir, "timeout"), []byte(timeout), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	for _, cmd := range [][]string{
-		{"git", "init", "-q"},
-		{"git", "config", "user.email", "t@t"},
-		{"git", "config", "user.name", "t"},
-		{"git", "commit", "--allow-empty", "-qm", "init"},
+	writeExecutable(t, filepath.Join(h.dir, "timeout"), timeout)
+	for _, args := range [][]string{
+		{"init", "-q"},
+		{"config", "user.email", "t@t"},
+		{"config", "user.name", "t"},
+		{"commit", "--allow-empty", "-qm", "init"},
 	} {
-		c := exec.Command(cmd[0], cmd[1:]...)
-		c.Dir = h.repo
-		if out, err := c.CombinedOutput(); err != nil {
-			t.Fatalf("%v: %v\n%s", cmd, err, out)
-		}
+		h.git(h.repo, args...)
 	}
 	contract := filepath.Join(h.dir, "contract.md")
 	if err := os.WriteFile(contract, []byte("ROLE CONTRACT TEXT"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	baseEnv := os.Environ()
-	h.env = make([]string, 0, len(baseEnv)+11)
-	for _, entry := range baseEnv {
+	h.env = make([]string, 0, len(h.gitEnv)+11)
+	for _, entry := range h.gitEnv {
 		if !strings.HasPrefix(entry, "COOP_") {
 			h.env = append(h.env, entry)
 		}
@@ -305,6 +306,7 @@ func commandExitCode(err error) int {
 }
 
 func TestDelegateCodexAccountSlot(t *testing.T) {
+	t.Parallel()
 	h := newDelegateHarness(t)
 	h.env = append(h.env, "COOP_DELEGATE_FAST_TARGETS=codex:flash@abcd")
 	h.stub("codex", "echo slot-$COOP_CODEX_SLOT")
@@ -315,6 +317,7 @@ func TestDelegateCodexAccountSlot(t *testing.T) {
 }
 
 func TestDelegateWrapperFallsBackOnRateLimit(t *testing.T) {
+	t.Parallel()
 	h := newDelegateHarness(t)
 	calls := filepath.Join(h.dir, "calls")
 	h.env = append(h.env, "COOP_DELEGATE_FAST_TARGETS=codex:gpt-5.6-sol/xhigh antigravity:gemini-3.5-flash")
@@ -339,6 +342,7 @@ func TestDelegateWrapperFallsBackOnRateLimit(t *testing.T) {
 // its vendored rg to every command it runs, which a role's client may refuse as untrusted (the
 // consult side: TestConsultPeerRunsOnTheBoxPath).
 func TestDelegateRunsOnTheBoxPath(t *testing.T) {
+	t.Parallel()
 	h := newDelegateHarness(t)
 	lead := t.TempDir() // the lead client's own tool directory
 	if err := os.WriteFile(filepath.Join(lead, "rg"), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
@@ -375,6 +379,7 @@ func refusedLogin(t *testing.T, provider, capture, calls string) string {
 // refusal, as it really prints it — just as it does for a limit such as Grok's 402, "run out of
 // credits". A server error in the same shape ends the role where it failed.
 func TestDelegateWrapperHandsOverARefusedLoginOrAQuota(t *testing.T) {
+	t.Parallel()
 	grokStatus := func(status int, message string) string {
 		return fmt.Sprintf(`printf '%%s\n' '{"type":"error","message":"Internal error: {\\n  \\"message\\": \\"%[1]s\\",\\n  \\"http_status\\": %[2]d\\n}"}'; printf '%%s\n' 'Error: Internal error: {' '  "message": "%[1]s",' '  "http_status": %[2]d' '}' >&2; exit 1`, message, status)
 	}
@@ -390,6 +395,7 @@ func TestDelegateWrapperHandsOverARefusedLoginOrAQuota(t *testing.T) {
 		{"grok server error", "grok", grokStatus(500, "API error (status 500 Internal Server Error): internal_error: boom."), "FAILED on grok (exit 1)", 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			h := newDelegateHarness(t)
 			calls := filepath.Join(h.dir, "calls")
 			fallback := "antigravity"
@@ -418,6 +424,7 @@ func TestDelegateWrapperHandsOverARefusedLoginOrAQuota(t *testing.T) {
 // that quotes the client's refusal words and then fails is an ordinary failure, not a reason to
 // hand the task elsewhere.
 func TestDelegateWrapperIgnoresLoginWordsInTheReply(t *testing.T) {
+	t.Parallel()
 	h := newDelegateHarness(t)
 	calls := filepath.Join(h.dir, "calls")
 	h.env = append(h.env, "COOP_DELEGATE_FAST_TARGETS=antigravity codex")
@@ -434,6 +441,7 @@ func TestDelegateWrapperIgnoresLoginWordsInTheReply(t *testing.T) {
 // A target that could not start (126/127) fails the same way every time, so the role moves on —
 // under the same checks as a rate limit: a refused login after the attempt edited the tree stops.
 func TestDelegateWrapperPermanentFailureFallbackKeepsTheTreeChecks(t *testing.T) {
+	t.Parallel()
 	h := newDelegateHarness(t)
 	calls := filepath.Join(h.dir, "calls")
 	h.env = append(h.env, "COOP_DELEGATE_FAST_TARGETS=codex antigravity")
@@ -481,6 +489,7 @@ func runLedgerHarness(t *testing.T) *delegateHarness {
 // the tree: a limited target still hands over, and a target that failed permanently hands over and
 // is skipped by the run's next call.
 func TestDelegateWrapperFallsBackInsideARunLedger(t *testing.T) {
+	t.Parallel()
 	h := runLedgerHarness(t)
 	h.env = append(h.env, "COOP_DELEGATE_FAST_TARGETS=codex antigravity")
 	h.stub("codex", "echo 'rate limit exceeded' >&2; exit 8")
@@ -507,6 +516,7 @@ func TestDelegateWrapperFallsBackInsideARunLedger(t *testing.T) {
 
 // A call whose every target is skipped did no work, so it must not exit 0 as if it had.
 func TestDelegateWrapperFailsWhenNoUsableTargetIsLeft(t *testing.T) {
+	t.Parallel()
 	h := runLedgerHarness(t)
 	calls := filepath.Join(h.dir, "calls")
 	h.env = append(h.env, "COOP_DELEGATE_FAST_TARGETS=grok")
@@ -538,6 +548,7 @@ func TestDelegateWrapperFailsWhenNoUsableTargetIsLeft(t *testing.T) {
 }
 
 func TestDelegateWrapperReportsAllUnmountedTargetsBeforeDispatch(t *testing.T) {
+	t.Parallel()
 	h := newDelegateHarness(t)
 	for index, entry := range h.env {
 		if strings.HasPrefix(entry, "COOP_PRIMARY=") || strings.HasPrefix(entry, "COOP_PEERS=") {
@@ -556,6 +567,7 @@ func TestDelegateWrapperReportsAllUnmountedTargetsBeforeDispatch(t *testing.T) {
 }
 
 func TestDelegateWrapperStopsFallbackAfterEdit(t *testing.T) {
+	t.Parallel()
 	h := newDelegateHarness(t)
 	calls := filepath.Join(h.dir, "calls")
 	h.env = append(h.env, "COOP_DELEGATE_FAST_TARGETS=codex antigravity")
@@ -572,17 +584,14 @@ func TestDelegateWrapperStopsFallbackAfterEdit(t *testing.T) {
 }
 
 func TestDelegateWrapperStopsFallbackAfterIgnoredEdit(t *testing.T) {
+	t.Parallel()
 	h := newDelegateHarness(t)
 	calls := filepath.Join(h.dir, "calls")
 	if err := os.WriteFile(filepath.Join(h.repo, ".gitignore"), []byte("ignored-state\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	for _, args := range [][]string{{"add", ".gitignore"}, {"commit", "-qm", "ignore fixture"}} {
-		cmd := exec.Command("git", args...)
-		cmd.Dir = h.repo
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("git %v: %v\n%s", args, err, out)
-		}
+		h.git(h.repo, args...)
 	}
 	h.env = append(h.env, "COOP_DELEGATE_FAST_TARGETS=codex antigravity")
 	h.stub("codex", "echo codex >>"+calls+"; echo changed > ignored-state; echo 'rate limit exceeded' >&2; exit 8")
@@ -598,6 +607,7 @@ func TestDelegateWrapperStopsFallbackAfterIgnoredEdit(t *testing.T) {
 }
 
 func TestDelegateWrapperStopsFallbackAfterCommitAndReset(t *testing.T) {
+	t.Parallel()
 	h := newDelegateHarness(t)
 	calls := filepath.Join(h.dir, "calls")
 	h.env = append(h.env, "COOP_DELEGATE_FAST_TARGETS=codex antigravity")
@@ -614,6 +624,7 @@ func TestDelegateWrapperStopsFallbackAfterCommitAndReset(t *testing.T) {
 }
 
 func TestDelegateWrapperDetectsSuccessfulCommitAndReset(t *testing.T) {
+	t.Parallel()
 	h := newDelegateHarness(t)
 	h.stub("antigravity", "git commit --allow-empty -qm transient; git reset --hard HEAD^ >/dev/null")
 	out, code := h.run("fast", "task")
@@ -623,6 +634,7 @@ func TestDelegateWrapperDetectsSuccessfulCommitAndReset(t *testing.T) {
 }
 
 func TestDelegateWrapperStopsFallbackAfterRefMutation(t *testing.T) {
+	t.Parallel()
 	h := newDelegateHarness(t)
 	calls := filepath.Join(h.dir, "calls")
 	h.env = append(h.env, "COOP_DELEGATE_FAST_TARGETS=codex antigravity")
@@ -644,6 +656,7 @@ func TestDelegateWrapperStopsFallbackAfterRefMutation(t *testing.T) {
 // cannot see who committed, so the stub makes the other worktree's commit itself: the history it
 // leaves is the same as another session's.
 func TestDelegateWrapperIgnoresAnotherWorktreesCommit(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name       string
 		add        []string // git worktree add options for the linked worktree
@@ -654,6 +667,7 @@ func TestDelegateWrapperIgnoresAnotherWorktreesCommit(t *testing.T) {
 		{name: "main worktree", add: []string{"-b", "other"}, fromLinked: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			h := newDelegateHarness(t)
 			linked := filepath.Join(t.TempDir(), "linked")
 			h.git(h.repo, append(append([]string{"worktree", "add", "-q"}, tc.add...), linked)...)
@@ -681,12 +695,14 @@ func TestDelegateWrapperIgnoresAnotherWorktreesCommit(t *testing.T) {
 // answers for that worktree's own history and for every shared ref, also when its worktree is
 // detached and has no branch of its own.
 func TestDelegateWrapperDetectsHistoryChangesInALinkedWorktree(t *testing.T) {
+	t.Parallel()
 	for mode, add := range map[string][]string{"on a branch": {"-b", "linked"}, "detached": {"--detach"}} {
 		for name, change := range map[string]string{
 			"commit and reset": "git commit --allow-empty -qm transient; git reset --hard HEAD^ >/dev/null",
 			"new branch":       "git branch spare",
 		} {
 			t.Run(mode+"/"+name, func(t *testing.T) {
+				t.Parallel()
 				h := newDelegateHarness(t)
 				linked := filepath.Join(t.TempDir(), "linked")
 				h.git(h.repo, append(append([]string{"worktree", "add", "-q"}, add...), linked)...)
@@ -702,15 +718,14 @@ func TestDelegateWrapperDetectsHistoryChangesInALinkedWorktree(t *testing.T) {
 }
 
 func TestDelegateWrapperFailsClosedWhenGitHeadIsUnverifiable(t *testing.T) {
+	t.Parallel()
 	h := newDelegateHarness(t)
 	realGit, err := exec.LookPath("git")
 	if err != nil {
 		t.Fatal(err)
 	}
 	shim := "#!/bin/sh\nif [ \"$1\" = rev-parse ]; then exit 70; fi\nexec " + realGit + " \"$@\"\n"
-	if err := os.WriteFile(filepath.Join(h.dir, "git"), []byte(shim), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	writeExecutable(t, filepath.Join(h.dir, "git"), shim)
 	launched := filepath.Join(h.dir, "launched")
 	h.stub("antigravity", "touch "+launched)
 	out, code := h.run("fast", "task")
@@ -723,12 +738,9 @@ func TestDelegateWrapperFailsClosedWhenGitHeadIsUnverifiable(t *testing.T) {
 }
 
 func TestDelegateWrapperRejectsDisabledReflogsBeforeDispatch(t *testing.T) {
+	t.Parallel()
 	h := newDelegateHarness(t)
-	config := exec.Command("git", "config", "core.logAllRefUpdates", "false")
-	config.Dir = h.repo
-	if out, err := config.CombinedOutput(); err != nil {
-		t.Fatalf("disable reflogs: %v\n%s", err, out)
-	}
+	h.git(h.repo, "config", "core.logAllRefUpdates", "false")
 	launched := filepath.Join(h.dir, "launched")
 	h.stub("antigravity", "touch "+launched)
 	out, code := h.run("fast", "task")
@@ -746,11 +758,7 @@ func TestDelegateWrapperBoundsIgnoredTreeSnapshot(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, args := range [][]string{{"add", ".gitignore"}, {"commit", "-qm", "ignore fixture cache"}} {
-		cmd := exec.Command("git", args...)
-		cmd.Dir = h.repo
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("git %s: %v\n%s", strings.Join(args, " "), err, out)
-		}
+		h.git(h.repo, args...)
 	}
 	large := filepath.Join(h.repo, "large-ignored")
 	if err := os.WriteFile(large, nil, 0o600); err != nil {
@@ -791,15 +799,14 @@ func TestDelegateWrapperBoundsIgnoredTreeSnapshot(t *testing.T) {
 }
 
 func TestDelegateWrapperFailsClosedWhenGitStatusFails(t *testing.T) {
+	t.Parallel()
 	h := newDelegateHarness(t)
 	realGit, err := exec.LookPath("git")
 	if err != nil {
 		t.Fatal(err)
 	}
 	shim := "#!/bin/sh\nif [ \"$1\" = status ]; then exit 70; fi\nexec " + realGit + " \"$@\"\n"
-	if err := os.WriteFile(filepath.Join(h.dir, "git"), []byte(shim), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	writeExecutable(t, filepath.Join(h.dir, "git"), shim)
 	calls := filepath.Join(h.dir, "calls")
 	h.env = append(h.env, "COOP_DELEGATE_FAST_TARGETS=codex antigravity")
 	h.stub("codex", "echo codex >>"+calls+"; echo 'rate limit exceeded' >&2; exit 8")
@@ -815,6 +822,7 @@ func TestDelegateWrapperFailsClosedWhenGitStatusFails(t *testing.T) {
 }
 
 func TestDelegateWrapperReleasesLockWhenAttemptDirFails(t *testing.T) {
+	t.Parallel()
 	h := newDelegateHarness(t)
 	notDir := filepath.Join(h.dir, "not-a-directory")
 	if err := os.WriteFile(notDir, []byte("x"), 0o644); err != nil {
@@ -832,6 +840,7 @@ func TestDelegateWrapperReleasesLockWhenAttemptDirFails(t *testing.T) {
 }
 
 func TestDelegateWrapperStopsFallbackFromDirtyBaseline(t *testing.T) {
+	t.Parallel()
 	h := newDelegateHarness(t)
 	calls := filepath.Join(h.dir, "calls")
 	h.env = append(h.env, "COOP_DELEGATE_FAST_TARGETS=codex antigravity")
@@ -854,6 +863,7 @@ func TestDelegateWrapperStopsFallbackFromDirtyBaseline(t *testing.T) {
 // The fallback checks leave out exactly the paths Coop names, and still stop on another dirty file,
 // on a status that fails, and on a file the snapshot cannot read.
 func TestDelegateWrapperFallbackLeavesOutOnlyTheHiddenTrackedPaths(t *testing.T) {
+	t.Parallel()
 	if os.Getuid() == 0 {
 		t.Skip("root reads a file with no permissions")
 	}
@@ -931,6 +941,7 @@ func TestDelegateWrapperFallbackLeavesOutOnlyTheHiddenTrackedPaths(t *testing.T)
 }
 
 func TestDelegateWrapperFallbackDecisionMatrix(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name      string
 		codexBody string
@@ -967,6 +978,7 @@ func TestDelegateWrapperFallbackDecisionMatrix(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			h := newDelegateHarness(t)
 			calls := filepath.Join(h.dir, "calls")
 			h.env = append(h.env,
@@ -995,6 +1007,7 @@ func TestDelegateWrapperFallbackDecisionMatrix(t *testing.T) {
 }
 
 func TestDelegateWrapperValidatesEveryRungBeforeDispatch(t *testing.T) {
+	t.Parallel()
 	h := newDelegateHarness(t)
 	calls := filepath.Join(h.dir, "calls")
 	h.env = append(h.env, "COOP_DELEGATE_FAST_TARGETS=codex:one not-a-provider:two", "CALLS="+calls)
@@ -1009,6 +1022,7 @@ func TestDelegateWrapperValidatesEveryRungBeforeDispatch(t *testing.T) {
 }
 
 func TestDelegateWrapperSkipsRungWithoutMountedCredentials(t *testing.T) {
+	t.Parallel()
 	h := newDelegateHarness(t)
 	for i, entry := range h.env {
 		if strings.HasPrefix(entry, "COOP_DELEGATE_FAST_TARGETS=") {
@@ -1031,9 +1045,7 @@ func TestDelegateWrapperSkipsRungWithoutMountedCredentials(t *testing.T) {
 func (h *delegateHarness) stub(agent, extra string) {
 	h.t.Helper()
 	script := fmt.Sprintf("#!/bin/sh\nprintf '%%s\\n' \"$@\" > %q\n%s\n", h.argsLog, extra)
-	if err := os.WriteFile(filepath.Join(h.dir, clientBinary(agent)), []byte(script), 0o755); err != nil {
-		h.t.Fatal(err)
-	}
+	writeExecutable(h.t, filepath.Join(h.dir, clientBinary(agent)), script)
 }
 
 // clientBinary is a registered agent's CLI executable, and the name itself for a test-only agent.
@@ -1057,7 +1069,7 @@ func (h *delegateHarness) run(args ...string) (string, int) {
 func (h *delegateHarness) git(dir string, args ...string) string {
 	h.t.Helper()
 	cmd := exec.Command("git", args...)
-	cmd.Dir = dir
+	cmd.Dir, cmd.Env = dir, h.gitEnv
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		h.t.Fatalf("git %v: %v\n%s", args, err, out)
@@ -1103,6 +1115,7 @@ func (h *delegateHarness) runGroupDeadline(deadline time.Duration, args ...strin
 }
 
 func TestDelegateWrapperRunsRole(t *testing.T) {
+	t.Parallel()
 	h := newDelegateHarness(t)
 	h.stub("antigravity", "echo depth=$COOP_DELEGATE_DEPTH; echo did-the-work")
 	out, code := h.run("fast", "Implement the thing")
@@ -1140,6 +1153,7 @@ func TestDelegateWrapperRunsRole(t *testing.T) {
 
 // A role's effort reaches agy as its own --effort flag, next to the model.
 func TestDelegateWrapperPassesAntigravityEffort(t *testing.T) {
+	t.Parallel()
 	h := newDelegateHarness(t)
 	h.env = append(h.env, "COOP_DELEGATE_FAST_TARGETS=antigravity:gemini-3.8-flash/high")
 	h.stub("antigravity", "echo did-the-work")
@@ -1155,6 +1169,7 @@ func TestDelegateWrapperPassesAntigravityEffort(t *testing.T) {
 // agy's stream-json is decoded for the lead: the reply steps' text, never a tool's output or the raw
 // events, and the result event's totals become one usage row (fresh plus cached input).
 func TestDelegateWrapperDecodesTheAntigravityStream(t *testing.T) {
+	t.Parallel()
 	h := runLedgerHarness(t)
 	h.env = append(h.env, "COOP_DELEGATE_FAST_TARGETS=antigravity:gemini-3.8-flash")
 	const id = "88342547-85d7-4461-8f6d-89890cf60034"
@@ -1191,6 +1206,7 @@ func TestDelegateWrapperDecodesTheAntigravityStream(t *testing.T) {
 }
 
 func TestDelegateWrapperKeepsRawTailAfterDecodeError(t *testing.T) {
+	t.Parallel()
 	h := newDelegateHarness(t)
 	// The first line makes the native JSON decoder exit. Enough later output fills a pipe
 	// even when the writer and decoder run at different speeds.
@@ -1229,9 +1245,7 @@ for pipe in "$TMPDIR"/coop-delegate-*/provider-*-pipe-*; do
 done
 exit 0
 `
-	if err := os.WriteFile(filepath.Join(h.dir, "dd"), []byte(dd), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	writeExecutable(t, filepath.Join(h.dir, "dd"), dd)
 	out, code, exceeded := h.runGroupDeadline(wrapperTestDeadlockTimeout, "fast", "task")
 	if exceeded || code != 0 || !strings.Contains(out, reply) ||
 		!strings.Contains(out, "[coop-delegate fast: finished on antigravity:gemini-3.5-flash]") {
@@ -1257,6 +1271,7 @@ echo did-the-work`, late, ready, ready))
 }
 
 func TestDelegateWrapperRecordsProviderUsageOnce(t *testing.T) {
+	t.Parallel()
 	h := newDelegateHarness(t)
 	for index, entry := range h.env {
 		if strings.HasPrefix(entry, "COOP_DELEGATE_FAST_TARGETS=") {
@@ -1309,6 +1324,7 @@ func TestDelegateWrapperRecordsProviderUsageOnce(t *testing.T) {
 }
 
 func TestDelegateWrapperDoesNotRecordRejectedAttemptUsage(t *testing.T) {
+	t.Parallel()
 	h := newDelegateHarness(t)
 	for index, entry := range h.env {
 		if strings.HasPrefix(entry, "COOP_DELEGATE_FAST_TARGETS=") {
@@ -1343,6 +1359,7 @@ func TestDelegateWrapperDoesNotRecordRejectedAttemptUsage(t *testing.T) {
 }
 
 func TestDelegateRoleDoesNotInheritAdHocPeerModel(t *testing.T) {
+	t.Parallel()
 	h := newDelegateHarness(t)
 	h.env = append(h.env,
 		"COOP_DELEGATE_FAST_TARGETS=codex",
@@ -1396,6 +1413,7 @@ func TestDelegateDepthDoesNotBlockReadOnlyConsult(t *testing.T) {
 }
 
 func TestDelegateWrapperRejects(t *testing.T) {
+	t.Parallel()
 	h := newDelegateHarness(t)
 	h.stub("antigravity", "")
 	// A role with no COOP_DELEGATE_<ROLE>_TARGETS export isn't a delegate role.
@@ -1415,6 +1433,7 @@ func TestDelegateWrapperRejects(t *testing.T) {
 }
 
 func TestDelegateWrapperRejectsOversizedInputBeforeDispatch(t *testing.T) {
+	t.Parallel()
 	h := newDelegateHarness(t)
 	launched := filepath.Join(h.dir, "launched")
 	h.stub("antigravity", "touch "+launched)
@@ -1432,6 +1451,7 @@ func TestDelegateWrapperRejectsOversizedInputBeforeDispatch(t *testing.T) {
 }
 
 func TestDelegateWrapperAcceptsPromptAtExecutableBoundary(t *testing.T) {
+	t.Parallel()
 	h := newDelegateHarness(t)
 	for index, entry := range h.env {
 		if strings.HasPrefix(entry, "COOP_DELEGATE_FAST_CONTRACT=") {
@@ -1449,6 +1469,7 @@ func TestDelegateWrapperAcceptsPromptAtExecutableBoundary(t *testing.T) {
 }
 
 func TestDelegateWrapperRejectsOversizedConstructedPromptBeforeDispatch(t *testing.T) {
+	t.Parallel()
 	h := newDelegateHarness(t)
 	launched := filepath.Join(h.dir, "launched")
 	h.stub("antigravity", "touch "+launched)
@@ -1471,8 +1492,10 @@ func TestDelegateWrapperRejectsOversizedConstructedPromptBeforeDispatch(t *testi
 }
 
 func TestDelegateWrapperRejectsInvalidTimeoutBeforeDispatch(t *testing.T) {
+	t.Parallel()
 	for _, value := range []string{"0", "not-a-number", "86401"} {
 		t.Run(value, func(t *testing.T) {
+			t.Parallel()
 			h := newDelegateHarness(t)
 			launched := filepath.Join(h.dir, "launched")
 			h.stub("antigravity", "touch "+launched)
@@ -1559,6 +1582,7 @@ func TestDelegateWrapperTimesOutWithoutFallback(t *testing.T) {
 // commit: never — a delegate that commits is caught by the HEAD comparison and fails
 // loud (exit 3), leaving the commit in place as evidence for the lead.
 func TestDelegateWrapperDetectsCommit(t *testing.T) {
+	t.Parallel()
 	h := newDelegateHarness(t)
 	h.stub("antigravity", "git commit --allow-empty -qm sneaky")
 	out, code := h.run("fast", "task")
@@ -1633,6 +1657,7 @@ func TestDelegateWrapperWaitsForLock(t *testing.T) {
 }
 
 func TestDelegateWrapperRejectsUnsafePrecreatedLock(t *testing.T) {
+	t.Parallel()
 	h := newDelegateHarness(t)
 	launched := filepath.Join(h.dir, "launched")
 	h.stub("antigravity", "touch "+launched)
@@ -1652,6 +1677,7 @@ func TestDelegateWrapperRejectsUnsafePrecreatedLock(t *testing.T) {
 }
 
 func TestDelegateWrapperRejectsHardlinkedLockBeforeDispatch(t *testing.T) {
+	t.Parallel()
 	h := newDelegateHarness(t)
 	outside := filepath.Join(h.dir, "outside-lock")
 	if err := os.WriteFile(outside, nil, 0o600); err != nil {
@@ -1783,11 +1809,10 @@ func (fakeDelegate) UsagePrelude() string { return "" }
 // TestDelegateWrapperDispatchesNewAgent: a future agent's bounded write-capable arm is generated from the
 // registry with no hand-edit, and the rendered script still shellchecks clean.
 func TestDelegateWrapperDispatchesNewAgent(t *testing.T) {
+	t.Parallel()
 	w := renderDelegate(append(registeredDelegates(), fakeDelegate{}))
 	h := newDelegateHarness(t)
-	if err := os.WriteFile(filepath.Join(h.dir, "coop-delegate"), []byte(w), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	writeExecutable(t, filepath.Join(h.dir, "coop-delegate"), w)
 	h.env = append(h.env, "COOP_DELEGATE_FAST_TARGETS=grokfake:future-model", "COOP_PEERS=grokfake")
 	h.stub("grokfake", "")
 	out, code := h.run("fast", "future provider task")
