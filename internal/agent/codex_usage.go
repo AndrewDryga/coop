@@ -56,7 +56,36 @@ func (codexAgent) LastTurnTokens(home, nativeID string) (TurnTokens, TurnTokens,
 		return TurnTokens{}, TurnTokens{}, false
 	}
 	defer file.Close()
-	return codexRolloutTurn(io.LimitReader(file, 1<<30))
+	info, err := file.Stat()
+	if err != nil {
+		return TurnTokens{}, TurnTokens{}, false
+	}
+	return codexRolloutLastTurn(file, info.Size())
+}
+
+// codexRolloutLastTurn finds the last task from the end of the rollout, which holds every earlier turn
+// of the session too. It reads four times as much each time the task began before what it read.
+func codexRolloutLastTurn(rollout io.ReaderAt, size int64) (whole, last TurnTokens, ok bool) {
+	for tail := int64(1 << 20); tail <= 1<<30; tail *= 4 {
+		start := max(0, size-tail)
+		reader := bufio.NewReaderSize(io.NewSectionReader(rollout, start, size-start), 64<<10)
+		if start > 0 {
+			codexSkipLine(reader) // most likely cut
+		}
+		whole, last, started, ok := codexRolloutTurn(reader)
+		if started || start == 0 {
+			return whole, last, ok
+		}
+	}
+	return TurnTokens{}, TurnTokens{}, false
+}
+
+func codexSkipLine(lines *bufio.Reader) error {
+	for {
+		if _, err := lines.ReadSlice('\n'); !errors.Is(err, bufio.ErrBufferFull) {
+			return err
+		}
+	}
 }
 
 func (u TurnTokens) minus(other TurnTokens) TurnTokens {
@@ -79,26 +108,22 @@ func (u TurnTokens) valid() bool {
 }
 
 // codexRolloutTurn reads a rollout and returns the usage of its last task and of that task's last
-// model call.
-func codexRolloutTurn(reader io.Reader) (whole, last TurnTokens, ok bool) {
+// model call, and whether it read where a task started.
+func codexRolloutTurn(lines *bufio.Reader) (whole, last TurnTokens, started, ok bool) {
 	var first, final *struct {
 		Total TurnTokens `json:"total_token_usage"`
 		Last  TurnTokens `json:"last_token_usage"`
 	}
-	lines := bufio.NewReaderSize(reader, 64<<10)
 	for {
 		line, err := lines.ReadSlice('\n')
 		if errors.Is(err, bufio.ErrBufferFull) {
 			// A long tool output or message: skip the rest of the line.
-			for errors.Is(err, bufio.ErrBufferFull) {
-				_, err = lines.ReadSlice('\n')
-			}
-			line = nil
+			line, err = nil, codexSkipLine(lines)
 		}
 		switch {
 		case bytes.Contains(line, []byte(`"task_started"`)):
 			if codexRolloutEvent(line) == "task_started" {
-				first, final = nil, nil
+				first, final, started = nil, nil, true
 			}
 		case bytes.Contains(line, []byte(`"token_count"`)):
 			var event struct {
@@ -124,13 +149,13 @@ func codexRolloutTurn(reader io.Reader) (whole, last TurnTokens, ok bool) {
 		}
 	}
 	if first == nil || final == nil {
-		return TurnTokens{}, TurnTokens{}, false
+		return TurnTokens{}, TurnTokens{}, started, false
 	}
 	whole = final.Total.minus(first.Total).plus(first.Last)
 	if !whole.valid() || !final.Last.valid() {
-		return TurnTokens{}, TurnTokens{}, false
+		return TurnTokens{}, TurnTokens{}, started, false
 	}
-	return whole, final.Last, true
+	return whole, final.Last, started, true
 }
 
 func codexRolloutEvent(line []byte) string {

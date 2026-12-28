@@ -2,8 +2,10 @@ package agent
 
 import (
 	"bytes"
+	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -29,7 +31,7 @@ func codexFixture(t *testing.T) []byte {
 func TestCodexRolloutCountsEveryCallOfTheLastTask(t *testing.T) {
 	data := codexFixture(t)
 
-	whole, last, ok := codexRolloutTurn(bytes.NewReader(data))
+	whole, last, ok := codexRolloutLastTurn(bytes.NewReader(data), int64(len(data)))
 	if !ok {
 		t.Fatal("no turn in the rollout")
 	}
@@ -48,7 +50,8 @@ func TestCodexRolloutCountsEveryCallOfTheLastTask(t *testing.T) {
 			second = index
 		}
 	}
-	whole, last, ok = codexRolloutTurn(strings.NewReader(strings.Join(lines[:second], "")))
+	firstTask := strings.Join(lines[:second], "")
+	whole, last, ok = codexRolloutLastTurn(strings.NewReader(firstTask), int64(len(firstTask)))
 	if !ok {
 		t.Fatal("no first task")
 	}
@@ -70,9 +73,68 @@ func TestCodexRolloutSkipsALongLine(t *testing.T) {
 	cut = bytes.LastIndexByte(data[:cut], '\n') + 1
 	withLong := append(append(append([]byte{}, data[:cut]...), long...), data[cut:]...)
 
-	whole, _, ok := codexRolloutTurn(bytes.NewReader(withLong))
+	whole, _, ok := codexRolloutLastTurn(bytes.NewReader(withLong), int64(len(withLong)))
 	if !ok || whole.Input != 1_020_300 || whole.Output != 1_900 {
 		t.Fatalf("a long line changed the count: %+v %v", whole, ok)
+	}
+}
+
+type countingReaderAt struct {
+	io.ReaderAt
+	read int64
+}
+
+func (r *countingReaderAt) ReadAt(p []byte, off int64) (int, error) {
+	n, err := r.ReaderAt.ReadAt(p, off)
+	r.read += int64(n)
+	return n, err
+}
+
+// Each turn is counted from the end of the rollout: what the session did before must not be read again.
+func TestCodexRolloutReadsOnlyTheLastTask(t *testing.T) {
+	data := codexFixture(t)
+	work := []byte(strings.Repeat(`{"type":"response_item","payload":{"type":"message","text":"`+strings.Repeat("x", 1000)+`"}}`+"\n", 8<<10))
+	lastTask := bytes.LastIndex(data, []byte(`"task_started"`))
+	lastTask = bytes.IndexByte(data[lastTask:], '\n') + lastTask + 1
+
+	for name, tc := range map[string]struct {
+		rollout []byte
+		most    int64
+	}{
+		"a long history":   {slices.Concat(work, work, work, work, data), 1 << 20},
+		"a long last task": {slices.Concat(work, data[:lastTask], work, data[lastTask:]), 24 << 20},
+	} {
+		t.Run(name, func(t *testing.T) {
+			reader := &countingReaderAt{ReaderAt: bytes.NewReader(tc.rollout)}
+			whole, last, ok := codexRolloutLastTurn(reader, int64(len(tc.rollout)))
+			if !ok || whole != (TurnTokens{Input: 1_020_300, Cached: 1_005_440, Output: 1_900, Reasoning: 99}) || last.Output != 358 {
+				t.Fatalf("counted %+v, last %+v, %v", whole, last, ok)
+			}
+			if reader.read > tc.most {
+				t.Fatalf("read %d of %d bytes, want at most %d", reader.read, len(tc.rollout), tc.most)
+			}
+		})
+	}
+}
+
+func BenchmarkCodexTurnUsageAfterALongHistory(b *testing.B) {
+	data, err := os.ReadFile(codexRolloutFixture)
+	if err != nil {
+		b.Fatal(err)
+	}
+	home, native := b.TempDir(), "01a0e6b5-bd79-73d0-a1a5-2ccb9618e573"
+	dir := filepath.Join(home, "sessions", "2026", "09", "28")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		b.Fatal(err)
+	}
+	history := bytes.Repeat(data, 100<<20/len(data))
+	if err := os.WriteFile(filepath.Join(dir, "rollout-2026-09-28T06-31-05-"+native+".jsonl"), history, 0o600); err != nil {
+		b.Fatal(err)
+	}
+	for b.Loop() {
+		if _, _, ok := (codexAgent{}).LastTurnTokens(home, native); !ok {
+			b.Fatal("no usage")
+		}
 	}
 }
 
