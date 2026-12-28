@@ -2985,7 +2985,8 @@ Usage:
   Filtered images are separate and are verified when a filtered run starts.
 
   Requires Git and a running container runtime. Honors COOP_RUNTIME.
-  Lists abandoned boxes but does not remove them.`,
+  Lists abandoned boxes but does not remove them. Also reports a project
+  file or MCP file no box starts with, and a nearly full disk.`,
 
 	"build": `coop build: build the co:op box image
 

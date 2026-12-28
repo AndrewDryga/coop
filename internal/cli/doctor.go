@@ -18,7 +18,9 @@ import (
 	agents "github.com/AndrewDryga/coop/internal/agent"
 	"github.com/AndrewDryga/coop/internal/box"
 	"github.com/AndrewDryga/coop/internal/config"
+	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/networkstate"
+	"github.com/AndrewDryga/coop/internal/project"
 	"github.com/AndrewDryga/coop/internal/taskmcp"
 	"github.com/AndrewDryga/coop/internal/tasks"
 	"github.com/AndrewDryga/coop/internal/ui"
@@ -257,7 +259,14 @@ func (a *app) cmdDoctor(args []string) (int, error) {
 		return stopped, nil
 	}
 
-	doctorSSHHost(sshSection, original, repo) // as the person's own runs read box.ssh, not as the probes ran
+	problems := launchProblems(original, repo) // as the person's own runs read them, not as the probes ran
+	sshRepo := repo
+	if len(problems) > 0 {
+		sshRepo = "" // box.ssh comes from the same files, so it would only repeat the problem
+	}
+	doctorSSHHost(sshSection, original, sshRepo)
+	reportLaunchProblems(report, problems)
+	reportDiskSpace(report)
 	reportSyncedSettings(report, a.cfg.BoxHome)
 	a.doctorReportOrphanBoxes(report, repo, withoutProject)
 	root, leftovers, err := box.LeftoverRunFolders(a.cfg, time.Now())
@@ -269,6 +278,69 @@ func (a *app) cmdDoctor(args []string) (int, error) {
 	networkRoot, unretained, err := unretainedNetworkRecords()
 	reportUnretainedNetworkRecords(report, networkRoot, unretained, err)
 	return report.print(), nil
+}
+
+// launchProblems is why no box would start in repo, or anywhere, whatever the box itself can do: the
+// checks run in doctor's own project with doctor's own settings, so they pass beside a project.yaml
+// or an mcp.json every launch refuses. repo is "" outside a project.
+func launchProblems(cfg *config.Config, repo string) []error {
+	var problems []error
+	if repo != "" {
+		if _, err := project.Load(repo); err != nil {
+			problems = append(problems, err)
+		}
+		if err := box.CheckCoopFolders(cfg, repo); err != nil {
+			problems = append(problems, err)
+		}
+	}
+	if _, err := box.MCPServersAccess(cfg); err != nil {
+		problems = append(problems, err)
+	}
+	return problems
+}
+
+// reportLaunchProblems adds each launchProblems error, whole: a project.yaml error names its lines
+// below the first. A project file can quote text a box wrote, so it is escaped.
+func reportLaunchProblems(report *doctorReport, problems []error) {
+	if len(problems) == 0 {
+		return
+	}
+	section := report.section("Starting a box")
+	for _, err := range problems {
+		reason, footer := safeErrorText(err), ""
+		if usage := asUsage(err); usage != nil && usage.Cause != "" {
+			reason = usage.Cause
+			if len(usage.Rows) > 0 {
+				footer = usage.Rows[0][1]
+			}
+		}
+		section.add(doctorRow{outcome: doctorNote, label: "No box can start here", reason: reason, footer: footer})
+	}
+}
+
+// lowDiskSpace is the free space below which doctor speaks up: a first box image takes about 5 GB.
+const lowDiskSpace = 5_000_000_000
+
+// reportDiskSpace says when the disk that holds the home folder is nearly full. A Mac's container
+// runtime keeps its own disk there, and one that cannot grow stops every box with an error that
+// never mentions space.
+func reportDiskSpace(report *doctorReport) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return
+	}
+	disk, err := forkspace.MeasureFilesystem(home)
+	if err != nil || disk.FreeBytes >= lowDiskSpace {
+		return
+	}
+	noteDiskSpace(report, disk.FreeBytes)
+}
+
+func noteDiskSpace(report *doctorReport, free int64) {
+	report.section("Disk space").add(doctorRow{outcome: doctorNote,
+		label:  "Only " + ui.Bytes(uint64(free)) + " free on the disk that holds your home folder",
+		reason: "A box image takes about 5 GB, and a full disk can stop the container runtime and every running box.",
+		footer: "Free some disk space before you build or start a box."})
 }
 
 // reportGoneCheckoutVolumes adds the Compose data volumes of the projects whose checkout has been

@@ -755,3 +755,46 @@ func TestDoctorFixtureBaseSweepsStaleFixtures(t *testing.T) {
 		}
 	}
 }
+
+// Doctor's checks run in its own project, so they pass beside settings that stop every launch in the
+// person's. It says so with the whole error: a project.yaml's line numbers come after its first line.
+func TestDoctorNamesWhatStopsEveryLaunchHere(t *testing.T) {
+	repo := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(repo, ".agent"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	projectFile, mcpFile := filepath.Join(repo, ".agent", "project.yaml"), filepath.Join(t.TempDir(), "mcp.json")
+	write := func(path, body string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfg := &config.Config{ConfigDir: t.TempDir(), MCPFile: mcpFile}
+	write(projectFile, "box:\n  egress: filtered\n")
+	write(mcpFile, `{"mcpServers": {}}`)
+	if problems := launchProblems(cfg, repo); len(problems) != 0 {
+		t.Fatalf("a project that starts boxes has problems %v", problems)
+	}
+	write(projectFile, "box:\n  egress: filtered\n  nope: 1\n")
+	write(mcpFile, "{bad")
+	report := &doctorReport{}
+	report.section(sectionClone).pass("ok")
+	reportLaunchProblems(report, launchProblems(cfg, repo))
+	noteDiskSpace(report, 1_200_000_000)
+	var code int
+	out := captureStderr(t, func() { code = report.print() })
+	assertDoctorLayout(t, out)
+	for _, want := range []string{"⚠ No box can start here", ".agent/project.yaml", `line 3: unknown setting "nope"`, mcpFile, "Only 1.2 GB free on the disk"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the report lacks %q:\n%s", want, out)
+		}
+	}
+	// They are about this computer, not the isolation doctor measures, so the verdict stays.
+	if code != 0 || !strings.Contains(out, "All 1 checks passed") {
+		t.Errorf("the notes moved the verdict (exit %d):\n%s", code, out)
+	}
+	if launchProblems(cfg, "") == nil {
+		t.Error("a broken mcp.json stops launches everywhere, but outside a project doctor said nothing")
+	}
+}
