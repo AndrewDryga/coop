@@ -233,6 +233,18 @@ func dispatch(tx *sql.Tx, p workerproto.Poll) (workerproto.Response, error) {
 		var job string
 		var prior []byte
 		err := tx.QueryRow("SELECT job,result FROM commands WHERE id=? AND worker=?", receipt.CommandID, p.Worker.ID).Scan(&job, &prior)
+		if errors.Is(err, sql.ErrNoRows) && receipt.OperationKey == receipt.CommandID && strings.HasPrefix(receipt.CommandID, statusReadPrefix) {
+			// Recorded before and superseded since: the worker never read that answer.
+			var kept bool
+			if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM commands WHERE id=?)", receipt.CommandID).Scan(&kept); err != nil {
+				return out, err
+			}
+			if kept {
+				return out, reportConflict("the result of command " + receipt.CommandID + " is for another worker's command")
+			}
+			out.AcknowledgedResultCommandIDs = append(out.AcknowledgedResultCommandIDs, receipt.CommandID)
+			continue
+		}
 		if errors.Is(err, sql.ErrNoRows) || err == nil && receipt.OperationKey != receipt.CommandID {
 			return out, reportConflict("the result of command " + receipt.CommandID + " is for a command this controller did not send to this worker")
 		}
@@ -248,6 +260,9 @@ func dispatch(tx *sql.Tx, p workerproto.Poll) (workerproto.Response, error) {
 				return out, err
 			}
 			if err = advance(tx, job, p.Worker.ID, receipt); err != nil {
+				return out, err
+			}
+			if err = dropSupersededReads(tx, job, receipt.CommandID); err != nil {
 				return out, err
 			}
 		} else if !bytes.Equal(raw, prior) {
@@ -413,11 +428,30 @@ func enqueue(tx *sql.Tx, job, worker, method, path string, body any) error {
 	if err != nil {
 		return err
 	}
+	id := rand.Text()
 	var ready int64
 	if method == "GET" && (strings.Contains(path, "/turns/") || strings.HasPrefix(path, "/v1/operations/")) {
 		ready = time.Now().Add(2 * time.Second).UnixMilli()
+		id = statusReadPrefix + id
 	}
-	_, err = tx.Exec("INSERT INTO commands(id,job,worker,payload,ready_at) VALUES(?,?,?,?,?)", rand.Text(), job, worker, payload, ready)
+	_, err = tx.Exec("INSERT INTO commands(id,job,worker,payload,ready_at) VALUES(?,?,?,?,?)", id, job, worker, payload, ready)
+	return err
+}
+
+// statusReadPrefix marks the reads repeated every two seconds while a job runs. Only the last answer
+// matters, so the earlier ones are deleted. The mark tells a late copy of a deleted one, which a worker
+// sends when it missed the acknowledgement, from a result this controller never asked for.
+const statusReadPrefix = "status-read:"
+
+// dropSupersededReads deletes a job's answered status reads, with their bodies, from before the
+// result just recorded. Every other command and the job's last result stay.
+func dropSupersededReads(tx *sql.Tx, job, latest string) error {
+	const superseded = `SELECT id FROM commands WHERE job=? AND result IS NOT NULL AND id LIKE '` + statusReadPrefix + `%'
+		AND rowid<(SELECT rowid FROM commands WHERE id=?)`
+	if _, err := tx.Exec("DELETE FROM bodies WHERE command IN ("+superseded+")", job, latest); err != nil {
+		return err
+	}
+	_, err := tx.Exec("DELETE FROM commands WHERE id IN ("+superseded+")", job, latest)
 	return err
 }
 

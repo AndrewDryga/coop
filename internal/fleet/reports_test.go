@@ -6,6 +6,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -98,6 +99,99 @@ func TestAConflictingReportSaysWhatConflicts(t *testing.T) {
 	w.exec(t, "DROP TABLE events")
 	if response := w.poll(t, nil, batch("job", 1, 1, "evt-2")); response.Code != http.StatusServiceUnavailable {
 		t.Errorf("store failure = %d, want 503", response.Code)
+	}
+}
+
+// A running job is read every two seconds. Each read and its body, up to 32 MB, stayed in the database
+// for good.
+func TestSupersededStatusReadsLeaveTheDatabase(t *testing.T) {
+	w := newReportingWorker(t)
+	for _, job := range []string{"running", "sibling"} {
+		w.exec(t, "INSERT INTO jobs(id,pool,spec,prompt,worker,stage,session,turn) VALUES(?,'linux','{}','hello','host','running','session','turn')", job)
+		w.exec(t, "INSERT INTO commands(id,job,worker,payload,result) VALUES(?,?,'host','{}','{}')", "create-"+job, job)
+		tx, err := w.c.db.Begin()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := enqueue(tx, job, "host", "GET", "/v1/sessions/session/turns/turn", nil); err != nil {
+			t.Fatal(err)
+		}
+		if err := tx.Commit(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	count := func(query string, args ...any) (n int) {
+		t.Helper()
+		if err := w.c.db.QueryRow(query, args...).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	pending := func(job string) (id string) {
+		t.Helper()
+		if err := w.c.db.QueryRow("SELECT id FROM commands WHERE job=? AND result IS NULL", job).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	// Each answer is large enough to cross as a body, as a long turn's is.
+	answerRead := func(job, state string) workerproto.CommandResult {
+		t.Helper()
+		id := pending(job)
+		body := []byte(`{"id":"turn","state":"` + state + `","text":"` + strings.Repeat("x", 256<<10) + `"}`)
+		w.exec(t, "INSERT INTO bodies VALUES(?,?,?)", id, fingerprint(body), body)
+		result := succeeded(id, fmt.Sprintf(`{"status":200,"body_ref":{"sha256":"%s","byte_size":%d}}`, fingerprint(body), len(body)))
+		if response := w.poll(t, []workerproto.CommandResult{result}); response.Code != 200 || !strings.Contains(response.Body.String(), `"acknowledged_result_command_ids":["`+id+`"]`) {
+			t.Fatalf("report = %d %s", response.Code, response.Body)
+		}
+		return result
+	}
+	size := func() int { return count("SELECT page_count*page_size FROM pragma_page_count, pragma_page_size") }
+
+	answerRead("sibling", "running")
+	first := answerRead("running", "running")
+	answerRead("running", "running")
+	early := size()
+	for range 40 {
+		answerRead("running", "running")
+	}
+	t.Logf("database after 3 reads: %d bytes; after 43: %d bytes", early, size())
+	if late := size(); late > early+(300<<10) {
+		t.Errorf("the database grew from %d to %d bytes over 40 reads", early, late)
+	}
+	// What is left of each job: its create, its last answer with the body, and the read not answered yet.
+	for _, job := range []string{"running", "sibling"} {
+		if n := count("SELECT count(*) FROM commands WHERE job=?", job); n != 3 {
+			t.Errorf("%s keeps %d commands, want 3", job, n)
+		}
+		if n := count("SELECT count(*) FROM bodies b JOIN commands c ON c.id=b.command WHERE c.job=?", job); n != 1 {
+			t.Errorf("%s keeps %d bodies, want its last", job, n)
+		}
+	}
+	if n := count("SELECT count(*) FROM bodies"); n != 2 {
+		t.Errorf("%d bodies, want 2", n)
+	}
+
+	// The worker never read the answer to its first report and sends it again.
+	stage := "SELECT count(*) FROM jobs WHERE id='running' AND stage='running'"
+	response := w.poll(t, []workerproto.CommandResult{first})
+	if response.Code != 200 || !strings.Contains(response.Body.String(), first.CommandID) || count(stage) != 1 ||
+		count("SELECT count(*) FROM commands WHERE id=?", first.CommandID) != 0 {
+		t.Fatalf("late copy = %d %s, want it only acknowledged", response.Code, response.Body)
+	}
+	w.exec(t, "INSERT INTO commands(id,job,worker,payload) VALUES('status-read:theirs','sibling','other','{}')")
+	if response := w.poll(t, []workerproto.CommandResult{succeeded("status-read:theirs", `{"status":200}`)}); response.Code != http.StatusConflict {
+		t.Fatalf("another worker's read = %d, want 409", response.Code)
+	}
+	last := answerRead("running", "completed")
+	for range 2 {
+		status, err := w.c.Status("running")
+		if err != nil || status.Stage != "completed" || !strings.Contains(string(status.Result), last.CommandID) || !strings.Contains(string(status.Output), `"state":"completed"`) {
+			t.Fatalf("status = %.200v, %v; want the last answer", status, err)
+		}
+		if response := w.poll(t, []workerproto.CommandResult{last}); response.Code != 200 {
+			t.Fatalf("last result again = %d %s", response.Code, response.Body)
+		}
 	}
 }
 
