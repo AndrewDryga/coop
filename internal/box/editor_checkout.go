@@ -214,47 +214,39 @@ func ownsEditorLease(lock, lease *os.File, conflict error) bool {
 
 // CheckpointDue is a scheduling hint. Publication still stops all writers,
 // verifies both checkouts and computes the entire change again. Plain
-// source saves never need to restart an editor adapter.
+// source saves never need to restart an editor adapter. A moved project
+// branch does: stopping the writers lets the session follow the new
+// commit, so its agent keeps working on what the project has now.
 func (e *EditorCheckout) CheckpointDue(ctx context.Context) bool {
-	due, _ := e.CheckpointStatus(ctx)
-	return due
-}
-
-// CheckpointStatus also reports how many completion requests a moved
-// project branch is holding back, without retiring the active writer.
-func (e *EditorCheckout) CheckpointStatus(ctx context.Context) (due bool, heldTasks int) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.stop == nil {
-		return false, 0
+		return false
 	}
 	edits := e.g.draft.edits
+	checked := (localPublication{Base: edits.Host}).checked(ctx, edits)
+	moved := errors.Is(checked, errHostBranchMoved)
 	pending, err := edits.sessionTasks()
 	held := e.g.draft.record.EditorHold
 	if err != nil || len(pending) == 0 || held != "" {
 		version, changed := edits.editorVersion(ctx)
-		if len(pending) == 0 && (!changed || version == e.g.draft.record.Declined) {
-			return false, 0
+		if !moved && len(pending) == 0 && (!changed || version == e.g.draft.record.Declined) {
+			return false
 		}
 		if held != "" && err == nil && held == edits.holdVersion(ctx, version, pending) {
-			return false, 0
+			return false
 		}
 	}
-	// A simultaneous host commit makes publication impossible at this
-	// base. Keep the private session running instead of retiring all its
-	// writers just to discover the conflict. Stop still checks again.
-	err = (localPublication{Base: edits.Host}).checked(ctx, edits)
-	if errors.Is(err, errHostBranchMoved) {
-		return false, len(pending)
-	}
-	return err == nil, 0
+	return checked == nil || moved
 }
 
 // A held commit cannot land just because the editor saved another file.
 // Only suppress automatic retries. Stop always verifies publication again.
 func (edits *sourceEdits) holdVersion(ctx context.Context, version string, requests []json.RawMessage) string {
 	host, err := forkspace.ObserveSourceBase(ctx, edits.roots[0].Name())
-	if err != nil || version == "" {
+	// An unreadable session, on another branch or in a rebase, still has a
+	// version: it changes as soon as the session can be read again.
+	if err != nil {
 		return ""
 	}
 	body, _ := json.Marshal([]any{version, host, requests})

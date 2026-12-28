@@ -109,10 +109,10 @@ esac
 			t.Fatal("published staging early")
 		}
 		if id == "second" {
-			if due, pack, notice := a.editor.idleWork(t.Context(), false); due || !pack || notice != "" {
+			if due, pack := a.editor.idleWork(t.Context(), false); due || !pack {
 				t.Fatal("initial idle must allow maintenance without publishing staging")
 			}
-			if due, pack, notice := a.editor.idleWork(t.Context(), true); !due || pack || notice != "" {
+			if due, pack := a.editor.idleWork(t.Context(), true); !due || pack {
 				t.Fatal("missed staging")
 			}
 			if err := a.checkpointEditor(nil, &acpctl.Control{}, false); err != nil {
@@ -127,7 +127,7 @@ esac
 				t.Fatal(err)
 			}
 			ref.Close()
-			if due, pack, notice := a.editor.idleWork(t.Context(), true); due || !pack || notice != "" {
+			if due, pack := a.editor.idleWork(t.Context(), true); due || !pack {
 				t.Fatal("repeated checkpoint")
 			}
 		}

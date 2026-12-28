@@ -1,0 +1,130 @@
+---
+name: session-follows-project-branch
+description: how an editor or shell session's private checkout moves to a new project commit before it publishes, and the traps in that move
+subsystem: box
+sources: [internal/box/session_follow.go, internal/forkspace/mergetrees.go, internal/box/session_checkout.go, internal/box/session_continuation.go, internal/box/editor_checkout.go, internal/box/worker_draft.go, internal/box/local_forward.go, internal/box/local_replay.go]
+updated: 2026-12-28
+---
+
+# A session follows the project branch
+
+A session publishes against the commit it was lent at (`sourceEdits.Host`,
+`draftRecord.Base`, `InitialIndex`). When the project branch has another
+tip, `followSession` moves the stopped private checkout there first. Then
+the ordinary publication runs unchanged. The rule is
+[[boxes-share-one-folder]].
+
+It runs in `PublishSession` (editor checkpoint, session end, `coop shell`
+exit) and in `ContinueSession` (reopening a checkout). `CheckpointDue` is
+true for a moved branch, so an idle editor session follows after its turn
+even with nothing to publish. Otherwise its agent would see the project's
+committed files as its own uncommitted changes.
+
+## Reopening after a published update
+
+`ContinueSession` used to require the project at the exact commit the
+session had just published (or its signed copy). Any later commit made the
+checkout impossible to reopen: "could not reopen the private checkout" in
+the app. It now builds the next baseline at the session's own update and
+follows from there. While that baseline is built, `following` on the old
+one lets a protected file the project changed differ between the copies.
+
+## The move
+
+1. Fetch the project's tip into the private store.
+2. Replay each private commit onto it (`replaySession`). The merge is
+   `git merge-tree --write-tree` over three made-up commits, so the base is
+   exactly the commit's own parent. A re-sign has the same tree and needs
+   no merge. A commit already rebased onto the tip is kept as it is. One
+   whose whole change is already in the project is left out.
+3. Carry `InitialIndex` over the same way.
+4. Save the journal `sourceEdits.Follow` in `common.json`.
+5. Bring over files, update the private index with `ReviewedIndexUpdate`,
+   move the private branch, then update `Common`, `Original`, `Outside`,
+   `Host` and the draft record.
+
+Every step in 5 first checks whether it already happened. `Follow` stays
+until `common.json` and the draft record agree, and `worker_draft.go` lets
+a session with a pending `Follow` open although its two bases differ.
+
+## Files
+
+Per path that changed between the old and the new project commit:
+
+- The session's commits do not change it: copy the project's file in, but
+  only when the session's copy is still the last shared version and the
+  project's working file is the committed one.
+- The session's commits change it: never copy the project's file over it.
+  A copy still at the old private commit becomes the merged blob. `Common`
+  is set to the project's version, so publication carries the session's
+  file to the project.
+- Anything else differs on both sides. The live watcher keeps both, as it
+  does between commits.
+
+`Original` moves to the new committed version when the file was clean at
+the start, or when its earlier uncommitted edit is exactly what the person
+committed. Without that, publication refuses the path as work that
+preceded the session.
+
+## Records
+
+- `Outside` (the person's own edit) is dropped for a path only when the
+  project's working file is the committed one, or exactly what the session
+  committed, and it is not staged. A partly committed edit stays theirs.
+  A security review found the first version dropped it for every path.
+- Pending completion requests name a private commit (`Head`). The journal
+  maps each replaced commit to its replacement, and `retargetTasks`
+  rewrites the requests. Without that `FinishSessionCompletion` calls the
+  request stale and the task stays open. A request at a commit the agent
+  itself rewrote follows to the new tip.
+- A journal can never lock a checkout. While the private branch has not
+  moved, `dropFollow` gives the plan up: a file that cannot be brought over
+  or an index update that fails holds with rebase advice, and a project
+  that moved again or a session that committed in between plans again
+  (`errFollowAgain`). After the branch moved, file copies are best effort
+  and the watcher brings the rest.
+
+## Traps
+
+- `merge-tree` chooses a merge driver from attributes. Git reads
+  `.gitattributes` from the folder it runs in and from the work tree, and
+  drivers from global config. A box writes the first, the person may have
+  the second. `forkspace.MergeTrees` runs in an empty folder with an empty
+  work tree and no global or system config. A probe showed `-C repo` with
+  only `GIT_WORK_TREE` set still reads the repo's file.
+- A link or a module the project changed holds with rebase advice: only
+  the index entry would move, and the file would look like the session's
+  own change.
+- The index moves without the files. A private file with an edit the
+  session has not committed would then show the project's change as its
+  own removal, and `git commit -a` would undo it. `planFollow` holds with
+  rebase advice unless the file is clean, already the merged version, the
+  same as the project folder's, or the person's own edit as last received.
+- A session commit that changes a `.gitattributes` holds when the project's
+  files changed too. Newer Git reads merge rules from the merged trees, so
+  a `merge=union` there would hide a conflict. Git 2.39 does not.
+- `Outside` records that a file's content came from the project folder,
+  not which version. So a file both sides committed is released when the
+  folder's copy is exactly the merged commit, also when the person
+  committed only part of their edit. Queued as
+  `2026-12-28-record-which-version-of-a-file-came-from-the-per`.
+- `ContinueSession` follows only a project still on the session's branch.
+  Another branch keeps the old refusal.
+- `ReviewedIndexUpdate.Apply` holds `index.lock` while it calls its
+  `sameCheckout` argument. `CheckGitPublication` fails there, so the
+  callback compares only the branch.
+- `merge-tree` picks its base from history. Passing the real commits gives
+  the wrong base when the project branch was reset or re-signed.
+- A hold (`SessionFollowHeld`) sets `EditorHold`, so the next checkpoints
+  stay quiet until the session or the project changes. It also sets
+  `refs/coop/project` in the private checkout for the agent's rebase.
+- The loop's workers do not use this yet. `advanceLocal` follows only a
+  draft without commits along a descendant, and `replayLocal` only over
+  receipted loop tasks. Queued as
+  `2026-12-28-the-loop-sets-a-task-aside-when-a-person-or-an-e`.
+
+## Changelog
+
+- 2026-12-28 — Review fixes: uncommitted private edits hold, a plan is given up instead of locking, `.gitattributes` in session commits holds.
+- 2026-12-28 — Reopening after a published update follows too (owner report: a message to a task's agent was not sent).
+- 2026-12-28 — Written with the follow (task `2026-12-28-an-editor-session-s-commit-and-task-completion-a`).

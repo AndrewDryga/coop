@@ -357,7 +357,8 @@ func (d *workerDraft) open(ctx context.Context, parent string, id forkspace.Iden
 			return nil, err
 		}
 	}
-	if e := d.edits; e != nil && (e.Incoming != nil || e.Host.Head != d.record.Base) {
+	// A session that was interrupted while following the project finishes that first.
+	if e := d.edits; e != nil && (e.Follow == nil || worker.session == nil) && (e.Incoming != nil || e.Host.Head != d.record.Base) {
 		if !d.resumed && e.Incoming == nil && worker.editorBase != nil {
 			return nil, forkspace.CheckoutMoved{Head: e.Host.Head}
 		}

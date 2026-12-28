@@ -96,9 +96,10 @@ func (g *GateCheckout) ContinueSession(ctx context.Context) error {
 		return err
 	}
 	e := d.edits
+	moved := false
 	p, err := e.readPublication()
 	if errors.Is(err, os.ErrNotExist) {
-		return nil
+		return g.followContinued(ctx)
 	}
 	if err != nil {
 		return err
@@ -130,8 +131,14 @@ func (g *GateCheckout) ContinueSession(ctx context.Context) error {
 			return ErrPendingSession
 		}
 		if !p.installed(ctx, g.parent) {
-			if err := g.followSessionSigning(ctx, &p); err != nil {
-				return err
+			// The project is at the signed copy of this update, or someone
+			// committed after it. Continue from the update and follow them.
+			if signed := p; g.followSessionSigning(ctx, &signed) == nil {
+				p = signed
+			} else if now, err := observeLocalBase(ctx, g.parent); err != nil || now.Checkout != p.Base.Checkout || now.Branch != p.Base.Branch || now.Unborn {
+				return errors.Join(err, ErrHostFilesChanged)
+			} else {
+				moved = true
 			}
 		}
 	default:
@@ -156,13 +163,21 @@ func (g *GateCheckout) ContinueSession(ctx context.Context) error {
 		return err
 	}
 	stage := filepath.Join(filepath.Dir(e.stage.Name()), next.editsName())
+	e.following = moved
 	fresh, err := openSourceBaseline(ctx, g.parent, g.dir, stage, e.views, e.private, false, e, e.Host.Folder, nil, nil)
 	if err != nil {
 		return err
 	}
-	if fresh.Host.Head != p.Tip || fresh.Host.Branch != owner.Branch || fresh.Host.Checkout != p.Base.Checkout {
+	if moved {
+		// The checkout is still at its own update. Record that as the
+		// base, and let the follow below bring the project's commits.
+		fresh.Host = p.Base
+		fresh.Host.Head, fresh.Host.Unborn = p.Tip, false
+		err = fresh.save()
+	}
+	if err != nil || fresh.Host.Head != p.Tip || fresh.Host.Branch != owner.Branch || fresh.Host.Checkout != p.Base.Checkout {
 		fresh.close()
-		return ErrHostFilesChanged
+		return errors.Join(err, ErrHostFilesChanged)
 	}
 	if next.Settings != nil {
 		if data, ok := readBoxGitConfig(g.dir); ok {
@@ -187,6 +202,30 @@ func (g *GateCheckout) ContinueSession(ctx context.Context) error {
 	}
 	d.edits = fresh
 	e.close()
+	if moved {
+		return g.followContinued(ctx)
+	}
+	return nil
+}
+
+// followContinued starts the next command from the project's current
+// commit. A follow that needs a choice leaves the checkout as it was, for
+// its agent to resolve. Only an unfinished one must not run on.
+func (g *GateCheckout) followContinued(ctx context.Context) error {
+	release, err := g.worker.session.lockWorkspace(g.parent)
+	if err != nil {
+		if g.draft.edits.Follow != nil {
+			return err
+		}
+		return nil // a busy fork follows at its next publication
+	}
+	defer release()
+	if err := g.followSession(ctx); err != nil {
+		if g.draft.edits.Follow != nil {
+			return err
+		}
+		_ = g.holdFollow(ctx, err)
+	}
 	return nil
 }
 

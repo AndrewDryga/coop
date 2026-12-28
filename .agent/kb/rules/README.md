@@ -137,6 +137,7 @@ updated: <YYYY-MM-DD>                # last edit
 
 **The box**
 - [acp-saves-follow-working-files](acp-saves-follow-working-files.md) — keep ordinary editor saves live while protecting the user's staged work
+- [boxes-share-one-folder](boxes-share-one-folder.md) — a box's private checkout follows the project by itself; finished work is never left waiting for a person
 - [update-prepares-the-effective-project-image](update-prepares-the-effective-project-image.md) — updates use installed definitions and effective mode; missing project builds are handled before slow setup
 - [box-logins-device-code](box-logins-device-code.md) — boxed agent logins use device-code/paste flows; browser OAuth hangs in a container
 - [box-toolchain-on-login-path](box-toolchain-on-login-path.md) — a box toolchain goes on the login PATH too, not just `ENV PATH`

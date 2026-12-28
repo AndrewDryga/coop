@@ -321,7 +321,7 @@ func nonRecursiveGitArgs(args []string) ([]string, error) {
 		"fetch", "clone", "init", "config", "ls-remote", "rev-parse", "rev-list", "merge-base", "ls-files",
 		"ls-tree", "cat-file", "hash-object", "write-tree", "commit-tree", "update-ref",
 		"symbolic-ref", "check-ref-format", "for-each-ref", "show-ref", "branch", "remote", "worktree",
-		"pack-objects", "index-pack", "fsck", "check-attr", "check-ignore", "count-objects":
+		"pack-objects", "index-pack", "fsck", "check-attr", "check-ignore", "count-objects", "merge-tree":
 		// These commands do not recurse with submodule.recurse/fetch recursion off.
 		// Rebase's internal clean-tree checks explicitly override submodule ignore config.
 	default:
@@ -332,6 +332,11 @@ func nonRecursiveGitArgs(args []string) ([]string, error) {
 	// Git's own subprocesses (rebase, difftool and transport helpers).
 	out = append(out, gitViewHardening...)
 	out = append(out, "-c", "diff.submodule=short", "-c", "fetch.recurseSubmodules=false", "-c", "push.recurseSubmodules=no")
+	if verb == "merge-tree" {
+		// A merge follows attributes to merge drivers and filters. Only
+		// Git's built-in merge may run: see MergeTrees for the rest.
+		out = append(out, "-c", "core.attributesFile=/dev/null", "-c", "merge.renormalize=false")
+	}
 	out = append(out, verb)
 	options := true
 	for _, arg := range args[i+1:] {

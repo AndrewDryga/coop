@@ -2,9 +2,12 @@ package box
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/AndrewDryga/coop/internal/config"
@@ -363,52 +366,302 @@ func TestEditorLiveSaveBoundaries(t *testing.T) {
 	assertSource(t, host, "after", "still live")
 }
 
-func TestEditorCheckpointKeepsTheWriterWhenTheHostMoved(t *testing.T) {
-	cfg, rt, spec := editorFixture(t)
-	ctx := t.Context()
-	e, err := OpenEditorCheckout(cfg, rt, spec, "")
-	if err != nil {
-		t.Fatal(err)
+// Another agent or the person committing on the same branch is ordinary
+// work in a shared folder. The session continues from their commit.
+func TestEditorSessionFollowsTheProjectBranch(t *testing.T) {
+	const base = "one\ntwo\nthree\nfour\nfive\n"
+	scenarios := []string{"other-file", "re-sign", "same-file", "same-file-live", "already-committed", "no-commit", "new-and-gone", "conflict", "moved-back", "unsaved-edit", "merge-rules", "stop-then-commit"}
+	for _, step := range []string{"follow-files", "follow-index", "follow-branch", "follow-host", "follow-record"} {
+		scenarios = append(scenarios, "stop-at-"+step)
 	}
-	defer func() {
-		g, err := e.Stop(ctx, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer g.Close()
-		head := localFixtureGit(t, spec.Repo, "rev-parse", "HEAD")
-		if err := g.PublishSession(ctx); !errors.Is(err, errHostBranchMoved) {
-			t.Fatalf("expected a moved branch to stop publication, got %v", err)
-		}
-		if got := localFixtureGit(t, spec.Repo, "rev-parse", "HEAD"); got != head {
-			t.Fatalf("replaced the concurrent commit %s with %s", head, got)
-		}
-	}()
-	putHostFile(t, e.Workspace(), "source", "private", 0644)
-	localFixtureGit(t, e.Workspace(), "commit", "-qm", "private", "--only", "source")
-	if !e.CheckpointDue(ctx) {
-		t.Fatal("missed a publishable checkpoint")
+	for _, scenario := range scenarios {
+		t.Run(scenario, func(t *testing.T) {
+			cfg, rt, spec := editorFixture(t)
+			ctx, host := t.Context(), spec.Repo
+			putHostFile(t, host, "shared", base, 0644)
+			localFixtureGit(t, host, "add", "shared")
+			localFixtureGit(t, host, "commit", "-qm", "shared", "--only", "shared")
+			e, err := OpenEditorCheckout(cfg, rt, spec, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			work, key := e.Workspace(), e.Key()
+			private := func(name, body string) {
+				t.Helper()
+				putHostFile(t, work, name, body, 0644)
+				localFixtureGit(t, work, "commit", "-qm", "private "+name, "--only", name)
+			}
+			outside := func(name, body string) {
+				t.Helper()
+				putHostFile(t, host, name, body, 0644)
+				localFixtureGit(t, host, "add", name)
+				localFixtureGit(t, host, "commit", "-qm", "other editor")
+			}
+			// A completion request names the private commit it was made at.
+			request := func() {
+				t.Helper()
+				body := fmt.Sprintf(`[{"Head":%q,"Root":"queue"}]`, localFixtureGit(t, work, "rev-parse", "HEAD"))
+				putHostFile(t, e.g.draft.edits.stage.Name(), sessionTasksFile, body, 0600)
+			}
+			var completed []string
+			publish := func(g *GateCheckout) error {
+				return g.PublishSession(WithSessionCompletions(ctx, func(repo, tip string, _ []string, request json.RawMessage) error {
+					var task struct{ Head string }
+					if err := json.Unmarshal(request, &task); err != nil {
+						return err
+					}
+					localFixtureGit(t, repo, "merge-base", "--is-ancestor", task.Head, tip)
+					completed = append(completed, task.Head)
+					return nil
+				}))
+			}
+			want := map[string]string{"source": "private", "outside": "concurrent", "shared": base}
+			commits, held := "2", ""
+			switch scenario {
+			case "re-sign":
+				private("source", "private")
+				request()
+				localFixtureGit(t, host, "commit", "-q", "--amend", "-m", "the same tree under a new name", "--only")
+				want["outside"], commits = "", "1"
+			case "same-file":
+				private("source", "private")
+				private("shared", "one\ntwo\nthree\nfour\nFIVE\n")
+				request()
+				outside("outside", "concurrent")
+				putHostFile(t, host, "shared", "ONE\ntwo\nthree\nfour\nfive\n", 0644)
+				localFixtureGit(t, host, "commit", "-qm", "top of shared", "--only", "shared")
+				want["shared"], commits = "ONE\ntwo\nthree\nfour\nFIVE\n", "4"
+			case "same-file-live":
+				// The person's edit reached the session before it edited
+				// the file, and the session's save reached the project.
+				putHostFile(t, host, "shared", "ONE\ntwo\nthree\nfour\nfive\n", 0644)
+				localFixtureGit(t, host, "commit", "-qm", "top of shared", "--only", "shared")
+				private("shared", "ONE\ntwo\nthree\nfour\nFIVE\n")
+				request()
+				putHostFile(t, host, "shared", "ONE\ntwo\nthree\nfour\nFIVE\n", 0644)
+				want["shared"], want["source"], want["outside"], commits = "ONE\ntwo\nthree\nfour\nFIVE\n", "start", "", "2"
+			case "already-committed":
+				// A live save reached the project and was committed there first.
+				private("source", "private")
+				request()
+				outside("source", "private")
+				outside("outside", "concurrent")
+			case "no-commit":
+				request()
+				outside("outside", "concurrent")
+				want["source"], commits = "start", "0"
+			case "new-and-gone":
+				private("source", "private")
+				outside("new/folder/file", "made")
+				localFixtureGit(t, host, "rm", "-q", "src/gone")
+				localFixtureGit(t, host, "commit", "-qm", "gone")
+				want["outside"], want["new/folder/file"], want["src/gone"], commits = "", "made", "", "3"
+			case "conflict":
+				private("shared", "one\ntwo\nthree\nfour\nmine\n")
+				request()
+				putHostFile(t, host, "shared", "one\ntwo\nthree\nfour\ntheirs\n", 0644)
+				localFixtureGit(t, host, "commit", "-qm", "end of shared", "--only", "shared")
+				// A box cannot make a real conflict merge by itself.
+				putHostFile(t, work, ".gitattributes", "* merge=union\n", 0644)
+				putHostFile(t, work, ".git/info/attributes", "* merge=union\n", 0644)
+				held = "shared"
+			case "moved-back":
+				private("source", "private")
+				localFixtureGit(t, work, "update-ref", "HEAD", "HEAD~2")
+				outside("outside", "concurrent")
+				held = "history"
+			case "unsaved-edit":
+				// Moving the index under this file would make the session's
+				// next commit undo the project's change.
+				private("source", "private")
+				putHostFile(t, work, "shared", "one\ntwo\nthree\nfour\nunsaved\n", 0644)
+				putHostFile(t, host, "shared", "ONE\ntwo\nthree\nfour\nfive\n", 0644)
+				localFixtureGit(t, host, "commit", "-qm", "top of shared", "--only", "shared")
+				held = "unsaved"
+			case "merge-rules":
+				// A Git that reads merge rules from the commits it merges
+				// must not let the session's own rule hide the conflict.
+				putHostFile(t, work, ".gitattributes", "* merge=union\n", 0644)
+				localFixtureGit(t, work, "add", ".gitattributes")
+				localFixtureGit(t, work, "commit", "-qm", "merge rules")
+				private("shared", "one\ntwo\nthree\nfour\nmine\n")
+				putHostFile(t, host, "shared", "one\ntwo\nthree\nfour\ntheirs\n", 0644)
+				localFixtureGit(t, host, "commit", "-qm", "end of shared", "--only", "shared")
+				held = "rules"
+			case "stop-then-commit":
+				// The session's own Git ran on the half-moved checkout.
+				// The old plan must not lock it.
+				private("source", "private")
+				request()
+				outside("outside", "concurrent")
+				want["source"], commits = "more", "3"
+			default:
+				private("source", "private")
+				request()
+				outside("outside", "concurrent")
+			}
+			if !e.CheckpointDue(ctx) {
+				t.Fatal("a moved project branch did not ask for a checkpoint")
+			}
+			g, err := e.Stop(ctx, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			moved := localFixtureGit(t, host, "rev-parse", "HEAD")
+			step, stopped := strings.CutPrefix(scenario, "stop-at-")
+			if scenario == "stop-then-commit" {
+				step, stopped = "follow-index", true
+			}
+			if stopped {
+				// A stop at any point leaves a checkout that opens again
+				// and finishes the same move.
+				hostFilePublishStep = func(at string, _ *os.File, _ string) error {
+					if at == step {
+						return errors.New("stopped at " + at)
+					}
+					return nil
+				}
+				err := publish(g)
+				hostFilePublishStep = nil
+				if err == nil || !strings.Contains(err.Error(), "stopped at "+step) {
+					t.Fatalf("the follow did not stop: %v", err)
+				}
+				if err := g.Close(); err != nil {
+					t.Fatal(err)
+				}
+				if scenario == "stop-then-commit" {
+					putHostFile(t, work, "source", "more", 0644)
+					localFixtureGit(t, work, "commit", "-qm", "during the follow", "--only", "source")
+				}
+				if e, err = OpenEditorCheckout(cfg, rt, spec, key); err != nil {
+					t.Fatalf("the stopped follow left a checkout that cannot open: %v", err)
+				}
+				back := "HEAD~1"
+				if scenario == "stop-then-commit" {
+					back = "HEAD~2"
+				}
+				if a, b := localFixtureGit(t, work, "rev-parse", back), moved; a != b {
+					t.Fatalf("reopening did not finish the follow: session on %s, project at %s", a, b)
+				}
+				if g, err = e.Stop(ctx, nil); err != nil {
+					t.Fatal(err)
+				}
+			}
+			err = publish(g)
+			if held != "" {
+				var stop *SessionFollowHeld
+				if !errors.As(err, &stop) || !stop.Rebase || !errors.Is(err, errHostBranchMoved) || held == "shared" && (stop.Path != "shared" || !stop.TasksPending) || held == "unsaved" && stop.Path != "shared" || held == "rules" && stop.Path != ".gitattributes" && stop.Path != "shared" {
+					t.Fatalf("expected the session to wait for a rebase, got %v", err)
+				}
+				if got := localFixtureGit(t, host, "rev-parse", "HEAD"); got != moved || len(completed) != 0 {
+					t.Fatalf("replaced the concurrent commit %s with %s", moved, got)
+				}
+				if got := localFixtureGit(t, work, "rev-parse", SessionProjectRef); got != moved {
+					t.Fatalf("the session cannot see the project commit: %s", got)
+				}
+				if err := g.Close(); err != nil {
+					t.Fatal(err)
+				}
+				// The hold is quiet until something changes, and the session keeps working.
+				e, err = OpenEditorCheckout(cfg, rt, spec, key)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if e.CheckpointDue(ctx) {
+					t.Fatal("an unchanged hold asked for another checkpoint")
+				}
+				if held != "shared" {
+					if g, err = e.Stop(ctx, nil); err != nil {
+						t.Fatal(err)
+					}
+					if err := g.Close(); err != nil {
+						t.Fatal(err)
+					}
+					return
+				}
+				assertSource(t, work, "shared", "one\ntwo\nthree\nfour\nmine\n")
+				if err := os.Remove(filepath.Join(work, ".gitattributes")); err != nil {
+					t.Fatal(err)
+				}
+				// The agent rebases its commit onto the project's and keeps its own line.
+				resolved := localFixtureGit(t, work, "commit-tree", "HEAD^{tree}", "-p", SessionProjectRef, "-m", "resolved")
+				localFixtureGit(t, work, "update-ref", "HEAD", resolved)
+				if !e.CheckpointDue(ctx) {
+					t.Fatal("the resolved session did not ask for a checkpoint")
+				}
+				g, err = e.Stop(ctx, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := publish(g); err != nil {
+					t.Fatalf("the rebased session did not publish: %v", err)
+				}
+				assertSource(t, host, "shared", "one\ntwo\nthree\nfour\nmine\n")
+				if err := g.Close(); err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("a moved project branch stopped publication: %v", err)
+			}
+			if scenario != "new-and-gone" && len(completed) != 1 {
+				t.Fatalf("the pending task was not completed: %v", completed)
+			}
+			if got := localFixtureGit(t, host, "merge-base", "--is-ancestor", moved, "HEAD"); got != "" {
+				t.Fatal(got)
+			}
+			if got := localFixtureGit(t, host, "rev-list", "--count", "HEAD~"+commits+"..HEAD"); got != commits {
+				t.Fatalf("unexpected history: %s", localFixtureGit(t, host, "log", "--oneline"))
+			}
+			for name, body := range want {
+				assertSource(t, host, name, body)
+				assertSource(t, work, name, body)
+				if got := localFixtureGit(t, host, "diff", "--name-only", "HEAD", "--", name); got != "" {
+					t.Fatalf("%s is not committed in the project", name)
+				}
+			}
+			if a, b := localFixtureGit(t, host, "rev-parse", "HEAD"), localFixtureGit(t, work, "rev-parse", "HEAD"); a != b {
+				t.Fatalf("the session is at %s, the project at %s", b, a)
+			}
+			if got := localFixtureGit(t, work, "status", "--porcelain", "--untracked-files=no"); got != localFixtureGit(t, host, "status", "--porcelain", "--untracked-files=no") {
+				t.Fatalf("the session sees other changes than the project: %q", got)
+			}
+			if err := g.Close(); err != nil {
+				t.Fatal(err)
+			}
+			// The same checkout keeps working and publishing afterwards,
+			// also when the project moves before its agent starts again.
+			outside("between", "turns")
+			outside("src/check.sh", "new helper")
+			e, err = OpenEditorCheckout(cfg, rt, spec, key)
+			if err != nil {
+				t.Fatalf("could not reopen the checkout after the project moved: %v", err)
+			}
+			assertSource(t, work, "between", "turns")
+			assertSource(t, work, "src/check.sh", "new helper")
+			if a, b := localFixtureGit(t, host, "rev-parse", "HEAD"), localFixtureGit(t, work, "rev-parse", "HEAD"); a != b {
+				t.Fatalf("the reopened session is at %s, the project at %s", b, a)
+			}
+			if e.CheckpointDue(ctx) {
+				t.Fatal("the followed session still has something to publish")
+			}
+			private("source", "again")
+			outside("later", "more")
+			g, err = e.Stop(ctx, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := publish(g); err != nil {
+				t.Fatalf("the second follow failed: %v", err)
+			}
+			assertSource(t, host, "source", "again")
+			assertSource(t, work, "later", "more")
+			if err := g.Close(); err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
-	putHostFile(t, spec.Repo, "outside", "concurrent", 0644)
-	localFixtureGit(t, spec.Repo, "add", "outside")
-	localFixtureGit(t, spec.Repo, "commit", "-qm", "other editor")
-	putHostFile(t, spec.Repo, desktopBrief+"/status.md", "new status", 0644)
-	if changed, err := e.PolicyChanged(ctx); err != nil || changed {
-		t.Fatalf("host edits or desktop status required a refresh: %v, %v", changed, err)
-	}
-	if due, held := e.CheckpointStatus(ctx); due || held != 0 {
-		t.Fatalf("moved branch without requests: due=%t held=%d", due, held)
-	}
-	putHostFile(t, e.g.draft.edits.stage.Name(), sessionTasksFile, `[{"task":"first"},{"task":"next"}]`, 0600)
-	if due, held := e.CheckpointStatus(ctx); due || held != 2 {
-		t.Fatalf("moved branch with two requests: due=%t held=%d", due, held)
-	}
-	assertSource(t, e.Workspace(), "source", "private")
-	lease, err := e.Lend()
-	if err != nil {
-		t.Fatal(err)
-	}
-	lease.Close()
 }
 
 func TestEditorCheckoutBetweenTurns(t *testing.T) {

@@ -314,6 +314,11 @@ func (g *GateCheckout) PublishSession(ctx context.Context) error {
 				return errors.Join(ErrPrivateOperation, err)
 			}
 		}
+		// Another agent or the person may have committed meanwhile.
+		// Continue from their commit before assembling the publication.
+		if err := g.followSession(ctx); err != nil {
+			return g.holdFollow(ctx, err)
+		}
 		// Restore the pending set after a crash, including files that
 		// disappeared while the last writer was still running.
 		files, err := e.census(ctx)

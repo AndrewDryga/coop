@@ -153,6 +153,7 @@ card is still TRUE; only reading it against its `sources` does that.
 - [acp-thread-bindings](acp-thread-bindings.md) — persist each thread's provider + native session id so a fresh coop acp reopens the transcript the conversation continued on, not the pre-switch stub
 - [acp-target-commit](acp-target-commit.md) — commit model/effort truth from the effective provider response, including Grok migrations
 - [acp-codex-turn-after-a-cancel](acp-codex-turn-after-a-cancel.md) — a Codex editor session's turn after a cancelled turn sometimes skips its tools although the request carries them; refused settings play no part; how to read Codex's own request trace
+- [session-follows-project-branch](session-follows-project-branch.md) — how a session's private checkout moves to a new project commit before it publishes: replay, index, files, journal, and the traps
 - [acp-editor-host-access](acp-editor-host-access.md) — a filtered session's box cannot reach the host through the editor: what it may still ask, and why lines are read strictly
 - [acp-box-wait](acp-box-wait.md) — how an editor session stays connected while its project box cannot start, and why no turn runs meanwhile
 - [acp-carry-echo](acp-carry-echo.md) — inject best-effort context once and hide only its exact provider echo from the editor

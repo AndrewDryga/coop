@@ -238,13 +238,17 @@ type saveRecord struct {
 	Outside  map[string]bool
 	Host     localGitBase
 	Incoming *localPublication
+	Follow   *sessionFollow `json:",omitempty"`
 }
 
 type sourceEdits struct {
-	service  *serviceSources
-	editor   bool
-	listings directoryListings
-	nested   atomic.Bool
+	service *serviceSources
+	editor  bool
+	// Set on the previous baseline when the next one starts behind the
+	// project: a protected file the project changed may differ too.
+	following bool
+	listings  directoryListings
+	nested    atomic.Bool
 	saveRecord
 	roots          [2]*os.File
 	stage          *os.File
@@ -411,7 +415,11 @@ func openSourceBaseline(ctx context.Context, host, work, stage string, views, pr
 	e.Common = map[string]sourceVersion{}
 	e.first = sourceCensus{}
 	carry := func(name string) bool {
-		if previous == nil || previous.Roots != e.Roots || !previous.authority.allows(name) || !e.authority.allows(name) {
+		if previous == nil || previous.Roots != e.Roots {
+			return false
+		}
+		if (!previous.authority.allows(name) || !e.authority.allows(name)) &&
+			!(previous.following && previous.authority.eligible(name, true) && e.authority.eligible(name, true)) {
 			return false
 		}
 		e.Common[name] = previous.Common[name]
