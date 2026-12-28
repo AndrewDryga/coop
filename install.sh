@@ -66,11 +66,14 @@ atomic_install() {
   ai_src=$1
   ai_dest=$2
   ai_dir=$(dirname "$ai_dest")
-  mkdir -p "$ai_dir"
+  if ! mkdir -p "$ai_dir"; then
+    echo "Could not create $ai_dir. Set COOP_BIN_DIR to a folder you can write to, then try again." >&2
+    return 1
+  fi
   ai_tmp="$ai_dir/.coop.new.$$"
   if ! install -m 0755 "$ai_src" "$ai_tmp"; then
     rm -f "$ai_tmp"
-    echo "Could not prepare a temporary file for $ai_dest." >&2
+    echo "Could not write to $ai_dir. Set COOP_BIN_DIR to a folder you can write to, then try again." >&2
     return 1
   fi
   if ! mv -f "$ai_tmp" "$ai_dest"; then
@@ -210,10 +213,20 @@ printf '  ✓ Download checksum verified\n'
 
 tar -xzf "$tmp/coop.tar.gz" -C "$tmp"
 atomic_install "$tmp/coop" "$bindir/coop"
-printf '  ✓ Installed %s (%s)\n' "$bindir/coop" "$("$bindir/coop" version)"
+if ! installed=$("$bindir/coop" version); then
+  echo "Installed $bindir/coop, but it does not run on this system. See https://coop.dryga.com/install.html" >&2
+  exit 1
+fi
+printf '  ✓ Installed %s (%s)\n' "$bindir/coop" "$installed"
 
 case ":$PATH:" in
-  *":$bindir:"*) ;;
+  *":$bindir:"*)
+    # Homebrew's coop, or an old copy, may come earlier. One of the same version does no harm.
+    first=$(command -v coop || true)
+    if [ "$first" != "$bindir/coop" ] && [ "$("$first" version 2>/dev/null)" != "$installed" ]; then
+      printf '\n  Your PATH finds another coop first: %s\n  Remove it, or put %s earlier on your PATH.\n' "$first" "$bindir"
+    fi
+    ;;
   *) printf "\n  %s is not on your PATH. Add this to your shell startup file:\n    export PATH=\"%s:\$PATH\"\n" "$bindir" "$bindir" ;;
 esac
 

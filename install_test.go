@@ -263,6 +263,62 @@ func TestInstallPicksTheMachinesBuild(t *testing.T) {
 	}
 }
 
+// What the installer says once the download is verified matches what the person can run: a folder it
+// cannot write names the way out, a binary that does not start is no success, and an older coop
+// earlier on PATH, such as Homebrew's, is named, since every command would still run that one.
+func TestInstallReportsAnUnusableResult(t *testing.T) {
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("sh not available")
+	}
+	const other = "Your PATH finds another coop first: "
+	for _, tc := range []struct {
+		name, earlier, want string
+		arrange             func(t *testing.T, root, bindir string)
+		ok                  bool
+	}{
+		{name: "folder cannot be created", want: "Set COOP_BIN_DIR to a folder you can write to, then try again.\n",
+			arrange: func(t *testing.T, _, bindir string) {
+				writeFixture(t, filepath.Dir(bindir), "a file, not a folder", 0o644)
+			}},
+		{name: "folder is read-only", want: "Set COOP_BIN_DIR to a folder you can write to, then try again.\n",
+			arrange: func(t *testing.T, _, bindir string) {
+				if os.Geteuid() == 0 {
+					t.Skip("root writes to a read-only folder")
+				}
+				if err := errors.Join(os.MkdirAll(bindir, 0o755), os.Chmod(bindir, 0o555)); err != nil {
+					t.Fatal(err)
+				}
+			}},
+		{name: "binary does not run", want: "but it does not run on this system.",
+			arrange: func(t *testing.T, root, _ string) { installerRelease(t, root, "#!/bin/sh\nexit 126\n") }},
+		{name: "older coop first", earlier: "echo old", want: other, ok: true},
+		{name: "same coop first", earlier: "echo fixture", ok: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			bin := installerFixture(t, root)
+			bindir := filepath.Join(root, "home", "bin")
+			if tc.arrange != nil {
+				tc.arrange(t, root, bindir)
+			}
+			if tc.earlier != "" {
+				writeFixture(t, filepath.Join(bin, "coop"), "#!/bin/sh\n"+tc.earlier+"\n", 0o755)
+			}
+			cmd := exec.Command(sh, "./install.sh")
+			cmd.Env = []string{"PATH=" + bin + ":" + bindir, "HOME=" + root, "TMPDIR=" + root, "SHELL=/bin/sh",
+				"COOP_VERSION=v9.9.9", "COOP_NO_BUILD=1", "COOP_BIN_DIR=" + bindir, "TEST_ROOT=" + root}
+			out, err := cmd.CombinedOutput()
+			if (err == nil) != tc.ok || !strings.Contains(string(out), tc.want) || strings.Contains(string(out), "Done.") != tc.ok {
+				t.Errorf("exit %v, want success %t with %q:\n%s", err, tc.ok, tc.want, out)
+			}
+			if tc.want != other && strings.Contains(string(out), other) {
+				t.Errorf("a harmless coop on PATH was reported:\n%s", out)
+			}
+		})
+	}
+}
+
 // Ctrl-C during the download removes the installer's temporary folder. dash, which is sh on Debian
 // and Ubuntu, skips an EXIT trap when a signal ends the shell, so the script traps INT and TERM too.
 func TestInstallInterruptRemovesTemporaryFolder(t *testing.T) {
@@ -425,23 +481,7 @@ func installerFixture(t *testing.T, root string) string {
 	if err := os.Symlink(sha, filepath.Join(bin, filepath.Base(sha))); err != nil {
 		t.Fatal(err)
 	}
-	var archive bytes.Buffer
-	gz := gzip.NewWriter(&archive)
-	tw := tar.NewWriter(gz)
-	if err := tw.WriteHeader(&tar.Header{Name: "coop", Mode: 0o755, Size: int64(len(installStub))}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := tw.Write([]byte(installStub)); err != nil {
-		t.Fatal(err)
-	}
-	if err := tw.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if err := gz.Close(); err != nil {
-		t.Fatal(err)
-	}
-	writeFixture(t, filepath.Join(root, "archive"), archive.String(), 0o600)
-	writeFixture(t, filepath.Join(root, "checksums"), fmt.Sprintf("%x  coop_9.9.9_linux_amd64.tar.gz\n", sha256.Sum256(archive.Bytes())), 0o600)
+	installerRelease(t, root, installStub)
 	writeFixture(t, filepath.Join(bin, "uname"), "#!/bin/sh\ncase \"$1\" in -s) echo Linux;; -m) echo x86_64;; *) exit 97;; esac\n", 0o755)
 	// It takes only the forms install.sh uses: curl -fsSL -o <file> <URL>, and wget -O <file> <URL>
 	// where a test renames it. Like curl, a failed request writes no file; like wget, it leaves an
@@ -480,6 +520,28 @@ echo "curl: (22) The requested URL returned error: $code" >&2
 exit 22
 `, 0o755)
 	return bin
+}
+
+// installerRelease makes stub the coop binary in the fixture release under root.
+func installerRelease(t *testing.T, root, stub string) {
+	t.Helper()
+	var archive bytes.Buffer
+	gz := gzip.NewWriter(&archive)
+	tw := tar.NewWriter(gz)
+	if err := tw.WriteHeader(&tar.Header{Name: "coop", Mode: 0o755, Size: int64(len(stub))}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tw.Write([]byte(stub)); err != nil {
+		t.Fatal(err)
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+	writeFixture(t, filepath.Join(root, "archive"), archive.String(), 0o600)
+	writeFixture(t, filepath.Join(root, "checksums"), fmt.Sprintf("%x  coop_9.9.9_linux_amd64.tar.gz\n", sha256.Sum256(archive.Bytes())), 0o600)
 }
 
 func writeFixture(t *testing.T, path, body string, mode os.FileMode) {
