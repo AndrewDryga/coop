@@ -186,6 +186,20 @@ func TestRotationAuthFailureAdvances(t *testing.T) {
 	}
 }
 
+// A dead credential moves on to an account that can run now, not to one still cooling. When only
+// cooling accounts are left it takes one of those, for the loop to wait out.
+func TestRotationAuthFailurePrefersARungThatCanRunNow(t *testing.T) {
+	now := time.Unix(1000, 0)
+	r := rts("a", "b", "c")
+	r.SetLimits(map[string]time.Time{"claude@b": now.Add(time.Hour)})
+	if !r.OnAuthFailure() || r.Active().String() != "claude@c" {
+		t.Fatalf("after a's credential failed, active = %q, want claude@c, since b is limited", r.Active())
+	}
+	if !r.OnAuthFailure() || r.Active().String() != "claude@b" {
+		t.Fatalf("after c's credential failed, active = %q, want the limited claude@b", r.Active())
+	}
+}
+
 // Every rung dead is the one case that still stops the run.
 func TestRotationAuthFailureExhausted(t *testing.T) {
 	r := rts("personal", "backup")

@@ -68,15 +68,17 @@ func (r *Rotation) free(i int) bool {
 // OnAuthFailure marks the active rung's credential unusable for the rest of the run and moves to
 // the first rung that still has one — a dead credential shouldn't abandon the queue while another
 // account can work. The sticky mark bounds this to one rotation per rung. It targets a rung that is
-// merely rate-limited (the loop will wait that out); it reports false only when EVERY rung has
-// failed authentication, and the caller must stop.
+// merely rate-limited only when no other can run now (the loop will wait that out); it reports false
+// only when EVERY rung has failed authentication, and the caller must stop.
 func (r *Rotation) OnAuthFailure() bool {
 	r.authFailed[r.targets[r.idx].String()] = true
 	n := len(r.targets)
-	for i := 1; i < n; i++ {
-		if cand := (r.idx + i) % n; r.live(cand) {
-			r.idx = cand
-			return true
+	for _, usable := range []func(int) bool{r.free, r.live} {
+		for i := 1; i < n; i++ {
+			if cand := (r.idx + i) % n; usable(cand) {
+				r.idx = cand
+				return true
+			}
 		}
 	}
 	return false
