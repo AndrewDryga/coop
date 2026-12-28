@@ -564,7 +564,9 @@ impl Feed {
 
     pub fn visible_row(&self, i: usize, n: usize) -> Option<usize> {
         let p = self.files.binary_search(&i).ok()?;
-        (n < self.slots[i].height()).then(|| self.headers[p] + 1 + n)
+        // A rendered file shows none of its diff lines: what is anchored to one, such as a comment
+        // being written, is drawn apart from the list, as for a folded file.
+        (!self.slots[i].rendered && n < self.slots[i].height()).then(|| self.headers[p] + 1 + n)
     }
 
     pub fn reveal_comment(&self, row: usize) {
@@ -947,6 +949,10 @@ fn binary_picture(shell: &Shell, r: &Review, i: usize, n: usize, preview: &Previ
         return None;
     }
     let change = &r.snapshot.files[i];
+    // An SVG has its pictures above its first row already, also when Git calls it binary.
+    if is_svg(&change.path) {
+        return None;
+    }
     let file = std::path::Path::new(&r.dir).join(&change.path);
     let at = file.to_str()?.to_string();
     let (after, reasons) = match shell.agent_picture(&r.dir, &at) {
@@ -979,7 +985,7 @@ fn rendered_page(shell: &Shell, r: &Review, i: usize, cx: &mut Context<Shell>) -
         Some(Ok(text)) => {
             let from = std::path::Path::new(&r.dir).join(&key.1);
             let dir = from.parent().and_then(|dir| dir.to_str()).unwrap_or(&r.dir).to_string();
-            frame().child(super::super::document::page(shell, super::super::document::CHANGED + i, text, &dir, cx)).into_any_element()
+            frame().child(super::super::document::page(shell, super::super::document::CHANGED + i * super::super::document::CHANGED_APART, text, &dir, cx)).into_any_element()
         }
         Some(Err(why)) => note(why),
         None => {
@@ -1104,8 +1110,8 @@ impl Shell {
         cx.spawn(async move |this, cx| {
             let from = dir.clone();
             let read = cx.background_executor().spawn(async move {
-                // One byte over the limit is read to tell a long file from a missing one.
-                match checkout::working_bytes(&from, &file, PAGE_MOST + 1) {
+                // Read past the page's limit, to tell a long file from one that changed.
+                match checkout::working_bytes(&from, &file, crate::picture::MAX_FILE) {
                     Some(bytes) if bytes.len() as u64 > PAGE_MOST => Err("This file is too long to show rendered"),
                     Some(bytes) => String::from_utf8(bytes).map_err(|_| "This file is not text"),
                     None => Err("This file changed while it was read"),
@@ -1115,11 +1121,10 @@ impl Shell {
             let _ = this.update(cx, |this, cx| {
                 if let Some(r) = this.checkout.as_mut().filter(|r| r.dir == dir) {
                     r.feed.pages_loading.remove(&key);
-                    // Only the pages of the files shown rendered now are worth their text.
-                    if r.feed.pages.len() >= 16 {
-                        r.feed.pages.clear();
-                    }
                     r.feed.pages.insert(key, text.map(Rc::from));
+                    // Only the files shown rendered now, as they are now, are worth their text.
+                    let shown: HashSet<KeptKey> = (0..r.snapshot.files.len()).filter(|&i| r.feed.rendered(i)).filter_map(|i| r.kept_key(i, true)).collect();
+                    r.feed.pages.retain(|key, _| shown.contains(key));
                     r.remeasure();
                     cx.notify();
                 }
@@ -1267,7 +1272,8 @@ mod tests {
         let plain = feed.slots[0].height();
         assert!(plain > 1 && feed.visible_row(0, plain - 1).is_some());
         feed.render(0, true);
-        assert!(feed.rendered(0) && feed.slots[0].height() == 1 && feed.visible_row(0, 1).is_none());
+        assert!(feed.rendered(0) && feed.slots[0].height() == 1);
+        assert!(feed.visible_row(0, 0).is_none() && feed.visible_row(0, 1).is_none());
         assert_eq!(*feed.headers, vec![0, 3]);
         // Folded, it takes no row; unfolded, it is still the page.
         feed.fold(0);

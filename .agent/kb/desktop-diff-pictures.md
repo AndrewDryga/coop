@@ -56,3 +56,4 @@ Traps:
 ## Changelog
 
 - 2026-12-27: created with the picture, earlier version, ICO and BMP, SVG and rendered Markdown work.
+- 2026-12-27: after review: a kept picture's folder is named by the whole SHA-256, each write uses its own part file, a rendered file answers no diff row, page places are 1024 apart, an SVG Git calls binary draws once.

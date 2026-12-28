@@ -338,19 +338,27 @@ pub fn keep(folder: &Path, bytes: &[u8], name: &str, earlier: bool) -> Result<Pa
     let last = name.rsplit('/').next().unwrap_or(name);
     let plain: String = last.chars().filter(|c| c.is_alphanumeric() || matches!(c, '.' | '-' | '_' | ' ')).take(80).collect();
     let sum: [u8; 32] = Sha256::digest(bytes).into();
-    let held = folder.join(sum[..12].iter().map(|b| format!("{b:02x}")).collect::<String>());
+    // The whole sum: a file found there under this name and length is taken for these bytes.
+    let held = folder.join(sum.iter().map(|b| format!("{b:02x}")).collect::<String>());
     let file = held.join(format!("{}-{}", if earlier { "before" } else { "after" }, plain.trim_start_matches('.')));
-    if std::fs::symlink_metadata(&file).is_ok_and(|m| m.is_file() && m.len() == bytes.len() as u64) {
+    let there = || std::fs::symlink_metadata(&file).is_ok_and(|m| m.is_file() && m.len() == bytes.len() as u64);
+    if there() {
         return Ok(file);
     }
+    // Two versions with the same bytes can be kept at once: each writes a part of its own.
+    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let part = held.join(format!(".part-{}-{}", std::process::id(), NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
     let write = || -> std::io::Result<()> {
         std::fs::create_dir_all(&held)?;
-        let part = held.join(format!(".part-{}", std::process::id()));
         let _ = std::fs::remove_file(&part);
         std::fs::OpenOptions::new().write(true).create_new(true).open(&part)?.write_all(bytes)?;
         std::fs::rename(&part, &file)
     };
-    write().map(|_| file).map_err(|_| Refused::Unreadable)
+    let written = write();
+    if written.is_err() {
+        let _ = std::fs::remove_file(&part);
+    }
+    if written.is_ok() || there() { Ok(file) } else { Err(Refused::Unreadable) }
 }
 
 /// A path and the folder it is held to: what `Shown` is besides the file.
@@ -597,6 +605,14 @@ mod tests {
         assert_eq!(check(&kept), Ok((40, 30)));
         let later = keep(&root.join("old"), &good, "other.png", false).unwrap();
         assert_eq!((later.parent(), later.file_name().unwrap().to_str()), (kept.parent(), Some("after-other.png")));
+        assert_eq!(kept.parent().unwrap().file_name().unwrap().len(), 64);
+        // The same bytes kept from many places at once all end with the whole file.
+        let folder = root.join("old");
+        let all: Vec<_> = (0..8).map(|_| std::thread::spawn({ let (folder, good) = (folder.clone(), good.clone()); move || keep(&folder, &good, "same.png", true) })).collect();
+        for one in all {
+            assert_eq!(std::fs::read(one.join().unwrap().unwrap()).unwrap(), good);
+        }
+        assert!(std::fs::read_dir(kept.parent().unwrap()).unwrap().flatten().all(|e| !e.file_name().to_string_lossy().starts_with(".part")));
         assert_eq!(keep(&root.join("old"), &claims(60_000, 60_000), "a.png", true), Err(Refused::TooLarge));
         assert_eq!(keep(&root.join("old"), b"not a picture", "a.png", true), Err(Refused::Unreadable));
         assert_eq!(keep(&root.join("old"), &gif(4000, 4000, 3), "a.gif", true), Err(Refused::TooLarge));

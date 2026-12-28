@@ -8,8 +8,11 @@ use crate::ui::*;
 /// Where a page is drawn: two pages never share their fields.
 pub const SKILL: usize = 1;
 const FILE: usize = 2;
-/// A changed Markdown file shown rendered in a diff: this and the file's place in the list.
+/// A changed Markdown file shown rendered in a diff: this and the file's place in the list
+/// times `CHANGED_APART`. A page's blocks take ids after its place, a thousandth of a place
+/// each, so the places are that far apart: two files' blocks never share one.
 pub const CHANGED: usize = 16;
+pub const CHANGED_APART: usize = 1024;
 
 /// The largest file the reader opens. A longer one goes to Quick Look.
 const MOST: u64 = 512 * 1024;

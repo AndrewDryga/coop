@@ -603,9 +603,12 @@ pub fn previews(dir: &str, files: &[&Change]) -> Result<HashMap<String, String>>
 /// A changed file's bytes in the working tree, only while it is still the file the review read:
 /// a regular file inside `dir`, opened without following a link, of at most `limit` bytes.
 pub fn working_bytes(dir: &str, file: &Change, limit: u64) -> Option<Vec<u8>> {
+    if file.unsafe_name.is_some() || file.folder.is_some() {
+        return None;
+    }
     let root = File::open(dir).ok()?;
     let (data, mode) = contents(&root, &file.path).ok()?;
-    (file.unsafe_name.is_none() && data.len() as u64 <= limit && Some(file_digest(&data, mode)) == file.fingerprint).then_some(data)
+    (data.len() as u64 <= limit && Some(file_digest(&data, mode)) == file.fingerprint).then_some(data)
 }
 
 pub fn preview(dir: &str, file: &Change) -> Result<String> {
