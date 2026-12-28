@@ -3,6 +3,7 @@ package acpproxy
 import (
 	"bytes"
 	"encoding/json"
+	"math/rand/v2"
 	"strings"
 	"testing"
 
@@ -231,5 +232,72 @@ func TestOnlyTheSupervisorMarksAThreadRecreated(t *testing.T) {
 	plain := []byte(`{ "result":{"_meta":{"provider":{"recreated":true}},"text":"recreated"} }` + "\n")
 	if !bytes.Equal(reserveHostFields(plain), plain) {
 		t.Fatal("changed an unrelated provider field")
+	}
+}
+
+// repeatsName replaces a full decode of the line, so it must find exactly what the decode does.
+func TestRepeatsNameAgreesWithTheStrictReader(t *testing.T) {
+	random := rand.New(rand.NewPCG(1, 2))
+	names := []string{`"a"`, `"b"`, `"A"`, `"a\/b"`, `"a/b"`, `"\""`, `"\\"`, `"a:"`, `"{"`, `""`, "\"\xff\"", "\"\xfe\"", `"\u0061"`}
+	var value func(depth int) string
+	value = func(depth int) string {
+		space := []string{"", " ", "\t"}[random.IntN(3)]
+		kind := random.IntN(5)
+		if depth == 0 {
+			kind = random.IntN(3)
+		}
+		switch kind {
+		case 0:
+			return names[random.IntN(len(names))] + space
+		case 1:
+			return "-1.5e3" + space
+		case 2:
+			return "null" + space
+		}
+		var parts []string
+		for range random.IntN(4) {
+			part := value(depth - 1)
+			if kind == 3 {
+				part = names[random.IntN(len(names))] + space + ":" + part
+			}
+			parts = append(parts, space+part)
+		}
+		if kind == 3 {
+			return "{" + strings.Join(parts, ",") + space + "}"
+		}
+		return "[" + strings.Join(parts, ",") + space + "]"
+	}
+	repeated := 0
+	for range 50_000 {
+		line := []byte(value(4) + "\n")
+		if !json.Valid(line) {
+			t.Fatalf("the test made invalid JSON: %q", line)
+		}
+		_, plain := readPlainValue(json.NewDecoder(bytes.NewReader(line)))
+		if got := repeatsName(line); got == plain {
+			t.Fatalf("repeatsName(%q) = %v, the strict reader says %v", line, got, !plain)
+		}
+		if !plain {
+			repeated++
+		}
+	}
+	if repeated < 1_000 {
+		t.Fatalf("%d of 50000 lines repeat a name: too few to compare", repeated)
+	}
+}
+
+func BenchmarkReserveHostFields(b *testing.B) {
+	for name, text := range map[string]string{"chunk": `a line\n`, "tool-1MB": strings.Repeat(`ok  package/name 0.123s\n`, 40<<10)} {
+		b.Run(name, func(b *testing.B) {
+			line := tailChunk("S1", "agent_message_chunk", "x")
+			line = bytes.Replace(line, []byte(`"text":"x"`), []byte(`"text":"`+text+`"`), 1)
+			b.SetBytes(int64(len(line)))
+			b.ReportAllocs()
+			for b.Loop() {
+				if len(reserveHostFields(line)) == 0 {
+					b.Fatal("an ordinary line was dropped")
+				}
+			}
+		})
 	}
 }

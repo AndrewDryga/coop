@@ -26,11 +26,19 @@ const agentNoticeIDPrefix = "agent-"
 // depth, is renamed, and a line with a repeated name is dropped, since parsers disagree on which
 // value it has. Ordinary lines come back byte for byte.
 func reserveHostFields(line []byte) []byte {
-	if !bytes.Contains(line, []byte(noticeIDPrefix)) && !bytes.Contains(line, []byte(`\`)) && !bytes.Contains(line, []byte(`"recreated"`)) {
+	// Only a \u escape can spell either word another way.
+	named := bytes.Contains(line, []byte(noticeIDPrefix)) || bytes.Contains(line, []byte(`"recreated"`)) || bytes.Contains(line, []byte(`\u`))
+	if !named && !bytes.Contains(line, []byte(`\`)) {
 		return line
 	}
 	if !json.Valid(line) {
 		return line // no editor reads a field from it either
+	}
+	if !named { // nearly every tool result: nothing to rename, so the values need not be built
+		if repeatsName(line) {
+			return nil
+		}
+		return line
 	}
 	decoder := json.NewDecoder(bytes.NewReader(line))
 	decoder.UseNumber()
@@ -56,6 +64,48 @@ func reserveHostFields(line []byte) []byte {
 		return nil
 	}
 	return out.Bytes()
+}
+
+// repeatsName reports whether an object in line, which is valid JSON, has two members of one name.
+func repeatsName(line []byte) bool {
+	type member struct {
+		object int
+		name   string
+	}
+	var (
+		seen    = map[member]bool{}
+		open    []int // the objects around this byte, by number
+		objects int
+	)
+	for i := 0; i < len(line); i++ {
+		switch line[i] {
+		case '{':
+			objects++
+			open = append(open, objects)
+		case '}':
+			open = open[:len(open)-1]
+		case '"':
+			start := i
+			for i++; line[i] != '"'; i++ {
+				if line[i] == '\\' {
+					i++
+				}
+			}
+			if rest := bytes.TrimLeft(line[i+1:], " \t\r\n"); len(rest) == 0 || rest[0] != ':' {
+				continue // a value: only a name has a colon after it
+			}
+			var name string
+			if json.Unmarshal(line[start:i+1], &name) != nil {
+				return true
+			}
+			key := member{open[len(open)-1], name}
+			if seen[key] {
+				return true
+			}
+			seen[key] = true
+		}
+	}
+	return false
 }
 
 // renameNoticeIDs renames the claimed message ids under value and reports whether it renamed any.
