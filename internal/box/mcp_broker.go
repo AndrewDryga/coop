@@ -39,12 +39,27 @@ const mcpHandoffDirPrefix = "coop-acp-mcp-"
 // home as other run artifacts, out of the shared system temp directory.
 // The folder names this process as its owner first, as a run folder does.
 func NewSessionMCPHandoffDir(cfg *config.Config, repo string) (string, error) {
+	return newSessionDir(cfg, repo, mcpHandoffDirPrefix)
+}
+
+// sessionChildDirPrefix names the folder in the runfiles root where a coop acp editor session keeps
+// what one child reports outside the protocol: its container ID, its launch marker, or why it could
+// not start. The session removes it with the child, and a sweep judges a killed session's as it does
+// a handoff folder.
+const sessionChildDirPrefix = "coop-acp-child-"
+
+// NewSessionChildDir makes one such folder, named for this process.
+func NewSessionChildDir(cfg *config.Config, repo string) (string, error) {
+	return newSessionDir(cfg, repo, sessionChildDirPrefix)
+}
+
+func newSessionDir(cfg *config.Config, repo, prefix string) (string, error) {
 	base, err := config.PrivateRunfiles(cfg)
 	if err != nil {
 		return "", err
 	}
 	spec := RunSpec{Repo: repo}
-	dir, err := privateTempDirUnder(base, repo, mcpHandoffDirPrefix, compositionArtifactExposureRoots(cfg, spec)...)
+	dir, err := privateTempDirUnder(base, repo, prefix, compositionArtifactExposureRoots(cfg, spec)...)
 	if err != nil {
 		return "", err
 	}

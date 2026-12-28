@@ -105,17 +105,17 @@ func removeRunFolder(dir string) error {
 const rebootMargin = 24 * time.Hour
 
 // runfilesPrefixes adds what only the private runfiles root holds: each run's folder, each editor
-// session's tool handoff folder, and the empty folder a coop hands Docker as its client config for a
+// session's tool handoff and child folders, and the empty folder a coop hands Docker as its client config for a
 // whole run, never mounting it, so old and unmounted does not mean unused there. Removing a live one
 // costs the run nothing, since Docker reads a missing one as empty, and in that owner-only folder no
 // one else can recreate it. In a shared /tmp anyone could, with a Docker config of their own, so a
 // temp directory sweep never looks for these.
-var runfilesPrefixes = slices.Concat(tempPrefixes, []string{"coop-docker-client-", runDirPrefix, mcpHandoffDirPrefix})
+var runfilesPrefixes = slices.Concat(tempPrefixes, []string{"coop-docker-client-"}, ownedFolderPrefixes)
 
 // ownedFolderPrefixes are the runfiles folders that name the process that made them
-// (recordRunOwner): a live editor session keeps its handoff folder for days, so old and unmounted
+// (recordRunOwner): a live editor session keeps its folders for days, so old and unmounted
 // do not make one unused; runFolderUnused judges them.
-var ownedFolderPrefixes = []string{runDirPrefix, mcpHandoffDirPrefix}
+var ownedFolderPrefixes = []string{runDirPrefix, mcpHandoffDirPrefix, sessionChildDirPrefix}
 
 // mountLister is the part of the runtime reaping needs, named here so this can
 // be tested without a container runtime.

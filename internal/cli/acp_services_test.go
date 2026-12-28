@@ -16,6 +16,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/box"
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/forkspace"
+	"github.com/AndrewDryga/coop/internal/testutil/wait"
 )
 
 // An editor session's project services stay while any inner child it started still runs, warm or
@@ -93,12 +94,73 @@ func TestSpawnBoxStartFailureReleasesPreparation(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			if strings.HasPrefix(entry.Name(), "coop-acp-cid-") || strings.HasPrefix(entry.Name(), "coop-acp-mcp-") {
+			if strings.HasPrefix(entry.Name(), "coop-acp-") {
 				t.Errorf("preparation leaked %s", path)
 			}
 			return nil
 		}); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+// A killed session runs no cleanup, so each folder a live child has must be one the daily sweep can
+// judge: in the runfiles root, naming this process as its owner. Stopping the child removes them.
+func TestSpawnBoxKeepsAChildsFilesWhereTheSweepCanJudgeThem(t *testing.T) {
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	shim := filepath.Join(t.TempDir(), "inner")
+	if err := os.WriteFile(shim, []byte("#!/bin/sh\nread stop\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cfg := &config.Config{ConfigDir: t.TempDir(), RepoOverride: t.TempDir()}
+	a := &app{cfg: cfg, rt: runtime.Runtime{Name: fakeDocker(t)}, rtSet: true}
+	child, err := a.spawnBox(t.Context(), shim, nil, "super", nil, agents.Target{Provider: "claude"}, "", false, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer child.Stop()
+	if left, _ := filepath.Glob(filepath.Join(tmp, "coop-acp-*")); len(left) != 0 {
+		t.Fatalf("the child's files are in the temp folder: %q", left)
+	}
+	folders := filepath.Join(cfg.ConfigDir, "runfiles", "coop-acp-*")
+	made, _ := filepath.Glob(folders)
+	if len(made) != 3 { // its tools, its container ID and its refusal
+		t.Fatalf("the child's folders = %q, want three", made)
+	}
+	for _, dir := range made {
+		if owner, err := os.ReadFile(filepath.Join(dir, "owner")); err != nil || len(owner) == 0 {
+			t.Fatalf("%s names no owner: %q %v", dir, owner, err)
+		}
+	}
+	child.Stop()
+	wait.For(t, "the child's folders to go", func() bool {
+		left, _ := filepath.Glob(folders)
+		return len(left) == 0
+	})
+}
+
+// A child runs without the folders it reports through, but its editor then hears no reason for a
+// failed start, so the session says why once.
+func TestSpawnBoxSaysWhenAChildCannotReport(t *testing.T) {
+	shim := filepath.Join(t.TempDir(), "inner")
+	if err := os.WriteFile(shim, []byte("#!/bin/sh\nread stop\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cfg := &config.Config{ConfigDir: t.TempDir(), RepoOverride: t.TempDir()}
+	if err := os.WriteFile(filepath.Join(cfg.ConfigDir, "runfiles"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a := &app{cfg: cfg, rt: runtime.Runtime{Name: fakeDocker(t)}, rtSet: true}
+	said := captureStderr(t, func() {
+		child, err := a.spawnBox(t.Context(), shim, nil, "super", nil, agents.Target{Provider: "claude"}, "", false, io.Discard, forkspace.ExecutionRoleProbe)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		child.Stop()
+	})
+	if strings.Count(said, "cannot tell when an editor box starts or why one fails: ") != 1 {
+		t.Fatalf("two folders that cannot be made were reported as:\n%s", said)
 	}
 }

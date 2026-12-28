@@ -3,7 +3,7 @@ name: box-supervisor-label-and-orphan-sweep
 description: Every box records the host process supervising it, and only a provably dead one authorizes a reap — scoped to the workspace that launched it
 subsystem: box
 sources: [internal/box/gone_checkouts.go, internal/cli/acp_cmd.go, internal/cli/build_cmd.go, internal/cli/modelscache.go, internal/config/runfiles.go, internal/testutil/dockersock/dockersock.go, internal/box/sweep.go, internal/box/services_owner.go, internal/box/services.go, internal/box/filtered_services.go, internal/forkctl/rm.go, internal/box/run.go, internal/box/open_broker.go, internal/box/reap.go, internal/box/mcp_broker.go, internal/cli/boxsweep.go, internal/cli/tempreap.go, internal/cli/doctor.go, internal/runtime/runtime.go, internal/runtime/mounts.go, internal/runtime/docker.go, internal/box/native_open.go, internal/cli/testdata/providerfixture/main.go, internal/runtime/compose.go, internal/box/hostid.go, internal/box/main_test.go, internal/processidentity/identity.go, internal/box/network_recover.go, internal/box/lifeline.go, main.go]
-updated: 2026-12-25
+updated: 2026-12-28
 ---
 A box outlives the coop that started it whenever that coop dies by SIGKILL: `--rm` is the docker
 CLIENT's promise, no Go `defer` runs, and no PID 1 inside the box can help (that limit, and why a
@@ -190,7 +190,9 @@ mcp_broker.go) lives in the same root and is judged by the same rule (`ownedFold
 names the session as its owner the same way and never records a daemon, so it goes once that session
 is provably gone. The session removes it when its child stops; a killed session left 35 of them on
 the owner's Mac by 2026-11-03. Those name no owner, so each goes only once it predates the last
-boot by a day.
+boot by a day. The folders a child reports its container ID and its refusal through
+(`coop-acp-child-*`, `NewSessionChildDir`) follow the same rule since 2026-12-28; before that they
+were `coop-acp-cid-*` and `coop-acp-refused-*` in TMPDIR, which no sweep takes.
 
 The pass (`cli.reapTemp`) pins the daemon the current context selects (`FreezeCompose`) when a
 runfiles root exists: pinning makes a client folder there, and a host without one has no run
@@ -321,6 +323,8 @@ Traps:
 
 ## Changelog
 
+- 2026-12-28 — an editor child's container ID and refusal folders moved from TMPDIR to the runfiles root,
+  with an owner record.
 - 2026-12-25 — Preserve both records after partial teardown and remove other temporary files immediately.
 
 - 2026-12-24 — Read capacity with the final CLI daemon ID after setup. Direct process counts stay unchanged.

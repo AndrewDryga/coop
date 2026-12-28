@@ -1543,6 +1543,23 @@ func (a *app) acpFilteredLaunchProof(ctx context.Context, ctrl *acpctl.Control, 
 	return bindings, nil
 }
 
+// newACPChildDir makes a folder one editor child reports through. It names this session as its
+// owner, so a killed session's goes in the daily sweep and a live one's never does. Without one the
+// child still runs, so a failure is said once a session and ok is false.
+func (a *app) newACPChildDir() (dir string, ok bool) {
+	repo, err := box.ResolveRepo(a.cfg.RepoOverride)
+	if err == nil {
+		dir, err = box.NewSessionChildDir(a.cfg, repo)
+	}
+	if err != nil {
+		a.acpChildDirFailed.Do(func() {
+			ui.Warn("%s", ui.SafeInline(fmt.Sprintf("cannot tell when an editor box starts or why one fails: %v", err)))
+		})
+		return "", false
+	}
+	return dir, true
+}
+
 // spawnBox execs a `coop acp` inner box for the given spawn target and wraps it as an acpproxy.Child
 // — the ONE spawn path for the live factory, warm-pool prewarm, and short-lived model probe, so each
 // gets the same credentials, process isolation, and teardown.
@@ -1575,6 +1592,7 @@ func (a *app) spawnBox(ctx context.Context, self string, inner []string, superID
 	}
 	cidDir, cidPath := "", ""
 	mcpDir, mcpPath, mcpRunID := "", "", ""
+	refusedDir, refusedPath := "", ""
 	preparing := true
 	defer func() {
 		if preparing {
@@ -1587,6 +1605,9 @@ func (a *app) spawnBox(ctx context.Context, self string, inner []string, superID
 			}
 			if mcpDir != "" {
 				_ = os.RemoveAll(mcpDir)
+			}
+			if refusedDir != "" {
+				_ = os.RemoveAll(refusedDir)
 			}
 		}
 	}()
@@ -1645,7 +1666,7 @@ func (a *app) spawnBox(ctx context.Context, self string, inner []string, superID
 	// The launch marker is never a container ID or cleanup authority.
 	var launched func() bool
 	if a.rt.SupportsCIDFile() || a.rt.IsApple() {
-		if d, derr := os.MkdirTemp("", "coop-acp-cid-"); derr == nil {
+		if d, ok := a.newACPChildDir(); ok {
 			cidDir = d
 			if a.rt.SupportsCIDFile() {
 				cidPath = filepath.Join(d, "cid")
@@ -1769,11 +1790,10 @@ func (a *app) spawnBox(ctx context.Context, self string, inner []string, superID
 		defer lease.Close()
 	}
 	// A real box that cannot start says why here, for the thread that waits on it.
-	refusedPath := ""
 	if !holdPrompts {
-		if f, ferr := os.CreateTemp("", "coop-acp-refused-"); ferr == nil {
-			refusedPath = f.Name()
-			_ = f.Close()
+		// Apart from the child's other folder: a stop removes that one, maybe before this is read.
+		if d, ok := a.newACPChildDir(); ok {
+			refusedDir, refusedPath = d, filepath.Join(d, "refused")
 			env = append(env, acpRefusedEnv+"="+refusedPath)
 		}
 	}
@@ -1799,6 +1819,9 @@ func (a *app) spawnBox(ctx context.Context, self string, inner []string, superID
 		}
 		if why := readACPRefusal(refusedPath); why != "" {
 			refused.Store(&why)
+		}
+		if refusedDir != "" {
+			_ = os.RemoveAll(refusedDir)
 		}
 		close(waitDone) // after the reason is kept: childFailed waits on this to read it
 	}()

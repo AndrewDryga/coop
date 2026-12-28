@@ -294,11 +294,11 @@ func TestReapRunfilesJudgesARunFolderByItsOwnerAndDaemon(t *testing.T) {
 	}
 }
 
-// A coop acp editor session keeps its tool handoff folder for as long as the editor stays open, and
-// a killed session leaves it behind. The sweep removes one by the run folder's rule: only once its
+// A coop acp editor session keeps its tool handoff and child folders for as long as the editor stays open, and
+// a killed session leaves them behind. The sweep removes one by the run folder's rule: only once its
 // owner is provably gone, or, for a folder that names no owner, once it predates the
 // last boot. Old and unmounted alone never make a live session's folder unused.
-func TestReapRunfilesJudgesAnEditorHandoffFolderByItsOwner(t *testing.T) {
+func TestReapRunfilesJudgesAnEditorSessionsFoldersByTheirOwner(t *testing.T) {
 	workspace := t.TempDir()
 	now := time.Now()
 	bootedRecently := now.Add(-2 * time.Hour)
@@ -315,15 +315,17 @@ func TestReapRunfilesJudgesAnEditorHandoffFolderByItsOwner(t *testing.T) {
 		{name: "an earlier co:op's since the last boot", age: 3 * time.Hour},
 		{name: "an earlier co:op's before the last boot", age: 72 * time.Hour, removed: true},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			cfg, root := newRunfiles(t)
-			folder := runFolderBy(t, root, mcpHandoffDirPrefix+"1", tc.owner, false, "", tc.age)
-			removed, _, err := reapOrphanRunfiles(context.Background(),
-				fakeMounts{daemon: "daemon-a", sources: map[string]runtime.MountHolder{}}, cfg, now, localHost(), bootedRecently)
-			if err != nil || exists(folder) == tc.removed {
-				t.Fatalf("reap = %d, %v (folder left: %v); want removed %v", removed, err, exists(folder), tc.removed)
-			}
-		})
+		for _, prefix := range []string{mcpHandoffDirPrefix, sessionChildDirPrefix} {
+			t.Run(prefix+tc.name, func(t *testing.T) {
+				cfg, root := newRunfiles(t)
+				folder := runFolderBy(t, root, prefix+"1", tc.owner, false, "", tc.age)
+				removed, _, err := reapOrphanRunfiles(context.Background(),
+					fakeMounts{daemon: "daemon-a", sources: map[string]runtime.MountHolder{}}, cfg, now, localHost(), bootedRecently)
+				if err != nil || exists(folder) == tc.removed {
+					t.Fatalf("reap = %d, %v (folder left: %v); want removed %v", removed, err, exists(folder), tc.removed)
+				}
+			})
+		}
 	}
 }
 
