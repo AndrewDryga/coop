@@ -325,18 +325,23 @@ func LeaseAuthorityKey(root, id string) (string, error) {
 
 // leaseAuthorityKey is LeaseAuthorityKey and the resolved queue root it hashes.
 func leaseAuthorityKey(root, id string) (key, canonical string, err error) {
-	resolved, pinned := pinnedCanonical(root)
-	if !pinned {
-		if resolved, err = evalSymlinksOfGone(root); err != nil {
-			return "", "", err
-		}
-	}
-	abs, err := filepath.Abs(resolved)
+	canonical, err = canonicalQueueRoot(root)
 	if err != nil {
 		return "", "", err
 	}
-	canonical = filepath.Clean(abs)
 	return leaseKeyOf(canonical, id), canonical, nil
+}
+
+// canonicalQueueRoot resolves the links in a queue root, for the keys of its records.
+func canonicalQueueRoot(root string) (string, error) {
+	resolved, pinned := pinnedCanonical(root)
+	if !pinned {
+		var err error
+		if resolved, err = evalSymlinksOfGone(root); err != nil {
+			return "", err
+		}
+	}
+	return filepath.Abs(resolved)
 }
 
 func leaseKeyOf(canonical, id string) string {
@@ -419,21 +424,44 @@ const leaseRelinkAttempts = 100
 // locked; otherwise the lock is taken again on the file there now. A lock it may create also gets
 // its identity record (writeLeaseIdentity), which is what lets that sweep judge it.
 func lockLeaseAuthorityWith(root, id string, create bool, lock func(*os.File) error) (*os.File, error) {
-	key, canonical, err := leaseAuthorityKey(root, id)
+	registry, err := openQueueLeases(root)
 	if err != nil {
 		return nil, err
 	}
+	defer registry.Close()
+	return registry.lock(id, create, lock)
+}
+
+// queueLeases is the lease registry opened for the records of one queue. A pass over a queue's tasks
+// opens it once: resolving the root and opening the registry cost more than the lock itself.
+type queueLeases struct {
+	*os.Root
+	canonical string // the resolved queue root its keys hash
+}
+
+func openQueueLeases(root string) (queueLeases, error) {
+	canonical, err := canonicalQueueRoot(root)
+	if err != nil {
+		return queueLeases{}, err
+	}
+	registry, err := OpenLeaseAuthorityRoot()
+	return queueLeases{Root: registry, canonical: canonical}, err
+}
+
+// lock is lockLeaseAuthorityWith in the open registry.
+func (r queueLeases) lock(id string, create bool, lock func(*os.File) error) (*os.File, error) {
+	key := leaseKeyOf(r.canonical, id)
 	for range leaseRelinkAttempts {
-		file, err := openLeaseAuthorityRecord(key+".lock", create)
+		file, err := openLeaseLock(r.Root, key+".lock", create)
 		if err != nil {
 			return nil, err
 		}
 		if err := lock(file); err != nil {
 			return nil, errors.Join(err, file.Close())
 		}
-		if leaseLockStillLinked(key+".lock", file) {
+		if leaseLockStillLinked(r.Root, key+".lock", file) {
 			if create {
-				writeLeaseIdentity(key, canonical, id)
+				writeLeaseIdentity(r.Root, key, r.canonical, id)
 			}
 			return file, nil
 		}
@@ -446,16 +474,11 @@ func lockLeaseAuthorityWith(root, id string, create bool, lock func(*os.File) er
 
 // leaseLockStillLinked says whether the registry's name is still the file locked. Only a name that is
 // gone or names another file says no: one Coop cannot look at keeps the lock as before the check.
-func leaseLockStillLinked(name string, file *os.File) bool {
+func leaseLockStillLinked(registry *os.Root, name string, file *os.File) bool {
 	held, err := file.Stat()
 	if err != nil {
 		return true
 	}
-	registry, err := OpenLeaseAuthorityRoot()
-	if err != nil {
-		return true
-	}
-	defer registry.Close()
 	linked, err := registry.Lstat(name)
 	if errors.Is(err, os.ErrNotExist) {
 		return false
@@ -463,10 +486,12 @@ func leaseLockStillLinked(name string, file *os.File) bool {
 	return err != nil || os.SameFile(held, linked)
 }
 
+func flockHow(how int) func(*os.File) error {
+	return func(file *os.File) error { return syscall.Flock(int(file.Fd()), how) }
+}
+
 func lockLeaseAuthority(root, id string, create bool, how int) (*os.File, error) {
-	return lockLeaseAuthorityWith(root, id, create, func(file *os.File) error {
-		return syscall.Flock(int(file.Fd()), how)
-	})
+	return lockLeaseAuthorityWith(root, id, create, flockHow(how))
 }
 
 // leaseProbeGrace bounds how long lockLeaseAuthorityExclusive retries a busy lock. A board refresh
@@ -496,12 +521,7 @@ func lockLeaseAuthorityForAudit(root, id string, create bool, label string, owne
 	})
 }
 
-func openLeaseAuthorityRecord(name string, create bool) (*os.File, error) {
-	registry, err := OpenLeaseAuthorityRoot()
-	if err != nil {
-		return nil, err
-	}
-	defer registry.Close()
+func openLeaseLock(registry *os.Root, name string, create bool) (*os.File, error) {
 	for range leaseRelinkAttempts {
 		file, err := registry.OpenFile(name, os.O_RDWR, 0)
 		if !errors.Is(err, os.ErrNotExist) || !create {
@@ -885,7 +905,16 @@ func readLeaseCompletionReceipt(authority *os.File, taskDir string) (leaseComple
 }
 
 func inspectTaskCompletionReceipt(root string, task Item) (leaseCompletionReceipt, bool, bool) {
-	authority, err := lockLeaseAuthority(root, task.ID, false, syscall.LOCK_SH|syscall.LOCK_NB)
+	registry, err := openQueueLeases(root)
+	if err != nil {
+		return leaseCompletionReceipt{}, false, !errors.Is(err, os.ErrNotExist)
+	}
+	defer registry.Close()
+	return registry.inspectReceipt(task)
+}
+
+func (r queueLeases) inspectReceipt(task Item) (leaseCompletionReceipt, bool, bool) {
+	authority, err := r.lock(task.ID, false, flockHow(syscall.LOCK_SH|syscall.LOCK_NB))
 	if errors.Is(err, os.ErrNotExist) {
 		return leaseCompletionReceipt{}, false, false
 	}

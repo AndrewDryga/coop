@@ -266,7 +266,12 @@ func OpenLeaseAuthority(root, id string, create bool) (*os.File, error) {
 	if err != nil {
 		return nil, err
 	}
-	return openLeaseAuthorityRecord(key+".lock", create)
+	registry, err := OpenLeaseAuthorityRoot()
+	if err != nil {
+		return nil, err
+	}
+	defer registry.Close()
+	return openLeaseLock(registry, key+".lock", create)
 }
 
 func leaseCompletionReceiptMatches(authority *os.File, taskDir string) bool {

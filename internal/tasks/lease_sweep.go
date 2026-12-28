@@ -29,15 +29,10 @@ type leaseIdentity struct {
 
 // writeLeaseIdentity records whose lock key is, once. A completion-window lock goes with its window
 // (removeLeaseAuthorityLock), so it needs none. Best effort: a lock without one is only never swept.
-func writeLeaseIdentity(key, canonical, id string) {
+func writeLeaseIdentity(registry *os.Root, key, canonical, id string) {
 	if strings.HasPrefix(id, completionWindowLockPrefix) {
 		return
 	}
-	registry, err := OpenLeaseAuthorityRoot()
-	if err != nil {
-		return
-	}
-	defer registry.Close()
 	if _, err := registry.Lstat(key + ".task.json"); !errors.Is(err, os.ErrNotExist) {
 		return
 	}

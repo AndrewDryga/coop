@@ -192,13 +192,18 @@ func completionFingerprints(root string, items []Item) ([]CompletionFingerprint,
 		return nil, err
 	}
 	defer done.Close()
+	leases, err := openQueueLeases(root)
+	if err != nil {
+		return nil, err
+	}
+	defer leases.Close()
 	fingerprints, errs := make([]CompletionFingerprint, len(items)), make([]error, len(items))
 	var readers sync.WaitGroup
 	const workers = 4
 	for start := range workers {
 		readers.Go(func() {
 			for i := start; i < len(items); i += workers {
-				receipt, busy := completionReceiptNonce(root, items[i])
+				receipt, busy := receiptNonce(leases.inspectReceipt(items[i]))
 				fingerprints[i], errs[i] = completionFingerprintIn(done, items[i], receipt, busy)
 			}
 		})
@@ -213,14 +218,13 @@ func completionFingerprints(root string, items []Item) ([]CompletionFingerprint,
 }
 
 func CompletionFingerprintFor(root string, task Item) (CompletionFingerprint, error) {
-	receipt, busy := completionReceiptNonce(root, task)
+	receipt, busy := receiptNonce(inspectTaskCompletionReceipt(root, task))
 	return completionFingerprintWithReceipt(task, receipt, busy)
 }
 
-// completionReceiptNonce returns the nonce of task's receipt, empty when it has no valid one, and
-// whether another process held its lock.
-func completionReceiptNonce(root string, task Item) (nonce string, busy bool) {
-	accepted, valid, busy := inspectTaskCompletionReceipt(root, task)
+// receiptNonce turns what inspectTaskCompletionReceipt returns into what a fingerprint records: the
+// receipt's nonce, empty when the task has no valid one, and whether another process held its lock.
+func receiptNonce(accepted leaseCompletionReceipt, valid, busy bool) (string, bool) {
 	if !valid {
 		return "", busy
 	}

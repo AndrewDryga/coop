@@ -767,15 +767,20 @@ func lockLoopRun(dir string, create bool, how int) (*os.File, error) {
 		return nil, fmt.Errorf("read the identity of %s", dir)
 	}
 	key := fmt.Sprintf("%x", sha256.Sum256(fmt.Appendf(nil, "%s%d:%d", loopRunLockPrefix, stat.Dev, stat.Ino)))
+	registry, err := OpenLeaseAuthorityRoot()
+	if err != nil {
+		return nil, err
+	}
+	defer registry.Close()
 	for range leaseRelinkAttempts {
-		file, err := openLeaseAuthorityRecord(key+".lock", create)
+		file, err := openLeaseLock(registry, key+".lock", create)
 		if err != nil {
 			return nil, err
 		}
 		if err := syscall.Flock(int(file.Fd()), how); err != nil {
 			return nil, errors.Join(err, file.Close())
 		}
-		if leaseLockStillLinked(key+".lock", file) {
+		if leaseLockStillLinked(registry, key+".lock", file) {
 			return file, nil
 		}
 		if err := unlockLeaseFile(file); err != nil {
