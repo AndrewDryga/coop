@@ -3,7 +3,7 @@ name: ci-free-checks
 description: Make-owned CI partitions, per-owner caches and a status-only required check
 subsystem: development
 sources: [Makefile, .github/workflows/ci.yml, .github/workflows/release.yml, release_test.go]
-updated: 2026-12-25
+updated: 2026-12-28
 ---
 
 CI runs each Make owner in the Makefile's `CI_OWNERS` on its own runner: static, unit (with only
@@ -31,7 +31,7 @@ or missing job fails it, and adding a job without updating that string fails clo
 tests run the actual YAML step against each of those states.
 
 Read-only CI caches modules and compiled objects, not behavioral results (`-count=1`). Each free
-owner restores its own cache, keyed on reviewed Go inputs and the commit, from the newest main
+owner and each runtime job restores its own cache, keyed on reviewed Go inputs and the commit, from the newest main
 push; only a main push saves one, after its checks pass. One shared setup-go key had let the first
 owner to finish decide what every other restored, so the race owners rebuilt everything. Release
 reusable calls run the same jobs; the signing publisher remains uncached and fresh, importing no
@@ -40,6 +40,8 @@ publication. Related: [[local-development-checks]], [[release-qualification]].
 
 ## Changelog
 
+- 2026-12-28 — doctor, network-runtime, review-writes and image-vuln left setup-go's one shared key
+  for the owners' restore and save steps, reused through YAML anchors.
 - 2026-12-25 — Start long race packages early within the existing four slots.
 - 2026-11-10 — isolate the hosted npm installation in a runner-owned prefix after a real EACCES
   failure writing global manual pages; verified isolated installation, exact version and audit.

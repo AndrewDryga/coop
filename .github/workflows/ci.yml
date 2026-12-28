@@ -30,20 +30,23 @@ jobs:
           persist-credentials: false
       # setup-go keys its cache on the dependency files alone, so every owner would restore whatever
       # the first to finish saved, and the race owners would rebuild everything with -race. Each
-      # owner keeps its own modules and compiled objects instead, newest main push first.
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      # owner, and each runtime job below, keeps its own modules and compiled objects instead,
+      # newest main push first.
+      - &setup-go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: false
-      - name: restore this owner's Go modules and compiled objects
+      - &restore-go
+        name: restore this owner's Go modules and compiled objects
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/go/pkg/mod
             ~/.cache/go-build
-          key: go-${{ runner.os }}-${{ matrix.target }}-${{ hashFiles('go.mod', 'go.sum', 'tools/staticcheck.mod', 'tools/staticcheck.sum') }}-${{ github.sha }}
+          key: go-${{ runner.os }}-${{ matrix.target || github.job }}-${{ hashFiles('go.mod', 'go.sum', 'tools/staticcheck.mod', 'tools/staticcheck.sum') }}-${{ github.sha }}
           restore-keys: |
-            go-${{ runner.os }}-${{ matrix.target }}-${{ hashFiles('go.mod', 'go.sum', 'tools/staticcheck.mod', 'tools/staticcheck.sum') }}-
+            go-${{ runner.os }}-${{ matrix.target || github.job }}-${{ hashFiles('go.mod', 'go.sum', 'tools/staticcheck.mod', 'tools/staticcheck.sum') }}-
       - name: install Go analyzers at the repo's pins
         if: matrix.target == 'check-static'
         run: |
@@ -58,14 +61,15 @@ jobs:
         run: make "${{ matrix.target }}"
       # Read-only CI only: pull requests and tags restore main's objects and save none, and the
       # publisher never consumes them. Behavioral tests still rerun (-count=1).
-      - name: save this owner's Go modules and compiled objects
+      - &save-go
+        name: save this owner's Go modules and compiled objects
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/go/pkg/mod
             ~/.cache/go-build
-          key: go-${{ runner.os }}-${{ matrix.target }}-${{ hashFiles('go.mod', 'go.sum', 'tools/staticcheck.mod', 'tools/staticcheck.sum') }}-${{ github.sha }}
+          key: go-${{ runner.os }}-${{ matrix.target || github.job }}-${{ hashFiles('go.mod', 'go.sum', 'tools/staticcheck.mod', 'tools/staticcheck.sum') }}-${{ github.sha }}
 
   # The required status. It runs after a failure too and passes only when every job it needs
   # succeeded: a failed, cancelled or skipped job is not a pass. It reads only their results,
@@ -102,15 +106,8 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-          cache: true
-          cache-dependency-path: |
-            go.mod
-            go.sum
-            tools/staticcheck.mod
-            tools/staticcheck.sum
+      - *setup-go
+      - *restore-go
       - name: doctor
         run: make doctor
         env:
@@ -119,6 +116,7 @@ jobs:
         run: make box-runtime-e2e
         env:
           COOP_RUNTIME: ${{ matrix.runtime }}
+      - *save-go
 
   # The filtered-network suite the published support matrix rests on. It needs Docker, so it stays
   # out of `make check`. It runs through the live qualification, which fails on a skip outside
@@ -131,17 +129,11 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-          cache: true
-          cache-dependency-path: |
-            go.mod
-            go.sum
-            tools/staticcheck.mod
-            tools/staticcheck.sum
+      - *setup-go
+      - *restore-go
       - name: filtered-network enforcement at the Docker boundary
         run: make live-qualification QUALIFY_SUITES=network-runtime-e2e OUT="$RUNNER_TEMP/network-qualification"
+      - *save-go
 
   # Unit tests pin the mount arguments, but this boundary matters at runtime: the whole repository,
   # including task queues, stays read-only during report-only review. Keep it separate
@@ -154,17 +146,11 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-          cache: true
-          cache-dependency-path: |
-            go.mod
-            go.sum
-            tools/staticcheck.mod
-            tools/staticcheck.sum
+      - *setup-go
+      - *restore-go
       - name: prove report-only review mounts at the Docker boundary
         run: make review-writes-e2e
+      - *save-go
 
   image-vuln:
     runs-on: ubuntu-latest
@@ -174,21 +160,15 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-          cache: true
-          cache-dependency-path: |
-            go.mod
-            go.sum
-            tools/staticcheck.mod
-            tools/staticcheck.sum
+      - *setup-go
+      - *restore-go
       - name: Install pinned image scanner
         run: |
           make install-trivy
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - name: Scan exact release-owned images
         run: make image-vuln
+      - *save-go
       - name: Retain image scan evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

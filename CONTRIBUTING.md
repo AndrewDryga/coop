@@ -80,10 +80,10 @@ the race detector. CI runs these jobs on every push to main, pull request and re
 | CI job | Runs | Go cache |
 |---|---|---|
 | one per owner in the Makefile's `CI_OWNERS`, including `check-unit` | `make <owner>` on its own runner | downloaded modules and compiled Go objects. Only pushes to main save to it. |
-| doctor | `make doctor` and `make box-runtime-e2e` | setup-go's own cache |
-| network-runtime | `make live-qualification QUALIFY_SUITES=network-runtime-e2e OUT=<folder>` | setup-go's own cache |
-| review-writes | `make review-writes-e2e` | setup-go's own cache |
-| image-vuln | `make install-trivy` and `make image-vuln` | setup-go's own cache |
+| doctor | `make doctor` and `make box-runtime-e2e` | its own, saved the same way |
+| network-runtime | `make live-qualification QUALIFY_SUITES=network-runtime-e2e OUT=<folder>` | its own, saved the same way |
+| review-writes | `make review-writes-e2e` | its own, saved the same way |
+| image-vuln | `make install-trivy` and `make image-vuln` | its own, saved the same way |
 
 The doctor, network-runtime, review-writes and image-vuln jobs stay out of `make check` because they need Docker.
 The required `check` status waits for every job, and a failed, cancelled, skipped or missing job

@@ -412,9 +412,9 @@ func TestMakefileTargetsArePhony(t *testing.T) {
 const (
 	ciCacheRestore = "restore this owner's Go modules and compiled objects"
 	ciCacheSave    = "save this owner's Go modules and compiled objects"
-	// Only reviewed Go inputs and the owner name the cache; the commit makes each main push's
+	// Only reviewed Go inputs and the owner or job name the cache; the commit makes each main push's
 	// objects the newest, and the prefix lets every later run start from them.
-	ciCacheKey    = "go-${{ runner.os }}-${{ matrix.target }}-${{ hashFiles('go.mod', 'go.sum', 'tools/staticcheck.mod', 'tools/staticcheck.sum') }}-"
+	ciCacheKey    = "go-${{ runner.os }}-${{ matrix.target || github.job }}-${{ hashFiles('go.mod', 'go.sum', 'tools/staticcheck.mod', 'tools/staticcheck.sum') }}-"
 	ciCachePaths  = "~/go/pkg/mod\n~/.cache/go-build\n"
 	ciCachePinned = "@55cc8345863c7cc4c66a329aec7e433d2d1c52a9"
 )
@@ -550,32 +550,35 @@ func TestReleaseShardPatternsSplitTheirSuites(t *testing.T) {
 	}
 }
 
-// checkCIOwnerCaches holds each free owner to one cache of its own: restored in every run,
-// saved only by a main push after its checks pass, never shared with another owner.
-func checkCIOwnerCaches(t *testing.T, steps []releaseStep) {
+// checkCICache holds a CI job, or each owner of the free matrix, to one cache of its own: restored
+// in every run, saved only by a main push after its checks pass, never shared with another.
+func checkCICache(t *testing.T, id string, steps []releaseStep) {
 	t.Helper()
-	restore, save, run := -1, -1, -1
+	restore, save, first, last := -1, -1, -1, -1
 	for i, step := range steps {
 		switch {
 		case strings.HasPrefix(step.Uses, "actions/cache/restore"+ciCachePinned):
 			restore = i
 			if step.Name != ciCacheRestore || step.With["path"] != ciCachePaths ||
 				step.With["key"] != ciCacheKey+"${{ github.sha }}" || step.With["restore-keys"] != ciCacheKey+"\n" {
-				t.Error("each owner must restore only its own cache of reviewed Go inputs")
+				t.Errorf("%s must restore only its own cache of reviewed Go inputs", id)
 			}
 		case strings.HasPrefix(step.Uses, "actions/cache/save"+ciCachePinned):
 			save = i
 			if step.Name != ciCacheSave || step.With["path"] != ciCachePaths || step.With["key"] != ciCacheKey+"${{ github.sha }}" {
-				t.Error("each owner must save only its own cache of reviewed Go inputs")
+				t.Errorf("%s must save only its own cache of reviewed Go inputs", id)
 			}
 		case strings.HasPrefix(step.Uses, "actions/cache"):
-			t.Errorf("free owners use only the pinned cache restore and save, not %s", step.Uses)
-		case step.Run == `make "${{ matrix.target }}"`:
-			run = i
+			t.Errorf("%s uses only the pinned cache restore and save, not %s", id, step.Uses)
+		case strings.Contains(step.Run, "make "):
+			if first < 0 {
+				first = i
+			}
+			last = i
 		}
 	}
-	if restore < 0 || save < 0 || !(restore < run && run < save) {
-		t.Error("each owner must restore its cache before its checks and save it only after they pass")
+	if restore < 0 || !(restore < first && last < save) {
+		t.Errorf("%s must restore its cache before its checks and save it only after they pass", id)
 	}
 }
 
@@ -653,7 +656,7 @@ func TestReleaseWorkflowQualification(t *testing.T) {
 				if name == "ci" && id == "checks" && step.Name == "install Go analyzers at the repo's pins" {
 					stepIf = "matrix.target == 'check-static'"
 				}
-				if name == "ci" && id == "checks" && step.Name == ciCacheSave {
+				if name == "ci" && step.Name == ciCacheSave {
 					stepIf = "github.event_name == 'push' && github.ref == 'refs/heads/main'"
 				}
 				if name == "ci" && id == "image-vuln" && step.Name == "Retain image scan evidence" {
@@ -714,19 +717,14 @@ func TestReleaseWorkflowQualification(t *testing.T) {
 		checks.Steps[len(checks.Steps)-2].Run != `make "${{ matrix.target }}"` {
 		t.Error("free CI matrix must run exactly the Makefile's CI_OWNERS, each on an isolated runner of its own")
 	}
-	checkCIOwnerCaches(t, checks.Steps)
-	for _, id := range []string{"checks", "doctor", "review-writes", "image-vuln"} {
+	for _, id := range []string{"checks", "doctor", "network-runtime", "review-writes", "image-vuln"} {
+		checkCICache(t, id, ci.Jobs[id].Steps)
 		setups := 0
 		for _, step := range ci.Jobs[id].Steps {
 			if strings.HasPrefix(step.Uses, "actions/setup-go@") {
 				setups++
-				if id == "checks" {
-					if step.With["cache"] != "false" || step.With["go-version-file"] != "go.mod" {
-						t.Error("the free owners must use the repo toolchain and leave caching to their own keys")
-					}
-				} else if step.With["cache"] != "true" || step.With["go-version-file"] != "go.mod" ||
-					step.With["cache-dependency-path"] != "go.mod\ngo.sum\ntools/staticcheck.mod\ntools/staticcheck.sum\n" {
-					t.Errorf("low-privilege %s must use the repo toolchain and cache only reviewed Go inputs", id)
+				if step.With["cache"] != "false" || step.With["go-version-file"] != "go.mod" {
+					t.Errorf("low-privilege %s must use the repo toolchain and leave caching to its own key", id)
 				}
 			}
 		}
