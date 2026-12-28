@@ -4,7 +4,7 @@ description: tasks watch renders task-affecting activity, never an idle workspac
 scope: cli-output
 sources: [internal/tasks/watch.go, internal/tasks/watch_test.go, internal/tasks/snapshot.go, internal/tasks/dir.go, internal/tasks/priority_test.go, internal/tasks/loop_note.go, internal/box/service_launch_wait.go, internal/tasks/owner.go, internal/tasks/session_claim.go, internal/cli/session_tasks.go, internal/tasks/lease.go, internal/forkctl/meta.go, internal/forkspace/gitcommand.go, internal/loop/rotation.go]
 check: go test ./internal/tasks -run 'TestReservationOnlyForkIsNotTaskWatchActivity|TestReservedForkWithAssignmentRendersTaskActivity|TestTaskWatchKeepsForkWorkVisibleWithoutAnExecution|TestTaskWatchDropsTheStandaloneBoxInventory|TestTaskWatchHidesTodoClaims|TestTaskWatchOmitsClaimProcessIDs|TestTaskWatchCompactQueueLabels|TestTaskWatchSaysWhatAForkIsDoingWithItsTask|TestTaskWatchListsAForkOnceOnItsTaskRow|TestTaskWatchShowsDecisionsAndTodaysWork|TestTaskWatchCountsAPersonsClaimAsWork|TestTaskWatchBoardMatchesTheApprovedLayout|TestTaskWatchEdgeCaseRows|TestTaskWatchPlacesEveryFactByOneRule|TestTaskWatchCapsTheListsNeverTheWork|TestForkStopReasonReadsTheRecordThenTheLog|TestTaskWatchMultiQueueBoardMatchesTheApprovedLayout|TestTaskWatchNamesEveryRowsQueueOnlyWhenThereAreSeveral|TestTaskWatchShowsAForksMergeOnce|TestTaskWatchNamesTheFullTargetTheWorkerRecorded|TestTaskWatchFillsTheTerminalHeight|TestTaskWatchHeaderShortensInsteadOfBeingCut|TestTaskWatchTitleUsesAvailableTerminalWidth|TestTaskWatchLinksTitles|TestTaskWatchNamesEveryTaskOfAForkTheSameWay|TestTaskWatchShowsAForkLoopsErrorOnItsOwnLines|TestTaskWatchGroupsStoppedTasksByTheirFix|TestTaskWatchLiveFrameFitsTheTerminal|TestTaskWatchRowColors|TestLoopNoteSaysAStopOrAWaitOnlyWhileItIsTrue|TestTheSnapshotReadsTheNoteOfTheLoopThatHeldTheTask|TestTaskWatchSaysWhileATasksBoxWaitsToStartItsServices|TestTaskWatchShowsAForksRecordedLoopFailure|TestASessionClaimNamesTheSessionsTarget|TestTaskWatchListsUpNextInTheOrderTheLoopClaims|TestTheListingAndTheBoardSayWhenATaskCanStart|TestTaskWatchCapsTheForksAndProblemsUnderTheSections|TestTaskWatchMoreLinesNameTheCommandThatListsTheRest'
-updated: 2026-12-18
+updated: 2026-12-28
 ---
 
 # Show work in tasks watch, not idle workspace ownership
@@ -77,6 +77,9 @@ and keep standalone fork rows only for lifecycle states that affect task progres
 
 ## Changelog
 
+- 2026-12-28 — `QueueState` and `TaskTreeCounts` stopped choosing a task: only tests read their
+  choice. `QueueState` is gone and `TaskTreeCounts` returns counts, so the board's order comes from
+  `claimOrder` alone.
 - 2026-12-14 — every `+ N more` line on the board now names the command that lists the rest, and
   the height cut leaves a counted line (`moreLine`). On a narrow terminal what the rows share goes
   first, then the command; the count stays. Swept watch.go for other `more` lines: the section,
@@ -97,8 +100,7 @@ and keep standalone fork rows only for lifecycle states that affect task progres
 - 2026-11-06 — Up next listed todo tasks by folder name across all queues while the loop claims
   by priority, then queue by queue, so the board could name another next task. It now ranks them
   with the loop's `claimOrder` (`claimRanks`) and marks `High priority` / `Low priority`. Swept
-  the other todo orderings: `coop tasks ls`, `QueueState` and `TaskTreeCounts` already use
-  `byPriority`; a fork loop's candidates order several queues by path, not configuration order
+  the other todo orderings: `coop tasks ls` already uses `byPriority`; a fork loop's candidates order several queues by path, not configuration order
   (left for its own task). Added TestTaskWatchListsUpNextInTheOrderTheLoopClaims.
 - 2026-11-05 — a claim an agent session makes through its task tools records the session's full
   target (`TaskOwnerRecord.ActorTarget`, from `loop.RecordedTarget` over the session's config), and

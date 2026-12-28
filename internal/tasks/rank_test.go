@@ -82,9 +82,6 @@ func TestTasksEditMovesATaskInTheQueue(t *testing.T) {
 		t.Errorf("JSON ranks = %v, want %v", ranks, want)
 	}
 	want := []string{"2026-01-05-e", "2026-01-03-c", "2026-01-01-a", "2026-01-02-b", "2026-01-04-d", "2026-01-00-f"}
-	if _, next, ok, err := QueueState([]string{root}); err != nil || !ok || next.Item.ID != want[0] {
-		t.Fatalf("QueueState next = %s (%v, %v)", next.Item.ID, ok, err)
-	}
 	if got := claimedOrder(t, root, 6); !reflect.DeepEqual(got, want) {
 		t.Errorf("the loop claimed %v, want %v", got, want)
 	}

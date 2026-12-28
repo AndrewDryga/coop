@@ -70,12 +70,12 @@ func currentTask(root, id string) (tasks.Item, bool) {
 	return item, ok
 }
 
-func queueProgress(hosts []string) (tasks.TaskCounts, string) {
-	counts, active, err := tasks.QueueProgress(hosts)
+func queueProgress(hosts []string) tasks.TaskCounts {
+	counts, err := tasks.QueueProgress(hosts)
 	if err != nil {
 		panic(err)
 	}
-	return counts, active
+	return counts
 }
 
 var tasksVerbs = tasks.TasksVerbs
@@ -552,14 +552,11 @@ func TestIntegrationDoneTasksAreNotActionable(t *testing.T) {
 	for i, st := range []string{stateDone, stateDone, stateDone, stateBlocked} {
 		writeTaskFile(t, filepath.Join(root, st, fmt.Sprintf("t%d", i), "task.md"), "# x\n")
 	}
-	c, active := taskTreeCounts(readTaskTree(root))
+	c := taskTreeCounts(readTaskTree(root))
 	if c.Todo+c.Doing != 0 {
 		t.Errorf("a done+blocked queue must be non-actionable, got Todo=%d Doing=%d", c.Todo, c.Doing)
 	}
 	if c.Done != 3 || c.Blocked != 1 {
 		t.Errorf("counts = %+v, want Done3 Blocked1", c)
-	}
-	if active != "" {
-		t.Errorf("nothing actionable, so active should be empty, got %q", active)
 	}
 }

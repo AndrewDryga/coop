@@ -200,7 +200,7 @@ func loopQueueBlocked(workspace string) bool {
 	if err != nil || !info.IsDir() {
 		return false
 	}
-	counts, _, err := tasks.QueueCounts(filepath.Join(workspace, eval.TasksRoot))
+	counts, err := tasks.QueueCounts(filepath.Join(workspace, eval.TasksRoot))
 	return err == nil && counts.Blocked > 0 && counts.Todo+counts.Doing == 0
 }
 

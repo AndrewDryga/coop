@@ -89,22 +89,13 @@ func mustCurrentTask(t testing.TB, root, id string) (Item, bool) {
 	return item, ok
 }
 
-func mustQueueCounts(t testing.TB, root string) (TaskCounts, string) {
+func mustQueueCounts(t testing.TB, root string) TaskCounts {
 	t.Helper()
-	counts, active, err := QueueCounts(root)
+	counts, err := QueueCounts(root)
 	if err != nil {
 		t.Fatalf("QueueCounts(%q): %v", root, err)
 	}
-	return counts, active
-}
-
-func mustQueueProgress(t testing.TB, hosts []string) (TaskCounts, string) {
-	t.Helper()
-	counts, active, err := QueueProgress(hosts)
-	if err != nil {
-		t.Fatalf("QueueProgress: %v", err)
-	}
-	return counts, active
+	return counts
 }
 
 func mustAlreadyCommittedInProgress(t testing.TB, repo string, hosts []string) []CommittedTask {

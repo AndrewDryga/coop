@@ -633,8 +633,8 @@ func TestTaskWatchReadsUpdatedChecklistCounts(t *testing.T) {
 func TestTasksWatchFrameMergesForks(t *testing.T) {
 	local := []Item{{ID: "a", Title: "Local thing", State: StateTodo}}
 	forked := []Item{{ID: "b", Title: "Wire auth", State: StateInProgress}}
-	cl, _ := TaskTreeCounts(local)
-	cf, _ := TaskTreeCounts(forked)
+	cl := TaskTreeCounts(local)
+	cf := TaskTreeCounts(forked)
 	sources := []watchSource{{label: ".agent/tasks", counts: cl}, {label: "api", counts: cf}}
 	merged := []mergedTask{{Item: local[0]}, {Item: forked[0], fork: "api", phase: ForkAssignmentWorking, live: true}}
 	joined := strings.Join(tasksWatchFrame(boardRead{sources: sources, merged: merged}, 0, 80, 0), "\n")

@@ -31,9 +31,6 @@ func TestAssignLoopTaskClaimsByPriorityThenFolderOrder(t *testing.T) {
 	writePriorityTask(t, root, "2026-01-05-e", "high")
 	writePriorityTask(t, root, "2026-01-06-f", "")
 
-	if _, next, ok, err := QueueState([]string{root}); err != nil || !ok || next.Item.ID != "2026-01-03-c" {
-		t.Fatalf("QueueState next = %s (%v, %v), want the first high-priority task", next.Item.ID, ok, err)
-	}
 	var order []string
 	for range 6 {
 		assignment, err := AssignLoopTaskOnly([]string{root}, testLeaseOwner(), "")

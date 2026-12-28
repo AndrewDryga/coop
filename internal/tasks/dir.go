@@ -1060,16 +1060,14 @@ func StateLabel(state string) string {
 	return state
 }
 
-// QueueCounts reads a task queue directory (.agent/tasks) and returns its counts and active
-// task — the one seam the status and loop readers funnel through. A missing/empty dir
-// reads as all-zero.
-func QueueCounts(dir string) (TaskCounts, string, error) {
+// QueueCounts reads a task queue directory (.agent/tasks) and returns its counts. A missing or empty
+// dir reads as all-zero.
+func QueueCounts(dir string) (TaskCounts, error) {
 	items, err := ReadTaskTree(dir)
 	if err != nil {
-		return TaskCounts{}, "", err
+		return TaskCounts{}, err
 	}
-	counts, active := TaskTreeCounts(items)
-	return counts, active, nil
+	return TaskTreeCounts(items), nil
 }
 
 // ForkReviewedTask is one done task of a fork's reviewed candidate: its folder in the fork's
@@ -1201,33 +1199,11 @@ func workerNotes(log string, n int) string {
 	return lastLines(strings.TrimSpace(strings.Join(lines, "\n")), n)
 }
 
-// TaskTreeCounts tallies a task tree into the shared TaskCounts and returns the "active"
-// task title — the first in_progress task, or failing that the todo task the loop claims next —
-// so the status and loop views agree on what a queue is "working on".
-func TaskTreeCounts(items []Item) (TaskCounts, string) {
+// TaskTreeCounts tallies a task tree by state.
+func TaskTreeCounts(items []Item) TaskCounts {
 	var c TaskCounts
-	active, firstTodo := "", ""
-	var next Item
-	for _, t := range items {
-		switch t.State {
-		case StateTodo:
-			c.Todo++
-			if firstTodo == "" || byPriority(t, next) < 0 {
-				firstTodo, next = t.Title, t
-			}
-		case StateInProgress:
-			c.Doing++
-			if active == "" {
-				active = t.Title
-			}
-		case StateBlocked:
-			c.Blocked++
-		case StateDone:
-			c.Done++
-		}
+	for i := range items {
+		c.count(items[i].State)
 	}
-	if active == "" {
-		active = firstTodo
-	}
-	return c, active
+	return c
 }

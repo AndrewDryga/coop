@@ -67,7 +67,7 @@ func forkCommandLine(name string, args []string, add ...string) string {
 // coop loop does for an empty queue, and notes it for coop fork ls, which shows it beside the idle
 // fork. A foreground loop goes on to the usual next steps.
 func forkNoWork(ws string, identity forkspace.Identity, queues []string, detached bool) (int, error) {
-	counts, _, err := tasks.QueueProgress(queues)
+	counts, err := tasks.QueueProgress(queues)
 	if err != nil {
 		return 1, err
 	}

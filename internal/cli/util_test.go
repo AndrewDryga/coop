@@ -67,8 +67,7 @@ func TestGitSignOutput(t *testing.T) {
 }
 
 func TestQueueProgress(t *testing.T) {
-	// Two queue dirs; queueProgress sums both and an in_progress task in a later queue still
-	// beats a todo in the first queue.
+	// Two queue dirs; queueProgress sums both.
 	q1 := filepath.Join(t.TempDir(), ".agent", "tasks")
 	writeTaskFile(t, filepath.Join(q1, stateDone, "a", "task.md"), "# shipped\n")
 	writeTaskFile(t, filepath.Join(q1, stateTodo, "c", "task.md"), "# later\n")
@@ -77,17 +76,13 @@ func TestQueueProgress(t *testing.T) {
 	writeTaskFile(t, filepath.Join(q2, stateInProgress, "e", "task.md"), "# wiring it up\n")
 	writeTaskFile(t, filepath.Join(q2, stateTodo, "g", "task.md"), "# another\n")
 	writeTaskFile(t, filepath.Join(q2, stateBlocked, "f", "task.md"), "# stuck\n")
-	c, active := queueProgress([]string{q1, q2})
+	c := queueProgress([]string{q1, q2})
 	if c.Done != 2 || c.Doing != 1 || c.Todo != 2 || c.Blocked != 1 || c.Total() != 6 {
 		t.Errorf("counts = %+v (total %d), want Done2 Doing1 Todo2 Blocked1 total6", c, c.Total())
 	}
-	// The active task is the first in_progress across the queues, not a later todo.
-	if active != "wiring it up" {
-		t.Errorf("active = %q, want %q", active, "wiring it up")
-	}
 	// A missing queue contributes nothing and doesn't panic.
-	if c2, a2 := queueProgress([]string{filepath.Join(t.TempDir(), "nope")}); c2.Total() != 0 || a2 != "" {
-		t.Errorf("missing queue = %+v %q, want zero/empty", c2, a2)
+	if c2 := queueProgress([]string{filepath.Join(t.TempDir(), "nope")}); c2.Total() != 0 {
+		t.Errorf("missing queue = %+v, want zero", c2)
 	}
 }
 

@@ -3079,9 +3079,6 @@ func TestAssignLoopTaskClaimsBeforeReturningAndCanBlock(t *testing.T) {
 	if pathExists(filepath.Join(q, StateTodo, "a-task")) || !pathExists(got.Item.Dir) {
 		t.Fatal("assignment returned before the host-side todo to in_progress move was observable")
 	}
-	if _, active := mustQueueProgress(t, []string{q}); active != got.Item.Title {
-		t.Fatalf("banner active title = %q, assigned title = %q", active, got.Item.Title)
-	}
 
 	writeTaskFile(t, filepath.Join(got.Item.Dir, "decision.md"), "# Decision\n")
 	if err := MoveTaskDir(q, got.Item, StateBlocked); err != nil {

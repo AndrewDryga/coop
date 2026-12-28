@@ -180,7 +180,7 @@ func TestTheCloseCountsOnlyTasksTheirTimeHoldsBack(t *testing.T) {
 		!early.next.Equal(time.Date(2999, 1, 1, 0, 0, 0, 0, time.UTC)) {
 		t.Fatalf("not yet due = %+v, want %q and the earlier time", early, want)
 	}
-	cf, _, err := tasks.QueueProgress(hosts)
+	cf, err := tasks.QueueProgress(hosts)
 	if err != nil {
 		t.Fatal(err)
 	}

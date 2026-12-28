@@ -25,7 +25,7 @@ func writeTaskFile(t *testing.T, path, content string) {
 func BenchmarkQueueProgress(b *testing.B) {
 	root := writeArchivedQueue(b, 1300)
 	for b.Loop() {
-		if counts, _, err := QueueProgress([]string{root}); err != nil || counts.Done != 1300 {
+		if counts, err := QueueProgress([]string{root}); err != nil || counts.Done != 1300 {
 			b.Fatalf("counts = %+v, %v", counts, err)
 		}
 	}
@@ -97,7 +97,7 @@ func TestQueueReadersOpenNoArchivedTask(t *testing.T) {
 		"waiting":     func() error { _, err := waitingTaskFolders(hosts); return err },
 		"not yet due": func() error { _, err := TasksNotYetDue(hosts); return err },
 		"check wait":  func() error { return CheckNewWaitsOn(hosts, "todo-0") },
-		"progress":    func() error { _, _, err := QueueProgress(hosts); return err },
+		"progress":    func() error { _, err := QueueProgress(hosts); return err },
 		"snapshot":    func() error { _, err := QueueSnapshot(hosts); return err },
 		"duplicates":  func() error { _, err := NonArchivedDuplicateTaskIDs(hosts); return err },
 		"unblock":     func() error { _, err := UnblockResolved(hosts); return err },
@@ -173,7 +173,7 @@ func TestOpenTaskTreeReadsNoArchivedTask(t *testing.T) {
 	writeTaskFile(t, filepath.Join(root, StateDone, "no-task-md", "notes.md"), "not a task\n")
 	writeTaskFile(t, filepath.Join(root, StateDone, ".DS_Store"), "")
 	writeTaskFile(t, filepath.Join(root, StateDone, "zz-recent", "task.md"), "# Recently shipped\n")
-	full, _, err := QueueProgress([]string{root})
+	full, err := QueueProgress([]string{root})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -364,12 +364,9 @@ func TestReadTaskTreeAndCounts(t *testing.T) {
 		t.Errorf("state ordering wrong: %s … %s", items[0].State, items[4].State)
 	}
 
-	c, active := TaskTreeCounts(items)
+	c := TaskTreeCounts(items)
 	if c.Todo != 2 || c.Doing != 1 || c.Blocked != 1 || c.Done != 1 {
 		t.Errorf("counts = %+v", c)
-	}
-	if active != "Active one" { // first in_progress wins over todo
-		t.Errorf("active = %q, want the in_progress task", active)
 	}
 
 	// blocked task carries its decision; the in_progress one has 1/2 subtasks done
@@ -408,25 +405,13 @@ func TestQueueCounts(t *testing.T) {
 	dir := filepath.Join(ws, TasksRoot)
 	writeTaskFile(t, filepath.Join(dir, StateTodo, "2026-01-01-a", "task.md"), "# one\n")
 	writeTaskFile(t, filepath.Join(dir, StateInProgress, "2026-01-02-b", "task.md"), "# two\n")
-	c, active := mustQueueCounts(t, dir)
+	c := mustQueueCounts(t, dir)
 	if c.Todo != 1 || c.Doing != 1 {
 		t.Errorf("counts = %+v", c)
 	}
-	if active != "two" {
-		t.Errorf("active = %q", active)
-	}
 	// A missing/empty tree reads as all-zero, no panic.
-	if c0, a0 := mustQueueCounts(t, filepath.Join(t.TempDir(), "nope")); c0.Total() != 0 || a0 != "" {
-		t.Errorf("missing tree = %+v %q, want zero/empty", c0, a0)
-	}
-}
-
-func TestTaskTreeCountsActiveFallsBackToTodo(t *testing.T) {
-	root := t.TempDir()
-	writeTaskFile(t, filepath.Join(root, StateTodo, "2026-01-01-only", "task.md"), "# Only todo\n")
-	_, active := TaskTreeCounts(mustReadTaskTree(t, root))
-	if active != "Only todo" {
-		t.Errorf("active = %q, want the todo task when none in progress", active)
+	if c0 := mustQueueCounts(t, filepath.Join(t.TempDir(), "nope")); c0.Total() != 0 {
+		t.Errorf("missing tree = %+v, want zero", c0)
 	}
 }
 

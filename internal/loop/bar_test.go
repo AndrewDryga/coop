@@ -209,7 +209,7 @@ func TestLoopBarActivityDoesNotFollowQueueSelection(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
 			moving := tc.setup(t, root)
-			counts, _ := queueProgress([]string{root})
+			counts := queueProgress([]string{root})
 			var output bytes.Buffer
 			width := loopWidth(100)
 			bar := newLoopBar(ui.NewRegion(&output, width), width, time.Now(), counts, tc.activity)
@@ -280,7 +280,7 @@ func TestProgressTickRecoversFromAFailedFirstRead(t *testing.T) {
 	if err := os.WriteFile(todo, []byte("not a folder\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := tasks.QueueProgress([]string{root}); err == nil {
+	if _, err := tasks.QueueProgress([]string{root}); err == nil {
 		t.Skip("this queue read did not fail, so the fixture proves nothing")
 	}
 	start := time.Now()

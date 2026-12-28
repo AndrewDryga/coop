@@ -463,7 +463,7 @@ func (c *Control) Run(spec RunSpec) (exit int, result error) {
 		preflightBuiltinRan = true
 	}
 	{
-		cf, _, err := tasks.QueueProgress(hosts)
+		cf, err := tasks.QueueProgress(hosts)
 		if err != nil {
 			return 1, err
 		}
@@ -863,7 +863,7 @@ func (c *Control) Run(spec RunSpec) (exit int, result error) {
 			return 1, err
 		}
 	}
-	c0, _, err := tasks.QueueProgress(hosts)
+	c0, err := tasks.QueueProgress(hosts)
 	if err != nil {
 		return 1, err
 	}
@@ -2591,7 +2591,7 @@ reviewAgain:
 						handoff.taskFile = filepath.Join(current.Dir, "task.md")
 					}
 					printHostHandoff(handoff)
-					counts, _, progressErr := tasks.QueueProgress(hosts)
+					counts, progressErr := tasks.QueueProgress(hosts)
 					if progressErr != nil {
 						return 1, &progressReadError{what: "the task queue", err: progressErr}
 					}
@@ -2679,7 +2679,7 @@ reviewAgain:
 		// A requested stop (soft: the current iteration finished; hard: it was torn down) skips the
 		// signoff pass and the drain summary — the queue isn't done, the user asked to stop.
 		if softStop.Load() || iterCtx.Err() != nil {
-			cf, _, err := tasks.QueueProgress(hosts)
+			cf, err := tasks.QueueProgress(hosts)
 			if err != nil {
 				return 1, err
 			}
@@ -2689,7 +2689,7 @@ reviewAgain:
 			return LoopInterruptedExitCode, nil
 		}
 		if limit.enabled() && !reviewingReservedQueue {
-			cf, _, err := tasks.QueueProgress(hosts)
+			cf, err := tasks.QueueProgress(hosts)
 			if err != nil {
 				return 1, err
 			}
@@ -2863,7 +2863,7 @@ reviewAgain:
 			}
 			reopenedIDs := soRun.reopened
 			if errors.Is(serr, errReviewInterrupted) {
-				cf, _, err := tasks.QueueProgress(hosts)
+				cf, err := tasks.QueueProgress(hosts)
 				if err != nil {
 					return 1, err
 				}
@@ -2910,7 +2910,7 @@ reviewAgain:
 			// A stop that landed during a successful signoff is honored only after its host-applied
 			// receipt and durable phase transition are complete, before the next part starts.
 			if softStop.Load() || iterCtx.Err() != nil {
-				cf, _, err := tasks.QueueProgress(hosts)
+				cf, err := tasks.QueueProgress(hosts)
 				if err != nil {
 					return 1, err
 				}
@@ -3082,7 +3082,7 @@ reviewAgain:
 				verifyConcurrent = append(verifyConcurrent, vRun.concurrent...)
 				health.noteReopen(reopenedIDs)
 				if errors.Is(verr, errReviewInterrupted) {
-					cf, _, err := tasks.QueueProgress(hosts)
+					cf, err := tasks.QueueProgress(hosts)
 					if err != nil {
 						return 1, err
 					}
@@ -3199,7 +3199,7 @@ reviewAgain:
 			if err := runPreflight(); err != nil {
 				return 1, err
 			}
-			c0, _, err = tasks.QueueProgress(hosts)
+			c0, err = tasks.QueueProgress(hosts)
 			if err != nil {
 				return 1, err
 			}
@@ -3238,7 +3238,7 @@ reviewAgain:
 		}
 	}
 	if softStop.Load() || iterCtx.Err() != nil {
-		cf, _, err := tasks.QueueProgress(hosts)
+		cf, err := tasks.QueueProgress(hosts)
 		if err != nil {
 			return 1, err
 		}
@@ -3260,7 +3260,7 @@ reviewAgain:
 			ui.Note("Signed %s with your host key.", ui.Count(signed, "commit"))
 		}
 	}
-	cf, _, err := tasks.QueueProgress(hosts)
+	cf, err := tasks.QueueProgress(hosts)
 	if err != nil {
 		return 1, err
 	}
@@ -3431,7 +3431,7 @@ func pruneNudge(done int) string {
 // otherwise masquerade as a stalled iteration, spending the stall budget on a broken repo — and the
 // next iteration would work a task it can't bind a commit range to anyway.
 func (c *Control) advanceStall(repo string, hosts []string, prevHead string, settledBaseline, stalls int, active string) (string, int, int, error) {
-	after, _, err := tasks.QueueProgress(hosts)
+	after, err := tasks.QueueProgress(hosts)
 	if err != nil {
 		return prevHead, settledBaseline, stalls, &progressReadError{what: "the task queue", err: err}
 	}

@@ -27,56 +27,20 @@ type QueuedTask struct {
 	Item Item
 }
 
-// QueueState reads the queue union once, tallying it and selecting the authoritative next task.
-// An interrupted task wins globally, even when an earlier subproject queue still has todo work;
-// a todo task's priority comes next, and ties preserve queue order and ReadTaskTree's stable ID
-// order — the order AssignLoopTaskExcept claims in, so cli's banner cannot disagree about what's
-// next.
-func QueueState(hosts []string) (TaskCounts, QueuedTask, bool, error) {
+// QueueProgress sums the task counts of the queues. Unlike CountTasks it reads each open task.md, so
+// the loop stops on one it cannot read.
+func QueueProgress(hosts []string) (TaskCounts, error) {
 	var total TaskCounts
-	var firstTodo, firstDoing QueuedTask
-	haveTodo, haveDoing := false, false
 	for _, h := range hosts {
 		items, err := ReadOpenTaskTree(h)
 		if err != nil {
-			return TaskCounts{}, QueuedTask{}, false, err
+			return TaskCounts{}, err
 		}
-		for _, t := range items {
-			switch t.State {
-			case StateTodo:
-				total.Todo++
-				if !haveTodo || byPriority(t, firstTodo.Item) < 0 {
-					firstTodo, haveTodo = QueuedTask{Root: h, Item: t}, true
-				}
-			case StateInProgress:
-				total.Doing++
-				if !haveDoing {
-					firstDoing, haveDoing = QueuedTask{Root: h, Item: t}, true
-				}
-			case StateBlocked:
-				total.Blocked++
-			case StateDone:
-				total.Done++
-			}
+		for i := range items {
+			total.count(items[i].State)
 		}
 	}
-	if haveDoing {
-		return total, firstDoing, true, nil
-	}
-	return total, firstTodo, haveTodo, nil
-}
-
-// QueueProgress sums task counts across the queue(s) and returns the authoritative next task's
-// title, sharing QueueState with the loop assignment so cli's banner cannot disagree with the box.
-func QueueProgress(hosts []string) (TaskCounts, string, error) {
-	total, next, ok, err := QueueState(hosts)
-	if err != nil {
-		return TaskCounts{}, "", err
-	}
-	if !ok {
-		return total, "", nil
-	}
-	return total, next.Item.Title, nil
+	return total, nil
 }
 
 // QueueStamps fingerprints the queues' state folders. A task added, moved between states or

@@ -34,7 +34,7 @@ func TestBacklogAddIsolatedFromQueue(t *testing.T) {
 	if items := mustReadTaskTree(t, root); len(items) != 0 {
 		t.Fatalf("readTaskTree sees %d items, want 0 — backlog must be invisible to the queue", len(items))
 	}
-	if c, _ := TaskTreeCounts(mustReadTaskTree(t, root)); c.Todo+c.Doing+c.Blocked+c.Done != 0 {
+	if c := TaskTreeCounts(mustReadTaskTree(t, root)); c.Todo+c.Doing+c.Blocked+c.Done != 0 {
 		t.Errorf("counts should be all-zero with only a backlog item, got %+v", c)
 	}
 }

@@ -51,12 +51,12 @@ func openLeaseAuthority(root, id string, create bool) (*os.File, error) {
 	return registry.OpenFile(key+".lock", flags, 0o600)
 }
 
-func queueProgress(hosts []string) (tasks.TaskCounts, string) {
-	counts, active, err := tasks.QueueProgress(hosts)
+func queueProgress(hosts []string) tasks.TaskCounts {
+	counts, err := tasks.QueueProgress(hosts)
 	if err != nil {
 		panic(err)
 	}
-	return counts, active
+	return counts
 }
 
 const tasksRoot = tasks.TasksRoot

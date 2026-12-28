@@ -482,7 +482,7 @@ func readProjectSnapshot(repo string, roots []string, readQueue func(string) ([]
 			appendSnapshotProblem(&snapshot, "queue "+root, err)
 			queueError = err.Error()
 		}
-		counts, _ := TaskTreeCounts(items)
+		counts := TaskTreeCounts(items)
 		label := queueSnapshotLabel(repo, root)
 		queueID := ""
 		queueIdentity, identityErr := readQueueIdentity(root)
