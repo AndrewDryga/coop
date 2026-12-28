@@ -32,6 +32,8 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = ["s
 rustix = { version = "1", features = ["fs"] }
 sha2 = "0.11"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "ico", "bmp"] }
+# The renderer GPUI already builds, called directly so a changed SVG is drawn with the app's own limits.
+resvg = { version = "0.49", default-features = false, features = ["text", "system-fonts", "raster-images"] }
 notify = "9.0.1"
 async-channel = "2"
 # A web link in an agent's text is read the way a browser reads it, so the host shown is the host opened.

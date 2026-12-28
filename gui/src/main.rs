@@ -30,6 +30,7 @@ mod net_rule;
 mod onboard;
 mod panels;
 mod picture;
+mod svg_picture;
 mod pieces;
 mod presets;
 mod probes;
@@ -1032,6 +1033,10 @@ fn main() {
     live::replaced_on_disk(); // notes the program this process started from
     // `--approve-probe <dir> <y|n|wait-y|wait-n>` checks the approval session against a real coop, with no window.
     let probe: Vec<String> = std::env::args().collect();
+    // One SVG rendered for the window that started this process: see `svg_picture`.
+    if probe.get(1).map(String::as_str) == Some(svg_picture::FLAG) {
+        std::process::exit(svg_picture::child());
+    }
     if probe.get(1).map(String::as_str) == Some("--approve-probe") {
         std::process::exit(approve::probe(
             probe.get(2).map(String::as_str).unwrap_or("."),

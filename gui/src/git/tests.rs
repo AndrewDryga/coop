@@ -1644,6 +1644,14 @@ fn a_changed_files_earlier_version_is_read_from_the_last_commit_within_a_limit()
     assert_eq!(old("fresh.png", 1024), None);
     assert_eq!(old("added.png", 1024), None);
     assert_eq!(snapshot.base().len(), 40);
+    // The working file is read only while it is the one the review read, and within the limit.
+    let file = |name: &str| snapshot.files.iter().find(|f| f.path == name).unwrap();
+    assert_eq!(checkout::working_bytes(dir, file("fresh.png"), 1024).as_deref(), Some(&b"fresh\0picture"[..]));
+    assert_eq!(checkout::working_bytes(dir, file("big.bin"), 4095), None);
+    assert_eq!(checkout::working_bytes(dir, file("gone.png"), 1024), None);
+    assert!(file("fresh.png").version().is_some_and(|v| v.len() == 64) && file("gone.png").version().is_none());
+    put("fresh.png", b"changed\0since");
+    assert_eq!(checkout::working_bytes(dir, file("fresh.png"), 1024), None);
 }
 
 #[test]

@@ -320,12 +320,13 @@ pub fn read(path: &Path) -> Result<(Measured, Vec<u8>), Refused> {
     read_checked(path, None, None, SHOWN_PIXELS).map(|(measured, _, bytes)| (measured, bytes))
 }
 
-/// Keeps an earlier version of a picture, read from Git, as a file of the app's own, so the
-/// window and the viewer draw it as they draw any picture file. The bytes are measured first, as
-/// a file a box wrote is: a kind the app draws, within `SHOWN_PIXELS`. The file is named by what
-/// it holds, in `folder` (the cache the daily sweep empties), and ends with `name`'s last part
-/// after `before-`, which the viewer reads as the earlier side of a pair.
-pub fn keep_old(folder: &Path, bytes: &[u8], name: &str) -> Result<PathBuf, Refused> {
+/// Keeps a picture that is no file in the project, such as an earlier version read from Git,
+/// as a file of the app's own, so the window and the viewer draw it as they draw any picture
+/// file. The bytes are measured first, as a file a box wrote is: a kind the app draws, within
+/// `SHOWN_PIXELS`. The file is named by what it holds, in `folder` (the cache the daily sweep
+/// empties), and ends with `name`'s last part after `before-` or `after-`, which the viewer
+/// reads as the sides of a pair.
+pub fn keep(folder: &Path, bytes: &[u8], name: &str, earlier: bool) -> Result<PathBuf, Refused> {
     use sha2::{Digest, Sha256};
     use std::io::Write;
     let mut cursor = std::io::Cursor::new(bytes);
@@ -338,7 +339,7 @@ pub fn keep_old(folder: &Path, bytes: &[u8], name: &str) -> Result<PathBuf, Refu
     let plain: String = last.chars().filter(|c| c.is_alphanumeric() || matches!(c, '.' | '-' | '_' | ' ')).take(80).collect();
     let sum: [u8; 32] = Sha256::digest(bytes).into();
     let held = folder.join(sum[..12].iter().map(|b| format!("{b:02x}")).collect::<String>());
-    let file = held.join(format!("before-{}", plain.trim_start_matches('.')));
+    let file = held.join(format!("{}-{}", if earlier { "before" } else { "after" }, plain.trim_start_matches('.')));
     if std::fs::symlink_metadata(&file).is_ok_and(|m| m.is_file() && m.len() == bytes.len() as u64) {
         return Ok(file);
     }
@@ -591,13 +592,14 @@ mod tests {
         assert_eq!(check(&put("cut.ico", &icon[..12])), Err(Refused::Unreadable));
         // An earlier version from Git is measured the same way before it is kept, under a name
         // made of plain characters only.
-        let kept = keep_old(&root.join("old"), &good, "docs/../we\u{202e}ird:name.png").unwrap();
+        let kept = keep(&root.join("old"), &good, "docs/../we\u{202e}ird:name.png", true).unwrap();
         assert_eq!(kept.file_name().unwrap().to_str(), Some("before-weirdname.png"));
         assert_eq!(check(&kept), Ok((40, 30)));
-        assert_eq!(keep_old(&root.join("old"), &good, "other.png").unwrap().parent(), kept.parent());
-        assert_eq!(keep_old(&root.join("old"), &claims(60_000, 60_000), "a.png"), Err(Refused::TooLarge));
-        assert_eq!(keep_old(&root.join("old"), b"not a picture", "a.png"), Err(Refused::Unreadable));
-        assert_eq!(keep_old(&root.join("old"), &gif(4000, 4000, 3), "a.gif"), Err(Refused::TooLarge));
+        let later = keep(&root.join("old"), &good, "other.png", false).unwrap();
+        assert_eq!((later.parent(), later.file_name().unwrap().to_str()), (kept.parent(), Some("after-other.png")));
+        assert_eq!(keep(&root.join("old"), &claims(60_000, 60_000), "a.png", true), Err(Refused::TooLarge));
+        assert_eq!(keep(&root.join("old"), b"not a picture", "a.png", true), Err(Refused::Unreadable));
+        assert_eq!(keep(&root.join("old"), &gif(4000, 4000, 3), "a.gif", true), Err(Refused::TooLarge));
         assert_eq!(check(&root.join("none.png")), Err(Refused::Missing));
         std::fs::create_dir(root.join("folder.png")).unwrap();
         assert_eq!(check(&root.join("folder.png")), Err(Refused::NotAFile));

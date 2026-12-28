@@ -217,15 +217,24 @@ pub(super) struct Feed {
     loading: HashSet<usize>,
     jump: Rc<Cell<Option<Jump>>>,
     restore: Option<(usize, usize)>,
-    /// A changed picture's earlier version, kept as a file of the app's own: by the commit the
-    /// changes are measured from and the file's path. None: that commit has no picture there.
-    old: HashMap<OldKey, Option<String>>,
-    old_loading: HashSet<OldKey>,
-    /// The file whose earlier version a row asked for while it was drawn.
-    old_wanted: Rc<Cell<Option<usize>>>,
+    /// The pictures kept for changed files, each by its version and path (`Review::kept_key`):
+    /// a picture's earlier version, and both versions of an SVG, rendered. An error is why
+    /// there is no picture; with no reason, that version is no picture or does not exist.
+    kept: HashMap<KeptKey, Result<Kept, Option<crate::picture::Refused>>>,
+    kept_loading: HashSet<KeptKey>,
+    /// The file and version (true: the new one) a row asked for while it was drawn.
+    kept_wanted: Rc<Cell<Option<(usize, bool)>>>,
 }
 
-type OldKey = (String, String);
+type KeptKey = (String, String);
+
+/// A picture the app keeps as a file of its own for a changed file.
+#[derive(Clone)]
+struct Kept {
+    path: String,
+    /// The size an SVG declares: its caption names that, not the size it was rendered at.
+    declared: Option<(u32, u32)>,
+}
 
 impl Default for Feed {
     fn default() -> Self {
@@ -238,9 +247,9 @@ impl Default for Feed {
             loading: HashSet::new(),
             jump: Rc::default(),
             restore: None,
-            old: HashMap::new(),
-            old_loading: HashSet::new(),
-            old_wanted: Rc::default(),
+            kept: HashMap::new(),
+            kept_loading: HashSet::new(),
+            kept_wanted: Rc::default(),
         }
     }
 }
@@ -764,10 +773,14 @@ fn line(
         Some(picture) => div().w_full().flex().flex_col().child(content).child(picture).into_any_element(),
         None => content,
     };
-    let wanted = r.feed.old_wanted.clone();
+    let content = match svg_pictures(shell, r, i, n, cx) {
+        Some(pictures) => div().w_full().flex().flex_col().child(pictures.pt(px(theme::SPACE_8))).child(content).into_any_element(),
+        None => content,
+    };
+    let wanted = r.feed.kept_wanted.clone();
     let line = comments::line(r, i, n, preview, can_comment, content, cx);
-    if let Some(i) = wanted.take() {
-        shell.load_old_picture(i, cx);
+    if let Some((i, new)) = wanted.take() {
+        shell.load_kept(i, new, cx);
     }
     line
 }
@@ -781,6 +794,73 @@ fn picture_box((w, h): (u32, u32), most: (f32, f32)) -> (f32, f32) {
     let (w, h) = (w.max(1) as f32, h.max(1) as f32);
     let scale = (most.0 / w).min(most.1 / h).min(1.);
     ((w * scale).clamp(1., most.0), (h * scale).clamp(1., most.1))
+}
+
+/// One version of a changed picture, ready to draw: the file it is drawn from, and the size its
+/// caption names.
+struct Side {
+    path: String,
+    picture: crate::picture::Picture,
+    size: (u32, u32),
+}
+
+impl Side {
+    /// A picture the app keeps as a file of its own.
+    fn kept(kept: &Kept) -> Option<Side> {
+        let picture = crate::picture::picture(std::path::Path::new(&kept.path)).ok()?;
+        Some(Side { path: kept.path.clone(), size: kept.declared.unwrap_or(picture.measured.size), picture })
+    }
+}
+
+/// A changed file's pictures in one row: the earlier version and the new one side by side, or
+/// the one there is, each with its size under it, then the reasons a version is not drawn. A
+/// click opens what is drawn in the viewer, a pair compared.
+fn picture_row(i: usize, before: Option<Side>, after: Option<Side>, reasons: &[crate::picture::Refused], cx: &mut Context<Shell>) -> Option<Div> {
+    if before.is_none() && after.is_none() && reasons.is_empty() {
+        return None;
+    }
+    let pair = before.is_some() && after.is_some();
+    let most = if pair { ((PICTURE_MOST.0 - theme::SPACE_12) / 2., PICTURE_MOST.1) } else { PICTURE_MOST };
+    let shots: Vec<String> = before.iter().chain(&after).map(|side| side.path.clone()).collect();
+    let labelled = before.is_some();
+    let tiles = before.into_iter().map(|side| ("Before", side)).chain(after.map(|side| (if labelled { "After" } else { "" }, side)));
+    let mut frame = div().w_full().px(px(theme::SPACE_12)).pb(px(theme::SPACE_8)).flex().flex_wrap().items_end().gap(px(theme::SPACE_12));
+    for (at, (what, side)) in tiles.enumerate() {
+        let (w, h) = picture_box(side.picture.measured.size, most);
+        let (pw, ph) = side.size;
+        let shots = shots.clone();
+        let caption = if what.is_empty() { format!("{pw} × {ph}") } else { format!("{what} · {pw} × {ph}") };
+        frame = frame.child(
+            div()
+                .flex_none()
+                .max_w_full()
+                .flex()
+                .flex_col()
+                .gap(px(theme::SPACE_4))
+                .child(
+                    super::super::tasks::picture_tile(format!("checkout-picture-{i}-{at}"), Some(side.picture.source()), h, false)
+                        .w(px(w))
+                        .max_w_full()
+                        .on_click(cx.listener(move |this, _, _, cx| this.open_checkout_pictures(shots.clone(), at, cx))),
+                )
+                .child(num(caption).type_xs().text_color(theme::muted())),
+        );
+    }
+    for why in reasons {
+        frame = frame.child(div().type_xs().text_color(theme::muted()).child(why.reason()));
+    }
+    Some(frame)
+}
+
+/// What the app keeps of one version of file `i`, asking for it to be read when it is not
+/// there yet: the row is drawn again once it is.
+fn kept_side(shell: &Shell, r: &Review, i: usize, new: bool) -> Option<Result<Kept, Option<crate::picture::Refused>>> {
+    let key = r.kept_key(i, new)?;
+    let found = r.feed.kept.get(&key).cloned();
+    if found.is_none() && shell.mode == Mode::Live && r.feed.kept_wanted.get().is_none() {
+        r.feed.kept_wanted.set(Some((i, new)));
+    }
+    found
 }
 
 /// The pictures under a changed file's "Binary file" note: the file in the working tree, checked
@@ -798,90 +878,101 @@ fn binary_picture(shell: &Shell, r: &Review, i: usize, n: usize, preview: &Previ
     let change = &r.snapshot.files[i];
     let file = std::path::Path::new(&r.dir).join(&change.path);
     let at = file.to_str()?.to_string();
-    let after = shell.agent_picture(&r.dir, &at);
+    let (after, reasons) = match shell.agent_picture(&r.dir, &at) {
+        Ok(picture) => (Some(Side { path: at, size: picture.measured.size, picture }), Vec::new()),
+        Err(Refused::Missing | Refused::NotAFile | Refused::Unreadable) => (None, Vec::new()),
+        Err(why) => (None, vec![why]),
+    };
     // The earlier version is read once for a commit and a path. Until it is, the new one shows alone.
-    let key = (r.snapshot.base().to_string(), change.path.clone());
-    let before = match r.feed.old.get(&key) {
-        Some(kept) => kept.as_ref().and_then(|path| crate::picture::picture(std::path::Path::new(path)).ok().map(|p| (path.clone(), p))),
-        None => {
-            if shell.mode == Mode::Live && change.selectable() {
-                r.feed.old_wanted.set(Some(i));
-            }
+    let before = if change.selectable() { kept_side(shell, r, i, false).and_then(|kept| kept.ok()).and_then(|kept| Side::kept(&kept)) } else { None };
+    picture_row(i, before, after, &reasons, cx)
+}
+
+/// Whether a changed file is drawn as an SVG, by its name: its content is checked when it is
+/// rendered.
+fn is_svg(path: &str) -> bool {
+    path.len() > 4 && path.is_char_boundary(path.len() - 4) && path[path.len() - 4..].eq_ignore_ascii_case(".svg")
+}
+
+/// A changed SVG as pictures, above its text diff: the working file and the last commit's
+/// version, each rendered by `svg_picture` and kept as a PNG of the app's own. A version that
+/// could not be rendered says why.
+fn svg_pictures(shell: &Shell, r: &Review, i: usize, n: usize, cx: &mut Context<Shell>) -> Option<Div> {
+    let change = &r.snapshot.files[i];
+    if n != 0 || !change.selectable() || !is_svg(&change.path) {
+        return None;
+    }
+    let mut reasons = Vec::new();
+    let mut side = |new: bool| match kept_side(shell, r, i, new)? {
+        Ok(kept) => Side::kept(&kept),
+        Err(why) => {
+            reasons.extend(why);
             None
         }
     };
-    let pair = before.is_some() && after.is_ok();
-    let most = if pair { ((PICTURE_MOST.0 - theme::SPACE_12) / 2., PICTURE_MOST.1) } else { PICTURE_MOST };
-    // Both versions open together in the viewer, compared; one alone opens alone.
-    let shots: Vec<String> = before.iter().map(|(path, _)| path.clone()).chain(after.is_ok().then(|| at.clone())).collect();
-    let tile = |what: &'static str, at: usize, picture: &crate::picture::Picture, cx: &mut Context<Shell>| {
-        let (w, h) = picture_box(picture.measured.size, most);
-        let (pw, ph) = picture.measured.size;
-        let shots = shots.clone();
-        let caption = if what.is_empty() { format!("{pw} × {ph}") } else { format!("{what} · {pw} × {ph}") };
-        div()
-            .flex_none()
-            .max_w_full()
-            .flex()
-            .flex_col()
-            .gap(px(theme::SPACE_4))
-            .child(
-                super::super::tasks::screenshot_tile(format!("checkout-picture-{i}-{at}"), Some(picture.source()), h)
-                    .w(px(w))
-                    .max_w_full()
-                    .on_click(cx.listener(move |this, _, _, cx| this.open_checkout_pictures(shots.clone(), at, cx))),
-            )
-            .child(num(caption).type_xs().text_color(theme::muted()))
-    };
-    let frame = div().w_full().px(px(theme::SPACE_12)).pb(px(theme::SPACE_8)).flex().flex_wrap().items_end().gap(px(theme::SPACE_12));
-    let reason = |why: Refused| div().type_xs().text_color(theme::muted()).child(why.reason());
-    match (&before, &after) {
-        (Some((_, old)), Ok(new)) => Some(frame.child(tile("Before", 0, old, cx)).child(tile("After", 1, new, cx))),
-        (Some((_, old)), Err(Refused::Missing)) => Some(frame.child(tile("Before", 0, old, cx))),
-        (Some((_, old)), Err(why)) => Some(frame.child(tile("Before", 0, old, cx)).child(reason(*why))),
-        (None, Ok(new)) => Some(frame.child(tile("", 0, new, cx))),
-        (None, Err(Refused::Missing | Refused::NotAFile | Refused::Unreadable)) => None,
-        (None, Err(why)) => Some(frame.child(reason(*why))),
+    let (after, before) = (side(true), side(false));
+    reasons.dedup();
+    picture_row(i, before, after, &reasons, cx)
+}
+
+impl Review {
+    /// What a kept picture of file `i` is known by: the commit the changes are measured from for
+    /// the earlier version, the working file's content for the new one, and the path.
+    fn kept_key(&self, i: usize, new: bool) -> Option<KeptKey> {
+        let file = self.snapshot.files.get(i)?;
+        let version = if new { format!("work:{}", file.version()?) } else { self.snapshot.base().to_string() };
+        Some((version, file.path.clone()))
     }
 }
 
 impl Shell {
-    /// How many changed pictures a screenshot still waits for: earlier versions being read, and
-    /// pictures not decoded yet. Asking for a picture starts its decoding.
+    /// How many changed pictures a screenshot still waits for: versions being read or rendered,
+    /// and pictures not decoded yet. Asking for a picture starts its decoding.
     pub(crate) fn checkout_pictures_late(&self, cx: &mut gpui::App) -> usize {
         let Some(r) = self.checkout.as_ref().filter(|r| r.history.is_none()) else { return 0 };
         let files = r.feed.files.iter().filter_map(|&i| std::path::Path::new(&r.dir).join(&r.snapshot.files[i].path).to_str().map(String::from));
         let new = files.filter_map(|at| self.agent_picture(&r.dir, &at).ok());
-        let old = r.feed.old.values().flatten().filter_map(|path| crate::picture::picture(std::path::Path::new(path)).ok());
-        r.feed.old_loading.len() + new.chain(old).filter(|p| p.decoded(cx).is_none()).count()
+        let kept = r.feed.kept.values().flatten().filter_map(|kept| crate::picture::picture(std::path::Path::new(&kept.path)).ok());
+        r.feed.kept_loading.len() + usize::from(r.feed.kept_wanted.get().is_some()) + new.chain(kept).filter(|p| p.decoded(cx).is_none()).count()
     }
 
-    /// Reads a changed file's earlier version off the window's thread, for `binary_picture`:
-    /// at most a picture file's size from Git, checked and kept by `picture::keep_old`.
-    fn load_old_picture(&mut self, i: usize, cx: &mut Context<Self>) {
+    /// Reads one version of a changed file off the window's thread and keeps it as a picture of
+    /// the app's own: at most a picture file's size, from Git or from the working file the review
+    /// read. An SVG is rendered by `svg_picture`; anything else is checked by `picture::keep`.
+    fn load_kept(&mut self, i: usize, new: bool, cx: &mut Context<Self>) {
         let Some(r) = self.checkout.as_mut() else { return };
-        let Some(file) = r.snapshot.files.get(i).cloned() else { return };
-        let key = (r.snapshot.base().to_string(), file.path.clone());
-        if r.feed.old.contains_key(&key) || r.feed.old_loading.len() >= 2 || !r.feed.old_loading.insert(key.clone()) {
+        let (Some(file), Some(key)) = (r.snapshot.files.get(i).cloned(), r.kept_key(i, new)) else { return };
+        if r.feed.kept.contains_key(&key) || r.feed.kept_loading.len() >= 2 || !r.feed.kept_loading.insert(key.clone()) {
             return;
         }
         let (snapshot, dir) = (r.snapshot.clone(), r.dir.clone());
         cx.spawn(async move |this, cx| {
             let from = dir.clone();
             let read = cx.background_executor().spawn(async move {
-                let bytes = snapshot.old_bytes(&from, &file, crate::picture::MAX_FILE)?;
-                let folder = std::path::PathBuf::from(std::env::var("HOME").ok().filter(|home| !home.is_empty())?).join(".cache/coop-gui/diff");
-                crate::picture::keep_old(&folder, &bytes, &file.path).ok()?.to_str().map(String::from)
+                use crate::picture::{MAX_FILE, Refused, keep};
+                let bytes = if new { checkout::working_bytes(&from, &file, MAX_FILE) } else { snapshot.old_bytes(&from, &file, MAX_FILE) };
+                let (Some(bytes), Some(home)) = (bytes, std::env::var("HOME").ok().filter(|home| !home.is_empty())) else { return Err(None) };
+                let folder = std::path::PathBuf::from(home).join(".cache/coop-gui/diff");
+                let path = |at: std::path::PathBuf| at.to_str().map(String::from).ok_or(Some(Refused::Unreadable));
+                if is_svg(&file.path) {
+                    let drawn = crate::svg_picture::render_apart(&folder, &bytes).map_err(Some)?;
+                    let at = keep(&folder, &drawn.png, &format!("{}.png", file.path), !new).map_err(Some)?;
+                    Ok(Kept { path: path(at)?, declared: Some(drawn.declared) })
+                } else {
+                    // A binary file that is no picture has nothing to show, and no reason to give.
+                    let at = keep(&folder, &bytes, &file.path, !new).map_err(|_| None)?;
+                    Ok(Kept { path: path(at)?, declared: None })
+                }
             });
             let kept = read.await;
             let _ = this.update(cx, |this, cx| {
                 if let Some(r) = this.checkout.as_mut().filter(|r| r.dir == dir) {
-                    r.feed.old_loading.remove(&key);
-                    // A window open for days sees many commits: the record starts over.
-                    if r.feed.old.len() >= 512 {
-                        r.feed.old.clear();
+                    r.feed.kept_loading.remove(&key);
+                    // A window open for days sees many versions: the record starts over.
+                    if r.feed.kept.len() >= 512 {
+                        r.feed.kept.clear();
                     }
-                    r.feed.old.insert(key, kept);
+                    r.feed.kept.insert(key, kept);
                     cx.notify();
                 }
             });
@@ -949,6 +1040,7 @@ mod tests {
         assert_eq!(room((0, 0)), (1., 1.));
         // Beside an earlier version, each has half the room.
         assert_eq!(picture_box((2240, 1280), (274., 320.)).0, 274.);
+        assert!(is_svg("art/Logo.SVG") && is_svg("a.svg") && !is_svg(".svg") && !is_svg("a.svgz") && !is_svg("svg") && !is_svg("é.sv"));
     }
 
     #[test]

@@ -42,6 +42,12 @@ impl Change {
         self.fingerprint.is_some()
     }
 
+    /// The working file as the review read it, named by its content and mode: what a picture
+    /// made from it belongs to. None for a deleted file and one the app does not read.
+    pub fn version(&self) -> Option<String> {
+        self.fingerprint.filter(|sum| *sum != [0; 32]).map(|sum| sum.iter().map(|b| format!("{b:02x}")).collect())
+    }
+
     /// Why the file is read only, in the words its diff area shows; None when it can be acted on.
     /// The live `preview` and the demo both take the sentence from here.
     pub fn read_only_why(&self) -> Option<&'static str> {
@@ -582,6 +588,14 @@ pub fn previews(dir: &str, files: &[&Change]) -> Result<HashMap<String, String>>
         ensure!(expected.is_empty() && names.next() == Some(&b""[..]), "{STALE}");
     }
     Ok(patches)
+}
+
+/// A changed file's bytes in the working tree, only while it is still the file the review read:
+/// a regular file inside `dir`, opened without following a link, of at most `limit` bytes.
+pub fn working_bytes(dir: &str, file: &Change, limit: u64) -> Option<Vec<u8>> {
+    let root = File::open(dir).ok()?;
+    let (data, mode) = contents(&root, &file.path).ok()?;
+    (file.unsafe_name.is_none() && data.len() as u64 <= limit && Some(file_digest(&data, mode)) == file.fingerprint).then_some(data)
 }
 
 pub fn preview(dir: &str, file: &Change) -> Result<String> {

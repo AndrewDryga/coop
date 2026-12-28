@@ -4682,6 +4682,12 @@ pub fn artifacts(shell: &Shell, checkout: &str, files: &[Artifact], cx: &mut Con
 }
 
 pub(super) fn screenshot_tile(id: String, source: Option<gpui::ImageSource>, height: f32) -> gpui::Stateful<Div> {
+    picture_tile(id, source, height, true)
+}
+
+/// `screenshot_tile`, with or without the mark under the picture. A picture that may be partly
+/// transparent, such as an icon, goes without: the mark would show through it.
+pub(super) fn picture_tile(id: String, source: Option<gpui::ImageSource>, height: f32, mark: bool) -> gpui::Stateful<Div> {
     action(SharedString::from(id))
         .relative()
         .w_full()
@@ -4694,7 +4700,7 @@ pub(super) fn screenshot_tile(id: String, source: Option<gpui::ImageSource>, hei
         .hover(|s| s.border_color(alpha(theme::cyan(), 0.6)))
         // The mark lies under the picture: it shows while the picture loads, or when it cannot be
         // read, never an empty dark box.
-        .child(tile_mark().absolute().top_0().left_0())
+        .when(mark, |d| d.child(tile_mark().absolute().top_0().left_0()))
         // The whole picture, not a cut of its middle: a wide page's change is often at its edge.
         .when_some(source, |d, file| d.child(
             gpui::img(file)

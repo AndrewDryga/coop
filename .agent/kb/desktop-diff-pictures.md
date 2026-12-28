@@ -1,0 +1,48 @@
+---
+name: desktop-diff-pictures
+description: how the desktop app draws changed pictures and SVG files in a diff, and the limits each byte passes first
+subsystem: gui
+sources: [gui/src/picture.rs, gui/src/svg_picture.rs, gui/src/views/checkout/feed.rs, gui/src/git/checkout.rs, gui/src/housekeeping.rs]
+updated: 2026-12-27
+---
+
+Review → Uncommitted changes draws a changed picture under its "Binary file" note
+(`binary_picture`) and a changed SVG above its text diff (`svg_pictures`). Both end in
+`picture_row`, which draws files only: every version that is not a file in the project is first
+made into a file of the app's own under `~/.cache/coop-gui/diff/<hash>/`, which the daily sweep
+empties after 30 days. The window and the viewer then draw it like any picture, and the viewer's
+compare mode works on a pair unchanged.
+
+Where each version comes from:
+
+- New raster picture: the working file, through `Shell::agent_picture`, held to the checkout folder.
+- Earlier version: `Snapshot::old_bytes` reads `<head>:./<path>` with `git cat-file blob` through
+  the trusted reader, capped at `picture::MAX_FILE`. `picture::keep` measures it (kind, pixels,
+  frames) before it is written. The file is named `before-<name>` or `after-<name>`, which the
+  viewer reads as the sides of a pair.
+- SVG, both versions: `checkout::working_bytes` (only while the file is still the one the review
+  read) or `old_bytes`, then `svg_picture::render_apart`, then `picture::keep` on the PNG.
+
+Kept pictures are looked up by `Review::kept_key`: the base commit for the earlier version, the
+working file's fingerprint for the new one, plus the path. A row asks for a missing version
+through `Feed::kept_wanted`; `load_kept` reads it off the window's thread, two at a time.
+
+Traps:
+
+- An SVG is untrusted. Never hand one to `gpui::img` or `gpui::svg` by path: GPUI parses with
+  usvg's default options, which open any local path an `<image href>` names and unpack a
+  compressed file of any size. `svg_picture::render` refuses both and takes an embedded picture
+  only through `picture::measure`.
+- The SVG is rendered in a child process (this program started with `--render-svg`, no
+  environment, stopped after 5 seconds), because nesting can make rendering run without end.
+  `cargo test` cannot exercise the child: the test binary is not the app. Check it with a `--shot`.
+- `screenshot_tile` puts a mark under the picture, which shows through a transparent picture.
+  Diff pictures use `picture_tile` without the mark.
+- Screenshot mode waits for these pictures through `Shell::checkout_pictures_late`; a new async
+  picture source must be counted there or the shot is taken before it loads.
+- Commit, fork and branch diffs do not draw pictures yet. A fork's objects are in the fork's own
+  copy, and the app never runs Git in a fork folder.
+
+## Changelog
+
+- 2026-12-27: created with the picture, earlier version, ICO and BMP, and SVG work.
