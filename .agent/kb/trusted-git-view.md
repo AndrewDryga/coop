@@ -593,7 +593,10 @@ named helpers with the 1 MiB reader before offering or applying a
 proposal. Services keep their streaming baseline for larger bundles.
 
 The live watcher checks the two independent Git views in parallel at each
-barrier. After a transfer it can update the destination stamp only from a
+barrier. Each view pins HEAD and refs before reading the tip and replacement
+refs concurrently. An editor can reuse the parse of identical Git config
+bytes. It still reads each file and checks both indexes for every transfer.
+After a transfer the watcher updates the destination stamp only from a
 fresh read matching the saved digest and mode. Keep the sender's stamp so a
 concurrent save there schedules the next scan. A post-rename stat alone can
 hide a second edit of the same size.
@@ -645,6 +648,8 @@ resolves includes. Only the guest Git sees all three layers together. Keep this 
 after relay selection and before launching the workload, with diagnostics on stderr and no values.
 
 ## Changelog
+
+- 2026-12-28 — Measured both directions of ACP sync with a staged draft. Checked that the draft survives further saves before either side commits.
 
 - 2026-12-28 — Reproduced a failed Zed reload after two test runs wrote hidden logs. Kept the same checkout across these writes.
 - 2026-12-27 — Traced alternating Zed saves through the live watcher and removed the second delay after consecutive editor transfers.

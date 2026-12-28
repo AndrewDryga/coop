@@ -248,7 +248,13 @@ func TestEditorLiveSaves(t *testing.T) {
 	putHostFile(t, host, "source", "my draft", 0644)
 	await(work, "my draft")
 	localFixtureGit(t, host, "add", "source")
+	putHostFile(t, host, "source", "newer local edit", 0644)
+	await(work, "newer local edit")
 	putHostFile(t, work, "source", "polished", 0644)
+	await(host, "polished")
+	if localFixtureGit(t, host, "show", ":source") != "my draft" {
+		t.Fatal("exchanging saves changed the staged draft")
+	}
 	localFixtureGit(t, work, "commit", "-qm", "polish", "--only", "source")
 	// Include a save made after the commit, regardless of watcher timing.
 	putHostFile(t, work, "source", "final", 0644)

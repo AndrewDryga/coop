@@ -18,6 +18,7 @@ type filesystemInventory struct {
 	shares  *checkShares
 	objects map[string]filesystemObject
 	paths   []string
+	sorted  []string
 	// hostRules is claudeHostFiles' answer for this census, once asked.
 	hostRules    *claudeRules
 	gateCheckout *GateCheckout
@@ -95,6 +96,7 @@ func inventoryFilesystem(root string, fullMetadata bool) (*filesystemInventory, 
 				emit(r)
 				return
 			}
+			r.entries = make([]entry, 0, len(entries))
 			for _, d := range entries {
 				rel := d.Name()
 				if dir != "." {
@@ -126,7 +128,12 @@ func inventoryFilesystem(root string, fullMetadata bool) (*filesystemInventory, 
 			}
 		}
 	}
-	for range min(8, runtime.GOMAXPROCS(0)) {
+	limit := 8
+	if runtime.GOOS == "darwin" {
+		// Concurrent opens contend on APFS, especially for many small directories.
+		limit = 5
+	}
+	for range min(limit, runtime.GOMAXPROCS(0)) {
 		workers.Go(func() {
 			for dir := range jobs {
 				readDirectory(dir)

@@ -562,7 +562,13 @@ func observeBase(ctx context.Context, repo string, paths []string, linkedConfig 
 		_ = enc.Encode([]any{err == nil, data})
 	}
 	env := view.observationEnv(IndependentGitEnv())
+	// Both readers operate on the same private copy of HEAD and refs.
+	var refs sync.WaitGroup
+	var digest [sha256.Size]byte
+	var digestErr error
+	refs.Go(func() { digest, digestErr = replacementDigest(ctx, repo, env) })
 	tip, err := TrustedGitCommand(ctx, repo, env, "rev-parse", "--verify", "--quiet", "HEAD").Output()
+	refs.Wait()
 	if err != nil {
 		// A symbolic HEAD in a new repository can still have staged files.
 		var exit *exec.ExitError
@@ -587,9 +593,8 @@ func observeBase(ctx context.Context, repo string, paths []string, linkedConfig 
 	// Our commands ignore replacements. A host tool can see different
 	// contents under an unchanged object ID. Bind logical replacements
 	// only, so packing refs and creating unrelated tags stay invisible.
-	digest, err := replacementDigest(ctx, repo, env)
-	if err != nil {
-		return "", err
+	if digestErr != nil {
+		return "", digestErr
 	}
 	if digest != sha256.Sum256(nil) {
 		_ = enc.Encode([]any{"replacements", digest[:]})

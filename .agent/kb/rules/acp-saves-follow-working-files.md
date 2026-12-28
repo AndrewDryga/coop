@@ -12,7 +12,8 @@ updated: 2026-12-28
 Use the last shared file content and mode to decide which side changed.
 Staging a draft or committing a save before the next scan must leave
 later saves visible. Preserve both versions on overlapping edits and
-keep Git publication separate from file sync.
+keep Git publication separate from file sync. Leave each index untouched.
+Unstaging loses the user's selected version when the working file differs.
 
 Test saves in both directions through the editor's actual executable.
 Check consecutive replies as well as the first save after an idle period.
@@ -23,6 +24,8 @@ connected. A new link outside that folder still needs a sharing check.
 withheld the agent's next save because the index had changed.
 
 ## Changelog
+
+- 2026-12-28 — Checked host and sandbox staging, ordinary saves and publication. Added a round trip before the private commit and checked the host index immediately.
 
 - 2026-12-28 — Checked reconnect, spare reuse and approval recovery. Hidden test logs changed the sharing fingerprint even though access stayed the same.
 - 2026-12-27 — Checked the installed Zed command and the separate desktop bundle. Confirmed a local build alone leaves the old watcher running. Kept the longer backoff for non-editor workloads and idle scans.

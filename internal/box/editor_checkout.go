@@ -35,6 +35,9 @@ func OpenEditorCheckout(cfg *config.Config, rt runtime.Runtime, spec RunSpec, ke
 	if !editorKind(spec.ActivityKind) || spec.ActivitySession == "" || spec.Ctx == nil {
 		return nil, ErrHostFilesChanged
 	}
+	// Both sides repeatedly parse their own Git config during live saves.
+	// Share only the parse of identical bytes for this editor's lifetime.
+	spec.Ctx = forkspace.WithConfigRecords(spec.Ctx)
 	active := spec.ActivitySession
 	var checkpoint SessionCheckpoint
 	if key != "" {

@@ -174,6 +174,7 @@ type filesystemSnapshot struct {
 	objects     map[string]filesystemObject
 	protected   map[fileIdentity]uint32
 	origins     rememberedHidden
+	sorted      []string // lexical order for this source inventory only
 	// hostFiles are the objects Claude Code protection labelled (claudeHostFiles), under any name,
 	// claudePaths the names it labelled them by, and claudeUnread the settings commands it could
 	// not read. claude is set when that protection applies to
@@ -303,6 +304,7 @@ func (scope snapshotScope) capture(root string, profile fsfilter.Profile, grants
 	slices.SortFunc(s.policy.Entries, func(a, b fsfilter.Entry) int { return strings.Compare(a.Path, b.Path) })
 	slices.Sort(s.policy.Grants)
 	if scope.sourceOnly {
+		s.sorted = inventory.sorted
 		err = s.policy.ValidateSource()
 	} else {
 		_, err = s.policy.Compile(1)
@@ -360,9 +362,11 @@ func filesystemNamedFlags(root string, inventory *filesystemInventory, before re
 					if err != nil {
 						return nil, err
 					}
+					// ignoredHidden exempts the task tree unconditionally. Its
+					// own policy, secret names, user rules and aliases still apply.
 					if hidden || foldedSecretName(name, profile) {
 						f |= fsfilter.Secret
-					} else if ignored.private(rel, directory, profile) {
+					} else if !strings.HasPrefix(rel, ".agent/tasks/") && ignored.private(rel, directory, profile) {
 						if directory && !moved && f&fsfilter.Secret == 0 {
 							f |= fsfilter.LocalFolder
 						}

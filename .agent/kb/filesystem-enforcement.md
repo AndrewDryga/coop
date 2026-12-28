@@ -3,7 +3,7 @@ name: filesystem-enforcement
 description: APFS (Mac) and ext4/xfs (Linux) Docker admissions enforce secret objects and Unicode path rules with packaged BPF hooks, guarded execution and durable cleanup custody; systemd slices under Docker's systemd cgroup driver
 subsystem: box
 sources: [internal/box/source_watch.go, internal/box/source_events_darwin.go, internal/box/source_events_linux.go, internal/runtime/mounts.go, internal/runtime/docker_volume.go, internal/box/service_workspace_volume_test.go, internal/box/service_bind_sources.go, internal/forkspace/module_snapshot.go, internal/box/session_module_test.go, internal/box/session_boundaries_live_test.go, internal/box/session_publication.go, internal/forkspace/gitfsck.go, internal/box/build-module-git.sh, internal/box/docker_gate_live_test.go, internal/box/private_folders_live_test.go, internal/box/isolated_cache_live_test.go, internal/box/serviceimages.go, internal/box/serviceapproval.go, internal/box/serviceshadow.go, internal/box/filtered_services.go, internal/box/services.go, internal/box/ignored_hidden.go, internal/box/ignored_patterns.go, internal/box/ignored_share.go, internal/fsfilter/ignored.go, internal/box/hostfiles_recovery.go, internal/box/hostfiles_parents.go, internal/box/hostfiles_helpers.go, internal/box/hostfiles_writers.go, internal/box/desktop_brief.go, gui/src/brief.rs, gui/src/acp.rs, internal/hostsurface/codex.go, internal/box/testdata/filesystem_codex_host_files.py, internal/box/apple_services.go, internal/box/apple_admission.go, internal/box/service_observation.go, internal/cli/tempreap.go, internal/cli/net_approve.go, internal/box/caseapproval.go, internal/box/run.go, internal/box/filesystem.go, internal/box/filesystem_controller.go, internal/fsfilter/controller.go, internal/fsfilter/assets/shared.h, cmd/coop-fs/controller_linux.go, internal/box/filesystem_controller_live_test.go, internal/box/filesystem_cleanup_live_test.go, internal/box/filesystem_cleanup_live.go, internal/box/filesystem_provider_live.go, internal/box/filesystem_diagnostics.go, internal/box/filesystem_snapshot.go, internal/box/testdata/filesystem_git_metadata.py, internal/box/gitenv.go, internal/box/mounts.go, internal/box/launch_sections.go, internal/box/filesystem_walk.go, internal/box/filesystem_execution.go, internal/box/filesystem_services.go, internal/box/filesystem_recover.go, internal/box/filesystem_probe.go, internal/box/hidden_files.go, internal/fsfilter/policy.go, internal/fsfilter/unicode.go, internal/fsfilter/protocol.go, internal/fsfilter/assets/filter.c, internal/fsfilter/assets/loader.c, internal/fsimage/image.go, internal/fsimage/Dockerfile, cmd/coop-fs/main_linux.go, cmd/coop-fs/admit_linux.go, internal/cli/doctor.go, internal/box/filesystem_live_test.go, internal/box/filesystem_partial_live_test.go, internal/box/filesystem_preload_live_test.go, internal/box/filesystem_normalizer_live_test.go, internal/box/testdata/filesystem_normalizer_fixture.c, internal/box/testdata/filesystem_late_modes.py, internal/box/testdata/filesystem_late_links.py, internal/runtime/docker_image.go, internal/runtime/docker_lifecycle.go, internal/runtime/docker_execution.go, internal/box/filesystem_cgroups.go, internal/box/filesystem_profile_linux.go, internal/systemdbus/systemdbus.go, cmd/coop-fs/slices_linux.go, internal/runtime/selinux.go, internal/box/filesystem_apparmor.go, internal/fsfilter/apparmor.go, cmd/coop-fs/apparmor_linux.go, internal/cli/setup_cmd.go, internal/box/hostfiles_policy.go, internal/box/hostfiles.go, internal/box/hostfiles_displaced.go, internal/hostsurface/claude.go, internal/cli/host_files_approve.go, internal/box/testdata/filesystem_claude_host_files.py, internal/box/hostfiles_git.go, internal/hostsurface/git.go, internal/box/testdata/filesystem_git_host_files.py, internal/box/testdata/filesystem_git_settings.py, internal/box/gitsettings.go, internal/box/gitmount.go, internal/box/service_git_mount.go, internal/box/service_git_store.go, internal/box/service_git_recovery.go, internal/box/service_git_reuse.go, internal/forkspace/service_git.go, internal/forkspace/gitcommand.go, internal/forkspace/gitfacts.go, internal/box/gitchanges.go, internal/box/hookfolder.go, internal/forkspace/hooksfolder.go, internal/box/testdata/filesystem_hook_folder.py, internal/box/worker_draft.go, internal/box/gate_checkout.go, internal/forkspace/state.go, internal/forkspace/state_root.go, internal/forkspace/worker_policies.go, internal/runfiles/cleanup.go]
-updated: 2026-12-27
+updated: 2026-12-28
 ---
 
 ## Selection and policy
@@ -140,7 +140,9 @@ is revoked. The helper descriptor limit covers the accepted 100,000 pinned objec
 map/program/root descriptors; Docker defaults must not silently lower that policy limit.
 Final pre-execution revalidation remains fresh.
 
-Inventory uses at most eight directory workers, bounded read batches and one million entries.
+Inventory uses at most five directory workers on macOS and eight on Linux.
+More concurrent opens slowed down scans of many small directories on APFS.
+Read batches stay bounded and the inventory limit is one million entries.
 Each opened directory must match its discovered identity. No symlink is followed, no hidden or
 `.git` subtree is omitted, and cross-device directories fail. The coordinator owns the resulting
 map and restores WalkDir ordering before policy classification. A complete fresh inventory lets
@@ -964,7 +966,8 @@ Traps:
   come before a sibling such as `hooks.json` or `hooks-old`. `hostFileTree.child` and `subtree`
   searched it as sorted text, so such a sibling (`.claude-old` beside `.claude` is enough) made
   the protected files read as absent and left them unflagged. They now search a sorted copy
-  (`hostFileTree.paths`); `TestFilesystemSnapshotFindsProtectedFilesBesideSimilarNames` pins it.
+  (`hostFileTree.paths`) shared with the source rules for that inventory alone.
+  `TestFilesystemSnapshotFindsProtectedFilesBesideSimilarNames` pins it.
 - Codex keeps a trust hash per hook (`hook_hash` over the event, matcher and command), so a
   changed hook command reads as untrusted to a Codex that does not bypass hook trust. The script
   a trusted command names, an MCP server's command and the rules have no such check.
@@ -1530,6 +1533,10 @@ driver options to rewrite and no changed volume definition to prompt about.
 Check the exact target inside a real service, including a second session.
 
 ## Changelog
+
+- 2026-12-28 — Measured live saves on a project with 100,000 entries. Skipped
+  repeated Git-ignore matching under the queue's existing exception. Verified
+  secret names, explicit rules, hardlinks and neighboring folders.
 
 - 2026-12-27 — Verified the grouped ignore walk and ownership hook load on
   Debian 6.12.117 and the native attribute hooks on newer guests.

@@ -70,7 +70,6 @@ type hostFileTree struct {
 	inventory *filesystemInventory
 	profile   fsfilter.Profile
 	children  map[string]map[string]string
-	sorted    []string
 }
 
 // paths is the inventory's paths in the order of their text, in which everything below a folder
@@ -78,10 +77,11 @@ type hostFileTree struct {
 // right after it, before a sibling such as hooks.json or hooks-old, which as text sorts between
 // hooks and hooks/x.
 func (t *hostFileTree) paths() []string {
-	if t.sorted == nil {
-		t.sorted = slices.Sorted(slices.Values(t.inventory.paths))
+	if t.inventory.sorted == nil {
+		t.inventory.sorted = slices.Clone(t.inventory.paths)
+		slices.Sort(t.inventory.sorted)
 	}
-	return t.sorted
+	return t.inventory.sorted
 }
 
 // child is the path of dir's entry that the disk opens as name, and whether it exists.

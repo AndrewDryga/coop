@@ -61,8 +61,12 @@ func sourceRules(s *filesystemSnapshot, private []string) (sourcePolicy, error) 
 	p.review, p.private = map[string]bool{}, map[string]bool{}
 	// Tracked hook folders are editable inside the private checkout.
 	// Include them here even when mount policy needs no generated copy.
-	inventory := &filesystemInventory{objects: s.objects, paths: slices.Sorted(maps.Keys(s.objects))}
-	tree := &hostFileTree{root: s.root, inventory: inventory, sorted: inventory.paths, profile: p.profile, children: map[string]map[string]string{}}
+	paths := s.sorted
+	if len(paths) != len(s.objects) {
+		paths = slices.Sorted(maps.Keys(s.objects))
+	}
+	inventory := &filesystemInventory{objects: s.objects, paths: paths, sorted: paths}
+	tree := &hostFileTree{root: s.root, inventory: inventory, profile: p.profile, children: map[string]map[string]string{}}
 	var inputs activationInputs
 	named := readGitTargets(tree)
 	rules := activationRules(tree, named, &inputs)

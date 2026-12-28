@@ -58,7 +58,9 @@ func TestIgnoredHiddenCheckout(t *testing.T) {
 	pinHome(t)
 	repo, git := gitrepo.New(t)
 	for name, data := range map[string]string{
-		".gitignore":            ".vscode/*.json\n!.vscode/open.json\n.private/\n*.local\n.agent/tasks/*\n",
+		".gitignore":            ".vscode/*.json\n!.vscode/open.json\n.private/\n*.local\n.agent/tasks/*\n.agent/tasks-old/\n",
+		".agent/tasks/run/.env": "secret", ".agent/tasks-old/log": "local",
+		".agent/tasks/run/.coopignore": "private.log\n", ".agent/tasks/run/private.log": "private",
 		".vscode/settings.json": "versioned", ".vscode/tasks.json": "personal", ".vscode/open.json": "reviewable",
 		"src/.gitignore":     ".zed/*.json\n!.zed/keep.json\n",
 		"src/.zed/user.json": "local", "src/.zed/keep.json": "editor", ".private/file": "personal", ".test.local": "hidden", "out.local": "build", ".agent/tasks/README.md": "queue",
@@ -76,12 +78,15 @@ func TestIgnoredHiddenCheckout(t *testing.T) {
 	if err := os.Link(filepath.Join(repo, ".vscode/tasks.json"), filepath.Join(repo, "alias")); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.Link(filepath.Join(repo, ".agent/tasks/run/.env"), filepath.Join(repo, "task-alias")); err != nil {
+		t.Fatal(err)
+	}
 	snapshot, err := captureFilesystemSnapshot(repo, fsfilter.Profile{}, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	hidden := snapshot.secretPaths()
-	for _, name := range []string{".vscode/tasks.json", "alias", "src/.zed/user.json", ".private", ".test.local"} {
+	for _, name := range []string{".vscode/tasks.json", "alias", "src/.zed/user.json", ".private", ".test.local", ".agent/tasks/run/.env", "task-alias", ".agent/tasks/run/private.log", ".agent/tasks-old/log"} {
 		if !hidden[name] {
 			t.Errorf("host file %s is visible", name)
 		}
