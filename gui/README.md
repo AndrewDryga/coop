@@ -1428,7 +1428,9 @@ The first build compiles about 400 crates and writes about 1.5 GB to `gui/target
 From the repository root, run `make readme-shots` on a Retina Mac with `jq` and
 at least 1600 × 980 points available. It builds the app, renders the views with
 sample projects in a temporary home and checks every frame before replacing
-the gallery in `.github/assets/`. Review the images and captions together.
+the gallery in `.github/assets/`. Each filename includes part of the image's
+checksum. The script updates both README links when an image changes so
+open previews load the new file. Review the images and captions together.
 Check that the open task shows the agent conversation and that Screens shows
 all four pairs. Compare should highlight changes in the website link preview.
 

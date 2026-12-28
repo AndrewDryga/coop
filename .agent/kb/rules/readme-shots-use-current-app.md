@@ -27,9 +27,14 @@ Check before release and when refreshing the gallery. The check detects changed
 inputs, replaced images and missing full-size links. Open each image to confirm
 the intended view, controls and caption. Verify every before and after
 thumbnail in Screens. A placeholder can pass a size and checksum check.
+Give changed images new paths. Check both the embedded image and its
+full-size link in an already open preview.
 
 ## Changelog
 
+- 2026-12-28 — Zed still showed three approvals after the new Overview
+  reached disk. Checked all eleven linked views and their full-size targets.
+  Only the gallery uses these paths. The avatar keeps its public name.
 - 2026-12-28 — The owner flagged repeated approval requests and clipped text.
   Checked the same requests in Needs you and Network and followed the search
   fork to its account. `make desktop-unit` checks that a fork review fits in
