@@ -426,10 +426,26 @@ type forkJSONPhases struct {
 	Blocked    int `json:"blocked"`
 }
 
-// forkBranch / forkUpdatedAt read a fork's state for `coop fork ls`.
-// They run against an agent-controlled tree (post-work), so they use the hardened
-// helpers — `diff`/`log` would otherwise fire a planted core.fsmonitor or diff.external.
-func forkBranch(ws string) string { return forkspace.GitOut(ws, "rev-parse", "--abbrev-ref", "HEAD") }
+// forkWorkTree reads the branch a fork is on, as gitBranch names it, and whether gitDirty finds
+// uncommitted work there, in one Git call. It runs against an agent-controlled tree (post-work), so
+// it uses the hardened helpers: a plain status would fire a planted core.fsmonitor.
+func forkWorkTree(ws string) (branch string, dirty bool) {
+	out := forkspace.GitOut(ws, "status", "--porcelain=v2", "--branch", "--no-ahead-behind")
+	if out == "" {
+		return gitBranch(ws), false // no status, as with a damaged index, still leaves the branch to name
+	}
+	for line := range strings.SplitSeq(out, "\n") {
+		if name, ok := strings.CutPrefix(line, "# branch.head "); ok {
+			branch = name
+		} else if !strings.HasPrefix(line, "# ") {
+			dirty = true
+		}
+	}
+	if branch == "(detached)" {
+		branch = "HEAD"
+	}
+	return branch, dirty
+}
 
 // forkUpdated is when a fork last did something, as the listing says it.
 func forkUpdated(at time.Time) string {
@@ -439,7 +455,8 @@ func forkUpdated(at time.Time) string {
 	return ui.Ago(at)
 }
 
-func forkUpdatedAt(repo, ws string) time.Time {
+// forkUpdatedAt is that time; base is the project's HEAD.
+func forkUpdatedAt(repo, base, ws string) time.Time {
 	// Show the fork's OWN latest activity. A fresh fork has no commit, so `git log -1` would report
 	// the base commit it inherited from the clone — misreading a seconds-old fork as hours/days stale
 	// (and a truly idle fork as fresh). So its own commits count only beyond the base, and so does the
@@ -453,7 +470,7 @@ func forkUpdatedAt(repo, ws string) time.Time {
 			latest = at
 		}
 	}
-	if base := forkspace.GitOut(repo, "rev-parse", "HEAD"); base != "" {
+	if base != "" {
 		if n := forkspace.GitOut(ws, "rev-list", "--count", base+"..HEAD"); n != "" && n != "0" {
 			if at, err := strconv.ParseInt(forkspace.GitOut(ws, "log", "-1", "--format=%ct"), 10, 64); err == nil {
 				later(time.Unix(at, 0))

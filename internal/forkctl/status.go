@@ -61,13 +61,14 @@ const forkReaders = 8
 // side by side.
 func (c *Control) gatherForkStatuses(repo string, names []string, projectSnapshot tasks.ProjectSnapshot) []forkStatus {
 	statuses := make([]forkStatus, len(names))
+	head := forkspace.GitOut(repo, "rev-parse", "HEAD")
 	slots := make(chan struct{}, forkReaders)
 	var wg sync.WaitGroup
 	for i, name := range names {
 		wg.Go(func() {
 			slots <- struct{}{}
 			defer func() { <-slots }()
-			statuses[i] = c.gatherForkStatus(repo, name, projectSnapshot)
+			statuses[i] = c.gatherForkStatusOver(repo, head, name, projectSnapshot)
 		})
 	}
 	wg.Wait()
@@ -75,10 +76,15 @@ func (c *Control) gatherForkStatuses(repo string, names []string, projectSnapsho
 }
 
 // gatherForkStatus reads one fork's state. Git runs through the hardened fork helpers
-// because the tree is agent-controlled (see forkBranch/forkUpdated for why). projectSnapshot is
+// because the tree is agent-controlled (see forkWorkTree for why). projectSnapshot is
 // the caller's one read of the project: it walks every task in the queue, so a listing reads it
 // once for all its forks.
 func (c *Control) gatherForkStatus(repo, name string, projectSnapshot tasks.ProjectSnapshot) forkStatus {
+	return c.gatherForkStatusOver(repo, forkspace.GitOut(repo, "rev-parse", "HEAD"), name, projectSnapshot)
+}
+
+// gatherForkStatusOver is gatherForkStatus with the project's HEAD, which a listing reads once.
+func (c *Control) gatherForkStatusOver(repo, head, name string, projectSnapshot tasks.ProjectSnapshot) forkStatus {
 	ws := forkspace.Workspace(repo, name)
 	gone := forkspace.WorkspaceGone(repo, name)
 	// The saved target, so the listing names the account and model the fork runs, not only its provider.
@@ -202,12 +208,13 @@ func (c *Control) gatherForkStatus(repo, name string, projectSnapshot tasks.Proj
 	if err != nil {
 		problems = append(problems, "cost: "+err.Error())
 	}
-	updatedAt := forkUpdatedAt(repo, ws)
+	updatedAt := forkUpdatedAt(repo, head, ws)
+	branch, dirty := forkWorkTree(ws)
 	launchWait, launchWaiting := forkspace.LaunchWaits(repo, name)
 	return forkStatus{
 		Name:                name,
 		Agent:               agent,
-		Branch:              forkBranch(ws),
+		Branch:              branch,
 		Updated:             forkUpdated(updatedAt),
 		UpdatedAt:           updatedAt,
 		Running:             running,
@@ -227,7 +234,7 @@ func (c *Control) gatherForkStatus(repo, name string, projectSnapshot tasks.Proj
 		Landing:             landing,
 		Ins:                 ins,
 		Del:                 del,
-		Dirty:               gitDirty(ws),
+		Dirty:               dirty,
 		PartlyRemoved:       gone && generationErr == nil && hasIdentity, // forkspace.PartlyRemoved, from the reads above
 		Isolated:            isolated,
 		Counts:              counts,

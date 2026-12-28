@@ -155,6 +155,42 @@ func TestForkStatusesKeepTheOrderOfTheirNames(t *testing.T) {
 	}
 }
 
+// The listing reads a fork's branch and whether it has uncommitted work in one Git call. In every
+// state a fork's folder can be in, the answer is the one the two separate reads give.
+func TestForkWorkTreeMatchesTheSeparateReads(t *testing.T) {
+	ws := initRepo(t)
+	git(t, ws, "checkout", "-qb", "feature/ünï")
+	check := func(state, wantBranch string, wantDirty bool) {
+		t.Helper()
+		branch, dirty := forkWorkTree(ws)
+		if branch != wantBranch || dirty != wantDirty {
+			t.Errorf("%s: branch %q dirty %v, want %q %v", state, branch, dirty, wantBranch, wantDirty)
+		}
+		if one, two := gitBranch(ws), gitDirty(ws); branch != one || dirty != two {
+			t.Errorf("%s: branch %q dirty %v, but the separate reads say %q %v", state, branch, dirty, one, two)
+		}
+	}
+	check("clean", "feature/ünï", false)
+	note := filepath.Join(ws, "# a new file")
+	if err := os.WriteFile(note, []byte("x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	check("untracked file", "feature/ünï", true)
+	git(t, ws, "add", "-A")
+	check("staged file", "feature/ünï", true)
+	git(t, ws, "commit", "-qm", "note")
+	git(t, ws, "checkout", "-q", "--detach")
+	check("detached", "HEAD", false)
+	if err := os.WriteFile(filepath.Join(ws, ".git", "index"), []byte("damaged"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	check("damaged index", "HEAD", false)
+	if err := os.RemoveAll(ws); err != nil {
+		t.Fatal(err)
+	}
+	check("folder gone", "", false)
+}
+
 // A background loop that a coop on another operating system started, as one in a Linux container
 // sharing this folder with macOS, is recorded with a pid this kernel cannot check, whether that pid
 // is missing here or belongs to a process here. The listing called such a record a cleanup, pointing
