@@ -23,11 +23,11 @@ import (
 // refspec also matches tags, and a destination refspec follows symbolic refs.
 // A rebase can move the review branch backwards, but only from the tip we saw.
 func gitFetchInto(repo, ws, name string) error {
-	if err := requireForkBranch(ws, name); err != nil {
-		return err
-	}
 	tip, err := reviewForkTip(ws, name)
 	if err != nil {
+		if refusal := requireForkBranch(ws, name); refusal != nil {
+			return refusal
+		}
 		return err
 	}
 	ref := "refs/heads/review/" + name
@@ -35,7 +35,7 @@ func gitFetchInto(repo, ws, name string) error {
 	if err != nil {
 		return err
 	}
-	ctx := context.Background()
+	ctx := observeContext
 	if err := forkspace.GitFetchPinnedContext(ctx, ws, repo, tip); err != nil {
 		return err
 	}

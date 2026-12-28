@@ -1243,21 +1243,13 @@ func (e *rebaseFailedError) Error() string {
 
 // leftoverRebaseState returns the state directory of an unfinished rebase in ws, or "". Git keeps it
 // in the worktree's own git dir — rebase-merge for the default backend, rebase-apply for the am one —
-// and --git-path resolves either, in a plain clone as in a linked worktree.
+// and --git-path resolves it, in a plain clone as in a linked worktree.
 func leftoverRebaseState(ws string) string {
-	for _, dir := range []string{"rebase-merge", "rebase-apply"} {
-		path := forkspace.GitOut(ws, "rev-parse", "--git-path", dir)
-		if path == "" {
-			continue
-		}
-		if !filepath.IsAbs(path) {
-			path = filepath.Join(ws, path)
-		}
-		if pathExists(path) {
-			return path
-		}
+	path := forkspace.GitOut(ws, "rev-parse", "--git-path", "rebase-merge")
+	if path != "" && !filepath.IsAbs(path) {
+		path = filepath.Join(ws, path)
 	}
-	return ""
+	return rebaseStateAt(path)
 }
 
 // untrustedRebaseState is rebase state sitting in the fork's OWN git dir rather than coop's
@@ -1265,12 +1257,21 @@ func leftoverRebaseState(ws string) string {
 // an abort checks files out with that git dir's config, which is exactly what the view exists to
 // keep off the host. It is named so the human can finish it by hand.
 func untrustedRebaseState(ws string) string {
-	for _, dir := range []string{"rebase-merge", "rebase-apply"} {
-		out, err := forkspace.GitRefCommand(context.Background(), ws, "rev-parse", "--path-format=absolute", "--git-path", dir).Output()
-		if err != nil {
-			continue
-		}
-		if path := strings.TrimSpace(string(out)); path != "" && pathExists(path) {
+	out, err := forkspace.GitRefCommand(context.Background(), ws, "rev-parse", "--path-format=absolute", "--git-path", "rebase-merge").Output()
+	if err != nil {
+		return ""
+	}
+	return rebaseStateAt(strings.TrimSpace(string(out)))
+}
+
+// rebaseStateAt is the rebase state directory that exists: merge, the path of rebase-merge, or the
+// rebase-apply Git keeps beside it.
+func rebaseStateAt(merge string) string {
+	if merge == "" {
+		return ""
+	}
+	for _, path := range []string{merge, filepath.Join(filepath.Dir(merge), "rebase-apply")} {
+		if pathExists(path) {
 			return path
 		}
 	}

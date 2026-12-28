@@ -1,7 +1,6 @@
 package forkctl
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -52,7 +51,7 @@ func unlandedRefs(repo, ws, landed string) ([]string, error) {
 		return nil, fmt.Errorf("list the fork's branches: %w", err)
 	}
 	var work []string
-	merged := map[string]bool{}
+	merged := map[string]bool{landed: true}
 	for line := range strings.SplitSeq(out, "\n") {
 		sha, ref, ok := strings.Cut(line, " ")
 		if !ok {
@@ -89,8 +88,7 @@ func unpublishedSubmodules(repo, ws string, depth int) ([]string, error) {
 	if depth > 16 {
 		return nil, errors.New("too many nested submodules")
 	}
-	ctx := context.Background()
-	links, err := forkspace.IndexedGitlinks(ctx, ws)
+	links, err := forkspace.IndexedGitlinks(observeContext, ws)
 	if err != nil {
 		return nil, fmt.Errorf("list the fork's submodules: %w", err)
 	}
