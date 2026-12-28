@@ -35,12 +35,21 @@ func TestToolchainsReadOtherVersionFiles(t *testing.T) {
 			[]string{"pnpm: pnpm 9.15.0 (package.json pnpm 9.15.0)"}},
 		"Yarn":                         {map[string]string{"package.json": `{"packageManager":"yarn@4.5.3"}`}, []string{"Yarn: yarn 4.5.3 (package.json yarn 4.5.3)"}},
 		"a lock file alone":            {map[string]string{"package.json": "{}", "yarn.lock": ""}, []string{"Yarn: yarn <version>"}},
+		"Bun":                          {map[string]string{"package.json": `{"packageManager":"bun@1.3.2"}`, "bun.lock": ""}, []string{"Bun: bun 1.3.2 (package.json bun 1.3.2)"}},
+		"Bun's older lock file":        {map[string]string{"package.json": "{}", "bun.lockb": ""}, []string{"Bun: bun <version>"}},
+		"mise in its own folder":       {map[string]string{"mise/config.toml": "[tools]\nnode = \"20.11.1\"\n"}, []string{"Node.js 20.11.1: nodejs 20.11.1 (mise/config.toml nodejs 20.11.1)"}},
+		"mise in a hidden folder":      {map[string]string{".mise/config.toml": "[tools]\nnode = \"20.11.1\"\n"}, []string{"Node.js 20.11.1: nodejs 20.11.1 (.mise/config.toml nodejs 20.11.1)"}},
+		"mise in .config":              {map[string]string{"mise": "a script", ".config/mise.toml": "[tools]\nbun = \"1.3.2\"\n"}, []string{"Bun: bun 1.3.2 (.config/mise.toml bun 1.3.2)"}},
+		"the root mise file first":     {map[string]string{"mise.toml": "[tools]\n", ".config/mise/config.toml": "[tools]\nbun = \"1.3.2\"\n"}, nil},
 		"npm":                          {map[string]string{"package.json": `{"packageManager":"npm@11.0.0"}`, "package-lock.json": ""}, nil},
 		"a package manager to pin":     {map[string]string{"package.json": `{"packageManager":"pnpm@9.15.0; touch x"}`}, nil},
 		"pnpm on the person's machine": {map[string]string{"pnpm-lock.yaml": "", ".tool-versions": "pnpm system\n"}, []string{"pnpm: pnpm <version> [pnpm system]"}},
 	} {
 		dir := t.TempDir()
 		for file, body := range tc.files {
+			if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, file)), 0o755); err != nil {
+				t.Fatal(err)
+			}
 			if err := os.WriteFile(filepath.Join(dir, file), []byte(body), 0o644); err != nil {
 				t.Fatal(err)
 			}
@@ -88,6 +97,81 @@ func TestMiseLeftovers(t *testing.T) {
 		}
 		if _, tools, unreadable := MiseLeftovers(dir, Toolchains(dir, DetectStacks(dir))); !slices.Equal(tools, tc.tools) || unreadable != tc.unreadable {
 			t.Errorf("%s: leftovers %q, unreadable %v, want %q, %v", name, tools, unreadable, tc.tools, tc.unreadable)
+		}
+	}
+}
+
+// A Node.js version file that says something co:op cannot place is reported, unless .tool-versions
+// decides the version. A name for a current release is not: the box has one.
+func TestUnknownNodeVersion(t *testing.T) {
+	for name, tc := range map[string]struct {
+		files map[string]string
+		want  string
+	}{
+		"a range":           {map[string]string{".nvmrc": ">=18 <21\n"}, ".nvmrc >=18 <21"},
+		"node-version":      {map[string]string{".node-version": "^20\n"}, ".node-version ^20"},
+		"long":              {map[string]string{".nvmrc": strings.Repeat("x", 100)}, ".nvmrc " + strings.Repeat("x", 64) + "…"},
+		"current":           {map[string]string{".nvmrc": "lts/*\n", ".node-version": "^20\n"}, ""},
+		"a version":         {map[string]string{".nvmrc": "v20\n"}, ""},
+		"decided elsewhere": {map[string]string{".nvmrc": ">=18\n", ".tool-versions": "node 20.11.1\n"}, ""},
+		"no file":           {nil, ""},
+	} {
+		dir := t.TempDir()
+		for file, body := range tc.files {
+			if err := os.WriteFile(filepath.Join(dir, file), []byte(body), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		got := UnknownNodeVersion(dir)
+		if s := strings.TrimSpace(got.File + " " + got.Version); s != tc.want {
+			t.Errorf("%s: %q, want %q", name, s, tc.want)
+		}
+	}
+}
+
+// Below the root, the box runs one Node.js whatever a folder's .nvmrc says.
+func TestNestedNodeVersions(t *testing.T) {
+	repo := t.TempDir()
+	write := func(file, body string) {
+		t.Helper()
+		path := filepath.Join(repo, filepath.FromSlash(file))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(".nvmrc", "18\n") // the root's own is nodeVersion's to offer
+	write("api/.node-version", "v20.11.1\n")
+	write("box/.nvmrc", BoxNodeMajor+".1.0\n")
+	write("decided/.nvmrc", "18\n")
+	write("decided/.tool-versions", "node 18.20.0\n")
+	write("range/.nvmrc", ">=18\n")
+	write("web/.nvmrc", "20\n")
+	write("web/node_modules/x/.nvmrc", "4\n")
+	write("old/.nvmrc", "lts/iron\n")
+	folders, err := SurveyFolders(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		toolVersions, box string
+		offered           []Toolchain
+		want              []string
+	}{
+		{"", BoxNodeMajor, nil, []string{"api/.node-version 20.11.1", "old/.nvmrc lts/iron", "web/.nvmrc 20"}},
+		{"node 20.11.1 18.20.0\n", "20.11.1", nil, []string{"box/.nvmrc " + BoxNodeMajor + ".1.0"}},
+		{"", "20.11.1", []Toolchain{{Pins: []string{"nodejs 20.11.1"}}}, []string{"box/.nvmrc " + BoxNodeMajor + ".1.0"}},
+	} {
+		write(".tool-versions", tc.toolVersions)
+		nested, box := NestedNodeVersions(repo, folders.NodeVersions, tc.offered)
+		var got []string
+		for _, v := range nested {
+			got = append(got, v.File+" "+v.Version)
+		}
+		if !slices.Equal(got, tc.want) || box != tc.box {
+			t.Errorf("with %q and %v: %q on %s, want %q on %s", tc.toolVersions, tc.offered, got, box, tc.want, tc.box)
 		}
 	}
 }

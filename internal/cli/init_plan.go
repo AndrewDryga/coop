@@ -56,9 +56,9 @@ type initChoices struct {
 
 // initDone is what setup wrote that its report names.
 type initDone struct {
-	notices                        []scaffold.Notice
-	subs, registered, unregistered []string
-	toolVersions                   []string // the .tool-versions files below the root
+	notices                  []scaffold.Notice
+	folders                  scaffold.Folders
+	registered, unregistered []string
 }
 
 // scaffoldProject makes every change `coop init` makes inside the project folder.
@@ -104,8 +104,8 @@ func (a *app) scaffoldProject(repo string, c initChoices) (initDone, error) {
 	if err != nil {
 		return done, err
 	}
-	done.subs, done.toolVersions = folders.Subprojects, folders.ToolVersions
-	for _, s := range done.subs {
+	done.folders = folders
+	for _, s := range folders.Subprojects {
 		// Members get only the minimal set — their own task queue (plus a backlog drawer on demand)
 		// — since they share the root's AGENTS.md, skills, rules, hooks, box, and its single
 		// top-level project.yaml. A member never gets a project.yaml of its own.
@@ -113,18 +113,18 @@ func (a *app) scaffoldProject(repo string, c initChoices) (initDone, error) {
 			return done, err
 		}
 	}
-	if len(done.subs) > 0 {
+	if len(folders.Subprojects) > 0 {
 		// A re-init keeps an existing project.yaml, so register newly-added members in it: an
 		// unlisted member is a queue coop silently ignores, which is never what you wanted when you
 		// created it.
-		done.registered, err = scaffold.RegisterSubprojects(repo, done.subs)
+		done.registered, err = scaffold.RegisterSubprojects(repo, folders.Subprojects)
 		if err != nil {
 			return done, err
 		}
 		// Only if the edit couldn't be placed (a hand-restructured project.yaml) does the advisory
 		// remain — coop never silently drops a member on the floor.
 		if pj, err := project.Load(repo); err == nil {
-			for _, s := range done.subs {
+			for _, s := range folders.Subprojects {
 				if !slices.Contains(pj.Subprojects, s) {
 					done.unregistered = append(done.unregistered, s)
 				}
@@ -804,7 +804,7 @@ func (a *app) initPlan(repo string, c initChoices) (*initPlanJSON, error) {
 		plan.Notices = append(plan.Notices, *unpinned)
 	}
 	if !fileExists(filepath.Join(repo, project.DockerfilePath(repo))) {
-		plan.Notices = append(plan.Notices, toolsBesideToolVersions(repo, folders.ToolVersions, scaffold.Toolchains(repo, c.langs))...)
+		plan.Notices = append(plan.Notices, toolsBesideToolVersions(repo, folders, scaffold.Toolchains(repo, c.langs))...)
 	}
 	plan.Git.Uncommitted, plan.Git.UncommittedDigest = orEmpty(setup.paths), setup.digest
 	plan.Digest = plan.digest(c)
@@ -830,7 +830,7 @@ func (a *app) planToolchains(repo string, plan *initPlanJSON, c *initChoices) *i
 		source += goPinSource(tc) + versionsNamed(tc)
 		declared += javaDeclared(tc) + versionsNamed(tc)
 		if len(tc.Lines) > 0 {
-			replaced = append(replaced, replaceLine(tc, "`"))
+			replaced = append(replaced, replaceLine(tc, codeSpan))
 		} else {
 			added = append(added, tc.Pins...)
 		}
@@ -928,9 +928,10 @@ func versionsNamed(tc scaffold.Toolchain) string {
 }
 
 // toolsBesideToolVersions are notices for tools the project names and the box does not install, where
-// setup offers no pin: versions the box build cannot install as written, the .tool-versions files
-// below the root, nested, and the rest of its mise file. A box can write the files, so their names and contents are shown escaped.
-func toolsBesideToolVersions(repo string, nested []string, offered []scaffold.Toolchain) []initNoticeJSON {
+// setup offers no pin: versions the box build cannot install as written, the version files below the
+// root, a Node.js version co:op does not know, and the rest of the project's mise file. A box can
+// write the files, so their names and contents are shown escaped.
+func toolsBesideToolVersions(repo string, folders scaffold.Folders, offered []scaffold.Toolchain) []initNoticeJSON {
 	var out []initNoticeJSON
 	var short, latest []string
 	for _, v := range scaffold.ShortVersions(repo) {
@@ -944,7 +945,7 @@ func toolsBesideToolVersions(repo string, nested []string, offered []scaffold.To
 			Action:   "Write each version in full, or write " + codeList(latest) + " to install the newest release when the box is built.",
 		})
 	}
-	files := scaffold.NestedToolVersions(repo, nested, offered)
+	files := scaffold.NestedToolVersions(repo, folders.ToolVersions, offered)
 	reason := ""
 	for _, f := range files[:min(len(files), maxListed)] {
 		reason += ui.SafeInline(f.File) + " names " + codeList(f.Versions) + ". "
@@ -957,6 +958,24 @@ func toolsBesideToolVersions(repo string, nested []string, offered []scaffold.To
 			Headline: "The box installs only the versions in the root .tool-versions",
 			Reason:   reason + "The box does not install these versions, so the tools do not run in those folders.",
 			Action:   "Add each version to the root .tool-versions. A tool's line can list several, such as `golang 1.26.5 1.25.1`.",
+		})
+	}
+	if nodes, boxNode := scaffold.NestedNodeVersions(repo, folders.NodeVersions, offered); len(nodes) > 0 {
+		var named []string
+		for _, v := range nodes {
+			named = append(named, v.File+" "+v.Version)
+		}
+		out = append(out, initNoticeJSON{
+			Headline: "Some folders name another Node.js than the box runs",
+			Reason:   "The box runs Node.js " + ui.SafeInline(boxNode) + " in every folder. These files name another version: " + codeList(named) + ".",
+			Action:   "To use a folder's version there, name it in a .tool-versions in that folder, and add it to the root .tool-versions after any version the other folders use.",
+		})
+	}
+	if v := scaffold.UnknownNodeVersion(repo); v.Version != "" {
+		out = append(out, initNoticeJSON{
+			Headline: "co:op does not know the Node.js version " + v.File + " names",
+			Reason:   v.File + " says " + codeSpan(v.Version) + ". The box has Node.js " + scaffold.BoxNodeMajor + ".",
+			Action:   "If the project needs another version, add `nodejs <version>` to .tool-versions.",
 		})
 	}
 	file, tools, unreadable := scaffold.MiseLeftovers(repo, offered)
@@ -978,10 +997,15 @@ func toolsBesideToolVersions(repo string, nested []string, offered []scaffold.To
 // maxListed bounds how many names from a project's file one notice lists.
 const maxListed = 8
 
+// codeSpan marks text from a project's file as code. A backtick in it would end the mark early.
+func codeSpan(text string) string {
+	return "`" + strings.ReplaceAll(ui.SafeInline(text), "`", "'") + "`"
+}
+
 func codeList(items []string) string {
 	var out []string
 	for _, item := range items[:min(len(items), maxListed)] {
-		out = append(out, "`"+ui.SafeInline(item)+"`")
+		out = append(out, codeSpan(item))
 	}
 	if more := len(items) - maxListed; more > 0 {
 		out = append(out, fmt.Sprintf("%d more", more))

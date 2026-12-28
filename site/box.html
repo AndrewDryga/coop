@@ -1190,9 +1190,11 @@ unless you wrote the <code>.agent/Dockerfile</code> yourself. For a line that in
 as <code>golang system</code>, it names the line to change. Until the box has Go, Terraform, Elixir or Rust,
 the commit check skips that language&#39;s format check and prints a warning.</p>
 <p>The box installs nothing from <code>mise.toml</code>, <code>.nvmrc</code> or <code>.node-version</code>, and it has npm but no pnpm,
-Yarn or corepack. <code>coop init</code> reads those files and the <code>packageManager</code> in <code>package.json</code>, and
-offers the exact versions they name as <code>.tool-versions</code> lines. A Node.js version is offered when the
-box&#39;s Node.js is of another major version.</p>
+Yarn, Bun or corepack. <code>coop init</code> reads those files, mise&#39;s <code>config.toml</code> in <code>mise/</code>, <code>.mise/</code> or
+<code>.config/</code>, and the <code>packageManager</code> in <code>package.json</code>, and offers the exact versions they name as
+<code>.tool-versions</code> lines. A Node.js version is offered when the box&#39;s Node.js is of another major
+version. <code>coop init</code> also lists each folder whose own <code>.nvmrc</code> or <code>.node-version</code> names a Node.js
+the box does not run there.</p>
 <p>With open networking, a repo with a <code>.tool-versions</code> and no <code>.agent/Dockerfile</code> needs no other
 setup. A run builds the tools into an image for the project when that image is missing:</p>
 <div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Toolchain: .tool-versions code example" tabindex="0"><code class="language-bash">cd ~/code/phoenix-app       # has a .tool-versions

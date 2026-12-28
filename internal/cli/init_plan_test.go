@@ -1120,6 +1120,50 @@ func TestInitPlanOffersPinsFromOtherVersionFiles(t *testing.T) {
 	}
 }
 
+// A Node.js range and a folder's own .nvmrc change nothing in the box, so the plan says so.
+func TestInitPlanNamesNodeVersionsItCannotUse(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	hermeticGit(t)
+	a, _ := planFixture{agent: "claude", files: map[string]string{"package.json": "{}", ".nvmrc": ">=18 <21\n", "web/.nvmrc": "20\n"}}.build(t)
+	var plan initPlanJSON
+	if code := runInitJSON(t, a, []string{"--plan", "--json"}, &plan); code != 0 {
+		t.Fatalf("plan exit = %d", code)
+	}
+	var reasons []string
+	for _, n := range plan.Notices {
+		reasons = append(reasons, n.Reason)
+	}
+	want := []string{
+		"The box runs Node.js 26 in every folder. These files name another version: `web/.nvmrc 20`.",
+		".nvmrc says `>=18 <21`. The box has Node.js 26.",
+	}
+	if !slices.Equal(reasons, want) {
+		t.Errorf("notices = %q, want %q", reasons, want)
+	}
+}
+
+// A backtick in a file's name or text would end the notice's code mark early, so it is replaced.
+func TestInitPlanReplacesBackticksInCodeMarks(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	hermeticGit(t)
+	a, _ := planFixture{agent: "claude", files: map[string]string{
+		"go.mod": "module x\n\ngo 1.26.5\n", ".tool-versions": "golang path:/a`b\n", ".nvmrc": ">=18 `x`\n", "we`b/.nvmrc": "20\n",
+	}}.build(t)
+	var plan initPlanJSON
+	if code := runInitJSON(t, a, []string{"--plan", "--json"}, &plan); code != 0 {
+		t.Fatalf("plan exit = %d", code)
+	}
+	text := ""
+	for _, n := range plan.Notices {
+		text += n.Reason + "\n" + n.Action + "\n"
+	}
+	for _, want := range []string{"`we'b/.nvmrc 20`", ".nvmrc says `>=18 'x'`.", "change `golang path:/a'b` to `golang 1.26.5`"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the notices lack %q:\n%s", want, text)
+		}
+	}
+}
+
 // A version mise completes and asdf does not would fail coop build, so the plan names the line.
 func TestInitPlanNamesAPartialVersion(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())

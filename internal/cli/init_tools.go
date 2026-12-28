@@ -427,7 +427,7 @@ func (a *app) toolAdvice(repo, dockerfile, build string) toolAdvice {
 	for _, tc := range scaffold.Toolchains(repo, scaffold.DetectStacks(repo)) {
 		if len(tc.Lines) > 0 {
 			// Setup does not rewrite a line, so it pins nothing until the person changes this one.
-			advice.edits[tc.Name], advice.pinnable = "In .tool-versions, "+replaceLine(tc, `"`)+".", false
+			advice.edits[tc.Name], advice.pinnable = "In .tool-versions, "+replaceLine(tc, quoted)+".", false
 			continue
 		}
 		advice.pins[tc.Name] = tc.Pins

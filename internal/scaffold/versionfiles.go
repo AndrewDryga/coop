@@ -2,16 +2,19 @@ package scaffold
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
+	"path"
 	"regexp"
 	"slices"
 	"strings"
+	"syscall"
 
 	"github.com/pelletier/go-toml/v2"
 )
 
 // The box installs tools from the root .tool-versions alone. A project that pins its tools for mise,
-// nvm, nodenv or corepack instead ran whatever the box had, so setup reads those files too, to
+// nvm, nodenv, corepack or Bun instead ran whatever the box had, so setup reads those files too, to
 // offer the same pins as .tool-versions lines. They are read and never run.
 
 // BoxNodeMajor is the Node.js release line in Coop's box. internal/box pins the image, and a test
@@ -38,6 +41,9 @@ type miseFile struct {
 	bad   bool              // the file is there and its tools could not be read
 }
 
+// miseFiles are the places mise reads a project's configuration from, its own order of precedence.
+var miseFiles = []string{"mise.toml", ".mise.toml", "mise/config.toml", ".mise/config.toml", ".config/mise.toml", ".config/mise/config.toml"}
+
 // readMise reads the tools table and nothing else of mise's configuration: its settings, templates
 // and tasks are mise's own.
 func readMise(repo string) miseFile {
@@ -46,9 +52,9 @@ func readMise(repo string) miseFile {
 		return miseFile{}
 	}
 	defer root.Close()
-	for _, name := range []string{"mise.toml", ".mise.toml"} {
+	for _, name := range miseFiles {
 		data, err := readRegular(root, name, name)
-		if os.IsNotExist(err) {
+		if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) { // a file named mise is no folder of it
 			continue
 		}
 		var config struct {
@@ -186,18 +192,25 @@ type nodeTool struct {
 	NamedVersion
 }
 
-// nodeTools lists them. The box's npm comes with its Node.js; it has no pnpm, Yarn or corepack.
+// nodeTools lists them. The box's npm comes with its Node.js; it has no pnpm, Yarn, Bun or corepack.
 func nodeTools(repo string, mise miseFile) []nodeTool {
 	var out []nodeTool
 	if node := nodeVersion(repo, mise); node.Version != "" {
 		out = append(out, nodeTool{"Node.js " + node.Version, node})
 	}
-	for _, manager := range []struct{ name, tool, lock string }{{"pnpm", "pnpm", "pnpm-lock.yaml"}, {"Yarn", "yarn", "yarn.lock"}} {
+	for _, manager := range []struct {
+		name, tool string
+		locks      []string
+	}{
+		{"pnpm", "pnpm", []string{"pnpm-lock.yaml"}},
+		{"Yarn", "yarn", []string{"yarn.lock"}},
+		{"Bun", "bun", []string{"bun.lock", "bun.lockb"}},
+	} {
 		named := packageManager(repo, manager.tool)
 		if version, ok := mise.tools[manager.tool]; ok && named.Tool == "" {
 			named = NamedVersion{mise.name, manager.tool, version}
 		}
-		if named.Tool == "" && regularFile(repo, manager.lock) {
+		if named.Tool == "" && slices.ContainsFunc(manager.locks, func(lock string) bool { return regularFile(repo, lock) }) {
 			named = NamedVersion{Tool: manager.tool}
 		}
 		if named.Tool != "" {
@@ -207,12 +220,13 @@ func nodeTools(repo string, mise miseFile) []nodeTool {
 	return out
 }
 
-// nodeRelease is a Node.js version as nvm and nodenv write it, in whole or in part, and nodeCodename
-// the name of one long-term release line. Every other alias, such as lts/* or node, asks for a
-// current release, which the box has.
+// nodeRelease is a Node.js version as nvm and nodenv write it, in whole or in part, nodeCodename the
+// name of one long-term release line, and nodeCurrent the names that ask for a current release, which
+// the box has.
 var (
 	nodeRelease  = regexp.MustCompile(`^v?([0-9]+)((?:\.[0-9]+){0,2})$`)
 	nodeCodename = regexp.MustCompile(`^lts/[a-z]+$`)
+	nodeCurrent  = []string{"lts/*", "lts", "node", "stable", "latest", "current", "system"}
 )
 
 // nodeVersion is the Node.js version the project names when it is of another release line than the
@@ -241,7 +255,71 @@ func nodeVersion(repo string, mise miseFile) NamedVersion {
 	return NamedVersion{}
 }
 
-var packageManagerSpec = regexp.MustCompile(`^(pnpm|yarn)@([0-9]+\.[0-9]+\.[0-9]+)(?:\+[A-Za-z0-9.]+)?$`)
+// UnknownNodeVersion is what .nvmrc or .node-version says when that is no version either tool names,
+// such as a range, and .tool-versions does not decide the Node.js version instead.
+func UnknownNodeVersion(repo string) NamedVersion {
+	data, _ := readToolVersions(repo)
+	if installedTools(data)["nodejs"] || idleTools(data)["nodejs"] != "" {
+		return NamedVersion{}
+	}
+	for _, name := range []string{".nvmrc", ".node-version"} {
+		v := versionLine(repo, name)
+		if v == "" {
+			continue
+		}
+		if nodeRelease.MatchString(v) || nodeCodename.MatchString(v) || slices.Contains(nodeCurrent, v) {
+			return NamedVersion{}
+		}
+		if r := []rune(v); len(r) > 64 {
+			v = string(r[:64]) + "…"
+		}
+		return NamedVersion{name, "nodejs", v}
+	}
+	return NamedVersion{}
+}
+
+// NestedNodeVersions lists, for files as SurveyFolders finds them, the .nvmrc and .node-version files
+// below the root that name another Node.js than box, which is the one the box runs once offered is
+// pinned. asdf does not read them. A folder whose own .tool-versions names Node.js has decided.
+func NestedNodeVersions(repo string, files []string, offered []Toolchain) (nested []NamedVersion, box string) {
+	box = BoxNodeMajor
+	root, err := os.OpenRoot(repo)
+	if err != nil {
+		return nil, box
+	}
+	defer root.Close()
+	data, _ := readToolVersions(repo)
+	pins := installedVersions(data)
+	for _, tc := range offered {
+		pins = append(pins, tc.Pins...)
+	}
+	for _, pin := range pins {
+		if v, ok := strings.CutPrefix(pin, "nodejs "); ok && v != "<version>" {
+			box = strings.TrimPrefix(v, "latest:")
+			break // asdf runs a tool's first version
+		}
+	}
+	for _, file := range files {
+		v := versionLine(repo, file)
+		if m := nodeRelease.FindStringSubmatch(v); m != nil {
+			v = m[1] + m[2]
+		} else if !nodeCodename.MatchString(v) || box != BoxNodeMajor {
+			continue // a codename may be the pinned version's own line
+		}
+		// The box's own version is a release line, so an exact version of that line is served by it.
+		if strings.HasPrefix(box+".", v+".") || box == BoxNodeMajor && strings.HasPrefix(v, box+".") {
+			continue
+		}
+		own := path.Join(path.Dir(file), ".tool-versions")
+		if tools, err := readRegular(root, own, own); err == nil && (installedTools(tools)["nodejs"] || idleTools(tools)["nodejs"] != "") {
+			continue
+		}
+		nested = append(nested, NamedVersion{file, "nodejs", v})
+	}
+	return nested, box
+}
+
+var packageManagerSpec = regexp.MustCompile(`^(pnpm|yarn|bun)@([0-9]+\.[0-9]+\.[0-9]+)(?:\+[A-Za-z0-9.]+)?$`)
 
 // packageManager is the exact version package.json's packageManager names, when it names tool.
 func packageManager(repo, tool string) NamedVersion {

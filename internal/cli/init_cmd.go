@@ -389,7 +389,7 @@ func (a *app) cmdInit(args []string) (int, error) {
 	if err != nil {
 		return 1, setupFailure(repo, err)
 	}
-	notices, subs, registered, unregistered := done.notices, done.subs, done.registered, done.unregistered
+	notices, subs, registered, unregistered := done.notices, done.folders.Subprojects, done.registered, done.unregistered
 	if err := a.writeMCPStub(); err != nil {
 		return 1, setupFailure(repo, err)
 	}
@@ -459,7 +459,7 @@ func (a *app) cmdInit(args []string) (int, error) {
 	}
 	a.reportUnfilteredRuntime(repo)
 	reportDockerSetup(repo)
-	reportOtherTools(repo, done.toolVersions, langs)
+	reportOtherTools(repo, done.folders, langs)
 	for _, g := range initActions(a.cfg, repo, langs, services, agentDirs, !already) {
 		g.print()
 	}
@@ -777,11 +777,11 @@ func reportDockerSetup(repo string) {
 
 // reportOtherTools prints the tools the project names for a box that installs only .tool-versions, in
 // a project whose box is the default one or setup's own.
-func reportOtherTools(repo string, nested, langs []string) {
+func reportOtherTools(repo string, folders scaffold.Folders, langs []string) {
 	if dfRel := project.DockerfilePath(repo); fileExists(filepath.Join(repo, dfRel)) && !scaffold.Stock(repo, filepath.ToSlash(dfRel)) {
 		return
 	}
-	for _, notice := range toolsBesideToolVersions(repo, nested, scaffold.Toolchains(repo, langs)) {
+	for _, notice := range toolsBesideToolVersions(repo, folders, scaffold.Toolchains(repo, langs)) {
 		ui.Note("")
 		// The terminal prints the notice as it is, so the code marks the plan's JSON carries go.
 		warnBlock(notice.Headline, strings.ReplaceAll(notice.Reason, "`", ""), strings.ReplaceAll(notice.Action, "`", ""))
@@ -901,7 +901,7 @@ func toolchainAction(missing []scaffold.Toolchain) initAction {
 		// The terminal prints the note as it is, so the code marks the plan's JSON carries go.
 		declared += strings.ReplaceAll(javaDeclared(tc)+versionsNamed(tc), "`", "")
 		if len(tc.Lines) > 0 {
-			actions = append(actions, "In .tool-versions, "+replaceLine(tc, `"`))
+			actions = append(actions, "In .tool-versions, "+replaceLine(tc, quoted))
 			continue
 		}
 		for _, pin := range tc.Pins {
@@ -953,17 +953,20 @@ func dockerfileLacks(tools []string) string {
 
 // replaceLine is the edit of .tool-versions lines that name a tool and install none, such as
 // "golang system", which names the copy on the person's own computer. quote goes around each line.
-// A box can write the file, so its lines are shown escaped.
-func replaceLine(tc scaffold.Toolchain, quote string) string {
-	quoted := func(lines []string) string {
+// A box can write the file, so quote also escapes the text.
+func replaceLine(tc scaffold.Toolchain, quote func(string) string) string {
+	all := func(lines []string) string {
 		out := make([]string, 0, len(lines))
 		for _, line := range lines {
-			out = append(out, quote+ui.SafeInline(line)+quote)
+			out = append(out, quote(line))
 		}
 		return ui.List(out, "and")
 	}
-	return "change " + quoted(tc.Lines) + " to " + quoted(tc.Pins)
+	return "change " + all(tc.Lines) + " to " + all(tc.Pins)
 }
+
+// quoted is text from a project's file in quotation marks, for the terminal.
+func quoted(text string) string { return `"` + ui.SafeInline(text) + `"` }
 
 // plural agrees a noun with a count that is not itself printed — the list under the headline is
 // the count, so "2 Services added" would say it twice.

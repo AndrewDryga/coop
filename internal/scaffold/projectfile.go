@@ -112,6 +112,8 @@ type Folders struct {
 	ToolVersions []string
 	// Manifests are the files below the root that imply a language with a build folder (buildFolders).
 	Manifests []string
+	// NodeVersions are the .nvmrc and .node-version files below the root.
+	NodeVersions []string
 }
 
 // SurveyFolders is the walk DetectSubprojects describes.
@@ -130,11 +132,16 @@ func SurveyFolders(repo string) (Folders, error) {
 		}
 		afterListed(rel)
 		for _, e := range entries {
-			if e.Name() == ".tool-versions" && rel != "" && e.Type().IsRegular() {
-				found.ToolVersions = append(found.ToolVersions, path.Join(rel, e.Name()))
-			}
-			if rel != "" && e.Type().IsRegular() && marksBuildFolder(e.Name()) {
-				found.Manifests = append(found.Manifests, path.Join(rel, e.Name()))
+			if rel != "" && e.Type().IsRegular() {
+				switch e.Name() {
+				case ".tool-versions":
+					found.ToolVersions = append(found.ToolVersions, path.Join(rel, e.Name()))
+				case ".nvmrc", ".node-version":
+					found.NodeVersions = append(found.NodeVersions, path.Join(rel, e.Name()))
+				}
+				if marksBuildFolder(e.Name()) {
+					found.Manifests = append(found.Manifests, path.Join(rel, e.Name()))
+				}
 			}
 			if !e.IsDir() || strings.HasPrefix(e.Name(), ".") || subprojectSkipDirs[e.Name()] {
 				continue
@@ -166,6 +173,7 @@ func SurveyFolders(repo string) (Folders, error) {
 	sort.Strings(found.Subprojects)
 	sort.Strings(found.ToolVersions)
 	sort.Strings(found.Manifests)
+	sort.Strings(found.NodeVersions)
 	return found, nil
 }
 
