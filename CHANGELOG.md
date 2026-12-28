@@ -33,6 +33,7 @@
 - **Count tasks in `coop prompt` when one queue is broken.** In a monorepo, a queue that cannot be read no longer empties the counts of every other queue.
 - **Check a large task queue faster.** `coop tasks lint` takes less than half the time in a project with thousands of finished tasks.
 - **Start each `coop loop` task sooner in a project with many finished tasks.** The check that no finished task changed reads the archive in less than half the time.
+- **Keep a working `coop` when an update cannot run.** `install.sh` starts the new binary before it replaces the old one, and leaves the old one in place if the new one does not run on your system.
 - **Never install over an unchecked connection.** `install.sh` stops when the only download tool is a BusyBox `wget` that does not check HTTPS certificates, and asks you to install curl.
 - **Download only over HTTPS.** With `curl`, `install.sh` refuses a redirect to plain HTTP instead of following it.
 - **Learn that a download stalled.** `install.sh` stops with an error when the server sends nothing for a minute, or for three tries of a minute with `wget`. It used to wait forever.
@@ -55,7 +56,7 @@
 - **Use your mise, nvm or nodenv versions in the box.** `coop init` reads `mise.toml`, `.nvmrc` and `.node-version`, and offers the versions they name as `.tool-versions` lines the box installs. A project pinned to Node.js 20 no longer runs on the box's Node.js 26 without a word.
 - **See every language your box lacks.** `coop init` now names the `.tool-versions` line to change when it installs nothing in the box, such as `golang system`, and lists a missing language in a project that already has the Dockerfile co:op wrote.
 - **Install from a shared network.** `install.sh` finds the latest release without GitHub’s API, which refuses after 60 requests an hour from one address, such as an office or a CI runner.
-- **Know when an install did not take effect.** `install.sh` now says when the installed `coop` does not run on your system, when an older `coop` comes first on your `PATH`, and how to choose another folder when it cannot write to `~/.local/bin`.
+- **Know when an install did not take effect.** `install.sh` now says when the downloaded `coop` does not run on your system, when an older `coop` comes first on your `PATH`, and how to choose another folder when it cannot write to `~/.local/bin`.
 - **Get the native build on Apple silicon.** `install.sh` run in a Rosetta terminal installed the Intel `coop`, which `coop update` then kept. Run the installer again to replace it.
 - **Install without curl.** `install.sh` now also downloads with `wget`, so it works on Alpine and other small systems, and it says so when `tar` or both download tools are missing.
 - **Never get half an install.** If the download of `install.sh` itself is cut short, `curl | sh` now fails and installs nothing, instead of stopping partway and reporting success.

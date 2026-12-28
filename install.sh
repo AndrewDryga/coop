@@ -61,7 +61,8 @@ bundle_required() {
 # directory (same filesystem) and rename(2)-ing it over DEST. The rename swaps inodes
 # atomically, so replacing the *running* coop during a self-update can't hit ETXTBSY
 # (Linux) or corrupt a live binary (macOS), and a failed copy never leaves a
-# half-written DEST. Pure (no network), unit-testable by sourcing with COOP_INSTALL_LIB=1.
+# half-written DEST. The staged copy must run before it replaces a working DEST; $installed keeps
+# the version it prints. No network, so it's unit-testable by sourcing with COOP_INSTALL_LIB=1.
 atomic_install() {
   ai_src=$1
   ai_dest=$2
@@ -74,6 +75,11 @@ atomic_install() {
   if ! install -m 0755 "$ai_src" "$ai_tmp"; then
     rm -f "$ai_tmp"
     echo "Could not write to $ai_dir. Set COOP_BIN_DIR to a folder you can write to, then try again." >&2
+    return 1
+  fi
+  if ! installed=$("$ai_tmp" version); then
+    rm -f "$ai_tmp"
+    echo "Downloaded co:op, but it does not run on this system. Nothing was installed or replaced. See https://coop.dryga.com/install.html" >&2
     return 1
   fi
   if ! mv -f "$ai_tmp" "$ai_dest"; then
@@ -237,10 +243,6 @@ printf '  ✓ Download checksum verified\n'
 
 tar -xzf "$tmp/coop.tar.gz" -C "$tmp"
 atomic_install "$tmp/coop" "$bindir/coop"
-if ! installed=$("$bindir/coop" version); then
-  echo "Installed $bindir/coop, but it does not run on this system. See https://coop.dryga.com/install.html" >&2
-  exit 1
-fi
 printf '  ✓ Installed %s (%s)\n' "$bindir/coop" "$installed"
 
 case ":$PATH:" in

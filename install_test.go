@@ -336,7 +336,7 @@ func TestInstallPicksTheMachinesBuild(t *testing.T) {
 }
 
 // What the installer says once the download is verified matches what the person can run: a folder it
-// cannot write names the way out, a binary that does not start is no success, and an older coop
+// cannot write names the way out, a binary that does not start replaces nothing, and an older coop
 // earlier on PATH, such as Homebrew's, is named, since every command would still run that one.
 func TestInstallReportsAnUnusableResult(t *testing.T) {
 	sh, err := exec.LookPath("sh")
@@ -346,6 +346,7 @@ func TestInstallReportsAnUnusableResult(t *testing.T) {
 	const other = "Your PATH finds another coop first: "
 	for _, tc := range []struct {
 		name, earlier, want string
+		kept                string // the coop a failed install leaves in place; none when empty
 		arrange             func(t *testing.T, root, bindir string)
 		ok                  bool
 	}{
@@ -364,6 +365,14 @@ func TestInstallReportsAnUnusableResult(t *testing.T) {
 			}},
 		{name: "binary does not run", want: "but it does not run on this system.",
 			arrange: func(t *testing.T, root, _ string) { installerRelease(t, root, "#!/bin/sh\nexit 126\n") }},
+		{name: "update does not run", want: "Nothing was installed or replaced.", kept: "a working old coop",
+			arrange: func(t *testing.T, root, bindir string) {
+				if err := os.MkdirAll(bindir, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				writeFixture(t, filepath.Join(bindir, "coop"), "a working old coop", 0o755)
+				installerRelease(t, root, "#!/bin/sh\nexit 126\n")
+			}},
 		{name: "older coop first", earlier: "echo old", want: other, ok: true},
 		{name: "same coop first", earlier: "echo fixture", ok: true},
 	} {
@@ -383,6 +392,12 @@ func TestInstallReportsAnUnusableResult(t *testing.T) {
 			out, err := cmd.CombinedOutput()
 			if (err == nil) != tc.ok || !strings.Contains(string(out), tc.want) || strings.Contains(string(out), "Done.") != tc.ok {
 				t.Errorf("exit %v, want success %t with %q:\n%s", err, tc.ok, tc.want, out)
+			}
+			if got, _ := os.ReadFile(filepath.Join(bindir, "coop")); !tc.ok && string(got) != tc.kept {
+				t.Errorf("a failed install left %q as coop, want %q", got, tc.kept)
+			}
+			if left, _ := filepath.Glob(filepath.Join(bindir, ".coop.new.*")); len(left) > 0 {
+				t.Errorf("staging files left behind: %v", left)
 			}
 			if tc.want != other && strings.Contains(string(out), other) {
 				t.Errorf("a harmless coop on PATH was reported:\n%s", out)
@@ -803,7 +818,7 @@ func TestInstallAtomicInstall(t *testing.T) {
 	}
 	dir := t.TempDir()
 	src := filepath.Join(dir, "src")
-	if err := os.WriteFile(src, []byte("new binary v2"), 0o755); err != nil {
+	if err := os.WriteFile(src, []byte("#!/bin/sh\necho v2\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	bindir := filepath.Join(dir, "bin")
@@ -827,7 +842,7 @@ func TestInstallAtomicInstall(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(got) != "new binary v2" {
+	if string(got) != "#!/bin/sh\necho v2\n" {
 		t.Errorf("destination content = %q, want the new binary", got)
 	}
 	if fi, err := os.Stat(dest); err != nil {
