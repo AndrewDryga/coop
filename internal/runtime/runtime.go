@@ -1395,22 +1395,13 @@ func (r Runtime) removeByLabels(ctx context.Context, labels map[string]string, a
 		if err != nil {
 			if ctx.Err() != nil {
 				err = ctx.Err()
-			}
-			// Apple --rm can win the race between the label lookup and
-			// delete. Require a successful fresh inventory before accepting it.
-			if r.IsApple() {
-				remaining, lookupErr := r.appleContainerIDsContext(ctx, true, filters...)
-				if lookupErr == nil && !slices.Contains(remaining, id) {
-					n++
-					continue
-				}
+			} else if lookupErr := r.containerGone(ctx, id, filters, out); lookupErr == nil {
+				// The container's own --rm, or another cleanup, won the race between the
+				// listing and this remove. Only a fresh listing without it proves that.
+				n++
+				continue
+			} else if !errors.Is(lookupErr, errContainerRemains) {
 				err = errors.Join(err, lookupErr)
-			}
-			if runtimeRemovalInProgress(out) {
-				if waitErr := r.waitForContainerAbsence(ctx, id, filters); waitErr == nil {
-					n++
-					continue
-				}
 			}
 			return n, fmt.Errorf("run: %s rm -f %s: %w", r.Name, id, commandOutputError(err, out))
 		}
@@ -1502,15 +1493,28 @@ func (r Runtime) VolumeLabels(ctx context.Context, key, value string, names ...s
 	return volumes, nil
 }
 
+var errContainerRemains = errors.New("the container is still listed")
+
 func runtimeRemovalInProgress(output []byte) bool {
 	text := strings.ToLower(string(output))
 	return strings.Contains(text, "removal of container") && strings.Contains(text, "already in progress")
 }
 
-// waitForContainerAbsence resolves an ambiguous remove response against the same ownership
-// filters that selected the container. Success means this exact id disappeared; another owned
-// container with the same labels remains visible and is not mistaken for the one being removed.
-func (r Runtime) waitForContainerAbsence(ctx context.Context, id string, filters []string) error {
+// frozenRemovalWait is how long containerGone waits for a removal it cannot see the reason of.
+const frozenRemovalWait = 5 * time.Second
+
+// containerGone resolves a failed remove against the same ownership filters that selected the
+// container. Success means this exact id disappeared; another owned container with the same labels
+// remains visible and is not mistaken for the one being removed. It waits only for a removal the
+// runtime says is under way, output being what the remove printed, and briefly on a frozen daemon,
+// whose client hides that. Otherwise one listing that still shows the container is
+// errContainerRemains.
+func (r Runtime) containerGone(ctx context.Context, id string, filters []string, output []byte) error {
+	wait := runtimeRemovalInProgress(output)
+	var expired <-chan time.Time
+	if r.composeEndpoint != "" {
+		wait, expired = true, time.After(frozenRemovalWait)
+	}
 	ticker := time.NewTicker(25 * time.Millisecond)
 	defer ticker.Stop()
 	for {
@@ -1518,19 +1522,17 @@ func (r Runtime) waitForContainerAbsence(ctx context.Context, id string, filters
 		if err != nil {
 			return err
 		}
-		found := false
-		for _, candidate := range ids {
-			if candidate == id {
-				found = true
-				break
-			}
-		}
-		if !found {
+		if !slices.Contains(ids, id) {
 			return nil
+		}
+		if !wait {
+			return errContainerRemains
 		}
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
+		case <-expired:
+			return errContainerRemains
 		case <-ticker.C:
 		}
 	}

@@ -1125,6 +1125,50 @@ fi
 	}
 }
 
+// A --rm container that exits between the listing and the remove makes the remove fail with nothing
+// left to remove, which stopped the containers after it from being removed at all. Only a listing
+// that worked and no longer shows it proves that; a frozen daemon's client hides its reason, so
+// there an ordinary refusal and a removal under way look the same.
+func TestRemoveByLabelsPassesAContainerThatIsAlreadyGone(t *testing.T) {
+	a, b := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	for _, tc := range []struct {
+		name, after string // after is what a listing prints once a's remove failed
+		frozen      bool
+		removed     int
+		detail      string
+	}{
+		{name: "gone", after: "echo " + b, removed: 2},
+		{name: "gone from a frozen daemon", after: "echo " + b, frozen: true, removed: 2},
+		{name: "still listed", after: "echo " + a + " " + b, detail: "No such container"},
+		{name: "the listing failed", after: "echo 'daemon query broke' >&2; exit 42", detail: "daemon query broke"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("DOCKER_CONTEXT", "")
+			t.Setenv("DOCKER_HOST", composeFixtureDaemon(t))
+			dir := t.TempDir()
+			docker, tried := filepath.Join(dir, "docker"), filepath.Join(dir, "tried")
+			script := "#!/bin/sh\ncase \"$*\" in\n" +
+				"*'ps -q -a '*) if [ -e '" + tried + "' ]; then " + tc.after + "; else echo " + a + " " + b + "; fi ;;\n" +
+				"*'rm -f " + a + "') : > '" + tried + "'; echo 'Error response from daemon: No such container: " + a + "' >&2; exit 1 ;;\n" +
+				"*'rm -f " + b + "') ;;\n*) exit 99 ;;\nesac\n"
+			if err := os.WriteFile(docker, []byte(script), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			rt := Runtime{Name: docker}
+			if tc.frozen {
+				var err error
+				if rt, err = rt.FreezeCompose(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			removed, err := rt.RemoveByLabels(t.Context(), map[string]string{"coop.fork": "perf"})
+			if removed != tc.removed || (err == nil) != (tc.detail == "") || err != nil && !strings.Contains(err.Error(), tc.detail) {
+				t.Fatalf("RemoveByLabels = %d, %v; want %d and %q", removed, err, tc.removed, tc.detail)
+			}
+		})
+	}
+}
+
 // A box started with --rm is reaped by the runtime itself, so coop's explicit `rm -f` routinely
 // loses that race and exits non-zero with "No such container" — reporting a teardown that fully
 // succeeded as a failure to fork stop, supervisor cleanup and the ACP reaper. Only an exact-id
