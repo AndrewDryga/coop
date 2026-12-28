@@ -21,6 +21,7 @@ const journalVersion = 1
 
 type journal struct {
 	publication sync.Mutex
+	activity    sync.Mutex // held around the activity file lock; see withActivityLock
 	dir         string
 	streams     string
 	origins     string // pending create origins; see createOriginPath for the layout

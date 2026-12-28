@@ -466,7 +466,11 @@ func (j *journal) eventStreamAuthorized(stream eventStream) bool {
 
 // Separate processes can open one journal. Serialize its short metadata transitions, not API
 // reads: a stale lookup must recheck authority under the same lock that publishes generations.
+// Within this process the poll and a finishing command take turns; the file lock, which never waits,
+// is left to refuse another process.
 func (j *journal) withActivityLock(action func() error) error {
+	j.activity.Lock()
+	defer j.activity.Unlock()
 	path := filepath.Join(j.origins, ".authority.lock")
 	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0o600)
 	if err != nil {

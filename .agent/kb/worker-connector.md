@@ -179,7 +179,7 @@ The traps the code does not make obvious:
   a discarded or superseded stream. A stream is authorized only by a bound origin of its own
   generation and session: one with no origin is reported as a damaged record and is neither
   narrated, published nor acknowledged. Short metadata transitions use a
-  nonblocking journal lock; network lookups happen outside it and recheck origin identity when binding.
+  nonblocking journal file lock, taken in turn inside one process; network lookups happen outside it and recheck origin identity when binding.
   A corrupt origin suppresses its corresponding stream
   and reports an error while healthy siblings continue.
   Because they are watermarks, settled origins are never deleted. They move into

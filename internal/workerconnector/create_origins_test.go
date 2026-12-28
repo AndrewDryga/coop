@@ -501,6 +501,28 @@ func TestActivityMetadataLockExcludesIndependentJournalWriters(t *testing.T) {
 	}
 }
 
+// The poll and a finishing command share one journal. When they met, the second failed at once and the
+// worker printed a lock error that the next poll healed.
+func TestActivityMetadataLockWaitsInsideOneProcess(t *testing.T) {
+	executor, _, command := newOriginFixture(t)
+	entry := originReceipt(t, executor, command, `{"operation":{"id":"create-1","method":"CreateRemoteSession","state":"running"}}`)
+	preserved := make(chan error, 1)
+	if err := executor.journal.withActivityLock(func() error {
+		go func() { preserved <- executor.journal.preserveCreateOrigin(entry) }()
+		select {
+		case err := <-preserved:
+			return fmt.Errorf("the second writer did not wait: %w", err)
+		case <-time.After(100 * time.Millisecond):
+			return nil
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-preserved; err != nil {
+		t.Fatalf("the second writer = %v, want its turn", err)
+	}
+}
+
 // An uncertain create was looked up every poll, once a second, for as long as the daemon took to
 // settle it. It now waits like a failed lookup, without a warning, and a running create is still
 // looked up every poll.
