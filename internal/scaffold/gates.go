@@ -37,7 +37,7 @@ var knownStacks = []struct {
 	{"go", "Go", []string{"go.mod"}, []string{"go", "golang"}, []string{"golang"}, goVersion, []string{"go", "version"}},
 	{"terraform", "Terraform", nil, []string{"terraform", "opentofu", "tofu"}, []string{"terraform"}, nil, []string{"terraform", "version"}},
 	{"elixir", "Elixir", []string{"mix.exs"}, []string{"elixir"}, []string{"erlang", "elixir"}, nil, []string{"mix", "--version"}},
-	{"rust", "Rust", []string{"Cargo.toml"}, []string{"rust"}, []string{"rust"}, nil, []string{"cargo", "--version"}},
+	{"rust", "Rust", []string{"Cargo.toml"}, []string{"rust"}, []string{"rust"}, rustVersion, []string{"cargo", "--version"}},
 }
 
 // otherLanguages are the languages setup recognizes and writes no commit format check for. A
@@ -58,9 +58,9 @@ var otherLanguages = []struct {
 	{"javascript", "JavaScript", []string{"package.json"}, nil, []string{"nodejs"}, nil, nil, []string{"node", "--version"}},
 	{"python", "Python", []string{"pyproject.toml", "requirements.txt", "setup.py", "Pipfile"}, nil, []string{"python"}, pin("python"), versionFile(".python-version", ""), []string{"python3", "--version"}},
 	{"ruby", "Ruby", []string{"Gemfile"}, nil, []string{"ruby"}, pin("ruby"), versionFile(".ruby-version", "ruby-"), []string{"ruby", "--version"}},
-	{"java", "Java", []string{"pom.xml", "build.gradle", "build.gradle.kts"}, nil, []string{"java"}, javaPins, nil, []string{"java", "-version"}},
+	{"java", "Java", []string{"pom.xml", "build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts"}, nil, []string{"java"}, javaPins, nil, []string{"java", "-version"}},
 	{"php", "PHP", []string{"composer.json"}, nil, []string{"php"}, pin("php"), nil, []string{"php", "--version"}},
-	{"dotnet", ".NET", []string{"global.json"}, []string{"*.sln", "*.csproj", "*.fsproj"}, []string{"dotnet", "dotnet-core"}, pin("dotnet"), dotnetVersion, []string{"dotnet", "--version"}},
+	{"dotnet", ".NET", []string{"global.json"}, []string{"*.sln", "*.slnx", "*.csproj", "*.fsproj", "*.vbproj"}, []string{"dotnet", "dotnet-core"}, pin("dotnet"), dotnetVersion, []string{"dotnet", "--version"}},
 }
 
 func pin(tools ...string) func(string) []string {
@@ -191,7 +191,8 @@ func regularFile(repo, name string) bool {
 // anything but plain digits and dots names nothing.
 var release = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`)
 
-// versionFile reads a version file such as .python-version: its first line, without prefix.
+// versionFile reads a version file such as .python-version: its first line that is not blank or a
+// comment, without prefix.
 func versionFile(name, prefix string) func(string) string {
 	return func(repo string) string {
 		root, err := os.OpenRoot(repo)
@@ -203,9 +204,15 @@ func versionFile(name, prefix string) func(string) string {
 		if err != nil {
 			return ""
 		}
-		line, _, _ := strings.Cut(string(data), "\n")
-		if v := strings.TrimPrefix(strings.TrimSpace(line), prefix); release.MatchString(v) {
-			return v
+		for line := range strings.Lines(string(data)) {
+			line, _, _ = strings.Cut(line, "#")
+			if line = strings.TrimSpace(line); line == "" {
+				continue
+			}
+			if v := strings.TrimPrefix(line, prefix); release.MatchString(v) {
+				return v
+			}
+			break
 		}
 		return ""
 	}
@@ -306,8 +313,9 @@ func toolchainsLacking(repo string, langs []string, pinned map[string]bool) []To
 		}
 		out = append(out, tc)
 	}
+	languages := DetectLanguages(repo)
 	for _, l := range otherLanguages {
-		if l.pins == nil || !slices.Contains(DetectLanguages(repo), l.lang) || slices.ContainsFunc(l.tools, func(t string) bool { return pinned[t] }) {
+		if l.pins == nil || !slices.Contains(languages, l.lang) || slices.ContainsFunc(l.tools, func(t string) bool { return pinned[t] }) {
 			continue
 		}
 		tc := Toolchain{Name: l.name}
@@ -476,6 +484,7 @@ func goVersion(repo string) (version, source string) {
 	}
 	var goLine, toolchain string
 	for _, line := range strings.Split(string(data), "\n") {
+		line, _, _ = strings.Cut(line, "//")
 		switch f := strings.Fields(line); {
 		case len(f) == 2 && f[0] == "go":
 			goLine = f[1]
@@ -495,6 +504,35 @@ func goVersion(repo string) (version, source string) {
 		}
 	}
 	return goLine, GoDirective
+}
+
+// rustChannel is the channel line of a rust-toolchain file in its TOML form.
+var rustChannel = regexp.MustCompile(`(?m)^[ \t]*channel[ \t]*=[ \t]*["']([^"'\n]*)["']`)
+
+// rustVersion is the release the project's rust-toolchain file names, read the way rustup does: the
+// file without an extension first, which may hold the bare version. A channel such as stable names
+// no release.
+func rustVersion(repo string) (version, source string) {
+	root, err := os.OpenRoot(repo)
+	if err != nil {
+		return "", ""
+	}
+	defer root.Close()
+	for _, name := range []string{"rust-toolchain", "rust-toolchain.toml"} {
+		data, err := readRegular(root, name, name)
+		if err != nil {
+			continue
+		}
+		version = strings.TrimSpace(string(data))
+		if m := rustChannel.FindStringSubmatch(version); m != nil {
+			version = m[1]
+		}
+		if release.MatchString(version) {
+			return version, ""
+		}
+		return "", ""
+	}
+	return "", ""
 }
 
 // goRelease is a Go release number as go.mod and asdf write it: 1.26 or 1.26.5.

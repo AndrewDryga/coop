@@ -531,6 +531,7 @@ func TestToolchains(t *testing.T) {
 	for goMod, want := range map[string][2]string{
 		"module x\ngo 1.26.5\n":                   {"1.26.5", GoDirective},
 		"module x\ngo 1.26\ntoolchain go1.27.1\n": {"1.27.1", ToolchainDirective},
+		"module x\ngo 1.26.5 // the CI image\n":   {"1.26.5", GoDirective},
 		"module x\ngo 1.20\n":                     {"1.20", GoDirective},
 		"module x\ngo 1.26\ntoolchain default\n":  {"1.26.0", GoDirective},
 		"module x\n":                              {"", ""},
@@ -648,18 +649,22 @@ func TestOtherLanguagesGetTheirToolchain(t *testing.T) {
 		langs []string
 		want  []Toolchain
 	}{
-		"python names its version":      {map[string]string{"pyproject.toml": "", ".python-version": "3.12.4\n"}, []string{"python"}, []Toolchain{{Name: "Python", Pins: []string{"python 3.12.4"}}}},
-		"a loose version names nothing": {map[string]string{"requirements.txt": "", ".python-version": "3.12\n"}, []string{"python"}, []Toolchain{{Name: "Python", Pins: []string{"python <version>"}}}},
-		"ruby drops its prefix":         {map[string]string{"Gemfile": "", ".ruby-version": "ruby-3.3.6\n"}, []string{"ruby"}, []Toolchain{{Name: "Ruby", Pins: []string{"ruby 3.3.6"}}}},
-		"maven without a wrapper":       {map[string]string{"pom.xml": ""}, []string{"java"}, []Toolchain{{Name: "Java", Pins: []string{"java <version>", "maven <version>"}}}},
-		"maven with its wrapper":        {map[string]string{"pom.xml": "", "mvnw": ""}, []string{"java"}, []Toolchain{{Name: "Java", Pins: []string{"java <version>"}}}},
-		"gradle":                        {map[string]string{"build.gradle.kts": ""}, []string{"java"}, []Toolchain{{Name: "Java", Pins: []string{"java <version>"}}}},
-		"php":                           {map[string]string{"composer.json": "{}"}, []string{"php"}, []Toolchain{{Name: "PHP", Pins: []string{"php <version>"}}}},
-		"dotnet reads global.json":      {map[string]string{"app.csproj": "", "global.json": `{"sdk":{"version":"8.0.404"}}`}, []string{"dotnet"}, []Toolchain{{Name: ".NET", Pins: []string{"dotnet 8.0.404"}}}},
-		"a hostile version is refused":  {map[string]string{"global.json": `{"sdk":{"version":"8.0.404\u001b[31m"}}`}, []string{"dotnet"}, []Toolchain{{Name: ".NET", Pins: []string{"dotnet <version>"}}}},
-		"the box has node":              {map[string]string{"package.json": "{}"}, []string{"javascript"}, nil},
-		"a pinned tool is not missing":  {map[string]string{"Gemfile": "", ".tool-versions": "ruby 3.3.6\n"}, []string{"ruby"}, nil},
-		"an unknown project":            {map[string]string{"Package.swift": ""}, nil, nil},
+		"python names its version":             {map[string]string{"pyproject.toml": "", ".python-version": "3.12.4\n"}, []string{"python"}, []Toolchain{{Name: "Python", Pins: []string{"python 3.12.4"}}}},
+		"a loose version names nothing":        {map[string]string{"requirements.txt": "", ".python-version": "3.12\n"}, []string{"python"}, []Toolchain{{Name: "Python", Pins: []string{"python <version>"}}}},
+		"python skips a comment":               {map[string]string{"setup.py": "", ".python-version": "# pyenv\n\n3.12.4\n"}, []string{"python"}, []Toolchain{{Name: "Python", Pins: []string{"python 3.12.4"}}}},
+		"ruby drops its prefix":                {map[string]string{"Gemfile": "", ".ruby-version": "ruby-3.3.6\n"}, []string{"ruby"}, []Toolchain{{Name: "Ruby", Pins: []string{"ruby 3.3.6"}}}},
+		"maven without a wrapper":              {map[string]string{"pom.xml": ""}, []string{"java"}, []Toolchain{{Name: "Java", Pins: []string{"java <version>", "maven <version>"}}}},
+		"maven with its wrapper":               {map[string]string{"pom.xml": "", "mvnw": ""}, []string{"java"}, []Toolchain{{Name: "Java", Pins: []string{"java <version>"}}}},
+		"gradle":                               {map[string]string{"build.gradle.kts": ""}, []string{"java"}, []Toolchain{{Name: "Java", Pins: []string{"java <version>"}}}},
+		"gradle init keeps no root build file": {map[string]string{"settings.gradle": "include('app')\n"}, []string{"java"}, []Toolchain{{Name: "Java", Pins: []string{"java <version>"}}}},
+		"a kotlin settings script":             {map[string]string{"settings.gradle.kts": ""}, []string{"java"}, []Toolchain{{Name: "Java", Pins: []string{"java <version>"}}}},
+		"an XML solution":                      {map[string]string{"App.slnx": "<Solution />"}, []string{"dotnet"}, []Toolchain{{Name: ".NET", Pins: []string{"dotnet <version>"}}}},
+		"php":                                  {map[string]string{"composer.json": "{}"}, []string{"php"}, []Toolchain{{Name: "PHP", Pins: []string{"php <version>"}}}},
+		"dotnet reads global.json":             {map[string]string{"app.csproj": "", "global.json": `{"sdk":{"version":"8.0.404"}}`}, []string{"dotnet"}, []Toolchain{{Name: ".NET", Pins: []string{"dotnet 8.0.404"}}}},
+		"a hostile version is refused":         {map[string]string{"global.json": `{"sdk":{"version":"8.0.404\u001b[31m"}}`}, []string{"dotnet"}, []Toolchain{{Name: ".NET", Pins: []string{"dotnet <version>"}}}},
+		"the box has node":                     {map[string]string{"package.json": "{}"}, []string{"javascript"}, nil},
+		"a pinned tool is not missing":         {map[string]string{"Gemfile": "", ".tool-versions": "ruby 3.3.6\n"}, []string{"ruby"}, nil},
+		"an unknown project":                   {map[string]string{"Package.swift": ""}, nil, nil},
 	} {
 		dir := repo(tc.files)
 		if got := DetectLanguages(dir); !slices.Equal(got, tc.langs) {
@@ -673,5 +678,32 @@ func TestOtherLanguagesGetTheirToolchain(t *testing.T) {
 	both := Toolchains(repo(map[string]string{"go.mod": "module x\ngo 1.26.5\n", "Gemfile": "", ".ruby-version": "3.3.6"}), []string{"go"})
 	if want := []Toolchain{{Name: "Go", Pins: []string{"golang 1.26.5"}}, {Name: "Ruby", Pins: []string{"ruby 3.3.6"}}}; !slices.EqualFunc(both, want, same) {
 		t.Errorf("Toolchains for Go and Ruby = %+v, want %+v", both, want)
+	}
+}
+
+// A Rust project names its release in rust-toolchain.toml, or in the older file with no extension,
+// which rustup reads first.
+func TestRustToolchainFileNamesTheVersion(t *testing.T) {
+	for name, tc := range map[string]struct {
+		files map[string]string
+		want  string
+	}{
+		"toml":                   {map[string]string{"rust-toolchain.toml": "[toolchain]\nchannel = \"1.93.1\" # MSRV\ncomponents = [\"clippy\"]\n"}, "1.93.1"},
+		"a bare version":         {map[string]string{"rust-toolchain": "1.93.1\n"}, "1.93.1"},
+		"toml with no extension": {map[string]string{"rust-toolchain": "[toolchain]\nchannel = '1.93.1'\n", "rust-toolchain.toml": "[toolchain]\nchannel = \"1.80.0\"\n"}, "1.93.1"},
+		"a channel":              {map[string]string{"rust-toolchain.toml": "[toolchain]\nchannel = \"stable\"\n"}, "<version>"},
+		"a hostile version":      {map[string]string{"rust-toolchain": "1.93.1\x1b[31m\n"}, "<version>"},
+		"no file":                {nil, "<version>"},
+	} {
+		dir := t.TempDir()
+		for file, body := range tc.files {
+			if err := os.WriteFile(filepath.Join(dir, file), []byte(body), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		got := Toolchains(dir, []string{"rust"})
+		if len(got) != 1 || !slices.Equal(got[0].Pins, []string{"rust " + tc.want}) {
+			t.Errorf("%s: Toolchains = %+v, want rust %s", name, got, tc.want)
+		}
 	}
 }
