@@ -92,6 +92,23 @@ func TestMiseLeftovers(t *testing.T) {
 	}
 }
 
+// mise accepts part of a version and picks a release; the asdf plugins that need the whole one fail the
+// box build. A tool that numbers its releases x.y, or an older Go, is left alone.
+func TestShortVersions(t *testing.T) {
+	repo := t.TempDir()
+	body := "python 3.12 3.11.9 # two\r\nnode 20\ngo 1.26 1.20 1.25.1\nterraform 1\nerlang 28.1\ngradle 8.10\nrust 1.83\nnodejs system latest latest:22\npnpm\n"
+	if err := os.WriteFile(filepath.Join(repo, ".tool-versions"), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, v := range ShortVersions(repo) {
+		got = append(got, v.Tool+" "+v.Version)
+	}
+	if want := []string{"python 3.12", "node 20", "go 1.26", "terraform 1"}; !slices.Equal(got, want) {
+		t.Errorf("short versions = %q, want %q", got, want)
+	}
+}
+
 // The box installs the root .tool-versions alone, and in a folder with its own file asdf wants the
 // version that file names, so each version the root lacks is listed.
 func TestNestedToolVersions(t *testing.T) {

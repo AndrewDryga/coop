@@ -146,6 +146,40 @@ func NestedToolVersions(repo string, files []string, offered []Toolchain) []Nest
 	return out
 }
 
+// wholeRelease is, for each tool whose asdf plugin downloads or builds exactly the release it is
+// given, the versions that name one of its release lines and no release. mise picks a release for
+// them; asdf does not, so the box build fails. Go numbers every release x.y.z since 1.21.
+var wholeRelease = map[string]*regexp.Regexp{
+	"golang":    regexp.MustCompile(`^(1|1\.(2[1-9]|[3-9][0-9]))$`),
+	"nodejs":    partOfThree,
+	"opentofu":  partOfThree,
+	"pnpm":      partOfThree,
+	"python":    partOfThree,
+	"terraform": partOfThree,
+}
+
+var partOfThree = regexp.MustCompile(`^[0-9]+(\.[0-9]+)?$`)
+
+// ShortVersions lists the versions in .tool-versions that name a release line where the box build
+// needs a release, each with its tool as the file names it.
+func ShortVersions(repo string) []NamedVersion {
+	data, _ := readToolVersions(repo)
+	var out []NamedVersion
+	for line := range strings.Lines(string(data)) {
+		line, _, _ = strings.Cut(line, "#")
+		f := strings.Fields(line)
+		if len(f) == 0 {
+			continue
+		}
+		for _, v := range f[1:] {
+			if short := wholeRelease[asdfPlugin(strings.ToLower(f[0]))]; short != nil && short.MatchString(v) {
+				out = append(out, NamedVersion{".tool-versions", f[0], v})
+			}
+		}
+	}
+	return out
+}
+
 // nodeTool is a Node.js version or package manager the project names and the box lacks.
 type nodeTool struct {
 	name string // as coop init names it: "Node.js 20", "pnpm"

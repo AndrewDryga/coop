@@ -974,7 +974,8 @@ The generated Dockerfile installs the exact versions in `.tool-versions`, so kee
 there and don't repeat them in the Dockerfile. It leaves out a `system` or `path:` version, which
 names a tool on your computer: with `python system`, the box runs its own Python. mise's names `go`
 and `node` work too. `latest` installs the newest release at the time of the build, and `latest:3.12`
-the newest 3.12. A later build can reuse that layer: name a version to choose when to update. For a
+the newest 3.12. mise also takes `python 3.12`, but the box build does not, so `coop init` names such
+a line. A later build can reuse that layer: name a version to choose when to update. For a
 different setup, write an `.agent/Dockerfile` that meets [the box contract](#the-box-contract).
 
 When the box needs a new system package, add it to the Dockerfile's `apt-get install` step. The

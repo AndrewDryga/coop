@@ -927,11 +927,23 @@ func versionsNamed(tc scaffold.Toolchain) string {
 	return out
 }
 
-// toolsBesideToolVersions are notices for tools the project names where the box installs nothing from
-// and setup offers no pin: the .tool-versions files below the root, nested, and the rest of its mise
-// file. A box can write the files, so their names and contents are shown escaped.
+// toolsBesideToolVersions are notices for tools the project names and the box does not install, where
+// setup offers no pin: versions the box build cannot install as written, the .tool-versions files
+// below the root, nested, and the rest of its mise file. A box can write the files, so their names and contents are shown escaped.
 func toolsBesideToolVersions(repo string, nested []string, offered []scaffold.Toolchain) []initNoticeJSON {
 	var out []initNoticeJSON
+	var short, latest []string
+	for _, v := range scaffold.ShortVersions(repo) {
+		short = append(short, v.Tool+" "+v.Version)
+		latest = append(latest, v.Tool+" latest:"+v.Version)
+	}
+	if len(short) > 0 {
+		out = append(out, initNoticeJSON{
+			Headline: "The box build needs whole versions in .tool-versions",
+			Reason:   ".tool-versions names " + codeList(short) + ". asdf installs the box's tools and does not choose a release for a partial version, so coop build fails.",
+			Action:   "Write each version in full, or write " + codeList(latest) + " to install the newest release when the box is built.",
+		})
+	}
 	files := scaffold.NestedToolVersions(repo, nested, offered)
 	reason := ""
 	for _, f := range files[:min(len(files), maxListed)] {

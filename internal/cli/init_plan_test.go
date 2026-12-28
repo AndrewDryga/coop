@@ -1120,6 +1120,21 @@ func TestInitPlanOffersPinsFromOtherVersionFiles(t *testing.T) {
 	}
 }
 
+// A version mise completes and asdf does not would fail coop build, so the plan names the line.
+func TestInitPlanNamesAPartialVersion(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	hermeticGit(t)
+	a, _ := planFixture{agent: "claude", files: map[string]string{"setup.py": "", ".tool-versions": "python 3.12\nnode 20\n"}}.build(t)
+	var plan initPlanJSON
+	if code := runInitJSON(t, a, []string{"--plan", "--json"}, &plan); code != 0 {
+		t.Fatalf("plan exit = %d", code)
+	}
+	i := slices.IndexFunc(plan.Notices, func(n initNoticeJSON) bool { return strings.Contains(n.Headline, "whole versions") })
+	if i < 0 || !strings.Contains(plan.Notices[i].Reason, "names `python 3.12` and `node 20`.") || !strings.Contains(plan.Notices[i].Action, "`python latest:3.12` and `node latest:20`") {
+		t.Errorf("notices = %+v, want both lines and what to write", plan.Notices)
+	}
+}
+
 // In a monorepo, a .tool-versions below the root names versions the box does not install. The plan
 // lists them and changes nothing for them.
 func TestInitPlanListsNestedToolVersions(t *testing.T) {
