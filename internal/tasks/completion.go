@@ -197,22 +197,14 @@ func completionFingerprints(root string, items []Item) ([]CompletionFingerprint,
 		return nil, err
 	}
 	defer leases.Close()
-	fingerprints, errs := make([]CompletionFingerprint, len(items)), make([]error, len(items))
-	var readers sync.WaitGroup
-	const workers = 4
-	for start := range workers {
-		readers.Go(func() {
-			for i := start; i < len(items); i += workers {
-				receipt, busy := receiptNonce(leases.inspectReceipt(items[i]))
-				fingerprints[i], errs[i] = completionFingerprintIn(done, items[i], receipt, busy)
-			}
-		})
-	}
-	readers.Wait()
-	for _, err := range errs {
-		if err != nil {
-			return nil, err
-		}
+	fingerprints := make([]CompletionFingerprint, len(items))
+	err = eachArchived(items, func(i int, task Item) (err error) {
+		receipt, busy := receiptNonce(leases.inspectReceipt(task))
+		fingerprints[i], err = completionFingerprintIn(done, task, receipt, busy)
+		return err
+	})
+	if err != nil {
+		return nil, err
 	}
 	return fingerprints, nil
 }

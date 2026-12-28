@@ -206,6 +206,10 @@ func ReadTaskState(taskDir string) (TaskStateFields, error) {
 		return TaskStateFields{}, err
 	}
 	defer root.Close()
+	return readTaskStateIn(root)
+}
+
+func readTaskStateIn(root *os.Root) (TaskStateFields, error) {
 	body, err := ReadTaskMetadataFile(root, "state.md")
 	if err != nil {
 		return TaskStateFields{}, fmt.Errorf("read state.md: %w", err)

@@ -420,16 +420,22 @@ func parseTaskFolder(dir, state string) (Item, bool, error) {
 
 // parseTaskFolderIn is parseTaskFolder for a task folder the caller already opened as root.
 func parseTaskFolderIn(root *os.Root, dir, state string) (Item, bool, error) {
+	item, _, ok, err := readTaskFolderIn(root, dir, state)
+	return item, ok, err
+}
+
+// readTaskFolderIn is parseTaskFolderIn that also returns task.md's text.
+func readTaskFolderIn(root *os.Root, dir, state string) (_ Item, text string, ok bool, _ error) {
 	info, err := root.Lstat("task.md")
 	if errors.Is(err, os.ErrNotExist) {
-		return Item{}, false, nil
+		return Item{}, "", false, nil
 	} else if err != nil {
-		return Item{}, false, fmt.Errorf("inspect task.md: %w", err)
+		return Item{}, "", false, fmt.Errorf("inspect task.md: %w", err)
 	}
 	modified := info.ModTime()
 	data, err := ReadTaskMetadataFile(root, "task.md")
 	if err != nil {
-		return Item{}, false, fmt.Errorf("read task.md: %w", err)
+		return Item{}, "", false, fmt.Errorf("read task.md: %w", err)
 	}
 	lines, body, _ := frontmatterLines(string(data))
 	fields := frontmatterFields(lines)
@@ -448,11 +454,11 @@ func parseTaskFolderIn(root *os.Root, dir, state string) (Item, bool, error) {
 			modified = info.ModTime()
 		}
 		if _, err := ReadTaskMetadataFile(root, "decision.md"); err != nil {
-			return Item{}, false, fmt.Errorf("read decision.md: %w", err)
+			return Item{}, "", false, fmt.Errorf("read decision.md: %w", err)
 		}
 		hasDecision = true
 	} else if !errors.Is(err, os.ErrNotExist) {
-		return Item{}, false, fmt.Errorf("inspect decision.md: %w", err)
+		return Item{}, "", false, fmt.Errorf("inspect decision.md: %w", err)
 	}
 	subtasks, labels := scanSubtasks(body)
 	notBefore, _ := parseNotBefore(fields[notBeforeField]) // zero when it does not parse: see Item.NotBefore
@@ -481,7 +487,7 @@ func parseTaskFolderIn(root *os.Root, dir, state string) (Item, bool, error) {
 		WaitsOn:       sanitizeCell(strings.TrimSpace(fields[waitsOnField])),
 		NeedsHost:     sanitizeCell(strings.TrimSpace(fields[needsHostField])),
 		NotBefore:     notBefore,
-	}, true, nil
+	}, string(data), true, nil
 }
 
 // ReadTaskTree enumerates every task folder under root's state directories, sorted by
@@ -952,6 +958,28 @@ func readStateFolder(items []Item, folder *os.Root, stateDir, state string, skim
 		}
 	}
 	return items, false, nil
+}
+
+// eachArchived calls read for each of items, a few at a time, since an archive holds thousands of
+// tasks that are read independently. It returns the error of the first item, in order, that has one.
+func eachArchived(items []Item, read func(i int, task Item) error) error {
+	errs := make([]error, len(items))
+	var readers sync.WaitGroup
+	const workers = 4
+	for start := range workers {
+		readers.Go(func() {
+			for i := start; i < len(items); i += workers {
+				errs[i] = read(i, items[i])
+			}
+		})
+	}
+	readers.Wait()
+	for _, err := range errs {
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // ReadBacklog enumerates the task folders under root's xx_backlog/, sorted by id. It reads ONE state

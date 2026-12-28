@@ -2,6 +2,7 @@ package tasks
 
 import (
 	"errors"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -228,5 +229,38 @@ func TestTasksFolderLintNamesDoneTasksWithTemplateRecords(t *testing.T) {
 	}
 	if strings.Contains(out, "filled") || strings.Contains(out, "fix-login-retries") || strings.Contains(out, "log.md") || strings.Count(out, "\n") != 1 {
 		t.Errorf("lint flagged a filled done task, an unworked todo task or an archived log:\n%s", out)
+	}
+}
+
+// lint reads the archive several tasks at a time: its findings keep the archive's order after the
+// open tasks' ones, and a finished task nobody can read is still an error that names it.
+func TestTasksFolderLintReadsTheWholeArchive(t *testing.T) {
+	root := writeArchivedQueue(t, 9)
+	if err := ScaffoldStateDirs(root); err != nil {
+		t.Fatal(err)
+	}
+	for _, i := range []string{"7", "2", "5"} {
+		writeTaskFile(t, filepath.Join(root, StateDone, "done-000"+i, "task.md"), "---\nstatus: done\n---\n# X\n")
+	}
+	lint := func() (out string, err error) {
+		out = captureStdout(t, func() { _ = captureStderr(t, func() { _, err = tasksFolderLint(root) }) })
+		return out, err
+	}
+	out, err := lint()
+	want := "  done-0002: " + lintStatusField + "\n  done-0005: " + lintStatusField + "\n  done-0007: " + lintStatusField + "\n"
+	if err != nil || !strings.HasSuffix(out, want) || !strings.HasPrefix(out, "  todo-0: ") {
+		t.Errorf("lint = %v:\n%s\nwant the todo findings, then:\n%s", err, out, want)
+	}
+	locked := filepath.Join(root, StateDone, "done-0003", "decision.md")
+	writeTaskFile(t, locked, "# Decision: which?\n")
+	if err := os.Chmod(locked, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o644) })
+	if _, err := os.ReadFile(locked); err == nil {
+		t.Skip("this user can read a mode-0 file")
+	}
+	if _, err := lint(); err == nil || !strings.Contains(err.Error(), "done-0003") {
+		t.Errorf("lint over a finished task nobody can read = %v", err)
 	}
 }

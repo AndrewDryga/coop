@@ -4978,10 +4978,63 @@ func taskIDsIn(roots []string) (map[string]bool, error) {
 	return ids, nil
 }
 
+// lintStatusField: a status field is forbidden, because the directory IS the status.
+const lintStatusField = "has a `status:` field — remove it; the parent directory is the status"
+
+// lintArchivedTasks reads each finished task once, through one open folder, and adds its findings in
+// order. A done task is the shipped record: it says what was done, not what Coop's scaffold asked
+// for. A state.md without the four fields is skipped here rather than guessed at. An empty log.md is
+// not named: completion refuses one now, and listing the archive's old ones would bury the findings
+// someone can act on.
+func lintArchivedTasks(items []Item, add func(id, msg string)) error {
+	if len(items) == 0 {
+		return nil
+	}
+	done, err := openStateFolder(filepath.Dir(items[0].Dir))
+	if err != nil {
+		return err
+	}
+	defer done.Close()
+	found := make([][]string, len(items))
+	err = eachArchived(items, func(i int, t Item) error {
+		root, err := openRealSubroot(done, t.ID)
+		if err != nil {
+			return fmt.Errorf("read task %s/%s: %w", t.State, t.ID, err)
+		}
+		defer root.Close()
+		_, body, exists, err := readTaskFolderIn(root, t.Dir, t.State)
+		if err != nil {
+			return fmt.Errorf("read task %s/%s: %w", t.State, t.ID, err)
+		}
+		if !exists {
+			return fmt.Errorf("task %s lost task.md while linting", t.ID)
+		}
+		if fields, _ := SplitFrontmatter(body); fields["status"] != "" {
+			found[i] = append(found[i], lintStatusField)
+		}
+		if fields, err := readTaskStateIn(root); err == nil {
+			// A task closed as never written keeps its template state.md, and its log says why.
+			if labels := StateTemplateFields(fields); len(labels) > 0 && !closedUnwritten(t.Dir) {
+				found[i] = append(found[i], StateTemplateText(labels)+" — write "+stateTemplateFix)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	for i, t := range items {
+		for _, msg := range found[i] {
+			add(t.ID, msg)
+		}
+	}
+	return nil
+}
+
 // lintTaskQueue is coop tasks lint for the queue at root; known holds every task id a waits_on
 // line there may name.
 func lintTaskQueue(root string, known map[string]bool) (int, error) {
-	items, err := ReadTaskTree(root)
+	items, err := ReadOpenTaskTree(root) // lintArchivedTasks reads the finished ones
 	if err != nil {
 		return -1, err
 	}
@@ -5026,7 +5079,12 @@ func lintTaskQueue(root string, known map[string]bool) (int, error) {
 			}
 		}
 	}
-	for _, t := range items {
+	// A listing has the archive last, and so do the findings.
+	archived := slices.IndexFunc(items, func(t Item) bool { return t.State == StateDone })
+	if archived < 0 {
+		archived = len(items)
+	}
+	for _, t := range items[:archived] {
 		bodyBytes, exists, err := readOptionalTaskMetadataPath(filepath.Join(t.Dir, "task.md"))
 		if err != nil {
 			return -1, err
@@ -5056,7 +5114,7 @@ func lintTaskQueue(root string, known map[string]bool) (int, error) {
 				add(t.ID, "blocked but its decision.md is still the template"+fill)
 			}
 		}
-		if t.WaitsOn != "" && t.State != StateDone && !known[t.WaitsOn] {
+		if t.WaitsOn != "" && !known[t.WaitsOn] {
 			add(t.ID, "waits_on names "+ui.SafeInline(t.WaitsOn)+", but no task has that id — fix the id, or delete the waits_on line")
 		}
 		if t.State == StateTodo && t.HasDecision {
@@ -5068,51 +5126,39 @@ func lintTaskQueue(root string, known map[string]bool) (int, error) {
 				add(t.ID, "has an unresolved decision.md but is todo — block it, or write its Resolution")
 			}
 		}
-		// a status field is forbidden — the directory IS the status
 		fields, _ := SplitFrontmatter(body)
 		if fields["status"] != "" {
-			add(t.ID, "has a `status:` field — remove it; the parent directory is the status")
+			add(t.ID, lintStatusField)
 		}
 		// the loop reads an unknown priority as normal, so a typo would silently change nothing
-		if v, ok := fields["priority"]; ok && t.State != StateDone && !slices.Contains(taskPriorities, v) {
+		if v, ok := fields["priority"]; ok && !slices.Contains(taskPriorities, v) {
 			add(t.ID, fmt.Sprintf("has priority %q — use high, normal or low", v))
 		}
 		// A rank that is not a positive number orders nothing, so the task keeps its folder place.
-		if v, ok := fields[rankField]; ok && t.State != StateDone && parseRank(v) == 0 {
+		if v, ok := fields[rankField]; ok && parseRank(v) == 0 {
 			add(t.ID, fmt.Sprintf("has rank %q, which is not a positive number, so it orders nothing — move it with coop tasks edit --before or --after, or delete the line", v))
 		}
 		// A not_before Coop cannot read holds nothing back, so the task can start now: hiding it
 		// until someone noticed the typo would be worse. This is where the typo is named.
-		if v, ok := fields[notBeforeField]; ok && t.State != StateDone {
+		if v, ok := fields[notBeforeField]; ok {
 			if _, err := parseNotBefore(v); err != nil {
 				add(t.ID, fmt.Sprintf("has not_before %q, which is not an RFC 3339 time, so the task does not wait and can start now — write it like %s, or delete the line", v, notBeforeExample))
 			}
 		}
 		// self-contained: frontmatter, every shape section present, and none still the template's
 		// placeholder (not for done, which is the shipped record).
-		if t.State != StateDone {
-			if _, _, ok := frontmatterLines(body); !ok {
-				add(t.ID, "task.md has no frontmatter — start it with the --- block of id, title, labels and updated")
-			}
-			for _, issue := range taskShapeIssues(body) {
-				add(t.ID, "not self-contained: "+issue)
-			}
-			if parts := unfilledParts(body); len(parts) > 0 {
-				add(t.ID, "not filled in yet: "+ui.List(parts, "and")+" (an agent that takes the task fills them in first)")
-			}
+		if _, _, ok := frontmatterLines(body); !ok {
+			add(t.ID, "task.md has no frontmatter — start it with the --- block of id, title, labels and updated")
 		}
-		// A done task is the shipped record: it says what was done, not what Coop's scaffold asked
-		// for. A state.md without the four fields is skipped here rather than guessed at. An empty
-		// log.md is not named: completion refuses one now, and listing the archive's old ones would
-		// bury the findings someone can act on.
-		if t.State == StateDone {
-			if fields, err := ReadTaskState(t.Dir); err == nil {
-				// A task closed as never written keeps its template state.md, and its log says why.
-				if labels := StateTemplateFields(fields); len(labels) > 0 && !closedUnwritten(t.Dir) {
-					add(t.ID, StateTemplateText(labels)+" — write "+stateTemplateFix)
-				}
-			}
+		for _, issue := range taskShapeIssues(body) {
+			add(t.ID, "not self-contained: "+issue)
 		}
+		if parts := unfilledParts(body); len(parts) > 0 {
+			add(t.ID, "not filled in yet: "+ui.List(parts, "and")+" (an agent that takes the task fills them in first)")
+		}
+	}
+	if err := lintArchivedTasks(items[archived:], add); err != nil {
+		return -1, err
 	}
 	if len(findings) == 0 {
 		if len(items) == 0 {
