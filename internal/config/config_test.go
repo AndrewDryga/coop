@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -620,6 +621,36 @@ func TestProfilesListing(t *testing.T) {
 	t.Cleanup(func() { _ = os.Chmod(profiles, 0o755) })
 	if got, err := c.Profiles("codex"); err == nil {
 		t.Errorf("unreadable profiles/ listed %v with no error", got)
+	}
+}
+
+// TestCloneSharesNoMap: a caller that changes one run's settings must not change another holder's.
+func TestCloneSharesNoMap(t *testing.T) {
+	c := &Config{}
+	v := reflect.ValueOf(c).Elem()
+	maps := 0
+	for i := range v.NumField() {
+		if f := v.Field(i); f.Kind() == reflect.Map {
+			maps++
+			// The fields are unexported, so set them through their address.
+			reflect.NewAt(f.Type(), f.Addr().UnsafePointer()).Elem().Set(reflect.MakeMap(f.Type()))
+		}
+	}
+	if maps == 0 {
+		t.Fatal("Config has no map fields; this test checks nothing")
+	}
+	copied := reflect.ValueOf(c.Clone()).Elem()
+	for i := range v.NumField() {
+		if v.Field(i).Kind() == reflect.Map && v.Field(i).UnsafePointer() == copied.Field(i).UnsafePointer() {
+			t.Errorf("Clone shares %s with the original", v.Type().Field(i).Name)
+		}
+	}
+
+	c = &Config{}
+	c.SetActiveFast("claude", false)
+	c.Clone().SetActiveFast("claude", true)
+	if c.FastFor("claude") {
+		t.Error("fast mode set on a clone reached the original")
 	}
 }
 

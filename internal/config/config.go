@@ -1487,8 +1487,8 @@ func loadDefaultsFile(path string) map[string]string {
 }
 
 // Clone returns a copy that can be mutated without touching the original. A plain `*cfg` is NOT
-// enough: Config carries per-run maps (the explicitly-set keys, and the per-agent profile, model and
-// effort tiers), and a shallow copy shares them — so a caller that "copied the config" to change one
+// enough: Config carries per-run maps (the explicitly-set keys, and the per-agent profile, model,
+// effort and fast-mode tiers), and a shallow copy shares them — so a caller that "copied the config" to change one
 // run's model would silently change every other holder's too, and a concurrent one would race.
 // Callers that run several configurations side by side (coop eval) rely on this.
 func (c *Config) Clone() *Config {
@@ -1507,6 +1507,8 @@ func (c *Config) Clone() *Config {
 	out.targetModels = maps.Clone(c.targetModels)
 	out.activeEfforts = maps.Clone(c.activeEfforts)
 	out.targetEfforts = maps.Clone(c.targetEfforts)
+	out.activeFast = maps.Clone(c.activeFast)
+	out.targetFast = maps.Clone(c.targetFast)
 	return &out
 }
 
