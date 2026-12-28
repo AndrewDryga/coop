@@ -122,6 +122,10 @@ If false, ask the blocking question and preview again after the answer.
   `--pin-tools` proposal for missing language versions before accepting it.
   `--stack asdf` needs a suitable `.tool-versions` file.
 
+Also run `coop secrets find` with the same executable. It only reads
+project files, and a nonzero exit means it found something. Put the paths
+and kinds in the proposal without opening values.
+
 Preview again for changed options. Retain the final argument list and
 top-level `digest` together. Do not silently override the user's selections.
 
@@ -184,7 +188,12 @@ message. Never pass `--force`.
 - **Box image.** Write the toolchain to `.agent/Dockerfile` or the file
   `box.dockerfile` names. Start it with `ARG COOP_BASE_IMAGE=coop-box` and
   `FROM ${COOP_BASE_IMAGE}`, and return to `USER node` after privileged steps.
-  With filtered networking a `.tool-versions` file alone installs nothing.
+  Keep `/opt/coop/bin` first on `PATH`. Login shells reset `PATH`, so repeat
+  a changed `PATH` in a file under `/etc/profile.d`. Prefer the Dockerfile
+  when the host has other versions: a `.tool-versions` file also changes asdf
+  on the host, and with filtered networking it alone installs nothing. The
+  generated `.gitignore` ignores other files under `.agent/`, so keep further
+  image inputs elsewhere in the repository. Each network mode has its own image.
   Run `coop build`, which approves exactly the build files the user saw. If
   one of them must change, show the difference and wait before building
   again. Then run `coop init --check-tools --json`. Distinguish `missing`
@@ -223,8 +232,6 @@ message. Never pass `--force`.
   that the setup causes. File every other failure with `coop tasks add`,
   passing `--context` with the reproducing command, `--acceptance` and
   `--approach`. Leave product code and test expectations unchanged.
-- **Exposed secrets.** Run `coop secrets find`. A nonzero exit means it found
-  something. Report paths and kinds without opening values, and continue.
 - **Commit.** Rerun the gate on the final files. Commit the setup files and
   the files you added on the current branch, naming each path. Leave
   unrelated changes alone. End with a clean `git status` for your files.
@@ -232,7 +239,8 @@ message. Never pass `--force`.
 
 End with one report: what works and the command or output that shows it,
 the dev server address, the tasks you filed, and what waits for the user
-with the exact command for each. Name every step you could not check.
+with the exact command for each. Name every step you could not check,
+such as a fork merge through the gate or a real agent task.
 
 ## Reference
 
