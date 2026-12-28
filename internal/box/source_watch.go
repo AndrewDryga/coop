@@ -343,6 +343,22 @@ func (w *sourceWatch) scan(ctx context.Context) error {
 	return err
 }
 
+// A build that replaces a folder can fail any single walk of the tree.
+// Only a failure that repeats says something about the checkout itself.
+func (w *sourceWatch) settle(ctx context.Context) error {
+	for attempt := 1; ; attempt++ {
+		err := w.scan(ctx)
+		if err == nil || attempt == 5 {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return err
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+}
+
 func (w *sourceWatch) exchange(ctx context.Context) error {
 	start := time.Now()
 	var subscribe func(*os.File)
@@ -530,7 +546,7 @@ func (e *sourceEdits) watchChanges(ctx context.Context, ended chan struct{}, sub
 	}
 	w := sourceWatch{edits: e, last: e.first, pending: e.pending}
 	e.first = nil
-	if err := w.scan(ctx); err != nil {
+	if err := w.settle(ctx); err != nil {
 		return nil, err
 	}
 	stop := make(chan struct{})
@@ -542,6 +558,7 @@ func (e *sourceEdits) watchChanges(ctx context.Context, ended chan struct{}, sub
 		next := time.Now().Add(150 * time.Millisecond)
 		timer := time.NewTimer(w.wait(next))
 		defer timer.Stop()
+		failures := 0
 		defer w.disarm()
 		for {
 			select {
@@ -550,7 +567,7 @@ func (e *sourceEdits) watchChanges(ctx context.Context, ended chan struct{}, sub
 				return
 			case <-stop:
 				w.disarm()
-				done <- w.scan(ctx)
+				done <- w.settle(ctx)
 				return
 			case <-timer.C:
 				if time.Now().Before(next) && !w.wake() {
@@ -565,16 +582,29 @@ func (e *sourceEdits) watchChanges(ctx context.Context, ended chan struct{}, sub
 					w.pollOnly = w.events == nil
 				}
 				start := time.Now()
-				if err := w.scan(ctx); err != nil {
-					if !errors.Is(err, os.ErrNotExist) && !errors.Is(err, ErrHostFilesChanged) {
+				err := w.scan(ctx)
+				if err == nil || errors.Is(err, os.ErrNotExist) || errors.Is(err, ErrHostFilesChanged) {
+					failures = 0
+				} else {
+					// Nobody watches an editor's sync between turns, so giving
+					// up here would hold back every later save. A failed scan
+					// moved nothing it did not verify. Services report a relay
+					// that ends, so they still stop when the failure repeats.
+					failures++
+					if ctx.Err() != nil || e.service != nil && failures == 5 {
 						done <- err
 						return
 					}
+				}
+				if err != nil {
 					w.transferred = false
 					w.disarm()
 				}
 				elapsed := time.Since(start)
 				delay := w.nextScan(elapsed)
+				if failures > 0 {
+					delay = max(delay, min(5*time.Second, 75*time.Millisecond<<min(failures, 7)))
+				}
 				if w.events == nil || w.transferred || len(w.pending) != 0 {
 					w.disarm()
 				} else {

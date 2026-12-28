@@ -726,6 +726,46 @@ func TestSourceWatchInterruptedReply(t *testing.T) {
 	assertSource(t, host, "source", "reply07")
 }
 
+// A build can replace a folder while the tree is being read. One failed
+// scan must neither end the sync for the session nor hold back its close.
+func TestSourceWatchSurvivesFailedScan(t *testing.T) {
+	host, work, stage, _ := sourcePair(t)
+	e := seedSourcePair(t, host, work, stage)
+	e.editor = true
+	stop, err := e.watch(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	locked := filepath.Join(host, "locked")
+	if err := os.Mkdir(locked, 0); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Remove(locked)
+	time.Sleep(700 * time.Millisecond)
+	if err := os.Remove(locked); err != nil {
+		t.Fatal(err)
+	}
+	putHostFile(t, host, "source", "later", 0644)
+	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if data, err := os.ReadFile(filepath.Join(work, "source")); err == nil && string(data) == "later" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("sync ended after one failed scan:", stop())
+		}
+	}
+	putHostFile(t, work, "source", "reply", 0644)
+	if err := os.Mkdir(locked, 0); err != nil {
+		t.Fatal(err)
+	}
+	reopen := time.AfterFunc(150*time.Millisecond, func() { _ = os.Remove(locked) })
+	defer reopen.Stop()
+	if err := stop(); err != nil {
+		t.Fatal("the closing scan gave up at once:", err)
+	}
+	assertSource(t, host, "source", "reply")
+}
+
 func TestSourceEditsStagingKeepsOtherSideSkipped(t *testing.T) {
 	host, work, stage, git := sourcePair(t)
 	git("update-index", "--skip-worktree", "source")
