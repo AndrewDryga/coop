@@ -175,7 +175,7 @@ var (
 
 // ErrAppleStatus is an Apple Container whose status command failed without giving a status, as a
 // release too old for coop does.
-var ErrAppleStatus = errors.New("Apple Container did not report its status")
+var ErrAppleStatus = errors.New("the Apple Container status command failed")
 
 // EnsureDaemon verifies the daemon is reachable. Only Docker exposes a daemon we
 // probe up front; Apple's container is checked lazily by its commands.
