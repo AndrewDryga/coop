@@ -688,7 +688,7 @@ func TestConnectorBacksOffAndWarnsOnceWhileTheControllerIsDown(t *testing.T) {
 // A different error is reported at once, even while the last one would still be quiet.
 func TestRepeatReporterReportsADifferentErrorAtOnce(t *testing.T) {
 	var reports []string
-	reporter := &repeatReporter{report: func(err error) { reports = append(reports, err.Error()) }}
+	reporter := &repeatReporter{what: "worker poll", report: func(err error) { reports = append(reports, err.Error()) }}
 	now := time.Now()
 	reporter.failed(now, errors.New("a"))
 	reporter.failed(now.Add(time.Second), errors.New("a"))

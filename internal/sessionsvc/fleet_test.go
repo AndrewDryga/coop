@@ -95,8 +95,9 @@ func TestFleetRunsScriptedTurn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	reports := workerconnector.NewLiveReports(api)
 	conn, err := workerconnector.NewConnector(workerconnector.ConnectorConfig{Executor: executor, Now: time.Now, Transport: tr, Hello: func(ctx context.Context, at time.Time) workerproto.WorkerHello {
-		return workerproto.WorkerHello{ID: "demo", WorkspaceRef: "linux", State: "eligible", ProtocolVersion: "2", BuildVersion: "test", SandboxDigest: strings.Repeat("a", 64), ClockAt: at, Capacity: workerconnector.LiveCapacity(ctx, api), Capabilities: workerconnector.LiveCapabilities(ctx, api), AccountUsage: workerconnector.LiveAccountUsage(ctx, api)}
+		return workerproto.WorkerHello{ID: "demo", WorkspaceRef: "linux", State: "eligible", ProtocolVersion: "2", BuildVersion: "test", SandboxDigest: strings.Repeat("a", 64), ClockAt: at, Capacity: reports.Capacity(ctx, at, func(err error) { t.Errorf("capacity: %v", err) }), Capabilities: workerconnector.LiveCapabilities(ctx, api), AccountUsage: workerconnector.LiveAccountUsage(ctx, api)}
 	}})
 	if err != nil {
 		t.Fatal(err)

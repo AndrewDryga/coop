@@ -50,6 +50,9 @@ The traps the code does not make obvious:
   bounded batches back-to-back until a pass proves nothing); the one-minute ticker only retries
   what failed. Two proofs a minute had left a restarted worker with 17 parked sessions busy for
   about nine minutes.
+  The connector reads it for every poll within 2 s (`capacityReadLimit`): it cannot reuse an older
+  answer, because receipts are sampled before capacity. A failed read offers no work, and
+  `LiveReports.Capacity` says why on the worker.
 - **Jobs are not worker advertisements.** Protocol v2 rejects the retired policy digests and
   repository catalog. Capabilities describe daemon features; each immutable job authorizes its
   own settings and exact source. `job-setup:2` is advertised only when the running daemon proves

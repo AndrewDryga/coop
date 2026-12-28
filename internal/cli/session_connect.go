@@ -267,12 +267,13 @@ func runSessionConnect(cfg *config.Config, options sessionConnectOptions) (int, 
 		return 1, err
 	}
 	sandbox := sha256.Sum256([]byte(cfg.BaseImage))
+	// The free capacity is read for each poll, within a short limit, and a failure is reported.
 	// Storage, account usage and capabilities stay off the poll path: a slow storage measurement or
 	// provider read must not stall command starts, result delivery or lease renewal (see
 	// workerconnector.LiveReports).
 	reports := workerconnector.NewLiveReports(privateAPI)
 	hello := func(ctx context.Context, clock time.Time) workerproto.WorkerHello {
-		capacity := workerconnector.LiveCapacity(ctx, privateAPI)
+		capacity := reports.Capacity(ctx, clock, func(err error) { ui.Warn("%v", err) })
 		return workerproto.WorkerHello{
 			ID: identity.ID, WorkspaceRef: identity.WorkspaceRef, ProtocolVersion: "2",
 			// Go appends +dirty to locally built modules. The existing controller wire

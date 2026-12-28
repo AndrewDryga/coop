@@ -241,7 +241,7 @@ func (c *Connector) Run(ctx context.Context, interval time.Duration, onError fun
 	}
 	timer := time.NewTimer(0)
 	defer timer.Stop()
-	pollReports := &repeatReporter{report: onError}
+	pollReports := &repeatReporter{report: onError, what: "worker poll"}
 	pollGap := interval
 	for {
 		if err := ctx.Err(); err != nil {
@@ -310,11 +310,12 @@ const (
 	maxRepeatReport       = 5 * time.Minute
 )
 
-// repeatReporter reports a lasting poll error once, then again at a doubling interval up to a
+// repeatReporter reports a lasting error once, then again at a doubling interval up to a
 // cap, and says when it clears. A different error is reported at once. Without it an operator's
 // log got the same warning every second for as long as a controller was down.
 type repeatReporter struct {
 	report func(error)
+	what   string // what recovered
 	last   string
 	gap    time.Duration
 	next   time.Time
@@ -338,7 +339,7 @@ func (r *repeatReporter) cleared() {
 	if r.last == "" {
 		return
 	}
-	r.report(fmt.Errorf("worker poll recovered (last error: %s)", r.last))
+	r.report(fmt.Errorf("%s recovered (last error: %s)", r.what, r.last))
 	r.last = ""
 }
 

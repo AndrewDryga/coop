@@ -88,7 +88,8 @@ func LiveAccountUsage(ctx context.Context, api API) *workerproto.AccountUsage {
 // can take the daemon most of that minute. Capabilities are a constant of the running daemon: once
 // it answers, that answer holds for the connection.
 type LiveReports struct {
-	api API
+	api      API
+	capacity repeatReporter
 
 	mu           sync.Mutex
 	storage      *workerproto.Storage
