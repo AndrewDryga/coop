@@ -2,6 +2,7 @@ package workerconnector
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -278,7 +279,46 @@ func (t *HTTPTransport) FetchWorkspaceInput(ctx context.Context, jobRef string, 
 	return t.fetchBoundBody(ctx, endpoint, ref, destination)
 }
 
+// errBodyStalled ends a transfer that stopped moving. Its lease cannot: the controller renews that on
+// every poll, so a dead transfer would hold the one mutation lane for good.
+var errBodyStalled = errors.New("the body transfer stopped moving")
+
+// stallReader cancels a transfer when limit passes without a byte read. The end of the body stops the
+// watch: an upload then waits for its answer under the transport's own response limit.
+type stallReader struct {
+	io.Reader
+	timer *time.Timer
+	limit time.Duration
+}
+
+func watchStall(client *http.Client, cancel context.CancelCauseFunc) *stallReader {
+	limit := cmp.Or(client.Timeout, time.Minute)
+	return &stallReader{limit: limit, timer: time.AfterFunc(limit, func() {
+		cancel(fmt.Errorf("%w for %s", errBodyStalled, limit))
+	})}
+}
+
+func (r *stallReader) Read(p []byte) (int, error) {
+	n, err := r.Reader.Read(p)
+	if err != nil {
+		r.timer.Stop()
+	} else if n > 0 {
+		r.timer.Reset(r.limit)
+	}
+	return n, err
+}
+
+// stalled prefers the reason a transfer was cut over the cancellation it caused.
+func stalled(ctx context.Context, err error) error {
+	if cause := context.Cause(ctx); errors.Is(cause, errBodyStalled) {
+		return cause
+	}
+	return err
+}
+
 func (t *HTTPTransport) fetchBoundBody(ctx context.Context, endpoint *url.URL, ref workerproto.BodyReference, destination io.Writer) error {
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
 	request, err := http.NewRequestWithContext(ctx, "GET", endpoint.String(), nil)
 	if err != nil {
 		return err
@@ -288,7 +328,7 @@ func (t *HTTPTransport) fetchBoundBody(ctx context.Context, endpoint *url.URL, r
 		return err
 	}
 	streamingClient := *client
-	streamingClient.Timeout = 0 // Bound connection setup, not the cumulative size of valid work.
+	streamingClient.Timeout = 0 // Bound setup and stalls, not the cumulative size of valid work.
 	response, err := streamingClient.Do(request)
 	if err != nil {
 		return err
@@ -297,9 +337,12 @@ func (t *HTTPTransport) fetchBoundBody(ctx context.Context, endpoint *url.URL, r
 	if response.StatusCode != http.StatusOK {
 		return &BodyStatusError{Status: response.StatusCode}
 	}
-	written, err := io.Copy(destination, io.LimitReader(response.Body, ref.ByteSize+1))
+	body := watchStall(client, cancel)
+	defer body.timer.Stop()
+	body.Reader = io.LimitReader(response.Body, ref.ByteSize+1)
+	written, err := io.Copy(destination, body)
 	if err != nil {
-		return err
+		return stalled(ctx, err)
 	}
 	if written != ref.ByteSize {
 		return errors.New("request body length does not match")
@@ -311,31 +354,37 @@ func (t *HTTPTransport) UploadResponseBody(ctx context.Context, id string, ref w
 	if !reference(id, 256) || ref.Validate() != nil {
 		return errors.New("invalid response body reference")
 	}
+	client, err := t.clientFor(ctx)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	watched := watchStall(client, cancel)
+	defer watched.timer.Stop()
+	watched.Reader = body
 	endpoint := t.baseURL.ResolveReference(&url.URL{Path: "/v1/coop-workers/commands/" + url.PathEscape(id) + "/response-body"})
-	request, err := http.NewRequestWithContext(ctx, "PUT", endpoint.String(), body)
+	request, err := http.NewRequestWithContext(ctx, "PUT", endpoint.String(), watched)
 	if err != nil {
 		return err
 	}
 	request.ContentLength = ref.ByteSize
 	request.Header.Set("Content-Type", "application/octet-stream")
 	request.Header.Set("X-Coop-Body-SHA256", ref.SHA256)
-	client, err := t.clientFor(ctx)
-	if err != nil {
-		return err
-	}
 	streamingClient := *client
 	streamingClient.Timeout = 0
 	response, err := streamingClient.Do(request)
 	if err != nil {
-		return err
+		return stalled(ctx, err)
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK && response.StatusCode != http.StatusCreated {
 		return &BodyStatusError{Status: response.StatusCode}
 	}
+	watched.timer.Reset(watched.limit) // the receipt must arrive too
 	raw, err := io.ReadAll(io.LimitReader(response.Body, 4097))
 	if err != nil || len(raw) > 4096 {
-		return errors.New("invalid response body receipt")
+		return stalled(ctx, errors.New("invalid response body receipt"))
 	}
 	var receipt workerproto.BodyReference
 	if decodePayload(raw, &receipt) != nil || receipt != ref {

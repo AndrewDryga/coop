@@ -1,8 +1,10 @@
 package workerconnector
 
 import (
+	"bytes"
 	"context"
 	"crypto/x509"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -13,6 +15,7 @@ import (
 	"time"
 
 	"github.com/AndrewDryga/coop/internal/testutil/wait"
+	"github.com/AndrewDryga/coop/internal/workerproto"
 )
 
 // mutePath forwards to a controller until silence: the connections it holds then carry nothing and
@@ -118,4 +121,88 @@ func TestWorkerLeavesAControllerConnectionWhosePathDied(t *testing.T) {
 	if err := poll(); err != nil {
 		t.Fatalf("still polls on the dead connection: %v", err)
 	}
+}
+
+// The controller renews a command's lease on every poll, so a body transfer needs its own bound: one
+// that stopped moving held the only mutation lane for as long as the connection stayed open.
+func TestABodyTransferThatStopsMovingIsGivenUp(t *testing.T) {
+	const limit = 300 * time.Millisecond
+	content := bytes.Repeat([]byte("x"), 32<<20)
+	ref := workerproto.BodyReference{SHA256: sha256sum(content), ByteSize: int64(len(content))}
+	for _, protocol := range []string{"HTTP/1.1", "HTTP/2.0"} {
+		transfer := func(t *testing.T, handler http.HandlerFunc) *HTTPTransport {
+			t.Helper()
+			finished := make(chan struct{})
+			controller := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Proto != protocol {
+					t.Errorf("transfer speaks %s, want %s", r.Proto, protocol)
+				}
+				handler(w, r)
+				select {
+				case <-r.Context().Done():
+				case <-finished:
+				}
+			}))
+			controller.EnableHTTP2 = protocol == "HTTP/2.0"
+			controller.StartTLS()
+			t.Cleanup(controller.Close)
+			t.Cleanup(func() { close(finished) })
+			client, _ := controllerClient(t, controller, controller.Listener.Addr().String(), limit)
+			transport, err := newHTTPTransport(controller.URL, client)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return transport
+		}
+		ctx := func(t *testing.T) context.Context {
+			ctx, cancel := context.WithTimeout(t.Context(), wait.Deadline)
+			t.Cleanup(cancel)
+			return ctx
+		}
+		t.Run(protocol+" download", func(t *testing.T) {
+			transport := transfer(t, func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write(content[:1024])
+				w.(http.Flusher).Flush()
+			})
+			if err := transport.FetchRequestBody(ctx(t), "command-1", ref, io.Discard); !errors.Is(err, errBodyStalled) {
+				t.Fatalf("stalled download = %v", err)
+			}
+		})
+		t.Run(protocol+" upload", func(t *testing.T) {
+			transport := transfer(t, func(http.ResponseWriter, *http.Request) {})
+			if err := transport.UploadResponseBody(ctx(t), "command-1", ref, bytes.NewReader(content)); !errors.Is(err, errBodyStalled) {
+				t.Fatalf("stalled upload = %v", err)
+			}
+		})
+		t.Run(protocol+" upload receipt", func(t *testing.T) {
+			transport := transfer(t, func(w http.ResponseWriter, r *http.Request) {
+				_, _ = io.Copy(io.Discard, r.Body)
+				_, _ = w.Write([]byte("{"))
+				w.(http.Flusher).Flush()
+			})
+			if err := transport.UploadResponseBody(ctx(t), "command-1", ref, bytes.NewReader(content)); !errors.Is(err, errBodyStalled) {
+				t.Fatalf("stalled receipt = %v", err)
+			}
+		})
+	}
+	t.Run("a slow body that keeps moving", func(t *testing.T) {
+		small := workerproto.BodyReference{SHA256: sha256sum([]byte("12345678")), ByteSize: 8}
+		controller := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			for _, digit := range []byte("12345678") {
+				_, _ = w.Write([]byte{digit})
+				w.(http.Flusher).Flush()
+				time.Sleep(limit / 4)
+			}
+		}))
+		defer controller.Close()
+		client, _ := controllerClient(t, controller, controller.Listener.Addr().String(), limit)
+		transport, err := newHTTPTransport(controller.URL, client)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var body bytes.Buffer
+		if err := transport.FetchRequestBody(t.Context(), "command-1", small, &body); err != nil || body.String() != "12345678" {
+			t.Fatalf("slow download = %q, %v", body.String(), err)
+		}
+	})
 }
