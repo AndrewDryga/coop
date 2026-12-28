@@ -235,8 +235,13 @@ func TestReviewedProjectBuildExecutesOnlyItsPrivateSnapshot(t *testing.T) {
 		t.Fatal(err)
 	}
 	candidate := fixtureCandidate()
-	if _, err := buildPreparedFilteredProject(t.Context(), frozenProjectRuntime(t, script), &config.Config{}, d, f.store, prepared, candidate, io.Discard); err != nil {
+	var progress strings.Builder
+	if _, err := buildPreparedFilteredProject(t.Context(), frozenProjectRuntime(t, script), &config.Config{}, d, f.store, prepared, candidate, &progress); err != nil {
 		t.Fatalf("reviewed snapshot was not the build source: %v", err)
+	}
+	// Reading the clients back can take a minute after the builder's last line, and looked hung.
+	if want := "Checking that the new image still has co:op's agent clients...\n"; !strings.HasSuffix(progress.String(), want) {
+		t.Errorf("the build ended with %q, want %q before the check", progress.String(), want)
 	}
 	_, _, err = filteredProjectImage(t.Context(), &config.Config{}, d, f.store, RunSpec{Repo: repo, Quiet: true}, candidate, nil)
 	if err == nil || !strings.Contains(err.Error(), "coop build --egress filtered") {

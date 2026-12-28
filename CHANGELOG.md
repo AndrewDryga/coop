@@ -13,6 +13,7 @@
 - **Know that a runtime is missing.** `coop update` without Docker or Apple Container tells you to install one. It used to tell you to fix a build error.
 - **Check the box in less time.** `coop doctor` runs two of its checks at a time, which takes about 12 seconds where it took 19. The report is the same.
 - **List forks with services faster.** `coop fork ls --json` asks the runtime about the services of eight workspaces at a time instead of one after another.
+- **See what `coop build` is doing after the last build step.** Before it checks the agent clients in a new filtered image, which can take over a minute, it now says so.
 - **Create a `.venv` in the box.** `coop init` now gives a Python project a private `.venv` folder (`box.private`). `python3 -m venv .venv` used to end with `Permission denied` when Git ignores the folder. For a project already set up, `coop init` and `coop doctor` show the line to add, and agents are told the reason.
 - **Download crates once per project.** A box that pins `rust` in `.tool-versions` keeps Cargo's index and crates in the project's cache volume. Each run used to download them again, and an offline build failed. An `.agent/Dockerfile` you already have stays as it is.
 - **Build Rust projects in the box.** `coop init` now gives a project with a `Cargo.toml` a private `target` folder (`box.private`). `cargo build` used to end with an error, because co:op cannot copy the programs Cargo hard-links back to your checkout. For a project already set up, `coop init` and `coop doctor` show the line to add.

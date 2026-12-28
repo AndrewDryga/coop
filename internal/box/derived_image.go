@@ -309,6 +309,8 @@ func buildPreparedFilteredProject(ctx context.Context, rt runtime.Runtime, cfg *
 	if id, _, err := docker.Image(ctx, built); err != nil || id != built {
 		return ImageChange{}, fmt.Errorf("the image %s built from this project's %s cannot be read back — run it again", tag, dfRel)
 	}
+	// The check copies the clients out of the image, which can take over a minute on a busy computer.
+	fmt.Fprintln(errOut, "Checking that the new image still has co:op's agent clients...")
 	if err := proveDerivedImage(ctx, docker, store, candidate.ClientImage, built, closure, dfRel); err != nil {
 		rememberRefusal(store, tag, inputs, err)
 		return ImageChange{}, err
