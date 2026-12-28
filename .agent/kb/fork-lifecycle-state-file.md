@@ -3,7 +3,7 @@ name: fork-lifecycle-state-file
 description: one generation-bound owner-v2 file names a fork's detached worker by pid+start token; the parent writes it under the lock its child must take first; unreadable bytes stay held and only pid+start-token — never file age — may decide that worker is gone
 subsystem: fork
 sources: [internal/forkspace/state_root.go, internal/forkspace/request.go, internal/cli/fork_rework.go, internal/forkspace/loop_background.go, internal/forkspace/log_attempts.go, internal/forkctl/task_log.go, internal/cli/loop_background.go, internal/forkspace/reservation.go, internal/box/authority_mounts.go, internal/forkspace/forkspace.go, internal/forkspace/create.go, internal/forkspace/state.go, internal/forkspace/generation.go, internal/forkspace/execution.go, internal/forkspace/gitcommand.go, internal/forkspace/gitview.go, internal/forkctl/supervise.go, internal/box/network_recover.go, internal/forkctl/meta.go, internal/forkctl/ls.go, internal/forkctl/merge.go, internal/forkctl/status.go, internal/tasks/snapshot.go, internal/tasks/watch.go, internal/cli/cli.go, internal/cli/fork_cmd.go, internal/cli/fork_loop_report.go, internal/sessionsvc/workspace.go, internal/processidentity/identity.go, internal/forkctl/rm.go, internal/forkctl/worktree_clean.go, internal/forkspace/discard_stage.go, internal/forkspace/linked_worktree.go, internal/ui/confirm.go, internal/forkspace/gone_records.go, internal/forkspace/lock_sweep.go, internal/forkctl/gone_records.go, internal/forkspace/record_read.go, internal/tasks/pending_review.go, internal/tasks/pending_review_registry_test.go, internal/tasks/owner.go, internal/tasks/assignment_registry.go, internal/tasks/projection.go, internal/tasks/candidate.go]
-updated: 2026-12-23
+updated: 2026-12-28
 ---
 A fork's detached loop is recorded in ONE small file, `<name>.pid` in the project's fork records
 folder (`forkspace.StateDir`, `~/.local/state/coop/forks/<key>/`), read and
@@ -98,7 +98,7 @@ What a fork runs when a launch names no target is its saved target, `<workspace>
 (`forkctl.SaveForkTarget`, `ReadForkTarget`): the whole `provider[:model][/effort][@account]` it was
 made with or last switched to, beside the `.coop/agent` note that keeps the provider alone. Only a
 launch that names a target (or `--fresh`, which makes a new folder) writes it; a resume reads it,
-refuses it by name when its account is gone (`savedForkTargetErr`) and never rewrites it, so no
+refuses it by name when its account is gone (`savedForkErr`) and never rewrites it, so no
 resume swaps the model or account for a default. A target that names another agent than the agent
 note is a leftover of a switch and is ignored. The loop no longer notes its resolved target there;
 `coop tasks watch` shows the saved one for a fork that holds no lease. Like the agent note, it is a
@@ -458,6 +458,7 @@ The checkout lock (`loop.CheckCheckoutFree`, `lockLoopCheckout`) stays the autho
 
 ## Changelog
 
+- 2026-12-28 — the refusal of a saved target is `savedForkErr`.
 - 2026-12-23 — bound the provider home choice to both halves of an isolated fork identity.
 - 2026-12-20 — body text describes the records folder threat, the worker without a note, the
   unread start reservations and lock files that outlive their fork without naming older builds.

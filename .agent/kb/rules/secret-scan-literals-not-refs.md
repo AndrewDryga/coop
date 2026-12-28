@@ -2,9 +2,9 @@
 name: secret-scan-literals-not-refs
 description: "the scanner flags literal credentials and never references to them; precision is the product"
 scope: security
-sources: [internal/secretscan/secretscan.go, internal/secretscan/secretscan_test.go]
+sources: [internal/secretscan/secretscan.go, internal/secretscan/secretscan_test.go, internal/cli/checksecrets.go]
 check: "go test ./internal/secretscan -run TestScanSecrets"
-updated: 2026-11-06
+updated: 2026-12-28
 ---
 
 # A secret scanner flags literal credentials, never references to them
@@ -63,10 +63,11 @@ random token.
   key shape) and the false-positive it kills, in `secretscan_test.go`. Real reductions are
   measured against actual repos, not invented strings.
 - Vendored/build output is excluded *before* scanning (git-tracked + untracked, gitignored
-  paths dropped — `candidateFiles`), so the scanner never sees `node_modules/`, `dist/`,
+  paths dropped — `listProject` in `internal/cli/checksecrets.go`), so the scanner never sees `node_modules/`, `dist/`,
   `_build/`. That enumeration is the single biggest noise win; keep it.
 
 ## Changelog
+- 2026-12-28 — the file listing is `listProject`.
 - 2026-11-06 — a string literal's `\n`, `\r` and `\t` read as whitespace in the assignment
   heuristic: emisar's env template `"EMISAR_URL=%s\nEMISAR_API_KEY=%s\n…"` read as a value
   assigned to `nEMISAR_API_KEY`. The test pairs the template with a real-looking value after an

@@ -4,7 +4,7 @@ description: a file or a project never "requests" or "asks for" anything; say wh
 scope: cli-output
 sources: [internal/networkstate/admission.go, internal/networkstate/ssh_approval.go, internal/networkstate/authority.go, internal/box/network_approval.go, internal/cli/net_cmd.go, internal/tasks/watch.go, gui/src/live.rs, gui/src/views/network.rs, gui/src/views/tasks.rs, docs/networking.md]
 check: go test ./. -run 'TestAskerDetector|TestNoMessageSaysAFileAsks'
-updated: 2026-12-18
+updated: 2026-12-28
 ---
 
 # Say what changed and whether it is approved, never that a file asks
@@ -24,10 +24,11 @@ it properly, simple and humanized?" They approved the wording above.
 
 **How to apply:** write the sentence at its source (`networkstate` builds every pending reason), so
 `coop net`, `coop approve`, launch refusals, `--json` and the desktop app say the same thing.
-Something parses these clauses: `internal/tasks/watch.go` (`networkNotApproved`) classifies a
-fork's stop reason by them, so change both together. See [[cli-text-is-plain-english]].
+Something parses these clauses: `networkstate.AwaitsNetworkApproval` matches them, and
+`internal/tasks/watch.go` names a fork's stop reason by its answer, so change both together. See [[cli-text-is-plain-english]].
 
 ## Changelog
+- 2026-12-28 — the clauses are matched in `networkstate.AwaitsNetworkApproval`, not in watch.go.
 - 2026-12-18 — the open mode's reason says "unrestricted network access" (task 2026-12-18-say-network-access-not-internet-access-in-the-cl).
 - 2026-12-14 — created from the owner's correction. Swept Go and app string literals with the
   check, a test that scans `internal/` and `gui/src/`. It found 14: the pending reasons for

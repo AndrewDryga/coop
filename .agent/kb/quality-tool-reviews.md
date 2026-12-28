@@ -3,7 +3,7 @@ name: quality-tool-reviews
 description: measured complexity, duplication and mutation findings need coverage and ownership context
 subsystem: development
 sources: [internal/loop/loop.go, internal/loop/review.go, internal/loop/telemetry.go, internal/tasks/registry_file.go, internal/ladder/limit.go, internal/ladder/limit_test.go, internal/ladder/ladder_test.go, internal/agent/credential_file.go, internal/box/account_renewal.go, internal/box/filtered_mounts.go, internal/testutil/nativedocker/fixture.go, internal/ui/tty_darwin.go, internal/ui/tty_linux.go]
-updated: 2026-11-27
+updated: 2026-12-28
 ---
 
 The October 2026 Crapper/Dryer/Mutator trial produced useful review inputs, not a new gate.
@@ -34,7 +34,7 @@ parsing; the profile-folder renewal wrappers the review weighed were removed on 
 
 The adopted boundaries instead share actual policy: `readForkRegistryFile` owns bounded,
 no-follow, single-link bytes while callers retain typed validation (it is `forkspace.ReadRecordIn`,
-and the candidate, rebase and discard readers go through it too); `readRunRecords` owns the
+and the candidate, rebase and discard readers go through it too); `decodeRunRecords` owns the
 telemetry readers' best-effort recovery and caps; `resolveReviewRotations` owns ordered fallback
 construction. Inherited review stages share rotation pointers, including cooldown and advancement.
 Current and resumed-cohort ladders are built before the loop's frozen network admission and move
@@ -47,6 +47,7 @@ are not 60,726 executed tests or surviving bugs. Retain exact per-site execution
 remap recorded sites when source edits move their byte offsets; never reuse stale overlay hashes.
 
 ## Changelog
+- 2026-12-28 — the telemetry readers share `decodeRunRecords`.
 - 2026-11-27 — `readForkRegistryFile` became forkspace's record reader, and the three readers that
   carried their own copy of its checks (candidate state, rebase request, discard intent) use it
   (task 2026-11-27-task-registry-readers-report-a-file-replaced-or).

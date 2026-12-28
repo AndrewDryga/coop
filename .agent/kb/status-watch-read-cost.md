@@ -80,7 +80,7 @@ change during the read triggers the next tick. With `--all-projects` up to four 
 once. Keeping the first Git lookup inside that limit lets other projects report while one stalls.
 
 `--all-projects` reads the project record: one file per project in
-`<state>/coop/projects/<sha256 of path>.json`, written by `rememberProject` from `dispatch` for the
+`<state>/coop/projects/<sha256 of path>.json`, written by `box.RememberProject` from `dispatch` for the
 commands in `projectCommands`, at most once a minute per project. A record is listed only under
 the name its own path hashes to, when the path is still the top of a repository that
 `box.ResolveBoxRepo` resolves to itself, and never for a fork's folder. `COOP_TASKS` is cleared
@@ -91,6 +91,7 @@ removed folder moves its stamps and gets one broken line before it leaves.
 
 ## Changelog
 
+- 2026-12-28 — the project record is written by `box.RememberProject`.
 - 2026-12-28 — Reused the configured Dockerfile path across idle ticks and skipped
   redundant archive checks on misses. Tested configuration replacements that preserve mtime.
 - 2026-12-26 - Documented log freshness, screenshot reads and the two consumers of standings.

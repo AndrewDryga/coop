@@ -3,7 +3,7 @@ name: signoff-scope-is-run-anchored
 description: the signoff reviews a run-anchored folder-diff subject list — re-anchor the baseline ONLY on a receipt-consistent round, or reworked reopens silently escape the next review
 subsystem: loop
 sources: [internal/loop/loop.go, internal/cli/loop_cmd.go, internal/loop/signoff.go, internal/loop/pending_review.go, internal/tasks/pending_review.go, internal/tasks/pending_review_end.go, internal/tasks/completion.go, internal/cli/sign.go, internal/cli/cli.go, internal/loop/changes.go, internal/tasks/cmd.go, internal/tasks/review_dispute.go]
-updated: 2026-12-18
+updated: 2026-12-28
 ---
 
 The signoff pass does NOT review all of `99_done/` (that dir holds every prior run's history until a
@@ -103,7 +103,7 @@ needs its trailer on exactly one commit in the whole branch, as the box completi
 demands: a box may plant a commit naming a task it does not hold (tolerated with a warning), and
 binding that one would leave the human's own commit unreviewed
 (`TestPendingReviewRefusesAHostCompletionBesideAPlantedCommit`). The signoff and verification change
-block and diff add each anchored commit (`withEarlierReviewCommits`), so the reviewer sees what its
+block and diff add each anchored commit (`withReviewCommits`), so the reviewer sees what its
 verdict accepts and a run that changed nothing else still verifies it instead of skipping a no-op.
 
 A signoff verdict covers the content it reviewed, not just the trailer. Each round start stores as
@@ -322,6 +322,7 @@ actionable integrity error names mutated archives, and the next startup is clean
 Related: [[task-state-is-the-folder]].
 
 ## Changelog
+- 2026-12-28 — the helper that adds anchored commits is `withReviewCommits`.
 - 2026-12-14 — a subject restored for a changed archive can carry review authority and keep its
   review (task 2026-12-14-give-the-second-review-restore-path-the-interrup).
 - 2026-12-12 — a pending review's stored prompt that does not fit is swapped for loop.yaml's in

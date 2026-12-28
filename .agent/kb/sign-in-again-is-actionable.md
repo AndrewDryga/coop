@@ -3,7 +3,7 @@ name: sign-in-again-is-actionable
 description: refreshable OAuth stays usable; "Sign in again" means the stored login cannot recover (a provider-refused grant included) and every command words it the same — run the coop login it names
 subsystem: credentials
 sources: [internal/agent/agent.go, internal/agent/target.go, internal/agent/claude.go, internal/agent/codex.go, internal/agent/grok.go, internal/box/profiles.go, internal/box/account_renewal.go, internal/box/native_account.go, internal/box/native_broker.go, internal/cli/profiles.go, internal/cli/commands.go, internal/cli/modelscache.go, internal/cli/usage.go, internal/cli/rotation.go, internal/sessionsvc/acp.go, internal/agent/native_credentials.go]
-updated: 2026-12-18
+updated: 2026-12-28
 ---
 `coop credentials` lists an account whose OAuth access token has expired but whose refresh authority
 is valid as healthy: co:op renews it on use, so the row carries no warning. A marker or canonical
@@ -53,11 +53,12 @@ rotation atomically, and only then let the access-only box projection proceed. R
 never crosses into the box.
 
 A healthy row's `refreshed <age>` reads the marker mtime through `box.ProfileTokenMtime`
-(`credentialAge`); a login or refresh rewrite advances it. An env-backed account says
+(`internal/cli/profiles.go`); a login or refresh rewrite advances it. An env-backed account says
 `environment file` instead, having no token file to date. See [[box-time-is-utc]] for the wall clock
 behind provider expiries.
 
 ## Changelog
+- 2026-12-28 — `credentialAge` is gone; the row reads `box.ProfileTokenMtime` itself.
 - 2026-11-21 — the model menu falls back to another signed-in account (`modelCatalogAccount`) instead of refusing while one works.
 - 2026-11-17 — added the files where the card's named symbols live to sources (audit K5-5; checked with grep).
 - 2026-11-17 — the adapter check is `NativeCredentials().Inspect` on the canonical record;

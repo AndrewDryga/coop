@@ -3,7 +3,7 @@ name: loop-range-rejects-outside-commits
 description: any commit landing while an iteration runs joins its range; it only rejects that iteration's completion when its Coop-Task trailer names a task this iteration's authority could touch — an untouched one is tolerated and journaled instead. The per-worktree ref-authority lock closes the narrower race where HEAD moves between a validated headAfter and much-later authority consumption
 subsystem: loop
 sources: [internal/tasks/audit.go, internal/tasks/wait.go, internal/tasks/refauthority.go, internal/tasks/queue.go, internal/tasks/pending_review.go, internal/tasks/completion_record.go, internal/tasks/session_claim.go, internal/taskmcp/taskmcp.go, internal/taskmcp/tools.go, internal/loop/loop.go, internal/loop/completion.go, internal/loop/lock.go, internal/cli/sign.go, internal/forkctl/merge.go, internal/forkctl/land.go, internal/forkctl/isolated_land.go, internal/tasks/lease.go, internal/tasks/completion.go, internal/config/private.go, internal/cli/scripted_loop_host_completion_process_e2e_test.go]
-updated: 2026-12-18
+updated: 2026-12-28
 ---
 `coop loop` validates a completion over the commits between the iteration's starting HEAD and the
 proposed HEAD. That range is a *time* window on one branch, not a set of commits the agent authored
@@ -196,7 +196,7 @@ lock is another close finishing (every close opens one): the close waits up to `
 then says "another completion is in progress; run the same command again", never "wait for the
 loop". Anything else it cannot read refuses: the window index, the claim, a record of this queue
 that does not decode, or one claiming this workspace that does not validate
-(`pendingReviewSubjectIDs`, a listing of the whole lease registry, about 0.2 s at 93,000 entries,
+(`pendingReviewSubjects`, a listing of the whole lease registry, about 0.2 s at 93,000 entries,
 done only for a task with several commits; other queues' unreadable records are skipped, as a
 loop's start skips them). A run lock co:op cannot probe is an error even `--force` does not pass.
 The close holds the run locks shared until it is done, so a loop cannot start between check and
@@ -294,6 +294,7 @@ loop holds its iteration lease before entering the short ref window; host comple
 authority before attempting task-completion authority.
 
 ## Changelog
+- 2026-12-28 — the helper that lists a queue's pending reviews is `pendingReviewSubjects`.
 - 2026-11-28 — host-only exact-commit receipt proof lets work and waits accept another session's
   close; box receipts, archived tasks, extra bindings and rewrites retain refusal. The notice goes
   on the current task, preserving the host task's review fingerprint.

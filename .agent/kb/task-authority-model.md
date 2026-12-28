@@ -3,7 +3,7 @@ name: task-authority-model
 description: four separate authorities decide who may act on a task/checkout — durable owner, iteration lease, checkout lock, and ref window — never merge them
 subsystem: tasks
 sources: [internal/tasks/lease_cmd.go, internal/tasks/discard.go, internal/forkctl/rm.go, internal/tasks/claimactor.go, internal/tasks/lease.go, internal/tasks/refauthority.go, internal/tasks/audit.go, internal/tasks/cmd.go, internal/tasks/owner.go, internal/tasks/identity.go, internal/tasks/assignment.go, internal/tasks/candidate.go, internal/tasks/queue.go, internal/forkctl/land.go, internal/loop/lock.go, internal/loop/loop.go, internal/tasks/completion.go, internal/tasks/session_claim.go, internal/cli/commands.go, internal/config/private.go, internal/cli/session_tasks.go, internal/acpctl/bindings.go]
-updated: 2026-12-25
+updated: 2026-12-28
 ---
 co:op has FOUR separate authorities over a task and its checkout. Each answers a different question,
 each is held a different length of time, and each fails differently — conflating any two of them is
@@ -31,7 +31,7 @@ Authorities 1, 2, and 4 live together in `internal/tasks`. Authority 3 (checkout
 ## The two KINDS of authority — this is the whole design
 
 Authorities 2-4 are **process locks**: a kernel flock, bound to an open file description, that dies
-with the process holding it. An unheld flock is definitionally unleased — `observeHeldTaskLease`
+with the process holding it. An unheld flock is definitionally unleased — `observeTaskLease`
 (`internal/tasks/lease.go`) states this outright: "An unlocked or missing lock is unleased even
 if a crashed controller left stale metadata behind; only a HELD lock means another controller owns
 the work." PID, run-id, and heartbeat are recovery evidence and UI only, never authority
@@ -215,6 +215,7 @@ host command.
 
 ## Changelog
 
+- 2026-12-28 — the read-only lease probe is `observeTaskLease`.
 - 2026-12-25 — Verified the assignment and interrupted completion entry points after private checkout migration.
 - 2026-12-23 — Kept loop assignments bound to their acquired folders through terminal validation and receipt publication.
 - 2026-12-12 — a task folder without its identity file counts as replaced in a fork discard (`assignedFolderReplaced`): the inode-only fallback failed on Linux, which reuses a deleted folder's inode

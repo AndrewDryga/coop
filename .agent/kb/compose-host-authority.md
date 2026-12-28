@@ -3,7 +3,7 @@ name: compose-host-authority
 description: sibling Compose execution uses a validated private snapshot and explicit values rather than ambient host imports
 subsystem: box/services
 sources: [internal/box/apple_plan.go, internal/box/apple_services.go, internal/box/fork_service_files.go, internal/box/service_bind_sources.go, internal/cli/fork_cmd.go, internal/box/composecheck.go, internal/box/services.go, internal/box/serviceports.go, internal/box/service_observation.go, internal/box/filtered_services.go, internal/runtime/service_observation.go, internal/runtime/mounts.go, internal/runtime/compose.go, internal/runtime/runtime.go, internal/box/run.go, internal/box/serviceshadow.go, internal/box/serviceapproval.go, internal/box/service_launch_wait.go, internal/box/service_start_locks.go, internal/box/serviceimages.go, internal/box/serviceanchor.go, internal/box/gone_checkout_sweep.go, internal/box/sweep.go, internal/forkspace/execution.go, internal/forkspace/service_lock_sweep.go, internal/box/spellings.go, internal/cli/services_cmd.go]
-updated: 2026-12-25
+updated: 2026-12-28
 ---
 
 Session services carry the checkout root's device and inode in the definition digest.
@@ -230,7 +230,9 @@ filtered service digests are checked against their frozen launch snapshot too.
 An approved host-data consumer also runs by its local Docker `sha256:` image ID, not the mutable
 tag in Compose. The v5 host approval stores pins only for services actually receiving real secret
 files or outside volumes. Terminal review inspects the selected frozen daemon and may pull an
-uncached image through the private registry-auth client; unattended starts never pull. A private
+uncached image through the private registry-auth client; an unattended start never pulls to renew that
+approval. It does pull the missing image of a protected service (`pullServiceImage`), and a failed
+pull is services that did not start, not a refusal. A private
 `image`/`pull_policy: never` override is applied at ordinary and both filtered start stages, after
 checking the ID still exists on that daemon. Missing IDs refuse before container creation. A moved
 local tag asks for fresh consent; renewing one capability cannot carry the other to new code.
@@ -251,6 +253,7 @@ Compose 5.5, 2026-11-05; `TestRuntimeComposeTwoWorkspacesStartTheirServicesToget
 
 ## Changelog
 
+- 2026-12-28 — a start of a protected service pulls its missing image (`pullServiceImage`), which the card denied.
 - 2026-12-25 — Docker subpath tests use a disposable labelled volume for the canary. An absolute macOS temporary path can be absent inside the daemon VM, hiding the reason for refusal.
 
 - 2026-12-25 — Keep subdirectories and existing private shares during Compose upgrades.

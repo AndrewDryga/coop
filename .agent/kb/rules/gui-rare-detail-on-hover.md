@@ -4,7 +4,7 @@ description: in the desktop app detail a person rarely needs shows on hover of t
 scope: architecture
 sources: [gui/src/controls.rs, gui/src/ui.rs, gui/src/views/tasks.rs, gui/src/views/review.rs, gui/src/views/review/actions.rs, gui/src/views/timeline.rs, gui/src/selftest.rs]
 check: make desktop-test
-updated: 2026-12-18
+updated: 2026-12-28
 ---
 
 # Show rarely needed detail on hover of its summary line
@@ -26,13 +26,13 @@ be just on hover". On the checks mark's two-line tooltip next to the jobs card a
 should be on the right and if there is not space to show it there just hide it".
 
 **How to apply:** in a diff, a new toggle that unfolds a list of numbers under a summary line is a
-violation; put the list in `detailed`. `make desktop-test` runs
-`the_startup_card_lists_every_step_in_order_with_its_time` and the self-test checks "Tab on a
-conversation's Startup line shows every startup step with its time beside it" and "a rest on a
-commit's checks mark shows its jobs, the card stays under the pointer and closes after it
-leaves", which fail when those two lose their hover card. Review catches new places.
+violation; put the list in `detailed`. The self-test check "a rest on a commit's checks mark shows
+its jobs, the card stays under the pointer and closes after it leaves" fails when that mark loses its
+hover card. Review catches new places. An agent's startup is the exception the owner's later review
+made: its row in the Background work list opens the steps in place.
 
 ## Changelog
+- 2026-12-28 — the startup steps left the hover card for the Background work list (6578636e2); dropped its removed test and check.
 - 2026-12-18 — written from the owner's notes (tasks 2026-12-18-conversation-show-the-startup-steps-on-hover-of,
   2026-12-18-review-show-the-full-list-of-checks-when-the-poi,
   2026-12-18-timeline-draw-the-queue-empties-date-like-the-ot; commits ad2a40c3a, 85b3cecca,
