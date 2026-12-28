@@ -249,6 +249,9 @@ func (p Poll) Validate() error {
 	return nil
 }
 
+// Validate checks everything in a response but its commands. Each command is validated on its own
+// before it runs (Command.Validate), so one the worker does not know, such as a newer controller's,
+// can be answered as failed without holding the acknowledgements and the other commands.
 func (r Response) Validate() error {
 	if r.Version != Version {
 		return versionMismatch(Version, r.Version)
@@ -264,11 +267,6 @@ func (r Response) Validate() error {
 	}
 	if err := uniqueReferences(r.AcknowledgedResultCommandIDs, "acknowledged result command id"); err != nil {
 		return err
-	}
-	for _, command := range r.Commands {
-		if err := command.validate(); err != nil {
-			return err
-		}
 	}
 	for _, ack := range r.EventAcknowledgements {
 		if err := ack.validate(); err != nil {
@@ -400,12 +398,13 @@ func (e SessionEvent) validate(outerSequence int64) error {
 }
 
 func (c Command) validate() error {
-	for field, value := range map[string]string{"command id": c.CommandID, "worker id": c.WorkerID, "session ref": c.SessionRef, "lease ref": c.LeaseRef, "idempotency key": c.IdempotencyKey} {
-		maximum := 256
-		if field == "idempotency key" {
-			maximum = 512
-		}
-		if err := reference(value, maximum, field); err != nil {
+	// In a fixed order: a command that stays wrong is reported once only while its error reads the same.
+	for _, field := range []struct {
+		name, value string
+		maximum     int
+	}{{"command id", c.CommandID, 256}, {"worker id", c.WorkerID, 256}, {"session ref", c.SessionRef, 256},
+		{"lease ref", c.LeaseRef, 256}, {"idempotency key", c.IdempotencyKey, 512}} {
+		if err := reference(field.value, field.maximum, field.name); err != nil {
 			return err
 		}
 	}
@@ -415,8 +414,11 @@ func (c Command) validate() error {
 	if c.PlacementGeneration <= 0 || c.LeaseExpiresAt.IsZero() {
 		return errors.New("invalid command generation or lease")
 	}
-	if !slices.Contains(commandKinds, c.Kind) || !boundedObject(c.Payload) {
-		return errors.New("invalid command kind or payload")
+	if !slices.Contains(commandKinds, c.Kind) {
+		return errors.New("unknown command kind: " + updateWorker)
+	}
+	if !boundedObject(c.Payload) {
+		return errors.New("invalid command payload")
 	}
 	return nil
 }

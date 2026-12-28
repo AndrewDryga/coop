@@ -131,6 +131,11 @@ func (c *Connector) pollOnce(ctx context.Context, dispatch func(workerproto.Comm
 	// starve the rest of the batch or the event acknowledgements behind it. Each failure is
 	// reported; the command's receipt (if any) waits for the controller's redelivery.
 	for _, command := range response.Commands {
+		if err := command.Validate(); err != nil && !answerable(command) {
+			// Its id may be the invalid part, so it is not printed.
+			pollErr = errors.Join(pollErr, fmt.Errorf("the controller sent a command the worker can neither run nor answer: %w", err))
+			continue
+		}
 		if err := dispatch(command); err != nil {
 			if ctx.Err() != nil {
 				return errors.Join(pollErr, err)

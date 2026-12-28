@@ -51,8 +51,8 @@ func TestSharedWorkerGoldenAcceptsOnlyTheVersionedBoundedContract(t *testing.T) 
 	}
 
 	shell := []byte(strings.Replace(string(fixture.Response), `"kind": "api_request"`, `"kind": "shell"`, 1))
-	if _, err := DecodeResponse(shell); err == nil {
-		t.Fatal("generic shell command was accepted")
+	if response, err := DecodeResponse(shell); err != nil || response.Commands[0].Validate() == nil {
+		t.Fatalf("generic shell command was accepted, or held the whole response: %v", err)
 	}
 }
 
@@ -204,7 +204,11 @@ func TestWorkerProtocolAcceptsOnlyTheAPIRequestCommand(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := DecodeResponse(encoded); (err == nil) != (kind == "api_request") {
+		response, err := DecodeResponse(encoded)
+		if err != nil {
+			t.Fatalf("kind %s held the whole response: %v", kind, err)
+		}
+		if err := response.Commands[0].Validate(); (err == nil) != (kind == "api_request") {
 			t.Fatalf("kind %s: %v", kind, err)
 		}
 	}
@@ -225,6 +229,13 @@ func TestIncompatibleWorkerAndControllerNameTheSideToUpdate(t *testing.T) {
 	}
 	poll := func(raw string) error { _, err := DecodePoll([]byte(raw)); return err }
 	response := func(raw string) error { _, err := DecodeResponse([]byte(raw)); return err }
+	command := func(raw string) error {
+		response, err := DecodeResponse([]byte(raw))
+		if err != nil {
+			t.Fatalf("one command held the whole response: %v", err)
+		}
+		return response.Commands[0].Validate()
+	}
 	for name, test := range map[string]struct {
 		decode   func(string) error
 		document json.RawMessage
@@ -246,8 +257,13 @@ func TestIncompatibleWorkerAndControllerNameTheSideToUpdate(t *testing.T) {
 			}
 		})
 	}
-	command := strings.Replace(string(fixture.Response), `"command_version": 2`, `"command_version": 3`, 1)
-	if err := response(command); err == nil || !strings.HasSuffix(err.Error(), "update co:op on the worker") {
-		t.Fatalf("newer command = %v", err)
+	for old, test := range map[string][2]string{
+		`"command_version": 2`:  {`"command_version": 3`, "update co:op on the worker"},
+		`"command_version": 2,`: {`"command_version": 1,`, "update the controller"},
+		`"kind": "api_request"`: {`"kind": "warm_cache"`, "unknown command kind: update co:op on the worker"},
+	} {
+		if err := command(strings.Replace(string(fixture.Response), old, test[0], 1)); err == nil || !strings.HasSuffix(err.Error(), test[1]) {
+			t.Fatalf("command with %s = %v, want it to end with %q", test[0], err, test[1])
+		}
 	}
 }

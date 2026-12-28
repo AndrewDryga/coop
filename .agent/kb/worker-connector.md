@@ -232,7 +232,13 @@ The traps the code does not make obvious:
 - **A mismatch names the side to update.** `workerproto` words version and unknown-field errors as
   `update co:op on the worker` or `update the controller`. A controller's 400 may carry
   `{"error":{"code","detail"}}`; the transport prints the detail, or the code when the detail is
-  missing, too long or not plain ASCII (`controllerReason`), and `internal/fleet` sends it. `errClockAhead` does the same for a worker clock past a lease the controller calls live.
+  missing, too long or not plain ASCII (`controllerReason`), and `internal/fleet` sends it.
+  `errClockAhead` does the same for a worker clock past a lease the controller calls live.
+- **One command the worker does not know holds nothing else.** `Response.Validate` skips commands; the
+  executor validates each and settles an unknown kind, another command version or a malformed payload
+  as `failed` / `invalid_command`, journaled like any result, with the side to update in the detail. A
+  command with no usable id, key or lease (`answerable`) is only reported. An unknown field anywhere
+  still refuses the whole response: decoding stays strict.
 - **Event acknowledgements settle per session.** One refused acknowledgement does not stop the others.
   An event whose payload `publicActivityPayload` refuses crosses in its place with no payload, first in
   its batch, because a controller may require that kind's payload and refuses a batch whole (Ryker does
@@ -242,6 +248,7 @@ The traps the code does not make obvious:
 
 ## Changelog
 
+- 2026-12-28 — a command the worker cannot run is answered as failed on its own instead of refusing the whole response.
 - 2026-12-28 — an activity event the worker cannot narrate crosses without its payload instead of holding its session (owner decision A).
 - 2026-12-28 — connection pings, the body stall limit, mismatch and clock messages, per-session event acknowledgements.
 - 2026-12-26. Documented how the receipt pager counts encoded bytes without re-encoding earlier results.

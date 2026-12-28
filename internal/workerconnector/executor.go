@@ -87,8 +87,9 @@ func (e *Executor) execute(ctx context.Context, command workerproto.Command, exp
 	if err := ctx.Err(); err != nil {
 		return workerproto.CommandResult{}, err
 	}
-	if err := command.Validate(); err != nil {
-		return workerproto.CommandResult{}, fmt.Errorf("validate worker command: %w", err)
+	invalid := command.Validate()
+	if invalid != nil && !answerable(command) {
+		return workerproto.CommandResult{}, fmt.Errorf("validate worker command: %w", invalid)
 	}
 	if command.WorkerID != e.workerID {
 		return workerproto.CommandResult{}, ErrWorkerMismatch
@@ -103,6 +104,9 @@ func (e *Executor) execute(ctx context.Context, command workerproto.Command, exp
 	if entry.State == "completed" {
 		_ = e.journal.preserveCreateOrigin(entry)
 		return *entry.Result, nil
+	}
+	if invalid != nil {
+		return e.complete(entry, failureResult(command, "invalid_command", invalid.Error()))
 	}
 	request, err := workerproto.DecodeAPIRequest(command.Payload)
 	if err != nil {
@@ -128,6 +132,12 @@ func (e *Executor) execute(ctx context.Context, command workerproto.Command, exp
 		return workerproto.CommandResult{}, err
 	}
 	return e.complete(entry, resultFromCall(command, response, err))
+}
+
+// answerable reports whether a command the worker cannot run names enough for a failed result to
+// reach the controller: its own id, its operation key and a lease.
+func answerable(command workerproto.Command) bool {
+	return !command.LeaseExpiresAt.IsZero() && failureResult(command, "invalid_command", "").Validate() == nil
 }
 
 func (e *Executor) checkPlacement(command workerproto.Command, request workerproto.APIRequest) error {
