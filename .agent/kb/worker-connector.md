@@ -236,6 +236,9 @@ The traps the code does not make obvious:
   `update co:op on the worker` or `update the controller`. A controller's 400 may carry
   `{"error":{"code","detail"}}`; the transport prints the detail, or the code when the detail is
   missing, too long or not plain ASCII (`controllerReason`), and `internal/fleet` sends it.
+  `internal/fleet` also answers 409 with a detail for a result or event that contradicts what it keeps
+  (`reportConflict`), and 503 for its own store. A worker keeps its receipts and tries again after any
+  status but 200, so neither loses one.
   `errClockAhead` does the same for a worker clock past a lease the controller calls live.
 - **One command the worker does not know holds nothing else.** `Response.Validate` skips commands; the
   executor validates each and settles an unknown kind, another command version or a malformed payload

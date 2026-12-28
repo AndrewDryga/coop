@@ -217,6 +217,12 @@ func (c *Controller) Cancel(job string) error {
 	return err
 }
 
+// reportConflict is a report that contradicts what this controller keeps. Sending it again cannot
+// change that, so the worker is told what conflicts instead of "unavailable".
+type reportConflict string
+
+func (e reportConflict) Error() string { return string(e) }
+
 func dispatch(tx *sql.Tx, p workerproto.Poll) (workerproto.Response, error) {
 	now := time.Now().UTC()
 	out := workerproto.Response{Version: workerproto.Version, PollRef: p.PollRef, ServerTime: now, Commands: []workerproto.Command{}, AcknowledgedResultCommandIDs: []string{}, EventAcknowledgements: []workerproto.EventAcknowledgement{}}
@@ -227,8 +233,11 @@ func dispatch(tx *sql.Tx, p workerproto.Poll) (workerproto.Response, error) {
 		var job string
 		var prior []byte
 		err := tx.QueryRow("SELECT job,result FROM commands WHERE id=? AND worker=?", receipt.CommandID, p.Worker.ID).Scan(&job, &prior)
-		if err != nil || receipt.OperationKey != receipt.CommandID {
-			return out, errors.New("unknown worker receipt")
+		if errors.Is(err, sql.ErrNoRows) || err == nil && receipt.OperationKey != receipt.CommandID {
+			return out, reportConflict("the result of command " + receipt.CommandID + " is for a command this controller did not send to this worker")
+		}
+		if err != nil {
+			return out, err
 		}
 		raw, err := json.Marshal(receipt)
 		if err != nil {
@@ -242,17 +251,22 @@ func dispatch(tx *sql.Tx, p workerproto.Poll) (workerproto.Response, error) {
 				return out, err
 			}
 		} else if !bytes.Equal(raw, prior) {
-			return out, errors.New("conflicting worker receipt")
+			return out, reportConflict("the result of command " + receipt.CommandID + " differs from the one already recorded")
 		}
 		out.AcknowledgedResultCommandIDs = append(out.AcknowledgedResultCommandIDs, receipt.CommandID)
 	}
 	for _, batch := range p.EventBatches {
 		var last int64
-		if err := tx.QueryRow("SELECT coalesce((SELECT max(sequence) FROM events WHERE job=jobs.id),0) FROM jobs WHERE id=? AND worker=?", batch.SessionRef, p.Worker.ID).Scan(&last); err != nil {
+		if err := tx.QueryRow("SELECT coalesce((SELECT max(sequence) FROM events WHERE job=jobs.id),0) FROM jobs WHERE id=? AND worker=?", batch.SessionRef, p.Worker.ID).Scan(&last); errors.Is(err, sql.ErrNoRows) {
+			return out, reportConflict("session " + batch.SessionRef + " does not belong to this worker")
+		} else if err != nil {
 			return out, err
 		}
-		if batch.PlacementGeneration != 1 || batch.AfterSequence > last {
-			return out, errors.New("invalid event cursor")
+		if batch.PlacementGeneration != 1 {
+			return out, reportConflict(fmt.Sprintf("events of session %s name placement %d, but this controller made only the first", batch.SessionRef, batch.PlacementGeneration))
+		}
+		if batch.AfterSequence > last {
+			return out, reportConflict(fmt.Sprintf("events of session %s start after %d, but this controller has them up to %d", batch.SessionRef, batch.AfterSequence, last))
 		}
 		for _, ev := range batch.Events {
 			raw, err := json.Marshal(ev)
@@ -265,7 +279,7 @@ func dispatch(tx *sql.Tx, p workerproto.Poll) (workerproto.Response, error) {
 					return out, err
 				}
 				if !bytes.Equal(saved, raw) {
-					return out, errors.New("conflicting worker event")
+					return out, reportConflict(fmt.Sprintf("event %d of session %s differs from the one already recorded", ev.Sequence, batch.SessionRef))
 				}
 				continue
 			}

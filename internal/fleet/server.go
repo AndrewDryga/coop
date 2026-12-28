@@ -254,6 +254,11 @@ func (c *Controller) poll(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	response, err := dispatch(tx, p)
+	var conflict reportConflict
+	if errors.As(err, &conflict) {
+		answer(w, 409, map[string]any{"error": map[string]string{"code": "report_conflict", "detail": conflict.Error()}})
+		return
+	}
 	if err != nil {
 		w.WriteHeader(503)
 		return
