@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/AndrewDryga/coop/internal/box"
 	"github.com/AndrewDryga/coop/internal/forkspace"
+	"github.com/AndrewDryga/coop/internal/scaffold"
 )
 
 // fakeToolBox stands in for the container runtime: which images it holds, and what the box prints.
@@ -166,6 +168,25 @@ func TestCheckToolsReportsFoundMissingAndFailed(t *testing.T) {
 	}
 	if strings.Contains(fake.script, repo) || strings.Contains(fake.script, "example.com") {
 		t.Errorf("the script names something of the project:\n%s", fake.script)
+	}
+}
+
+// mix prints the Erlang it runs on, then its own version. The script the box runs keeps the second.
+func TestToolScriptShowsElixirsOwnVersion(t *testing.T) {
+	bin := t.TempDir()
+	mix := "#!/bin/sh\nprintf 'Erlang/OTP 28 [erts-16.2] [64-bit]\\n\\nMix 1.19.4 (compiled with Erlang/OTP 28)\\n'\n"
+	if err := os.WriteFile(filepath.Join(bin, "mix"), []byte(mix), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	repo := t.TempDir()
+	if err := os.WriteFile(filepath.Join(repo, "mix.exs"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("sh", "-c", toolScript(scaffold.ToolProbes(repo)))
+	cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	out, err := cmd.Output()
+	if got := parseToolResults(string(out))["elixir"]; err != nil || got.code != 0 || got.line != "Mix 1.19.4 (compiled with Erlang/OTP 28)" {
+		t.Errorf("elixir = %+v (%v), want Mix's own line:\n%s", got, err, out)
 	}
 }
 

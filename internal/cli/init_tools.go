@@ -191,7 +191,8 @@ func (b *runtimeToolBox) run(ctx context.Context, repo, image string, launch *bo
 }
 
 // toolScript is the program the box runs: one line per probe, each under a time limit, each
-// answering "RESULT <language> <exit status> <first line>". The words come from Coop's own table
+// answering "RESULT <language> <exit status> <first line>". mix prints the Erlang it runs on before its
+// own version, so that line is skipped. The words come from Coop's own table
 // and are quoted, so the script holds nothing a project wrote.
 func toolScript(probes []scaffold.ToolProbe) string {
 	var b strings.Builder
@@ -201,7 +202,7 @@ command -v timeout >/dev/null 2>&1 && limit="timeout -k 2 %d"
 probe() {
   id=$1; shift
   out=$($limit "$@" 2>&1 </dev/null); code=$?
-  line=$(printf '%%s\n' "$out" | grep -m1 . | cut -c1-%d)
+  line=$(printf '%%s\n' "$out" | grep -v '^Erlang/OTP ' | grep -m1 . | cut -c1-%d)
   printf 'RESULT %%s %%s %%s\n' "$id" "$code" "$line"
 }
 `, int(toolCommandLimit.Seconds()), toolOutputLimit)
