@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -122,6 +123,9 @@ func (c *Connector) pollOnce(ctx context.Context, dispatch func(workerproto.Comm
 	// acknowledged receipts from freeing space or discard newly delivered commands.
 	pollErr := errors.Join(page.issue, activityErr, c.executor.journal.advanceReceiptScan(page.cursor))
 	pollErr = errors.Join(pollErr, c.acceptAcknowledgements(poll, entries, response.AcknowledgedResultCommandIDs))
+	if clockAhead(poll.Worker.ClockAt, response) {
+		pollErr = errors.Join(pollErr, errClockAhead)
+	}
 	// One command the worker cannot execute right now — an expired lease, a redelivery for
 	// another worker, a conflicting receipt, an artifact fetch that failed for now — must not
 	// starve the rest of the batch or the event acknowledgements behind it. Each failure is
@@ -138,6 +142,17 @@ func (c *Connector) pollOnce(ctx context.Context, dispatch func(workerproto.Comm
 	// acknowledgement remains replayable from the previous durable cursor.
 	pollErr = errors.Join(pollErr, c.executor.journal.acknowledgeEvents(response.EventAcknowledgements))
 	return errors.Join(pollErr, c.repairAcknowledgement(ctx, entries))
+}
+
+var errClockAhead = errors.New("this worker's clock is ahead of the controller's, so commands arrive already expired; set the right time on the worker")
+
+// clockAhead reports a command that had expired by this worker's clock before the poll was sent,
+// but had not when the controller answered it. Only the two clocks can explain that, not a slow
+// network, and until the time is right every command fails the same way.
+func clockAhead(sent time.Time, response workerproto.Response) bool {
+	return slices.ContainsFunc(response.Commands, func(command workerproto.Command) bool {
+		return !sent.Before(command.LeaseExpiresAt) && response.ServerTime.Before(command.LeaseExpiresAt)
+	})
 }
 
 func (c *Connector) Run(ctx context.Context, interval time.Duration, onError func(error)) error {
