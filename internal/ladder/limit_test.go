@@ -119,6 +119,8 @@ func TestDetectIterationLimitRejectsNarration(t *testing.T) {
 		"fixture task text discusses rate limit handling but this is an ordinary failure",
 		"fixture task says error: rate limited while reviewing an ordinary failure",
 		"review output limit handling before retrying the test",
+		"API Error: 500 Internal server error. This is a server-side issue, usually temporary — try again in a moment.",
+		"the log says API Error: Repeated 529 Overloaded errors",
 		"review authentication required handling before retrying the test",
 		`{"type":not-json,"message":"rate limit handling"}`,
 	} {
@@ -133,6 +135,8 @@ func TestDetectIterationLimitRejectsNarration(t *testing.T) {
 		{"usage limit reached\nretry-after: 3600", false},
 		{"HTTP 429 Too Many Requests", false},
 		{"You've hit your weekly limit", false},
+		// Claude Code's capacity error, as its failed result carries it.
+		{"API Error: Repeated 529 Overloaded errors. The API is at capacity — this is usually temporary. Try again in a moment. If it persists, check https://status.claude.com.", false},
 		{"Output Limit Reached: maximum output length", true},
 	} {
 		if got := DetectIterationLimit(tc.output, now); !got.Limited || got.OutputLimited != tc.outputLimited {

@@ -131,7 +131,7 @@ func DetectIterationLimit(output string, now time.Time) LimitHint {
 
 func iterationDiagnosticPrefix(line string) bool {
 	for _, prefix := range []string{
-		"error:", "fatal:", "http ", "http:", "{", "[", "usage limit", "rate limit",
+		"error:", "api error:", "fatal:", "http ", "http:", "{", "[", "usage limit", "rate limit",
 		"rate-limit", "you are rate limited", "request was rate limited", "server overloaded",
 		"service overloaded", "selected model is at capacity", "resource exhausted",
 		"resource_exhausted", "quota exceeded", "exceeded quota", "insufficient quota",

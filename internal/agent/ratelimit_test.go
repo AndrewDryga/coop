@@ -86,6 +86,7 @@ func TestShellRateLimitDetectorMatchesGo(t *testing.T) {
 		{"HTTP 429 Too Many Requests", true},
 		{`"status": 429`, true},
 		{"code=429", true},
+		{"API Error: Repeated 529 Overloaded errors. The API is at capacity — this is usually temporary.", true},
 		{`{'status': 429}`, true},
 		{`{'code': 429}`, true},
 		{"build failed after 1429 files", false},

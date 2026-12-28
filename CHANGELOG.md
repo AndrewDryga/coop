@@ -5,6 +5,7 @@
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
 - **Set up a project with one approval.** The Mac app's **Copy a setup prompt for your agent** now carries the agent through the whole setup. Its proposal covers the box image, services, merge gate, dev server, loop reviews and commits. After your approval the agent builds the box, runs the project's checks in it, files the failures it does not own as tasks and commits the setup. It used to stop after writing the first files. Access approvals, logins and pushes stay with you.
+- **Wait out an overloaded Claude API.** When Claude Code gives up because the API is at capacity, `coop loop` switches to another account or waits and retries, as it does for a usage limit. It used to stop after five quick retries.
 - **Skip limited accounts after a failed sign-in.** When an account's credential fails, `coop loop` moves to the next account that can run now instead of one still waiting for its usage limit to reset.
 - **Finish `coop loop` tasks whose commands print a lot.** A Codex, Grok or Antigravity command or tool that returned more than 1 MB counted as still running, so a stalled task was not stopped until the two-hour tool limit.
 - **Review again when you commit or edit during a loop's review.** A commit, saved file or staged change in the project no longer ends `coop loop` at its review. The loop discards that result and reviews the project as it is now, up to two more times.
