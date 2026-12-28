@@ -227,8 +227,9 @@ func forkVerbTypo(cfg *config.Config, args []string) (string, bool) {
 		return "", false
 	}
 	_, refusal := forkctl.ForkWorkspace(repo, args[0])
-	// A partly removed fork is still the fork the name means: continuing it names its coop fork rm.
-	exists := refusal == nil || forkspace.PartlyRemoved(repo, args[0])
+	// A partly removed or half-made fork is still the fork the name means: continuing it names its
+	// coop fork rm.
+	exists := refusal == nil || forkspace.PartlyRemoved(repo, args[0]) || forkspace.CreationUnfinished(repo, args[0])
 	return forkVerbNearMiss(args, exists, preset.List(repo, cfg.GlobalPresetsDir()))
 }
 
@@ -884,18 +885,9 @@ func (a *app) forkCreate(args []string) (code int, err error) {
 			}
 		}
 		printForkHeader("Creating fork", fa.name, ws, nil)
-		// A new fork starts with no log and no check run: a loop's restarts keep their output, so what
-		// a fork of the same name left behind would read as this fork's.
-		_ = forkspace.RemoveLog(repo, fa.name)
-		_ = forkspace.RemoveCheckRun(repo, fa.name)
-		if err := setupForkBoundary(a.cfg, repo, fa.name, fa.isolated); err != nil {
+		if err := makeForkLocked(a.cfg, repo, fa.name, fa.isolated); err != nil {
 			unlock()
 			return -1, err
-		}
-		if err := box.CopyForkServiceFiles(repo, ws); err != nil {
-			cleanupErr := os.RemoveAll(ws)
-			unlock()
-			return -1, errors.Join(err, cleanupErr)
 		}
 		forkIdentity, err = bindForkBoundary(repo, fa.name, fa.isolated)
 		if err != nil {
@@ -931,17 +923,13 @@ func (a *app) forkCreate(args []string) (code int, err error) {
 				return 1, fmt.Errorf("recover missing fork %q before creation: %w", fa.name, recoverErr)
 			}
 			printForkHeader("Creating fork", fa.name, ws, nil)
-			_ = forkspace.RemoveLog(repo, fa.name) // as above: a new fork has no log or check run yet
-			_ = forkspace.RemoveCheckRun(repo, fa.name)
-			if err := setupForkBoundary(a.cfg, repo, fa.name, fa.isolated); err != nil {
+			if err := makeForkLocked(a.cfg, repo, fa.name, fa.isolated); err != nil {
 				unlock()
 				return -1, err
 			}
-			if err := box.CopyForkServiceFiles(repo, ws); err != nil {
-				cleanupErr := os.RemoveAll(ws)
-				unlock()
-				return -1, errors.Join(err, cleanupErr)
-			}
+		} else if forkspace.CreationUnfinished(repo, fa.name) {
+			unlock()
+			return 2, forkctl.UnfinishedFork(repo, fa.name)
 		}
 		forkIdentity, err = bindForkBoundary(repo, fa.name, fa.isolated)
 		if err == nil {

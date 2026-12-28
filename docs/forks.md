@@ -525,7 +525,8 @@ fork's folder away from its name. If the deletion stops partway, `coop fork ls` 
 `partly removed` (`partly-removed` with `--json`), and shell completion offers its name after
 `coop fork rm`; run `coop fork rm <name>` again to finish it. Until then, `coop fork <name>` and
 `coop fork logs`, `merge`, `review`, `open` and `path` with its name refuse it and name that
-command.
+command. They do the same for a fork whose creation was interrupted, for example by a restart of your
+computer: delete it with `coop fork rm <name>`, then create it again.
 
 co:op keeps each project's fork records in its private state until you delete the forks, so a
 repository you delete without `coop fork rm` leaves its records. To remove them, run this at a

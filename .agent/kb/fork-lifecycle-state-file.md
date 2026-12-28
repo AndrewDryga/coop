@@ -2,7 +2,7 @@
 name: fork-lifecycle-state-file
 description: one generation-bound owner-v2 file names a fork's detached worker by pid+start token; the parent writes it under the lock its child must take first; unreadable bytes stay held and only pid+start-token — never file age — may decide that worker is gone
 subsystem: fork
-sources: [internal/forkspace/state_root.go, internal/forkspace/request.go, internal/cli/fork_rework.go, internal/forkspace/loop_background.go, internal/forkspace/log_attempts.go, internal/forkctl/task_log.go, internal/cli/loop_background.go, internal/forkspace/reservation.go, internal/box/authority_mounts.go, internal/forkspace/forkspace.go, internal/forkspace/create.go, internal/forkspace/state.go, internal/forkspace/generation.go, internal/forkspace/execution.go, internal/forkspace/gitcommand.go, internal/forkspace/gitview.go, internal/forkctl/supervise.go, internal/box/network_recover.go, internal/forkctl/meta.go, internal/forkctl/ls.go, internal/forkctl/merge.go, internal/forkctl/status.go, internal/tasks/snapshot.go, internal/tasks/watch.go, internal/cli/cli.go, internal/cli/fork_cmd.go, internal/cli/fork_loop_report.go, internal/sessionsvc/workspace.go, internal/processidentity/identity.go, internal/forkctl/rm.go, internal/forkctl/worktree_clean.go, internal/forkspace/discard_stage.go, internal/forkspace/linked_worktree.go, internal/ui/confirm.go, internal/forkspace/gone_records.go, internal/forkspace/lock_sweep.go, internal/forkctl/gone_records.go, internal/forkspace/record_read.go, internal/tasks/pending_review.go, internal/tasks/pending_review_registry_test.go, internal/tasks/owner.go, internal/tasks/assignment_registry.go, internal/tasks/projection.go, internal/tasks/candidate.go]
+sources: [internal/forkspace/state_root.go, internal/forkspace/request.go, internal/cli/fork_rework.go, internal/forkspace/loop_background.go, internal/forkspace/log_attempts.go, internal/forkctl/task_log.go, internal/cli/loop_background.go, internal/forkspace/reservation.go, internal/box/authority_mounts.go, internal/forkspace/forkspace.go, internal/forkspace/create.go, internal/forkspace/creating.go, internal/forkspace/state.go, internal/forkspace/generation.go, internal/forkspace/execution.go, internal/forkspace/gitcommand.go, internal/forkspace/gitview.go, internal/forkctl/supervise.go, internal/box/network_recover.go, internal/forkctl/meta.go, internal/forkctl/ls.go, internal/forkctl/merge.go, internal/forkctl/status.go, internal/tasks/snapshot.go, internal/tasks/watch.go, internal/cli/cli.go, internal/cli/fork_cmd.go, internal/cli/fork_loop_report.go, internal/sessionsvc/workspace.go, internal/processidentity/identity.go, internal/forkctl/rm.go, internal/forkctl/worktree_clean.go, internal/forkspace/discard_stage.go, internal/forkspace/linked_worktree.go, internal/ui/confirm.go, internal/forkspace/gone_records.go, internal/forkspace/lock_sweep.go, internal/forkctl/gone_records.go, internal/forkspace/record_read.go, internal/tasks/pending_review.go, internal/tasks/pending_review_registry_test.go, internal/tasks/owner.go, internal/tasks/assignment_registry.go, internal/tasks/projection.go, internal/tasks/candidate.go]
 updated: 2026-12-28
 ---
 A fork's detached loop is recorded in ONE small file, `<name>.pid` in the project's fork records
@@ -357,7 +357,10 @@ since `coop fork rm` may find nothing of it to remove. `forkctl.ForkWorkspace` i
 the commands that act on one fork by name (bare `coop fork <name>`, `acp`, `logs`, `merge` and its
 rechecks under the lock, `review`, `open`, `path`, the detached start): it refuses a gone fork
 before any Git command, with rm's partly-removed block for a `PartlyRemoved` one and `NoSuchFork`
-otherwise. `stop` and `rm` keep their own checks, as both act on a fork's records without its
+otherwise. It also refuses a fork whose creation did not finish: `makeForkLocked` holds
+`<name>.creating.json` (`forkspace.BeginCreation`) from before the clone until the workspace is
+whole, `CreationUnfinished` reads it, `ls` reports it as a problem, and rm clears it. Nothing repairs
+or deletes such a folder by itself. `stop` and `rm` keep their own checks, as both act on a fork's records without its
 folder. `WorkspaceFolders` keeps shells for status container matching, since a box can still have
 one mounted. `RecoverOrphanedGenerationLocked` accepts a shell and purges the name's staged trees
 before `RequireForkNameAvailable`, which refuses them and names `coop fork rm`; a shell no
@@ -460,6 +463,8 @@ checkout), which is its pid+start token for `coop loop stop`, its row in `coop s
 The checkout lock (`loop.CheckCheckoutFree`, `lockLoopCheckout`) stays the authority.
 
 ## Changelog
+- 2026-12-28 — a co:op killed while it made a fork left a clone that opened as the finished fork; the
+  creation record names it now.
 - 2026-12-28 — review and merge forced `review/<name>` over commits a person had made there, and
   removal deleted them with the branch's reflog. Both now keep a commit that did not come from the fork.
 

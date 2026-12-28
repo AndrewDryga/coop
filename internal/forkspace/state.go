@@ -794,9 +794,10 @@ func RemoveWorkerState(repo, name string) error {
 }
 
 // leftoverRecordSuffixes end the names of fork name's records that only it can use: its log, attempt
-// marks, continue note (which only repeats a stopped worker's start command), last check run and
-// request for changes. RemoveLeftoverRecordsLocked removes them and HasRemains counts them.
-var leftoverRecordSuffixes = []string{".log", ".attempts", ".continue", checkRunSuffix, requestSuffix}
+// marks, continue note (which only repeats a stopped worker's start command), last check run,
+// request for changes and unfinished creation. RemoveLeftoverRecordsLocked removes them and
+// HasRemains counts them.
+var leftoverRecordSuffixes = []string{".log", ".attempts", ".continue", checkRunSuffix, requestSuffix, creatingSuffix}
 
 // WorkerDraftKey names only one generation, including its recoverable private work.
 func WorkerDraftKey(id Identity) string { return "worker-drafts-" + string(id.Generation) }

@@ -16,6 +16,31 @@ import (
 	"github.com/AndrewDryga/coop/internal/ui"
 )
 
+// makeForkLocked makes a new fork's workspace, whole. A co:op killed before the end leaves the record
+// BeginCreation wrote, by which every fork command knows the folder is not a fork. The caller holds
+// the lifecycle lock.
+func makeForkLocked(cfg *config.Config, repo, name string, isolated bool) error {
+	// A new fork starts with no log and no check run: a loop's restarts keep their output, so what
+	// a fork of the same name left behind would read as this fork's.
+	_ = forkspace.RemoveLog(repo, name)
+	_ = forkspace.RemoveCheckRun(repo, name)
+	if err := forkspace.BeginCreation(repo, name); err != nil {
+		return fmt.Errorf("record the new fork: %w", err)
+	}
+	err := setupForkBoundary(cfg, repo, name, isolated)
+	if err == nil {
+		ws := forkspace.Workspace(repo, name)
+		if err = box.CopyForkServiceFiles(repo, ws); err != nil {
+			err = errors.Join(err, os.RemoveAll(ws))
+		}
+	}
+	// A failure removed the folder; one it could not remove keeps the record.
+	if err != nil && !forkspace.WorkspaceGone(repo, name) {
+		return err
+	}
+	return errors.Join(err, forkspace.FinishCreation(repo, name))
+}
+
 func setupForkBoundary(cfg *config.Config, repo, name string, isolated bool) error {
 	if err := cloneForkBoundary(repo, name, isolated); err != nil {
 		if branch := forkspace.GitOut(repo, "symbolic-ref", "--short", "--quiet", "HEAD"); branch != "" &&

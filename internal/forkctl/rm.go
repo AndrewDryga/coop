@@ -283,12 +283,29 @@ func NoSuchFork(name string) *ui.UsageError {
 func ForkWorkspace(repo, name string) (string, *ui.UsageError) {
 	ws := forkspace.Workspace(repo, name)
 	switch {
+	case forkspace.CreationUnfinished(repo, name):
+		return "", UnfinishedFork(repo, name)
 	case pathExists(ws) && !forkspace.WorkspaceGone(repo, name):
 		return ws, nil
 	case forkspace.PartlyRemoved(repo, name):
 		return "", partlyRemovedFork(name)
 	}
 	return "", NoSuchFork(name)
+}
+
+// UnfinishedFork refuses fork name, whose folder is not a whole fork yet. While its creation runs, that
+// command holds the lifecycle lock, and the only way on is to wait. Once nothing holds it, the
+// creation was stopped. Nothing there is repaired or deleted by itself, since a person may have worked
+// in it. The caller does not hold the lock.
+func UnfinishedFork(repo, name string) *ui.UsageError {
+	unlock, free := forkspace.TryLockState(repo, name)
+	if !free {
+		return ui.CommandFailed("Fork "+name+" is still being made", "Another co:op command is working on it.",
+			[2]string{"", "Wait for that command to finish, then try again."})
+	}
+	unlock()
+	return ui.CommandFailed("Fork "+name+" was never finished being made", "Its creation was interrupted.",
+		[2]string{"Delete it, then create it again:", "coop fork rm " + name})
 }
 
 // partlyRemovedFork refuses fork name, whose removal stopped partway, with the command that finishes it.

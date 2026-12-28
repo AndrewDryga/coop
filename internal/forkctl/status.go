@@ -103,6 +103,13 @@ func (c *Control) gatherForkStatusOver(repo, head, name string, projectSnapshot 
 	var counts tasks.TaskCounts
 	var doing, reviewing, readyTasks, blockedTasks int
 	var problems []string
+	if forkspace.CreationUnfinished(repo, name) {
+		// While the creation still runs it holds the lock, and the listing has nothing to report.
+		if unlock, free := forkspace.TryLockState(repo, name); free {
+			unlock()
+			problems = append(problems, "its creation was interrupted; delete it and create it again: coop fork rm "+name)
+		}
+	}
 	identity, hasIdentity, generationErr := forkspace.ReadGeneration(repo, name)
 	isolated := false
 	if generationErr != nil {

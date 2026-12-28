@@ -611,6 +611,65 @@ func TestForkOverAnEmptyShellMakesANewFork(t *testing.T) {
 	}
 }
 
+// A co:op killed while it made a fork leaves a folder that looks like one: a clone without the fork's
+// branch, commit identity or approvals. No fork command takes it for the fork, and coop fork rm
+// clears it for a new one.
+func TestForkWhoseCreationWasKilledIsNoFork(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	repo := initRepo(t)
+	a := &app{cfg: &config.Config{RepoOverride: repo, ConfigDir: t.TempDir(), BaseImage: "test-image", Egress: "open"},
+		rt: recordingRuntime(t, filepath.Join(t.TempDir(), "runtime.log")), rtSet: true}
+	signInCred(t, a.cfg, "claude", "default")
+	ws := forkspace.Workspace(repo, "half")
+	if err := forkspace.BeginCreation(repo, "half"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(forkspace.Home(repo), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := forkspace.GitCloneContext(t.Context(), repo, ws); err != nil {
+		t.Fatal(err)
+	}
+	const want = "Fork half was never finished being made"
+	for _, args := range [][]string{{"half"}, {"half", "claude:opus@default", "--loop", "--tasks", repo}, {"review", "half"}, {"merge", "half", "--yes"}} {
+		if code, err := a.cmdFork(args); code != 2 || asUsage(err) == nil || asUsage(err).Headline != want {
+			t.Errorf("coop fork %s = (%d, %v), want %q", strings.Join(args, " "), code, err, want)
+		}
+	}
+	if _, bound, err := forkspace.ReadGeneration(repo, "half"); bound || err != nil {
+		t.Errorf("the half-made fork was adopted: %v, %v", bound, err)
+	}
+	// While the creation still runs, its command holds the lock: wait, never delete.
+	unlock, err := forkspace.LockState(repo, "half")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, refusal := forkctl.ForkWorkspace(repo, "half")
+	unlock()
+	if refusal == nil || refusal.Headline != "Fork half is still being made" || !strings.Contains(refusal.Error(), "Wait for that command") || strings.Contains(refusal.Error(), "fork rm") {
+		t.Errorf("a fork still being made is refused with %v", refusal)
+	}
+	statuses, err := a.forkctl().ForkStatuses(repo, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if listing, err := json.Marshal(statuses); err != nil || !strings.Contains(string(listing), "its creation was interrupted") {
+		t.Errorf("coop fork ls does not say the creation was interrupted (%v): %s", err, listing)
+	}
+	if code, err := a.cmdFork([]string{"rm", "half", "--yes"}); code != 0 || err != nil {
+		t.Fatalf("coop fork rm half = (%d, %v)", code, err)
+	}
+	if forkspace.HasRemains(repo, "half") || pathExists(ws) {
+		t.Error("coop fork rm left something of the half-made fork")
+	}
+	if err := makeForkLocked(a.cfg, repo, "half", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, refusal := forkctl.ForkWorkspace(repo, "half"); refusal != nil {
+		t.Errorf("the fork made in its place is refused: %v", refusal)
+	}
+}
+
 // A fork whose removal stopped partway, with its folder gone or holding only empty folders while its
 // generation record stays, is still the fork its name means: a bare coop fork <name> and coop fork
 // <name> acp refuse it with the command that finishes removing it (acp with exit 1, which an editor
