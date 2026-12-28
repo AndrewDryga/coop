@@ -888,6 +888,9 @@ func (a *app) loginTo(tool, profile string) (int, error) {
 			Rows:     [][2]string{{"Help:", "coop help login"}},
 		}
 	}
+	if err := a.ensureRuntime(); err != nil { // before the handoff says a sign-in is under way
+		return -1, err
+	}
 	// Saving a named sign-in reads any older login under profiles/, so make that folder's private
 	// ancestors safe before anything starts.
 	if profile != config.DefaultProfile {

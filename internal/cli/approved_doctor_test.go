@@ -367,7 +367,7 @@ func TestApprovedDoctorRefusals(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Setenv("PATH", bin)
-		a := &app{cfg: &config.Config{}, rt: boxruntime.Runtime{Name: "docker"}}
+		a := &app{cfg: &config.Config{}, rt: boxruntime.Runtime{Name: "docker"}, rtSet: true}
 		var code int
 		var err error
 		out := captureStderr(t, func() {
@@ -391,7 +391,7 @@ func TestApprovedDoctorRefusals(t *testing.T) {
 		t.Setenv("PATH", bin)
 		t.Setenv("TMPDIR", tmp)
 		t.Setenv("XDG_STATE_HOME", tmp) // the fixture's first home; the temp folder is its fallback
-		a := &app{cfg: &config.Config{RepoOverride: repo}, rt: boxruntime.Runtime{Name: "docker"}}
+		a := &app{cfg: &config.Config{RepoOverride: repo}, rt: boxruntime.Runtime{Name: "docker"}, rtSet: true}
 		var code int
 		var err error
 		out := captureStderr(t, func() { code, err = a.cmdDoctor(nil) })

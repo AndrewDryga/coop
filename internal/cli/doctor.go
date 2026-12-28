@@ -125,6 +125,9 @@ func (a *app) cmdDoctor(args []string) (int, error) {
 	if err := rejectArgs("doctor", args); err != nil {
 		return 2, err
 	}
+	if err := a.ensureRuntime(); err != nil {
+		return -1, err
+	}
 	original := a.cfg
 	a.cfg = doctorConfig(a.cfg)
 	defer func() { a.cfg = original }()

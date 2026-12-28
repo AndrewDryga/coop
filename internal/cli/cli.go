@@ -601,7 +601,8 @@ func (a *app) dispatch(argv []string) (int, error) {
 	// (resolveLaunchImage, forkStop, mergeGate, cmdUpdate), so they work with no runtime. loop detects
 	// after its usage and config validation (cmdLoop), so a bad flag, target, or loop.yaml is
 	// reported as such rather than as a missing runtime. build checks them itself, since whether it
-	// needs a project at all depends on its mode (cmdBuild).
+	// needs a project at all depends on its mode (cmdBuild), and login and doctor after their
+	// arguments, since signing in to an inference server starts no box.
 	switch sub {
 	case "run", "shell", "acp", "up", "down":
 		switch sub {
@@ -627,10 +628,6 @@ func (a *app) dispatch(argv []string) (int, error) {
 				return -1, err
 			}
 		}
-		if err := a.ensureRuntime(); err != nil {
-			return -1, err
-		}
-	case "login", "doctor": // they need no project, so a folder that is not one cannot stop them
 		if err := a.ensureRuntime(); err != nil {
 			return -1, err
 		}

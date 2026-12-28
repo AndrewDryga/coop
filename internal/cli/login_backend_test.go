@@ -414,3 +414,40 @@ func TestDesktopLoginSignsInWithTheFormsKey(t *testing.T) {
 		t.Errorf("the saved server moved: %+v", backend)
 	}
 }
+
+// Signing in to an inference server starts no box, so it works on a computer with no container
+// runtime. There, a mistyped login or doctor is still refused as what it is, and only an agent's own
+// sign-in names the missing runtime.
+func TestLoginLooksForARuntimeOnlyToStartABox(t *testing.T) {
+	cfg := serverConfig(t)
+	cfg.RuntimeName = "coop-no-such-runtime-xyz"
+	stubBackendLogin(t, "openrouter-secret", []string{"org/mini"}, nil)
+	oldTerminal := loginInputIsTerminal
+	loginInputIsTerminal = func() bool { return true }
+	t.Cleanup(func() { loginInputIsTerminal = oldTerminal })
+	var err error
+	run := func(argv ...string) (code int, out string) {
+		out = captureStderr(t, func() { code, err = (&app{cfg: cfg}).dispatch(argv) })
+		return code, out
+	}
+	if code, out := run("login", "openrouter"); code != 0 || err != nil || !strings.Contains(out, "✓ Signed in to openrouter") {
+		t.Errorf("coop login openrouter = (%d, %v)\n%s", code, err, out)
+	}
+	for _, tc := range []struct {
+		argv []string
+		want string
+	}{
+		{[]string{"login"}, `Missing agent for "coop login"`},
+		{[]string{"login", "cluade"}, `Unknown agent "cluade"`},
+		{[]string{"doctor", "--fix"}, `Unknown option "--fix" for "coop doctor"`},
+	} {
+		if code, _ := run(tc.argv...); code != 2 || err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("coop %s = (%d, %v), want 2 and %q", strings.Join(tc.argv, " "), code, err, tc.want)
+		}
+	}
+	for _, argv := range [][]string{{"login", "claude"}, {"doctor"}} {
+		if code, out := run(argv...); code == 0 || err == nil || !strings.Contains(err.Error(), "coop-no-such-runtime-xyz") || out != "" {
+			t.Errorf("coop %s = (%d, %v), want the missing runtime before any other word\n%s", strings.Join(argv, " "), code, err, out)
+		}
+	}
+}
