@@ -865,9 +865,6 @@ func (codexAgent) ACP(*config.Config) []string {
 	return []string{"env", "INITIAL_AGENT_MODE=agent-full-access", "codex-acp"}
 }
 
-// ACPFinalChunk: codex-acp streams progress commentary and the final answer through the same
-// agent_message_chunk event and marks the host-owned phase in `_meta.jetbrains.air.phase`; only the final
-// phase is the answer. A chunk without a phase is treated as answer text, as any other adapter's.
 func codexACPPhase(meta json.RawMessage) string {
 	var m struct {
 		JetBrains struct {
@@ -883,6 +880,9 @@ func codexACPPhase(meta json.RawMessage) string {
 	return m.JetBrains.Air.Phase
 }
 
+// ACPFinalChunk: codex-acp streams progress commentary and the final answer through the same
+// agent_message_chunk event and marks the host-owned phase in `_meta.jetbrains.air.phase`; only the final
+// phase is the answer. A chunk without a phase is treated as answer text, as any other adapter's.
 func (codexAgent) ACPFinalChunk(meta json.RawMessage) bool {
 	phase := codexACPPhase(meta)
 	return phase == "" || phase == "final_answer"

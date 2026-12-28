@@ -9,6 +9,7 @@ import (
 	"maps"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -2906,7 +2907,7 @@ func (c *Control) autoReply(line []byte) (reply []byte, forward bool) {
 func (c *Control) setConfig(sid, id, value string) []byte {
 	c.mu.Lock()
 	c.nextID++
-	reqID := acpproxy.InjectPrefix + itoa(c.nextID)
+	reqID := acpproxy.InjectPrefix + strconv.Itoa(c.nextID)
 	c.mu.Unlock()
 	req := map[string]any{
 		"jsonrpc": "2.0",
@@ -2923,7 +2924,7 @@ func (c *Control) setConfig(sid, id, value string) []byte {
 func (c *Control) setModel(sid, model string) []byte {
 	c.mu.Lock()
 	c.nextID++
-	reqID := acpproxy.InjectPrefix + itoa(c.nextID)
+	reqID := acpproxy.InjectPrefix + strconv.Itoa(c.nextID)
 	c.mu.Unlock()
 	req := map[string]any{
 		"jsonrpc": "2.0",
@@ -2935,8 +2936,6 @@ func (c *Control) setModel(sid, model string) []byte {
 	return append(b, '\n')
 }
 
-// injectedResponse surfaces a rejected provider setting in the affected editor session. Successful
-// force-sets stay invisible; a failure cannot silently leave the adapter on the wrong target.
 // optionalSetting reports whether a forced set_config_option is one the target marks optional, such
 // as Claude's fast mode on a model the adapter offers no fast mode for.
 func (c *Control) optionalSetting(request []byte) bool {
@@ -2959,6 +2958,8 @@ func (c *Control) optionalSetting(request []byte) bool {
 	})
 }
 
+// injectedResponse surfaces a rejected provider setting in the affected editor session. Successful
+// force-sets stay invisible; a failure cannot silently leave the adapter on the wrong target.
 func (c *Control) injectedResponse(request, response []byte) []byte {
 	var req struct {
 		Params struct {
@@ -3502,20 +3503,6 @@ func sessionIDOf(inner map[string]json.RawMessage) string {
 	var s string
 	_ = json.Unmarshal(raw, &s)
 	return s
-}
-
-func itoa(n int) string {
-	if n == 0 {
-		return "0"
-	}
-	var b [20]byte
-	i := len(b)
-	for n > 0 {
-		i--
-		b[i] = byte('0' + n%10)
-		n /= 10
-	}
-	return string(b[i:])
 }
 
 // OnInitialized registers work to run once the editor's initialize has been answered. It is how the

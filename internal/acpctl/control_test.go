@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -3085,7 +3086,7 @@ func TestACPHistoryBounds(t *testing.T) {
 	c.mu.Lock()
 	c.carryBytes = 8 << 10 // shrink the budget so the test doesn't shovel megabytes
 	for i := 0; i < 40; i++ {
-		c.appendHistoryLocked("s2", "claude", "user", strings.Repeat("y", 1024)+itoa(i))
+		c.appendHistoryLocked("s2", "claude", "user", strings.Repeat("y", 1024)+strconv.Itoa(i))
 	}
 	h := c.history["s2"]
 	if h.size > c.carryBytes+historyEntryBytes {
