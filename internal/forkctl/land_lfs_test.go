@@ -24,7 +24,8 @@ func lfsPointer(payload string) (pointer, object string) {
 }
 
 // installLFSFilter configures a stand-in for `git lfs install` in the global config: a required
-// filter whose smudge fails like Git LFS with no store or server to read, unless told to skip.
+// filter whose clean keeps a copy in the store of the git dir it runs under, as Git LFS does, and
+// whose smudge fails like Git LFS with no store or server to read, unless told to skip.
 func installLFSFilter(t *testing.T, repo string) {
 	t.Helper()
 	dir := t.TempDir()
@@ -32,6 +33,8 @@ func installLFSFilter(t *testing.T, repo string) {
 f=$(mktemp); trap 'rm -f "$f"' EXIT; cat >"$f"
 if head -c 8 "$f" | grep -q '^version '; then cat "$f"; exit; fi
 sum=$( (sha256sum "$f" 2>/dev/null || shasum -a 256 "$f") | cut -d' ' -f1)
+store=$(git rev-parse --git-dir)/lfs/objects/$(echo "$sum" | cut -c1-2)/$(echo "$sum" | cut -c3-4)
+mkdir -p "$store"; cp "$f" "$store/$sum"
 printf 'version https://git-lfs.github.com/spec/v1\noid sha256:%s\nsize %d\n' "$sum" "$(wc -c <"$f")"
 `
 	smudge := "#!/bin/sh\n[ -n \"$GIT_LFS_SKIP_SMUDGE\" ] || { echo 'no such object' >&2; exit 2; }\nexec cat\n"
@@ -67,7 +70,9 @@ func readLanded(t *testing.T, path string) string {
 func TestMergeBringsTheForksLFSFiles(t *testing.T) {
 	repo := initRepo(t)
 	writeTaskFile(t, filepath.Join(repo, ".gitattributes"), "*.bin filter=lfs diff=lfs merge=lfs -text\n")
-	git(t, repo, "add", ".gitattributes")
+	own, _ := lfsPointer("the project's own picture")
+	writeTaskFile(t, filepath.Join(repo, "own.bin"), own)
+	git(t, repo, "add", ".gitattributes", "own.bin")
 	git(t, repo, "commit", "-qm", "track")
 	ws, err := forkspace.Setup(repo, "art")
 	if err != nil {
@@ -87,6 +92,16 @@ func TestMergeBringsTheForksLFSFiles(t *testing.T) {
 	git(t, ws, "add", "lost.bin")
 	git(t, ws, "commit", "-qm", "lost")
 	installLFSFilter(t, repo)
+	// A git status under the view reads the file through the filter, which stores it there.
+	writeTaskFile(t, filepath.Join(repo, "own.bin"), "the project's own picture")
+	git(t, repo, "add", "own.bin")
+	hourAgo := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(filepath.Join(repo, "own.bin"), hourAgo, hourAgo); err != nil {
+		t.Fatal(err)
+	}
+	if gitTrackedDirty(repo) || len(viewLFSPayloads(t, repo)) == 0 {
+		t.Fatal("the fixture's filter stored nothing in the view")
+	}
 
 	c := &Control{cfg: &config.Config{}}
 	if landed, err := mergeOneForTest(t, c, repo, "", "art", false); err != nil || !landed {
@@ -104,9 +119,32 @@ func TestMergeBringsTheForksLFSFiles(t *testing.T) {
 			t.Fatalf("the parent's store holds %.60q for a merged version", got)
 		}
 	}
+	if copies := viewLFSPayloads(t, repo); len(copies) != 0 {
+		t.Fatalf("the merge left payload copies in co:op's own Git view: %v", copies)
+	}
 	if status := nativeGitOut(t, repo, "status", "--porcelain"); status != "" {
 		t.Fatalf("the merge left the parent changed:\n%s", status)
 	}
+}
+
+// viewLFSPayloads lists the payloads Git LFS stored in the trusted view of repo.
+func viewLFSPayloads(t *testing.T, repo string) []string {
+	t.Helper()
+	views, err := filepath.Glob(filepath.Join(os.Getenv(forkspace.GitViewRootEnv), "*"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, view := range views {
+		if store, err := os.Readlink(filepath.Join(view, "objects")); err == nil && store == filepath.Join(repo, ".git", "objects") {
+			payloads, err := filepath.Glob(filepath.Join(view, "lfs", "objects", "*", "*", "*"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			return payloads
+		}
+	}
+	t.Fatalf("no Git view of %s", repo)
+	return nil
 }
 
 // Without an lfs filter in a config Coop trusts the files stay pointers, but the payloads must not

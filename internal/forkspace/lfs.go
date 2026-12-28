@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -196,6 +197,36 @@ func HydrateLandedLFS(ctx context.Context, repository, from, to string) (missing
 		indexErr = index.Run()
 	}
 	return missing, errors.Join(err, indexErr)
+}
+
+// DropViewLFSPayloads removes the payloads Git LFS stored in repository's view. Its clean filter,
+// which a git status runs on any file it must read, keeps a copy of the file in its store, and under
+// a view that store is the view's own folder, which nothing else empties. The repository's store
+// has the payloads. Only the objects themselves go: a filter at work in another process keeps the
+// folders it is about to write to.
+func DropViewLFSPayloads(repository string) error {
+	gitDir, commonDir, err := gitDirsOf(repository)
+	if err != nil {
+		return err
+	}
+	view, err := cachedGitView(gitDir, commonDir)
+	if err != nil {
+		return err
+	}
+	root, err := os.OpenRoot(view.dir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	return fs.WalkDir(root.FS(), "lfs/objects", func(path string, entry fs.DirEntry, err error) error {
+		if err == nil && !entry.IsDir() {
+			err = root.Remove(path)
+		}
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	})
 }
 
 func visitTreeLFSPointers(ctx context.Context, repository, commit string, visit func(LFSPointer) error) error {

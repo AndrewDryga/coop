@@ -653,6 +653,8 @@ after relay selection and before launching the workload, with diagnostics on std
 
 - 2026-12-28 — One launch asked for the global config 8 times for 4 values. Unchanged files now answer from memory.
 - 2026-12-28 — One parse per config and process: a `coop run` started nine config parses for two configs, now two. Editor checkouts share the same cache.
+- 2026-12-28 — Git LFS stores under a view in the view's own `lfs` folder: every `git status` that must
+  read an LFS file leaves a full copy there. A merge now empties the parent view's (`DropViewLFSPayloads`).
 - 2026-12-28 — Measured both directions of ACP sync with a staged draft. Checked that the draft survives further saves before either side commits.
 
 - 2026-12-28 — Reproduced a failed Zed reload after two test runs wrote hidden logs. Kept the same checkout across these writes.

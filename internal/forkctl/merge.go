@@ -1440,6 +1440,7 @@ func hydrateLanded(repo, from, head string) {
 		return
 	}
 	left, err := forkspace.HydrateLandedLFS(context.Background(), repo, from, head)
+	_ = forkspace.DropViewLFSPayloads(repo) // only disk space, which the next merge frees
 	if err != nil {
 		ui.Warn("could not write every Git LFS file the merge changed (%v) — run git lfs checkout in %s", err, repo)
 	} else if len(left) > 0 {
