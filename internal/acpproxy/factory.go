@@ -35,9 +35,12 @@ func (p *proxy) startChild(ctx context.Context, factory Factory, epoch uint64) (
 	}
 	// Factory callers may bind child resources to this context. Keep it alive
 	// through successful publication and cancel only when the child retires.
+	input := newInputQueue(child.In)
+	child.In = input
 	stop := child.Stop
 	child.Stop = func() {
 		cancel()
+		input.release()
 		stop()
 	}
 	if p.watchAnswers {

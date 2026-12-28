@@ -2,8 +2,8 @@
 name: acp-replay-publication
 description: ACP replacement sessions become authoritative as one generation before held editor work is released
 subsystem: acp
-sources: [internal/acpproxy/proxy.go, internal/acpproxy/proxy_test.go, internal/acpproxy/new_during_switch_test.go, internal/acpproxy/restart_queue_test.go, internal/acpproxy/bindings.go, internal/acpproxy/restarter.go, internal/acpproxy/cancel.go, internal/acpproxy/cancel_test.go, internal/acpproxy/factory.go, internal/acpproxy/factory_test.go, internal/acpctl/cancel.go, internal/acpctl/cancel_test.go, internal/acpctl/control.go, internal/acpctl/switch_setting_test.go, internal/cli/acp_cmd.go]
-updated: 2026-11-28
+sources: [internal/acpproxy/proxy.go, internal/acpproxy/proxy_test.go, internal/acpproxy/new_during_switch_test.go, internal/acpproxy/restart_queue_test.go, internal/acpproxy/bindings.go, internal/acpproxy/restarter.go, internal/acpproxy/cancel.go, internal/acpproxy/cancel_test.go, internal/acpproxy/factory.go, internal/acpproxy/child_input.go, internal/acpproxy/factory_test.go, internal/acpctl/cancel.go, internal/acpctl/cancel_test.go, internal/acpctl/control.go, internal/acpctl/switch_setting_test.go, internal/cli/acp_cmd.go]
+updated: 2026-12-28
 ---
 
 Across SIGHUP, the proxy serializes exactly one initialize request plus explicit editor, adapter,
@@ -74,11 +74,18 @@ quota wait. The launcher checks cancellation after quota waits and before launch
 Every answer that can end a session/load or session/resume goes through `writeControllerResponse`,
 including those the proxy makes itself (`failAllPending`, `swapChildAt`, `beginReload`, held and
 lifecycle failures, reload refusals). The controller only learns a reopen failed from its answer, and
-it then gives back the problems and notices the opening message took. These need controlMu, and a
-request can hold controlMu while blocked writing to a child, so `beginReload` stops the children before
-it answers, and `snapshot` waits for those answers so none is lost to the re-exec.
+it then gives back the problems and notices the opening message took. These need controlMu, so
+`beginReload` stops the children before it answers, and `snapshot` waits for those answers so none is
+lost to the re-exec.
+
+Nothing waits for a child to read its input while holding controlMu: `startChild` wraps `In` in an
+`inputQueue` (`internal/acpproxy/child_input.go`) that writes from its own goroutine. An adapter that
+writes stdout synchronously stops reading until its output is taken, and forwarding that output needs
+controlMu. The editor reader waits instead, without controlMu, once a child is 64 MiB behind.
 
 ## Changelog
+- 2026-12-28 - child input is queued, so a write no longer blocks under controlMu; a large prompt
+  during another thread's output used to stop the whole session
 - 2026-11-28 - new threads wait through replacement replay with typed queue keys, shared limits,
   fresh tools and explicit terminal/reload errors; initialize holds are also counted and preserved.
 - 2026-11-27 - a second SIGHUP between the reload's exec and the new process listening killed the session; SIGHUP is now ignored across the exec

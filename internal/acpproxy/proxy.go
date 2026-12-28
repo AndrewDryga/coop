@@ -432,6 +432,7 @@ func RunWith(ctx context.Context, clientIn io.Reader, clientOut io.Writer, facto
 		// Editor → child.
 		_ = readLines(bufio.NewReaderSize(clientIn, readBuf), func(line []byte) error {
 			p.fromClient(line)
+			p.waitForChildInput()
 			return nil
 		})
 		// Mark shutdown BEFORE killing the child: otherwise the child's death unblocks
