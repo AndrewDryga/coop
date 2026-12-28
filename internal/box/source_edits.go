@@ -576,7 +576,7 @@ func copySourceLimited(root *os.File, name string, out io.Writer, limit int64) (
 	if !verify() {
 		return hostFileState{}, ErrHostFilesChanged
 	}
-	stamp := sourceStamp{fileIdentity{uint64(st.Dev), st.Ino}, st.Size, st.Ctim}
+	stamp := stampOf(&st)
 	if out != nil {
 		hash := sha256.New()
 		n, err := io.Copy(io.MultiWriter(hash, out), io.LimitReader(file, st.Size))

@@ -9,6 +9,8 @@ import (
 	"runtime"
 	"slices"
 	"sync"
+
+	"github.com/AndrewDryga/coop/internal/shadowpath"
 )
 
 // Inventory every object, including hidden descendants and .git aliases. The
@@ -24,6 +26,7 @@ type filesystemInventory struct {
 	gateCheckout *GateCheckout
 	ignored      ignoreMachine
 	shared       []string
+	names        *shadowpath.BuiltinNames
 }
 
 func filesystemObjects(root string) (*filesystemInventory, error) {
@@ -33,10 +36,12 @@ func filesystemObjects(root string) (*filesystemInventory, error) {
 // The APFS final check needs every name and every directory identity, but pinned
 // objects already protect new public aliases. Other backends use full metadata.
 func inventoryFilesystem(root string, fullMetadata bool, reuse *directoryListings) (*filesystemInventory, error) {
+	var previous directoryListings
 	if reuse != nil {
 		if inventory := reuse.refresh(root); inventory != nil {
 			return inventory, nil
 		}
+		previous = *reuse
 		*reuse = directoryListings{}
 	}
 	info, err := os.Lstat(root)
@@ -81,6 +86,21 @@ func inventoryFilesystem(root string, fullMetadata bool, reuse *directoryListing
 		var stamp directoryStamp
 		if reuse != nil {
 			stamp = readDirectoryStamp(name, directory.id)
+			// A layout change invalidates the flat path order, but unrelated
+			// directories can still supply their own verified direct children.
+			if prior := previous.dirs[dir]; stamp != (directoryStamp{}) && prior.stamp == stamp {
+				for batch := range slices.Chunk(prior.children, 256) {
+					entries := make([]entry, len(batch))
+					for i, rel := range batch {
+						entries[i] = entry{rel, previous.objects[rel]}
+					}
+					if !emit(result{dir: dir, entries: entries}) {
+						return
+					}
+				}
+				emit(result{dir: dir, stamp: stamp, last: true})
+				return
+			}
 		}
 		f, err := openInventoryDir(name, directory.id)
 		if err != nil {
@@ -148,7 +168,7 @@ func inventoryFilesystem(root string, fullMetadata bool, reuse *directoryListing
 	children := map[string][]string{}
 	pending := []entry{{".", objects["."]}}
 	active := 0
-	var dirs []directoryListing
+	dirs := map[string]directoryListing{}
 	// Bound the extra state retained between saves even on a very deep tree.
 	const maxCachedObjects = 150_000
 	const maxCachedNames = 16 << 20
@@ -172,7 +192,7 @@ func inventoryFilesystem(root string, fullMetadata bool, reuse *directoryListing
 						dirs = nil
 						cacheable = false
 					} else {
-						dirs = append(dirs, directoryListing{r.dir, r.stamp, len(children[r.dir])})
+						dirs[r.dir] = directoryListing{r.stamp, children[r.dir]}
 					}
 				}
 			}
@@ -213,7 +233,8 @@ func inventoryFilesystem(root string, fullMetadata bool, reuse *directoryListing
 	if cacheable {
 		inventory.sorted = slices.Clone(paths)
 		slices.Sort(inventory.sorted)
-		*reuse = directoryListings{objects, paths, inventory.sorted, dirs}
+		*reuse = directoryListings{objects: objects, paths: paths, sorted: inventory.sorted, dirs: dirs}
+		inventory.names = &reuse.names
 	}
 	return inventory, nil
 }

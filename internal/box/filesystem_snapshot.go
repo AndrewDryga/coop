@@ -330,7 +330,7 @@ func effectivePathFlags(flags uint32) uint32 {
 func filesystemNamedFlags(root string, inventory *filesystemInventory, before rememberedHidden, profile fsfilter.Profile, taskViews ...string) (map[string]uint32, error) {
 	flags := map[string]uint32{}
 	suppressed := map[string]bool{}
-	decide := shadowpath.NewInventoryDecider(root, slices.Values(inventory.paths))
+	decide := shadowpath.NewInventoryDecider(root, slices.Values(inventory.paths), inventory.names)
 	inventory.shared = inventory.shares.forRoot(root)
 	ignored, err := ignoredHidden(root, inventory, profile, inventory.shared, taskViews...)
 	if err != nil {

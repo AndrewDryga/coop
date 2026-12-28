@@ -134,3 +134,37 @@ func TestEditorInventoryPermissionChange(t *testing.T) {
 		}
 	}
 }
+
+func TestEditorInventoryLayoutChanges(t *testing.T) {
+	host := hostFilesProject(t.TempDir())
+	putHostFile(t, host, "unchanged/leaf", "original", 0600)
+	putHostFile(t, host, "changing/leaf", "original", 0600)
+	var cache directoryListings
+	compare := func() {
+		t.Helper()
+		got, err := inventoryFilesystem(host, true, &cache)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want, err := filesystemObjects(host)
+		if err != nil || !maps.Equal(got.objects, want.objects) || !slices.Equal(got.paths, want.paths) {
+			t.Fatalf("different inventory after tree change: %v", err)
+		}
+	}
+	compare()
+	for i := range 4 {
+		// An atomic save and a layout change can arrive together. The next
+		// refresh must not pair the new stamp with the old identity.
+		putHostFile(t, host, "changing/new", "updated", 0600)
+		if err := os.Rename(filepath.Join(host, "changing/new"), filepath.Join(host, "changing/leaf")); err != nil {
+			t.Fatal(err)
+		}
+		if i%2 == 0 {
+			putHostFile(t, host, "archive/item/log", "added", 0600)
+		} else if err := os.RemoveAll(filepath.Join(host, "archive")); err != nil {
+			t.Fatal(err)
+		}
+		compare()
+		compare()
+	}
+}

@@ -68,7 +68,7 @@ func TestInventoryDeciderPreservesPolicySemantics(t *testing.T) {
 			}); err != nil {
 				t.Fatal(err)
 			}
-			ordinary, inventoried := NewDecider(repo), NewInventoryDecider(repo, slices.Values(paths))
+			ordinary, inventoried := NewDecider(repo), NewInventoryDecider(repo, slices.Values(paths), nil)
 			for _, rel := range []string{"public.txt", "root.txt", "ancestor.txt", "nested/nested.txt", "nested/public.txt", "nested/root.txt", "nested/.env", "secrets/data", "nested/deeper/ancestor.txt"} {
 				want, wantErr := ordinary(rel)
 				got, gotErr := inventoried(rel)
@@ -78,6 +78,39 @@ func TestInventoryDeciderPreservesPolicySemantics(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestInventoryDeciderReusesOnlyBuiltins(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("HOME", root)
+	repo := filepath.Join(root, "outer", "repo")
+	if err := os.MkdirAll(repo, 0700); err != nil {
+		t.Fatal(err)
+	}
+	var names BuiltinNames
+	paths := []string{".", "visible", "visible/file.txt", ".env", ".env/file.txt"}
+	check := func(hidden bool) {
+		t.Helper()
+		fresh := NewDecider(repo)
+		reused := NewInventoryDecider(repo, slices.Values(paths), &names)
+		for _, rel := range paths[1:] {
+			want, err := fresh(rel)
+			got, gotErr := reused(rel)
+			if err != nil || gotErr != nil || got != want || got != (hidden || strings.HasPrefix(rel, ".env")) {
+				t.Fatalf("%s: fresh (%t, %v), reused (%t, %v), enclosing rule %t", rel, want, err, got, gotErr, hidden)
+			}
+		}
+	}
+	check(false)
+	policy := filepath.Join(filepath.Dir(repo), CoopIgnoreFile)
+	if err := os.WriteFile(policy, []byte("visible\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	check(true)
+	if err := os.Remove(policy); err != nil {
+		t.Fatal(err)
+	}
+	check(false)
 }
 
 func TestReadRegularClosesNestedDescriptors(t *testing.T) {

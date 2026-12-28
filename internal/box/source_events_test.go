@@ -50,17 +50,24 @@ func TestSourceEvents(t *testing.T) {
 }
 
 func TestSourceEventsInPlaceAndFinalSave(t *testing.T) {
-	for _, events := range []bool{true, false} {
-		t.Run(map[bool]string{true: "armed", false: "fallback"}[events], func(t *testing.T) {
+	for _, test := range []struct {
+		name           string
+		events, editor bool
+	}{
+		{"armed", true, false}, {"fallback", false, false},
+		{"editor armed", true, true}, {"editor fallback", false, true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
 			host, work, stage, _ := sourcePair(t)
 			e := seedSourcePair(t, host, work, stage)
+			e.editor = test.editor
 			started := make(chan struct{}, 1)
 			stop, err := e.watchChanges(t.Context(), nil, func() *sourceEvents {
 				select {
 				case started <- struct{}{}:
 				default:
 				}
-				if events {
+				if test.events {
 					return newSourceEvents()
 				}
 				return nil
@@ -112,4 +119,55 @@ func TestSourceEventsInPlaceAndFinalSave(t *testing.T) {
 			assertSource(t, work, "source", "last")
 		})
 	}
+}
+
+func TestEditorReplyWake(t *testing.T) {
+	host, work, stage, _ := sourcePair(t)
+	e := seedSourcePair(t, host, work, stage)
+	e.editor = true
+	w := sourceWatch{edits: e, last: e.first, pending: map[string]bool{}}
+	e.conflicts = map[string]bool{}
+	scan := func() {
+		t.Helper()
+		if err := w.scan(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	putHostFile(t, host, "source", "first", 0644)
+	scan()
+	assertSource(t, work, "source", "first")
+	if w.recent != "source" || w.until.IsZero() {
+		t.Fatal("reply window not armed")
+	}
+	w.until = time.Now().Add(time.Hour)
+	// Directory watch unavailable. A quiet follow-up must not drop the
+	// short reply window or turn the editor's own write into a wakeup.
+	scan()
+	if w.wake() || w.wait(time.Now().Add(time.Hour)) > 20*time.Millisecond {
+		t.Fatal("expected a quiet, armed reply check")
+	}
+	for i, from := range []string{work, host} {
+		value := []string{"other", "again"}[i]
+		putHostFile(t, from, "source", value, 0644)
+		if !w.wake() {
+			t.Fatal("probe missed a same-size edit")
+		}
+		if !w.wake() {
+			t.Fatal("probe consumed the edit before the scan")
+		}
+		scan()
+		if w.until.IsZero() {
+			t.Fatal("reply window not renewed")
+		}
+		w.until = time.Now().Add(time.Hour)
+		assertSource(t, host, "source", value)
+		assertSource(t, work, "source", value)
+	}
+	w.until = time.Time{}
+	putHostFile(t, host, "source", "after", 0644)
+	if w.wake() || w.wait(time.Now().Add(time.Hour)) < time.Minute {
+		t.Fatal("kept polling a file after the reply window expired")
+	}
+	scan()
+	assertSource(t, work, "source", "after")
 }

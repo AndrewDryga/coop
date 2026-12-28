@@ -505,25 +505,29 @@ func RepoCommentedEntries(repo string) []string {
 // refuses too: a caller that refuses meets it at the first such path, and one that cannot refuse
 // still hides it.
 func NewDecider(repo string) func(string) (bool, error) {
-	return newDecider(repo, nil)
+	return newDecider(repo, nil, nil)
 }
+
+// BuiltinNames memoizes only the fixed secret-name globs. A live editor
+// keeps one for the lifetime of a single bounded list of names.
+type BuiltinNames struct{ hidden map[string]bool }
 
 // NewInventoryDecider uses a complete, fresh no-follow inventory to avoid looking
 // for absent policies again. paths must include every slash-relative entry,
 // including hidden entries and nonregular .coopignore names. Rebuild the inventory
 // and decider for each validation; this is not a cache across admissions.
 // Case variants trigger the ordinary read, preserving the host's lookup semantics.
-func NewInventoryDecider(repo string, paths iter.Seq[string]) func(string) (bool, error) {
+func NewInventoryDecider(repo string, paths iter.Seq[string], names *BuiltinNames) func(string) (bool, error) {
 	present := map[string]bool{}
 	for rel := range paths {
 		if strings.EqualFold(path.Base(rel), CoopIgnoreFile) {
 			present[parentSlash(rel)] = true
 		}
 	}
-	return newDecider(repo, present)
+	return newDecider(repo, present, names)
 }
 
-func newDecider(repo string, present map[string]bool) func(string) (bool, error) {
+func newDecider(repo string, present map[string]bool, names *BuiltinNames) func(string) (bool, error) {
 	canonical, err := filepath.EvalSymlinks(repo)
 	if err != nil {
 		canonical, _ = filepath.Abs(repo)
@@ -575,7 +579,14 @@ func newDecider(repo string, present map[string]bool) func(string) (bool, error)
 	secret, allow := compileGlobs(secretname.SecretGlobs), compileGlobs(secretname.AllowGlobs)
 	template, hard := compileGlobs(secretname.TemplateGlobs), compileGlobs(secretname.HardGlobs)
 	// Worktrees and dependencies repeat basenames; built-in rules are path-independent.
-	builtin := map[string]bool{}
+	if names == nil {
+		names = &BuiltinNames{}
+	}
+	if names.hidden == nil {
+		names.hidden = map[string]bool{}
+	}
+	builtin := names.hidden
+	builtinsOnly := present != nil && len(present) == 0 && len(enclosing) == 0 && unread == nil
 	// here is shadowedHere over the rules coop can read, with the same answers: hidden by the path's
 	// own name or a readable rule on its chain, else not, with the chain's error, if it has one.
 	here := func(relSlash string) (bool, error) {
@@ -586,8 +597,8 @@ func newDecider(repo string, present map[string]bool) func(string) (bool, error)
 			hidden = secret.matches(lname) && !(allow.matches(lname) || template.matches(lname) && !hard.matches(lname))
 			builtin[name] = hidden
 		}
-		if hidden {
-			return true, nil
+		if hidden || builtinsOnly {
+			return hidden, nil
 		}
 		chain, err := policies(parentSlash(relSlash))
 		for _, p := range chain {

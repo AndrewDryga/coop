@@ -30,6 +30,10 @@ type sourceStamp struct {
 
 type sourceCensus map[string][2]sourceStamp
 
+func stampOf(st *unix.Stat_t) sourceStamp {
+	return sourceStamp{fileIdentity{uint64(st.Dev), st.Ino}, st.Size, st.Ctim}
+}
+
 func (e *sourceEdits) census(ctx context.Context) (sourceCensus, error) {
 	return e.watchedCensus(ctx, nil)
 }
@@ -91,7 +95,7 @@ func (files sourceCensus) walk(ctx context.Context, dir *os.File, base string, s
 			switch st.Mode & unix.S_IFMT {
 			case unix.S_IFREG:
 				stamp := files[name]
-				stamp[side] = sourceStamp{fileIdentity{uint64(st.Dev), st.Ino}, st.Size, st.Ctim}
+				stamp[side] = stampOf(&st)
 				files[name] = stamp
 			case unix.S_IFDIR:
 				// A private host tree cannot supply a save. Still inspect the
@@ -303,6 +307,8 @@ type sourceWatch struct {
 	followUp    bool
 	events      *sourceEvents
 	pollOnly    bool
+	recent      string
+	until       time.Time
 }
 
 func (w *sourceWatch) scan(ctx context.Context) error {
@@ -364,6 +370,9 @@ func (w *sourceWatch) exchange(ctx context.Context) error {
 		}
 	}
 	w.last = files
+	if w.pending[w.recent] {
+		w.until = time.Time{}
+	}
 	if len(w.pending) == 0 {
 		return nil
 	}
@@ -415,10 +424,43 @@ func (w *sourceWatch) exchange(ctx context.Context) error {
 				delete(w.last, name)
 			} else {
 				w.last[name] = stamp
+				if w.edits.editor && len(result.Sent)+len(result.Received) == 1 {
+					w.recent, w.until = name, time.Now().Add(time.Second)
+				}
 			}
 		}
 	}
 	return nil
+}
+
+// A formatter or the other editor can reply in place without a directory
+// event. Probe just the last file for one second, even in polling mode.
+// A mismatch only wakes the normal scan. Never adopt a stamp here.
+func (w *sourceWatch) replyChanged() bool {
+	for i, root := range w.edits.roots {
+		dir, leaf, err := openParentAt(root, w.recent, false)
+		if err != nil {
+			return true
+		}
+		var st unix.Stat_t
+		err = unix.Fstatat(int(dir.Fd()), leaf, &st, unix.AT_SYMLINK_NOFOLLOW)
+		dir.Close()
+		if err != nil || st.Mode&unix.S_IFMT != unix.S_IFREG || stampOf(&st) != w.last[w.recent][i] {
+			return true
+		}
+	}
+	return false
+}
+
+func (w *sourceWatch) wait(next time.Time) time.Duration {
+	delay := time.Until(next)
+	if time.Now().Before(w.until) {
+		return min(delay, 20*time.Millisecond)
+	}
+	if w.events != nil {
+		return min(delay, 50*time.Millisecond)
+	}
+	return delay
 }
 
 // Editor and agent can take turns saving. Pace each reply by the walk
@@ -450,7 +492,7 @@ func (w *sourceWatch) wake() bool {
 			return true
 		}
 	}
-	return w.events.changed()
+	return w.events != nil && w.events.changed() || time.Now().Before(w.until) && w.replyChanged()
 }
 
 func (e *sourceEdits) watch(ctx context.Context) (func() error, error) {
@@ -483,11 +525,10 @@ func (e *sourceEdits) watchChanges(ctx context.Context, ended chan struct{}, sub
 		if ended != nil {
 			defer close(ended)
 		}
-		timer := time.NewTimer(150 * time.Millisecond)
+		next := time.Now().Add(150 * time.Millisecond)
+		timer := time.NewTimer(w.wait(next))
 		defer timer.Stop()
 		defer w.disarm()
-		var next time.Time
-		const checkEvents = 50 * time.Millisecond
 		for {
 			select {
 			case <-ctx.Done():
@@ -498,14 +539,14 @@ func (e *sourceEdits) watchChanges(ctx context.Context, ended chan struct{}, sub
 				done <- w.scan(ctx)
 				return
 			case <-timer.C:
-				if w.events != nil && time.Now().Before(next) && !w.wake() {
-					timer.Reset(min(checkEvents, time.Until(next)))
+				if time.Now().Before(next) && !w.wake() {
+					timer.Reset(w.wait(next))
 					continue
 				}
 				w.disarm()
 				// Arm during the walk so a change behind the scanner wakes it.
 				// Never defer retrying a pending transfer or an unstable baseline.
-				if !w.pollOnly && !w.transferred && len(w.pending) == 0 {
+				if !w.pollOnly && (!w.transferred || e.editor) && len(w.pending) == 0 {
 					w.events = subscribe()
 					w.pollOnly = w.events == nil
 				}
@@ -522,11 +563,15 @@ func (e *sourceEdits) watchChanges(ctx context.Context, ended chan struct{}, sub
 				delay := w.nextScan(elapsed)
 				if w.events == nil || w.transferred || len(w.pending) != 0 {
 					w.disarm()
-					timer.Reset(delay)
-					continue
+				} else {
+					delay = max(sourceRecheck, delay)
 				}
-				next = time.Now().Add(max(sourceRecheck, delay))
-				timer.Reset(max(elapsed, checkEvents))
+				next = time.Now().Add(delay)
+				wait := w.wait(next)
+				if !e.editor && w.events != nil {
+					wait = max(elapsed, wait)
+				}
+				timer.Reset(wait)
 			}
 		}
 	}()
