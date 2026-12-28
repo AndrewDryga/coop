@@ -386,6 +386,12 @@ func (a *app) cmdInit(args []string) (int, error) {
 	if err := a.writeMCPStub(); err != nil {
 		return 1, setupFailure(repo, err)
 	}
+	// Every launch refuses a project file that does not load, so nothing below would be true of it: not
+	// its network access, and not the next steps.
+	if _, err := project.Load(repo); err != nil {
+		return 1, initFailed("No box can start here until "+project.File+" is fixed", safeErrorText(err),
+			"Fix the file, then run coop init again.", "Missing project files were added, and existing files were kept.")
+	}
 	// One result, not a ledger: what this project now is, what a box may reach, and only the
 	// actions its ACTUAL state still needs.
 	if already {

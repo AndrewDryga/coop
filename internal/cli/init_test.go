@@ -19,6 +19,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/egress"
 	"github.com/AndrewDryga/coop/internal/networkreport"
+	"github.com/AndrewDryga/coop/internal/project"
 	"github.com/AndrewDryga/coop/internal/runtime"
 	"github.com/AndrewDryga/coop/internal/scaffold"
 )
@@ -917,20 +918,20 @@ func TestInitNamesTheSubprojectsItFound(t *testing.T) {
 }
 
 // yaml.v3 lists one problem a line. An honest typo in project.yaml keeps its problem on a line of its
-// own under the network-access warning, not escaped onto the warning's line.
-func TestInitNetworkWarningKeepsEachYAMLProblemOnItsOwnLine(t *testing.T) {
+// own in init's failure, and a line break inside a key a box chose starts none.
+func TestInitKeepsEachYAMLProblemOnItsOwnLine(t *testing.T) {
 	hermeticGit(t)
 	repo := initializedProject(t)
-	if err := os.WriteFile(filepath.Join(repo, ".agent", "project.yaml"), []byte("fo: true\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(repo, ".agent", "project.yaml"), []byte("fo: true\n\"a\\nfake\\e[2J\": true\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	a, _ := initApp(t, repo)
 	out := captureTerminal(t, func() { _ = reportExit(a.cmdInit(nil)) })
-	if !strings.Contains(out, "\n\n⚠ this project's network access could not be checked: ") || !strings.Contains(out, "\n  line 1: unknown setting ") {
-		t.Errorf("the yaml problem is not on a line of its own after a blank line:\n%s", out)
+	if !strings.Contains(out, "\n        line 1: unknown setting \"fo\"") || !strings.Contains(out, "\n        line 2: unknown setting ") {
+		t.Errorf("each yaml problem is not on a line of its own:\n%s", out)
 	}
-	if strings.Contains(out, `\u000A`) {
-		t.Errorf("the warning escaped yaml's own line break:\n%s", out)
+	if strings.Contains(out, "\nfake") || strings.Contains(out, "\x1b[2J") {
+		t.Errorf("a key's own line break or escape reached the terminal:\n%q", out)
 	}
 }
 
@@ -1024,5 +1025,37 @@ func TestInitAndDoctorNameAMissingGit(t *testing.T) {
 	}
 	if left, err := os.ReadDir(repo); err != nil || len(left) != 0 {
 		t.Errorf("init wrote %v, %v", left, err)
+	}
+}
+
+// Every launch refuses a project file that does not load, so coop init beside one says that and
+// fails, whether it set the project up now or before. It still adds the missing files.
+func TestInitFailsBesideABrokenProjectFile(t *testing.T) {
+	repo := initRepo(t)
+	const body = "box:\n  egres: open\n"
+	writeTaskFile(t, filepath.Join(repo, project.File), body)
+	cfg := freshConfig(t)
+	cfg.RepoOverride = repo
+	for _, run := range []string{"first", "second"} {
+		var code int
+		out := captureTerminal(t, func() {
+			var err error
+			code, err = (&app{cfg: cfg}).cmdInit(nil)
+			code = reportExit(code, err)
+		})
+		if code != 1 || !strings.Contains(out, "No box can start here until "+project.File+" is fixed") || !strings.Contains(out, `unknown setting "egres"`) {
+			t.Errorf("%s run: exit %d, want 1 and the broken file named:\n%s", run, code, out)
+		}
+		for _, wrong := range []string{"project created", "project updated", "Network access is filtered", "coop loop"} {
+			if strings.Contains(out, wrong) {
+				t.Errorf("%s run says %q beside a broken file:\n%s", run, wrong, out)
+			}
+		}
+	}
+	if !pathExists(filepath.Join(repo, ".agent", "tasks", "README.md")) {
+		t.Error("the missing project files were not added")
+	}
+	if got, err := os.ReadFile(filepath.Join(repo, project.File)); err != nil || string(got) != body {
+		t.Errorf("the project file changed: %q, %v", got, err)
 	}
 }
