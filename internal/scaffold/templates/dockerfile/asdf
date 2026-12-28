@@ -20,7 +20,7 @@ RUN cd /home/node && set -f \
  && : > .tool-versions && : > .tool-versions.latest \
  && while read -r tool versions; do line=$tool; for v in $versions; do case $v in \
       latest|latest:*) want=${v#latest}; new=$(asdf latest "$tool" ${want:+"${want#:}"}) && [ -n "$new" ] || { echo "no release for \"$tool $v\" in .tool-versions" >&2; exit 1; }; printf '%s\n' "$tool $v $new" >> .tool-versions.latest; v=$new ;; \
-    esac; line="$line $v"; done; printf '%s\n' "$line" >> .tool-versions; done < .tool-versions.box \
+    esac; line="$line $v"; done; printf '%s\n' "$line" >> .tool-versions; done < .tool-versions.box@TOOLCHAIN_PREINSTALL@ \
  && MAKEFLAGS="-j$(nproc)" asdf install \
  && asdf reshim \
  && while read -r tool name version; do ln -sfn "$version" ".asdf/installs/$tool/$name" && asdf reshim "$tool" "$name" || exit 1; done < .tool-versions.latest \

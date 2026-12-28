@@ -102,6 +102,11 @@ func TestAsdfDockerfileFitsThePinnedToolchain(t *testing.T) {
 		want:    []string{"build-essential", "libyaml-dev", "libffi-dev", "BUNDLE_PATH=/home/node/.cache/bundle"},
 		notWant: []string{"re2c", "KERL_"},
 	}, {
+		name:    "pnpm keeps its store out of the checkout and its binary in the image",
+		tools:   []string{"pnpm"},
+		want:    []string{"store-dir=/home/node/.cache/pnpm", "storeDir: /home/node/.cache/pnpm", "pnpm --version"},
+		notWant: []string{"build-essential", "KERL_"},
+	}, {
 		name:    "dotnet downloads a runtime that loads ICU",
 		tools:   []string{"dotnet"},
 		want:    []string{"libicu-dev", "NUGET_PACKAGES=/home/node/.cache/nuget"},
@@ -141,7 +146,7 @@ func TestAsdfDockerfileFitsThePinnedToolchain(t *testing.T) {
 					t.Errorf("%v box carries %q it never uses:\n%s", tc.tools, w, body)
 				}
 			}
-			if strings.Contains(got, "@SYSTEM_PACKAGES@") || strings.Contains(got, "@TOOLCHAIN_ENV@") || strings.Contains(got, "@TOOLCHAIN_SEED@") {
+			if strings.Contains(got, "@SYSTEM_PACKAGES@") || strings.Contains(got, "@TOOLCHAIN_ENV@") || strings.Contains(got, "@TOOLCHAIN_PREINSTALL@") || strings.Contains(got, "@TOOLCHAIN_SEED@") {
 				t.Errorf("unsubstituted placeholder left in the rendered Dockerfile:\n%s", got)
 			}
 			// An empty slot must not leave a line that is nothing but a continuation.
@@ -223,7 +228,7 @@ func runAsdfInstall(t *testing.T, toolVersions string) (out, home string, err er
 	if err := os.WriteFile(filepath.Join(home, ".tool-versions"), []byte(toolVersions), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	for tool, body := range map[string]string{"asdf": fakeAsdf, "nproc": "echo 1", "mix": "exit 0"} {
+	for tool, body := range map[string]string{"asdf": fakeAsdf, "nproc": "echo 1", "mix": "exit 0", "pnpm": "echo ran >> pnpm"} {
 		if err := os.WriteFile(filepath.Join(bin, tool), []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -243,6 +248,44 @@ latest*) case "$3" in "") echo 9.9.9 ;; 1.30) echo 1.30.9 ;; *) echo "No compati
 install*) while read -r tool version; do mkdir -p ".asdf/installs/$tool"; done < .tool-versions ;;
 esac
 exit 0`
+
+// npm and asdf's pnpm plugin read some versions as another package to download, and the build then runs
+// it. A box can write .tool-versions, so only a release number gets that far.
+func TestAsdfDockerfileRefusesAVersionThatIsNoRelease(t *testing.T) {
+	for _, tool := range []struct{ plugin, name string }{{"pnpm", "pnpm"}} {
+		for _, tc := range []struct{ versions, refused string }{
+			{"https://example.com/x.tgz", "https://example.com/x.tgz"},
+			{"github:someone/repo", "github:someone/repo"},
+			{"npm:other@1.0.0", "npm:other@1.0.0"},
+			{"ref:main", "ref:main"},
+			{"1.0.0/../../../other/-/other-1.0.0", "1.0.0/../../../other/-/other-1.0.0"},
+			{"9.0.0@https://example.com/x.tgz", "9.0.0@https://example.com/x.tgz"},
+			{"; touch ran", ";"},
+			{"9.0.0;touch${IFS}ran", "9.0.0;touch${IFS}ran"},
+			{"$(touch${IFS}ran)", "$(touch${IFS}ran)"},
+			{"--registry=https://example.com", "--registry=https://example.com"},
+			{"next", "next"},
+			{"9", "9"},
+		} {
+			t.Run(tool.plugin+" "+tc.versions, func(t *testing.T) {
+				out, home, err := runAsdfInstall(t, tool.plugin+" "+tc.versions+"\n")
+				if want := "no " + tool.name + " release " + tc.refused + "\n"; err == nil || !strings.Contains(out, want) {
+					t.Errorf("install step = %v:\n%s\nwant a refusal with %q", err, out, want)
+				}
+				for _, ran := range []string{"ran", "npm", "pnpm", ".asdf/installs"} {
+					if _, err := os.Stat(filepath.Join(home, ran)); err == nil {
+						t.Errorf("the step went on after the refusal and wrote %s", ran)
+					}
+				}
+			})
+		}
+	}
+	if out, home, err := runAsdfInstall(t, "pnpm 10.12.1 12.0.0-rc.1\n"); err != nil {
+		t.Errorf("install step for two releases: %v\n%s", err, out)
+	} else if _, err := os.Stat(filepath.Join(home, "pnpm")); err != nil {
+		t.Errorf("the build did not run pnpm once: %v", err)
+	}
+}
 
 // A release asdf cannot find stops the build with the line to change.
 func TestAsdfDockerfileNamesALatestThatHasNoRelease(t *testing.T) {

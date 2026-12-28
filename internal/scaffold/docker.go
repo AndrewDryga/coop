@@ -72,8 +72,30 @@ var toolchainEnv = map[string][]string{
 	},
 }
 
+// toolchainPreinstall is a step that runs after the plugins are added and before asdf installs.
+var toolchainPreinstall = map[string]string{
+	// The plugin puts the version in a download URL, where "/../" names another npm package, and the
+	// build runs the pnpm it got.
+	"pnpm": eachRelease("pnpm", "pnpm", ""),
+}
+
+// eachRelease renders a loop that runs step for each version $v that .tool-versions pins for tool. A
+// box can write that file, and npm and the plugins read a URL, a repository or a path as something
+// else to download, so anything but a plain release number stops the build.
+func eachRelease(tool, name, step string) string {
+	return `for v in $(awk '$1 == "` + tool + `" {$1 = ""; print}' .tool-versions); do \
+      printf '%s\n' "$v" | grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?' || { printf 'no ` + name + ` release %s\n' "$v" >&2; exit 1; }; \
+      ` + step + `done`
+}
+
 var toolchainSeed = map[string]string{
 	"elixir": `{ command -v mix >/dev/null 2>&1 && mix local.hex --force && mix local.rebar --force || true; }`,
+	// pnpm keeps its store on the project's own disk, and a checkout mounted into a box is another disk
+	// than the home folder: without a setting it writes .pnpm-store into the checkout. pnpm 10 and older
+	// read rc, newer ones config.yaml. pnpm 12 downloads its binary on first use, which a filtered box
+	// refuses, so it runs once here.
+	"pnpm": `mkdir -p .config/pnpm && echo "store-dir=/home/node/.cache/pnpm" > .config/pnpm/rc && echo "storeDir: /home/node/.cache/pnpm" > .config/pnpm/config.yaml \
+ && pnpm --version`,
 }
 
 // ToolchainDockerignore is the build context of the Dockerfile ToolchainDockerfile renders: the
@@ -104,7 +126,7 @@ func asdfDockerfile(tools map[string]bool) (string, error) {
 	}
 	slices.Sort(names) // deterministic output; a re-render can't reorder packages
 
-	var pkgs, env, seed []string
+	var pkgs, env, pre, seed []string
 	for _, t := range names {
 		for _, p := range toolSystemDeps[t] {
 			if !slices.Contains(pkgs, p) { // erlang + python both want build-essential
@@ -112,6 +134,9 @@ func asdfDockerfile(tools map[string]bool) (string, error) {
 			}
 		}
 		env = append(env, toolchainEnv[t]...)
+		if s, ok := toolchainPreinstall[t]; ok {
+			pre = append(pre, s)
+		}
 		if s, ok := toolchainSeed[t]; ok {
 			seed = append(seed, s)
 		}
@@ -121,6 +146,7 @@ func asdfDockerfile(tools map[string]bool) (string, error) {
 	out := string(data)
 	out = strings.ReplaceAll(out, "@SYSTEM_PACKAGES@", systemPackagesLayer(pkgs))
 	out = strings.ReplaceAll(out, "@TOOLCHAIN_ENV@", indentedContinuation(strings.Join(env, " \\\n    "), "    "))
+	out = strings.ReplaceAll(out, "@TOOLCHAIN_PREINSTALL@", seedContinuation(pre))
 	out = strings.ReplaceAll(out, "@TOOLCHAIN_SEED@", seedContinuation(seed))
 	return out, nil
 }
