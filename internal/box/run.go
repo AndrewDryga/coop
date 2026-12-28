@@ -4269,7 +4269,7 @@ const boxEnvNoteFormat = `# Environment (coop box) — ground truth, don't repro
 You run inside a coop container: a Debian box that IS your sandbox and security boundary.
 - OS-level sandboxing (bubblewrap) is intentionally absent. A "bubblewrap is required" notice
   is expected, not a bug — don't investigate or work around it, just proceed.
-- Installed and ready: node, npm, yarn, python (= python3), pip, git, gcc/make, jq, rg, fd,
+- Installed and ready: node, npm, python (= python3), pip, git, gcc/make, jq, rg, fd,
   curl, perl, psql. %s
 - Playwright's Chromium system libraries are preinstalled. The browser binary downloads on
   first use (cached in ~/.cache, so once per project): run "npx playwright install chromium"

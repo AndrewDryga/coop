@@ -507,7 +507,7 @@ func TestRunTellsTheConsultLeadItsServePorts(t *testing.T) {
 }
 
 // Agents take the box note as ground truth, so each apt-installed tool it names must be one the
-// image's Dockerfile installs. The base node image ships no wget.
+// image's Dockerfile installs. The base node image ships no wget, and since Node 26 no yarn.
 func TestBoxEnvNoteNamesOnlyInstalledTools(t *testing.T) {
 	dockerfile, err := BaseDockerfile("amd64")
 	if err != nil {
@@ -521,6 +521,9 @@ func TestBoxEnvNoteNamesOnlyInstalledTools(t *testing.T) {
 	}
 	if strings.Contains(note, "wget") && !strings.Contains(dockerfile, " wget ") {
 		t.Error("the note names wget, which the image does not install")
+	}
+	if strings.Contains(note, " yarn,") {
+		t.Error("the note names yarn, which the image does not install")
 	}
 	if strings.Contains(note, "once per machine") {
 		t.Error("~/.cache is a per-project volume; the browser download repeats per project")
