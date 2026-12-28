@@ -173,6 +173,14 @@ static void *load_batch(void *arg) {
 }
 
 static int load_parallel(const char *file) {
+#ifndef FS_VM
+    /* Concurrent verification can exceed the Docker controller's 512 MiB
+     * limit on older kernels. Check the actual guest, not the client OS. */
+    struct utsname kernel;
+    unsigned major, minor;
+    if(uname(&kernel)||sscanf(kernel.release,"%u.%u",&major,&minor)!=2||
+       major<7||(major==7&&minor<2))return bpf_object__load(object);
+#endif
     long cpus=sysconf(_SC_NPROCESSORS_ONLN);
     if(cpus<2)return bpf_object__load(object);
     batch_count=cpus>4?4:(unsigned)cpus;

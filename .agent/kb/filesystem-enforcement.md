@@ -1254,10 +1254,16 @@ breaks this invariant fails generation. This lets every path guard omit a
 second decomposition. Keep device selection separate from both path walks so
 the verifier can merge the inode and parent cases first.
 
-The single-use Apple VM loads the shared maps and control programs once. Up
-to four workers load disjoint sets of hooks using those same map descriptors.
-All workers must succeed before serial attachment. Admission still requires
-the complete hook inventory. Docker and single-CPU guests load serially.
+Apple VMs and Docker on Linux 7.2 or later load the shared maps and control
+programs once. Up to four workers load disjoint sets of hooks using the same
+map descriptors. All workers must succeed before serial attachment. Single-CPU
+guests and Docker on older or unidentified kernels load one object serially.
+Both paths require the complete hook inventory.
+
+Check the controller cgroup's memory.peak during a cold start. The steady-state
+footprint misses verifier allocations. On Ubuntu 7.0 concurrent verification
+hit Docker's 512 MiB limit. Testing the file type after the ignore loop let
+the verifier share that work and cut the serial peak from 486 to 282 MiB.
 
 An exact task reference to each inode owner and the controller detects their deaths. Pinned links survive it and deny
 all access on admitted share devices until retirement. The unprivileged workload gets no BPF
@@ -1520,6 +1526,9 @@ driver options to rewrite and no changed volume definition to prompt about.
 Check the exact target inside a real service, including a second session.
 
 ## Changelog
+
+- 2026-12-27 — Reproduced the Ubuntu controller OOM and compared verification
+  on Linux 7.0 through 7.3. Kept the Docker memory limit and all hooks.
 
 - 2026-12-27 — Check the actual mounts of unbound Docker services. Their
   guard no longer has to index unrelated files from the host project.

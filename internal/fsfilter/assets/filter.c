@@ -512,7 +512,7 @@ static long ignore_step(u32 i, void *data) {
     return 0;
 }
 
-NOINLINE int ignored_path(void *paths, struct scratch *s, u32 root, int directory) {
+NOINLINE int ignored_path(void *paths, struct scratch *s, u32 root, struct inode *leaf, int operation) {
     if (!s->hidden) return 0;
     struct path_text *text = task_storage(&spelling, current_task(), 0, 0);
     if (!text) return 1;
@@ -527,6 +527,8 @@ NOINLINE int ignored_path(void *paths, struct scratch *s, u32 root, int director
     }
     struct ignore_context c = {.paths=paths, .text=text, .used=s->used, .root=root, .scratch=s, .width=width, .start=start};
     if (c.used > MAX_TEXT || loop(c.used * width, ignore_step, &c, 0) < 0 || c.error) return 1;
+    /* Let the verifier check the name loop once, before the file type splits its paths. */
+    int directory = leaf ? (leaf->i_mode & 0170000) == 0040000 : !(operation & NOTDIR);
     return !c.ordinary && !(c.state & IGNORE_EXCEPTION) && (c.parent || (c.state & (directory ? IGNORE_DIR : IGNORE_FILE)));
 }
 struct path_context { void *paths; struct scratch *s; struct key key; u32 depth; int operation, denied; };
@@ -577,8 +579,7 @@ NOINLINE int access(struct dentry *d, int operation, struct policy *policy) {
     if (c.root != root || c.depth != depth || c.result) return denied(d, operation, 4);
     if (settings->ignored && operation != STAT && operation != DIRSTAT) {
         struct inode *leaf = d->d_inode;
-        int directory = leaf ? (leaf->i_mode & 0170000) == 0040000 : !(operation & NOTDIR);
-        if (ignored_path(policy->paths, s, c.root, directory)) return denied(d, operation, 5);
+        if (ignored_path(policy->paths, s, c.root, leaf, operation)) return denied(d, operation, 5);
     }
     struct path_context p = {policy->paths, s, {SEED_A, SEED_B, c.root, 0}, c.depth, operation, 0};
     if (loop(MAX_DEPTH, path_step, &p, 0) < 0 || p.denied) return denied(d, operation, 5);

@@ -3458,6 +3458,11 @@ for name in ['src/.word03x.txt','src/.word22x.txt',long/'.local-new','.vscode/ta
 try: Path('.private').mkdir()
 except PermissionError: pass
 else: raise AssertionError('created private folder')
+# A directory-only pattern leaves a regular file of the same name usable.
+regular = Path('.private')
+regular.write_text('file')
+assert regular.read_text() == 'file'
+regular.unlink()
 git('restore','--','.gitignore')
 for name in ['src/.word03-public.txt','src/.zed/open.json','.vscode/open.json','public','.image-'+'a'*31+'.png','.image-'+'a'*33+'.png']:
     Path(name).write_text('ok')
