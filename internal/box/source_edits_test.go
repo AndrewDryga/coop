@@ -72,6 +72,26 @@ func assertSource(t *testing.T, dir, name, want string) {
 	}
 }
 
+func TestSourceChecksMatchBufferedFiles(t *testing.T) {
+	root := t.TempDir()
+	dir, err := os.Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dir.Close()
+	e := sourceEdits{}
+	for _, n := range []int{0, 1, 8192, maxHostFileBytes} {
+		data := strings.Repeat("a", n)
+		putHostFile(t, root, "file", data, 0644)
+		file, ok := e.readEdit(dir, "file")
+		check, valid := e.checkEdit(dir, "file")
+		if !ok || !valid || !file.exists || string(file.data) != data || check.data != nil ||
+			!check.matches(file.sha256, file.mode) || file.stamp != check.stamp {
+			t.Fatalf("inconsistent buffered and streamed reads for %d bytes", n)
+		}
+	}
+}
+
 func TestSourceEditsStreamLargeFile(t *testing.T) {
 	host, work, stage, _ := sourcePair(t)
 	e := seedSourcePair(t, host, work, stage)
@@ -102,6 +122,9 @@ func TestSourceEditsStreamLargeFile(t *testing.T) {
 	}
 	if _, ok := readWorkingSource(e.roots[1], name, false); ok {
 		t.Fatal("unbounded sparse file")
+	}
+	if _, ok := e.checkEdit(e.roots[1], name); ok {
+		t.Fatal("unbounded sparse verification")
 	}
 }
 
@@ -535,6 +558,35 @@ func TestSourceWatchFollowUp(t *testing.T) {
 	}
 }
 
+func TestSourceWatchRenameAtSameCount(t *testing.T) {
+	host, work, stage, _ := sourcePair(t)
+	e := seedSourcePair(t, host, work, stage)
+	last, err := e.census(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := sourceWatch{edits: e, last: last, pending: map[string]bool{}}
+	e.conflicts = map[string]bool{}
+	for _, root := range []string{host, work} {
+		if err := os.Rename(filepath.Join(root, "source"), filepath.Join(root, "renamed")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A new name and a vanished one must both reach reconciliation.
+	if err := w.exchange(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if len(last) != len(w.last) {
+		t.Fatal("rename changed the census size")
+	}
+	if e.Common["source"] != (sourceVersion{}) {
+		t.Fatal("old name survived rename")
+	}
+	if e.Common["renamed"] == (sourceVersion{}) {
+		t.Fatal("new name was missed")
+	}
+}
+
 func TestSourceWatchSkipsOwnWritesOnly(t *testing.T) {
 	host, work, stage, _ := sourcePair(t)
 	e := seedSourcePair(t, host, work, stage)
@@ -815,10 +867,10 @@ func TestIgnoredHiddenSourceKeepsExplicitProtections(t *testing.T) {
 }
 
 func TestSourceBaselineRechecksWithdrawnPolicy(t *testing.T) {
-	host, _, _, _ := sourcePair(t)
+	host, work, stage, _ := sourcePair(t)
 	putHostFile(t, host, ".coopignore", "src/ordinary\n", 0644)
 	putHostFile(t, host, "src/ordinary", "content", 0644)
-	scope := snapshotScope{sourceOnly: true}
+	scope := snapshotScope{sourceOnly: true, listings: &directoryListings{}}
 	profile := ignoredProfile(host)
 	before, err := scope.capture(host, profile, nil, nil)
 	if err != nil {
@@ -827,9 +879,31 @@ func TestSourceBaselineRechecksWithdrawnPolicy(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(host, ".coopignore"), []byte("# changed\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	_, err = scope.rememberChecked(t.Context(), host, profile, nil, before)
+	_, err = openSourceBaseline(t.Context(), host, work, stage, nil, nil, false, nil, false, nil, before)
 	var changed admissionChange
 	if !errors.As(err, &changed) {
 		t.Fatalf("expected a retry on policy change, got %v", err)
+	}
+}
+
+func TestSourceBaselineRechecksReplacedAlias(t *testing.T) {
+	host, work, stage, _ := sourcePair(t)
+	putHostFile(t, host, "src/.env", "private", 0600)
+	scope := snapshotScope{sourceOnly: true, listings: &directoryListings{}}
+	before, err := scope.capture(host, ignoredProfile(host), nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(host, "src/draft")
+	if err := os.Remove(target); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(filepath.Join(host, "src/.env"), target); err != nil {
+		t.Fatal(err)
+	}
+	_, err = openSourceBaseline(t.Context(), host, work, stage, nil, nil, false, nil, false, nil, before)
+	var changed admissionChange
+	if !errors.As(err, &changed) {
+		t.Fatalf("expected a retry on replacement with a hidden alias, got %v", err)
 	}
 }

@@ -925,9 +925,44 @@ func TestTickQueuesListsAgainOnlyWhenProjectFileChanged(t *testing.T) {
 	if got := a.tickQueues(repo, w); len(got) != 1 || got[0] != "kept" {
 		t.Fatalf("an unchanged file listed again: %v", got)
 	}
-	write("subprojects: [one, two]\n", time.Minute+time.Second)
+	write("subprojects: [one, two]\nbox:\n  dockerfile: images/custom.Dockerfile\n", time.Minute+time.Second)
 	if got := a.tickQueues(repo, w); len(got) != 3 {
 		t.Fatalf("a changed file gave %v, want three queues", got)
+	}
+	if w.dockerfile != "images/custom.Dockerfile" {
+		t.Fatalf("still watching %q after a project change", w.dockerfile)
+	}
+	stamp := func() string {
+		queues := a.tickQueues(repo, w)
+		return statusStampForBuild(repo, queues, "", true, w.dockerfile)
+	}
+	before := stamp()
+	if err := os.MkdirAll(filepath.Join(repo, "images"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, w.dockerfile), []byte("FROM scratch\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if stamp() == before {
+		t.Fatal("missed a new Dockerfile under an unchanged project configuration")
+	}
+	// A sync can preserve both the length and the modification time.
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := path + ".tmp"
+	if err := os.WriteFile(next, []byte("subprojects: [one, two]\nbox:\n  dockerfile: images/second.Dockerfile\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(next, info.ModTime(), info.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(next, path); err != nil {
+		t.Fatal(err)
+	}
+	if a.tickQueues(repo, w); w.dockerfile != "images/second.Dockerfile" {
+		t.Fatal("missed a same-size configuration replacement")
 	}
 	// A file written just now is not kept: a coarse clock gives two quick writes one time.
 	write("subprojects: [one]\n", 0)

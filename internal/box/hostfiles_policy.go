@@ -100,7 +100,15 @@ func (t *hostFileTree) child(dir, name string) (string, bool) {
 		}
 		paths := t.paths()
 		for i := sort.SearchStrings(paths, prefix); i < len(paths) && strings.HasPrefix(paths[i], prefix); i++ {
-			if rest := paths[i][len(prefix):]; rest != "" && paths[i] != "." && !strings.Contains(rest, "/") {
+			rest := paths[i][len(prefix):]
+			if slash := strings.IndexByte(rest, '/'); slash >= 0 {
+				// Skip the contiguous descendants, starting at the first slash.
+				subtree := paths[i][:len(prefix)+slash+1]
+				tail := paths[i+1:]
+				i += sort.Search(len(tail), func(j int) bool { return !strings.HasPrefix(tail[j], subtree) })
+				continue
+			}
+			if rest != "" && paths[i] != "." {
 				names[fsfilter.NormalizeName(rest, t.profile)] = paths[i]
 			}
 		}
@@ -583,7 +591,7 @@ func projectRelative(repo, target string) (string, bool) {
 
 // hostMetadata joins the classifiers of paths the host runs things from: Git's own folder, Claude
 // Code's settings and hooks, and the hooks folders Git tracks nothing in.
-func hostMetadata(root string, inventory *filesystemInventory, profile fsfilter.Profile) (map[string]uint32, []fsfilter.Entry) {
+func hostMetadata(root string, inventory *filesystemInventory, profile fsfilter.Profile) map[string]uint32 {
 	flags := map[string]uint32{}
 	claude := claudeHostFiles(root, inventory, profile)
 	for rel, flag := range claude.flags {
@@ -592,5 +600,5 @@ func hostMetadata(root string, inventory *filesystemInventory, profile fsfilter.
 	for rel, flag := range claude.privateFlags {
 		flags[rel] |= flag
 	}
-	return flags, claude.reservedEntries()
+	return flags
 }

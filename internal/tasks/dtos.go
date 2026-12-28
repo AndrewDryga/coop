@@ -111,10 +111,12 @@ func OpenTaskStamps(hosts []string) string {
 		slices.Sort(found)
 		return found
 	}
-	stamp := func(path string) {
+	stamp := func(path string) bool {
 		if info, err := os.Stat(path); err == nil {
 			fmt.Fprintf(&b, "%s %d %d\n", path, info.ModTime().UnixNano(), info.Size())
+			return info.IsDir()
 		}
+		return false
 	}
 	for _, root := range hosts {
 		backlog := filepath.Join(root, StateBacklog)
@@ -130,7 +132,9 @@ func OpenTaskStamps(hosts []string) string {
 				stamp(filepath.Join(task, "task.md"))
 				stamp(filepath.Join(task, "decision.md"))
 				screens := filepath.Join(task, "screenshots")
-				stamp(screens)
+				if !stamp(screens) {
+					continue
+				}
 				for _, view := range names(screens) {
 					stamp(filepath.Join(screens, view))
 				}

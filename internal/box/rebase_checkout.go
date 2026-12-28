@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -160,7 +159,13 @@ func newWorkerCheckout(cfg *config.Config, spec RunSpec, head, onto string, work
 	}
 	shares := &checkShares{source: ws}
 	populate := func(dir string, omitted []string, verify func(*filesystemSnapshot) error) error {
-		if err := copyAndVerifyCheckout(spec.Ctx, ws, dir, head, queues, slices.Concat(private, omitted), &withheld, shares, modules, verify); err != nil || onto == "" {
+		// Only a live editor can reuse listings. Its baseline still rechecks
+		// every directory and derives the sharing policy again under lock.
+		var listings *directoryListings
+		if worker != nil && worker.session != nil && editorKind(worker.session.Kind) && useDirectoryListings(ws) {
+			listings = &directoryListings{}
+		}
+		if err := copyAndVerifyCheckout(spec.Ctx, ws, dir, head, queues, slices.Concat(private, omitted), &withheld, shares, modules, listings, verify); err != nil || onto == "" {
 			return err
 		}
 		// The controller fetches by object ID without creating FETCH_HEAD.
@@ -241,15 +246,15 @@ func (m moduleSource) links(ctx context.Context, repo, head string) (map[string]
 }
 
 func copyPrivateCheckout(ctx context.Context, source, dst, head string, queues, private []string, withheld *[]string, shares *checkShares, modules moduleSource) error {
-	return copyAndVerifyCheckout(ctx, source, dst, head, queues, private, withheld, shares, modules, (*filesystemSnapshot).revalidateFull)
+	return copyAndVerifyCheckout(ctx, source, dst, head, queues, private, withheld, shares, modules, nil, (*filesystemSnapshot).revalidateFull)
 }
 
-func copyAndVerifyCheckout(ctx context.Context, source, dst, head string, queues, private []string, withheld *[]string, shares *checkShares, modules moduleSource, verify func(*filesystemSnapshot) error) error {
+func copyAndVerifyCheckout(ctx context.Context, source, dst, head string, queues, private []string, withheld *[]string, shares *checkShares, modules moduleSource, listings *directoryListings, verify func(*filesystemSnapshot) error) error {
 	views := make([]string, len(queues))
 	for i, rel := range queues {
 		views[i] = filepath.Join(source, rel)
 	}
-	snap, err := snapshotScope{sourceOnly: true}.capture(source, ignoredProfile(source), nil, nil, views...)
+	snap, err := snapshotScope{sourceOnly: true, listings: listings}.capture(source, ignoredProfile(source), nil, nil, views...)
 	if err != nil {
 		return err
 	}
@@ -276,7 +281,11 @@ func copyAndVerifyCheckout(ctx context.Context, source, dst, head string, queues
 		skip[key(rel)] = true
 		queue[key(rel)] = true
 	}
+	hideTasks := queue[".agent/tasks"]
 	covered := func(rel string) bool {
+		if strings.HasPrefix(rel, ".git/") || hideTasks && strings.HasPrefix(rel, ".agent/tasks/") {
+			return true
+		}
 		for name := key(rel); name != "." && name != "/"; name = filepath.Dir(name) {
 			if skip[name] || filepath.Base(name) == ".git" {
 				return true
@@ -353,7 +362,7 @@ func copyAndVerifyCheckout(ctx context.Context, source, dst, head string, queues
 	}
 	var symlinks []string
 	var files []string
-	for _, name := range slices.Sorted(maps.Keys(snap.objects)) {
+	for _, name := range snap.orderedPaths() {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -361,15 +370,15 @@ func copyAndVerifyCheckout(ctx context.Context, source, dst, head string, queues
 			continue
 		}
 		entry := snap.objects[name]
-		target := filepath.Join(dst, name)
 		if covered(name) {
-			if queue[key(name)] && entry.mode.IsDir() {
-				if err := os.Mkdir(target, 0700); err != nil {
+			if entry.mode.IsDir() && queue[key(name)] {
+				if err := os.Mkdir(filepath.Join(dst, name), 0700); err != nil {
 					return err
 				}
 			}
 			continue
 		}
+		target := filepath.Join(dst, name)
 		switch {
 		case entry.mode.IsDir():
 			if err := os.Mkdir(target, 0700); err != nil {

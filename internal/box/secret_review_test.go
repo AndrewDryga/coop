@@ -49,6 +49,25 @@ func reviewEntry(t *testing.T, l *secretsLaunch, name string) SecretReviewEntry 
 	return SecretReviewEntry{}
 }
 
+func TestEmptySecretReviewKeepsRequestsWithoutListingPeers(t *testing.T) {
+	l := reviewProject(t)
+	l.approve(t, project.Secrets{"GH_TOKEN": {Requests: []string{reviewLine}}})
+	if _, err := RequestSecret(l.cfg, l.repo, "one", "NEW_KEY", "needed"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(l.repo, project.File), []byte("box: {}\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	secretReviewProjects = func() []string {
+		t.Fatal("looked up other projects with no names to match")
+		return nil
+	}
+	review, err := ReviewSecrets(l.cfg, l.repo)
+	if err != nil || len(review.Secrets) != 0 || len(review.Requests) != 1 {
+		t.Fatalf("review = %+v, %v", review, err)
+	}
+}
+
 func TestSecretReviewSaysWhatIsSavedCoveredAndApproved(t *testing.T) {
 	l := reviewProject(t)
 	saved, missing := reviewEntry(t, l, "GH_TOKEN"), reviewEntry(t, l, "NEW_KEY")

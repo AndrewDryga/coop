@@ -84,7 +84,10 @@ func (files sourceCensus) walk(ctx context.Context, dir *os.File, base string, s
 					continue
 				}
 			}
-			name := path.Join(base, leaf)
+			name := leaf
+			if base != "." {
+				name = base + "/" + leaf
+			}
 			var st unix.Stat_t
 			if err := unix.Fstatat(int(dir.Fd()), leaf, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
 				if errors.Is(err, os.ErrNotExist) {
@@ -94,9 +97,12 @@ func (files sourceCensus) walk(ctx context.Context, dir *os.File, base string, s
 			}
 			switch st.Mode & unix.S_IFMT {
 			case unix.S_IFREG:
-				stamp := files[name]
-				stamp[side] = stampOf(&st)
-				files[name] = stamp
+				var stamps [2]sourceStamp
+				if side == 1 {
+					stamps = files[name]
+				}
+				stamps[side] = stampOf(&st)
+				files[name] = stamps
 			case unix.S_IFDIR:
 				// A private host tree cannot supply a save. Still inspect the
 				// draft side for nested Git stores with independent baselines.
@@ -359,14 +365,22 @@ func (w *sourceWatch) exchange(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	missing := len(w.last)
 	for name, stamp := range files {
-		if stamp != w.last[name] {
+		old, seen := w.last[name]
+		if seen {
+			missing--
+		}
+		if stamp != old {
 			w.pending[name] = true
 		}
 	}
-	for name := range w.last {
-		if _, ok := files[name]; !ok {
-			w.pending[name] = true
+	// Equal sizes alone cannot rule out a rename.
+	if missing > 0 {
+		for name := range w.last {
+			if _, ok := files[name]; !ok {
+				w.pending[name] = true
+			}
 		}
 	}
 	w.last = files
@@ -413,7 +427,7 @@ func (w *sourceWatch) exchange(ctx context.Context) error {
 	for dst, names := range [2][]string{result.Sent, result.Received} {
 		for _, name := range names {
 			base := w.edits.Common[name]
-			file, ok := w.edits.readEdit(w.edits.roots[dst], name)
+			file, ok := w.edits.checkEdit(w.edits.roots[dst], name)
 			if !ok || !file.matches(base.Sum, base.Mode) {
 				w.pending[name] = true
 				continue

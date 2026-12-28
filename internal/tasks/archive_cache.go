@@ -85,11 +85,16 @@ var archived = struct {
 	swept      time.Time
 }{items: map[string]archivedTask{}, identities: map[string]archivedTask{}}
 
-func archivedHit(kept map[string]archivedTask, dir string, stamps [3]fileStamp) (archivedTask, bool) {
+func archivedHit(kept map[string]archivedTask, dir string, state *os.Root, name string, files ...string) (archivedTask, bool) {
 	archived.Lock()
-	defer archived.Unlock()
 	hit, ok := kept[dir]
-	return hit, ok && hit.stamps == stamps && clock().Sub(hit.at) < archivedMaxAge
+	archived.Unlock()
+	// Misses go straight to the verified read through the open task folder.
+	if !ok || clock().Sub(hit.at) >= archivedMaxAge {
+		return archivedTask{}, false
+	}
+	stamps, valid := archivedStamps(state, name, files...)
+	return hit, valid && hit.stamps == stamps
 }
 
 func archivedKeep(kept map[string]archivedTask, dir string, entry archivedTask) {
@@ -123,22 +128,7 @@ func cloneItem(item Item) Item {
 // stampsOf stamps an opened task folder and the named files in it, through that one handle, so
 // the stamps are of the folder a reading comes from whatever its name points at by then.
 func stampsOf(opened *os.Root, files ...string) (stamps [3]fileStamp, ok bool) {
-	info, err := opened.Stat(".")
-	if err != nil {
-		return stamps, false
-	}
-	stat, isStat := info.Sys().(*syscall.Stat_t)
-	if !isStat || !info.IsDir() {
-		return stamps, false
-	}
-	sec, nsec := statChangeTime(stat)
-	stamps[0] = fileStamp{true, uint64(stat.Dev), uint64(stat.Ino), info.Mode(), info.Size(), info.ModTime().UnixNano(), sec, nsec}
-	for i, file := range files {
-		if stamps[i+1], ok = stampIn(opened, file); !ok {
-			return stamps, false
-		}
-	}
-	return stamps, stamps[1].present && stamps[1].mode.IsRegular()
+	return archivedStamps(opened, ".", files...)
 }
 
 // archivedQuiet is how long a file must have been left alone before a reading of it is kept. A
@@ -163,11 +153,8 @@ func settled(stamps [3]fileStamp) bool {
 // leads to that folder.
 func parseArchivedEntry(state *os.Root, stateDir, name, taskState string) (Item, bool, error) {
 	dir := filepath.Join(stateDir, name)
-	named, stamped := archivedStamps(state, name, "task.md", "decision.md")
-	if stamped {
-		if hit, ok := archivedHit(archived.items, dir, named); ok {
-			return cloneItem(hit.item), true, nil
-		}
+	if hit, ok := archivedHit(archived.items, dir, state, name, "task.md", "decision.md"); ok {
+		return cloneItem(hit.item), true, nil
 	}
 	archivedFullReads.Add(1)
 	opened, err := openRealSubroot(state, name)
@@ -177,16 +164,15 @@ func parseArchivedEntry(state *os.Root, stateDir, name, taskState string) (Item,
 	defer opened.Close()
 	before, stamped := stampsOf(opened, "task.md", "decision.md")
 	item, ok, err := parseTaskFolderIn(opened, dir, taskState)
-	if err != nil || !ok || !stamped {
+	if err != nil || !ok || !stamped || !settled(before) {
 		return item, ok, err
 	}
 	// A screenshots folder that appears changes the task folder, which ends this reading.
 	screens, inspected := stampIn(opened, "screenshots")
 	after, still := stampsOf(opened, "task.md", "decision.md")
-	if now, _ := archivedStamps(state, name, "task.md", "decision.md"); still && after == before && now == before && settled(before) {
-		kept := cloneItem(item)
-		kept.noScreenshots = inspected && !screens.present
-		archivedKeep(archived.items, dir, archivedTask{stamps: before, item: kept})
+	if now, _ := archivedStamps(state, name, "task.md", "decision.md"); still && after == before && now == before {
+		item.noScreenshots = inspected && !screens.present
+		archivedKeep(archived.items, dir, archivedTask{stamps: before, item: cloneItem(item)})
 	}
 	return item, ok, err
 }
@@ -195,14 +181,11 @@ func parseArchivedEntry(state *os.Root, stateDir, name, taskState string) (Item,
 // the identity the task's file holds is kept, under the same rule as a task's text: the folder's
 // own identity is read each time.
 func archivedInstanceAt(state *os.Root, queue queueIdentityRecord, item Item) (TaskInstance, error) {
-	named, stamped := archivedStamps(state, item.ID, TaskIdentityFile)
-	if stamped {
-		if hit, ok := archivedHit(archived.identities, item.Dir, named); ok {
-			return TaskInstance{
-				Ref:        TaskRef{QueueID: queue.ID, TaskID: hit.taskID, ID: item.ID},
-				Generation: TaskGeneration{Device: named[0].dev, Inode: named[0].ino},
-			}, nil
-		}
+	if hit, ok := archivedHit(archived.identities, item.Dir, state, item.ID, TaskIdentityFile); ok {
+		return TaskInstance{
+			Ref:        TaskRef{QueueID: queue.ID, TaskID: hit.taskID, ID: item.ID},
+			Generation: TaskGeneration{Device: hit.stamps[0].dev, Inode: hit.stamps[0].ino},
+		}, nil
 	}
 	archivedFullReads.Add(1)
 	opened, err := openRealSubroot(state, item.ID)
@@ -225,11 +208,11 @@ func archivedInstanceAt(state *os.Root, queue queueIdentityRecord, item Item) (T
 		return TaskInstance{}, err
 	}
 	instance := TaskInstance{Ref: TaskRef{QueueID: queue.ID, TaskID: task.ID, ID: item.ID}, Generation: generation}
-	if !stamped {
+	if !stamped || !settled(before) {
 		return instance, nil
 	}
 	after, still := stampsOf(opened, TaskIdentityFile)
-	if now, _ := archivedStamps(state, item.ID, TaskIdentityFile); still && after == before && now == before && settled(before) &&
+	if now, _ := archivedStamps(state, item.ID, TaskIdentityFile); still && after == before && now == before &&
 		generation == (TaskGeneration{Device: before[0].dev, Inode: before[0].ino}) {
 		archivedKeep(archived.identities, item.Dir, archivedTask{stamps: before, taskID: task.ID})
 	}

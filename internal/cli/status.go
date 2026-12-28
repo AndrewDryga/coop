@@ -26,6 +26,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/runtime"
 	"github.com/AndrewDryga/coop/internal/tasks"
 	"github.com/AndrewDryga/coop/internal/ui"
+	"golang.org/x/sys/unix"
 )
 
 const statusSyntax = "coop status --json [--watch] [--all-projects]"
@@ -319,6 +320,7 @@ type statusWatched struct {
 	same    int       // timed reads in a row that found nothing new while a box ran
 	reading bool      // a read is under way; the next waits for it
 
+	dockerfile  string   // Only the configured path. Each tick still checks its file.
 	queues      []string // statusQueues at queuesStamp, for the tick's stamp check
 	queuesStamp string   // projectFileStamp those queues were listed under; empty holds none
 }
@@ -333,26 +335,32 @@ func (a *app) tickQueues(repo string, w *statusWatched) []string {
 	}
 	queues, err := a.statusQueues(repo)
 	w.queues, w.queuesStamp = queues, ""
-	if err == nil {
-		w.queuesStamp = stamp
+	p, loadErr := project.Load(repo)
+	w.dockerfile = project.DefaultDockerfile
+	if loadErr == nil {
+		w.dockerfile = p.DockerfileRel()
+		if err == nil {
+			w.queuesStamp = stamp
+		}
 	}
 	return queues
 }
 
-// projectFileStamp names the state statusQueues reads: project.yaml's size, times and kind, and
+// projectFileStamp tracks the queue and Dockerfile configuration by file identity and times, and
 // whether the project has its own queue folder. It is empty, and so matches nothing, while the
 // file is under two seconds old: a disk with a coarse clock gives two quick writes one time.
 func projectFileStamp(repo string, now time.Time) string {
-	info, err := os.Lstat(filepath.Join(repo, ".agent", "project.yaml"))
+	var st unix.Stat_t
+	err := unix.Lstat(filepath.Join(repo, project.File), &st)
 	own, ownErr := os.Stat(filepath.Join(repo, ".agent", "tasks"))
 	hasOwn := ownErr == nil && own.IsDir()
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		return fmt.Sprintf("none %t", hasOwn)
-	case err != nil || now.Sub(info.ModTime()) < 2*time.Second:
+	case err != nil || st.Mode&unix.S_IFMT != unix.S_IFREG || now.Sub(time.Unix(0, st.Mtim.Nano())) < 2*time.Second:
 		return ""
 	}
-	return fmt.Sprintf("%d %d %s %t", info.Size(), info.ModTime().UnixNano(), info.Mode(), hasOwn)
+	return fmt.Sprintf("%d %d %d %d %d %d %t", st.Dev, st.Ino, st.Mode, st.Size, st.Mtim.Nano(), st.Ctim.Nano(), hasOwn)
 }
 
 // reread is how long the project's last read holds while no stamp moves.
@@ -484,7 +492,8 @@ func (a *app) watchStatus(ctx context.Context, projects func() []string, every t
 					continue
 				}
 				if time.Since(w.readAt) < w.reread() {
-					if statusStamp(repo, a.tickQueues(repo, w), w.gitDir, a.desktopStatus)+a.secretsStamp() == w.stamp {
+					queues := a.tickQueues(repo, w)
+					if statusStampForBuild(repo, queues, w.gitDir, a.desktopStatus, w.dockerfile)+a.secretsStamp() == w.stamp {
 						continue
 					}
 				}
@@ -582,6 +591,10 @@ func (a *app) secretsStamp() string {
 }
 
 func statusStamp(repo string, roots []string, gitDir string, desktop bool) string {
+	return statusStampForBuild(repo, roots, gitDir, desktop, project.DockerfilePath(repo))
+}
+
+func statusStampForBuild(repo string, roots []string, gitDir string, desktop bool, dockerfile string) string {
 	var b strings.Builder
 	b.WriteString(tasks.QueueStamps(roots))
 	b.WriteString(tasks.OpenTaskStamps(roots))
@@ -591,7 +604,7 @@ func statusStamp(repo string, roots []string, gitDir string, desktop bool) strin
 		}
 	}
 	state := forkspace.StateDir(repo)
-	for _, path := range append([]string{state, filepath.Join(state, "executions"), filepath.Join(state, "execution-facts"), forkspace.Home(repo), filepath.Join(repo, ".agent", "project.yaml")}, box.ProjectBuildChangeFiles(repo)...) {
+	for _, path := range append([]string{state, filepath.Join(state, "executions"), filepath.Join(state, "execution-facts"), forkspace.Home(repo), filepath.Join(repo, ".agent", "project.yaml")}, box.ProjectBuildChangeFiles(repo, dockerfile)...) {
 		stamp(path)
 	}
 	stampApprovals := func(dir string) {

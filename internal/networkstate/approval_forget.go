@@ -4,9 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
 	"os"
-	"slices"
 	"strings"
 )
 
@@ -142,10 +140,10 @@ func (s *Store) Forget(ctx context.Context, record ApprovalRecord) (bool, error)
 	return true, s.announceApprovalChange(ctx)
 }
 
-// ApprovalsWithSecrets lists, by approval id, the secret names every readable approval in this
+// ApprovalsWithSecrets lists, by approval id, the requested names every readable approval in this
 // store holds request lines for. It answers one question for a person about to save a value:
 // which approvals would start using it. A record that cannot be read is skipped.
-func (s *Store) ApprovalsWithSecrets() (map[string][]string, error) {
+func (s *Store) ApprovalsWithSecrets(names []string) (map[string][]string, error) {
 	dir, err := s.root.Open(".")
 	if err != nil {
 		return nil, err
@@ -156,6 +154,9 @@ func (s *Store) ApprovalsWithSecrets() (map[string][]string, error) {
 		return nil, err
 	}
 	out := map[string][]string{}
+	if len(names) == 0 {
+		return out, nil
+	}
 	for _, entry := range entries {
 		id, ok := strings.CutPrefix(entry.Name(), "approval-")
 		id, isRecord := strings.CutSuffix(id, ".json")
@@ -166,7 +167,11 @@ func (s *Store) ApprovalsWithSecrets() (map[string][]string, error) {
 		if err != nil || approval == nil || len(approval.Secrets) == 0 {
 			continue
 		}
-		out[id] = slices.Sorted(maps.Keys(approval.Secrets))
+		for _, name := range names {
+			if _, ok := approval.Secrets[name]; ok {
+				out[id] = append(out[id], name)
+			}
+		}
 	}
 	return out, nil
 }

@@ -56,15 +56,19 @@ func sourceHooks(tree *hostFileTree, named gitTargets) gitTargets {
 	return hooks
 }
 
+func (s *filesystemSnapshot) orderedPaths() []string {
+	if len(s.sorted) == len(s.objects) {
+		return s.sorted
+	}
+	return slices.Sorted(maps.Keys(s.objects))
+}
+
 func sourceRules(s *filesystemSnapshot, private []string) (sourcePolicy, error) {
 	p := sourcePolicy{linkTargets: s.linkTargets, profile: s.policy.Profile, git: s.gitPaths, flags: map[string]uint32{}, excludes: shadowpath.NewDecider(s.root)}
 	p.review, p.private = map[string]bool{}, map[string]bool{}
 	// Tracked hook folders are editable inside the private checkout.
 	// Include them here even when mount policy needs no generated copy.
-	paths := s.sorted
-	if len(paths) != len(s.objects) {
-		paths = slices.Sorted(maps.Keys(s.objects))
-	}
+	paths := s.orderedPaths()
 	inventory := &filesystemInventory{objects: s.objects, paths: paths, sorted: paths}
 	tree := &hostFileTree{root: s.root, inventory: inventory, profile: p.profile, children: map[string]map[string]string{}}
 	var inputs activationInputs
@@ -353,7 +357,12 @@ func openSourceBaseline(ctx context.Context, host, work, stage string, views, pr
 	var saved saveRecord
 	err = together(ctx, func() error {
 		var err error
-		s, err = snapshotScope{sourceOnly: true}.rememberChecked(ctx, host, ignoredProfile(host), nil, copied, views...)
+		scope := snapshotScope{sourceOnly: true}
+		if copied != nil && copied.listings != nil {
+			e.listings = *copied.listings
+			scope.listings = &e.listings
+		}
+		s, err = scope.rememberChecked(ctx, host, ignoredProfile(host), nil, copied, views...)
 		return err
 	}, func() error {
 		if !resume {
@@ -459,7 +468,8 @@ func openSourceBaseline(ctx context.Context, host, work, stage string, views, pr
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		if !obj.mode.IsRegular() || nested(name) {
+		// These trees have no exchangeable files, even with review.
+		if !obj.mode.IsRegular() || strings.HasPrefix(name, ".agent/tasks/") || strings.HasPrefix(name, ".git/") || nested(name) {
 			continue
 		}
 		if !e.authority.allows(name) {
@@ -472,7 +482,7 @@ func openSourceBaseline(ctx context.Context, host, work, stage string, views, pr
 	}
 	var mu sync.Mutex
 	err = visitCheckoutFiles(ctx, names, func(name string) error {
-		read := e.readEdit
+		read := e.checkEdit
 		if e.service == nil && reviews[name] {
 			read = readSource
 		}
@@ -531,6 +541,15 @@ func (e *sourceEdits) readEdit(root *os.File, name string) (hostFileState, bool)
 	return readWorkingSource(root, name, false)
 }
 
+// Baselines and transfer checks only consume the digest and stamp.
+func (e *sourceEdits) checkEdit(root *os.File, name string) (hostFileState, bool) {
+	if e.service != nil {
+		return e.readEdit(root, name)
+	}
+	state, err := copySourceLimited(root, name, io.Discard, sourceFileBudget)
+	return state, err == nil
+}
+
 func readSourceInto(root *os.File, name string, out io.Writer) (hostFileState, bool) {
 	state, err := copySourceInto(root, name, out)
 	return state, err == nil
@@ -558,7 +577,7 @@ func copySourceLimited(root *os.File, name string, out io.Writer, limit int64) (
 	if errors.Is(err, os.ErrNotExist) {
 		return hostFileState{}, nil
 	}
-	if err != nil || st.Nlink != 1 || st.Mode&unix.S_IFMT != unix.S_IFREG || st.Mode&07000 != 0 || limit >= 0 && st.Size > limit {
+	if err != nil || st.Nlink != 1 || st.Mode&unix.S_IFMT != unix.S_IFREG || st.Mode&07000 != 0 || st.Size < 0 || limit >= 0 && st.Size > limit {
 		return hostFileState{}, ErrHostFilesChanged
 	}
 	file, err := safefile.OpenRegular(dir, leaf)
@@ -579,7 +598,14 @@ func copySourceLimited(root *os.File, name string, out io.Writer, limit int64) (
 	stamp := stampOf(&st)
 	if out != nil {
 		hash := sha256.New()
-		n, err := io.Copy(io.MultiWriter(hash, out), io.LimitReader(file, st.Size))
+		var dst io.Writer = hash
+		size := st.Size
+		if out == io.Discard {
+			size++ // detect growth without writing extra bytes into a staged file
+		} else {
+			dst = io.MultiWriter(hash, out)
+		}
+		n, err := io.Copy(dst, io.LimitReader(file, size))
 		if err != nil {
 			return hostFileState{}, err
 		}
@@ -588,10 +614,13 @@ func copySourceLimited(root *os.File, name string, out io.Writer, limit int64) (
 		}
 		return hostFileState{stamp: stamp, exists: true, mode: fs.FileMode(st.Mode).Perm(), sha256: hex.EncodeToString(hash.Sum(nil))}, nil
 	}
-	data, err := safefile.ReadAtMost(file, maxHostFileBytes+1, st.Size)
-	if err != nil || int64(len(data)) != st.Size || !verify() {
+	// The size is already bounded. Read one byte past it to detect growth.
+	data := make([]byte, st.Size+1)
+	n, err := io.ReadFull(file, data)
+	if int64(n) != st.Size || (err != io.ErrUnexpectedEOF && err != io.EOF) || !verify() {
 		return hostFileState{}, ErrHostFilesChanged
 	}
+	data = data[:n]
 	sum := sha256.Sum256(data)
 	return hostFileState{stamp: stamp, exists: true, data: data, mode: fs.FileMode(st.Mode).Perm(), sha256: hex.EncodeToString(sum[:])}, nil
 }
@@ -733,11 +762,11 @@ func (e *sourceEdits) transfer(ctx context.Context, dst int, name string, from, 
 		if hidden, err := shadowpath.NewDecider(e.roots[0].Name())(name); hidden || err != nil {
 			return ErrHostFilesChanged
 		}
-		a, ok := e.readEdit(e.roots[1-dst], name)
+		a, ok := e.checkEdit(e.roots[1-dst], name)
 		if !ok || !a.matches(from.sha256, from.mode) {
 			return ErrHostFilesChanged
 		}
-		b, ok := e.readEdit(root, name)
+		b, ok := e.checkEdit(root, name)
 		if !ok || !b.matches(to.sha256, to.mode) {
 			return ErrHostFilesChanged
 		}

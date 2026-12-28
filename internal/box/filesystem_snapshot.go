@@ -289,8 +289,8 @@ func (scope snapshotScope) capture(root string, profile fsfilter.Profile, grants
 			s.policy.Entries = append(s.policy.Entries, fsfilter.Entry{Path: rel, Flags: f})
 		}
 	}
-	_, s.policy.Reserved = hostMetadata(root, inventory, profile)
 	claude := claudeHostFiles(root, inventory, profile)
+	s.policy.Reserved = claude.reservedEntries()
 	s.hostFiles, s.claude, s.claudeUnread = map[fileIdentity]bool{}, claude.applies, claude.unread
 	s.gitPaths, s.gitUnread, s.codexUnread = claude.git, claude.gitUnread, claude.codexUnread
 	for rel := range claude.flags {
@@ -337,9 +337,13 @@ func filesystemNamedFlags(root string, inventory *filesystemInventory, before re
 		return nil, err
 	}
 	inventory.ignored = ignored
-	gitFlags, _ := hostMetadata(root, inventory, profile)
+	gitFlags := hostMetadata(root, inventory, profile)
+	inventory.symlinks = inventory.symlinks[:0]
 	for _, rel := range inventory.paths {
 		object := inventory.objects[rel]
+		if object.mode&fs.ModeSymlink != 0 {
+			inventory.symlinks = append(inventory.symlinks, rel)
+		}
 		id := object.id
 		directory := object.mode.IsDir()
 		var f uint32
@@ -409,8 +413,8 @@ func (s *filesystemSnapshot) hiddenLinksStayHidden(inventory *filesystemInventor
 	root, profile := s.root, s.policy.Profile
 	objects := inventory.objects
 	var links []string
-	for _, rel := range inventory.paths {
-		if flags[rel]&fsfilter.Secret != 0 && objects[rel].mode&fs.ModeSymlink != 0 {
+	for _, rel := range inventory.symlinks {
+		if flags[rel]&fsfilter.Secret != 0 {
 			links = append(links, rel)
 		}
 	}
@@ -584,7 +588,7 @@ func (s *filesystemSnapshot) revalidate() error {
 	}
 	// A Git folder made since the capture, such as a new linked worktree, has paths to reserve, and
 	// so does a .claude folder made or removed since.
-	if _, reserved := hostMetadata(s.root, inventory, s.policy.Profile); !slices.Equal(reserved, s.policy.Reserved) || !slices.Equal(inventory.ignored.steps, s.policy.Ignored) {
+	if reserved := claudeHostFiles(s.root, inventory, s.policy.Profile).reservedEntries(); !slices.Equal(reserved, s.policy.Reserved) || !slices.Equal(inventory.ignored.steps, s.policy.Ignored) {
 		return admissionChange("")
 	}
 	// A private tool link can resolve somewhere else without changing

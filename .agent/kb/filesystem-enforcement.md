@@ -170,8 +170,11 @@ editor transfer, probe that file on both sides every 20 ms for up to one
 second to catch quick in-place replies. A mismatch only wakes the normal
 scan. Its stamps and file contents still decide what can travel.
 
-On APFS, the live editor can reuse the host names and identities from its
-last inventory. Each save verifies every directory, including hidden trees,
+On APFS, a new editor starts with the directory listings from its private
+copy. Before accepting that copy, it rechecks the listings under the hidden
+file lock and compares the new policy and identities with the original
+snapshot. Atomic replacements update a separate map so this comparison
+still has both versions. Each save verifies every directory, including hidden trees,
 by device, inode, change time, permissions and nonzero data generation.
 An atomic replacement rechecks the entire changed directory and refreshes
 the file identity. Changes to the layout or to a directory with over 256
@@ -1550,6 +1553,9 @@ driver options to rewrite and no changed volume definition to prompt about.
 Check the exact target inside a real service, including a second session.
 
 ## Changelog
+
+- 2026-12-28 — Reused the editor copy inventory for its first checks. Verified
+  policy withdrawal, hidden hardlink replacement and renames at the same file count.
 
 - 2026-12-28 — Added short editor reply checks and per-directory reuse
   across tree changes. Checked enclosing policies against fresh decisions.

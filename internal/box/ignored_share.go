@@ -121,7 +121,7 @@ func checkIgnoredShare(repo, name string) error {
 	}
 	profile := ignoredProfile(repo)
 	hidden := NewShadowDecider(repo)
-	flags, _ := hostMetadata(repo, inventory, profile)
+	flags := hostMetadata(repo, inventory, profile)
 	for at := name; at != "."; at = path.Dir(at) {
 		secret, err := hidden(at)
 		if err != nil {

@@ -99,13 +99,17 @@ func ReviewSecrets(cfg *config.Config, repo string) (SecretReview, error) {
 	if err != nil {
 		return SecretReview{}, err
 	}
-	approved, others, unknown, err := secretApprovals(cfg, canonical, slices.Collect(maps.Keys(lines)))
+	names := slices.Sorted(maps.Keys(lines))
+	approved, others, unknown, err := secretApprovals(cfg, canonical, names)
 	if err != nil {
 		return SecretReview{}, err
 	}
 	review := SecretReview{Version: SecretReviewVersion, Project: canonical, Secrets: []SecretReviewEntry{}}
-	usage := SecretUsage()
-	for _, name := range slices.Sorted(maps.Keys(lines)) {
+	var usage map[string]SecretUse
+	if len(lines) != 0 {
+		usage = SecretUsage()
+	}
+	for _, name := range names {
 		entry := SecretReviewEntry{
 			Name: name, Optional: asked[name].Optional, Lines: lines[name], Hosts: secretHosts(lines[name]),
 			SavedHosts: []string{}, Shares: []string{}, Approved: slices.Equal(approved[name], lines[name]),
@@ -152,9 +156,12 @@ func secretApprovals(cfg *config.Config, canonical string, names []string) (appr
 		return nil, nil, nil, err
 	}
 	defer func() { err = errors.Join(err, store.Close()) }()
-	holders, err := store.ApprovalsWithSecrets()
+	holders, err := store.ApprovalsWithSecrets(names)
 	if err != nil {
 		return nil, nil, nil, err
+	}
+	if len(names) == 0 {
+		return approved, others, unknown, nil
 	}
 	known := map[string]bool{}
 	paths := []string{canonical}
@@ -174,6 +181,12 @@ func secretApprovals(cfg *config.Config, canonical string, names []string) (appr
 		var listed project.Secrets
 		read := false
 		if path != canonical {
+			if !slices.ContainsFunc(names, func(name string) bool {
+				_, ok := record.Approval.Secrets[name]
+				return ok
+			}) {
+				continue
+			}
 			if other, err := project.Load(path); err == nil {
 				listed, read = other.Box.Secrets, true
 			}
@@ -199,10 +212,8 @@ func secretApprovals(cfg *config.Config, canonical string, names []string) (appr
 		if known[id] {
 			continue
 		}
-		for _, name := range names {
-			if slices.Contains(held, name) {
-				unknown[name]++
-			}
+		for _, name := range held {
+			unknown[name]++
 		}
 	}
 	return approved, others, unknown, nil

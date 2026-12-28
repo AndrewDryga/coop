@@ -608,8 +608,8 @@ func NetworkApprovalFiles(repo string) []string {
 // ProjectBuildChangeFiles are the files whose modification time moves when the answer of
 // CheckProjectBuild for repo may have changed: its box Dockerfile, and the record a finished build of
 // it writes. A change to another file the build copies moves neither; a watcher asks again in time.
-func ProjectBuildChangeFiles(repo string) []string {
-	files := []string{filepath.Join(repo, project.DockerfilePath(repo))}
+func ProjectBuildChangeFiles(repo, dockerfile string) []string {
+	files := []string{filepath.Join(repo, dockerfile)}
 	root, err := NetworkStatePath()
 	if err != nil {
 		return files

@@ -3,7 +3,7 @@ name: status-watch-read-cost
 description: what one coop status read costs, what the watch stamps, and where the project record lives
 subsystem: cli
 sources: [internal/tasks/archive_cache.go, internal/cli/status.go, internal/cli/status_containers.go, internal/cli/status_git.go, internal/runtime/container_use.go, internal/runtime/docker.go, internal/forkctl/status.go, internal/loop/telemetry.go, internal/box/known_projects.go, internal/tasks/dtos.go, internal/tasks/snapshot.go, internal/tasks/watch.go, internal/tasks/dir.go]
-updated: 2026-12-26
+updated: 2026-12-28
 ---
 
 `statusDocument` reads its parts side by side: the task snapshot on the calling goroutine, and
@@ -26,7 +26,8 @@ fresh. JSON needs standings only for open tasks, but fork blocking and target se
 still consult the entire queue. The terminal board needs completed rows for today's counts.
 
 A watch keeps what it read of each done task (`tasks.KeepArchivedTasks`, `archive_cache.go`):
-the parsed task.md and the identity from `.coop-task.json`. A kept reading is used only while
+the parsed task.md and the identity from `.coop-task.json`. On a miss or expiry, the watch goes directly
+to the full read. A kept reading is used only while
 the task folder, task.md, decision.md and the identity file stamp the same (device, inode, mode,
 size, both times) from the state folder's open handle, and for five minutes at most. A full read
 goes through one handle of the task folder, stamps through that handle before and after, and
@@ -68,7 +69,12 @@ while a box runs there or its Git folder is still unknown, otherwise every five 
 moves no stamped file is late by that much, so a new field needs a stamp or a reason to wait: an
 approval and a sign-in are the known ones without a stamp.
 
-The stamps are file times only. The tick uses the last known Git folder, even if the lookup
+The tick reuses the queue paths and Dockerfile name while the project configuration has
+the same device, inode, size, mode, modification and change times and the root queue
+presence matches. It checks the Dockerfile and build record on every tick. A new, invalid
+or nonregular configuration file forces a fresh lookup.
+
+The tick uses the last known Git folder, even if the lookup
 failed. A reader resolves that folder and takes the stamp before reading the document, so a
 change during the read triggers the next tick. With `--all-projects` up to four readers run at
 once. Keeping the first Git lookup inside that limit lets other projects report while one stalls.
@@ -84,6 +90,9 @@ The watch reads the list again before it reads a project whose stamp moved. With
 removed folder moves its stamps and gets one broken line before it leaves.
 
 ## Changelog
+
+- 2026-12-28 — Reused the configured Dockerfile path across idle ticks and skipped
+  redundant archive checks on misses. Tested configuration replacements that preserve mtime.
 - 2026-12-26 - Documented log freshness, screenshot reads and the two consumers of standings.
 - 2026-12-20 - a watch keeps its reading of done tasks by file stamps; one queue path lookup per read for owner records and pending reviews (task 2026-12-20-cli-make-one-status-read-of-a-project-with-a-lar)
 - 2026-12-14 - a fork's cost is kept per run file in `.agent/runs/cost-cache.json`; past the file cap it is a stated problem (task 2026-12-14-stop-coop-fork-ls-re-reading-every-fork-s-whole)

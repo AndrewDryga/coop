@@ -127,7 +127,7 @@ func TestAChangedDoneTaskIsReadAgain(t *testing.T) {
 	if shots := taskScreenshotsOf(items["a"]); len(shots) != 0 {
 		t.Fatalf("screenshots %v before any were added", shots)
 	}
-	if again, _, _ := readArchive(t, root); !again["a"].noScreenshots {
+	if again, _, _ := readArchive(t, root); !items["a"].noScreenshots || !again["a"].noScreenshots {
 		t.Fatal("a kept task with no screenshots folder is looked into again")
 	}
 	if err := os.MkdirAll(filepath.Join(root, StateDone, "a", "screenshots", "view"), 0o755); err != nil {
