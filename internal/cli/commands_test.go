@@ -2522,7 +2522,7 @@ func TestExposureFlagsAreUnknownOptions(t *testing.T) {
 			}
 		})
 	}
-	if err := refuseRemovedExposureFlags("coop claude", []string{"--", "--bare"}, launchOffers{}); err != nil {
+	if err := refuseRemovedExposureFlags("coop claude", []string{"--", "--bare"}); err != nil {
 		t.Fatalf("a flag past -- was refused instead of reaching the agent: %v", err)
 	}
 }

@@ -351,14 +351,11 @@ func runCommandStart(args []string) int {
 	return i
 }
 
-// launchOffers is unused; fork acp still passes one until its call goes.
-type launchOffers struct{ peers bool }
-
 // refuseRemovedExposureFlags refuses --readonly and --bare among coop's own arguments, before `--`, as
 // unknown options. An agent launch hands every word it does not take to the agent, and Claude Code
 // reads its own --bare, so either flag would otherwise start an ordinary writable box. Past `--` they
 // belong to the agent.
-func refuseRemovedExposureFlags(command string, args []string, _ launchOffers) error {
+func refuseRemovedExposureFlags(command string, args []string) error {
 	for _, arg := range args {
 		if arg == "--" {
 			return nil
@@ -469,7 +466,7 @@ func (a *app) launchAgent(target string, args []string) (int, error) {
 	if args, err = a.takeSSHFlags(args); err != nil {
 		return 2, err
 	}
-	if err := refuseRemovedExposureFlags("coop "+target, args, launchOffers{}); err != nil {
+	if err := refuseRemovedExposureFlags("coop "+target, args); err != nil {
 		return 2, err
 	}
 	peerVals, args, err := extractPeer(a.launchCommand(), args)
@@ -533,7 +530,7 @@ func (a *app) launchPreset(p *preset.Preset, args []string) (int, error) {
 	if err != nil {
 		return 2, err
 	}
-	if err := refuseRemovedExposureFlags("coop "+p.Name, args, launchOffers{}); err != nil {
+	if err := refuseRemovedExposureFlags("coop "+p.Name, args); err != nil {
 		return 2, err
 	}
 	peerVals, args, err := extractPeer(a.launchCommand(), args)

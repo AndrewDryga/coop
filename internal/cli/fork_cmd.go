@@ -1330,7 +1330,7 @@ func (a *app) forkACPRun(name string, rest []string) (int, error) {
 	if rest, err = a.takeNetworkFlags(rest); err != nil {
 		return 2, err
 	}
-	if err := refuseRemovedExposureFlags("coop fork "+name+" acp", rest, launchOffers{peers: true}); err != nil {
+	if err := refuseRemovedExposureFlags("coop fork "+name+" acp", rest); err != nil {
 		return 2, err
 	}
 	peerVals, rest, err := extractPeer("coop fork", rest)
