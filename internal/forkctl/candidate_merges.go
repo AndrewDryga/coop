@@ -16,8 +16,8 @@ import (
 // dropped is not in the reviewed diff and comes back at merge, so a candidate holding a merge commit
 // is refused when its round is frozen for review and again before it lands.
 
-// mergeCommitsCause says which merge commits a fork's candidate holds, and why that stops it.
-func mergeCommitsCause(merges []string) string {
+// mergeCommitsSubject names a fork's merge commits as the start of a sentence: "Commit a merges".
+func mergeCommitsSubject(merges []string) string {
 	shown := make([]string, 0, 3)
 	for _, sha := range merges {
 		if len(shown) == 3 {
@@ -33,7 +33,12 @@ func mergeCommitsCause(merges []string) string {
 	if len(merges) > 1 {
 		subject = "Commits " + strings.Join(shown, ", ") + more + " merge"
 	}
-	return subject + " two lines of history. A merge lands the fork as a straight line of " +
+	return subject
+}
+
+// mergeCommitsCause says which merge commits a fork's candidate holds, and why that stops it.
+func mergeCommitsCause(merges []string) string {
+	return mergeCommitsSubject(merges) + " two lines of history. A merge lands the fork as a straight line of " +
 		"its commits, which can bring back changes that the merge's own diff, the one a review reads, does not show. " +
 		"co:op reviews and merges only a straight line of commits."
 }
@@ -126,6 +131,48 @@ func RefuseCandidateMergeCommits(repo string, identity forkspace.Identity, head 
 		}
 	}
 	return MergeCommitsError(ws, name, base, merges, " Nothing was reviewed.")
+}
+
+// refuseLostMergeWork refuses to land an ordinary fork, one with no reviewed candidate, whose merge
+// commit held a change the rebase left out or undid: a resolution, or an edit made as part of the
+// merge, is in no commit the rebase replays. tip is the fork's branch before the rebase onto parent
+// and rebased after it. A merge that only joined two lines lands the same change, and passes. A
+// refusal puts the branch back on tip, the only commit that has the work.
+func refuseLostMergeWork(ws, name, parent, tip, rebased string) error {
+	if tip == rebased {
+		return nil
+	}
+	merges, err := tasks.MergeCommitsOutside(ws, parent, tip)
+	if err != nil {
+		return fmt.Errorf("%s: check its commits for merge commits: %w", name, err)
+	}
+	if len(merges) == 0 {
+		return nil
+	}
+	base, err := forkspace.GitOutErr(ws, "merge-base", parent, tip)
+	var before, after string
+	if err == nil {
+		before, err = lineEdits(ws, base, tip)
+	}
+	if err == nil {
+		after, err = lineEdits(ws, parent, rebased)
+	}
+	if err == nil && before == after {
+		return nil
+	}
+	if resetErr := forkspace.GitRun(ws, "reset", "--hard", "--quiet", tip); resetErr != nil {
+		return errors.Join(fmt.Errorf("%s: the rebase changed what its merge commit holds, and its branch could not go back to %s: %w", name, tip, resetErr), err)
+	}
+	if err != nil {
+		return fmt.Errorf("%s: compare the fork's change before and after the rebase: %w", name, err)
+	}
+	return ui.CommandFailed("Fork "+name+"'s merge commit holds changes that would be lost",
+		mergeCommitsSubject(merges)+" two lines of history. co:op merges a fork as a straight line of its commits, "+
+			"and here that line does not add up to the fork's change: a resolution or an edit made in the merge itself is missing or undone. "+
+			"Nothing was merged, and the fork is unchanged.",
+		[2]string{"Open the fork:", "coop fork open " + name},
+		[2]string{"Turn its commits into one that keeps everything:", "git reset --soft " + base[:12] + " && git commit"},
+		[2]string{"Then merge it:", "coop fork merge " + name})
 }
 
 // MergeCommitsError is the one refusal of a fork whose commits above base include a merge commit,

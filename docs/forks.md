@@ -758,6 +758,9 @@ coop fork merge api
 git push
 ```
 
+If a merge commit in the fork holds a change that is in none of its other commits, such as an edit
+made while resolving a conflict, the merge stops and says how to keep it.
+
 The merge also copies the Git LFS files that the fork's commits add or change into your
 checkout's `.git/lfs`, so `git lfs push` can send them.
 

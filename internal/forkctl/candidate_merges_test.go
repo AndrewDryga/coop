@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/tasks"
 	"github.com/AndrewDryga/coop/internal/ui"
@@ -262,5 +263,59 @@ func TestFreezeCheckIgnoresMergesTheParentAlreadyHas(t *testing.T) {
 	git(t, ws, "rebase", "-q", "FETCH_HEAD")
 	if err := RefuseCandidateMergeCommits(repo, identity, forkspace.GitOut(ws, "rev-parse", "HEAD")); err != nil {
 		t.Fatalf("a fork on top of the parent's own merge was refused: %v", err)
+	}
+}
+
+// An ordinary fork may merge the parent, or a branch of its own, and still lands as a line of
+// commits. An edit made in the merge itself is in none of them, so that land would drop it.
+func TestOrdinaryForkMergeCommitNeverLosesItsOwnChange(t *testing.T) {
+	commit := func(t *testing.T, dir, file string) {
+		t.Helper()
+		writeFile(t, filepath.Join(dir, file), file+"\n")
+		git(t, dir, "add", file)
+		git(t, dir, "commit", "-qm", file)
+	}
+	for _, edited := range []bool{false, true} {
+		repo := initRepo(t)
+		ws, err := forkspace.Setup(repo, "api")
+		if err != nil {
+			t.Fatal(err)
+		}
+		commit(t, ws, "own.txt")
+		commit(t, repo, "parent.txt")
+		git(t, ws, "fetch", "-q", "origin")
+		git(t, ws, "merge", "-q", "--no-commit", "origin/main")
+		if edited {
+			writeFile(t, filepath.Join(ws, "fixup.txt"), "made in the merge\n")
+			git(t, ws, "add", "fixup.txt")
+		}
+		git(t, ws, "commit", "-qm", "merge the parent")
+		commit(t, repo, "later.txt")
+		tip, parent := forkspace.GitOut(ws, "rev-parse", "HEAD"), forkspace.GitOut(repo, "rev-parse", "HEAD")
+
+		c := &Control{cfg: &config.Config{}}
+		landed, err := mergeOneForTest(t, c, repo, "", "api", false)
+		if !edited {
+			if err != nil || !landed || !pathExists(filepath.Join(repo, "own.txt")) {
+				t.Fatalf("merge = %v, %v", landed, err)
+			}
+			continue
+		}
+		var refusal *ui.UsageError
+		if landed || !errors.As(err, &refusal) || !strings.Contains(refusal.Headline, "would be lost") {
+			t.Fatalf("merge = %v, %v", landed, err)
+		}
+		if now := forkspace.GitOut(repo, "rev-parse", "HEAD"); now != parent {
+			t.Fatalf("the refused merge moved the parent to %s", now)
+		}
+		if now := forkspace.GitOut(ws, "rev-parse", "refs/heads/api"); now != tip || !pathExists(filepath.Join(ws, "fixup.txt")) || gitDirty(ws) {
+			t.Fatalf("the refused merge left the fork at %s, was %s", now, tip)
+		}
+		// The way out the refusal names keeps the change.
+		git(t, ws, "reset", "-q", "--soft", forkspace.GitOut(ws, "merge-base", parent, tip))
+		git(t, ws, "commit", "-qm", "one commit")
+		if landed, err := mergeOneForTest(t, c, repo, "", "api", false); err != nil || !landed || !pathExists(filepath.Join(repo, "fixup.txt")) {
+			t.Fatalf("merge of the straightened fork = %v, %v", landed, err)
+		}
 	}
 }

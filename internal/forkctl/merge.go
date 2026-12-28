@@ -1026,6 +1026,7 @@ func (c *Control) mergeOneMode(repo string, plan gatePlan, name string, force, s
 		}
 	}
 	parentHead := forkspace.GitOut(repo, "rev-parse", "HEAD")
+	tip := forkspace.GitOut(ws, "rev-parse", "--verify", "refs/heads/"+name)
 	c.noteRebasing(target)
 	// Rebase the fork onto the parent's HEAD inside the fork's OWN clone — an isolated candidate.
 	// The parent tree is NOT touched here, so a red gate below has nothing to roll back.
@@ -1040,6 +1041,9 @@ func (c *Control) mergeOneMode(repo string, plan gatePlan, name string, force, s
 	landedHead, err := forkspace.GitOutErr(ws, "rev-parse", "--verify", "HEAD^{commit}")
 	if err != nil {
 		return mergeOutcome{}, fmt.Errorf("inspect candidate before land: %w", err)
+	}
+	if err := refuseLostMergeWork(ws, name, parentHead, tip, landedHead); err != nil {
+		return mergeOutcome{}, err
 	}
 	// Gate the CANDIDATE (the rebased fork), never the live parent — with the parent's own gate
 	// policy. A red gate leaves the parent exactly as it was: no reset --hard of a shared tree.
