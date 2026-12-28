@@ -161,8 +161,9 @@ Google's Antigravity CLI (`agy`). co:op reads nothing that names `gemini`: its a
 - **Effort is Antigravity's own.** A target's `/<effort>` becomes `agy --effort`, and Antigravity
   refuses a level that the model family lacks before it sends a request. Gemini's `low` and `high`
   thinking settings are gone.
-- **A plain `coop acp` may start Antigravity.** Without a target, editor sessions now try providers
-  in Antigravity, Claude, Codex, Grok order. To keep Claude, name it: `["acp", "claude"]`.
+- **A plain `coop acp` may start Antigravity.** Without a target, editor sessions start Claude when
+  it is signed in, and otherwise the first signed-in provider in Antigravity, Codex, Grok order. To
+  choose one, name it: `["acp", "codex"]`.
 - **Old Gemini data stays where it is.** co:op doesn't read, change or delete
   `~/.config/coop/agents/gemini/`, and Gemini CLI conversations can't be resumed. Delete the folder
   when you no longer need it.
