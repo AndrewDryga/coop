@@ -3202,6 +3202,43 @@ func TestBannerEscapesTheQueuePath(t *testing.T) {
 	}
 }
 
+// An archived task nobody can read hides only itself: a listing prints every other finished task,
+// the ones after it included, then fails naming the first it could not read.
+func TestTasksListPrintsFinishedTasksPastAnUnreadableOne(t *testing.T) {
+	root := filepath.Join(t.TempDir(), TasksRoot)
+	for _, id := range []string{"a-first", "b-locked", "c-middle", "d-locked", "e-last"} {
+		path := filepath.Join(root, StateDone, id, "task.md")
+		writeTaskFile(t, path, "---\nlabels: [cli]\n---\n# Ship "+id+"\n")
+		if !strings.HasSuffix(id, "locked") {
+			continue
+		}
+		if err := os.Chmod(path, 0); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(path, 0o644) })
+		if _, err := os.ReadFile(path); err == nil {
+			t.Skip("this user can read a mode-0 file")
+		}
+	}
+	for name, r := range map[string]listRequest{
+		"text":  {text: "ship"},
+		"label": {label: "cli", only: []string{StateDone}},
+		"all":   {all: true},
+	} {
+		var code int
+		var err error
+		out := captureStdout(t, func() { code, err = listTasks(root, r) })
+		if code != -1 || err == nil || !strings.Contains(err.Error(), "b-locked") || strings.Contains(err.Error(), "d-locked") {
+			t.Errorf("%s = %d, %v; want the first unreadable task named", name, code, err)
+		}
+		for _, id := range []string{"a-first", "c-middle", "e-last"} {
+			if !strings.Contains(out, "Ship "+id) {
+				t.Errorf("%s hid %s:\n%s", name, id, out)
+			}
+		}
+	}
+}
+
 // A done task nobody can read fails a listing that needs it, but the open tasks print first: with
 // --all, with a filter, and in a roll-up of several queues.
 func TestTasksListPrintsOpenTasksBeforeAnUnreadableArchivedOne(t *testing.T) {

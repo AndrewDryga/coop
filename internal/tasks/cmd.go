@@ -4020,7 +4020,7 @@ func printTaskTree(root, heading string, items []Item, waits queueIndex, r listR
 	for _, s := range only {
 		show[s] = true
 	}
-	var unread error // the first task a filter could not read, reported after the matches
+	var unread error // the first task that could not be read, reported after the readable ones
 	if r.filtered() {
 		// A done task's title and labels are read only to match it, and only when done is shown.
 		var matched []Item
@@ -4030,8 +4030,8 @@ func printTaskTree(root, heading string, items []Item, waits queueIndex, r listR
 			}
 			t, err := ParsedTask(t)
 			if err != nil {
-				unread = err
-				break
+				unread = cmp.Or(unread, err)
+				continue
 			}
 			if r.matches(t) {
 				matched = append(matched, t)
@@ -4079,7 +4079,8 @@ func printTaskTree(root, heading string, items []Item, waits queueIndex, r listR
 		for _, t := range ts {
 			t, err := ParsedTask(t) // a done task is read only when it is shown
 			if err != nil {
-				return -1, err
+				unread = cmp.Or(unread, err)
+				continue
 			}
 			// Title-first (what a human scans), wrapped across as many lines as it needs so the
 			// whole title is readable. Then only what is exceptional about this task, then the id —

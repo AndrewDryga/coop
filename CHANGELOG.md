@@ -4,6 +4,7 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- **List every matching task past one that cannot be read.** `coop tasks ls` with a search, a label or `--all` now prints the finished tasks after a damaged one too, then names the damaged one.
 - **See why a task command cannot start its bookkeeping.** When co:op cannot open its folder of task leases, the error now names that folder. It used to be only `mkdir …: permission denied`.
 - **Keep an editor agent's work when someone else commits.** A commit by you or another agent, or co:op signing your commits, used to leave an editor or `coop shell` session's own commits and its finished task on hold in a private checkout. The session now continues from the new commit by itself: its commits land on top, the task completes, and its agent sees the project's latest files. Only a change to the same lines, or to a file the agent has edited and not committed, waits, and the thread says what to ask the agent. A message to an agent is also no longer refused with `could not reopen the private checkout` after someone committed between its replies.
 - `coop doctor` on Linux also notes a nearly full disk that holds Docker's data, when that is not the disk that holds your home folder.
