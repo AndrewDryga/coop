@@ -123,7 +123,7 @@ func warmFilesystemController(ctx context.Context, rt runtime.Runtime, root stri
 
 // prepareFilesystemAdmission is shared by agents and services. No workload is
 // created until every hook is attached and the complete policy is published.
-func prepareFilesystemAdmission(ctx context.Context, rt runtime.Runtime, roots []string, grants [][]string, binding *runtime.Docker) (_ *filesystemAdmission, result error) {
+func (scope snapshotScope) prepareFilesystemAdmission(ctx context.Context, rt runtime.Runtime, roots []string, grants [][]string, binding *runtime.Docker) (_ *filesystemAdmission, result error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -138,7 +138,7 @@ func prepareFilesystemAdmission(ctx context.Context, rt runtime.Runtime, roots [
 	if err != nil {
 		return nil, errors.Join(errFilesystemUnsupported, err)
 	}
-	return prepareBoundFilesystemAdmission(ctx, roots, grants, docker, snapshotScope{service: true}, nil)
+	return prepareBoundFilesystemAdmission(ctx, roots, grants, docker, scope, nil)
 }
 
 // Takes ownership of this binding, including on preparation failure. Services
@@ -195,6 +195,17 @@ func prepareBoundFilesystemAdmission(ctx context.Context, roots []string, grants
 	}
 	if err := a.record.validate(); err != nil {
 		return nil, err
+	}
+	// Services without project mounts keep their guard and an empty private
+	// policy root. The workload's actual mounts must match before it runs.
+	if scope.unmountedService {
+		if !scope.service || len(roots) != 1 || len(grants[0]) != 0 {
+			return nil, errors.New("invalid unmounted service scope")
+		}
+		roots = []string{filepath.Join(dir, "empty")}
+		if err := os.Mkdir(roots[0], 0700); err != nil {
+			return nil, err
+		}
 	}
 	profiles := make([]fsfilter.Profile, len(roots))
 	for i, root := range roots {
@@ -258,7 +269,13 @@ func prepareBoundFilesystemAdmission(ctx context.Context, roots []string, grants
 		for i, root := range roots {
 			// Remember captured identities before publication so a rejected admission
 			// retains old aliases across an ordinary host atomic save and fresh retry.
-			snapshot, err := scope.remembered(ctx, root, profiles[i], grants[i], taskViews...)
+			var snapshot *filesystemSnapshot
+			var err error
+			if scope.unmountedService {
+				snapshot, err = scope.capture(root, profiles[i], nil, nil)
+			} else {
+				snapshot, err = scope.remembered(ctx, root, profiles[i], grants[i], taskViews...)
+			}
 			if err != nil {
 				return err
 			}

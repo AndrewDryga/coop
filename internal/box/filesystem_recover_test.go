@@ -32,7 +32,7 @@ func TestFilesystemRetiredAdmissionIsNotReusableOrRecoverable(t *testing.T) {
 	if _, err := lockFilesystemAdmission(dir, false); !os.IsNotExist(err) {
 		t.Fatalf("retired lease: %v", err)
 	}
-	a, err := reuseLockedServiceFilesystem(t.Context(), runtime.Runtime{Name: "docker"}, dir, lease, "", "", nil, "")
+	a, err := (snapshotScope{service: true}).reuseLockedServiceFilesystem(t.Context(), runtime.Runtime{Name: "docker"}, dir, lease, "", "", nil, "")
 	if a != nil || err != nil {
 		t.Fatalf("retired candidate should be skipped: %v %v", a, err)
 	}

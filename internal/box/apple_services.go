@@ -405,7 +405,7 @@ func (a *appleStack) planProtection(ctx context.Context, data []byte) ([]string,
 	return hidden, nil
 }
 
-func appleWorkspaceBound(s serviceSpec) bool {
+func serviceWorkspaceBound(s serviceSpec) bool {
 	for _, volume := range s.Volumes {
 		source, _ := bindSourceTarget(volume)
 		if serviceVolumeIsBind(volume, source) {
@@ -524,7 +524,7 @@ func (a *appleStack) joinProtections(ctx context.Context, data []byte, services,
 		if !ok {
 			return nil, errors.New("unknown Apple service")
 		}
-		if !appleWorkspaceBound(service) {
+		if !serviceWorkspaceBound(service) {
 			continue
 		}
 		if a.dir == "" {
@@ -549,7 +549,7 @@ func (a *appleStack) joinProtections(ctx context.Context, data []byte, services,
 
 func (a *appleStack) startContainer(ctx context.Context, p appleStep, id string, args []string, guard *appleAdmission) error {
 	labels := maps.Clone(a.labels)
-	if appleWorkspaceBound(p.service) {
+	if serviceWorkspaceBound(p.service) {
 		protection, err := a.protection(p.name, guard)
 		if err != nil {
 			return err
@@ -650,7 +650,7 @@ func (a *appleStack) step(ctx, probeCtx context.Context, p appleStep, checks map
 		return errors.New("conflicting service identity")
 	}
 	reuse := len(rows) == 1 && !a.filtered && rows[0].Configuration.Labels[appleStackLabel] == a.labels[appleStackLabel] && rows[0].Status.State == "running"
-	if reuse && appleWorkspaceBound(p.service) {
+	if reuse && serviceWorkspaceBound(p.service) {
 		protection, err := a.protection(p.name, nil)
 		if err != nil {
 			return err

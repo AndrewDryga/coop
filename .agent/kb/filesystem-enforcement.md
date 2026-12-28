@@ -1068,7 +1068,13 @@ a chain to an already hidden file, or a missing tool. Reserve resolved directory
 and missing names against file synchronization and review. Bind these names to the
 draft digest and recapture the policy before copying changes. A readable file,
 a moved hidden identity, a built-in secret or a `.coopignore` match still goes
-through the strict link check. Mounted roots use that check directly. An active
+through the strict link check. Mounted roots use that check directly. A Docker service with no project binds,
+private view or grants uses an empty guard root under its admission directory.
+Check the original and resolved declarations, then verify the actual workload
+mounts before start and reuse. Outside the guard control path only tmpfs and
+inspected plain local volumes qualify. The record still names the project.
+
+An active
 build can replace protected objects between the initial walk and final comparison.
 A fresh editor can retry that comparison failure once, starting the copy from
 scratch. Saved drafts, failed cleanup and refused links never qualify.
@@ -1514,6 +1520,9 @@ driver options to rewrite and no changed volume definition to prompt about.
 Check the exact target inside a real service, including a second session.
 
 ## Changelog
+
+- 2026-12-27 — Check the actual mounts of unbound Docker services. Their
+  guard no longer has to index unrelated files from the host project.
 
 - 2026-12-27 — Checked larger nested ignore files and the shared parallel guard
   loader. Docker records and pins the loaded program instances in hook order.

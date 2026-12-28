@@ -64,7 +64,39 @@ func serviceFilesystemDigest(doc, service map[string]any, image string, manifest
 	return hex.EncodeToString(sum[:]), nil
 }
 
-func reuseServiceFilesystem(ctx context.Context, rt runtime.Runtime, repo, project, service, workingDir, digest, image string, grants []string, binding *runtime.Docker) (*filesystemAdmission, error) {
+// Check both documents. A project bind can become a named volume in
+// co:op's private Compose file, and Docker can reuse an existing volume
+// whose real driver options differ from the declaration.
+func serviceWithoutWorkspace(raw composeDoc, name string, svc, doc map[string]any) bool {
+	original, known := raw.Services[name]
+	if !known || serviceWorkspaceBound(original) {
+		return false
+	}
+	volumes, ok := svc["volumes"].([]any)
+	if !ok && svc["volumes"] != nil || len(volumes) < len(original.Volumes) {
+		return false
+	}
+	definitions, _ := doc["volumes"].(map[string]any)
+	for _, v := range volumes {
+		mount, _ := v.(map[string]any)
+		if mount["type"] == "tmpfs" {
+			continue
+		}
+		source, _ := mount["source"].(string)
+		decl, declared := raw.Volumes[source]
+		if mount["type"] != "volume" || source == "" || !declared || decl.External || decl.Name != "" || source == serviceWorkspaceVolume || source == serviceSourceVolume {
+			return false
+		}
+		def, _ := definitions[source].(map[string]any)
+		actual, _ := def["name"].(string)
+		if actual == "" || def["driver_opts"] != nil || def["driver"] != nil || def["external"] != nil {
+			return false
+		}
+	}
+	return true
+}
+
+func (scope snapshotScope) reuseServiceFilesystem(ctx context.Context, rt runtime.Runtime, repo, project, service, workingDir, digest, image string, grants []string, binding *runtime.Docker) (*filesystemAdmission, error) {
 	state, err := serviceStateRoot("filesystem")
 	if err != nil {
 		return nil, err
@@ -108,7 +140,7 @@ func reuseServiceFilesystem(ctx context.Context, rt runtime.Runtime, repo, proje
 		if err != nil {
 			return nil, err
 		}
-		a, err := reuseLockedServiceFilesystem(ctx, rt, dir, lease, digest, image, grants, host)
+		a, err := scope.reuseLockedServiceFilesystem(ctx, rt, dir, lease, digest, image, grants, host)
 		if a != nil {
 			return a, nil
 		}
@@ -120,7 +152,7 @@ func reuseServiceFilesystem(ctx context.Context, rt runtime.Runtime, repo, proje
 	return nil, nil
 }
 
-func reuseLockedServiceFilesystem(ctx context.Context, rt runtime.Runtime, dir string, lease *os.File, digest, image string, grants []string, host string) (_ *filesystemAdmission, result error) {
+func (scope snapshotScope) reuseLockedServiceFilesystem(ctx context.Context, rt runtime.Runtime, dir string, lease *os.File, digest, image string, grants []string, host string) (_ *filesystemAdmission, result error) {
 	r, err := readFilesystemRecord(dir)
 	if os.IsNotExist(err) {
 		return nil, nil // the previous owner completed cleanup before lease acquisition
@@ -167,7 +199,14 @@ func reuseLockedServiceFilesystem(ctx context.Context, rt runtime.Runtime, dir s
 	}
 	// The repository walk comes after the two cheap container checks: after a Docker restart every
 	// stale service record fails those, and should not pay for a full walk first.
-	snapshot, err := snapshotScope{service: true}.capture(r.Workspace, r.Profile, grants, nil)
+	root := r.Workspace
+	if scope.unmountedService {
+		root = filepath.Join(dir, "empty")
+		if info, err := os.Lstat(root); err != nil || !info.IsDir() {
+			return nil, nil // older admissions used the entire project
+		}
+	}
+	snapshot, err := scope.capture(root, r.Profile, grants, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -430,9 +469,13 @@ func prepareServiceFilesystemStart(ctx context.Context, rt runtime.Runtime, repo
 		if err != nil {
 			return nil, err
 		}
+		scope := snapshotScope{service: true}
+		if plans := shadowPlansFrom(ctx); len(grants[name]) == 0 && (plans == nil || plans.view == nil) {
+			scope.unmountedService = serviceWithoutWorkspace(raw, name, svc, doc)
+		}
 		var a *filesystemAdmission
 		if reuse {
-			a, err = reuseServiceFilesystem(ctx, rt, repo, project, name, filepath.Dir(file), identity, image, grants[name], docker)
+			a, err = scope.reuseServiceFilesystem(ctx, rt, repo, project, name, filepath.Dir(file), identity, image, grants[name], docker)
 			if err != nil {
 				return nil, err
 			}
@@ -443,7 +486,7 @@ func prepareServiceFilesystemStart(ctx context.Context, rt runtime.Runtime, repo
 				roots = append(roots, plans.view.workspace())
 				allowed = append(allowed, nil)
 			}
-			a, err = prepareFilesystemAdmission(ctx, rt, roots, allowed, docker)
+			a, err = scope.prepareFilesystemAdmission(ctx, rt, roots, allowed, docker)
 		}
 		if errors.Is(err, errFilesystemUnsupported) && !errors.Is(err, errFilesystemCustodyPending) {
 			if cleanup := s.abort(); cleanup != nil {

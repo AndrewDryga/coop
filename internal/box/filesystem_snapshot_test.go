@@ -19,6 +19,11 @@ import (
 	"github.com/AndrewDryga/coop/internal/ui"
 )
 
+var (
+	captureRememberedFilesystemSnapshot = snapshotScope{}.remembered
+	captureFilesystemSnapshot           = snapshotScope{}.capture
+)
+
 func TestFilesystemSnapshotPreservesDeciderAndClosesExistingAliases(t *testing.T) {
 	pinHome(t)
 	repo := fixture(t)

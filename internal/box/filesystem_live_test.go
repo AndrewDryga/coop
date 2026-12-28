@@ -30,6 +30,8 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
+var prepareFilesystemAdmission = (snapshotScope{service: true}).prepareFilesystemAdmission
+
 func TestFilesystemAdmissionRuntime(t *testing.T) {
 	if os.Getenv("COOP_FILESYSTEM_RUNTIME_TEST") != "1" {
 		t.Skip("requires explicit local Docker filesystem qualification")
@@ -1305,6 +1307,38 @@ time.sleep(300)`
 	save("compose.yml", string(data))
 	if again := up(); again["alpha"] != fourth["alpha"] || again["beta"] == fourth["beta"] {
 		t.Fatal("unexpected service replacement after recovery")
+	}
+}
+
+func TestFilesystemUnmountedServiceRuntime(t *testing.T) {
+	image := filesystemClientImage()
+	if image == "" || os.Getenv("COOP_FILESYSTEM_RUNTIME_TEST") != "1" || os.Getenv("COOP_RUNTIME") == "container" {
+		t.Skip("requires Docker filesystem qualification")
+	}
+	repo, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeRepoFile(t, filepath.Join(repo, ".gitignore"), ".tools/\n")
+	writeRepoFile(t, filepath.Join(repo, ".tools", "seed"), "private")
+	target := filepath.Join(t.TempDir(), "tool")
+	writeRepoFile(t, target, "outside")
+	if err := os.Symlink(target, filepath.Join(repo, ".tools", "tool")); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(repo, "compose.yml")
+	writeRepoFile(t, file, fmt.Sprintf("services:\n  db:\n    image: %q\n    command: [sleep, '120']\n    stop_grace_period: 1s\n    tmpfs: [/data]\n", image))
+	rt := runtime.Runtime{Name: "docker"}
+	defer func() {
+		if err := DownServicesFile(rt, repo, file, false, io.Discard, io.Discard); err != nil {
+			t.Error(err)
+		}
+	}()
+	for range 2 {
+		var output bytes.Buffer
+		if _, err := UpServicesReviewed(rt, repo, file, nil, &output, &output); err != nil {
+			t.Fatalf("up: %v\n%s", err, output.String())
+		}
 	}
 }
 

@@ -335,6 +335,14 @@ func (a *filesystemAdmission) verify(ctx context.Context, ref runtime.DockerRef,
 	found := false
 	for _, mount := range value.Mounts {
 		if !filesystemControlOverlap(mount.Destination) {
+			if len(a.snapshots) > 0 && a.snapshots[0].unmountedService && mount.Type != "tmpfs" {
+				if mount.Type != "volume" {
+					return errors.New("unexpected host mount on service without project files")
+				}
+				if _, present, err := a.docker.InspectNamedVolume(ctx, mount.Name); err != nil || !present {
+					return errors.Join(errors.New("cannot confirm plain service storage"), err)
+				}
+			}
 			continue
 		}
 		if found || mount.Type != "bind" || mount.Source != filepath.Join(a.dir, "control") || mount.Destination != fsfilter.ControlPath || mount.RW {

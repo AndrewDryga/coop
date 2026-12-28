@@ -22,10 +22,6 @@ import (
 	"github.com/AndrewDryga/coop/internal/ui"
 )
 
-func captureRememberedFilesystemSnapshot(ctx context.Context, root string, profile fsfilter.Profile, grants []string, taskViews ...string) (*filesystemSnapshot, error) {
-	return snapshotScope{}.remembered(ctx, root, profile, grants, taskViews...)
-}
-
 // A private copy omits hidden objects before populating the workspace.
 // Its host source is never the tree mounted into the box.
 func captureSourceSnapshot(ctx context.Context, root string, profile fsfilter.Profile, taskViews ...string) (*filesystemSnapshot, error) {
@@ -161,10 +157,11 @@ type filesystemObject struct {
 }
 
 type snapshotScope struct {
-	shares       *checkShares
-	gateCheckout *GateCheckout
-	sourceOnly   bool
-	service      bool
+	shares           *checkShares
+	gateCheckout     *GateCheckout
+	sourceOnly       bool
+	service          bool
+	unmountedService bool
 }
 
 type filesystemSnapshot struct {
@@ -223,13 +220,9 @@ func (s *filesystemSnapshot) secretPaths() map[string]bool {
 	return secret
 }
 
-// captureFilesystemSnapshot uses the existing decider and walks even hidden
+// capture uses the existing decider and walks even hidden
 // directories: an already-existing hardlink outside a hidden directory must
 // inherit its protection. A later trusted-host reclassification needs admission.
-func captureFilesystemSnapshot(root string, profile fsfilter.Profile, grants []string, retained map[fileIdentity]uint32, taskViews ...string) (*filesystemSnapshot, error) {
-	return snapshotScope{}.capture(root, profile, grants, retained, taskViews...)
-}
-
 func (scope snapshotScope) capture(root string, profile fsfilter.Profile, grants []string, retained map[fileIdentity]uint32, taskViews ...string) (*filesystemSnapshot, error) {
 	if gate := scope.gateCheckout; gate != nil {
 		if root != gate.dir {
