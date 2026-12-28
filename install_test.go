@@ -137,7 +137,8 @@ func TestInstallSetupOutcome(t *testing.T) {
 
 // The latest release installs without GitHub's API. A pinned version installs with or without the
 // tag's v, since a release binary prints its version without one. A version with no release says so in one plain line, without curl's error, and
-// installs nothing. Any other download failure keeps curl's error and the URL that failed.
+// installs nothing. Any other download failure, such as a server that stops answering, keeps curl's
+// error and the URL that failed.
 func TestInstallVersion(t *testing.T) {
 	sh, err := exec.LookPath("sh")
 	if err != nil {
@@ -152,6 +153,8 @@ func TestInstallVersion(t *testing.T) {
 		{"9.9.8", fmt.Sprintf(missing, "v9.9.8")},
 		{"v5.0.0", "curl: (22) The requested URL returned error: 500\n" +
 			"Download failed: https://github.com/AndrewDryga/coop/releases/download/v5.0.0/coop_5.0.0_linux_amd64.tar.gz\n"},
+		{"v4.0.0", "curl: (28) Operation too slow. Less than 1 bytes/sec transferred the last 60 seconds\n" +
+			"Download failed: https://github.com/AndrewDryga/coop/releases/download/v4.0.0/coop_4.0.0_linux_amd64.tar.gz\n"},
 	} {
 		t.Run(tc.version, func(t *testing.T) {
 			root := t.TempDir()
@@ -229,6 +232,8 @@ func TestInstallWithoutCurl(t *testing.T) {
 		{"no such release", "v9.9.8", "", "No co:op release v9.9.8. Release tags look like v12.1.0.\n"},
 		{"server error", "v5.0.0", "", "2026-12-28 13:00:00 ERROR 500: Nope.\n" +
 			"Download failed: " + release + "v5.0.0/coop_5.0.0_linux_amd64.tar.gz\n"},
+		{"stalled server", "v4.0.0", "", "HTTP request sent, awaiting response... Read error (Connection timed out) in headers.\n" +
+			"Download failed: " + release + "v4.0.0/coop_4.0.0_linux_amd64.tar.gz\n"},
 		{"no wget either", "", "wget", "curl or wget is needed to download co:op. Install one of them, then try again.\n"},
 		{"no tar", "", "tar", "tar is needed to unpack co:op. Install it, then try again.\n"},
 	} {
@@ -505,7 +510,7 @@ esac
 // installerFixture puts under root the one release install.sh can download, v9.9.9 for Linux on
 // x86-64, and returns a PATH folder with the tools the installer runs. uname and curl are fakes, so
 // nothing reaches the network. Any other release download fails as GitHub's does: v5.0.0 with a 500,
-// and every other version with a 404. The run needs TEST_ROOT=root in its environment.
+// v4.0.0 because the server stalls, and every other version with a 404. The run needs TEST_ROOT=root in its environment.
 func installerFixture(t *testing.T, root string) string {
 	t.Helper()
 	bin := filepath.Join(root, "tools")
@@ -533,14 +538,17 @@ func installerFixture(t *testing.T, root string) string {
 	}
 	installerRelease(t, root, installStub)
 	writeFixture(t, filepath.Join(bin, "uname"), "#!/bin/sh\ncase \"$1\" in -s) echo Linux;; -m) echo x86_64;; *) exit 97;; esac\n", 0o755)
-	// It takes only the forms install.sh uses: curl -fsSL -o <file> <URL>, and wget -O <file> <URL>
-	// where a test renames it. Like curl, a failed request writes no file; like wget, it leaves an
+	// It takes only the forms install.sh uses: curl -fsSL <limits> -o <file> <URL>, and
+	// wget <limits> -O <file> <URL> where a test renames it. Without the limits, a real one would
+	// wait forever on a stalled server, or an hour or more for wget's 20 tries. Like curl, a failed request writes no file; like wget, it leaves an
 	// empty one and ends its log with the error and a blank line.
 	writeFixture(t, filepath.Join(bin, "curl"), `#!/bin/sh
-out= url= tool=${0##*/}
+out= url= limits= tool=${0##*/}
 while [ "$#" -gt 0 ]; do
   case "$tool $1" in
     'curl -fsSL') ;;
+    'curl --connect-timeout' | 'curl --speed-limit' | 'curl --speed-time' | 'wget -T' | 'wget -t')
+      limits="$limits $1 $2"; shift ;;
     'curl -o' | 'wget -O') out=$2; shift ;;
     *' https://'*) test -z "$url" || exit 97; url=$1 ;;
     *) exit 97 ;;
@@ -548,6 +556,10 @@ while [ "$#" -gt 0 ]; do
   shift
 done
 test -n "$out" && test -n "$url" || exit 97
+case "$tool$limits" in
+  'curl --connect-timeout 30 --speed-limit 1 --speed-time 60' | 'wget -T 60 -t 3') ;;
+  *) echo "$tool would wait forever on a stalled server" >&2; exit 97 ;;
+esac
 release=https://github.com/AndrewDryga/coop/releases/download
 case "$url" in
   https://api.github.com/*) code=403 ;;
@@ -556,15 +568,24 @@ case "$url" in
   "$release"/v9.9.9/checksums.txt) cp "$TEST_ROOT/checksums" "$out"; code=200 ;;
   "$release"/v9.9.9/checksums.txt.bundle) printf fixture > "$out"; code=200 ;;
   "$release"/v5.0.0/*) code=500 ;;
+  "$release"/v4.0.0/*) code=stalled ;;
   "$release"/*) code=404 ;;
   *) exit 97 ;;
 esac
 test "$code" = 200 && exit 0
 if test "$tool" = wget; then
   : > "$out"
+  if test "$code" = stalled; then
+    printf '%s\n' "HTTP request sent, awaiting response... Read error (Connection timed out) in headers." 'Giving up.' '' >&2
+    exit 4
+  fi
   printf '%s\n' "--2026-12-28 13:00:00--  $url" "HTTP request sent, awaiting response... $code Nope" \
     "2026-12-28 13:00:00 ERROR $code: Nope." '' >&2
   exit 8
+fi
+if test "$code" = stalled; then
+  echo 'curl: (28) Operation too slow. Less than 1 bytes/sec transferred the last 60 seconds' >&2
+  exit 28
 fi
 echo "curl: (22) The requested URL returned error: $code" >&2
 exit 22

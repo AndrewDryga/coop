@@ -85,19 +85,20 @@ atomic_install() {
 }
 
 # fetch URL DEST — download URL to DEST with curl, or with wget on systems that ship only that, such
-# as Alpine. The tool's own messages go to $tmp/fetch.err, so the caller decides what to show.
+# as Alpine. The tool's own messages go to $tmp/fetch.err, so the caller decides what to show. Alone,
+# curl waits forever on a server that stops answering, and wget 15 minutes on each of 20 tries.
 fetch() {
   if command -v curl >/dev/null 2>&1; then
-    curl -fsSL -o "$2" "$1" 2>"$tmp/fetch.err"
+    curl -fsSL --connect-timeout 30 --speed-limit 1 --speed-time 60 -o "$2" "$1" 2>"$tmp/fetch.err"
   else
-    wget -O "$2" "$1" 2>"$tmp/fetch.err"
+    wget -T 60 -t 3 -O "$2" "$1" 2>"$tmp/fetch.err"
   fi
 }
 
 # fetch_error — the last fetch's error: its last line that says anything, since wget reports its
-# progress first.
+# progress first and may end with only that it gave up.
 fetch_error() {
-  awk 'NF { line = $0 } END { if (line != "") print line }' "$tmp/fetch.err" >&2
+  awk 'NF && $0 != "Giving up." { line = $0 } END { if (line != "") print line }' "$tmp/fetch.err" >&2
 }
 
 # Tests source this file (COOP_INSTALL_LIB=1) to reach the functions above without running
