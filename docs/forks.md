@@ -913,6 +913,10 @@ uncommitted changes or commits it did not take: on another branch, in a stash, o
 whose remote and whose copy in your checkout don't have them. co:op names what is left. If the
 fork's commits are on no branch at all, the merge stops before it changes anything.
 
+Review and merge put the fork's commits on a branch `review/<name>` in your repository, and it is
+deleted with the fork. If you have commits of your own on a branch with that name, co:op stops and
+asks you to rename it.
+
 | Flag | What it does |
 |---|---|
 | `--yes`, `-y` | Confirms the merge and the deletion of the fork without asking. A non-interactive shell, such as CI or a pipe, needs it. |

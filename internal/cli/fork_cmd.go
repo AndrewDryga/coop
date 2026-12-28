@@ -732,6 +732,11 @@ func (a *app) forkCreate(args []string) (code int, err error) {
 			if err := forkctl.ForkRmSafe(originalUnmerged, originalDirty, fa.force); err != nil {
 				return 1, fmt.Errorf("--fresh: %w (add --force to recreate anyway)", err)
 			}
+			if !fa.isolated {
+				if err := forkctl.RefuseOwnReviewBranch(repo, fa.name, ws); err != nil {
+					return 1, err
+				}
+			}
 			if hadGeneration {
 				originalTaskState, err = tasks.ReadForkTaskStateSummary(repo, originalGeneration)
 				if err != nil {

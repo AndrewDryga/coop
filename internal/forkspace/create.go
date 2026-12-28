@@ -274,7 +274,8 @@ func appendFile(path string, data []byte) error {
 	return errors.Join(writeErr, f.Close())
 }
 
-// Destroy removes a fork's workspace and its review/<name> ref, then what the fork leaves at its name
+// Destroy removes a fork's workspace and its review/<name> ref, unless a person committed to that
+// branch (ReviewBranchHasOwnCommits), then what the fork leaves at its name
 // and in the records folder (RemoveRemainsLocked). Best-effort on the ref so it works for
 // partially-built forks. The caller holds the lifecycle lock and removes the generation record and
 // the lock file after it.
@@ -306,12 +307,18 @@ func Destroy(repo, name string, pinned os.FileInfo) error {
 			return err
 		}
 	}
+	keepReview := false
 	if pinned != nil {
+		if tip := GitOut(repo, "rev-parse", "--verify", "--quiet", "refs/heads/review/"+name); !isolated && tip != "" {
+			// Asked while the workspace is still here to say. A check that fails keeps the branch.
+			own, err := ReviewBranchHasOwnCommits(context.Background(), repo, ws, tip)
+			keepReview = own || err != nil
+		}
 		if _, err := StageWorkspaceDiscardLocked(repo, name, pinned); err != nil {
 			return err
 		}
 	}
-	if !isolated {
+	if !isolated && !keepReview {
 		_ = GitRefCommand(context.Background(), repo, "branch", "-q", "-D", "review/"+name).Run() // ordinary forks own this parent ref; isolated forks do not
 	}
 	if err := clearWorkspaceName(repo, name); err != nil {

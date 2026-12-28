@@ -47,11 +47,53 @@ func gitFetchInto(repo, ws, name string) error {
 	} else if busy {
 		return fmt.Errorf("cannot update %s while it is checked out or in use", ref)
 	}
+	if old != tip && strings.Trim(old, "0") != "" {
+		if own, err := forkspace.ReviewBranchHasOwnCommits(ctx, repo, ws, old); err != nil {
+			return err
+		} else if own {
+			return ownReviewBranchError(name)
+		}
+	}
 	cmd := forkspace.GitRefCommand(ctx, repo, "update-ref", "--no-deref", ref, tip, old)
 	if err := cmd.Run(); err != nil {
+		if branch := reviewRefBlocker(repo, name); branch != "" {
+			return ui.CommandFailed("Your branch "+ui.SafeInline(branch)+" is in the way of fork "+name,
+				"co:op puts the fork's commits on a branch named review/"+name+", and Git cannot hold both names. Nothing changed.",
+				[2]string{"Rename your branch, then try again:", ui.ShellLine([]string{"git", "branch", "-m", branch, strings.ReplaceAll(branch, "/", "-") + "-mine"})})
+		}
 		return fmt.Errorf("update %s from the reviewed tip: %w", ref, err)
 	}
 	return nil
+}
+
+// RefuseOwnReviewBranch refuses to make fork name while the project has a branch review/<name> with
+// commits the checked out branch lacks: the fork's clone would hold them too, and nothing could tell
+// them from the fork's own once the fork is deleted, which deletes the branch. ws is the fork about
+// to be replaced, whose commits do not count, or "".
+func RefuseOwnReviewBranch(repo, name, ws string) error {
+	tip := forkspace.GitOut(repo, "rev-parse", "--verify", "--quiet", "refs/heads/review/"+name)
+	if tip == "" {
+		return nil
+	}
+	if own, err := forkspace.ReviewBranchHasOwnCommits(context.Background(), repo, ws, tip); err != nil {
+		return err
+	} else if own {
+		return ownReviewBranchError(name)
+	}
+	return nil
+}
+
+func ownReviewBranchError(name string) error {
+	return ui.CommandFailed("Your branch review/"+name+" has commits of its own",
+		"co:op puts fork "+name+"'s commits on a branch with that name and deletes it with the fork, so yours would be lost. Nothing changed.",
+		[2]string{"Rename your branch, then try again:", "git branch -m review/" + name + " " + name + "-mine"})
+}
+
+// reviewRefBlocker names the branch Git cannot hold beside review/<name>: one named review, or one
+// below review/<name>/. "" when there is none.
+func reviewRefBlocker(repo, name string) string {
+	return forkspace.GitOut(repo, "for-each-ref", "--count=1", "--format=%(refname:lstrip=2)",
+		"refs/heads/review", "refs/heads/review/"+name+"/")
 }
 
 func reviewDestination(repo, ref string, width int) (string, error) {

@@ -322,7 +322,10 @@ own after-teardown `validateRemoval` and treats teardown as best effort.
 `forkspace.Destroy(repo, name, pinned)` renames the pinned workspace into `.discarding`
 (`StageWorkspaceDiscardLocked`, which refuses a workspace replaced since the pin) before it deletes
 anything, the parent's `review/<name>` branch included; rm, `--fresh` and merge pass the
-`forkspace.Pin` info they checked, and sessionsvc, which stages first itself, passes nil. A `.git`
+`forkspace.Pin` info they checked, and sessionsvc, which stages first itself, passes nil. The review
+branch stays when its commit is a person's: neither in the fork's object store nor in the parent's
+HEAD (`ReviewBranchHasOwnCommits`, asked before the stage). `gitFetchInto` refuses to move such a
+branch, and creation refuses when one exists, because the clone would copy its commits. A `.git`
 that is a file holds no primary-snapshot receipt. On NFS,
 SMB and exFAT the no-replace rename answers EINVAL, ENOTSUP or ENOSYS, and staging falls back to a
 plain rename to the random staged name (`renameIntoStaging`; `renameNoReplace` is the test seam).
@@ -457,6 +460,8 @@ checkout), which is its pid+start token for `coop loop stop`, its row in `coop s
 The checkout lock (`loop.CheckCheckoutFree`, `lockLoopCheckout`) stays the authority.
 
 ## Changelog
+- 2026-12-28 — review and merge forced `review/<name>` over commits a person had made there, and
+  removal deleted them with the branch's reflog. Both now keep a commit that did not come from the fork.
 
 - 2026-12-28 — the refusal of a saved target is `savedForkErr`.
 - 2026-12-23 — bound the provider home choice to both halves of an isolated fork identity.

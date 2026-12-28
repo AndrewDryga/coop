@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"strings"
 
 	"github.com/AndrewDryga/coop/internal/safefile"
@@ -71,6 +72,37 @@ func ReviewBranchInUse(ctx context.Context, repo, ref string) (bool, error) {
 			}
 		}
 	}
+}
+
+// ReviewBranchHasOwnCommits reports whether tip, the commit repo's review/<name> branch is on, holds
+// work co:op did not put there: a person made the branch, or committed on it. Everything co:op
+// points it at came out of the fork at ws, which keeps its rewritten commits too, so a commit that
+// neither the fork nor the checked out branch has exists only on that branch. ws is "" before the
+// fork is made, when nothing on the branch can be co:op's.
+func ReviewBranchHasOwnCommits(ctx context.Context, repo, ws, tip string) (bool, error) {
+	if !ValidObjectID(tip) {
+		return false, errors.New("invalid review branch commit")
+	}
+	for _, read := range []struct {
+		dir  string
+		args []string
+	}{
+		{ws, []string{"cat-file", "-e", tip}},
+		{repo, []string{"merge-base", "--is-ancestor", tip, "HEAD"}},
+	} {
+		if read.dir == "" {
+			continue
+		}
+		_, err := ObserveGit(ctx, read.dir, read.args...)
+		if err == nil {
+			return false, nil
+		}
+		var exit *exec.ExitError
+		if !errors.As(err, &exit) || exit.ExitCode() != 1 {
+			return false, fmt.Errorf("check who made the review branch's commits: %w", err)
+		}
+	}
+	return true, nil
 }
 
 func operationUsesBranch(tree *os.File, ref string) (bool, error) {

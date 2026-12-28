@@ -9,6 +9,7 @@ import (
 
 	"github.com/AndrewDryga/coop/internal/box"
 	"github.com/AndrewDryga/coop/internal/config"
+	"github.com/AndrewDryga/coop/internal/forkctl"
 	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/loop"
 	"github.com/AndrewDryga/coop/internal/tasks"
@@ -49,6 +50,9 @@ func refuseShallowForkLoop(repo, ws, name string, existing bool) error {
 
 func cloneForkBoundary(repo, name string, isolated bool) error {
 	if !isolated {
+		if err := forkctl.RefuseOwnReviewBranch(repo, name, ""); err != nil {
+			return err
+		}
 		_, err := forkspace.Setup(repo, name)
 		return err
 	}
