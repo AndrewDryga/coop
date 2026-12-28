@@ -461,10 +461,20 @@ func parseQuery(wire []byte) (dnsmessage.Message, error) {
 	return query, nil
 }
 
-// Answer resolves admitted A questions only. An admitted AAAA question gets
-// local NODATA: refusing it makes dual-stack musl clients discard the valid A
-// answer. This grants no IPv6 address, lookup or transport. Other query types
-// and all client options remain outside upstream authority.
+// answeredEmpty is every question an admitted name gets local NODATA for. Clients send these beside
+// the A question: refusing AAAA makes dual-stack musl clients discard the valid A answer, and
+// refusing the others records a denial for a host the owner approved.
+func answeredEmpty(kind dnsmessage.Type) bool {
+	switch kind {
+	case dnsmessage.TypeAAAA, dnsmessage.TypeHTTPS, dnsmessage.TypeSVCB, dnsmessage.TypeSRV:
+		return true
+	}
+	return false
+}
+
+// Answer resolves admitted A questions only. The empty answers of answeredEmpty
+// grant no address, lookup or transport. Other query types and all client
+// options remain outside upstream authority.
 func (r *Resolver) Answer(ctx context.Context, wire []byte) ([]byte, string) {
 	query, err := parseQuery(wire)
 	if err != nil {
@@ -483,8 +493,8 @@ func (r *Resolver) Answer(ctx context.Context, wire []byte) ([]byte, string) {
 			Body:   &dnsmessage.AResource{A: service.As4()},
 		})
 		fallthrough
-	case question.Type == dnsmessage.TypeAAAA:
-		// NODATA for AAAA, exactly as for an admitted public name: the grant is
+	case answeredEmpty(question.Type):
+		// NODATA, exactly as for an admitted public name: the grant is
 		// IPv4 and a dual-stack client must not discard the A answer.
 		data, err := response.Pack()
 		if err != nil || len(data) > MaxDNSMessage {
@@ -494,10 +504,13 @@ func (r *Resolver) Answer(ctx context.Context, wire []byte) ([]byte, string) {
 	}
 	if question.Class != dnsmessage.ClassINET {
 		response.RCode, reason = dnsmessage.RCodeRefused, "dns_type_unsupported"
-	} else if question.Type == dnsmessage.TypeAAAA {
+	} else if answeredEmpty(question.Type) {
 		name, err := egress.NormalizeDomain(question.Name.String(), false)
 		if err != nil {
 			response.RCode, reason = dnsmessage.RCodeRefused, "dns_name_invalid"
+			if question.Type != dnsmessage.TypeAAAA {
+				reason = "dns_type_unsupported" // the real SRV names (_http._tcp.host) are valid, just not ours to answer
+			}
 		} else if !r.policy.AdmitsName(name) {
 			response.RCode, reason = dnsmessage.RCodeRefused, "unapproved_name"
 		}

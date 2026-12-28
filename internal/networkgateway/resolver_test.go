@@ -58,7 +58,7 @@ func TestResolverAdmitsBeforeAnyUpstreamQuery(t *testing.T) {
 			t.Errorf("resolved unapproved %q", name)
 		}
 	}
-	for _, kind := range []dnsmessage.Type{dnsmessage.TypeHTTPS, dnsmessage.TypeSVCB, dnsmessage.TypeTXT, dnsmessage.TypeALL} {
+	for _, kind := range []dnsmessage.Type{dnsmessage.TypeTXT, dnsmessage.TypeALL} {
 		query, _ := makeQuery("api.example.com")
 		query.Questions[0].Type = kind
 		wire, _ := query.Pack()
@@ -73,6 +73,60 @@ func TestResolverAdmitsBeforeAnyUpstreamQuery(t *testing.T) {
 	}
 	if status, reason := r.health(); status != "ready" || reason != "resolver_initialized" {
 		t.Fatal("unapproved agent query became upstream health evidence")
+	}
+}
+
+// Clients ask these beside every A question. An approved name has none of them and says so; a
+// refusal would list a host the owner allowed among the run's denials.
+func TestResolverAnswersCompanionLookupsLocallyOnlyForAdmittedNames(t *testing.T) {
+	r := newTestResolver(t, func(context.Context, []byte) ([]byte, error) {
+		t.Error("a companion lookup reached upstream")
+		return nil, errors.New("must not query")
+	})
+	r.services["db"] = netip.MustParseAddr("172.20.0.5")
+	g := &Guard{resolver: r, events: NewGuardEvents(testBootClock())}
+	for _, kind := range []dnsmessage.Type{dnsmessage.TypeHTTPS, dnsmessage.TypeSVCB, dnsmessage.TypeSRV} {
+		for _, tc := range []struct {
+			name, recorded string
+			class          dnsmessage.Class
+			reason         string
+		}{
+			{"api.example.com", "", dnsmessage.ClassINET, ""},
+			{"API.EXAMPLE.COM", "", dnsmessage.ClassINET, ""},
+			{"a.services.example.com", "", dnsmessage.ClassINET, ""},
+			{"db", "", dnsmessage.ClassINET, ""},
+			{"other.example.com", "other.example.com", dnsmessage.ClassINET, "unapproved_name"},
+			{"api.example.com.attacker.test", "api.example.com.attacker.test", dnsmessage.ClassINET, "unapproved_name"},
+			{"cache", "cache", dnsmessage.ClassINET, "dns_type_unsupported"},
+			{"_https._tcp.api.example.com", "", dnsmessage.ClassINET, "dns_type_unsupported"},
+			{"api.example.com", "api.example.com", dnsmessage.ClassCHAOS, "dns_type_unsupported"},
+		} {
+			query, _ := makeQuery(tc.name)
+			query.Questions[0].Type, query.Questions[0].Class = kind, tc.class
+			wire, _ := query.Pack()
+			var answer dnsmessage.Message
+			if err := answer.Unpack(g.dnsAnswer(context.Background(), wire, 0)); err != nil {
+				t.Fatalf("%v %s: %v", kind, tc.name, err)
+			}
+			want := dnsmessage.RCodeSuccess
+			if tc.reason != "" {
+				want = dnsmessage.RCodeRefused
+			}
+			if answer.RCode != want || len(answer.Answers) != 0 || len(answer.Authorities) != 0 || len(answer.Additionals) != 0 {
+				t.Errorf("%v %s = %#v, want code %v and no records", kind, tc.name, answer, want)
+			}
+			events, _ := g.events.Drain(MaxGuardEvents)
+			if tc.reason == "" {
+				if len(events) != 0 {
+					t.Errorf("%v %s recorded %+v", kind, tc.name, events)
+				}
+			} else if len(events) != 1 || events[0].Kind != "dns_denied" || events[0].Reason != tc.reason || events[0].Name != tc.recorded {
+				t.Errorf("%v %s recorded %+v, want %s", kind, tc.name, events, tc.reason)
+			}
+		}
+	}
+	if status, reason := r.health(); len(r.cache) != 0 || status != "ready" || reason != "resolver_initialized" {
+		t.Fatal("a companion lookup became cache or upstream health evidence")
 	}
 }
 
