@@ -2,7 +2,7 @@
 name: gui-a-fix-covers-every-state
 description: a design fix agreed for one state of a desktop view is applied in every state of that view in the same change
 scope: architecture
-sources: [gui/src/views/review.rs, gui/src/views/tasks.rs, gui/src/views/tasks/forks.rs, gui/src/selftest.rs]
+sources: [gui/src/views/boxes.rs, gui/src/views/review.rs, gui/src/views/tasks.rs, gui/src/views/tasks/forks.rs, gui/src/selftest.rs]
 check: none
 updated: 2026-12-27
 ---
@@ -19,6 +19,10 @@ people name a draft before adding it. A drop on an occupied column reaches the
 same handler as a drop on empty space. Explain why an unavailable target cannot
 take a task and leave the original plan intact on cancellation.
 
+Keep the Boxes table directly below the summary tiles in every scope. Show
+checkout storage estimates on hover over Containers. The low-disk warning
+on Overview can still include them when disk space needs attention.
+
 **Why:** the owner, 2026-12-19, after the Run checks button moved into the checks row only for a
 fork whose checks never ran: "why button moved back here?", "why button moved out again? update all
 states! it should be like we fixed it!". And after the grouped Review list applied only with
@@ -29,6 +33,9 @@ draw it) and change each. Then render or step through each state; `COOP_GUI_TASK
 `--demo --page <page> --shot` reach most of them. Say which states were not looked at.
 
 ## Changelog
+- 2026-12-27 — Removed the permanent checkout storage row at the owner's
+  request. All scopes share the same tile and table. The only other storage
+  summary is part of the low-disk warning on Overview.
 - 2026-12-27 — Checked State, Project, Label, Forks, Timeline and Screens in the
   Tasks grouping switch. Forks alone switched to Project in All projects. The
   Timeline's fork drops also needed a check against the destination project.

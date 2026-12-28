@@ -538,7 +538,7 @@ with **Show the board**. The task still opens when it appears in the list.
 | Tasks | Project status and the selected task’s files, including task, state, log and decision text. A Git worktree chosen in the sidebar shows the tasks of the project it belongs to, and New task files there, unless the worktree has tasks of its own |
 | Review | Project status, `coop fork review <name> --json`, `coop fork logs <name> --follow`, Git history and diffs |
 | Network | Network policy from project status, `coop net runs --all-projects --json`, `coop net watch` for live runs and `coop net inspect` for recorded runs |
-| Boxes | The selected runtime lists co:op's containers and their stats. Selecting one shows the last 300 log lines and follows new output. |
+| Boxes | The selected runtime lists co:op's containers and their stats. Hover over Containers to see estimated storage for saved and reclaimable checkouts across all projects. Selecting one shows the last 300 log lines and follows new output. |
 | Accounts | `coop credentials --json` and `coop usage --json` |
 | Overview | All of the above, `coop status --json` for the boxes running and who works in each, and `git log` for commits that carry a `Coop-Task` trailer |
 

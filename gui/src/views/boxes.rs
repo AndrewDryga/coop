@@ -774,6 +774,13 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
             ),
             div(),
         )
+        .id("boxes-containers")
+        .when_some(w.checkout_storage, |tile, storage| {
+            tile.tipped(format!(
+                "Private checkouts across all projects\n{}\nShared disk blocks can make these estimates high.",
+                storage.summary()
+            ))
+        })
         .into_any_element(),
         stat_tile(
             Glyph::Usage,
@@ -1068,16 +1075,6 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
         .flex_col()
         .gap(px(theme::SPACE_16))
         .child(tiles)
-        .when_some(w.checkout_storage, |d, storage| {
-            d.child(
-                div()
-                    .id("checkout-storage")
-                    .type_sm()
-                    .text_color(theme::muted())
-                    .child(format!("Private checkouts · All projects · {}", storage.summary()))
-                    .tipped("co:op automatically removes abandoned copies. Saved copies may contain private work. Shared disk blocks can make these estimates high."),
-            )
-        })
         .child({
             let columns = shell.scroll("box-columns");
             div()
