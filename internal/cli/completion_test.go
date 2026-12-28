@@ -744,6 +744,26 @@ func TestCompletionSkipsOnlyTheUnreadableQueue(t *testing.T) {
 	}
 }
 
+// coop prompt says nothing on an error, so in a monorepo a queue that cannot be read must hide only
+// its own tasks from the counts.
+func TestPromptCountsTheReadableQueues(t *testing.T) {
+	repo := t.TempDir()
+	broken, good, other := filepath.Join("api", tasksRoot), filepath.Join("web", tasksRoot), filepath.Join("docs", tasksRoot)
+	for _, state := range []string{stateTodo, stateInProgress} {
+		writeTaskFile(t, filepath.Join(repo, broken, state, "2026-01-01-twice", "task.md"), "# x\n")
+	}
+	writeTaskFile(t, filepath.Join(repo, good, stateTodo, "2026-01-02-fine", "task.md"), "# x\n")
+	writeTaskFile(t, filepath.Join(repo, good, stateBlocked, "2026-01-03-stuck", "task.md"), "# x\n")
+	writeTaskFile(t, filepath.Join(repo, other, stateTodo, "2026-01-04-too", "task.md"), "# x\n")
+	a := &app{cfg: &config.Config{RepoOverride: repo, TasksFiles: []string{broken, good, other}}}
+	var code int
+	var err error
+	out := captureStdout(t, func() { code, err = a.cmdPrompt(nil) })
+	if code != 0 || err != nil || !strings.Contains(out, "2 todo") || !strings.Contains(out, "1 blocked") {
+		t.Errorf("prompt = %q (%d, %v), want the readable queues' 2 todo and 1 blocked", out, code, err)
+	}
+}
+
 // claim refuses blocked and done tasks, so its completion offers only the work it can take; other
 // id verbs keep every task.
 func TestCompletionClaimOffersOnlyClaimableTasks(t *testing.T) {

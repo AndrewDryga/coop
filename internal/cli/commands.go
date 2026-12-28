@@ -1064,7 +1064,12 @@ func (a *app) cmdPrompt(args []string) (int, error) {
 	}
 	var c tasks.TaskCounts
 	if queues, err := a.queueRoots(repo); err == nil {
-		c, _ = tasks.CountOpenTasks(queues)
+		// Each queue alone, so one that cannot be read does not hide the others' tasks.
+		for _, queue := range queues {
+			if one, err := tasks.CountOpenTasks([]string{queue}); err == nil {
+				c.Todo, c.Doing, c.Blocked = c.Todo+one.Todo, c.Doing+one.Doing, c.Blocked+one.Blocked
+			}
+		}
 	}
 	// Fork activity from a dir listing + pidfiles — no git, so it stays prompt-cheap.
 	names, _ := forkspace.Names(repo) // prompt decoration is deliberately best-effort

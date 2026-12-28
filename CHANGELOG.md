@@ -25,6 +25,7 @@
 - **Get slow DNS answers over TCP.** In a filtered box, a lookup over TCP that took almost three seconds closed the connection without an answer. The answer now has its own three seconds.
 - **Reach an approved host behind a CDN name with an underscore.** A host whose DNS alias looks like `_x.cdn.example` could not be reached from a filtered box, even when approved. The final address is still checked as before.
 - **See only real denials in network reports.** A browser or `curl` that also asks for an approved host's HTTPS record now gets an empty answer. co:op used to refuse the lookup and list the host as denied.
+- **Count tasks in `coop prompt` when one queue is broken.** In a monorepo, a queue that cannot be read no longer empties the counts of every other queue.
 - **Check a large task queue faster.** `coop tasks lint` takes less than half the time in a project with thousands of finished tasks.
 - **Start each `coop loop` task sooner in a project with many finished tasks.** The check that no finished task changed reads the archive in less than half the time.
 - **Find out that Apple Container is too old.** A release that cannot report its status is no longer called stopped. The error shows what it said and names the release to install.
