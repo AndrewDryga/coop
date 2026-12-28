@@ -142,8 +142,13 @@ trap 'exit 143' TERM
 
 ver="${COOP_VERSION:-}"
 if [ -z "$ver" ]; then
-  if fetch "https://api.github.com/repos/$repo/releases/latest" "$tmp/latest.json"; then
-    ver=$(grep '"tag_name"' "$tmp/latest.json" | head -1 | cut -d '"' -f 4)
+  # The archive's name in the latest release's checksums holds the version. GitHub's API would say
+  # it too, but it answers only 60 requests an hour for everyone behind one address.
+  if fetch "https://github.com/$repo/releases/latest/download/checksums.txt" "$tmp/latest.txt"; then
+    ver=$(awk -v end="_${os}_${arch}.tar.gz" '
+      index($2, "coop_") == 1 && substr($2, length($2) - length(end) + 1) == end {
+        print substr($2, 6, length($2) - length(end) - 5)
+      }' "$tmp/latest.txt")
   else
     fetch_error
   fi

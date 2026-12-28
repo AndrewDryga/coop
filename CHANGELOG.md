@@ -17,6 +17,7 @@
 - **Get pnpm and Yarn in the box.** The box has npm alone. `coop init` offers the exact version `packageManager` in `package.json` names, or says that a project with a pnpm or Yarn lock file needs one.
 - **Use your mise, nvm or nodenv versions in the box.** `coop init` reads `mise.toml`, `.nvmrc` and `.node-version`, and offers the versions they name as `.tool-versions` lines the box installs. A project pinned to Node.js 20 no longer runs on the box's Node.js 26 without a word.
 - **See every language your box lacks.** `coop init` now names the `.tool-versions` line to change when it installs nothing in the box, such as `golang system`, and lists a missing language in a project that already has the Dockerfile co:op wrote.
+- **Install from a shared network.** `install.sh` finds the latest release without GitHub’s API, which refuses after 60 requests an hour from one address, such as an office or a CI runner.
 - **Know when an install did not take effect.** `install.sh` now says when the installed `coop` does not run on your system, when an older `coop` comes first on your `PATH`, and how to choose another folder when it cannot write to `~/.local/bin`.
 - **Get the native build on Apple silicon.** `install.sh` run in a Rosetta terminal installed the Intel `coop`, which `coop update` then kept. Run the installer again to replace it.
 - **Install without curl.** `install.sh` now also downloads with `wget`, so it works on Alpine and other small systems, and it says so when `tar` or both download tools are missing.

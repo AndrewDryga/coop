@@ -135,16 +135,17 @@ func TestInstallSetupOutcome(t *testing.T) {
 	}
 }
 
-// A pinned version installs with or without the tag's v, since a release binary prints its version
-// without one. A version with no release says so in one plain line, without curl's error, and
+// The latest release installs without GitHub's API. A pinned version installs with or without the
+// tag's v, since a release binary prints its version without one. A version with no release says so in one plain line, without curl's error, and
 // installs nothing. Any other download failure keeps curl's error and the URL that failed.
-func TestInstallPinnedVersion(t *testing.T) {
+func TestInstallVersion(t *testing.T) {
 	sh, err := exec.LookPath("sh")
 	if err != nil {
 		t.Skip("sh not available")
 	}
 	const missing = "No co:op release %s. Release tags look like v12.1.0.\n"
 	for _, tc := range []struct{ version, refusal string }{
+		{"", ""}, // the latest release, found although GitHub's API refuses: it limits each address
 		{"9.9.9", ""},
 		{"v9.9.9", ""},
 		{"v0.0.0-qa", fmt.Sprintf(missing, "v0.0.0-qa")},
@@ -477,7 +478,7 @@ func installerFixture(t *testing.T, root string) string {
 	if err := os.Mkdir(bin, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"tr", "mktemp", "rm", "awk", "cut", "tar", "gzip", "dirname", "mkdir", "install", "mv", "cp", "cat", "grep", "head"} {
+	for _, name := range []string{"tr", "mktemp", "rm", "awk", "cut", "tar", "gzip", "dirname", "mkdir", "install", "mv", "cp", "cat", "grep"} {
 		path, err := exec.LookPath(name)
 		if err != nil {
 			t.Skipf("%s unavailable: %v", name, err)
@@ -515,8 +516,8 @@ done
 test -n "$out" && test -n "$url" || exit 97
 release=https://github.com/AndrewDryga/coop/releases/download
 case "$url" in
-  https://api.github.com/repos/AndrewDryga/coop/releases/latest)
-    printf '{\n  "tag_name": "v9.9.9",\n  "name": "v9.9.9"\n}\n' > "$out"; code=200 ;;
+  https://api.github.com/*) code=403 ;;
+  https://github.com/AndrewDryga/coop/releases/latest/download/checksums.txt) cp "$TEST_ROOT/checksums" "$out"; code=200 ;;
   "$release"/v9.9.9/coop_9.9.9_linux_amd64.tar.gz) cp "$TEST_ROOT/archive" "$out"; code=200 ;;
   "$release"/v9.9.9/checksums.txt) cp "$TEST_ROOT/checksums" "$out"; code=200 ;;
   "$release"/v9.9.9/checksums.txt.bundle) printf fixture > "$out"; code=200 ;;
@@ -556,7 +557,8 @@ func installerRelease(t *testing.T, root, stub string) {
 		t.Fatal(err)
 	}
 	writeFixture(t, filepath.Join(root, "archive"), archive.String(), 0o600)
-	writeFixture(t, filepath.Join(root, "checksums"), fmt.Sprintf("%x  coop_9.9.9_linux_amd64.tar.gz\n", sha256.Sum256(archive.Bytes())), 0o600)
+	writeFixture(t, filepath.Join(root, "checksums"), fmt.Sprintf("%[2]s  coop_9.9.9_darwin_amd64.tar.gz\n%[1]x  coop_9.9.9_linux_amd64.tar.gz\n%[2]s  coop_9.9.9_linux_arm64.tar.gz\n",
+		sha256.Sum256(archive.Bytes()), strings.Repeat("0", 64)), 0o600)
 }
 
 func writeFixture(t *testing.T, path, body string, mode os.FileMode) {
