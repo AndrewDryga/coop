@@ -458,6 +458,57 @@ func TestMergeLandsAMergeCommitForkRebasedByHandAfterAConflict(t *testing.T) {
 	}
 }
 
+// The parent already has one of the fork's commits as a cherry-pick, so the rebase drops it. Nothing
+// is lost, unless the merge commit held an edit too.
+func TestMergeCommitForkLandsWhenTheParentPickedItsCommit(t *testing.T) {
+	commit := func(t *testing.T, dir, file string) {
+		t.Helper()
+		writeFile(t, filepath.Join(dir, file), file+"\n")
+		git(t, dir, "add", file)
+		git(t, dir, "commit", "-qm", file)
+	}
+	for _, isolated := range []bool{false, true} {
+		for _, edited := range []bool{false, true} {
+			name, c := "api", &Control{cfg: &config.Config{}}
+			var repo, ws string
+			if isolated {
+				var identity forkspace.Identity
+				repo, ws, identity, c = isolatedTestFork(t)
+				name = identity.Name
+			} else {
+				var err error
+				repo = initRepo(t)
+				if ws, err = forkspace.Setup(repo, name); err != nil {
+					t.Fatal(err)
+				}
+			}
+			git(t, ws, "checkout", "-qb", "side")
+			commit(t, ws, "side.txt")
+			git(t, ws, "checkout", "-q", name)
+			commit(t, ws, "own.txt")
+			picked := forkspace.GitOut(ws, "rev-parse", "HEAD")
+			git(t, ws, "merge", "-q", "--no-commit", "side")
+			if edited {
+				writeFile(t, filepath.Join(ws, "fixup.txt"), "made in the merge\n")
+				git(t, ws, "add", "fixup.txt")
+			}
+			git(t, ws, "commit", "-qm", "merge side")
+			commit(t, repo, "parent.txt")
+			git(t, repo, "fetch", "-q", ws, picked)
+			git(t, repo, "cherry-pick", picked)
+
+			landed, err := mergeOneForTest(t, c, repo, "", name, false)
+			if edited {
+				if landed || err == nil || !strings.Contains(err.Error(), "would be lost") {
+					t.Fatalf("isolated %v: merge = %v, %v", isolated, landed, err)
+				}
+			} else if err != nil || !landed || !pathExists(filepath.Join(repo, "side.txt")) {
+				t.Fatalf("isolated %v: merge = %v, %v", isolated, landed, err)
+			}
+		}
+	}
+}
+
 func TestIsolatedForkMergeCommitNeverLosesItsOwnChange(t *testing.T) {
 	commit := func(t *testing.T, dir, file string) {
 		t.Helper()

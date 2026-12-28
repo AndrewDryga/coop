@@ -176,10 +176,19 @@ func lostMergeWork(ws, name, parent, tip, rebased string) (base string, merges [
 	if err != nil {
 		return "", nil, fmt.Errorf("%s: compare the fork's change before and after the rebase: %w", name, err)
 	}
-	if before == after {
+	if before == after || landsWholeChange(ws, parent, tip, rebased) {
 		return "", nil, nil
 	}
 	return base, merges, nil
+}
+
+// landsWholeChange reports whether the rebased commits hold what merging tip into parent gives. Line
+// edits alone tell too little: a rebase drops a commit the parent already has under another name, such
+// as a cherry-pick, so its lines are missing from the change and lost nowhere. A merge that conflicts
+// or cannot run says nothing, and the refusal stands.
+func landsWholeChange(dir, parent, tip, rebased string) bool {
+	tree, _, err := forkspace.MergeTrees(context.Background(), dir, parent, tip)
+	return err == nil && tree != "" && tree == forkspace.GitOut(dir, "rev-parse", "--verify", rebased+"^{tree}")
 }
 
 // checkInterruptedRebase does what a merge killed right after its rebase did not get to:
@@ -262,7 +271,7 @@ func refuseLostIsolatedMergeWork(name string, candidate isolatedCandidate) error
 	if err != nil {
 		return fmt.Errorf("%s: read the change the merge would make: %w", name, err)
 	}
-	if before == after {
+	if before == after || landsWholeChange(candidate.dir, candidate.parent.Head, candidate.sourceHead, candidate.head) {
 		return nil
 	}
 	return lostMergeWorkError(name, candidate.upstream, merges)
