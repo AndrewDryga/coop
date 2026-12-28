@@ -560,7 +560,7 @@ func newGuardRuntime(config LaunchConfig, clock *BootClock, brokerPath string) (
 	}
 	events := NewGuardEvents(clock)
 	identity := config.identity(clock)
-	controller := ControllerClient{Path: ControllerSocket, Identity: identity, Clock: clock}
+	controller := ControllerClient{Path: ControllerSocket, Identity: identity, Clock: clock, turn: make(chan struct{}, 1)}
 	guard, err := NewGuard(config.AgentUID, config.Policy, clock, r, controller, events)
 	if err != nil {
 		doh.Close()

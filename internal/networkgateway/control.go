@@ -222,18 +222,33 @@ type ControllerClient struct {
 	Path     string
 	Identity Identity
 	Clock    *BootClock
+	// turn queues this process's lease requests, one at a time as the controller commits them. Each
+	// copy of the client shares it. Without one, a busy controller refuses and the caller asks again.
+	turn chan struct{}
 }
 
 func (c ControllerClient) Admit(ctx context.Context, lease Lease) (BootInstant, error) {
-	return c.call(ctx, controlRequest{Version: PrivateProtocolVersion, Operation: "lease", Lease: &lease})
+	return c.lease(ctx, "lease", lease)
 }
 
 func (c ControllerClient) AdmitBroker(ctx context.Context, lease Lease) (BootInstant, error) {
-	return c.call(ctx, controlRequest{Version: PrivateProtocolVersion, Operation: "broker_lease", Lease: &lease})
+	return c.lease(ctx, "broker_lease", lease)
 }
 
 func (c ControllerClient) AdmitSSH(ctx context.Context, lease Lease) (BootInstant, error) {
-	return c.call(ctx, controlRequest{Version: PrivateProtocolVersion, Operation: "ssh_lease", Lease: &lease})
+	return c.lease(ctx, "ssh_lease", lease)
+}
+
+func (c ControllerClient) lease(ctx context.Context, operation string, lease Lease) (BootInstant, error) {
+	if c.turn != nil {
+		select {
+		case c.turn <- struct{}{}:
+			defer func() { <-c.turn }()
+		case <-ctx.Done():
+			return 0, Failure("gateway_lease_capacity")
+		}
+	}
+	return c.call(ctx, controlRequest{Version: PrivateProtocolVersion, Operation: operation, Lease: &lease})
 }
 
 func (c ControllerClient) Ready(ctx context.Context) error {

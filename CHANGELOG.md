@@ -4,6 +4,7 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- **Install many packages at once in a filtered box.** When a package manager opened hundreds of connections together, some to approved hosts failed. They now all get through, and a burst of 32 connects about twice as fast.
 - **See why a download was refused.** When the network filter blocks a host, tools such as pip, Go, gem and Java now show `coop: pypi.org:443 is not in the approved network rules` instead of `Forbidden`.
 - **Get back to work right after sleep or a network change.** In a filtered box, name lookups recover within seconds instead of failing for minutes, and model requests stop waiting on a connection that no longer works.
 - **Get the whole response when a server answers early.** In a filtered or audited box, a server that finished its answer before the client finished sending, such as a rejected large upload, no longer cuts the connection and loses the error message.

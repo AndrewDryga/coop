@@ -3,7 +3,7 @@ name: network-gateway
 description: the two helper containers that enforce a filtered run — controller (nftables) and guard (SNI/DNS) — how the helper image is built, what observation actually measures, and how cleanup seals a receipt
 subsystem: networking
 sources: [internal/runtime/docker.go, internal/runtime/docker_objects.go, internal/networkstate/execution_transitions.go, internal/runtime/docker_volume.go, internal/runtime/volume_exposure.go, internal/networkgateway/native_broker.go, internal/networkgateway/open_broker.go, internal/networkgateway/controller.go, internal/networkgateway/guard.go, internal/networkgateway/hello.go, internal/networkgateway/destination_linux.go, internal/networkgateway/resolver.go, internal/networkgateway/envoy.go, internal/networkgateway/proxy.go, internal/networkgateway/service.go, internal/networkgateway/credential_broker.go, internal/networkgateway/ssh_route.go, internal/networkgateway/collector.go, internal/networkgateway/kernel_events.go, internal/networkgateway/clock.go, internal/networkgateway/clock_linux.go, internal/networkgateway/control.go, internal/networkgateway/identity.go, internal/networkgateway/observe.go, internal/networkgateway/alerts.go, internal/gatewayimage/image.go, internal/gatewayimage/image_test.go, internal/gatewayimage/Dockerfile, tools/gennetimage/main.go, cmd/coop-net/main.go, internal/box/filtered_launch.go, internal/box/filtered_cleanup.go, internal/box/launch_sections.go, internal/runtime/docker_lifecycle.go, internal/box/network_setup.go, internal/box/network_recover.go, internal/cli/boxsweep.go, internal/cli/net_cmd.go, internal/forkctl/host.go, internal/box/native_account.go, internal/cli/project_build.go, internal/networkgateway/sockets.go, internal/networkgateway/uses_routes.go, internal/cli/tempreap.go]
-updated: 2026-12-26
+updated: 2026-12-28
 ---
 
 A filtered run adds two helper containers from one pinned image, both running `coop-net`
@@ -71,7 +71,9 @@ conservative lower bound to the guard (`leaseRules`), so a slow kernel commit ca
 authority. The controller commits ONE lease at a time and answers every concurrent request
 `gateway_lease_capacity` (`control.go`) — contention, not a verdict — so the guard and every
 credential broker admit through the same `admitLease` (`guard.go`): wait their turn within the
-admission budget, and refresh an answer inside the commit margin once. (The broker once skipped
+admission budget, and refresh an answer inside the commit margin once. Waiting is a queue inside
+the guard process (`ControllerClient.turn`): asking again on a timer let a burst fill the
+controller's 64 lease connections, and it drops the ones above that. (The broker once skipped
 both, and a client opening its MCP servers beside its model call lost one of them to a spurious
 `credential_broker_upstream_unavailable`.) The resolver asks once more, after a second, when an
 answer arrives already expired: a caching upstream serves a record at TTL 0 at the end of its life
@@ -541,6 +543,8 @@ and its separate liveness check.
 
 ## Changelog
 
+- 2026-12-28 — Lease requests queue in the guard; a burst of flows no longer overruns the
+  controller's connection limit.
 - 2026-12-26 — Combined the probe and observation in one Docker exec at each startup boundary.
   Rechecked and reused the qualified client during gateway-only upgrades.
 

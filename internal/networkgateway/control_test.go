@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"net/netip"
 	"os"
@@ -435,4 +436,38 @@ func TestControlExchangeTellsATimeoutFromARefusal(t *testing.T) {
 			t.Fatalf("%s at %s: ControlUnanswered = %v, want %v", tc.mode, tc.path, !tc.unanswered, tc.unanswered)
 		}
 	}
+}
+
+// A package manager opens hundreds of connections at once. Asking the controller again and again
+// filled its 64 connections, and it dropped the rest: those flows failed as enforcement_unavailable.
+func TestABurstOfFlowsAllGetTheirLease(t *testing.T) {
+	c := testController(t, func(_ context.Context, rules string) error {
+		if strings.HasPrefix(rules, "flush set") {
+			time.Sleep(time.Millisecond) // the kernel update
+		}
+		return nil
+	})
+	if err := c.Initialize(context.Background(), netip.MustParseAddr("1.1.1.1")); err != nil {
+		t.Fatal(err)
+	}
+	runtime, err := newGuardRuntime(testLaunch(t), c.clock, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer runtime.doh.Close()
+	client, _, _ := startControlFixture(t, c, func(*net.UnixConn) bool { return true })
+	client.turn = runtime.guard.controller.turn
+	var cursor atomic.Uint64
+	var flows sync.WaitGroup
+	for i := range 250 {
+		flows.Go(func() {
+			ctx, cancel := context.WithTimeout(t.Context(), wait.Deadline)
+			defer cancel()
+			resolution := Resolution{Name: fmt.Sprintf("host%d.services.example.com", i), Addresses: []netip.Addr{netip.AddrFrom4([4]byte{93, 184, 216, byte(i)})}, Expires: testBootNow().Add(time.Minute)}
+			if _, _, _, err := admitLease(ctx, nil, &cursor, resolution, 443, client.Admit); err != nil {
+				t.Errorf("flow %d: %v", i, err)
+			}
+		})
+	}
+	flows.Wait()
 }
