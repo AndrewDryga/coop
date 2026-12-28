@@ -1524,6 +1524,19 @@ echo '{"type":"turn.completed","usage":{"input_tokens":1,"output_tokens":1}}'`)
 	}
 }
 
+// The same stream without a reply has nothing for the lead, who must not get the events instead.
+func TestDelegateWrapperKeepsALongEventStreamWithoutAReply(t *testing.T) {
+	h := newDelegateHarness(t)
+	h.env = append(h.env, "COOP_DELEGATE_FAST_TARGETS=codex")
+	h.stub("codex", `printf '{"type":"item.completed","item":{"type":"command_execution","aggregated_output":"'
+dd if=/dev/zero bs=1048577 count=1 2>/dev/null | tr '\000' X
+printf '"}}\n'`)
+	out, code := h.run("fast", "task")
+	if code != 1 || !strings.Contains(out, "output exceeded 1048576 bytes") || len(out) > 4096 {
+		t.Fatalf("long task without a reply = exit %d, %d bytes of output, want the failure alone:\n%s", code, len(out), out[max(0, len(out)-4096):])
+	}
+}
+
 func TestDelegateWrapperTimesOutWithoutFallback(t *testing.T) {
 	h := newDelegateHarness(t)
 	calls := filepath.Join(h.dir, "calls")

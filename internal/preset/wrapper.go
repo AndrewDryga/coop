@@ -443,10 +443,10 @@ run_delegate_with_usage() {
 	fi
 	# A client's JSON events carry every command's output, so a long task passes the limit without
 	# saying much. The limit is for what the lead reads: the decoded reply, bounded by the caller, and
-	# stdout that did not decode, which would be shown as it is.
+	# stdout that decoded to nothing, which would be shown as it is.
 	raw_bytes=$(wc -c <"$raw" | tr -d '[:space:]')
 	if [ -f "$diagnostics_overflow" ] ||
-		{ [ "$decoded_ok" -ne 0 ] && [ "$raw_bytes" -gt "$delegate_stream_limit" ]; }; then
+		{ { [ "$decoded_ok" -ne 0 ] || [ ! -s "$decoded" ]; } && [ "$raw_bytes" -gt "$delegate_stream_limit" ]; }; then
 		: >"$overflow"
 		echo "[coop-delegate $role: provider output exceeded ${delegate_stream_limit} bytes]" >&2
 		return 1
