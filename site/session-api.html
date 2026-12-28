@@ -1464,7 +1464,8 @@ run in the provider&#39;s fast mode. Send one only to a worker advertising <code
 <p>A job can also include a version 1 <code>preset</code>. Its <code>name</code>, <code>lead_prompt</code> and ordered
 <code>roles</code> are frozen alongside the job&#39;s lead <code>targets</code>. Each role carries <code>name</code>,
 <code>mode</code>, <code>targets</code>, routing hints in <code>when</code>, and the contents of its <code>prompt</code>.
-Every target includes one explicit account. A read-only job can use consult or
+Every target includes one explicit account. The active lead and its roles must use the
+same account for a given provider, even for Codex. A read-only job can use consult or
 native roles. A delegate needs a writable job. The connector proves
 <code>job-preset:1</code> before a controller places one. To export a global preset, such as
 <code>~/.config/coop/presets/review/</code>, with its current prompts and default accounts:</p>
@@ -3265,6 +3266,8 @@ of yours. Push over HTTPS with a secret instead, as in
 <h3 id="controller-owned-model-access">Controller-owned model access</h3>
 <p>A job may set <code>model_credentials</code> to <code>controller</code>. The controller then keeps all
 provider keys and OAuth tokens and issues temporary proxy grants to the worker.
+A filtered job uses the accounts named in the job without requiring those sign-ins
+on the worker. If the model relay is unavailable, the worker refuses the job.
 The shipped Docker runner advertises <code>model-proxy:1</code> only when its session service
 has a model relay and runs on Linux with local Docker. The guard and worker host
 must share a Linux filesystem for their private Unix socket. A macOS controller

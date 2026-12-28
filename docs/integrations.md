@@ -76,7 +76,7 @@ from step 1 as `command`.
 ### Pick the provider, model and account
 
 To choose the provider, model, reasoning effort and account a session starts on, add a target to
-`args` in the form `<agent>[:<model>][/<effort>][@<account>]`. A preset goes in the same place:
+`args` in the form `<agent>[:<model>][/<effort>][+fast][@<account>]`. A preset goes in the same place:
 
 ```jsonc
 {
@@ -151,8 +151,10 @@ adapter in the box and passes ACP messages between the adapter and the editor ov
 | Antigravity | `agy acp` |
 | Grok | `grok agent stdio` |
 
-In a session started with `coop acp`, co:op mounts the repository at its real host path, so Zed's
-absolute file paths resolve in the box.
+In a session started with `coop acp`, co:op mounts a private copy of the repository at its
+real host path, so Zed's absolute file paths resolve in the box. Ordinary saves sync both ways,
+even after you stage a file. Your staged copy stays intact. See
+[your checkout and Git](box.md#your-checkout-and-git).
 
 Tool calls don't ask for permission. co:op approves them in every editor session, whatever the
 provider's settings say, and ignores the editor's permission `mode` setting. The box limits what
@@ -285,9 +287,9 @@ Then add a custom agent that opens it:
 }
 ```
 
-You review and merge the result on your computer without pushing the fork. Git-ignored files
-aren't copied into the fork, except those listed in `services.require_real_files`, but secrets
-already in Git history can remain.
+You review and merge the result on your computer without pushing the fork. The fork
+starts from your last commit and can also include [files your services need](forks.md#what-a-new-fork-gets).
+Secrets already in Git history can remain.
 
 The session starts the target the fork was created with, or the one it last switched to. To start
 another, add a target to `args`, as in `["fork", "perf", "acp", "claude:opus"]`.
@@ -700,7 +702,8 @@ If cleanup fails, co:op retries in the background, so a parked session alone doe
 its containers are gone. Companion repositories are read-only snapshots of exact pinned versions.
 
 With a new grant limited to the repository, the worker can push the exact candidate that was
-reviewed and open a draft PR. The model never receives the GitHub credential.
+reviewed and open a draft PR or [update an existing PR](session-api.md#update-a-persons-pr).
+The model never receives the GitHub credential.
 
 The [worker API reference](session-api.md) has the full detail, and its
 [Connect](session-api.md#connect) section has the worker command.
@@ -713,6 +716,7 @@ The [worker API reference](session-api.md) has the full detail, and its
 | --- | --- |
 | `coop sessions connect` | Connects this machine to a controller and starts the local service. |
 | `coop sessions doctor` | Checks that the service `connect` started is ready. `--json` prints the result as JSON. |
+| `coop sessions inspect` | Shows [worker and session diagnostics](session-api.md#worker-diagnostics) as JSON. |
 | `coop sessions check` | Shows whether this build can use the session data as it is. |
 | `coop sessions quiescence` | Shows queued and running work before a restart. |
 | `coop sessions compact` | Backs up session data and reduces its disk usage. |

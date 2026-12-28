@@ -430,7 +430,8 @@ npx skills add AndrewDryga/coop --skill coop
 This installs only the [skill](skills/coop/SKILL.md). Install the `coop` CLI and a
 [container runtime](https://coop.dryga.com/install.html#container-runtimes) separately.
 
-For a one-time setup, choose **Copy a setup prompt for my agent** in the Mac app.
+For a one-time setup, choose **Copy a setup prompt for your agent** in the Mac app
+before you commit the setup files.
 It includes the [setup guide](skills/coop/references/setup.md) and your choices.
 You can paste it into a coding agent without installing the skill.
 

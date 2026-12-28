@@ -7,8 +7,8 @@ license: MIT
 # co:op
 
 [co:op](https://coop.dryga.com) runs coding agents in containers with secret-file
-hiding and filtered networking. A direct run edits the project it mounts; use a
-fork when the user wants work kept out of their checkout.
+hiding and filtered networking. A direct run syncs ordinary edits with your checkout.
+Use a fork when the user wants work kept out of their checkout.
 
 This skill operates co:op in the user's project. It does not impose the co:op
 source repository's development rules, Make targets or release process.
@@ -50,8 +50,8 @@ coop run -- npm test
 ```
 
 Choose an interactive session for ongoing work, `-p` for one prompt, or `run --`
-for an ordinary command. Direct runs can change the mounted project. An agent
-started from this skill still needs a concrete task and acceptance criteria.
+for an ordinary command. An agent started from this skill still needs a
+concrete task and acceptance criteria.
 
 co:op consumes its own leading help and network options. To ask the underlying
 agent for help, pass `--`, for example `coop codex -- --help`. To resume, use
@@ -68,9 +68,9 @@ coop fork review parser --stat
 coop fork review parser
 ```
 
-An ordinary fork separates working files but can share Git object storage.
-`--isolated` creates independent Git storage and checks committed changes before
-publication. It is creation-only; an existing ordinary fork cannot be converted
+Both kinds of fork copy Git objects. An isolated fork has no Git remote and
+gets none of your later commits. co:op checks each commit before you merge it.
+`--isolated` is creation-only. An existing ordinary fork cannot be converted
 in place. Choose a new name when isolation is needed.
 
 Review the actual changes and check results. When merging is within the user's
@@ -94,10 +94,11 @@ coop tasks add "Add a health endpoint" \
   --subtask "Verify the response and run project checks"
 ```
 
-Loops drain their selected queues, including existing tasks. Without `--tasks`,
+By default, loops drain their selected queues, including existing tasks. Without `--tasks`,
 the selection comes from `COOP_TASKS` or the project's queues. Inspect that scope
 before launching; adding one task does not authorize working unrelated tasks.
-Use `--tasks <queue-path>` to select an authorized queue, not a single task.
+Use `--tasks <queue-path>` to select a queue. To select individual tasks, pass
+`--task <full-id>` once per task.
 
 `coop loop codex` works those queues in the current checkout. For background
 work in a separate copy, use a new fork and an explicit queue path:

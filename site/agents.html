@@ -260,9 +260,9 @@ it in the box at the same path. This page calls the copy a provider folder.</p>
 </tbody>
 </table></div></div>
 <p>co:op writes its defaults into a new provider folder once and doesn&#39;t overwrite your later
-changes. An ordinary fork shares its parent repository&#39;s provider folders. New isolated forks
-get separate folders. Existing isolated forks keep their original folders so you can resume
-older conversations. Unrelated repositories never share a folder.</p>
+changes. An ordinary fork shares its parent repository&#39;s provider folders.
+<a href="forks.html#isolated-write-forks">Isolated forks</a> get their own folders and keep their conversations
+when you reopen them. Unrelated repositories never share a folder.</p>
 <p>When a repository&#39;s folder is deleted, co:op removes its provider folders, with their conversation
 history, once the folder has been missing and the provider folders unused for 30 days. The
 editor-session links for that repository go with the last of them. A repository on a disk that
@@ -377,11 +377,12 @@ agent, or running another box on the same repository and account, can change sev
 <p>API keys and OAuth access and refresh tokens stay outside every box that runs an agent. Each run
 has a broker that adds the credentials to requests sent to the selected providers, and the host
 renews expiring credentials without stopping the run.</p>
-<p>All agents of one provider in a box share one account. Run agents that shouldn&#39;t share an account
+<p><a href="#fallback-ladders">Codex helpers</a> in a preset can use different accounts. All agents in the
+box can use the accounts you selected for the run. Run agents that shouldn&#39;t share access
 in separate boxes.</p>
 <h3 id="blast-radius">Blast radius</h3>
 <p>A compromised agent can read and change the history and settings in its provider folders, and it
-can use the selected account through the run&#39;s broker. A hook it adds to those settings runs
+can use the selected accounts through the run&#39;s broker. A hook it adds to those settings runs
 again in later boxes for the same repository and account. A separate folder for each repository
 doesn&#39;t protect that folder from the agent or limit what the agent spends with the provider.</p>
 <p>The agent can&#39;t reach another repository&#39;s provider folders. With open networking it can still
@@ -836,8 +837,8 @@ coop acp claude --peer codex
 </code></pre></div>
 <p>Repeat <code>--peer &lt;target&gt;</code> for each peer. Any of the four agents can be the lead or a peer, and the
 lead can ask several peers in parallel.</p>
-<p>A peer&#39;s target can set a model and effort but not an account, because a box uses one account
-for each provider. A peer of the lead&#39;s provider runs on the lead&#39;s account. Any other peer runs
+<p>A peer&#39;s target can set a model and effort but not an account.
+A peer of the lead&#39;s provider runs on the lead&#39;s account. Any other peer runs
 on its provider&#39;s default account:</p>
 <div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Second opinions code example" tabindex="0"><code class="language-bash">coop claude@work --peer claude:haiku   # Haiku, on the work account
 coop claude@work --peer codex/high     # on Codex&#39;s default account

@@ -361,8 +361,9 @@ The host can refresh credentials during a long run without restarting the client
 replacing an account stops the old run from using it. A fallback list can include both API-key and
 subscription accounts.
 
-The lead and the other agents in a box share one account per provider. Run agents in separate
-boxes if they shouldn't trust one another.
+A preset can give [Codex helpers](agents.md#fallback-ladders) different accounts. The agents
+in the box can use all the accounts selected for that run. Run agents in separate boxes if
+they shouldn't trust one another.
 
 Offline runs receive no provider keys and don't start a broker. Online runs use a private
 socket on Apple Container. On Docker they need an ordinary bridge or a project services
@@ -983,10 +984,15 @@ What the report shows depends on what co:op could record:
 
 ### Why a connection was blocked
 
-In the desktop app, open **Network → Blocked sites** and select a destination.
+In the desktop app, click a row in **Network → Connections**. **Blocked** means co:op
+refused the connection. **Failed** means co:op allowed it but the connection failed.
+The details include the method, port, redacted path and query names when available.
+Query values and request bodies stay private.
+
+Open **Network → Blocked sites** and select a destination.
 The list shows the attempts, which project made each one and why it failed.
-Choose **Create rule…** to see the suggested rule for a checkout and port.
-**Allow** saves it to that checkout and opens the access review.
+If co:op suggests a rule, check the destination and port. **Allow** saves the rule
+to that checkout and opens the access review. The rule takes effect only after you approve it.
 If the checkout is gone, you can still inspect the recorded attempts.
 
 `coop net blocked <host>` finds this project's newest run that blocked that host, groups its

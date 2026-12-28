@@ -1,8 +1,8 @@
 # Prepare a project for co:op
 
 co:op runs coding agents and commands in a container called a box. A direct
-run can edit the mounted checkout. A fork starts from committed files in a
-separate checkout. Setup prepares instructions, skills, task queues, Git checks
+run syncs ordinary edits back to your checkout. A fork starts from committed
+files in a separate checkout. Setup prepares instructions, skills, task queues, Git checks
 and sandbox settings. The proposal should explain what else the app needs.
 
 **First deliver a proposal and stop.** Work on the host in the requested folder.

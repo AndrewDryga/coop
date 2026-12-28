@@ -156,7 +156,7 @@
         <h2>The idea</h2>
         <p class="section-lead">An agent needs to edit files and run commands to finish a coding task. On your computer, those same permissions can let it read private keys, upload code or delete the wrong folder.</p>
         <p>That can happen by mistake. Models hallucinate and get confused, and there are regular reports of agents deleting a home folder or dropping a production database. It also happens during normal work: everything an agent reads, your SSH key included, goes to your model provider, which may store it or train a future model on it under terms that can change. And an attacker can make it happen on purpose. Coding agents are now a common target for prompt injection and supply chain attacks, and a prompt-injected agent will send your key wherever the attacker asks.</p>
-        <p>co:op reduces all three risks by limiting the files and network destinations the agent can reach. It runs the agent in a box: a disposable container with your project mounted inside. Your home folder, SSH keys, cloud credentials and other projects are not mounted into the box. Known secret files in the project, such as <code>.env</code> files and private keys, appear empty to the agent.</p>
+        <p>co:op reduces all three risks by limiting the files and network destinations the agent can reach. It runs the agent in a box: a disposable container with a private copy of your project. Your home folder, SSH keys, cloud credentials and other projects are not mounted into the box. Known secret files in the project, such as <code>.env</code> files and private keys, stay hidden from the agent.</p>
         <p>On top of these protections, co:op builds <a href="#run">interactive sessions</a>, <a href="#forks">forks</a>, <a href="#loop">loops</a>, <a href="#presets">presets</a> and an <a href="#editors">ACP server</a> for editors.</p>
       </section>
 
@@ -186,7 +186,7 @@
         <ul class="cmds" role="list">
           <li><code data-copy-source><span class="k">coop</span> claude -- --help</code><span class="cmd-note"># Claude Code's own help</span></li>
         </ul>
-        <p>By default the box mounts your project folder, so you, your editor and the agent see the same files and each other's changes as they happen. For a bigger or riskier change, a <a href="#forks">fork</a> can do the work in its own copy of the repo while you keep working.</p>
+        <p>Ordinary saves sync both ways, so you see the agent’s edits in your editor as it works. co:op checks <a href="box.html#your-checkout-and-git">Git changes</a> before bringing them back. For a bigger or riskier change, a <a href="#forks">fork</a> can do the work in its own copy of the repo while you keep working.</p>
         <p>For a step-by-step first run, follow the guide for <a href="claude-code-sandbox.html">Claude Code</a>, <a href="codex-sandbox.html">Codex CLI</a>, <a href="antigravity-cli-sandbox.html">Antigravity CLI</a> or <a href="grok-cli-sandbox.html">Grok CLI</a>, or the <a href="sandbox-guide.html">general sandbox walkthrough</a>.</p>
       </section>
 
@@ -213,7 +213,7 @@
 
       <section class="doc-section" id="sandbox">
         <h2>The sandbox</h2>
-        <p class="section-lead">co:op mounts your repo into the box at the same path it has on your computer. Next to it, the box gets only what the agent needs: its settings, memory and conversations for this repo, and a cache that keeps downloaded dependencies between runs.</p>
+        <p class="section-lead">co:op mounts a private copy of your repo into the box at the same path it has on your computer. Next to it, the box gets only what the agent needs: its settings, memory and conversations for this repo, and a cache that keeps downloaded dependencies between runs.</p>
         <p>Everything else stays outside: your home folder, your SSH keys and SSH agent, your other projects and their conversations. The keys and tokens the agent works with stay outside too. co:op uses them for the agent, so the real values never enter the box:</p>
         <ul>
           <li>Your model account: a broker outside the box adds your API key or sign-in token to the agent's requests to its provider, and renews it without stopping the run.</li>
@@ -222,7 +222,7 @@
         </ul>
         <h3>Your Git identity, not the box's</h3>
         <p>The agent commits under your name and email. It can't sign commits, because your signing key stays on your computer.</p>
-        <p>If you sign your commits (<code>commit.gpgsign=true</code>), co:op signs the agent's commits for you: when an interactive run ends, after each task in a loop and when you merge a fork. Editor sessions are the exception: run <code>coop sign</code> before you push.</p>
+        <p>If you set <code>commit.gpgsign=true</code> in your global Git config, co:op signs the agent's commits when it brings them back from a terminal or editor session, after each task in a loop and when you merge a fork.</p>
         <p class="doc-more"><a href="box.html">Files, images and services<span class="go" aria-hidden="true">→</span></a></p>
       </section>
 
@@ -230,7 +230,7 @@
         <h2>Hiding secrets</h2>
         <p class="section-lead">Your model account, your app's API tokens, your SSH keys and your signing key never enter the box. Your repo does, and repos hold secrets of their own: <code>.env</code> files, private keys, live API tokens. By default, co:op hides common secret files from the agent. You can list more for it to hide, and <code>coop secrets find</code> helps you find them.</p>
         <h3>Secret files</h3>
-        <p>In the box, a secret file or folder is either empty and read-only, or refuses access with <code>Permission denied</code>, depending on <a href="secrets.html#how-hiding-works">how co:op hides files</a> on your system. The built-in list includes <code>.env</code>, <code>*.pem</code>, <code>*.tfvars</code>, <code>secrets/</code>, <code>.ssh</code> and other common secret files. The agent can see that these files exist, but can't read or change what's in them. Templates ending in <code>.example</code>, <code>.sample</code> or <code>.template</code> stay visible, so the agent can still learn how your configuration works.</p>
+        <p>In the box, a secret file or folder can be missing, empty and read-only, or return <code>Permission denied</code>, depending on <a href="secrets.html#how-hiding-works">how co:op hides files</a> on your system. The built-in list includes <code>.env</code>, <code>*.pem</code>, <code>*.tfvars</code>, <code>secrets/</code>, <code>.ssh</code> and other common secret files. Configuration templates ending in <code>.example</code>, <code>.sample</code> or <code>.template</code> stay visible, so the agent can still learn how your configuration works. Private keys like <code>id_rsa.example</code> stay hidden.</p>
         <p>The built-in list can't know where <em>your</em> repo keeps its own secrets, like live keys in <code>config/stripe.live.json</code>. List those in a <code>.coopignore</code> file at the repo root, one pattern per line, and co:op hides them the same way:</p>
         <div class="code-file">
           <p class="code-file-name">.coopignore</p>
@@ -242,7 +242,7 @@ config/stripe.live.json
 <span class="t whole"># a folder, hidden whole</span>
 vault/</pre>
         </div>
-        <p class="callout callout-warn"><strong><code>.gitignore</code> doesn't hide files from the agent.</strong> It only controls Git. A Git-ignored file such as <code>serviceAccount.json</code> is still readable in the box unless <code>.coopignore</code> or the built-in list covers it.</p>
+        <p class="callout callout-warn">co:op hides <a href="box.html#local-editor-settings">Git-ignored dotfiles and ignored files inside dot folders</a>. An ordinary Git-ignored file such as <code>serviceAccount.json</code> can still be readable. Add it to <code>.coopignore</code> to hide it.</p>
         <h3>Secrets inside your code</h3>
         <p>A token pasted into a source file stays readable, because co:op can't hide it without hiding your code. <code>coop secrets find</code> scans the files you would commit for known provider tokens and for long random values assigned to variables like <code>API_KEY</code> or <code>PASSWORD</code>, and reports each one as <code>file:line</code>:</p>
         <!-- gen_site: secrets-find --><figure class="window" aria-label="coop secrets find reports an OpenAI API key in a source file, says how to remove it, and how to mark a false positive"><p class="window-bar" aria-hidden="true"><span class="window-dots"><i></i><i></i><i></i></span>coop secrets find</p><pre><code><span class="line cmdline"><span class="path">~/code/shop</span> <span class="prompt">$ </span><span data-copy-source>coop secrets find</span></span><span class="line"><span class="fail">✗</span> 1 possible secret found</span><span class="line"></span><span class="line">  config/client.go:12</span><span class="line">    OpenAI API key</span><span class="line"></span><span class="line">Remove real secrets from files you intend to commit.</span><span class="line">If this is a false positive, add this entry to .coopsecretsignore</span><span class="line">and replace &lt;reason&gt; with an explanation:</span><span class="line"></span><span class="line">  <span class="dim"># config/client.go — OpenAI API key</span></span><span class="line hash">  fp-v1:b2758b3a796f81888b6f896f9c420ee855608fdcb828dfc2b83f736768171a6c <span class="dim"># &lt;reason&gt;</span></span></code></pre></figure><!-- /gen_site -->
@@ -306,7 +306,7 @@ box:
         <h2>Toolchain and services</h2>
         <p class="section-lead">The box starts with the agents and a few basic tools. A Go service, for example, also needs Go and a Postgres database to run its tests. Without them, the agent can't check its work, or it installs everything again on every run. So build your language tools into the project's image, and run databases as separate services.</p>
         <p>If your repo has an asdf <code>.tool-versions</code> file, <code>coop init</code> writes an <code>.agent/Dockerfile</code> that installs those exact versions. Otherwise, write your own. After you change the Dockerfile or <code>.tool-versions</code>, run <code>coop build</code>.</p>
-        <p>Databases and caches run as project services, each in its own container, separate from the box. <code>coop init</code> offers to add Postgres and Redis, or you can add them directly with <code>coop init --services postgres,redis</code>. After that:</p>
+        <p>Databases and caches run as project services, each in its own container, separate from the box. <code>coop init</code> offers to add Postgres, Redis and <a href="box.html#project-services">other services</a>. You can add Postgres and Redis directly with <code>coop init --services postgres,redis</code>. After that:</p>
         <ul class="cmds" role="list">
           <li><code data-copy-source><span class="k">coop</span> up</code><span class="cmd-note"># start and wait until healthy</span></li>
           <li><code data-copy-source><span class="k">coop</span> claude</code><span class="cmd-note"># reach them at db and redis</span></li>
@@ -435,18 +435,18 @@ OPENAI_API_KEY</pre>
           <p class="code-file-name">preset.yaml</p>
           <pre class="code" data-copy-source>
 lead:
-  agent: [claude:claude-opus-5-5, claude:claude-fable-5-1@work]
+  agent: [claude:claude-opus-5-6, claude:claude-fable-5-2@work]
 roles:
   thinker:                         <span class="t"># thinks in the lead's session</span>
     mode: native
-    agent: claude:claude-fable-5-1 <span class="t"># a coop-thinker subagent</span>
+    agent: claude:claude-fable-5-2 <span class="t"># a coop-thinker subagent</span>
     prompt: roles/thinker.md
   critic:                          <span class="t"># read-only cross-vendor review</span>
     mode: consult
     agent: [codex:gpt-6-astra, grok:grok-4.5]
   fast:                            <span class="t"># cheap work that edits files</span>
     mode: delegate
-    agent: [antigravity:gemini-3.8-flash, codex:gpt-6-luna]</pre>
+    agent: [antigravity:gemini-4-hydrogen, codex:gpt-6-luna]</pre>
         </div>
         <div class="why">
           <span class="why-label">What co:op generates from it</span>
@@ -525,15 +525,15 @@ roles:
       <section class="doc-section" id="forks">
         <h2>Forks</h2>
         <p class="section-lead">A fork gives the agent its own copy of your repo. You review its work like a pull request and decide what to merge.</p>
-        <p>A fork is a temporary local clone of your repo, and its <code>origin</code> is your local project, not a remote server, so a <code>git push</code> from the fork can’t reach GitHub or wherever you host the code. It starts from your last commit, so uncommitted and Git-ignored files, secrets included, aren't copied into it. Secrets already in Git history are.</p>
+        <p>A fork is a temporary local clone of your repo. An ordinary fork’s <code>origin</code> is your local project. The fork starts from your last commit. Apart from <a href="forks.html#what-a-new-fork-gets">files your services need</a>, uncommitted and Git-ignored files stay behind. Secrets already in Git history are copied.</p>
         <div class="why">
           <span class="why-label">When to use a fork</span>
-          <p>Use a fork for a larger change, or to try several approaches, without changing the files in your own checkout. A normal fork shares some Git storage with your repo; for stronger separation, use an <a href="forks.html#isolated-write-forks">isolated fork</a>.</p>
+          <p>Use a fork for a larger change, or to try several approaches, without changing the files in your own checkout. An <a href="forks.html#isolated-write-forks">isolated fork</a> has no Git remote and gets none of your later commits.</p>
         </div>
-        <p><code>coop fork review</code> shows the fork’s commits and changed files. <code>coop fork merge</code> rebases them onto your current branch. It does this on your computer, so co:op can sign them with your key:</p>
+        <p><code>coop fork review api</code> shows the commits and changed files in the <code>api</code> fork. <code>coop fork merge api</code> rebases them onto your current branch. It does this on your computer, so co:op can sign them with your key:</p>
         <!-- gen_site: fork --><figure class="window scene-replay scene-fork" data-scene="fork" aria-label="coop fork: a fork works in the background, shows as ready to merge, is reviewed like a pull request and merged after the project checks"><p class="window-bar" aria-hidden="true"><span class="window-dots"><i></i><i></i><i></i></span>coop fork</p><pre><code><span class="line cmdline" data-beat="0"><span class="path">~/code/shop</span> <span class="prompt">$ </span>coop fork api codex --loop -d</span><span class="line" data-beat="1">Creating fork: api</span><span class="line" data-beat="1"></span><span class="line" data-beat="1">  /Users/you/code/shop-forks/api</span><span class="line" data-beat="2"><span class="ok">✓</span> Started fork api in the background</span><span class="line" data-beat="2"></span><span class="line" data-beat="2">  Agent: codex</span><span class="line" data-beat="2">  Logs:  coop fork logs api --follow</span><span class="line" data-beat="2">  Stop:  coop fork stop api</span><span class="line" data-beat="3"></span><span class="line cmdline" data-beat="3"><span class="path">~/code/shop</span> <span class="prompt">$ </span>coop fork ls</span><span class="line" data-beat="4">Forks</span><span class="line" data-beat="4"></span><span class="line" data-beat="4">  <span class="strong">api</span> · ready to merge · updated 4 minutes ago</span><span class="line" data-beat="4">    Agent: codex</span><span class="line" data-beat="4">    Branch: api</span><span class="line" data-beat="4">    Tasks: 1 ready to merge</span><span class="line" data-beat="4">    Changes: +88 −6</span><span class="line" data-beat="4"></span><span class="line" data-beat="4">Review a fork: coop fork review &lt;name&gt;</span><span class="line" data-beat="5"></span><span class="line cmdline" data-beat="5"><span class="path">~/code/shop</span> <span class="prompt">$ </span>coop fork review api --stat</span><span class="line" data-beat="6">Changes in fork api</span><span class="line" data-beat="6">  Into: main</span><span class="line" data-beat="6">  2 commits · 3 files · +88 −6</span><span class="line" data-beat="6"></span><span class="line" data-beat="6">Commits</span><span class="line" data-beat="6">  9c41e2a webhook: verify Stripe signatures</span><span class="line" data-beat="6">  3a7f0db webhook: dedupe replayed events by id</span><span class="line" data-beat="6"></span><span class="line" data-beat="6">Files</span><span class="line" data-beat="6">  code:</span><span class="line" data-beat="6">    M  src/webhook/handler.ts  +40 -6</span><span class="line" data-beat="6">    A  src/webhook/verify.ts  +24 -0</span><span class="line" data-beat="6">  tests:</span><span class="line" data-beat="6">    A  tests/webhook.test.ts  +24 -0</span><span class="line" data-beat="6"></span><span class="line" data-beat="6">Project checks will run when you merge.</span><span class="line" data-beat="7"></span><span class="line cmdline" data-beat="7"><span class="path">~/code/shop</span> <span class="prompt">$ </span>coop fork merge api</span><span class="line" data-beat="8">Merge fork api into main</span><span class="line" data-beat="8">  2 commits · +88 −6</span><span class="line" data-beat="8"></span><span class="line" data-beat="8">Merge these commits? [Y/n] y</span><span class="line" data-beat="9">Rebasing onto main</span><span class="line" data-beat="9">Running project checks</span><span class="line" data-beat="9">  Running: npm test</span><span class="line" data-beat="10"></span><span class="line" data-beat="10"><span class="ok">✓</span> Merged fork api into main</span></code></pre></figure><!-- /gen_site -->
-        <p>To run your checks before every merge, set <code>gate:</code> in <code>.agent/project.yaml</code>, for example <code>gate: make check</code>. The check runs in the box on the rebased code, and if it fails, nothing is merged. To run it while you review, use <code>coop fork review --gate</code>.</p>
-        <p>The merge also stops when the fork’s changes include something risky: what looks like a secret, a file over 5 MiB, or a file that runs on your computer, like a Git hook, <code>.envrc</code>, editor or agent settings, a Compose file, a Dockerfile, CI config or a new npm install script. Review it, then merge with <code>--force</code>; the checks still run.</p>
+        <p>To run your checks before every merge, set <code>gate:</code> in <code>.agent/project.yaml</code>, for example <code>gate: make check</code>. The check runs in the box on the rebased code, and if it fails, nothing is merged. To run it while you review, use <code>coop fork review api --gate</code>.</p>
+        <p>The merge also stops when the fork’s changes include something risky: what looks like a secret, a file over 5 MiB, or a file that runs on your computer, like a Git hook, <code>.envrc</code>, editor or agent settings, a Compose file, a Dockerfile, CI config or a new npm install script. For an ordinary fork, review the finding before you pass <code>--force</code>. The checks still run. An isolated fork refuses <code>--force</code>.</p>
         <div class="why">
           <span class="why-label">Why not a Git worktree</span>
           <p>A worktree shares your repo’s Git folder, so an agent working in one could change your branches, hooks and Git config. A fork has its own, and you merge its work with <code>coop fork merge</code>, after review and your checks.</p>
@@ -634,9 +634,9 @@ roles:
         <p>Set the model, effort and account in <code>args</code>, as a target like <code>claude:opus/xhigh@work</code>, rather than in the editor’s own options. The editor’s menus start on that target, and you can still switch from there.</p>
         <p>co:op adds these to the editor session:</p>
         <ul>
-          <li>A plain session’s toolbar has Preset, Provider and Account menus. With a preset, it shows only the Preset menu.</li>
+          <li>A plain session’s toolbar shows Preset, Provider and Account menus when you have a choice. With a preset, it shows only the Preset menu.</li>
           <li>Switching accounts, or models of one provider, keeps the conversation. Switching providers starts a new session with the earlier messages and a one-line note for each tool call.</li>
-          <li>At a usage limit, co:op moves to your next signed-in account and sends your prompt again, or waits for the nearest reset if every account is at its limit.</li>
+          <li>At a usage limit, co:op tries the next account or target in your fallback list and sends your prompt again. If you pinned one account, co:op waits for its limit to reset.</li>
           <li>When the box restarts, after <code>coop build</code>, <code>coop update</code> or running out of memory, your editor stays connected.</li>
         </ul>
         <p class="callout">The agent’s permission prompts stay off, just as in a terminal run. ACP lets an agent ask the editor to read files, write files or run commands on your computer. co:op refuses those requests in every editor session, so the agent stays in the box. See <a href="integrations.html#files-and-terminals-on-your-computer">files and terminals on your computer</a>.</p>
@@ -647,7 +647,7 @@ roles:
       <section class="doc-section" id="remote-sessions">
         <h2>Remote sessions</h2>
         <p class="section-lead">co:op can run as a worker for another system. A controller sends it jobs, and co:op runs the agent for each one.</p>
-        <p>The worker connects out over TLS to the controller, which sends each job’s repository, models, network access and limits. co:op fetches the code and runs the agent. Model credentials and the worker’s own state stay on its machine. The worker needs Git, Git LFS and a container runtime:</p>
+        <p>The worker connects out over TLS to the controller, which sends each job’s repository, models, network access and limits. co:op fetches the code and runs the agent. Model credentials stay on the worker or with the <a href="session-api.html#controller-owned-model-access">controller</a>. The worker keeps its own state. The worker needs Git, Git LFS and a container runtime:</p>
         <ul class="cmds" role="list">
           <li><code data-copy-source><span class="k">coop</span> sessions connect --controller &lt;url&gt; --token-file &lt;path&gt;</code></li>
         </ul>
@@ -788,7 +788,7 @@ roles:
             </tr>
             <tr>
               <td>"permission denied" writing <code>~/.cache</code> or build caches</td>
-              <td>Check who owns the cache volume: <code>coop-cache</code> for the default user, or <code>coop-cache-&lt;uid&gt;-&lt;gid&gt;</code> on Linux (see <code>id -u</code> and <code>id -g</code>). If it has the wrong owner, save anything useful, remove only that idle volume, then run <code>coop build</code>. Never loosen your credential folder's permissions.</td>
+              <td>On Docker, find the project’s cache volume from the project root with <code>docker volume ls --filter "label=coop.cache.checkout=$(pwd -P)"</code>. If it has the wrong owner, save anything useful, remove only that idle volume, then start a new box. Never loosen your credential folder's permissions.</td>
             </tr>
             <tr>
               <td><code>go</code> or <code>gofmt</code>: "No version is set for command go"</td>
@@ -804,7 +804,7 @@ roles:
             </tr>
             <tr>
               <td>A merge refuses</td>
-              <td>Commit or stash a dirty tree first. If the policy flagged a secret or a large file, review it, then pass <code>--force</code>. Without a terminal, pass <code>--yes</code>. If the gate failed on the rebased tree, your branch is untouched: fix the fork and run the merge again.</td>
+              <td>Commit or stash a dirty tree first. If the policy flagged a secret or a large file, review it. Only an ordinary fork accepts <code>--force</code>. Without a terminal, pass <code>--yes</code>. If the gate failed on the rebased tree, your branch is untouched: fix the fork and run the merge again.</td>
             </tr>
             <tr>
               <td>Zed can't find the agent</td>

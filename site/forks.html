@@ -147,9 +147,10 @@ especially for repositories with large histories.</p>
 co:op separates those files in the managed fork. It keeps staged changes and local
 edits in place. If there is too little space, free some disk space and retry the
 command. Completed copies are reused.</p>
-<p>A fork&#39;s <code>origin</code> is your local project, not a remote server, so a <code>git push</code> from the fork can&#39;t
-reach GitHub or wherever you host the code. The fork starts from your last commit, so uncommitted
-and Git-ignored files aren&#39;t copied into it. Secrets already in Git history are.</p>
+<p>An ordinary fork&#39;s <code>origin</code> is your local project, so a <code>git push</code> to <code>origin</code> doesn&#39;t reach
+GitHub or wherever you host the code. The fork starts from your last commit. Apart from
+<a href="#what-a-new-fork-gets">files your services need</a>, uncommitted and Git-ignored files stay behind.
+Secrets already in Git history are copied.</p>
 <p><code>coop init</code> commits nothing, so a fork made right after setup starts without <code>AGENTS.md</code>, the
 skills and the other files setup wrote. Commit them before the first fork:</p>
 <div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Overview code example" tabindex="0"><code class="language-bash">coop init --commit  # lists the setup files that aren&#39;t committed, then asks
@@ -192,7 +193,7 @@ introduction to the workflow.</p>
 <p>An ordinary fork keeps the agent&#39;s edits out of your checkout while it works, but you still need to
 trust what it writes. Git or editor settings the agent writes can run code when you open the
 fork on your computer. Use
-<a href="#isolated-write-forks"><code>--isolated</code></a> to give the fork its own Git storage and to have co:op check
+<a href="#isolated-write-forks"><code>--isolated</code></a> to keep later commits out of the fork and have co:op check
 its commits before they enter your checkout.</p>
 </section><section class="doc-section reference-section" id="what-a-new-fork-gets"><h2>What a new fork gets</h2>
 <p>A new fork inherits your Git identity, signing-key setting and global Git ignore file. co:op also
@@ -205,7 +206,8 @@ Reopening the fork leaves them unchanged, and co:op keeps a file the fork alread
 <li>network approvals</li>
 <li>service approvals</li>
 <li>project-build approvals</li>
-<li>file approvals from <code>coop approve --case-exposure</code></li>
+<li>file approvals from <code>coop approve --case-exposure</code> and <a href="box.html#local-editor-settings"><code>coop approve --share-file</code></a></li>
+<li><a href="agents.html#accounts-selected-by-a-project">accounts selected by the project</a> and <a href="box.html#private-folders-boxprivate">private folder settings</a></li>
 <li><a href="box.html#using-another-projects-dev-server"><code>uses:</code></a> and <a href="integrations.html#project-mcp-servers"><code>mcp:</code></a> approvals, with
 your <code>coop uses set</code> answers</li>
 </ul>
@@ -238,10 +240,13 @@ checks pass on the rebased work. Groups merge one at a time. If files
 conflict, the fork&#39;s agent gets one attempt to resolve them in its own checkout.
 The result goes through review and project checks again. An unresolved or
 second conflict, a failed check or a request for permission leaves the fork for you.
-The command keeps the fork and never pushes. Use the same mode in a terminal
-with a new fork name and one or more selected tasks.</p>
+The command keeps the fork and never pushes.</p>
+<p>Before you start, commit the project setup and <a href="#run-your-checks-before-a-merge">set up your checks</a>.
+Check out the branch you want to merge into and commit or set aside any changes to tracked files.
+In a terminal, use a new fork name and repeat <code>--task</code> for each Todo task you want to include.</p>
 <div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Automatic forks code example" tabindex="0"><code class="language-sh">coop fork cleanup codex --auto-merge --task 2026-12-27-cleanup
 </code></pre></div>
+<p><code>--auto-merge</code> runs an ordinary fork in the foreground with the project&#39;s approved network settings.</p>
 </section><section class="doc-section reference-section" id="run-the-task-queue-in-a-fork"><h2>Run the task queue in a fork</h2>
 <p>With <code>--loop</code>, a fork works through your task queue unattended:</p>
 <div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Run the task queue in a fork code example" tabindex="0"><code class="language-bash">coop fork api codex --loop -d   # work the queue in the background
@@ -267,7 +272,7 @@ coop fork logs api --task &lt;id&gt;  # only that task&#39;s attempts
 </tr>
 <tr>
 <td><code>--task &lt;id&gt;</code></td>
-<td>Takes only this project task. Repeat it for more; they are taken in the order given. With <code>--stop-after-review</code>, the fork stops after that task.</td>
+<td>Takes only the project task with this full ID. Repeat it for more; they are taken in the order given. With <code>--stop-after-review</code>, the fork stops after that task.</td>
 </tr>
 <tr>
 <td><code>--stop-after-review</code></td>
@@ -1190,8 +1195,8 @@ while your branch is at the commit where the merge found the problem. Once you c
 because you rewrote your branch and it no longer has the commit the fork started from,
 <code>coop fork ls</code> shows the fork as not mergeable and <code>coop fork merge &lt;name&gt;</code> gives the reason. Don&#39;t
 cherry-pick an isolated fork&#39;s commits into your checkout, because that skips the checks co:op runs
-on them. Don&#39;t redo untrusted work in an ordinary fork either, because an ordinary fork shares Git
-storage with your checkout.</p>
+on them. Don&#39;t redo untrusted work in an ordinary fork either. It can fetch later
+commits from your project and shares its <a href="#storage-you-share-with-the-fork">download cache</a>.</p>
 <h3 id="shallow-checkouts">Shallow checkouts</h3>
 <p>A shallow checkout needs its full history before its forks can run a loop or merge. co:op reads a
 fork&#39;s whole history to check its work, and a shallow clone lacks the oldest commits. A fork loop

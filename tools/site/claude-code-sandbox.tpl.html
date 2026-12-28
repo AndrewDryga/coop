@@ -198,7 +198,7 @@ wc: .env.coop-demo: Permission denied
 </div>
 </div>
 
-<p>The sandbox can read <code>README.md</code>, but co:op blocks access to the secret or shows it as an empty file.</p>
+<p>The sandbox can read <code>README.md</code>, but co:op blocks access to the secret or shows it as an empty file. In a private checkout, <code>wc</code> can also report <code>No such file or directory</code>.</p>
 <p>If you ask Claude to run the command itself, Claude refuses. <code>coop init</code> adds a rule for <code>.env</code> files to the project’s Claude Code settings, and Claude applies it before the command starts. The <code>!</code> skips that rule, so this result comes from co:op.</p>
 <p>Files matching <code>.env.*</code> are protected automatically. To hide other files or folders, add them to <a href="secrets.html#your-own-paths-coopignore">.coopignore</a>.</p>
 <p>co:op also hides <code>.ssh</code> folders in your project and keeps your computer’s SSH keys outside the sandbox. See <a href="secrets.html#ssh-keys-and-agent-forwarding">SSH keys and agent forwarding</a> before adding private Git or server access.</p>
@@ -380,7 +380,7 @@ git diff &quot;$coop_review_base&quot;</code></li></ul>
 </div></details>
 <p>Ready to use your own project? <a href="sandbox-guide.html">Set up its tools, secrets and network access</a>, then choose where Claude should work.</p>
 <ul>
-  <li><code>coop claude</code> edits your current checkout. You’ll see changes in your editor as Claude makes them.</li>
+  <li><code>coop claude</code> syncs ordinary edits back to your checkout. You’ll see changes in your editor as Claude makes them.</li>
   <li><code>coop fork research claude --isolated</code> starts Claude in a separate copy with its own Git storage. The copy includes committed history. <a href="forks.html#isolated-write-forks">Review the changes before merging</a>.</li>
 </ul>
 <p>For longer jobs, the <a href="overnight-guide.html">overnight walkthrough</a> shows how to run a task queue. You can delete the test project at <code>$coop_demo_dir</code> when you’re finished. This does not sign you out.</p>

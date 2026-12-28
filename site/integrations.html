@@ -200,7 +200,7 @@ agent panel, use Add Custom Agent, or edit <code>settings.json</code>:</li>
 from step 1 as <code>command</code>.</p>
 <h3 id="pick-the-provider-model-and-account">Pick the provider, model and account</h3>
 <p>To choose the provider, model, reasoning effort and account a session starts on, add a target to
-<code>args</code> in the form <code>&lt;agent&gt;[:&lt;model&gt;][/&lt;effort&gt;][@&lt;account&gt;]</code>. A preset goes in the same place:</p>
+<code>args</code> in the form <code>&lt;agent&gt;[:&lt;model&gt;][/&lt;effort&gt;][+fast][@&lt;account&gt;]</code>. A preset goes in the same place:</p>
 <div class="reference-code-frame"><pre class="code" role="region" aria-label="Pick the provider, model and account code example" tabindex="0"><code class="language-jsonc">{
   &#34;agent_servers&#34;: {
     &#34;coop · opus at work&#34;: {
@@ -299,8 +299,10 @@ adapter in the box and passes ACP messages between the adapter and the editor ov
 </tr>
 </tbody>
 </table></div></div>
-<p>In a session started with <code>coop acp</code>, co:op mounts the repository at its real host path, so Zed&#39;s
-absolute file paths resolve in the box.</p>
+<p>In a session started with <code>coop acp</code>, co:op mounts a private copy of the repository at its
+real host path, so Zed&#39;s absolute file paths resolve in the box. Ordinary saves sync both ways,
+even after you stage a file. Your staged copy stays intact. See
+<a href="box.html#your-checkout-and-git">your checkout and Git</a>.</p>
 <p>Tool calls don&#39;t ask for permission. co:op approves them in every editor session, whatever the
 provider&#39;s settings say, and ignores the editor&#39;s permission <code>mode</code> setting. The box limits what
 those calls can reach, and co:op refuses an agent&#39;s requests for
@@ -417,9 +419,9 @@ Create the fork first:</p>
   }
 }
 </code></pre></div>
-<p>You review and merge the result on your computer without pushing the fork. Git-ignored files
-aren&#39;t copied into the fork, except those listed in <code>services.require_real_files</code>, but secrets
-already in Git history can remain.</p>
+<p>You review and merge the result on your computer without pushing the fork. The fork
+starts from your last commit and can also include <a href="forks.html#what-a-new-fork-gets">files your services need</a>.
+Secrets already in Git history can remain.</p>
 <p>The session starts the target the fork was created with, or the one it last switched to. To start
 another, add a target to <code>args</code>, as in <code>[&#34;fork&#34;, &#34;perf&#34;, &#34;acp&#34;, &#34;claude:opus&#34;]</code>.</p>
 <p>Add this custom agent with the parent project open in Zed, and co:op maps that directory to the
@@ -828,7 +830,8 @@ listen on TCP and isn&#39;t reachable from a box.</p>
 If cleanup fails, co:op retries in the background, so a parked session alone doesn&#39;t confirm that
 its containers are gone. Companion repositories are read-only snapshots of exact pinned versions.</p>
 <p>With a new grant limited to the repository, the worker can push the exact candidate that was
-reviewed and open a draft PR. The model never receives the GitHub credential.</p>
+reviewed and open a draft PR or <a href="session-api.html#update-a-persons-pr">update an existing PR</a>.
+The model never receives the GitHub credential.</p>
 <p>The <a href="session-api.html">worker API reference</a> has the full detail, and its
 <a href="session-api.html#connect">Connect</a> section has the worker command.</p>
 <h3 id="maintain-a-worker">Maintain a worker</h3>
@@ -848,6 +851,10 @@ reviewed and open a draft PR. The model never receives the GitHub credential.</p
 <tr>
 <td><code>coop sessions doctor</code></td>
 <td>Checks that the service <code>connect</code> started is ready. <code>--json</code> prints the result as JSON.</td>
+</tr>
+<tr>
+<td><code>coop sessions inspect</code></td>
+<td>Shows <a href="session-api.html#worker-diagnostics">worker and session diagnostics</a> as JSON.</td>
 </tr>
 <tr>
 <td><code>coop sessions check</code></td>

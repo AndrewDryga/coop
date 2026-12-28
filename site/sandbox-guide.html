@@ -148,7 +148,7 @@
               <li><code data-copy-source>git status --short</code></li>
               <li><code data-copy-source>coop init</code></li>
             </ul>
-<p>Review or commit any changes you already have so you can tell them apart from the agent’s work. To work in a separate copy, follow the <a href="overnight-guide.html#isolate">fork workflow</a> before starting the agent.</p>
+<p>Review or commit any changes you already have so you can tell them apart from the agent’s work. To review edits before they reach your checkout, follow the <a href="overnight-guide.html#isolate">fork workflow</a> before starting the agent.</p>
 <p><code>coop init</code> may ask which languages and services this project uses. Press Enter to skip a question. A new project uses filtered networking. co:op keeps any existing project settings, so read <code>.agent/project.yaml</code> and the generated instructions to check how your project is configured.</p>
           </section><section class="doc-section guide-section" id="files">
             <h2><span class="guide-step" aria-hidden="true">03</span>Decide what the agent can read</h2>
@@ -162,7 +162,7 @@
 <div class="code-file"><p class="code-file-name">.coopignore · example additions</p><pre class="code" data-copy-source>
 private-notes/
 customer-export.csv</pre></div>
-<p><code>.coopignore</code> hides files when the agent starts. Git ignore rules do not. Hiding a file does not remove it from Git or dismiss a scanner finding. Restart the agent after changing which files should be hidden.</p>
+<p><code>.coopignore</code> hides files when the agent starts. Git-ignored dotfiles and ignored files inside dot folders stay private by default. Other ignored files can still be readable. Hiding a file does not remove it from Git or dismiss a scanner finding. Restart the agent after changing which files should be hidden.</p>
 <p>If you have checked a finding and confirmed it is a false positive, add the exact entry and reason the scanner requests to <code>.coopsecretsignore</code>.</p>
 <div class="guide-checkpoint"><p class="guide-label">The boundary to remember</p><p>Visible project files and anything you put in a prompt may be sent to the allowed AI provider. Include only the data this task needs.</p></div>
           </section><section class="doc-section guide-section" id="network">

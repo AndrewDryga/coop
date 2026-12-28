@@ -97,7 +97,7 @@ coop loop claude --preflight    # first unblock answered tasks
 | Option | What it does |
 |---|---|
 | `--max-tasks <n>` | Pauses after `n` tasks finish or become blocked, before the final review. |
-| `--task <id>` | Works only this task, then pauses as `--max-tasks` does. Repeat it for more; they run in the order given. The task must be in Todo or In progress. A final review an earlier run left pending is finished first. Can't be combined with `--max-tasks` or `--review-only`. |
+| `--task <id>` | Works only the task with this full ID, then pauses as `--max-tasks` does. Repeat it for more; they run in the order given. The task must be in Todo or In progress. A final review an earlier run left pending is finished first. Can't be combined with `--max-tasks` or `--review-only`. |
 | `--preflight` | Before work starts, returns blocked tasks whose `decision.md` has an answer to todo, and releases claims held by processes that have exited. It does no task work, makes no commits, and leaves tasks you parked with `coop tasks park` in the backlog. |
 | `--no-preflight` | Skips that check when `loop.yaml` turns it on. |
 | `--review-only` | Finishes a final review an earlier run left pending, then stops. See [exit codes](#exit-codes). |
@@ -550,7 +550,7 @@ The final review checks each task the run completed:
 - the change follows `AGENTS.md` and `.agent/kb/rules`, and adds nothing the task didn't ask for
 - the failure path is tested
 - no debug code or stray files remain, and the docs and the CHANGELOG are updated
-- the task has one commit with its trailer and a final `state.md`
+- the task has the [expected commits or evidence for a no-change outcome](#commits-and-trailers) and a final `state.md`
 
 The reviewer reopens a task that falls short. The loop then works the queue and reviews again,
 until nothing is reopened or the round limit is reached. At the limit, co:op blocks that task for
@@ -638,19 +638,22 @@ coop tasks reopen login-retries "Stop retrying after a 401."
 
 co:op adds the feedback to the task's `task.md` under `## Feedback`, quoted, with one new subtask
 for it, and returns the task to todo. The next worker reads your feedback before anything else.
-The task keeps its one commit with the `Coop-Task` trailer, and its fix follows the same rules as a
-final review's reopen, below. The final review then checks the original commit and the fix
-together. A task with no commit carrying its trailer returns as ordinary work. A fork doesn't take a
+The task keeps its commit with the `Coop-Task` trailer. If a follow-up commit outside the
+loop carries the same trailer, co:op can keep both. The newer commit must build on the older
+one, change files and have just one parent. The fix follows the same rules as a final review's
+reopen, below. The final review checks the original commits and the fix together.
+
+A task with no commit carrying its trailer returns as ordinary work. A fork doesn't take a
 reopened task: `coop loop` in the project works it. To send feedback on a fork's work before you
 merge it, use `coop fork rework` ([forks](forks.md#request-changes)).
 
-`coop tasks reopen` refuses while a loop's final review is running, and for a task with several
-commits carrying its trailer. That second refusal exits with code 3, so a script or the desktop app
-can add a task for the fix instead. A blocked task takes your answer through `coop tasks unblock`.
+`coop tasks reopen` refuses while a loop's final review is running. If more than two commits
+carry the trailer or co:op can't keep the pair, it exits with code 3, so a script or the
+desktop app can add a task for the fix instead. A blocked task takes your answer through `coop tasks unblock`.
 
 ### Commits and trailers
 
-Each completed task needs exactly one commit with its `Coop-Task: <id>` trailer. In a box, a Git
+A new task the loop implements needs one commit with its `Coop-Task: <id>` trailer. In a box, a Git
 hook adds the trailer to each commit, with a `Co-authored-by` line for co:op and the target:
 
 ```text
@@ -662,7 +665,7 @@ Coop-Task: 2026-12-01-fix-login-retries
 
 If a commit lacks the trailer, `tasks_complete` refuses and the worker repairs the commit.
 
-co:op checks each completed task:
+For a task that hasn't been reopened, co:op checks:
 
 - It has one commit with its trailer, or a recorded no-change outcome with its evidence:
   `already_satisfied`, `could_not_reproduce` or `wont_fix`.
@@ -754,7 +757,7 @@ a starter file with every setting commented out.
 | `work.command` | none | Replaces each iteration's command and turns off the other steps. |
 | `mcp` | `true` | `false` runs every step without your MCP servers. `--no-mcp` does it for one run. |
 
-Each `agent:` takes a list of targets (`<agent>[:<model>][/<effort>][@<account>]`) or presets,
+Each `agent:` takes a list of targets (`<agent>[:<model>][/<effort>][+fast][@<account>]`) or presets,
 tried in order at a usage limit. A preset runs its lead targets at its place in the list. An entry
 that is neither stops the loop before it starts, with the step in the message.
 

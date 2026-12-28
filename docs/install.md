@@ -23,7 +23,7 @@ curl -fsSL https://coop.dryga.com/install.sh | COOP_NO_BUILD=1 sh
 
 | Variable | What it does |
 | --- | --- |
-| `COOP_VERSION` | Install this release tag, such as `v12.1.0`, instead of the latest one. The `v` is optional. |
+| `COOP_VERSION` | Install this release tag, such as `vX.Y.Z`, instead of the latest one. The `v` is optional. |
 | `COOP_BIN_DIR` | Install into this folder instead of `~/.local/bin`. |
 | `COOP_NO_BUILD=1` | Skip building the box image. |
 
@@ -100,9 +100,9 @@ Download `co-op-<version>-macos-arm64.dmg` from the
 to Applications.
 
 The app is signed and notarized by Apple, so it opens like any other downloaded app: macOS asks
-once whether to open it. The first window offers to open a project folder or a
-demo project. **Install Command-Line Tool** in the app menu links the app's `coop` for use in a
-terminal.
+once whether to open it. The first window lets you open a project folder, create a new project,
+clone a repo from a URL or try a demo project. **Install Command-Line Tool** in the app menu
+links the app's `coop` for use in a terminal.
 
 With [Homebrew](#homebrew), this installs the same app and links its `coop`:
 
@@ -119,8 +119,10 @@ To check that the image was built by this repository's release workflow:
 gh attestation verify co-op-*-macos-arm64.dmg --repo AndrewDryga/coop
 ```
 
-The app checks for a new version once a day and installs it only after you press **Install**.
-**Check for Updates…** in the app menu checks now.
+By default, the app checks for a new version at launch and every four hours.
+**Check for Updates…** in the app menu checks now. In **Settings → General**, turn on
+**Download updates** to install them when you quit. With **Install when idle** on too,
+the app can restart after a minute in the background with no agents, services or queued work.
 
 To build it from source instead:
 

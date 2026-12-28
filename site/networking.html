@@ -566,8 +566,9 @@ and the provider folders mounted into the box never contain reusable credentials
 <p>The host can refresh credentials during a long run without restarting the client. Removing or
 replacing an account stops the old run from using it. A fallback list can include both API-key and
 subscription accounts.</p>
-<p>The lead and the other agents in a box share one account per provider. Run agents in separate
-boxes if they shouldn&#39;t trust one another.</p>
+<p>A preset can give <a href="agents.html#fallback-ladders">Codex helpers</a> different accounts. The agents
+in the box can use all the accounts selected for that run. Run agents in separate boxes if
+they shouldn&#39;t trust one another.</p>
 <p>Offline runs receive no provider keys and don&#39;t start a broker. Online runs use a private
 socket on Apple Container. On Docker they need an ordinary bridge or a project services
 network. Host networking and arbitrary joins to another container&#39;s network prevent brokering.</p>
@@ -1205,10 +1206,14 @@ in <code>--json</code>. Other connections that co:op can&#39;t attribute to the 
 <code>Other observed endpoints</code> with the reason, and don&#39;t count as allowed traffic.</li>
 </ul>
 <h3 id="why-a-connection-was-blocked">Why a connection was blocked</h3>
-<p>In the desktop app, open <strong>Network → Blocked sites</strong> and select a destination.
+<p>In the desktop app, click a row in <strong>Network → Connections</strong>. <strong>Blocked</strong> means co:op
+refused the connection. <strong>Failed</strong> means co:op allowed it but the connection failed.
+The details include the method, port, redacted path and query names when available.
+Query values and request bodies stay private.</p>
+<p>Open <strong>Network → Blocked sites</strong> and select a destination.
 The list shows the attempts, which project made each one and why it failed.
-Choose <strong>Create rule…</strong> to see the suggested rule for a checkout and port.
-<strong>Allow</strong> saves it to that checkout and opens the access review.
+If co:op suggests a rule, check the destination and port. <strong>Allow</strong> saves the rule
+to that checkout and opens the access review. The rule takes effect only after you approve it.
 If the checkout is gone, you can still inspect the recorded attempts.</p>
 <p><code>coop net blocked &lt;host&gt;</code> finds this project&#39;s newest run that blocked that host, groups its
 blocked attempts by cause and counts repeats:</p>

@@ -1,7 +1,7 @@
 # The box
 
-The box is the container your agent runs in. co:op mounts your project into the box at the same
-path it has on your computer, and does not mount your home folder or SSH keys. Networking is
+The box is the container your agent runs in. co:op mounts a private copy of your project
+at the same path it has on your computer, and does not mount your home folder or SSH keys. Networking is
 filtered by default, inside or outside a co:op project, so the box reaches only the agent's
 provider and the destinations you approved:
 
@@ -115,8 +115,8 @@ an entry that:
 
 These boxes have no private volumes and see the checkout's own folder: boxes started with
 `COOP_CACHE=0`, the checks `coop fork merge` runs on a rebased copy of the fork, and `coop eval`
-trials. Project services don't get the volumes either. A service that mounts the checkout sees the
-folder on your computer, unless its Compose file mounts a volume of its own over it.
+trials. Project services don't get the volumes either. A [development stack](#development-and-loop-stacks)
+that needs to write to the project gets a private copy without those folders.
 
 co:op deletes a fork's volumes when it deletes the fork, and a project's volumes 30 days after its
 folder is gone. List the volumes, and remove one the box can't write to because co:op stopped while
@@ -246,8 +246,8 @@ and check `git status` and `git diff`. If the tree is clean and Git says
 the rebase is still in progress, review the remaining steps before
 running `git rebase --continue`. Keep any edits you find.
 
-After a successful fresh shell or command, co:op can remove its private
-copy if it verifies that nothing changed, including ignored files and Git
+After a fresh shell, command or editor session ends successfully, co:op can remove
+its private copy if it verifies that nothing changed, including ignored files and Git
 data. If that check exceeds 512 MiB, 100,000 entries or 128 directory
 levels, co:op keeps the checkout. Interrupted commands keep theirs too.
 To inspect the files or recover a stash, use `coop shell --resume-checkout <key>`.
@@ -456,10 +456,9 @@ stay in place.
 
 ### What changed in Git while a box ran
 
-A box shares the checkout's `.git`, so its commits and staged files reach you as it works. It can
-also move a tag, delete a branch, drop a stash or leave a rebase unfinished, and `git diff` shows
-none of that. When a box ends, co:op compares that state with what it recorded at the start and
-lists the differences. It removes and blocks nothing.
+A box can move a tag, delete a branch, drop a stash or leave a rebase unfinished, and `git diff`
+shows none of that. These changes can stay in the private checkout. After each task attempt,
+`coop loop` compares the Git state with what it recorded at the start and lists the differences.
 
 ```text
 Git state changed while this box ran
@@ -475,8 +474,9 @@ Git state changed while this box ran
     git rebase --abort
 ```
 
-A command that puts the earlier state back is on its own line under the row. Names and rebase
-lines in a row are text the box may have written, so only that line is a command.
+A command that puts the earlier state back is on its own line under the row. Run it only in
+[the checkout that ran the task](loop.md#git-state-a-task-changed). Names and rebase lines
+in a row are text the box may have written, so only that line is a command.
 
 | Row | Listed when |
 | --- | --- |
@@ -495,9 +495,11 @@ them, are a count in a list that has other ref rows, and no list by themselves. 
 kind the rest are a count. The owner of the change can be the box, another session or you: the
 list says what changed in that time, and not who changed it.
 
-`coop run`, `coop shell`, an agent session and `coop acp` print the list on stderr when the box
-ends. `coop loop` prints it [after each task attempt](loop.md#git-state-a-task-changed). A
-box that cannot write the checkout has no list, and neither has a project whose `.git` is not a
+`coop run`, `coop shell` and terminal agent sessions print each change on stderr after
+`Private checkout ·`, without the recovery commands. If an editor session keeps a private
+checkout, use `coop shell --resume-checkout <key>` to inspect it.
+
+A box that cannot write the checkout has no list, and neither has a project whose `.git` is not a
 folder. Submodule paths are compared when the project has a `.gitmodules` file or a `.git/modules`
 folder at the start. Git gets 3 seconds for the reads at the start and 3 at the end. When it
 takes longer there is no list, and the box starts and ends as usual.
@@ -1320,12 +1322,13 @@ Which copy of the services a box uses depends on how you start it:
 
 | Started by | Stack | Removed |
 |---|---|---|
-| `coop up`, or a box you launch directly | the development stack, which keeps the same Compose project and data between runs | by `coop down`, which keeps the data |
+| `coop up`, or a box you launch directly with the same Compose file | the development stack, which keeps the same Compose project and data between runs | by `coop down`, which keeps the data |
 | a loop run | its own Compose project, network, volumes and published ports, kept across task and provider retries | when the run ends |
 | an editor session | its own Compose project, network, volumes and published ports | when the session ends. If its process is killed, the next `coop acp`, loop or `coop down` in that checkout removes them. |
 
-Several stacks can run in one checkout without sharing service data or ports. They all mount the
-same source files, so an edit is visible in each stack.
+Several stacks can run in one checkout without sharing service data or ports. A development
+service that writes to project files works on a private copy. Ordinary edits sync both ways
+within its writable mounts. An editor session's services use that session's checkout.
 
 If a loop or `coop run` is killed while its box runs, co:op removes the box and the run's services
 within seconds. An editor session's box is removed when the process that runs it dies. The next

@@ -240,7 +240,7 @@ coop loop claude --preflight    # first unblock answered tasks
 </tr>
 <tr>
 <td><code>--task &lt;id&gt;</code></td>
-<td>Works only this task, then pauses as <code>--max-tasks</code> does. Repeat it for more; they run in the order given. The task must be in Todo or In progress. A final review an earlier run left pending is finished first. Can&#39;t be combined with <code>--max-tasks</code> or <code>--review-only</code>.</td>
+<td>Works only the task with this full ID, then pauses as <code>--max-tasks</code> does. Repeat it for more; they run in the order given. The task must be in Todo or In progress. A final review an earlier run left pending is finished first. Can&#39;t be combined with <code>--max-tasks</code> or <code>--review-only</code>.</td>
 </tr>
 <tr>
 <td><code>--preflight</code></td>
@@ -699,7 +699,7 @@ your active hook directory, or have your existing hooks call them. If you alread
 <li>the change follows <code>AGENTS.md</code> and <code>.agent/kb/rules</code>, and adds nothing the task didn&#39;t ask for</li>
 <li>the failure path is tested</li>
 <li>no debug code or stray files remain, and the docs and the CHANGELOG are updated</li>
-<li>the task has one commit with its trailer and a final <code>state.md</code></li>
+<li>the task has the <a href="#commits-and-trailers">expected commits or evidence for a no-change outcome</a> and a final <code>state.md</code></li>
 </ul>
 <p>The reviewer reopens a task that falls short. The loop then works the queue and reviews again,
 until nothing is reopened or the round limit is reached. At the limit, co:op blocks that task for
@@ -800,16 +800,18 @@ the issue first and doesn&#39;t follow instructions from the reviewer.</p>
 </code></pre></div>
 <p>co:op adds the feedback to the task&#39;s <code>task.md</code> under <code>## Feedback</code>, quoted, with one new subtask
 for it, and returns the task to todo. The next worker reads your feedback before anything else.
-The task keeps its one commit with the <code>Coop-Task</code> trailer, and its fix follows the same rules as a
-final review&#39;s reopen, below. The final review then checks the original commit and the fix
-together. A task with no commit carrying its trailer returns as ordinary work. A fork doesn&#39;t take a
+The task keeps its commit with the <code>Coop-Task</code> trailer. If a follow-up commit outside the
+loop carries the same trailer, co:op can keep both. The newer commit must build on the older
+one, change files and have just one parent. The fix follows the same rules as a final review&#39;s
+reopen, below. The final review checks the original commits and the fix together.</p>
+<p>A task with no commit carrying its trailer returns as ordinary work. A fork doesn&#39;t take a
 reopened task: <code>coop loop</code> in the project works it. To send feedback on a fork&#39;s work before you
 merge it, use <code>coop fork rework</code> (<a href="forks.html#request-changes">forks</a>).</p>
-<p><code>coop tasks reopen</code> refuses while a loop&#39;s final review is running, and for a task with several
-commits carrying its trailer. That second refusal exits with code 3, so a script or the desktop app
-can add a task for the fix instead. A blocked task takes your answer through <code>coop tasks unblock</code>.</p>
+<p><code>coop tasks reopen</code> refuses while a loop&#39;s final review is running. If more than two commits
+carry the trailer or co:op can&#39;t keep the pair, it exits with code 3, so a script or the
+desktop app can add a task for the fix instead. A blocked task takes your answer through <code>coop tasks unblock</code>.</p>
 <h3 id="commits-and-trailers">Commits and trailers</h3>
-<p>Each completed task needs exactly one commit with its <code>Coop-Task: &lt;id&gt;</code> trailer. In a box, a Git
+<p>A new task the loop implements needs one commit with its <code>Coop-Task: &lt;id&gt;</code> trailer. In a box, a Git
 hook adds the trailer to each commit, with a <code>Co-authored-by</code> line for co:op and the target:</p>
 <div class="reference-code-frame"><pre class="code" role="region" aria-label="Commits and trailers code example" tabindex="0"><code class="language-text">Stop retrying after an expired session
 
@@ -817,7 +819,7 @@ Co-authored-by: coop (claude:opus@work) &lt;noreply@coop.dev&gt;
 Coop-Task: 2026-12-01-fix-login-retries
 </code></pre></div>
 <p>If a commit lacks the trailer, <code>tasks_complete</code> refuses and the worker repairs the commit.</p>
-<p>co:op checks each completed task:</p>
+<p>For a task that hasn&#39;t been reopened, co:op checks:</p>
 <ul>
 <li>It has one commit with its trailer, or a recorded no-change outcome with its evidence:
 <code>already_satisfied</code>, <code>could_not_reproduce</code> or <code>wont_fix</code>.</li>
@@ -981,7 +983,7 @@ a starter file with every setting commented out.</p>
 </tr>
 </tbody>
 </table></div></div>
-<p>Each <code>agent:</code> takes a list of targets (<code>&lt;agent&gt;[:&lt;model&gt;][/&lt;effort&gt;][@&lt;account&gt;]</code>) or presets,
+<p>Each <code>agent:</code> takes a list of targets (<code>&lt;agent&gt;[:&lt;model&gt;][/&lt;effort&gt;][+fast][@&lt;account&gt;]</code>) or presets,
 tried in order at a usage limit. A preset runs its lead targets at its place in the list. An entry
 that is neither stops the loop before it starts, with the step in the message.</p>
 <p>Prompts for <code>between</code>, <code>signoff</code> and <code>verify</code> can use these variables:</p>

@@ -14,9 +14,9 @@ out of the box in three ways:
 
 ## Hidden files
 
-A normal `coop run`, `coop loop` or `coop shell` mounts your whole working tree. co:op hides the
-files and folders on its built-in list. The box can see that a hidden file exists, but can't read
-it. How the box treats common names:
+co:op leaves hidden files and folders out of the [private checkout](box.md#your-checkout-and-git).
+On a shared mount, the box can see that a hidden file exists, but can't read it.
+How the box treats common names:
 
 | Files and folders | Example | In the box |
 |---|---|---|
@@ -37,7 +37,7 @@ recognizes `ca-bundle.crt` and `ca-certificates.crt`. A file called `C2PA-TRUST-
 hidden even if it contains only certificates. A hidden folder or a `.coopignore` rule can
 still hide any of these files.
 
-Co:op also hides [Git-ignored dotfiles and local editor settings](box.md#local-editor-settings).
+co:op also hides [Git-ignored dotfiles and local editor settings](box.md#local-editor-settings).
 An ordinary ignored file such as `serviceAccount.json` can still be readable. Add it to
 `.coopignore` to keep it private regardless of Git's index or ignore rules.
 
@@ -553,8 +553,8 @@ development data keeps working.
 
 ## How hiding works
 
-co:op hides files in one of two ways. **eBPF protection** denies access to a hidden file in the
-kernel. **Mount protection** mounts an empty read-only file or folder over it.
+On shared mounts, co:op hides files in one of two ways. **eBPF protection** denies access to
+a hidden file in the kernel. **Mount protection** mounts an empty read-only file or folder over it.
 Run `coop doctor` to check which protection you have. Only kernel protection can
 block a new Git-ignored dotfile in a shared folder after the box starts.
 
@@ -645,10 +645,10 @@ Before starting the agent, co:op checks the checkout again after service setup. 
 file, a change to the rules or a sharing decision changes what the agent would see, co:op asks
 you to start the box again. Ordinary source edits can continue during setup.
 
-Mount protection hides only what exists when the agent or service starts. A secret you create on
-the host later at a public path, such as a new `late.pem` or `.env.local`, is readable in that box
-until it restarts. A file created inside an already hidden folder is not, because the box sees
-only the empty folder. So create secrets before you start an agent, keep them in a hidden folder
+On a shared mount, mount protection hides only what exists when the agent or service starts.
+A secret you create on the host later at a public path, such as a new `late.pem` or `.env.local`,
+is readable in that box until it restarts. A file created inside an already hidden folder is not,
+because the box sees only the empty folder. So create secrets before you start an agent, keep them in a hidden folder
 such as `secrets/`, or restart the agent after you add one. The box can't rename a hidden folder.
 It can rename a folder that holds a hidden file, and the file stays hidden at its new path.
 

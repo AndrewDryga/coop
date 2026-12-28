@@ -10,9 +10,10 @@ co:op separates those files in the managed fork. It keeps staged changes and loc
 edits in place. If there is too little space, free some disk space and retry the
 command. Completed copies are reused.
 
-A fork's `origin` is your local project, not a remote server, so a `git push` from the fork can't
-reach GitHub or wherever you host the code. The fork starts from your last commit, so uncommitted
-and Git-ignored files aren't copied into it. Secrets already in Git history are.
+An ordinary fork's `origin` is your local project, so a `git push` to `origin` doesn't reach
+GitHub or wherever you host the code. The fork starts from your last commit. Apart from
+[files your services need](#what-a-new-fork-gets), uncommitted and Git-ignored files stay behind.
+Secrets already in Git history are copied.
 
 `coop init` commits nothing, so a fork made right after setup starts without `AGENTS.md`, the
 skills and the other files setup wrote. Commit them before the first fork:
@@ -69,7 +70,7 @@ introduction to the workflow.
 An ordinary fork keeps the agent's edits out of your checkout while it works, but you still need to
 trust what it writes. Git or editor settings the agent writes can run code when you open the
 fork on your computer. Use
-[`--isolated`](#isolated-write-forks) to give the fork its own Git storage and to have co:op check
+[`--isolated`](#isolated-write-forks) to keep later commits out of the fork and have co:op check
 its commits before they enter your checkout.
 
 ## What a new fork gets
@@ -85,7 +86,8 @@ A new fork also gets a copy of your project's approvals:
 - network approvals
 - service approvals
 - project-build approvals
-- file approvals from `coop approve --case-exposure`
+- file approvals from `coop approve --case-exposure` and [`coop approve --share-file`](box.md#local-editor-settings)
+- [accounts selected by the project](agents.md#accounts-selected-by-a-project) and [private folder settings](box.md#private-folders-boxprivate)
 - [`uses:`](box.md#using-another-projects-dev-server) and [`mcp:`](integrations.md#project-mcp-servers) approvals, with
   your `coop uses set` answers
 
@@ -126,12 +128,17 @@ checks pass on the rebased work. Groups merge one at a time. If files
 conflict, the fork's agent gets one attempt to resolve them in its own checkout.
 The result goes through review and project checks again. An unresolved or
 second conflict, a failed check or a request for permission leaves the fork for you.
-The command keeps the fork and never pushes. Use the same mode in a terminal
-with a new fork name and one or more selected tasks.
+The command keeps the fork and never pushes.
+
+Before you start, commit the project setup and [set up your checks](#run-your-checks-before-a-merge).
+Check out the branch you want to merge into and commit or set aside any changes to tracked files.
+In a terminal, use a new fork name and repeat `--task` for each Todo task you want to include.
 
 ```sh
 coop fork cleanup codex --auto-merge --task 2026-12-27-cleanup
 ```
+
+`--auto-merge` runs an ordinary fork in the foreground with the project's approved network settings.
 
 ## Run the task queue in a fork
 
@@ -148,7 +155,7 @@ coop fork logs api --task <id>  # only that task's attempts
 |---|---|
 | `--loop` | Works through the project's task queue. |
 | `-d`, `--detach` | Runs the loop in the background. It implies `--loop`. |
-| `--task <id>` | Takes only this project task. Repeat it for more; they are taken in the order given. With `--stop-after-review`, the fork stops after that task. |
+| `--task <id>` | Takes only the project task with this full ID. Repeat it for more; they are taken in the order given. With `--stop-after-review`, the fork stops after that task. |
 | `--stop-after-review` | Stops once a task passes review. See [Merge each task as it passes review](#merge-each-task-as-it-passes-review). |
 | `-t`, `--tasks <path>` | Chooses a task queue, even one outside the project. Repeat it for more. |
 | `--peer <target>` | Starts a read-only peer the agent can ask. The target has no `@account`. Repeat it for more. |
@@ -1057,8 +1064,8 @@ If co:op cannot tell which of an isolated fork's commits your branch already has
 because you rewrote your branch and it no longer has the commit the fork started from,
 `coop fork ls` shows the fork as not mergeable and `coop fork merge <name>` gives the reason. Don't
 cherry-pick an isolated fork's commits into your checkout, because that skips the checks co:op runs
-on them. Don't redo untrusted work in an ordinary fork either, because an ordinary fork shares Git
-storage with your checkout.
+on them. Don't redo untrusted work in an ordinary fork either. It can fetch later
+commits from your project and shares its [download cache](#storage-you-share-with-the-fork).
 
 ### Shallow checkouts
 

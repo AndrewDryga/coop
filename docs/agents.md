@@ -43,9 +43,9 @@ On the host, the folders are under `~/.config/coop/agents/<agent>/`:
 | `profiles/<account>/` | logins saved by co:op before v11. co:op still reads the account labels and each account's sign-in marker from it, so keep it. No box mounts it, and only removing the account deletes it |
 
 co:op writes its defaults into a new provider folder once and doesn't overwrite your later
-changes. An ordinary fork shares its parent repository's provider folders. New isolated forks
-get separate folders. Existing isolated forks keep their original folders so you can resume
-older conversations. Unrelated repositories never share a folder.
+changes. An ordinary fork shares its parent repository's provider folders.
+[Isolated forks](forks.md#isolated-write-forks) get their own folders and keep their conversations
+when you reopen them. Unrelated repositories never share a folder.
 
 When a repository's folder is deleted, co:op removes its provider folders, with their conversation
 history, once the folder has been missing and the provider folders unused for 30 days. The
@@ -173,13 +173,14 @@ API keys and OAuth access and refresh tokens stay outside every box that runs an
 has a broker that adds the credentials to requests sent to the selected providers, and the host
 renews expiring credentials without stopping the run.
 
-All agents of one provider in a box share one account. Run agents that shouldn't share an account
+[Codex helpers](#fallback-ladders) in a preset can use different accounts. All agents in the
+box can use the accounts you selected for the run. Run agents that shouldn't share access
 in separate boxes.
 
 ### Blast radius
 
 A compromised agent can read and change the history and settings in its provider folders, and it
-can use the selected account through the run's broker. A hook it adds to those settings runs
+can use the selected accounts through the run's broker. A hook it adds to those settings runs
 again in later boxes for the same repository and account. A separate folder for each repository
 doesn't protect that folder from the agent or limit what the agent spends with the provider.
 
@@ -636,8 +637,8 @@ coop acp claude --peer codex
 Repeat `--peer <target>` for each peer. Any of the four agents can be the lead or a peer, and the
 lead can ask several peers in parallel.
 
-A peer's target can set a model and effort but not an account, because a box uses one account
-for each provider. A peer of the lead's provider runs on the lead's account. Any other peer runs
+A peer's target can set a model and effort but not an account.
+A peer of the lead's provider runs on the lead's account. Any other peer runs
 on its provider's default account:
 
 ```bash

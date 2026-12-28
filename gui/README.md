@@ -7,19 +7,22 @@ reaches on the network, the containers co:op runs, and how much of each account'
 The desktop app has its own Rust build and checks. The Go release builds the CLI separately.
 
 When co:op restores a project at launch, it starts that project's Super Agent in the
-background. If you left **All projects** selected, co:op skips this step. Opening the
-drawer reuses the session or starts one on demand. If the box idles out while the
+background if there’s enough disk space. If you left **All projects** selected, co:op skips
+this step. Opening the drawer reuses the session or starts one on demand. If the box idles out while the
 drawer is open, typing starts it again. Drafts stay local until you send them.
 In a task conversation, typing starts the box for that task. Opening the task alone
 starts nothing. If the task belongs to a fork, sending uses the fork's conversation.
 The drawer and a task's panel have the same row over the message box: **Agent**, the agent
-and model pickers, the options and the context meter, whose card also starts a new session and
-stops an idle agent. Arrows to the previous, next and newest message show at the conversation's
-lower right when there is one to go to. Drag the small handle on the drawer's top edge to resize it.
+and model pickers, the options and the context meter. Choose **Start fresh** in the meter’s
+card to leave earlier messages on screen but out of the new conversation. The new session
+can reuse the idle box. The button beside the meter stops an idle agent.
+Arrows to the previous, next and newest message show at the conversation's lower right
+when there is one to go to. Drag the small handle on the drawer's top edge to resize it.
 It always leaves the page 240 points: a shorter window draws it shorter, and a taller one
 gives back the height you chose.
-Rest the pointer on **Startup · 8.3s** in a task, the Super Agent drawer or **Review →
-Conversation**, or reach it with Tab, for the time spent on each step. **Show the logs** opens the startup terminal for that agent.
+Open **Background work** in the bottom bar and click the agent’s startup to see the time
+spent on each step. **Show its output** opens the startup log. In the conversation, use
+**Logs** or **Build log**.
 A fork has its own log even while the parent project is building. After 20 seconds on one
 step you can cancel the start. co:op keeps an unsent message with its attachments for editing
 or retry. If delivery was possible but unconfirmed, read the conversation before sending again.
@@ -97,9 +100,9 @@ and skips the real project, account, network and container readers.
 | cmd-w | Close the open sheet, menu, panel or bottom tab; with none open, close the window |
 | cmd-m, cmd-q | Minimize and quit |
 
-While you use the keyboard, the right end of the bottom bar names up to four keys of what has the
-keyboard that you would not guess, such as the row's menu, the next panel and the key list. A mouse
-press hides the line. Settings → Keyboard turns it off. The first time you press Tab three times in
+Hold Control to see the keys for each panel. Turn on **Show keys in the bottom bar** in
+**Settings → Keyboard** to see up to four shortcuts while you use the keyboard. A mouse
+press hides the line. The first time you press Tab three times in
 a row, a note names Control-Tab and the key list. The shortcut guide's first group, Moving around,
 lists the keys that work in every part of the window. `src/keys.rs` holds the one table all three
 read.
@@ -262,7 +265,7 @@ co:op prefers Docker. To use Apple Container, choose it in **Settings** and
 select **Restart to apply**. Boxes and logs follow the same choice.
 
 The page asks `coop init --check --json` every few seconds, so installing or starting the runtime
-elsewhere moves it on by itself. **Look at the files** shows the setup plan: one sentence on what
+elsewhere moves it on by itself. **Review the files** shows the setup plan: one sentence on what
 co:op adds, what each change outside the files does (co:op's own words, with paths, on hover), and the
 files folded under what they are for, such as the agents' instructions, the check before each
 commit and the task folder. No file is open until one is pressed. If the project has
@@ -270,13 +273,13 @@ its own AGENTS.md, **Preview the change** shows exactly what co:op can add or up
 change to include it in the first write, or cancel to keep your file. A different change to
 AGENTS.md needs a new review.
 
-**Save the setup** applies the plan by digest. If the project changed, co:op shows the new
+**Commit the files** applies the plan by digest. If the project changed, co:op shows the new
 plan first. The local commit includes only the reviewed files co:op wrote. Files with earlier
 edits, including untracked files that already existed, stay out of it. Other staged changes
 stay staged. co:op signs the commit with your host Git key. If Git cannot sign, the files
 stay on disk. Check your global signing settings and retry the commit from setup.
 
-When co:op generates a toolchain Dockerfile, **Save the setup and build** also approves the
+When co:op generates a toolchain Dockerfile, **Commit the files and build** also approves the
 displayed build inputs. The build runs with ordinary network access. A changed recipe,
 tool version, build context or runtime requires a new review. Existing custom builds keep
 their own approval step. As soon as the sandbox is ready, co:op checks the project's tools
@@ -351,14 +354,17 @@ update the app.
 The app needs macOS 13 or later on Apple silicon. Its version is the release's, and its build
 number is the commit count, so it grows with every release.
 
-**Settings** (⌘,) has four pages: General, Presets, Keyboard and Dictation. The search finds a
-setting on any page and a preset by its name.
+**Settings** (⌘,) has three pages, General, Keyboard and Dictation. The search finds a
+setting on any page.
 
-**Presets** lists your own presets and each project's. Each one is a lead agent and the helpers it
+**Loadout → Presets** lists your own presets and each project's. Each one is a lead agent and the helpers it
 can call. Choose the agent, model, effort and rights of each. Open a row for its texts, **When to
 call it** and **Instructions**, and for its fallbacks. **Save** writes `preset.yaml` and the prompt
-files, and keeps your comments. Edit an account in the file. If the files changed since you opened
-the preset, Save writes nothing and says so.
+files, and keeps your comments. If the files changed since you opened the preset, Save writes
+nothing and says so.
+
+For the lead or a Codex helper, choose an account beside the model. The agent menu also lists
+OpenRouter and other servers you’ve set up. **Join the lead** uses the lead’s client and account.
 
 **General** sets the Super Agent idle timeout to 10, 30, 60 or 120 minutes.
 The countdown in Boxes follows that choice. Selecting Docker or Apple Container
@@ -375,7 +381,7 @@ pages, opens the offer. **About co:op** shows the app version, build and a link 
 
 Downloads and idle restarts are off by default. Enable downloads to install on quit,
 or choose **Install update** (marked **Ready**) in the sidebar once a download is ready; the app restarts. You can
-also enable **Install and restart when idle**. co:op then waits for a minute in the
+also enable **Install when idle**. co:op then waits for a minute in the
 background with no active agents, services, commands or queued messages in any project.
 If it cannot confirm that work has stopped or save drafts, the update waits.
 
@@ -430,6 +436,9 @@ nothing. **Start** checks the tasks again and launches the loop. An idle fork
 keeps its saved agent or preset and resumes any paused work first. A running
 fork or one under review has a fixed task list. Dropping there offers a
 separate named draft. Escape cancels without moving the tasks.
+
+To let the project's Super Agent start forks and merge them locally after review and checks,
+turn on [Auto forks](../docs/forks.md#automatic-forks) in the conversation's **Quick settings**.
 
 On the Tasks timeline, gray marks time in the queue, green marks time in progress
 and yellow marks time blocked. Hover a segment for its dates and duration. The
@@ -499,9 +508,9 @@ A menu longer than it can show draws a scrollbar beside its rows, and a filter f
 top while the rows scroll under it.
 The window remembers the last queue for each checkout, including when filing a backlog
 idea. If the selected queue disappears, choose another before saving.
-Opening a card puts any unfinished form aside. **Resume draft** shows its project and
-restores its fields, labels and attachments. **New task** opens a fresh form. Hidden
-drafts stay in this window until you close it, with the most recent available first.
+Opening a card puts any unfinished form aside. Click the draft on the board to restore its
+fields, labels and attachments. **New task** opens a fresh form. Drafts stay in this window
+until you close it.
 
 Investigating files the task in the backlog, where no loop takes it, and asks
 an agent in the task's conversation to read the code and write the task's context,
@@ -537,6 +546,7 @@ with **Show the board**. The task still opens when it appears in the list.
 | Needs you | Project status, blocked decisions, account sign-in state, pending approvals and blocked hosts |
 | Tasks | Project status and the selected task’s files, including task, state, log and decision text. A Git worktree chosen in the sidebar shows the tasks of the project it belongs to, and New task files there, unless the worktree has tasks of its own |
 | Review | Project status, `coop fork review <name> --json`, `coop fork logs <name> --follow`, Git history and diffs |
+| Loadout | Presets, skills, MCP servers, secrets and SSH keys. The last three show usage over 24 hours. Open one with activity to see the last 7 days. |
 | Network | Network policy from project status, `coop net runs --all-projects --json`, `coop net watch` for live runs and `coop net inspect` for recorded runs |
 | Boxes | The selected runtime lists co:op's containers and their stats. Hover over Containers to see estimated storage for saved and reclaimable checkouts across all projects. Selecting one shows the last 300 log lines and follows new output. |
 | Accounts | `coop credentials --json` and `coop usage --json` |
@@ -555,12 +565,12 @@ and overall totals. A partial figure covers only the requests co:op could price.
 ## Blocked activity
 
 On Network, click **Blocked tries** for the timeline of every try or **Blocked sites**
-for the host ranking; the **By site** and **Every try** tabs switch between the two.
+for the host ranking; the **By site** and **All tries** tabs switch between the two.
 Clicking **Blocked** inside a run starts with that run as a filter; removing it shows
 all the retained network records and SSH refusals for your selection. Select
 **All projects** to see everything.
-The blocked figures on Network and Overview, the map's Blocked rows and the blocked panel
-count what this page lists as it opens: coop's own network checks are left out of all of them.
+The map shows blocked connections. **By site** also counts sites the box could reach but
+where a request was refused. co:op's own network checks stay out of both by default.
 
 Search by host, agent, project, session or reason. Click a bar to narrow the
 time range. Click a site or a try to open that site's panel beside the list, for the checkout
@@ -705,7 +715,7 @@ The Review page follows work from a fork to the remote:
      The button beside it folds every file, and opens them all again, as on Uncommitted changes.
      The **Review** menu says on its own line what the review will send, the typed note included.
      When the fork has edits, switch between **Committed** and **Uncommitted**.
-     **Review fork edits** opens the fork’s uncommitted files. Stage files or
+     **Review them** opens the fork’s uncommitted files. Stage files or
      hunks and commit directly to the fork. The review refreshes after the commit.
      **Uncommitted changes** in the fork header opens the same files. It
      disappears when the fork is clean.
@@ -917,6 +927,12 @@ In **Uncommitted changes**, use the arrows to move between matching
 files or press ⇧⌘U to go forward. The toolbar lets you wrap long lines
 and collapse or expand all files. Only committed diffs track **Viewed**.
 
+For a modified picture, the version from the last commit appears beside the working copy.
+Click either picture to compare them in the viewer. An SVG also shows its text diff.
+
+For a Markdown file up to 512 KiB, turn on **Rendered** in the file header to read the
+working copy as a page. Turn it off to comment on lines or stage part of the file.
+
 In the project checkout, click a line to comment. Drag or Shift-click
 to select a range in one hunk. Press Return or **Add comment** to keep
 the comment under the selected lines. Click it to edit it. The arrows
@@ -1114,11 +1130,10 @@ name with a control character or bytes that are not UTF-8 shows the same way, as
 row that cannot be staged, discarded or opened. A change to a
 file's mode is a row in words, **Made executable** or **No longer executable**, with the modes on
 hover, above any hunk of the same file. A last line with no newline has a row under it, **No newline
-at the end of the file**, with that line's sign. Uncommitted changes reads without rename detection,
-so a staged rename there is its deleted old path and its new path, each staged or discarded by name.
-The two rows say they belong together: the new path's row reads **Renamed from** the old path and the
-deleted row **Renamed to** the new one, in place of the folder, which the name shows on hover. Only a
-deletion whose exact content is staged again under one other path pairs; an empty file never does.
+at the end of the file**, with that line's sign. In **Uncommitted changes**, a staged rename takes one row.
+Its checkbox and **Discard** act on both paths. Use the row’s menu to stage just the new file
+or just the removal. The paths pair only when the same nonempty contents are staged for
+deletion at one path and added at exactly one other path.
 
 Click a line in a fork or commit diff to comment on it. A comment stays under its line,
 and nothing is sent until you press the button above the diff. All the comments on one commit or
@@ -1174,17 +1189,21 @@ keeps the newest 1 MB, so after a restart an older step shows its title alone.
   config) and your credential helper still run; one set in the repository's own config does not
   (see below). A transfer that stalls gives up, and any run is stopped after five
   minutes. A failure reads as one line with Git's reason, and the toast's copy button adds the
-  last 64 KB that Git printed. An **Update from the remote** that stops on a conflict is undone, so the
-  checkout is left as it was. The branch's row on Review then lists the files Git said conflict,
-  and **Ask the agent to resolve** opens the project's Super Agent conversation with a fixed
+  last 64 KB that Git printed. If **Update from the remote** stops on a rebase conflict,
+  the update is undone and the checkout is left as it was. The branch's row on Review then lists
+  the files Git said conflict, and **Resolve with agent** opens the project's Super Agent conversation with a fixed
   request: rebase the branch onto its remote, resolve the conflicts, run the checks, report each
   file, and push nothing. The request holds the two branch names and no file name. While the agent
-  works the row reads "Update waits on the agent". Its commits show on the branch for your review,
-  co:op signs them after the run as after any other, and the next update that works removes the
-  note.
+  works the row reads "Update waits on the agent". Its commits show on the branch for your review.
+  If you sign commits, co:op signs them after the run. The next successful update removes the note.
+
+  If the update succeeds but your uncommitted changes conflict with it, the update stays.
+  Git keeps a copy of your changes. **Resolve with agent** asks the agent to combine both
+  versions, run the checks and leave the changes uncommitted.
 - **Reopen**, offered by a project's agent, runs `coop tasks reopen` with your feedback. When more
-  than one commit carries the task's `Coop-Task` trailer, coop refuses with exit code 3, and the
-  offer shows why with **Create follow-up task** and **Cancel**. Create runs `coop tasks add` in the
+  than two commits carry the task's `Coop-Task` trailer, or co:op [can't keep the pair](../docs/loop.md#reopen-a-finished-task),
+  co:op refuses with exit code 3, and the offer shows why with **Create follow-up task** and
+  **Cancel**. Create runs `coop tasks add` in the
   task's queue: the new task names the finished one, keeps the feedback whole and copies its
   acceptance criteria. The finished task stays as it is. On the Review page the same refusal turns
   the comments into a new task, to send with one more press.
@@ -1256,7 +1275,7 @@ does not name it back is not read, nor is one whose object or ref store links el
   `coop stop <id>` for that box and leaves the fork's loop running; Stop on a detached fork's agent
   row stops its loop with `coop fork stop <name>`. A start that failed shows a notice with its last lines and
   **Show the log**. A project with no `serve.command` shows no preview control in its title row; a new
-  one is offered **Set up preview**, which files a task for its agent, on its Setup page once its
+  one is offered **Set up project**, which files a task for its agent, on its Setup page once its
   sandbox is ready and on its empty Tasks board. With All projects chosen, Overview lists each project whose preview runs, with **Open**.
   While the checkout's network access waits for approval (the request Needs you offers to review),
   Start preview reads no start review: it opens that access review on the Network page, the fork's
@@ -1548,8 +1567,9 @@ A step name that `COOP_GUI_TASKS` or `COOP_GUI_DO` does not know stops the run b
 and self-test mode alike: one line names the variable and the step (never its value), and the app exits with status 2.
 `COOP_GUI_DO=settings` opens the Settings sheet; `settings:configuration` or `settings:reader`
 shows that runtime problem and `settings:changed` another runtime chosen than the one running.
-`settings:presets`, `settings:keyboard` and `settings:dictation` open that page, `settings:find:<words>`
-searches, and `settings:presets:<state>` shows the presets as `row`, `lead`, `new`, `model`, `can` or `empty`.
+`settings:keyboard` and `settings:dictation` open that page and `settings:find:<words>` searches.
+In the demo, `COOP_GUI_DO=loadout:presets` opens the table. `loadout:presets-<state>` shows
+`row`, `lead`, `new`, `model`, `effort`, `agent`, `helper`, `cross`, `can` or `empty`.
 `COOP_GUI_DO=pr-preview` with `--land fork:<project>/<fork>` opens that fork's pull request panel
 while its preview is prepared. `COOP_GUI_DO=pr:<state>` on simulated data builds that fork's pull
 request in memory, with no git, gh or network: the panel as `draft` (title and summary filled),

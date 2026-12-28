@@ -432,6 +432,7 @@ Most commands that change state report success or failure through exit codes, no
 | `coop net runs`, `inspect`, `check`, `blocked` or `watch` with `--json` | That view's records. `watch` prints one record per update. |
 | `coop net watch --all-projects --json` | One record per update of every project's runs, including runs that start later, each with `run_id`, `project_name` and `project_path`. |
 | `coop net export <run>` | A run's network record, always as JSON. |
+| `coop sessions inspect --section <name>` | One section of the [worker and session diagnostics](session-api.md#worker-diagnostics). |
 | `coop sessions doctor --json`, `coop sessions quiescence --json` | The session service's check, and its queued and running work. |
 
 In `coop fork ls --json`, the URLs are in `serve`, keyed by box port, and `services`, keyed by
