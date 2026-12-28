@@ -175,6 +175,11 @@ func TestQuiescenceDistinguishesDormantUncertaintyFromActiveCleanup(t *testing.T
 		{"CreateRemoteSession", "reserved", true},
 		{"CreateRemoteSession", "running", true},
 		{"CreateRemoteSession", "uncertain", false},
+		// A five-day-old plan kept a worker busy even after the session was discarded.
+		{"PlanDiscard", "reserved", true},
+		{"PlanDiscard", "running", true},
+		{"PlanDiscard", "unknown", true},
+		{"PlanDiscard", "uncertain", false},
 		// A retained uncertain discard made an idle production worker unavailable for
 		// every upgrade in October 2026. Its unknown outcome must survive inspection.
 		{"Discard", "reserved", true},
