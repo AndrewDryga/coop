@@ -4,10 +4,12 @@ set -euo pipefail
 cd "$(dirname "$0")"
 assets=../.github/assets
 record=readme-shots.sha256
+site=../site/assets/img
 
 # Clocks and charts move. Compare the renderer inputs and the published files, not two frames.
 inputs() {
-    git ls-files -co --exclude-standard -z -- src assets Cargo.lock Cargo.toml rust-toolchain.toml readme-shots.sh |
+    git ls-files -co --exclude-standard -z -- src assets Cargo.lock Cargo.toml rust-toolchain.toml readme-shots.sh \
+        "$site/og-image.png" "$site/og-orchestrator.png" |
         LC_ALL=C sort -zu | xargs -0 shasum -a 256 | shasum -a 256 | cut -d' ' -f1
 }
 
@@ -22,6 +24,20 @@ case ${1-} in
         out=$(mktemp -d "${TMPDIR:-/tmp}/coop-gallery.XXXXXX")
         trap 'rm -rf "$out"' EXIT
         mkdir "$out/home"
+        cat > "$out/answer.md" <<'EOF'
+**Search indexing now runs in the background.** Uploads return as soon as the file is saved, even if the indexer is busy.
+
+**What I checked**
+
+- An upload puts one job on the queue.
+- A retry updates the existing entry.
+- Searches still find files from the old index.
+
+**Next**
+
+I'm testing what happens if the worker stops halfway through a batch.
+EOF
+        echo "Check that a restart won't index the same file twice." > "$out/reply.md"
         ;;
     *) echo "Usage: $0 [--check]" >&2; exit 2 ;;
 esac
@@ -34,10 +50,15 @@ shot() {
     files+=("$file")
     grep -Fq "](.github/assets/$file)](.github/assets/$file)" ../README.md ||
         { echo "Missing full-size README link for $file" >&2; exit 1; }
-    [[ $out != "$assets" ]] || return 0
+    [[ $out == "$assets" ]] || capture "$file" "$width" "$height" "$@"
+}
 
+capture() {
+    local file=$1 width=$2 height=$3
+    shift 3
     # Start with default preferences, no inherited test hooks and the pointer over blank space.
     env -i HOME="$out/home" PATH=/usr/bin:/bin:/usr/sbin:/sbin \
+        COOP_GUI_MD="$out/answer.md" COOP_GUI_REPLY="$out/reply.md" \
         COOP_GUI_TASKS="${steps:+$steps,}hover=2x2" COOP_GUI_DO="${action-}" \
         "$app" --demo --shot-after 1 --size "${width}x${height}" --shot "$out/$file" "$@"
     # A failed render can quit successfully. AppKit can also shrink the requested window.
@@ -48,7 +69,7 @@ shot() {
 }
 
 shot overview 1600 980 --page overview
-shot tasks 1560 950 --page tasks
+steps='open=Move search indexing,thread=waiting' shot tasks 1600 980 --page tasks --scope atlas-api
 shot needs-you 1560 950 --page needs-you
 shot fork 1440 900 --scope atlas-api --land fork:atlas-api/quota --tab summary
 steps=all-agent,dock=419 shot branch 1440 900 --land branch:dispatch
@@ -56,6 +77,28 @@ action=loadout:presets-row shot loadout 1344 876 --page loadout
 shot accounts 1344 876 --page accounts
 steps=preview-running=atlas-api shot boxes 1600 964 --page boxes
 shot network 1600 964 --page network
+
+# Open the only pair first so the viewer stays on the link preview regardless of task order.
+if [[ $out != "$assets" ]]; then
+    mkdir -p "$out/done/01/screenshots/link-preview"
+    echo 'Update the project page and its link preview' > "$out/done/01/title.txt"
+    cp "$site/og-image.png" "$out/done/01/screenshots/link-preview/before.png"
+    cp "$site/og-orchestrator.png" "$out/done/01/screenshots/link-preview/v1.png"
+fi
+steps="group=screens,screens=$out/done,key=down,key=enter" shot compare 1360 802 --page tasks
+
+# The other pairs show the same native views before and after opening the agent or starting the server.
+if [[ $out != "$assets" ]]; then
+    mkdir -p "$out/done/01/screenshots/dev-server" "$out/done/02/screenshots/"{branch,task-board}
+    echo 'Show agent conversations in the Mac walkthrough' > "$out/done/02/title.txt"
+    capture done/01/screenshots/dev-server/before.png 1600 964 --page boxes
+    capture done/02/screenshots/branch/before.png 1440 900 --land branch:dispatch
+    capture done/02/screenshots/task-board/before.png 1600 980 --page tasks --scope atlas-api
+    cp "$out/boxes.png" "$out/done/01/screenshots/dev-server/v1.png"
+    cp "$out/branch.png" "$out/done/02/screenshots/branch/v1.png"
+    cp "$out/tasks.png" "$out/done/02/screenshots/task-board/v1.png"
+fi
+steps="group=screens,screens=$out/done,wait=1" shot screens 1456 848 --page tasks
 
 manifest() {
     echo "# Desktop sources $before"

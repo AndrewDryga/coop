@@ -117,9 +117,11 @@ These screenshots show the Mac app with sample projects. Click any image to see 
 
 [![Overview showing approvals, running agents, network traffic and account limits](.github/assets/overview.png)](.github/assets/overview.png)
 
-| [![Task board with running and blocked work](.github/assets/tasks.png)](.github/assets/tasks.png) | [![Needs you with approvals, questions, fork reviews and unsigned commits](.github/assets/needs-you.png)](.github/assets/needs-you.png) |
+| [![Task board with the search indexing task open beside its progress, fork and agent conversation](.github/assets/tasks.png)](.github/assets/tasks.png) | [![Needs you with approvals, questions, fork reviews and unsigned commits](.github/assets/needs-you.png)](.github/assets/needs-you.png) |
 | --- | --- |
-| **Tasks** · Follow work across projects and see which tasks are blocked. | **Needs you** · Answer questions, approve access and sign commits. |
+| **Tasks** · Check progress and chat with an agent in the task panel. | **Needs you** · Answer questions, approve access and sign commits. |
+| [![Tasks open to Screens with before and after images from two completed tasks](.github/assets/screens.png)](.github/assets/screens.png) | [![A link preview before and after a change, with differences outlined side by side](.github/assets/compare.png)](.github/assets/compare.png) |
+| **Screens** · Review before-and-after screenshots from completed tasks. | **Compare** · Step through the highlighted changes and comment on a detail. |
 | [![Fork summary with steps to try the change and three reviewed tasks](.github/assets/fork.png)](.github/assets/fork.png) | [![Three unsigned commits above a Super Agent conversation about which forks can merge](.github/assets/branch.png)](.github/assets/branch.png) |
 | **Review** · Read the agent's summary and check the changes before merging. | **Git** · See which commits are still local, sign them and push when you're ready. |
 | [![A preset with a lead agent, three helpers and a fallback model](.github/assets/loadout.png)](.github/assets/loadout.png) | [![Claude and Codex accounts with usage limits and reset times](.github/assets/accounts.png)](.github/assets/accounts.png) |

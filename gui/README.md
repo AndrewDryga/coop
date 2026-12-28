@@ -1426,9 +1426,11 @@ From the repository root, run `make readme-shots` on a Retina Mac with `jq` and
 at least 1600 × 980 points available. It builds the app, renders the views with
 sample projects in a temporary home and checks every frame before replacing
 the gallery in `.github/assets/`. Review the images and captions together.
+Check that the open task shows the agent conversation and that Screens shows
+all four pairs. Compare should highlight changes in the website link preview.
 
-`make readme-shots-check` checks the links, PNGs and desktop source fingerprint
-without starting the app. It flags even a source change with no visible effect.
+`make readme-shots-check` checks the links, PNGs, desktop sources and the two
+website previews without starting the app. It flags even a source change with no visible effect.
 The charts, clocks and sample agents move between captures.
 
 ## Checking it
