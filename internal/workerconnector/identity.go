@@ -398,6 +398,19 @@ func ControllerUnreachable(err error) bool {
 	return errors.As(err, &lookup) || request.Timeout() || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF)
 }
 
+// AnswerLost reports a failed identity request that the controller may still have carried out: the
+// connection ended, or a proxy gave up, after the request could have arrived.
+func AnswerLost(err error) bool {
+	var status *IdentityStatusError
+	if errors.As(err, &status) {
+		return status.Status == http.StatusBadGateway || status.Status == http.StatusGatewayTimeout
+	}
+	var operation *net.OpError
+	var lookup *net.DNSError
+	neverConnected := errors.As(err, &operation) && operation.Op == "dial" || errors.As(err, &lookup)
+	return ControllerUnreachable(err) && !neverConnected
+}
+
 // ControllerCertificateUntrusted reports a controller whose certificate was signed by an authority
 // this worker does not trust, which --ca-file can add. A certificate for another name, or one that
 // has expired, is a different problem that --ca-file does not fix. macOS's verifier, used with the

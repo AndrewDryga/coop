@@ -82,7 +82,8 @@ The traps the code does not make obvious:
   replaces the system roots, so when it is given the block says that file lacks the authority.
   A 429, 502, 503 or 504 (`IdentityStatusError.Temporary`) is waited out like an unreachable controller: both
   controllers consume the token in the transaction that issues the certificate, so a failed try leaves
-  it valid. Any other status stays `worker identity endpoint returned HTTP n`. A state folder with no saved
+  it valid. After a 502, a 504 or a connection that ended mid-request (`AnswerLost`), a refused token
+  can mean that try enrolled a worker, so the block then says to remove that worker first. Any other status stays `worker identity endpoint returned HTTP n`. A state folder with no saved
   identity and no `--token-file` is refused earlier still (`firstConnectionRefusal`), before the
   service starts or the controller is contacted, with the command to run; a saved identity needs
   no token. A saved identity that cannot be used (`SavedIdentityError` from `loadIdentity`) gets a
@@ -261,6 +262,7 @@ The traps the code does not make obvious:
 
 ## Changelog
 
+- 2026-12-28 — a token refused after a lost answer names the worker that may be left on the controller.
 - 2026-12-28 — an invalid command is answered outside the lanes.
 - 2026-12-28 — a conflicting report stays unacknowledged on its own; its reason moved from a 409 body to a response header.
 - 2026-12-28 — a command the worker cannot run is answered as failed on its own instead of refusing the whole response.

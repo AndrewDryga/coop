@@ -26,6 +26,7 @@ import (
 	"reflect"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -272,6 +273,49 @@ func TestSessionConnectExplainsARefusedEnrollmentToken(t *testing.T) {
 		}
 		if _, err := os.Stat(token); err != nil {
 			t.Errorf("the refused token file was removed: %v", err)
+		}
+	}
+}
+
+// A lost answer can hide an enrollment that worked. The token is then refused on the next try, and the
+// controller holds a worker no machine has the identity of, so the refusal says to remove it. A try
+// that never reached the controller leaves nothing behind and keeps the plain text.
+func TestARefusedTokenAfterALostAnswerNamesTheWorkerLeftBehind(t *testing.T) {
+	post := func(err error) error {
+		return fmt.Errorf("request worker identity: %w", &url.Error{Op: "Post", URL: "https://controller.example", Err: err})
+	}
+	status := func(code int) error {
+		return &workerconnector.IdentityStatusError{Path: "/v1/coop-workers/enroll", Status: code}
+	}
+	const leftBehind = "An earlier try may have used this token and enrolled a worker before its answer was lost.\n" +
+		"If the controller lists the worker the token was for, remove that worker there first.\n"
+	at := func(time.Duration) <-chan time.Time {
+		ready := make(chan time.Time, 1)
+		ready <- time.Now()
+		return ready
+	}
+	for name, test := range map[string]struct {
+		earlier []error
+		want    string
+	}{
+		"first try":                    {nil, ""},
+		"bad gateway":                  {[]error{status(http.StatusBadGateway)}, leftBehind},
+		"gateway timeout, then not up": {[]error{status(http.StatusGatewayTimeout), status(http.StatusServiceUnavailable)}, leftBehind},
+		"connection lost":              {[]error{post(io.EOF)}, leftBehind},
+		"connection reset":             {[]error{post(&net.OpError{Op: "read", Err: syscall.ECONNRESET})}, leftBehind},
+		"never connected":              {[]error{post(&net.OpError{Op: "dial", Err: syscall.ECONNREFUSED}), post(&net.OpError{Op: "dial", Err: &net.DNSError{IsNotFound: true}})}, ""},
+		"not ready":                    {[]error{status(http.StatusServiceUnavailable), status(http.StatusTooManyRequests)}, ""},
+	} {
+		answers := append(test.earlier, status(http.StatusForbidden))
+		_, err := waitForIdentity(t.Context(), func(context.Context) (workerconnector.WorkerIdentity, error) {
+			answer := answers[0]
+			answers = answers[1:]
+			return workerconnector.WorkerIdentity{}, answer
+		}, func(string, ...any) {}, at)
+		want := "It answered HTTP 403 to the enrollment request.\n" + test.want +
+			"Get a new token from the controller and save it in the file you gave --token-file."
+		if usage := asUsage(identityRefusal(err, sessionConnectOptions{})); len(answers) != 0 || usage == nil || usage.Cause != want {
+			t.Errorf("%s: refusal = %#v, want %q", name, usage, want)
 		}
 	}
 }

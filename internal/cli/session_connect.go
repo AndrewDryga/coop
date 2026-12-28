@@ -164,8 +164,13 @@ func identityRefusal(err error, options sessionConnectOptions) error {
 	case errors.As(err, &saved):
 		return savedIdentityRefusal(saved, options)
 	case errors.As(err, &status) && status.TokenRefused():
+		leftBehind := ""
+		if errors.As(err, new(afterLostAnswer)) {
+			leftBehind = "An earlier try may have used this token and enrolled a worker before its answer was lost.\n" +
+				"If the controller lists the worker the token was for, remove that worker there first.\n"
+		}
 		return ui.CommandFailed("The controller refused the enrollment token",
-			fmt.Sprintf("It answered HTTP %d to the enrollment request.\n", status.Status)+
+			fmt.Sprintf("It answered HTTP %d to the enrollment request.\n", status.Status)+leftBehind+
 				"Get a new token from the controller and save it in the file you gave --token-file.", help)
 	case workerconnector.ControllerCertificateUntrusted(err):
 		store := "the system trust store"
@@ -306,13 +311,18 @@ func runSessionConnect(cfg *config.Config, options sessionConnectOptions) (int, 
 func waitForIdentity(ctx context.Context, identity func(context.Context) (workerconnector.WorkerIdentity, error),
 	warn func(string, ...any), after func(time.Duration) <-chan time.Time) (workerconnector.WorkerIdentity, error) {
 	wait := 2 * time.Second
+	answerLost := false
 	for {
 		id, err := identity(ctx)
 		var status *workerconnector.IdentityStatusError
 		notReady := errors.As(err, &status) && status.Temporary()
 		if err == nil || !notReady && !workerconnector.ControllerUnreachable(err) || ctx.Err() != nil {
+			if err != nil && answerLost {
+				err = afterLostAnswer{err}
+			}
 			return id, err
 		}
+		answerLost = answerLost || workerconnector.AnswerLost(err)
 		problem := "Could not reach the controller"
 		if notReady {
 			problem = "The controller is not ready"
@@ -326,6 +336,12 @@ func waitForIdentity(ctx context.Context, identity func(context.Context) (worker
 		wait = min(wait*2, 30*time.Second)
 	}
 }
+
+// afterLostAnswer is a first connection that failed after an earlier try whose answer never came, so
+// that try may have enrolled a worker.
+type afterLostAnswer struct{ error }
+
+func (e afterLostAnswer) Unwrap() error { return e.error }
 
 // ownedSessionService is a local service THIS invocation started, and the only one it may stop.
 type ownedSessionService struct {
