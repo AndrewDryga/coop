@@ -18,6 +18,12 @@ import (
 
 func setupForkBoundary(cfg *config.Config, repo, name string, isolated bool) error {
 	if err := cloneForkBoundary(repo, name, isolated); err != nil {
+		if branch := forkspace.GitOut(repo, "symbolic-ref", "--short", "--quiet", "HEAD"); branch != "" &&
+			forkspace.GitOut(repo, "rev-parse", "--verify", "--quiet", "HEAD") == "" {
+			return ui.CommandFailed("Your branch "+ui.SafeInline(branch)+" has no commits yet",
+				"A fork starts from your branch's last commit.",
+				[2]string{"Make one, then create the fork again:", "git add <files> && git commit"})
+		}
 		return err
 	}
 	// An interactive fork of a shallow checkout is still created; its merge refuses it, so say it now

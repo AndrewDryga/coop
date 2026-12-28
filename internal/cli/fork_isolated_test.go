@@ -2,6 +2,7 @@ package cli
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -117,5 +118,23 @@ func TestNativeForkDoesNotAdoptUnreservedImmutablePrimary(t *testing.T) {
 	}
 	if _, present, err := forkspace.ReadGeneration(repo, "interrupted-primary"); err != nil || present {
 		t.Fatalf("native refusal still created generation: %t %v", present, err)
+	}
+}
+
+func TestForkOfABranchWithNoCommitsSaysSo(t *testing.T) {
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_SYSTEM", os.DevNull)
+	for _, isolated := range []bool{false, true} {
+		repo := t.TempDir()
+		if out, err := exec.Command("git", "-C", repo, "init", "-q", "-b", "trunk").CombinedOutput(); err != nil {
+			t.Fatalf("git init: %v\n%s", err, out)
+		}
+		err := setupForkBoundary(nil, repo, "api", isolated)
+		if err == nil || !strings.Contains(err.Error(), "Your branch trunk has no commits yet") || !strings.Contains(err.Error(), "git commit") {
+			t.Fatalf("isolated=%v: %v", isolated, err)
+		}
+		if _, err := os.Stat(forkspace.Workspace(repo, "api")); !os.IsNotExist(err) {
+			t.Fatalf("a refused fork left its folder: %v", err)
+		}
 	}
 }
