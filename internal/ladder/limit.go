@@ -13,6 +13,7 @@ import (
 type LimitHint struct {
 	Limited       bool      // the model is rate- or usage-limited
 	OutputLimited bool      // the model reached its maximum output length limit
+	Capacity      bool      // the provider has no room for the request, whatever the account has left
 	ResetAt       time.Time // when it resets (zero = unknown)
 }
 
@@ -39,6 +40,9 @@ var (
 	// Output/token exhaustion is recoverable by immediately asking the same model to continue; it is
 	// not a provider rate limit, so it must not rotate credentials or sleep until a reset.
 	outputLimitRe = regexp.MustCompile(`(?i)(?:output limit|max(?:imum)? output length|max(?:imum)?[_ -]?output[_ -]?tokens?|output length limit|finish[_ ]?reason["'\s:=]+(?:length|max[_ -]?tokens?))`)
+	// capacityRe picks the capacity errors out of the lines agents.WrapperRateLimited proves: Claude
+	// Code's repeated 529s and Codex's "Selected model is at capacity".
+	capacityRe = regexp.MustCompile(`(?i)(?:server|service|529) overloaded|overloaded_error|model is at capacity`)
 	// iterationOutputLimitRe excludes generic prose such as "review output limit handling". The
 	// loop sees assistant narration as well as terminal diagnostics, so only explicit exhaustion
 	// forms may trigger a same-target resume.
@@ -123,6 +127,7 @@ func DetectIterationLimit(output string, now time.Time) LimitHint {
 			hint := DetectLimit(output, now)
 			hint.Limited = true
 			hint.OutputLimited = false
+			hint.Capacity = capacityRe.MatchString(line)
 			return hint
 		}
 	}

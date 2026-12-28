@@ -125,7 +125,7 @@ func (c *Control) runRebasePass(ctx context.Context, rebase RebaseSpec, p rebase
 		switch action {
 		case actWait:
 			if p.rot.Rotates() {
-				c.rotateOnLimit(p.rot, resetAt, &waits, p.wake)
+				c.rotateOnLimit(p.rot, classification.limit, &waits, p.wake)
 			} else {
 				c.waitOutLimit(wait, resetAt, p.wake)
 			}

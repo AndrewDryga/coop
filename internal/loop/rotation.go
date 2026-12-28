@@ -2,6 +2,7 @@ package loop
 
 import (
 	"fmt"
+	"slices"
 	"time"
 
 	agents "github.com/AndrewDryga/coop/internal/agent"
@@ -43,21 +44,47 @@ func RecordedTarget(cfg *config.Config, t agents.Target) string {
 	return t.String()
 }
 
+// limitCause records whether hint limited target for capacity, and says it in the loop's words.
+func (c *Control) limitCause(target agents.Target, hint ladder.LimitHint) string {
+	if c.atCapacity == nil {
+		c.atCapacity = map[string]bool{}
+	}
+	c.atCapacity[target.String()] = hint.Capacity
+	if hint.Capacity {
+		return "is at capacity"
+	}
+	return "reached its usage limit"
+}
+
+// allLimited says why no agent of r can run now, from the last limit limitCause recorded for each.
+func (c *Control) allLimited(r *ladder.Rotation) string {
+	limited := slices.DeleteFunc(r.Members(), func(target string) bool { return r.LimitedUntil(target).IsZero() })
+	full := slices.DeleteFunc(slices.Clone(limited), func(target string) bool { return !c.atCapacity[target] })
+	switch len(full) {
+	case 0:
+		return "All configured agents have reached their usage limits."
+	case len(limited):
+		return "All configured agents are at capacity."
+	}
+	return "Every configured agent is at capacity or has reached its usage limit."
+}
+
 // rotateOnLimit handles a rate limit with more than one target: advance, point cfg at the
 // new active target, and either switch immediately (a free rotation is progress) or, when
 // every target is limited, sleep until the soonest reset. Callers re-derive the agent from r.
-func (c *Control) rotateOnLimit(r *ladder.Rotation, resetAt time.Time, waits *int, wake <-chan struct{}) {
+func (c *Control) rotateOnLimit(r *ladder.Rotation, hint ladder.LimitHint, waits *int, wake <-chan struct{}) {
 	prev := r.Active()
-	sleep, until := r.OnLimit(resetAt, *waits, time.Now())
+	cause := c.limitCause(prev, hint)
+	sleep, until := r.OnLimit(hint.ResetAt, *waits, time.Now())
 	c.applyTarget(r)
 	if sleep > 0 {
-		ui.Note("All configured agents have reached their usage limits.")
+		ui.Note("%s", c.allLimited(r))
 		c.waitOutLimit(sleep, until, wake)
 		r.ClearExpired(time.Now())
 		return
 	}
-	printLoopCaution(fmt.Sprintf("%s reached its usage limit, continuing with %s",
-		cleanDiagnosticLine(agents.DisplayTarget(prev.String())),
+	printLoopCaution(fmt.Sprintf("%s %s, continuing with %s",
+		cleanDiagnosticLine(agents.DisplayTarget(prev.String())), cause,
 		cleanDiagnosticLine(agents.DisplayTarget(r.Active().String()))))
 	*waits = 0 // only consecutive all-limited waits count toward the stop cap
 }

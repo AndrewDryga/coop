@@ -844,13 +844,14 @@ func (c *Control) Run(spec RunSpec) (exit int, result error) {
 			c.recordStage(repo, runid, "preflight", pfClassification.outcome, rot.Active(), pfStart, pfCode, 0, 0, pfHead, hosts, nil, nil, pfRes)
 			prev := rot.Active()
 			if wait, until, limited := rememberPreflightLimit(rot, pfClassification, time.Now()); limited {
+				cause := c.limitCause(prev, pfClassification.limit)
 				if wait > 0 {
 					ui.Note("All %d targets are currently rate limited. Waiting for the first reset", rot.Len())
 					sleepForLimit(wait, until, wake)
 					rot.ClearExpired(time.Now())
 				} else {
-					printLoopCaution(fmt.Sprintf("%s reached its usage limit during pre-flight, continuing with %s",
-						cleanDiagnosticLine(agents.DisplayTarget(prev.String())),
+					printLoopCaution(fmt.Sprintf("%s %s during pre-flight, continuing with %s",
+						cleanDiagnosticLine(agents.DisplayTarget(prev.String())), cause,
 						cleanDiagnosticLine(agents.DisplayTarget(rot.Active().String()))))
 				}
 			}
@@ -2597,7 +2598,7 @@ reviewAgain:
 				if rot.Rotates() {
 					// Advancing the rotation is the point — the loop head re-derives the agent
 					// from rot (applyTarget).
-					c.rotateOnLimit(rot, resetAt, &waits, wake)
+					c.rotateOnLimit(rot, classification.limit, &waits, wake)
 				} else {
 					c.waitOutLimit(wait, resetAt, wake)
 				}

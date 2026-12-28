@@ -66,6 +66,40 @@ func TestWaitOutLimitTellsTheBoardUntilWhen(t *testing.T) {
 	}
 }
 
+// A provider at capacity is not an account at its usage limit: the loop names the one it hit, for
+// the switch and for the wait when no agent can run.
+func TestLimitedAgentsNameTheKindOfLimit(t *testing.T) {
+	const (
+		claudeFull = "API Error: Repeated 529 Overloaded errors. The API is at capacity — this is usually temporary."
+		codexFull  = "Error: Selected model is at capacity. Please try a different model."
+		used       = "You've hit your weekly limit"
+	)
+	for _, tc := range []struct{ name, first, second, moved, all string }{
+		{"capacity", claudeFull, codexFull, "claude@one is at capacity, continuing with claude@two", "All configured agents are at capacity."},
+		{"usage", used, used, "claude@one reached its usage limit, continuing with claude@two", "All configured agents have reached their usage limits."},
+		{"both", claudeFull, used, "claude@one is at capacity, continuing with claude@two", "Every configured agent is at capacity or has reached its usage limit."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := &Control{cfg: &config.Config{ConfigDir: t.TempDir()}}
+			r, waits := rts("one", "two"), 1
+			wake := make(chan struct{})
+			close(wake)
+			got := captureStderr(t, func() {
+				for _, out := range []string{tc.first, tc.second} {
+					limit := classifyIteration("claude", 1, nil, out, streamNotUsed, time.Now())
+					if limit.outcome != "rate_limit" {
+						t.Fatalf("%q = %q, want rate_limit", out, limit.outcome)
+					}
+					c.rotateOnLimit(r, limit.limit, &waits, wake)
+				}
+			})
+			if shown := strings.Join(strings.Fields(got), " "); !strings.Contains(shown, tc.moved) || !strings.Contains(shown, tc.all) {
+				t.Errorf("want %q and %q, got\n%s", tc.moved, tc.all, got)
+			}
+		})
+	}
+}
+
 func TestQuotaFallbackIsSanitizedAndWidthBounded(t *testing.T) {
 	got := captureStderr(t, func() {
 		printLoopCaution(strings.Repeat("claude:very-long-model@personal", 4) + "\x1b[31m reached its usage limit")

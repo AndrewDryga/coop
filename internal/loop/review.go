@@ -328,7 +328,7 @@ func (c *Control) runReview(ctx context.Context, repo, img string, rev *ladder.R
 		case actWait:
 			totalRetries++
 			if rev.Rotates() {
-				c.rotateOnLimit(rev, resetAt, &waits, wake)
+				c.rotateOnLimit(rev, classification.limit, &waits, wake)
 			} else {
 				sleepForLimit(wait, resetAt, wake)
 			}

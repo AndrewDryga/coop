@@ -133,6 +133,8 @@ type Control struct {
 
 	// loopNote is what coop tasks watch reads about this run beside its leases: a stop, a limit wait.
 	loopNote *tasks.LoopNote
+	// atCapacity is, by target, whether the target's last limit was the provider's capacity.
+	atCapacity map[string]bool
 
 	// capture is the run's frozen network policy, admitted ONCE at the top of Run
 	// (nil outside filtered mode); net accumulates what each box could not reach.
