@@ -987,3 +987,25 @@ func TestInitServicesWithOtherOptionsStillAddServices(t *testing.T) {
 		})
 	}
 }
+
+// Without git on PATH, "Run git init" and "Fix the temporary-directory permissions" cannot help:
+// init outside a repository and doctor both name the missing program, before any write.
+func TestInitAndDoctorNameAMissingGit(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	repo := t.TempDir()
+	a := &app{cfg: &config.Config{ConfigDir: t.TempDir(), RepoOverride: repo}, rt: recordingRuntime(t, filepath.Join(t.TempDir(), "calls")), rtSet: true}
+	for command, run := range map[string]func([]string) (int, error){"coop init": a.cmdInit, "coop doctor": a.cmdDoctor} {
+		var code int
+		var err error
+		out := captureStderr(t, func() { code, err = run(nil) })
+		if err != nil {
+			out += err.Error()
+		}
+		if code != 1 || err == nil || !strings.Contains(out, "Git is not installed") || !strings.Contains(out, "Install Git, then run "+command+" again.") {
+			t.Errorf("%s = %d, %v:\n%s", command, code, err, out)
+		}
+	}
+	if left, err := os.ReadDir(repo); err != nil || len(left) != 0 {
+		t.Errorf("init wrote %v, %v", left, err)
+	}
+}

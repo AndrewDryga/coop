@@ -144,6 +144,9 @@ func (a *app) cmdDoctor(args []string) (int, error) {
 	}
 	fixture, err := buildFixture()
 	if err != nil {
+		if errors.Is(err, exec.ErrNotFound) {
+			return 1, gitNotInstalled("coop doctor")
+		}
 		return 1, reported("Could not prepare the isolation checks", sentence(err.Error()),
 			"Fix the temporary-directory permissions, then run coop doctor again.")
 	}
@@ -1298,7 +1301,7 @@ func seedFixture(files map[string]string, link func(dir string) error) (string, 
 	}
 	for _, c := range cmds {
 		if err := fixtureGit(append([]string{"-C", dir}, c...)...).Run(); err != nil {
-			return "", fmt.Errorf("could not prepare the temporary project with git %v: %v", c, err)
+			return "", fmt.Errorf("could not prepare the temporary project with git %v: %w", c, err)
 		}
 	}
 	ready = true

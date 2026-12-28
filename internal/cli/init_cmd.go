@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -325,6 +326,11 @@ func (a *app) cmdInit(args []string) (int, error) {
 	// so init stops before it writes anything instead of reporting a project nothing can run.
 	_, inGit, gitErr := forkspace.RepositoryRoot(repo)
 	outsideGit := gitErr == nil && !inGit
+	if outsideGit {
+		if _, err := exec.LookPath("git"); err != nil {
+			return 1, gitNotInstalled("coop init")
+		}
+	}
 	if outsideGit && !atTerminal {
 		return 1, notAGitRepository()
 	}
@@ -965,6 +971,12 @@ func notAGitRepository() error {
 		"co:op uses Git for tasks, forks, and commit checks.",
 		"Run git init, then coop init again.",
 		"No files were changed.")
+}
+
+// gitNotInstalled refuses command on a computer with no git.
+func gitNotInstalled(command string) error {
+	return initFailed("Git is not installed", "co:op uses Git for tasks, forks, and commit checks.",
+		"Install Git, then run "+command+" again.")
 }
 
 // gitInitCause is why git could not create the repository, in the words the OS used. git writes
