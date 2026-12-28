@@ -26,6 +26,8 @@ asking you to approve each command.
 cd ~/code/your-repo && coop claude
 ```
 
+[Install co:op](#install) and follow the [quickstart](#quickstart) to run your first agent.
+
 The [website](https://coop.dryga.com) shows how it works, and the
 [docs](https://coop.dryga.com/docs.html) cover every feature.
 
