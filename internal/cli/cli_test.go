@@ -842,6 +842,20 @@ func TestJSONErrorIsPrintedForAJSONCommand(t *testing.T) {
 	if out = captureStdout(t, func() { reportExit(1, ui.ErrReported) }); out != "" {
 		t.Fatalf("an error already reported printed %q", out)
 	}
+	// A failure block a command drew itself is on stderr once, and on stdout as the same facts.
+	var stderr string
+	out = captureStdout(t, func() {
+		stderr = captureStderr(t, func() {
+			reportExit(1, errors.Join(reported("Could not start services", "Docker is unavailable.", "Start Docker, then run coop up again.")))
+		})
+	})
+	want = `{"error":{"headline":"Could not start services","cause":"Docker is unavailable.","rows":[["","Start Docker, then run coop up again."]],"exit_code":1}}` + "\n"
+	if out != want {
+		t.Fatalf("a drawn block's stdout = %q, want %q", out, want)
+	}
+	if strings.Count(stderr, "Could not start services") != 1 {
+		t.Fatalf("a drawn block is shown again:\n%s", stderr)
+	}
 	// A command that already wrote its JSON gets no second document, and keeps its own message.
 	written := ui.JSONWritten(errors.New("queue unreadable"))
 	if written.Error() != "queue unreadable" || !errors.Is(written, ui.ErrJSONWritten) {

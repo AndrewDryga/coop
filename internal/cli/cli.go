@@ -292,7 +292,14 @@ func reportExit(code int, err error) int {
 	if err != nil {
 		usage := asUsage(err)
 		defer func() {
-			if jsonErrors && !errors.Is(err, ui.ErrReported) && !errors.Is(err, ui.ErrJSONWritten) {
+			if !jsonErrors || errors.Is(err, ui.ErrJSONWritten) {
+				return
+			}
+			var shown *reportedBlock
+			switch {
+			case errors.As(err, &shown):
+				printJSONError(shown.block, err, code)
+			case !errors.Is(err, ui.ErrReported):
 				printJSONError(usage, err, code)
 			}
 		}()

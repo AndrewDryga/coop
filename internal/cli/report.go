@@ -89,12 +89,24 @@ func outcomeBlock(mark, headline, reason string, actions []string) {
 	}
 }
 
-// reported renders a failure block and returns the sentinel the dispatcher recognises, so the
-// generic "✗ <err>" line never repeats what the block already said.
+// reported renders a failure block and returns an error the dispatcher recognises as shown, so the
+// generic "✗ <err>" line never repeats what the block already said. The error keeps the block, which
+// a --json command also prints as data (reportExit).
 func reported(headline, reason string, actions ...string) error {
 	failBlock(headline, reason, actions...)
-	return ui.ErrReported
+	rows := make([][2]string, 0, len(actions))
+	for _, action := range actions {
+		rows = append(rows, [2]string{"", action})
+	}
+	return &reportedBlock{&ui.UsageError{Headline: headline, Cause: strings.TrimRight(reason, "\n"), Rows: rows}}
 }
+
+// reportedBlock is a failure block already on the terminal. It never unwraps to its UsageError, which
+// the dispatcher would draw a second time.
+type reportedBlock struct{ block *ui.UsageError }
+
+func (e *reportedBlock) Error() string        { return e.block.Headline }
+func (e *reportedBlock) Is(target error) bool { return target == ui.ErrReported }
 
 // runtimeTitle is a container runtime's name as a person writes it — "Docker", "Apple
 // container" — for the prose coop speaks about it. An explicit COOP_RUNTIME pointing at something

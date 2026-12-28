@@ -13,6 +13,7 @@
 - **Reclaim more interrupted editor copies.** When co:op was stopped just as it finished copying a project for a new editor session, that copy stayed on disk for good. It is now removed after a day, like other interrupted copies.
 - **Keep a long-running session worker responsive.** The storage check that runs every minute no longer re-reads the full job of every session the worker ever discarded, which held up all other requests on a worker with thousands of them.
 - **Keep editor saves in sync through a build.** If a build replaced a folder while co:op was reading the project, files stopped syncing between your project and the agent until the session ended. co:op now retries, both during the session and when you close it.
+- **Read why a `--json` command failed.** `coop up --json` and other commands that draw their failure as a block now also print it as one JSON object on stdout, as every other `--json` failure does.
 - **Know when Docker is stopped.** In a project with filtered networking, `coop run`, `coop shell` and agent launches now say that Docker is unavailable and how to start it, instead of “Docker daemon observation failed”.
 - **Look up many hosts at once in a filtered box.** When a program looked up more than 32 names together, the rest failed or waited five seconds for a retry. They now wait for a free lookup.
 - **Keep the network record during heavy local tests.** A test suite that opens thousands of short local connections in a filtered box no longer makes co:op lose track of the box’s live connections and mark the record incomplete.
