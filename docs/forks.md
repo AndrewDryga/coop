@@ -799,7 +799,7 @@ fuller list, run `coop secrets find --include-ignored` in the fork.
 
 | Listed as | Files |
 |---|---|
-| `Git hook` | files in `.githooks/`, `.husky/` and the folder your `core.hooksPath` names, `.pre-commit-config.yaml`, `lefthook.yml` |
+| `Git hook` | files in `.githooks/`, `.git-hooks/`, `githooks/`, `.husky/` and the folder your `core.hooksPath` names, `.pre-commit-config.yaml`, `lefthook.yml` |
 | `Git filter`, `Git submodule` | `.gitattributes`, `.gitmodules` |
 | `direnv` | `.envrc` |
 | `make`, `just`, `task` | `Makefile`, `justfile`, `Taskfile.yml` |
