@@ -118,7 +118,7 @@ Every box uses filtered networking unless you or the project choose another mode
 co:op project. `coop init` writes `box.egress: filtered` into new projects and leaves an existing
 project file unchanged. When the mode comes from the default, the run's
 `Configuring network access` section starts with
-`Filtered by default. Use --egress open for unrestricted access.`
+`Filtered by default.`
 
 | Mode | What the box can reach |
 | --- | --- |
