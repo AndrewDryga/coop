@@ -385,6 +385,16 @@ func makeQuery(name string) (dnsmessage.Message, error) {
 		Questions: []dnsmessage.Question{{Name: dnsName, Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET}}}, nil
 }
 
+// chainName is a name inside an answer: a CNAME target, or the question and records that repeat it.
+// CDNs use an underscore there. It widens nothing: Resolve admits the queried name by the strict
+// rules, lookupChain refuses a record off its chain, and every final address is still checked.
+func chainName(value string) (string, error) {
+	if _, err := egress.NormalizeDomain(strings.ReplaceAll(value, "_", "a"), false); err != nil {
+		return "", err
+	}
+	return strings.ToLower(strings.TrimSuffix(value, ".")), nil
+}
+
 func parseAnswer(query dnsmessage.Message, wire []byte) (map[string]answerRecord, error) {
 	if len(wire) > MaxDNSMessage || len(wire) < 12 {
 		return nil, Failure("dns_answer_invalid")
@@ -399,7 +409,7 @@ func parseAnswer(query dnsmessage.Message, wire []byte) (map[string]answerRecord
 		len(response.Questions) != 1 || response.Questions[0].Type != dnsmessage.TypeA || response.Questions[0].Class != dnsmessage.ClassINET {
 		return nil, Failure("dns_answer_invalid")
 	}
-	question, err := egress.NormalizeDomain(response.Questions[0].Name.String(), false)
+	question, err := chainName(response.Questions[0].Name.String())
 	if err != nil || question+"." != query.Questions[0].Name.String() {
 		return nil, Failure("dns_answer_invalid")
 	}
@@ -411,7 +421,7 @@ func parseAnswer(query dnsmessage.Message, wire []byte) (map[string]answerRecord
 	}
 	records := map[string]answerRecord{}
 	for _, answer := range response.Answers {
-		owner, err := egress.NormalizeDomain(answer.Header.Name.String(), false)
+		owner, err := chainName(answer.Header.Name.String())
 		if err != nil || answer.Header.Class != dnsmessage.ClassINET {
 			return nil, Failure("dns_answer_invalid")
 		}
@@ -426,7 +436,7 @@ func parseAnswer(query dnsmessage.Message, wire []byte) (map[string]answerRecord
 			}
 			record.addresses = append(record.addresses, netip.AddrFrom4(body.A))
 		case *dnsmessage.CNAMEResource:
-			name, err := egress.NormalizeDomain(body.CNAME.String(), false)
+			name, err := chainName(body.CNAME.String())
 			if err != nil || len(record.addresses) != 0 || (record.cname != "" && record.cname != name) {
 				return nil, Failure("dns_answer_invalid")
 			}

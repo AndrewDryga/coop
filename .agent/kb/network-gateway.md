@@ -284,6 +284,8 @@ Facts the code cannot say twice, all still true:
   Names with an underscore, such as `_http._tcp.deb.debian.org`, never normalize and stay REFUSED.
   An admitted A question whose upstream answer is NXDOMAIN or empty passes that answer on; every
   other failure is SERVFAIL. All of them record `dns_no_address` or their own reason.
+- A CNAME target may hold an underscore, as some CDN names do (`chainName` in resolver.go). The
+  queried name may not, and the final addresses get the same checks.
 - Expiry authority is `BootInstant`, absolute nanoseconds on CLOCK_BOOTTIME (clock.go). Never
   convert one to a `time.Time` or a context deadline — an ordinary Go timeout is a wakeup, a
   boot-clock check independently rejects a suspended or late kernel.
@@ -550,7 +552,8 @@ and its separate liveness check.
 - 2026-12-28 — Lease requests queue in the guard; a burst of flows no longer overruns the
   controller's connection limit. Lookups past `MaxDNSInFlight` wait instead of failing. A missing
   approved name is answered NXDOMAIN, not SERVFAIL. HTTPS, SVCB and SRV questions for an approved
-  name get an empty answer instead of REFUSED (owner decision A).
+  name get an empty answer instead of REFUSED (owner decision A). An underscore is accepted in a
+  CNAME target (owner decision A).
 - 2026-12-26 — Combined the probe and observation in one Docker exec at each startup boundary.
   Rechecked and reused the qualified client during gateway-only upgrades.
 

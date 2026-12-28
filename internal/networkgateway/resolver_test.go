@@ -338,6 +338,68 @@ func TestResolverCNAMEChainIsPlumbingNotAnotherAgentGrant(t *testing.T) {
 	}
 }
 
+// CDNs put an approved host behind names such as _x.cdn.example. Only the alias may hold the
+// underscore: the queried name and the final address keep their rules.
+func TestResolverFollowsACNAMETargetWithAnUnderscore(t *testing.T) {
+	const target = "_x.cdn_1.example.net"
+	for _, tc := range []struct {
+		name    string
+		inOne   bool // the target's address comes in the first answer, not a second lookup
+		address string
+		want    string
+	}{
+		{"address in the same answer", true, "93.184.216.34", ""},
+		{"address in its own answer", false, "93.184.216.34", ""},
+		{"private address in the same answer", true, "10.0.0.1", "unsafe_dns_answer"},
+		{"metadata address in its own answer", false, "169.254.169.254", "unsafe_dns_answer"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newTestResolver(t, answerExchange(t, func(name string) []dnsmessage.Resource {
+				if name == target {
+					return []dnsmessage.Resource{aRecord(target, tc.address, 30)}
+				}
+				records := []dnsmessage.Resource{cnameRecord(name, "_X.CDN_1.example.net", 30)}
+				if tc.inOne {
+					records = append(records, aRecord(target, tc.address, 30))
+				}
+				return records
+			}))
+			got, err := r.Resolve(context.Background(), "api.example.com")
+			if tc.want != "" {
+				if err != Failure(tc.want) || len(got.Addresses) != 0 {
+					t.Fatalf("resolution = %#v, %v, want %s", got, err, tc.want)
+				}
+				return
+			}
+			if err != nil || got.Name != "api.example.com" || len(got.Addresses) != 1 || got.Addresses[0].String() != tc.address {
+				t.Fatalf("resolution = %#v, %v", got, err)
+			}
+		})
+	}
+
+	var asked atomic.Int64
+	r := newTestResolver(t, func(context.Context, []byte) ([]byte, error) { asked.Add(1); return nil, errors.New("must not query") })
+	for _, name := range []string{"_x.services.example.com", "a_b.services.example.com", target} {
+		if _, err := r.Resolve(context.Background(), name); err != Failure("dns_name_invalid") {
+			t.Errorf("queried name %q = %v, want dns_name_invalid", name, err)
+		}
+	}
+	if asked.Load() != 0 {
+		t.Error("a queried name with an underscore reached upstream")
+	}
+	for name, records := range map[string][]dnsmessage.Resource{
+		"unrelated owner":  {aRecord("api.example.com", "1.1.1.1", 30), aRecord("_x.example.net", "1.1.1.1", 30)},
+		"space in target":  {cnameRecord("api.example.com", "_x y.example.net", 30), aRecord("_x y.example.net", "1.1.1.1", 30)},
+		"hyphen first":     {cnameRecord("api.example.com", "-_x.example.net", 30), aRecord("-_x.example.net", "1.1.1.1", 30)},
+		"one-label target": {cnameRecord("api.example.com", "_x", 30), aRecord("_x", "1.1.1.1", 30)},
+	} {
+		r := newTestResolver(t, answerExchange(t, func(string) []dnsmessage.Resource { return records }))
+		if _, err := r.Resolve(context.Background(), "api.example.com"); err != Failure("dns_answer_invalid") {
+			t.Errorf("%s = %v, want dns_answer_invalid", name, err)
+		}
+	}
+}
+
 // quickRollover shortens the pause before the resolver asks again for an answer that arrived
 // already expired, so a test of that path does not wait the real second.
 func quickRollover(t *testing.T) {
