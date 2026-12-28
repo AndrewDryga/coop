@@ -23,6 +23,9 @@ type projectBuildRecord struct {
 	Tag     string `json:"tag"`
 	Inputs  string `json:"inputs"`
 	Image   string `json:"image"`
+	// Project is the directory the build was for, so the cleanup knows whose record it is. It approves
+	// nothing. A record of co:op's own Apple images, or of an older co:op, has none.
+	Project string `json:"project,omitempty"`
 }
 
 // projectBuildID names a record by its tag. Like every record name here it is a plain hash: what
@@ -68,9 +71,15 @@ func (s *Store) ProjectBuildStatus(tag, inputs string) (image, reason string) {
 	return record.Image, ""
 }
 
-// ApproveProjectBuild records a project build after its proofs, replacing the tag's previous approval.
-// Callers must report publication failure: an image built without this record is not ready.
+// ApproveProjectBuild records a build that belongs to no project, such as co:op's own Apple image,
+// as ApproveBuildOf does.
 func (s *Store) ApproveProjectBuild(tag, inputs, image string) error {
+	return s.ApproveBuildOf("", tag, inputs, image)
+}
+
+// ApproveBuildOf records a build of project after its proofs, replacing the tag's previous approval.
+// Callers must report publication failure: an image built without this record is not ready.
+func (s *Store) ApproveBuildOf(project, tag, inputs, image string) error {
 	if err := s.intactAuthority(); err != nil {
 		return err
 	}
@@ -81,7 +90,7 @@ func (s *Store) ApproveProjectBuild(tag, inputs, image string) error {
 	if !lowerHex(inputs, 64) || !imageDigest(image) {
 		return errors.New("a project build record needs an inputs digest and an image id")
 	}
-	data, err := json.Marshal(projectBuildRecord{Version: 2, ID: id, Tag: tag, Inputs: inputs, Image: image})
+	data, err := json.Marshal(projectBuildRecord{Version: 2, ID: id, Tag: tag, Inputs: inputs, Image: image, Project: project})
 	if err != nil {
 		return err
 	}
@@ -103,6 +112,7 @@ type projectBuildRefusalRecord struct {
 	Tag     string `json:"tag"`
 	Inputs  string `json:"inputs"`
 	Reason  string `json:"reason"`
+	Project string `json:"project,omitempty"` // as in projectBuildRecord
 }
 
 func projectBuildRefusalName(id string) string { return "projectrefusal-" + id + ".json" }
@@ -110,9 +120,9 @@ func projectBuildRefusalName(id string) string { return "projectrefusal-" + id +
 // maxProjectBuildRefusal bounds a saved reason: one refusal, never a build log.
 const maxProjectBuildRefusal = 4 << 10
 
-// RecordProjectBuildRefusal remembers why Coop refused the image these inputs built, replacing the
-// tag's last refusal.
-func (s *Store) RecordProjectBuildRefusal(tag, inputs, reason string) error {
+// RecordProjectBuildRefusal remembers why Coop refused the image these inputs of project built,
+// replacing the tag's last refusal.
+func (s *Store) RecordProjectBuildRefusal(project, tag, inputs, reason string) error {
 	if err := s.intactAuthority(); err != nil {
 		return err
 	}
@@ -123,7 +133,7 @@ func (s *Store) RecordProjectBuildRefusal(tag, inputs, reason string) error {
 	if !lowerHex(inputs, 64) || reason == "" || len(reason) > maxProjectBuildRefusal {
 		return errors.New("a project build refusal needs an inputs digest and a short reason")
 	}
-	data, err := json.Marshal(projectBuildRefusalRecord{Version: 1, ID: id, Tag: tag, Inputs: inputs, Reason: reason})
+	data, err := json.Marshal(projectBuildRefusalRecord{Version: 1, ID: id, Tag: tag, Inputs: inputs, Reason: reason, Project: project})
 	if err != nil {
 		return err
 	}

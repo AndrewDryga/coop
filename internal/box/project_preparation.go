@@ -226,7 +226,7 @@ func rememberUnbuiltRefusal(ctx context.Context, docker filteredDocker, store *n
 	}
 	tag := filteredProjectTag(repo, client)
 	candidate := networkstate.CandidateSpec{Runtime: binding, ClientImage: client}
-	rememberRefusal(store, tag, projectBuildInputs(tree, candidate, closure, definition.Tag, tag, dfRel), refusal)
+	rememberRefusal(store, repo, tag, projectBuildInputs(tree, candidate, closure, definition.Tag, tag, dfRel), refusal)
 }
 
 // PreparedProjectBuild owns one inert, sanitized snapshot under the owner-private network root,

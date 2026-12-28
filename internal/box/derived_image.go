@@ -294,7 +294,7 @@ func buildPreparedFilteredProject(ctx context.Context, rt runtime.Runtime, cfg *
 	if err != nil {
 		// A staged file Coop refuses to build from is refused before the builder runs, and again on the
 		// same files, so it is remembered like a refusal of the image.
-		rememberRefusal(store, tag, inputs, err)
+		rememberRefusal(store, project, tag, inputs, err)
 		if ctx.Err() == nil {
 			err = withMissingCopy(err, prepared.repo, prepared.dir, dfRel)
 		}
@@ -312,7 +312,7 @@ func buildPreparedFilteredProject(ctx context.Context, rt runtime.Runtime, cfg *
 	// The check copies the clients out of the image, which can take over a minute on a busy computer.
 	fmt.Fprintln(errOut, "Checking that the new image still has co:op's agent clients...")
 	if err := proveDerivedImage(ctx, docker, store, candidate.ClientImage, built, closure, dfRel); err != nil {
-		rememberRefusal(store, tag, inputs, err)
+		rememberRefusal(store, project, tag, inputs, err)
 		return ImageChange{}, err
 	}
 	if prepared.settings != projectBuildSettings() {
@@ -329,7 +329,7 @@ func buildPreparedFilteredProject(ctx context.Context, rt runtime.Runtime, cfg *
 	// Bind what was actually staged, not a later read of a concurrently edited checkout. Only a
 	// person's build can change what counts as approved: an automatic one matched it above, so writing
 	// it again only tells a waiting editor session that a build finished (EditorBoxStamp).
-	err = store.ApproveProjectBuild(tag, inputs, built)
+	err = store.ApproveBuildOf(project, tag, inputs, built)
 	if err == nil {
 		err = store.RecordProjectBuildReview(project, review, prepared.files)
 		if err == nil {
@@ -512,10 +512,10 @@ func refusedImage(format string, a ...any) error {
 // rememberRefusal saves why Coop refused these inputs when the project's own files caused it, so a
 // launch on the same files says why, with the fix, instead of asking for a build that is refused
 // again. It is only an explanation: failing to save it leaves the plain miss.
-func rememberRefusal(store *networkstate.Store, tag, inputs string, err error) {
+func rememberRefusal(store *networkstate.Store, project, tag, inputs string, err error) {
 	var refusal *projectImageRefusal
 	if errors.As(err, &refusal) {
-		_ = store.RecordProjectBuildRefusal(tag, inputs, refusal.Error())
+		_ = store.RecordProjectBuildRefusal(project, tag, inputs, refusal.Error())
 	}
 }
 

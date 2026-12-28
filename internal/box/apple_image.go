@@ -219,7 +219,7 @@ func (b *PreparedProjectBuild) buildApple(ctx context.Context, rt runtime.Runtim
 		return ImageChange{}, errors.Join(errors.New("could not publish the verified Apple project image"), err)
 	}
 	StampImageInputs(cfg, repo, tag)
-	err = store.ApproveProjectBuild("apple-"+tag, before, change.After)
+	err = store.ApproveBuildOf(project, "apple-"+tag, before, change.After)
 	if err == nil {
 		_ = store.RememberBuildText(project, true, networkstate.BuildComparison{Approval: before, Dockerfile: b.dockerfile, Files: shown})
 	}

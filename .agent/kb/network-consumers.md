@@ -225,11 +225,12 @@ its next child is refused with "start the session again" (`CapturedEgressFromRef
 (`box.SweepGoneNetworkRecords`, from `reapTemp`), 90 days after they were written: an
 `imagefiles-`/`imagetree-` memo when the runtime's own image listing lacks its image, and a project's
 approval, builds, refusals, comparison text and lock together when `forkspace.ProjectGone` says the
-project was deleted. Only `projectreview-` names a project's path; builds join it by image name
-(`box.FilteredProjectImageName`), so a build of no reviewed project, and every `apple-` one, stays. A
+project was deleted. A build or refusal names its project. One from an older co:op does not and joins
+a `projectreview-` by image name (`box.FilteredProjectImageName`), or stays when none or two match. A
+lock with no other record goes alone at that age. `apple-stock-`/`apple-smoke-` records stay. A
 memo another daemon's image still needs may go too; that costs one read of the image.
 
-**What no rule removes** — build records and locks of no approved project, unmarked
+**What no rule removes** — build records that name no project and match none, unmarked
 snapshots no worker session's run names, `.publish-*` leftovers and any name this co:op does not
 write (such as `bundle-*` and `qualification-evidence-*`) — `coop doctor` only counts, by kind
 with ids folded to `*` (`networkstate/unretained.go`, `UnretainedFiles`, from a run listing read
@@ -314,6 +315,7 @@ Test with a real lookup. Address-family discovery can fail before DNS when
 the guest has no non-loopback interface.
 
 ## Changelog
+- 2026-12-28 — build records name their project; a lock left alone is removed after 90 days.
 - 2026-12-28 — image memos and the build records of deleted projects are removed after 90 days.
 - 2026-12-27 — Document controller model admission and the shared execution ID for filtered jobs.
 

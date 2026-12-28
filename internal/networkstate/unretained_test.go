@@ -16,9 +16,8 @@ func TestUnretainedFilesCountsOnlyWhatNoRuleRemoves(t *testing.T) {
 	// A worker session's job snapshot, named by its run: its session service removes it.
 	sessionRun(t, s, live, JobSnapshotRef{JobDigest: strings.Repeat("a", 64), SessionID: "remote_one"})
 	planted := map[string]int{
-		"snapshot-" + strings.Repeat("1", 64) + ".json":               3, // no admitted mark, no session run
-		"projectbuild-" + strings.Repeat("2", 64) + ".json":           5, // names no approved project
-		"projectbuild-lock-" + strings.Repeat("3", 32):                7,
+		"snapshot-" + strings.Repeat("1", 64) + ".json":               3,  // no admitted mark, no session run
+		"projectbuild-" + strings.Repeat("2", 64) + ".json":           5,  // names no approved project
 		"bundle-" + strings.Repeat("4", 64) + ".json":                 11, // a kind nothing writes
 		"qualification-evidence-" + strings.Repeat("5", 32) + ".json": 13,
 		".publish-" + strings.Repeat("6", 32):                         17,
@@ -29,6 +28,13 @@ func TestUnretainedFilesCountsOnlyWhatNoRuleRemoves(t *testing.T) {
 		t.Fatal(err)
 	}
 	approvedBuild(t, s, t.TempDir(), image)
+	// So have a lock left alone and a record that names its project, with no approval beside them.
+	if err := os.WriteFile(filepath.Join(s.Path(), "projectbuild-lock-"+strings.Repeat("3", 32)), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ApproveBuildOf(t.TempDir(), "apple-coop-box-app", strings.Repeat("a", 64), image); err != nil {
+		t.Fatal(err)
+	}
 	for name, size := range planted {
 		if err := os.WriteFile(filepath.Join(s.Path(), name), make([]byte, size), 0o600); err != nil {
 			t.Fatal(err)
@@ -47,7 +53,6 @@ func TestUnretainedFilesCountsOnlyWhatNoRuleRemoves(t *testing.T) {
 		{Kind: ".publish-*", Files: 1, Bytes: 17},
 		{Kind: "qualification-evidence-*.json", Files: 1, Bytes: 13},
 		{Kind: "bundle-*.json", Files: 1, Bytes: 11},
-		{Kind: "projectbuild-lock-*", Files: 1, Bytes: 7},
 		{Kind: "projectbuild-*.json", Files: 1, Bytes: 5},
 		{Kind: "snapshot-*.json with no admitted mark", Files: 1, Bytes: 3},
 	}

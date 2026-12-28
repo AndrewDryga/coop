@@ -22,7 +22,7 @@ func approvedBuild(t *testing.T, s *Store, project, image string) []string {
 		if err := s.ApproveProjectBuild(tag, inputs, image); err != nil {
 			return err
 		}
-		if err := s.RecordProjectBuildRefusal(testBuildImage(project)+":fedcba9876543210", inputs, "refused"); err != nil {
+		if err := s.RecordProjectBuildRefusal("", testBuildImage(project)+":fedcba9876543210", inputs, "refused"); err != nil {
 			return err
 		}
 		if err := s.RememberBuildText(project, false, BuildComparison{Approval: inputs}); err != nil {
@@ -115,6 +115,76 @@ func TestBuildRecordsGoOnlyWithAGoneProjectAfterRetention(t *testing.T) {
 		t.Fatalf("second pass = %d, %v, want the project whose build ended", removed, err)
 	}
 	check(busy, false)
+}
+
+// A refused build and an Apple one leave no approval, and a failed one leaves only its lock. The first
+// two name their project; an old lock nobody holds needs no owner.
+func TestBuildRecordsWithNoApprovalGoWithTheProjectTheyName(t *testing.T) {
+	s := openStore(t)
+	evidence := retentionEvidence(t, s)
+	image, inputs := "sha256:"+strings.Repeat("1", 64), strings.Repeat("a", 64)
+	home := t.TempDir()
+	live, gone := filepath.Join(home, "live"), filepath.Join(home, "gone")
+	if err := os.Mkdir(live, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	build := func(project string) []string {
+		apple, refused := "apple-coop-box-"+filepath.Base(project), testBuildImage(project)+":0123456789abcdef"
+		if err := s.ApproveBuildOf(project, apple, inputs, image); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.RecordProjectBuildRefusal(project, refused, inputs, "refused"); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.RememberBuildText(project, true, BuildComparison{Approval: inputs}); err != nil {
+			t.Fatal(err)
+		}
+		built, _ := s.projectBuildID(apple)
+		refusal, _ := s.projectBuildID(refused)
+		return []string{projectBuildRecordName(built), projectBuildRefusalName(refusal), buildTextName(project, true)}
+	}
+	lock := func(project string) string {
+		if err := s.LockProjectBuild(t.Context(), project, nil, func() error { return nil }); err != nil {
+			t.Fatal(err)
+		}
+		return projectBuildLockName(project)
+	}
+	kept, removed := append(build(live), lock(live)), append(build(gone), lock(gone))
+	recent, busy, alone := lock(filepath.Join(home, "recent")), filepath.Join(home, "busy"), lock(filepath.Join(home, "alone"))
+	lock(busy)
+	// The clients co:op ships for Apple Container belong to no project.
+	if err := s.ApproveProjectBuild("apple-stock-coop-box:1", inputs, image); err != nil {
+		t.Fatal(err)
+	}
+	stock, _ := s.projectBuildID("apple-stock-coop-box:1")
+	removed = append(removed, alone)
+	kept = append(kept, projectBuildLockName(busy), projectBuildRecordName(stock))
+	for _, name := range append(append([]string{}, kept...), removed...) {
+		ageRecord(t, s, name)
+	}
+	kept = append(kept, recent)
+	err := s.LockProjectBuild(t.Context(), busy, nil, func() error {
+		if n, err := evidence.RemoveGoneProjectBuilds(t.Context(), testBuildImage, time.Now()); err != nil || n != 2 {
+			t.Errorf("RemoveGoneProjectBuilds = %d, %v, want the gone project and the lone lock", n, err)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range kept {
+		if !recordExists(t, s, name) {
+			t.Errorf("%s was removed", name)
+		}
+	}
+	for _, name := range removed {
+		if recordExists(t, s, name) {
+			t.Errorf("%s was kept", name)
+		}
+	}
+	if s.ApprovedProjectBuild("apple-coop-box-live", inputs) != image {
+		t.Error("the live project lost its approved build")
+	}
 }
 
 // The image name holds only part of the path's hash, so two folders of one name can share it. The

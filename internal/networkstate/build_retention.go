@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -55,7 +57,8 @@ func (e *Evidence) RemoveGoneImageRecords(ctx context.Context, present map[strin
 // (forkspace.ProjectGone): the build a person approved, its images' records and its lock, all of
 // them together once every one is older than ExecutionRetention. imageOf is the image name a
 // project's builds are tagged under. A project made again at the same path asks for its first build
-// again. It reports how many projects' records it removed.
+// again. The lock of a project with no other record goes alone at that age. It reports how many
+// projects' records it removed, such a lock included.
 func (e *Evidence) RemoveGoneProjectBuilds(ctx context.Context, imageOf func(project string) string, now time.Time) (int, error) {
 	s := e.files
 	names, err := s.recordNames()
@@ -64,10 +67,13 @@ func (e *Evidence) RemoveGoneProjectBuilds(ctx context.Context, imageOf func(pro
 	}
 	removed := 0
 	var failures []error
-	for project, files := range s.projectBuildFiles(names, imageOf) {
+	projects := s.projectBuildFiles(names, imageOf)
+	owned := map[string]bool{}
+	for project, files := range projects {
 		if err := ctx.Err(); err != nil {
 			return removed, err
 		}
+		owned[projectBuildLockName(project)] = true
 		gone := func() bool {
 			for _, name := range files {
 				if !s.recordExpired(name, now) {
@@ -86,8 +92,8 @@ func (e *Evidence) RemoveGoneProjectBuilds(ctx context.Context, imageOf func(pro
 			if !gone() {
 				return nil
 			}
-			// The review goes last: it alone names the project, so a removal that stops halfway is
-			// finished by the next pass.
+			// The first goes last: it names the project, so a removal that stops halfway is finished
+			// by the next pass.
 			for _, name := range slices.Concat(files[1:], []string{lock, files[0]}) {
 				if err := s.root.Remove(name); err != nil && !errors.Is(err, fs.ErrNotExist) {
 					return err
@@ -100,12 +106,35 @@ func (e *Evidence) RemoveGoneProjectBuilds(ctx context.Context, imageOf func(pro
 			failures = append(failures, err)
 		}
 	}
+	// A build that ended with no record left its lock. The name is a hash, so it cannot say whose it
+	// is, but an old lock nobody holds guards nothing: the project's next build makes it again.
+	for _, name := range names {
+		if !projectLockName.MatchString(name) || owned[name] || !s.recordExpired(name, now) {
+			continue
+		}
+		if err := ctx.Err(); err != nil {
+			return removed, err
+		}
+		err := s.lockFileMode(ctx, name, false, func() error {
+			if err := s.root.Remove(name); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				return err
+			}
+			removed++
+			return nil
+		})
+		if !errors.Is(err, errLockBusy) {
+			failures = append(failures, err)
+		}
+	}
 	return removed, errors.Join(failures...)
 }
 
-// projectBuildFiles finds, for each project whose build a person approved, that approval's name,
-// first, and the other build records it owns. A record of no such project, or of an image name two of
-// them share, is in none of the lists, since nothing says which project it is for.
+var projectLockName = regexp.MustCompile(`^projectbuild-lock-[0-9a-f]{32}$`)
+
+// projectBuildFiles finds the build records each project owns. First comes one that names the
+// project: the approval of a person's build when there is one. A record of an older co:op names no
+// project and is found by its image name. When no approved project has that name, or two do, it is in
+// none of the lists.
 func (s *Store) projectBuildFiles(names []string, imageOf func(project string) string) map[string][]string {
 	files, images := map[string][]string{}, map[string]string{}
 	present := map[string]bool{}
@@ -127,18 +156,11 @@ func (s *Store) projectBuildFiles(names []string, imageOf func(project string) s
 			images[image] = record.Project
 		}
 	}
-	for project := range files {
-		for _, name := range []string{buildTextName(project, false), buildTextName(project, true)} {
-			if present[name] {
-				files[project] = append(files[project], name)
-			}
-		}
-	}
 	for _, name := range names {
 		if !strings.HasPrefix(name, "projectbuild-") && !strings.HasPrefix(name, "projectrefusal-") || !strings.HasSuffix(name, ".json") {
 			continue
 		}
-		var record struct{ Tag string }
+		var record struct{ Tag, Project string }
 		data, err := s.read(name)
 		if err != nil || json.Unmarshal(data, &record) != nil {
 			continue
@@ -147,9 +169,20 @@ func (s *Store) projectBuildFiles(names []string, imageOf func(project string) s
 		if err != nil || name != projectBuildRecordName(id) && name != projectBuildRefusalName(id) {
 			continue
 		}
-		image, _, _ := strings.Cut(record.Tag, ":")
-		if project := images[image]; project != "" {
+		project := record.Project
+		if !filepath.IsAbs(project) {
+			image, _, _ := strings.Cut(record.Tag, ":")
+			project = images[image]
+		}
+		if project != "" {
 			files[project] = append(files[project], name)
+		}
+	}
+	for project := range files {
+		for _, name := range []string{buildTextName(project, false), buildTextName(project, true)} {
+			if present[name] {
+				files[project] = append(files[project], name)
+			}
 		}
 	}
 	return files

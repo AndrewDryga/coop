@@ -19,10 +19,10 @@ type UnretainedKind struct {
 // retainedName matches the files a rule removes or that stay on purpose: run records and their
 // artifact folders (run retention, the session service), marked snapshots and their marks, setup
 // records and their use marks, the memos of an image's files, a project's approval, withdrawal and anchors (`coop net forget`),
-// the run index (rewritten from the run records), the fixed lock files and the owner key.
+// build locks (RemoveGoneProjectBuilds), the run index (rewritten from the run records), the fixed lock files and the owner key.
 var retainedName = regexp.MustCompile(`^(execution-[0-9a-f]{32}\.json|artifacts-[0-9a-f]{32}|admitted-[0-9a-f]{64}\.json|` +
 	`(qualification-(held-)?|imagefiles-|imagetree-)[0-9a-f]{64}\.json|(approval|withdrawn)-[0-9a-f]{64}\.json|project-[0-9a-f]{64}-[0-9a-f]{32}\.anchor|` +
-	`(execution|approval)-lock-[0-9a-f]{2}|(snapshot|setup|qualification|approval-generation|run-index)-lock|approval-generation\.json|run-index\.json|owner\.key)$`)
+	`projectbuild-lock-[0-9a-f]{32}|(execution|approval)-lock-[0-9a-f]{2}|(snapshot|setup|qualification|approval-generation|run-index)-lock|approval-generation\.json|run-index\.json|owner\.key)$`)
 
 var (
 	snapshotName = regexp.MustCompile(`^snapshot-([0-9a-f]{64})\.json$`)
@@ -34,8 +34,8 @@ var (
 // looks: it reads the run records and the other files' names and sizes, and removes nothing. A
 // snapshot without an admitted mark is counted unless a worker session's run names it, since that
 // session's service removes it with the session's runs; the snapshot of a worker session that has
-// started no box is counted too, though its service removes it. So is a build record of no project
-// whose build a person approved: nothing says which project it is for. imageOf is what
+// started no box is counted too, though its service removes it. So is a build record that names no
+// project and matches none a person approved a build for. imageOf is what
 // RemoveGoneProjectBuilds takes. It needs every run record read,
 // and reports an error when one cannot be.
 func (e *Evidence) UnretainedFiles(imageOf func(project string) string) ([]UnretainedKind, error) {
@@ -61,8 +61,7 @@ func (e *Evidence) UnretainedFiles(imageOf func(project string) string) ([]Unret
 		present[name] = true
 	}
 	builds := map[string]bool{}
-	for project, files := range e.files.projectBuildFiles(names, imageOf) {
-		builds[projectBuildLockName(project)] = true
+	for _, files := range e.files.projectBuildFiles(names, imageOf) {
 		for _, name := range files {
 			builds[name] = true
 		}
