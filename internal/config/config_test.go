@@ -1175,6 +1175,44 @@ func TestUnreadableDefaultsFileIsRefused(t *testing.T) {
 	})
 }
 
+// LoadReadable goes without the broken file alone: a check that also dropped the good one would test
+// another runtime and another network access than the person's runs use.
+func TestLoadReadableKeepsTheOtherFile(t *testing.T) {
+	clearAgentEnv(t)
+	home := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", home)
+	confPath := filepath.Join(home, "coop", "coop.conf")
+	c := &Config{ConfigDir: filepath.Join(home, "coop", "agents")}
+	write := func(path, body string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := c.SetDefaultProfile("claude", "work"); err != nil {
+		t.Fatal(err)
+	}
+	for _, body := range []string{"not a setting\n", "COOP_PIDS=many\n"} {
+		write(confPath, body)
+		got, unread, err := LoadReadable()
+		if err != nil || !slices.Equal(unread, []string{confPath}) || got.DefaultProfileOf("claude") != "work" {
+			t.Fatalf("with coop.conf %q: %+v without %q, %v; want the marked account", body, got, unread, err)
+		}
+	}
+	write(confPath, "COOP_RUNTIME=podman\nCOOP_EGRESS=offline\n")
+	if err := errors.Join(os.Remove(c.DefaultsFile()), os.Mkdir(c.DefaultsFile(), 0o700)); err != nil {
+		t.Fatal(err)
+	}
+	got, unread, err := LoadReadable()
+	if err != nil || !slices.Equal(unread, []string{c.DefaultsFile()}) || got.RuntimeName != "podman" || got.Egress != "none" || !got.Explicit("COOP_EGRESS") {
+		t.Fatalf("with broken defaults: %+v without %q, %v; want coop.conf's values", got, unread, err)
+	}
+	t.Setenv("COOP_PIDS", "many")
+	if _, _, err := LoadReadable(); err == nil {
+		t.Error("a bad environment setting was accepted")
+	}
+}
+
 func TestSyncServiceFollowsLinks(t *testing.T) {
 	root := t.TempDir()
 	synced := filepath.Join(root, "Dropbox", "Backup", ".config")

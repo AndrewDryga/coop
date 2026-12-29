@@ -319,6 +319,74 @@ func TestMainDrawsSettingsErrorsAsABlock(t *testing.T) {
 	}
 }
 
+// Help and doctor are what a person repairs a settings file with, so they name the problem and go on
+// without it. Any other command stops at the problem.
+func TestHelpAndDoctorRunWithBrokenSettings(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "missing-runtime")
+	t.Setenv("COOP_RUNTIME", missing)
+	home := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", home)
+	defaults := filepath.Join(home, "coop", "agents", "defaults")
+	if err := os.MkdirAll(defaults, 0o700); err != nil { // a folder there cannot be read as the file
+		t.Fatal(err)
+	}
+	conf := filepath.Join(t.TempDir(), "coop.conf")
+	if err := os.WriteFile(conf, []byte("this is not valid\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	valid := filepath.Join(t.TempDir(), "valid.conf")
+	if err := os.WriteFile(valid, []byte("COOP_RUNTIME="+missing+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	badValue := filepath.Join(t.TempDir(), "value.conf")
+	if err := os.WriteFile(badValue, []byte("COOP_PIDS=many\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		conf, runtime, problem string // runtime is what COOP_RUNTIME says, "" when only coop.conf does
+		unread                 []string
+	}{
+		{valid, "", "✗ private path " + defaults + " must be a regular file\n", []string{defaults}},
+		{conf, missing, "\n✗ Could not load co:op settings\n\n      " + conf + ":1\n", []string{conf, defaults}},
+		{badValue, missing, "", []string{badValue, defaults}},
+	} {
+		problem := tc.problem
+		t.Setenv("COOP_CONF", tc.conf)
+		if tc.runtime != "" {
+			t.Setenv("COOP_RUNTIME", tc.runtime)
+		} else {
+			os.Unsetenv("COOP_RUNTIME")
+		}
+		run := func(argv ...string) (code int, stdout, stderr string) {
+			stderr = captureStderr(t, func() { stdout = captureStdout(t, func() { code = Main(argv) }) })
+			if !strings.HasPrefix(stderr, problem) {
+				t.Errorf("coop %v said %q, want the settings problem first", argv, stderr)
+			}
+			return code, stdout, stderr
+		}
+		for _, tc := range []struct {
+			argv []string
+			page string
+		}{{nil, "GET STARTED"}, {[]string{"help"}, "GET STARTED"}, {[]string{"--help"}, "GET STARTED"}, {[]string{"help", "doctor"}, "coop doctor:"}, {[]string{"tasks", "--help"}, "coop tasks:"}} {
+			if code, stdout, _ := run(tc.argv...); code != 0 || !strings.Contains(stdout, tc.page) {
+				t.Errorf("coop %v = %d, printed %.80q; want the page with %q", tc.argv, code, stdout, tc.page)
+			}
+		}
+		// Doctor names each file it goes without, and gets as far as the runtime the rest names.
+		code, _, stderr := run("doctor")
+		without := ""
+		for _, path := range tc.unread {
+			without += "Checking without " + path + "\n"
+		}
+		if code != 1 || !strings.Contains(stderr, without) || strings.Count(stderr, "Checking without") != len(tc.unread) || !strings.Contains(stderr, "missing-runtime") {
+			t.Errorf("coop doctor = %d, said %q; want %q, then the runtime it looked for", code, stderr, without)
+		}
+		if code, stdout, stderr := run("tasks"); code != 1 || stdout != "" || strings.Count(stderr, "✗") != 1 {
+			t.Errorf("coop tasks = %d, printed %q, said %q; want only the settings problem", code, stdout, stderr)
+		}
+	}
+}
+
 // The version answers even when the settings are broken: which build is installed is the first thing
 // to know about a broken setting, and the version reads none.
 func TestVersionPrintsWithBrokenSettings(t *testing.T) {

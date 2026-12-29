@@ -170,14 +170,23 @@ func Main(argv []string) int {
 	if len(argv) > 0 && argv[0] == box.LifelineCommand {
 		return box.RunLifeline(argv[1:]) // a launch's own helper: it reads no settings
 	}
-	cfg, err := config.Load()
-	if err != nil {
+	var unread []string // the settings files help or doctor goes on without
+	cfg, settingsErr := config.Load()
+	if settingsErr != nil {
 		// The version reads no settings, and which build is installed is worth knowing most when
-		// they are broken. Every other command stops here.
+		// they are broken. Help and doctor are what a person repairs them with, so those name the
+		// problem first and go on without that file. Every other command stops here.
 		if len(argv) > 0 && isVersionCommand(argv[0]) {
 			return cmdVersion(argv[1:], &config.Config{})
 		}
-		return reportExit(1, err)
+		reportExit(1, settingsErr)
+		var err error
+		if cfg, unread, err = config.LoadReadable(); err != nil || !runsWithBrokenSettings(argv) {
+			return 1
+		}
+		if slices.Contains(unread, cfg.ConfFile()) {
+			cfg.NoUpdateCheck = true // the file that may turn the check off was not read
+		}
 	}
 	jsonErrors = wantsJSON(argv)
 	useServerAccounts(cfg)
@@ -246,7 +255,26 @@ func Main(argv []string) int {
 	// daily temp sweep waits for a box launch too, which keeps the process alive to finish it (see
 	// startTempReap); a detached worker reaches one only after it has proved its reservation.
 	a := &app{cfg: cfg, argv: argv, tempReapPending: true, started: started, desktop: desktop, desktopRecovery: recovery}
-	return reportExit(a.dispatch(argv))
+	for _, path := range unread { // only doctor gets here with one
+		ui.Note("Checking without %s", ui.SafeInline(tildeify(path)))
+	}
+	code, err := a.dispatch(argv)
+	if settingsErr != nil && code == 0 {
+		code = 1 // the settings are still broken, whatever doctor found
+	}
+	return reportExit(code, err)
+}
+
+// runsWithBrokenSettings reports whether argv asks for help or is coop doctor.
+func runsWithBrokenSettings(argv []string) bool {
+	if len(argv) == 0 {
+		return true
+	}
+	switch argv[0] {
+	case "help", "-h", "--help", "doctor":
+		return true
+	}
+	return helpAsked(argv)
 }
 
 // checkHelpArgs refuses what `coop help` cannot take, like every other command refuses an unknown

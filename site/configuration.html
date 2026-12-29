@@ -503,8 +503,9 @@ COOP_CONSULT_TIMEOUT=600
 <p>The default file is optional, but a file you set with <code>COOP_CONF</code> must exist. If co:op can&#39;t read
 the file, the error shows the path. If a line is malformed, repeats a setting or holds a setting
 co:op doesn&#39;t read, the error shows the path and line number. Setting the same variable in the
-environment doesn&#39;t make a broken file pass. Every command except <code>coop version</code> stops until you
-fix the file.</p>
+environment doesn&#39;t make a broken file pass. <code>coop version</code> works as usual. Help and <code>coop doctor</code>
+show the error, then run without that file alone. <code>coop doctor</code> names the file it left out and ends
+with exit code 1. Every other command stops until you fix the file.</p>
 <p>Some settings can&#39;t go in <code>coop.conf</code>:</p>
 <div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="coop.conf table"><table class="ref">
 <thead>

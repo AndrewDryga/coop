@@ -165,8 +165,9 @@ COOP_CONSULT_TIMEOUT=600
 The default file is optional, but a file you set with `COOP_CONF` must exist. If co:op can't read
 the file, the error shows the path. If a line is malformed, repeats a setting or holds a setting
 co:op doesn't read, the error shows the path and line number. Setting the same variable in the
-environment doesn't make a broken file pass. Every command except `coop version` stops until you
-fix the file.
+environment doesn't make a broken file pass. `coop version` works as usual. Help and `coop doctor`
+show the error, then run without that file alone. `coop doctor` names the file it left out and ends
+with exit code 1. Every other command stops until you fix the file.
 
 Some settings can't go in `coop.conf`:
 

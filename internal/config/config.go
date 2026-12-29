@@ -11,6 +11,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -152,7 +153,33 @@ func (c *Config) Cmd(env, def string) []string {
 
 // Load resolves the configuration from the environment and conf file. A genuinely absent default
 // file is optional; an explicitly selected file or a present invalid file is an operator error.
-func Load() (*Config, error) {
+func Load() (*Config, error) { return load(true, func(_ string, err error) error { return err }) }
+
+// LoadReadable is Load for the commands that help a person repair a broken settings file: it leaves out
+// only what Load refuses, and returns those paths. The environment and every other file still count.
+func LoadReadable() (c *Config, unread []string, err error) {
+	skip := func(path string, _ error) error {
+		if !slices.Contains(unread, path) {
+			unread = append(unread, path)
+		}
+		return nil
+	}
+	if c, err = load(true, skip); err == nil {
+		return c, unread, nil
+	}
+	// coop.conf can be read, and a value in it is refused. If the environment is at fault instead, this
+	// fails the same way.
+	unread = nil
+	c, err = load(false, skip)
+	if err != nil {
+		return nil, nil, err
+	}
+	return c, append([]string{c.ConfFile()}, unread...), nil
+}
+
+// load asks refuse about each settings file it cannot use, and goes on without the file on nil. It
+// reads coop.conf when mainConf is true.
+func load(mainConf bool, refuse func(path string, err error) error) (*Config, error) {
 	boxHome, err := RootDir()
 	if err != nil {
 		return nil, err
@@ -164,12 +191,16 @@ func Load() (*Config, error) {
 	confPath, explicitConf := os.LookupEnv("COOP_CONF")
 	if !explicitConf {
 		confPath = filepath.Join(boxHome, "coop.conf")
-	} else if !filepath.IsAbs(confPath) {
+	} else if mainConf && !filepath.IsAbs(confPath) {
 		return nil, relativePathError("COOP_CONF", confPath)
 	}
-	conf, err := loadMainConf(confPath, explicitConf)
-	if err != nil {
-		return nil, err
+	conf := map[string]string{}
+	if mainConf {
+		if conf, err = loadMainConf(confPath, explicitConf); err != nil {
+			if err := refuse(confPath, err); err != nil {
+				return nil, err
+			}
+		}
 	}
 
 	// explicit records every key the user actually SET (env or conf file), as opposed to one that
@@ -343,7 +374,9 @@ func Load() (*Config, error) {
 		}
 	}
 	if err := ensurePrivateDirIfPresent(c.ConfigDir); err != nil {
-		return nil, err
+		if err := refuse(c.ConfigDir, err); err != nil {
+			return nil, err
+		}
 	}
 	privateFiles := []string{c.EnvFile(), c.DefaultsFile()}
 	if c.MCPFile == c.DefaultMCPFile() {
@@ -351,17 +384,24 @@ func Load() (*Config, error) {
 	}
 	for _, path := range privateFiles {
 		if err := ensurePrivateFileIfPresent(path); err != nil {
-			return nil, err
+			if err := refuse(path, err); err != nil {
+				return nil, err
+			}
 		}
 	}
 	if c.defaultProfiles, err = loadDefaultsFile(c.DefaultsFile()); err != nil {
-		return nil, err
+		if err := refuse(c.DefaultsFile(), err); err != nil {
+			return nil, err
+		}
+		c.defaultProfiles = map[string]string{}
 	}
 	if c.nativeAuthorityDir != "" && (!filepath.IsAbs(c.nativeAuthorityDir) || filepath.Clean(c.nativeAuthorityDir) != c.nativeAuthorityDir) {
 		return nil, fmt.Errorf("invalid native account authority root")
 	}
 	if err := c.checkAuthorityDefaults(); err != nil {
-		return nil, err
+		if err := refuse(c.NativeAuthorityConfig().DefaultsFile(), err); err != nil {
+			return nil, err
+		}
 	}
 	return c, nil
 }
