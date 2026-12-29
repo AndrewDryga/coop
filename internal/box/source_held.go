@@ -40,11 +40,30 @@ const (
 // heldFiles tells the editor's supervisor what the watcher only records.
 // It never decides what is carried.
 type heldFiles struct {
-	mu       sync.Mutex
-	files    map[string]string
-	err      error
-	failures int
-	since    time.Time
+	mu        sync.Mutex
+	files     map[string]string
+	err       error
+	failures  int
+	since     time.Time
+	recovered []error // Older open files saved after a swap survive successful retries.
+}
+
+// TakeRecoveredSaves reports late saves once, including any that arrived
+// during the final scan after the editor's last poll.
+func (e *EditorCheckout) TakeRecoveredSaves() []error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.stop == nil {
+		last := e.lastSaves
+		e.lastSaves = nil
+		return last
+	}
+	held := &e.g.draft.edits.held
+	held.mu.Lock()
+	defer held.mu.Unlock()
+	fresh := slices.Clone(held.recovered[e.reported:])
+	e.reported = len(held.recovered)
+	return fresh
 }
 
 func (h *heldFiles) set(name, reason string) {

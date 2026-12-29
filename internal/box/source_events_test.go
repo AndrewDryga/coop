@@ -3,6 +3,8 @@ package box
 import (
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 	"time"
 )
@@ -248,4 +250,58 @@ func TestGuestReplacementKeepsALateWrite(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(stage, "saved")); !os.IsNotExist(err) {
 		t.Fatalf("old copy left behind: %v", err)
 	}
+}
+
+func TestGuestReplacementReportsLateSaveAfterRetry(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("guest replacement grace period is specific to Mac hosts")
+	}
+	host, work, stage, _ := sourcePair(t)
+	e := seedSourcePair(t, host, work, stage)
+	e.editor = true
+	old := map[string]*os.File{}
+	for _, name := range []string{"source", "src/gone"} {
+		f, err := os.OpenFile(filepath.Join(work, name), os.O_WRONLY, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		old[filepath.Base(name)] = f
+		putHostFile(t, host, name, "from project", 0644)
+	}
+	var first *os.File
+	hostFilePublishStep = func(step string, _ *os.File, name string) error {
+		if step != "displaced" || old[name] == nil {
+			return nil
+		}
+		if first == nil {
+			first = old[name]
+			return nil
+		}
+		_, err := first.WriteString("last editor save")
+		return err
+	}
+	defer func() { hostFilePublishStep = nil }()
+	stop, err := e.watch(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = stop()
+	if err == nil || !strings.Contains(err.Error(), "kept displaced file at") {
+		t.Fatalf("forgot the late save after retry: %v", err)
+	}
+	for _, name := range []string{"source", "src/gone"} {
+		assertSource(t, work, name, "from project")
+	}
+	files, err := os.ReadDir(stage)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range files {
+		if strings.Contains(f.Name(), ".coop-") {
+			assertSource(t, stage, f.Name(), "last editor save")
+			return
+		}
+	}
+	t.Fatal("no displaced file")
 }

@@ -192,6 +192,7 @@ func (a *app) checkpointEditor(pool *acpctl.WarmPool, ctrl *acpctl.Control, chan
 	s.owner, s.waitServices = nil, nil
 	s.mu.Unlock()
 	if err != nil {
+		ctrl.Notify(recoveredSavesNotice(owner.TakeRecoveredSaves()))
 		return fmt.Errorf("kept private editor checkout %s: %w", key, err)
 	}
 	defer func() { err = errors.Join(err, g.Close()) }()

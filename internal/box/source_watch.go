@@ -860,5 +860,12 @@ func (e *sourceEdits) watchChanges(ctx context.Context, ended chan struct{}, sub
 			}
 		}
 	}()
-	return func() error { close(stop); return <-done }, nil
+	return func() error {
+		close(stop)
+		err := <-done
+		if len(e.held.recovered) > 0 {
+			return errors.Join(err, errors.Join(e.held.recovered...))
+		}
+		return err
+	}, nil
 }

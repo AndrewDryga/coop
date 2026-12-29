@@ -928,6 +928,9 @@ func (e *sourceEdits) reconcileAt(ctx context.Context, names []string, observed 
 		defer func() {
 			guest.finish(e.stage)
 			if guest.err != nil {
+				e.held.mu.Lock()
+				e.held.recovered = append(e.held.recovered, guest.err)
+				e.held.mu.Unlock()
 				err = errors.Join(err, guest.err)
 			}
 		}()

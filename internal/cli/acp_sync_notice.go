@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -155,12 +156,25 @@ func heldFilesNotice(files []box.HeldFile) string {
 	return text
 }
 
+func recoveredSavesNotice(saves []error) string {
+	if len(saves) == 0 {
+		return ""
+	}
+	return acpctl.ProblemText(acpctl.Problem{
+		Title:  "co:op kept extra copies after a save.",
+		Detail: ui.SafeInline(errors.Join(saves...).Error()),
+	})
+}
+
 func (s *editorSession) heldFiles(ctx context.Context, n *syncNotices) string {
 	s.mu.Lock()
 	owner := s.owner
 	s.mu.Unlock()
 	if owner == nil {
 		return "" // between checkouts: the next one compares every file again
+	}
+	if text := recoveredSavesNotice(owner.TakeRecoveredSaves()); text != "" {
+		return text
 	}
 	folders, files := owner.SkippedFiles()
 	unignored := func(files []box.HeldFile) []box.HeldFile { return owner.Unignored(ctx, files) }

@@ -1903,3 +1903,31 @@ func TestReplayPublishedPrefix(t *testing.T) {
 		}
 	}
 }
+
+func TestEditorRecoveryAfterStop(t *testing.T) {
+	cfg, rt, spec := editorFixture(t)
+	editor, err := OpenEditorCheckout(cfg, rt, spec, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	held := &editor.g.draft.edits.held
+	first, last := errors.New("first"), errors.New("last")
+	held.mu.Lock()
+	held.recovered = append(held.recovered, first)
+	held.mu.Unlock()
+	if got := editor.TakeRecoveredSaves(); !slices.Equal(got, []error{first}) {
+		t.Error(got)
+	}
+	held.mu.Lock()
+	held.recovered = append(held.recovered, last)
+	held.mu.Unlock()
+	if g, err := editor.Stop(t.Context(), nil); g != nil || !errors.Is(err, first) || !errors.Is(err, last) {
+		t.Fatalf("lost recovered changes: %v", err)
+	}
+	if got := editor.TakeRecoveredSaves(); !slices.Equal(got, []error{last}) {
+		t.Error(got)
+	}
+	if got := editor.TakeRecoveredSaves(); len(got) != 0 {
+		t.Error(got)
+	}
+}

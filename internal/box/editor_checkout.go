@@ -22,12 +22,14 @@ import (
 // the supervisor watches the working files and publishes after teardown.
 // A child inherits the locked directory, never a path from a provider.
 type EditorCheckout struct {
-	mu     sync.Mutex
-	g      *GateCheckout
-	rt     runtime.Runtime
-	stop   func() error
-	cancel context.CancelFunc
-	key    string
+	mu        sync.Mutex
+	g         *GateCheckout
+	rt        runtime.Runtime
+	stop      func() error
+	cancel    context.CancelFunc
+	key       string
+	reported  int
+	lastSaves []error
 }
 
 // OpenEditorCheckout restores the prior assignment on supervisor re-exec.
@@ -164,6 +166,7 @@ func (e *EditorCheckout) Stop(ctx context.Context, cleanup error) (*GateCheckout
 	stopCancel()
 	e.cancel()
 	e.stop = nil
+	e.lastSaves = g.draft.edits.held.recovered[e.reported:]
 	if err == nil {
 		err = unix.Flock(int(g.draft.edits.stage.Fd()), unix.LOCK_EX|unix.LOCK_NB)
 	}

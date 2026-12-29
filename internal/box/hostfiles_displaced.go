@@ -104,8 +104,8 @@ func (g *guestReplacements) finish(stage *os.File) {
 				err = unix.Unlinkat(int(stage.Fd()), name, 0)
 			}
 		}
-		if err != nil && g.err == nil {
-			g.err = keptHostFile(stage, name, err)
+		if err != nil {
+			g.err = errors.Join(g.err, keptHostFile(stage, name, err))
 		}
 	}
 	clear(g.files)

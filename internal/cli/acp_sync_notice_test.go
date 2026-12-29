@@ -100,3 +100,15 @@ func TestSkippedFolderNotice(t *testing.T) {
 		}
 	}
 }
+
+func TestSyncNoticesRecoveredSaves(t *testing.T) {
+	saves := []error{errors.New("kept displaced file at /first"), errors.New("kept displaced file at /second")}
+	for _, name := range []string{"/first", "/second"} {
+		if text := recoveredSavesNotice(saves); !strings.Contains(text, name) {
+			t.Fatalf("missing %s: %q", name, text)
+		}
+	}
+	if text := recoveredSavesNotice(nil); text != "" {
+		t.Fatalf("repeated recovery notice: %q", text)
+	}
+}
