@@ -1134,6 +1134,8 @@ pub struct Shell {
     pub(crate) drafts: Drafts,
     /// The drafts and unsent comments as last written to their file.
     saved_drafts: String,
+    /// Why the drafts typed since are not on disk, until a save works again.
+    drafts_unsaved: Option<String>,
     /// The project the last window was narrowed to, until coop lists it: (name, when asked).
     restore_project: Option<(String, f64)>,
     /// The project the window is narrowed to, once it was listed.
@@ -1912,6 +1914,28 @@ pub struct Shell {
     pub(crate) frame_dt: f32,
     /// How many times the repaint timer has fired, for the self-test.
     pub ticks: u64,
+}
+
+/// Writes the drafts file whole, or says why it could not: the one before stays then.
+fn save_drafts(dir: &std::path::Path, drafts: &str) -> Result<(), String> {
+    std::fs::create_dir_all(dir)
+        .and_then(|()| crate::files::replace(&dir.join("drafts.json"), drafts))
+        .map_err(|err| format!("co:op could not write to {}: {err}.", crate::onboard::tilde(dir)))
+}
+
+#[test]
+fn drafts_that_cannot_be_saved_say_why_and_keep_the_last_ones() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = std::env::temp_dir().join(format!("coop gui drafts é {}", std::process::id()));
+    save_drafts(&dir, "first").unwrap();
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o500)).unwrap();
+    let why = save_drafts(&dir, "second").unwrap_err();
+    assert!(why.contains(&*dir.to_string_lossy()) && why.contains("denied"), "{why}");
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(std::fs::read_to_string(dir.join("drafts.json")).unwrap(), "first");
+    save_drafts(&dir, "third").unwrap();
+    assert_eq!(std::fs::read_to_string(dir.join("drafts.json")).unwrap(), "third");
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// The project in view as it was last listed.
@@ -2731,6 +2755,7 @@ impl Shell {
             saved_state: String::new(),
             drafts: HashMap::new(),
             saved_drafts: String::new(),
+            drafts_unsaved: None,
             restore_project: None,
             scope_listed: None,
             warm_project: None,
@@ -4533,15 +4558,19 @@ impl Shell {
         }
         self.stash_drafts(cx);
         let drafts = self.drafts_text(cx);
-        if drafts == self.saved_drafts {
-            return true;
+        let failed = if drafts == self.saved_drafts { None } else { save_drafts(&live::state_dir(), &drafts).err() };
+        let saved = failed.is_none();
+        if saved {
+            self.saved_drafts = drafts;
         }
-        let dir = live::state_dir();
-        if std::fs::create_dir_all(&dir).is_err() || crate::files::replace(&dir.join("drafts.json"), &drafts).is_err() {
-            return false;
+        if failed != self.drafts_unsaved {
+            if let Some(why) = &failed {
+                crate::diagnostics::note("", "Save drafts", 0., why);
+            }
+            self.drafts_unsaved = failed;
+            cx.notify();
         }
-        self.saved_drafts = drafts;
-        true
+        saved
     }
 
     // Apply the saved scope as soon as its project arrives, before the next state-file tick.
@@ -14511,6 +14540,14 @@ impl Render for Shell {
                                         .pb(px(theme::SPACE_12))
                                         .child(notice(Tone::Warn, "This Mac is offline", "Agents wait until the connection returns.")),
                                 )
+                            })
+                            // What is typed on any page is lost with the window until this goes.
+                            .when_some(self.drafts_unsaved.clone().filter(|_| !onboarding), |d, why| {
+                                d.child(div().flex_none().px(px(theme::PAGE_GUTTER)).pb(px(theme::SPACE_12)).child(notice(
+                                    Tone::Warn,
+                                    "Your drafts are not being saved",
+                                    format!("{why} Copy what you typed before you close the app."),
+                                )))
                             })
                             .child(page)
                     })
