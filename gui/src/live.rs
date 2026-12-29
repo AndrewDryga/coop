@@ -768,9 +768,65 @@ pub fn route_says_offline(success: bool, stdout: &str) -> bool {
     !success || !stdout.lines().any(|l| l.trim_start().starts_with("interface:"))
 }
 
-/// Watches whether this Mac can reach the network, every two seconds, from its routing table:
-/// no outside service is asked. When the connection returns, everything is read again.
+/// Hears the system's own notices that a route, an address or an interface changed.
+struct RouteChanges(Option<std::os::fd::OwnedFd>);
+
+/// How often the route is looked at while its changes keep coming, or with no way to hear them.
+const ROUTE_LOOK: Duration = Duration::from_secs(2);
+
+impl RouteChanges {
+    fn listen() -> RouteChanges {
+        use std::os::fd::FromRawFd;
+        // SAFETY: socket takes no memory, and the descriptor it returned is owned here alone.
+        RouteChanges(unsafe {
+            let fd = libc::socket(libc::PF_ROUTE, libc::SOCK_RAW, 0);
+            (fd >= 0 && libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) >= 0).then(|| std::os::fd::OwnedFd::from_raw_fd(fd))
+        })
+    }
+
+    /// Waits until something changed, for `most` at the longest, and takes every notice so far.
+    /// One change is a burst of notices, so it returns no sooner than `ROUTE_LOOK`.
+    fn wait(&self, most: Duration) {
+        use std::os::fd::AsRawFd;
+        let started = Instant::now();
+        let Some(fd) = self.0.as_ref().map(|fd| fd.as_raw_fd()) else { return std::thread::sleep(ROUTE_LOOK) };
+        let mut notice = [0u8; 2048];
+        while started.elapsed() < most {
+            let left = most.saturating_sub(started.elapsed()).as_millis() as i32 + 1;
+            let mut ready = libc::pollfd { fd, events: libc::POLLIN, revents: 0 };
+            // SAFETY: poll reads and writes the one pollfd given to it.
+            unsafe { libc::poll(&mut ready, 1, left) };
+            let mut moved = false;
+            loop {
+                // SAFETY: recv writes at most the buffer's length.
+                let n = unsafe { libc::recv(fd, notice.as_mut_ptr().cast(), notice.len(), libc::MSG_DONTWAIT) };
+                if n <= 0 {
+                    break;
+                }
+                moved |= route_moved(&notice[..n as usize]);
+            }
+            if moved {
+                break;
+            }
+            // A socket that only reports an error must not spin.
+            if ready.revents & !libc::POLLIN != 0 {
+                std::thread::sleep(ROUTE_LOOK);
+            }
+        }
+        std::thread::sleep(ROUTE_LOOK.saturating_sub(started.elapsed()));
+    }
+}
+
+/// Whether a routing notice is about a change. Every listener also hears the answer to each
+/// question about a route, and `offline_loop` asks one after every notice.
+fn route_moved(notice: &[u8]) -> bool {
+    notice.get(3).is_some_and(|kind| i32::from(*kind) != libc::RTM_GET)
+}
+
+/// Watches whether this Mac can reach the network, from its routing table: no outside service is
+/// asked. When the connection returns, everything is read again.
 fn offline_loop(live: Arc<Live>) {
+    let changes = RouteChanges::listen();
     let mut was = false;
     loop {
         let out = Command::new("/sbin/route").args(["-n", "get", "default"]).stdin(Stdio::null()).stderr(Stdio::null()).output();
@@ -787,7 +843,7 @@ fn offline_loop(live: Arc<Live>) {
             }
             was = offline;
         }
-        std::thread::sleep(Duration::from_secs(2));
+        changes.wait(Duration::from_secs(60));
     }
 }
 
@@ -3673,7 +3729,27 @@ fn day_runs() -> Option<Vec<DayRun>> {
     Some(runs)
 }
 
-/// Reads the last day's runs when the window opens and each minute after, and keeps the
+/// What the last read of the day's runs saw of coop's list: a run that started or ended since
+/// makes it old.
+fn runs_seen(runs: &NetRuns) -> (usize, String) {
+    let ids: Vec<&str> = runs.rows.first().into_iter().chain(runs.live()).map(|r| r.id.as_str()).collect();
+    (runs.rows.len(), ids.join(" "))
+}
+
+/// Whether the last day's runs are read again, `age` after the last read. The reader goes through
+/// every record coop keeps, two seconds of CPU with a few thousand, and only a live run, a start
+/// or an end adds to them; the long wait is for what neither says.
+fn day_due(age: Option<Duration>, moved: bool, live: bool, front: bool) -> bool {
+    age.is_none_or(|age| {
+        age > Duration::from_secs(match (moved, live, front) {
+            (true, ..) | (_, true, true) => 60,
+            (_, true, false) => 300,
+            (_, false, _) => 1800,
+        })
+    })
+}
+
+/// Reads the last day's runs when the window opens and as they change, and keeps the
 /// throughput chart's samples on disk so the chart is not empty after a restart.
 fn day_loop(live: Arc<Live>) {
     let file = state_dir().join("throughput.json");
@@ -3681,19 +3757,29 @@ fn day_loop(live: Arc<Live>) {
     if !kept.is_empty() {
         live.update_aux(|parts| parts.kept_traffic = Arc::new(kept));
     }
-    let mut read: Option<Instant> = None;
+    let mut read: Option<(Instant, (usize, String))> = None;
+    let mut saved = String::new();
     loop {
         if !live.shared.is_active() {
             std::thread::sleep(Duration::from_millis(300));
             continue;
         }
-        if read.is_none_or(|at| at.elapsed() > Duration::from_secs(60))
-            && let Some(runs) = day_runs()
-        {
-            live.update_aux(|parts| parts.day = Arc::new(runs));
-            read = Some(Instant::now());
+        let (seen, any_live) = {
+            let parts = live.parts.lock().unwrap_or_else(|e| e.into_inner());
+            (runs_seen(&parts.runs), parts.runs.live().next().is_some())
+        };
+        let moved = read.as_ref().is_some_and(|(_, before)| *before != seen);
+        if day_due(read.as_ref().map(|(at, _)| at.elapsed()), moved, any_live, crate::charts::window_active()) {
+            if let Some(runs) = day_runs() {
+                live.update_aux(|parts| parts.day = Arc::new(runs));
+            }
+            read = Some((Instant::now(), seen));
         }
-        save_traffic(&live, &file);
+        // With no run there is nothing new to save, and this went to the disk every five seconds.
+        let traffic = traffic_now(&live);
+        if traffic != saved && std::fs::write(&file, &traffic).is_ok() {
+            saved = traffic;
+        }
         live.shared.pause(Duration::from_secs(5));
     }
 }
@@ -3701,7 +3787,9 @@ fn day_loop(live: Arc<Live>) {
 /// How long a saved throughput sample can still be drawn: the chart's two minutes and its lag.
 const TRAFFIC_KEPT: f64 = 130.;
 
-fn save_traffic(live: &Live, file: &Path) {
+/// The live runs' newest throughput samples, as the file holds them. Rates and project names only:
+/// nothing a record does not already hold.
+fn traffic_now(live: &Live) -> String {
     let unix = |t: f64| SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs_f64() - (now() - t);
     let rows: Vec<Value> = {
         let parts = live.parts.lock().unwrap_or_else(|e| e.into_inner());
@@ -3723,8 +3811,7 @@ fn save_traffic(live: &Live, file: &Path) {
             .filter(|row| row["rx"].as_array().is_some_and(|a| !a.is_empty()) || row["tx"].as_array().is_some_and(|a| !a.is_empty()))
             .collect()
     };
-    // Rates and project names only: nothing a record does not already hold.
-    let _ = std::fs::write(file, Value::Array(rows).to_string());
+    Value::Array(rows).to_string()
 }
 
 fn kept_traffic(file: &Path) -> Vec<KeptTraffic> {
@@ -4315,13 +4402,18 @@ fn accounts_loop(live: Arc<Live>) {
             }
             creds = parse_credentials(&out);
             let merged = merge_accounts(&creds, usage.clone());
-            live.update_aux(|parts| {
-                parts.providers = merged;
-                parts.note(
-                    "credentials",
-                    partial.then(|| "Some sign-in details could not be read. Any accounts shown are from the last successful read.".into()),
-                );
-            });
+            let note = partial.then(|| "Some sign-in details could not be read. Any accounts shown are from the last successful read.".to_string());
+            // Nearly always the answer shown already, which then draws no frame.
+            let shown = {
+                let parts = live.parts.lock().unwrap_or_else(|e| e.into_inner());
+                parts.providers == merged && parts.notes.iter().find(|n| n.0 == "credentials").map(|n| &n.1) == note.as_ref()
+            };
+            if !shown {
+                live.update_aux(|parts| {
+                    parts.providers = merged;
+                    parts.note("credentials", note);
+                });
+            }
         } else {
             live.update_aux(|parts| {
                 parts.note("credentials", Some("Account sign-in status unavailable. Showing the last successful read.".into()))
@@ -4358,7 +4450,9 @@ fn accounts_loop(live: Arc<Live>) {
                 });
             }
         }
-        live.shared.pause(Duration::from_secs(5));
+        // Behind another app nobody reads the accounts: a lost sign-in is still told within a minute.
+        let front = crate::charts::window_active();
+        live.shared.pause_until(Duration::from_secs(if front { 5 } else { 60 }), || !front && crate::charts::window_active());
     }
 }
 
@@ -10064,6 +10158,32 @@ mod tests {
         assert_eq!(says(&format!("echo '{{\"loop\":{{\"running\":true,\"pid\":{}}}}}'", running.id())), Some(true));
         assert!(!running.wait().unwrap().success(), "it got the signal");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_last_day_is_read_again_when_its_runs_change() {
+        let secs = |n| Some(Duration::from_secs(n));
+        assert!(day_due(None, false, false, false), "nothing was read yet");
+        for (moved, live, front, wait) in
+            [(true, false, false, 60), (false, true, true, 60), (false, true, false, 300), (false, false, true, 1800)]
+        {
+            assert!(!day_due(secs(wait), moved, live, front) && day_due(secs(wait + 1), moved, live, front), "{moved} {live} {front}");
+        }
+        let run = |id: &str, live| NetRun { id: id.into(), ssh_only: None, project: "api".into(), path: "/api".into(), started: SystemTime::now(), live };
+        let mut runs = NetRuns::default();
+        runs.push(run("a", true));
+        runs.push(run("b", false));
+        let before = runs_seen(&runs);
+        runs.end("a");
+        assert_ne!(runs_seen(&runs), before, "a run that ended adds to the day");
+    }
+
+    #[test]
+    fn an_answered_question_about_a_route_is_no_change() {
+        let notice = |kind: i32| [8, 0, 5, kind as u8, 0, 0, 0, 0];
+        assert!(!route_moved(&notice(libc::RTM_GET)));
+        assert!(route_moved(&notice(libc::RTM_DELETE)) && route_moved(&notice(libc::RTM_NEWADDR)));
+        assert!(!route_moved(&[]));
     }
 
     #[test]

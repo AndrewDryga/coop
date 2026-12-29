@@ -183,8 +183,8 @@ of what needs the person, on Overview, Needs you and the sidebar, counts the row
 two questions on one task are one row. The Network panel
 counts what waits for an approval and the sites that were blocked, above a small traffic chart.
 When this Mac loses its network, a notice on every page says **This Mac is offline** and that
-agents wait until the connection returns. The window learns it from the routing table every two
-seconds, without asking any outside service. While offline, running agents read **Waiting for the
+agents wait until the connection returns. The window learns it from the routing table when macOS
+says that it changed, without asking any outside service. While offline, running agents read **Waiting for the
 network** in place of a stall, and the usage, sign-in and connection-error notices stay quiet; when
 the connection returns, everything is read again.
 When the disk that holds the projects or the container runtime's data has less than 10 GB free,

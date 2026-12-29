@@ -2008,7 +2008,7 @@ impl BoxStat {
     }
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone, Default, PartialEq)]
 pub struct Limit {
     pub label: String,
     pub used: Option<f32>,
@@ -2056,7 +2056,7 @@ pub fn limit_pace(name: &str, used: f32, resets_in: f64) -> Option<String> {
     (left < resets_in).then(|| format!("Limit in about {}", fmt_dur(left as u64)))
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone, Default, PartialEq)]
 pub struct Account {
     pub name: String,
     /// The subscription as its provider names it: "max", "pro".
@@ -2109,7 +2109,7 @@ pub fn step_word(step: &str) -> String {
 /// checkbox and the sentence that points to it say these words.
 pub const PROJECT_SERVICES: &str = "Let agents use this project’s databases and services";
 
-#[derive(Clone, Default)]
+#[derive(Clone, Default, PartialEq)]
 pub struct Provider {
     pub name: String,
     pub accounts: Vec<Account>,

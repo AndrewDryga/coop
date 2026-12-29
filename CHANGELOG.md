@@ -4,6 +4,7 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- **Use less of the Mac while the app is idle.** The app read the whole network history every minute, asked for account status every 5 seconds behind other apps, and started a program every 2 seconds to see whether the Mac was online. It now reads the history when a run changes it, checks accounts once a minute behind other apps, and lets macOS tell it about network changes.
 - **See projects in a `tmp` or `private` folder of your own in the Mac app.** A project such as `~/tmp/api` or `~/work/private/api` was missing from the list, and one you added by hand never updated. The app now leaves out only the Mac's own temporary folders.
 - **Keep an agent's conversation when its output has bytes that are not UTF-8.** One such byte, for example from a package installer while the box is built, ended the conversation in the Mac app. The app now replaces the byte and goes on.
 - **See when the Mac app could not stop a loop.** If co:op did not answer, **Stop loop** said that no loop was running while the loop went on. It now says that co:op did not answer and that the loop was not stopped.
