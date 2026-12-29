@@ -332,6 +332,8 @@ Traps:
   point at a fresh temp root.
 
 ## Changelog
+- 2026-12-28 — `coop-filtered-services-*` names its owner: a filtered launch reads it long after it
+  wrote it. One without a record, from an older coop, still goes by age (reapOrphanEntries).
 
 - 2026-12-28 — on Apple's container tool the pass now takes the TMPDIR kinds no box mounts
   (`ReapUnmountedTempKinds`); network setup and commit draft folders stay there, since a box may mount them.

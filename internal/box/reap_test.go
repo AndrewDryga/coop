@@ -648,6 +648,31 @@ func TestReapTempJudgesACommitDraftByItsOwner(t *testing.T) {
 	}
 }
 
+// A filtered launch writes its services' Compose document while it prepares and starts them from it
+// much later, after an approval prompt nobody answered for an hour. So its owner decides: a live
+// launch's stays, however old, and a killed one's goes.
+func TestReapTempJudgesAFilteredStartsServiceFileByItsOwner(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("TMPDIR", dir)
+	live, _, err := writeFilteredServiceOverride(t.TempDir(), []byte("services: {}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	when := time.Now().Add(-72 * time.Hour)
+	if err := os.Chtimes(filepath.Dir(live), when, when); err != nil {
+		t.Fatal(err)
+	}
+	killed := runFolderBy(t, dir, filteredServicesDirPrefix+"2", goneSupervisorLabel(t, dir), false, "", 3*time.Hour)
+	if removed, err := ReapUnmountedTempKinds(dir, time.Now()); err != nil || removed != 1 || exists(killed) || !exists(live) {
+		t.Fatalf("sweep that lists no mounts = %d, %v (killed left: %v, live left: %v)", removed, err, exists(killed), exists(live))
+	}
+	killed = runFolderBy(t, dir, filteredServicesDirPrefix+"3", goneSupervisorLabel(t, dir), false, "", 3*time.Hour)
+	removed, err := ReapOrphanTempEntries(context.Background(), fakeMounts{sources: map[string]runtime.MountHolder{}}, dir, time.Now())
+	if err != nil || removed != 1 || exists(killed) || !exists(live) {
+		t.Fatalf("reap = %d, %v (killed left: %v, live left: %v)", removed, err, exists(killed), exists(live))
+	}
+}
+
 // A network setup can wait for hours, on image builds or another setup, before its box mounts the
 // folder it made. So its owner decides: a live setup's stays, however old, and a killed one's goes.
 func TestReapTempJudgesANetworkSetupFolderByItsOwner(t *testing.T) {

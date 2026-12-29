@@ -1006,10 +1006,11 @@ func filteredServiceOverride(network string, services []string, subnet netip.Pre
 }
 
 func writeFilteredServiceOverride(workspace string, data []byte, exposedRoots ...string) (string, func(), error) {
-	dir, err := privateWorkspaceTempDir(workspace, "coop-filtered-services-", exposedRoots...)
+	dir, err := privateWorkspaceTempDir(workspace, filteredServicesDirPrefix, exposedRoots...)
 	if err != nil {
 		return "", nil, err
 	}
+	recordRunOwner(dir, tempDirOwner(dir, os.Getpid()))
 	cleanup := func() { _ = os.RemoveAll(dir) }
 	path := filepath.Join(dir, "compose.yml")
 	if err := os.WriteFile(path, data, 0o400); err != nil {

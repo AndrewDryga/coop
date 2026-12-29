@@ -44,10 +44,12 @@ var tempPrefixes = []string{
 	// document (a protected one holds the services' resolved environment), and a toolchain build's
 	// context. Each lives for its command
 	// or build and no container binds from it (the .coopignore copies a sidecar binds are kept in
-	// the durable service state instead), so one an hour old is a killed coop's leftover.
+	// the durable service state instead), so one an hour old is a killed coop's leftover. A filtered
+	// start's document lives from its preparation to its box's cleanup instead, which an approval
+	// prompt can stretch past the hour, so its owner decides (filteredServicesDirPrefix).
 	"coop-compose-",
 	"coop-service-images-",
-	"coop-filtered-services-",
+	filteredServicesDirPrefix,
 	"coop-service-filesystem-",
 	"coop-controller-services-",
 	"coop-toolchain-",
@@ -66,6 +68,10 @@ var tempPrefixes = []string{
 	baseBuildDirPrefix,
 	commitDraftDirPrefix,
 }
+
+// filteredServicesDirPrefix names the folder of a filtered start's own Compose document. It names the
+// process that wrote it (recordRunOwner); one without a record, from an older coop, goes by age.
+const filteredServicesDirPrefix = "coop-filtered-services-"
 
 // commitDraftDirPrefix names the folder of one commit message draft.
 const commitDraftDirPrefix = "coop-commit-draft-"
@@ -203,11 +209,14 @@ func ReapOrphanTempEntries(
 }
 
 // ReapUnmountedTempKinds is ReapOrphanTempEntries for Apple's container tool, which can never list
-// mounts. It takes only the kinds no box mounts, by age alone. A folder a box does mount stays, even
-// when its owner is gone: nothing here can say that its box is.
+// mounts. It takes only the kinds no box mounts: a filtered start's service file by its owner, the
+// rest by age. A folder a box does mount stays, even when its owner is gone: nothing here can say
+// that its box is.
 func ReapUnmountedTempKinds(dir string, now time.Time) (int, error) {
 	kinds := slices.DeleteFunc(slices.Clone(tempPrefixes), func(prefix string) bool { return slices.Contains(ownedFolderPrefixes, prefix) })
-	removed, _, err := reapOrphanEntries(dir, kinds, runJudge{}, nil, now)
+	host, _ := thisHost()
+	boot, _ := processidentity.BootTime()
+	removed, _, err := reapOrphanEntries(dir, kinds, runJudge{host: host, boot: boot}, nil, now)
 	return removed, err
 }
 
@@ -432,8 +441,11 @@ func reapOrphanEntries(dir string, prefixes []string, judge runJudge, mounted ma
 		if now.Sub(info.ModTime()) < minimumAge {
 			continue
 		}
-		if slices.ContainsFunc(ownedFolderPrefixes, func(prefix string) bool { return strings.HasPrefix(name, prefix) }) &&
-			!judge.runFolderUnused(path, info.ModTime()) {
+		owned := slices.ContainsFunc(ownedFolderPrefixes, func(prefix string) bool { return strings.HasPrefix(name, prefix) })
+		if strings.HasPrefix(name, filteredServicesDirPrefix) {
+			_, owned, _ = runOwner(path)
+		}
+		if owned && !judge.runFolderUnused(path, info.ModTime()) {
 			keep(KeptRunFolder{})
 			continue
 		}

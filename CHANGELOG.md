@@ -4,6 +4,7 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- **Take your time at an approval.** A filtered box that waits more than an hour to start, such as at an approval prompt, no longer loses the file it starts its project services from.
 - **Amend or rebase while `coop loop` has a task in progress.** The task now follows your rewritten commit, also when co:op signed it again. It used to be set aside in every later run. A task also follows while its update waits for `coop approve`, and when you keep editing a file you just committed.
 - **Edit the same file as a loop task without ending the run.** When a finished task changes a file that you edited and did not commit, `coop loop` sets that task aside, names the file and works on the others. It used to stop.
 - **Get past a merge an agent left open.** `coop loop` tells the task's next agent about the unfinished merge, cherry-pick or revert. If that agent leaves it open too, the report names a command that ends it and keeps the files.
