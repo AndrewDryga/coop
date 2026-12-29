@@ -26,6 +26,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/project"
 	"github.com/AndrewDryga/coop/internal/runtime"
 	"github.com/AndrewDryga/coop/internal/sessionsvc"
+	"github.com/AndrewDryga/coop/internal/shellword"
 	"github.com/AndrewDryga/coop/internal/tasks"
 	"github.com/AndrewDryga/coop/internal/ui"
 )
@@ -679,7 +680,7 @@ func (a *app) forkCreate(args []string) (code int, err error) {
 			name = ag.DisplayName()
 		}
 		return 2, sessionNeedsTerminal("coop fork "+fa.name, name,
-			[2]string{"Work its tasks in the background:", "coop fork " + shellWord(fa.name) + " " + shellWord(who) + " -d"},
+			[2]string{"Work its tasks in the background:", "coop fork " + shellword.Quote(fa.name) + " " + shellword.Quote(who) + " -d"},
 			[2]string{"Help:", "coop help fork"})
 	}
 	// A filtered box cannot start without a sign-in, so an interactive fork must not be created just to
@@ -1671,21 +1672,21 @@ func forkLoopContinueCommand(name, presetName string, target agents.Target, queu
 	if presetName != "" {
 		continueArg = presetName
 	}
-	command := fmt.Sprintf("coop fork %s %s --loop", shellWord(name), shellWord(continueArg))
+	command := fmt.Sprintf("coop fork %s %s --loop", shellword.Quote(name), shellword.Quote(continueArg))
 	if detached {
 		command += " -d"
 	}
 	for _, queue := range queues {
-		command += " --tasks " + shellWord(queue)
+		command += " --tasks " + shellword.Quote(queue)
 	}
 	for _, peer := range peers {
-		command += " --peer " + shellWord(peer.String())
+		command += " --peer " + shellword.Quote(peer.String())
 	}
 	if stopAfterReview {
 		command += " --stop-after-review"
 	}
 	for _, id := range only {
-		command += " --task " + shellWord(id)
+		command += " --task " + shellword.Quote(id)
 	}
 	return withNetworkArgs(command, network)
 }
@@ -2013,7 +2014,7 @@ func (a *app) runForkLoop(repo, ws string, identity forkspace.Identity, agent st
 					// steps above, which find a fork's queue, are the whole answer.
 					decisions := "coop tasks"
 					for _, queue := range queues {
-						decisions += " --tasks " + shellWord(queue)
+						decisions += " --tasks " + shellword.Quote(queue)
 					}
 					ui.Note("  Answer it: %s decisions -i", decisions)
 				}

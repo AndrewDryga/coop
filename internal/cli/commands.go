@@ -18,6 +18,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/preset"
 	"github.com/AndrewDryga/coop/internal/project"
+	"github.com/AndrewDryga/coop/internal/shellword"
 	"github.com/AndrewDryga/coop/internal/tasks"
 	"github.com/AndrewDryga/coop/internal/ui"
 )
@@ -533,7 +534,7 @@ func (a *app) launchAgent(target string, args []string) (int, error) {
 	if err != nil {
 		return refusalExit(err), err
 	}
-	if err := a.refuseSessionWithoutTerminal("coop "+shellWord(target), ui.HelpCommand("coop "+tool), tool, args); err != nil {
+	if err := a.refuseSessionWithoutTerminal("coop "+shellword.Quote(target), ui.HelpCommand("coop "+tool), tool, args); err != nil {
 		return 2, err
 	}
 	return a.runAgentCommandInBox(tool, peers, args, resume)

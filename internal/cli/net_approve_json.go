@@ -17,6 +17,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/egress"
 	"github.com/AndrewDryga/coop/internal/networkstate"
 	"github.com/AndrewDryga/coop/internal/project"
+	"github.com/AndrewDryga/coop/internal/shellword"
 	"github.com/AndrewDryga/coop/internal/ui"
 )
 
@@ -461,7 +462,7 @@ func (r approveProjectReviews) document() ([]approveUseJSON, *approveMCPJSON) {
 	for _, name := range slices.Sorted(maps.Keys(r.mcp.Servers)) {
 		server := r.mcp.Servers[name]
 		entry := approveMCPServerJSON{Name: name, Command: server.Command, Args: server.Args, Env: server.Env,
-			CommandLine: ui.SafeInline(shellWords(append([]string{server.Command}, server.Args...)))}
+			CommandLine: ui.SafeInline(shellword.Join(append([]string{server.Command}, server.Args...)))}
 		for _, variable := range slices.Sorted(maps.Keys(server.Env)) {
 			entry.EnvDisplay = append(entry.EnvDisplay, variable+"="+ui.SafeInline(server.Env[variable]))
 		}

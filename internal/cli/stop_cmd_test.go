@@ -18,6 +18,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/box"
 	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/runtime"
+	"github.com/AndrewDryga/coop/internal/shellword"
 	"github.com/AndrewDryga/coop/internal/ui"
 )
 
@@ -34,8 +35,8 @@ func newStopHarness(t *testing.T) stopHarness {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	dir := t.TempDir()
 	docker := filepath.Join(dir, "docker")
-	script := "#!/bin/sh\necho \"$*\" >> " + shellWord(filepath.Join(dir, "calls")) +
-		"\nif [ \"$1\" = ps ]; then cat " + shellWord(filepath.Join(dir, "containers")) + " 2>/dev/null; fi\nexit 0\n"
+	script := "#!/bin/sh\necho \"$*\" >> " + shellword.Quote(filepath.Join(dir, "calls")) +
+		"\nif [ \"$1\" = ps ]; then cat " + shellword.Quote(filepath.Join(dir, "containers")) + " 2>/dev/null; fi\nexit 0\n"
 	if err := os.WriteFile(docker, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}

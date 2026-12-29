@@ -110,19 +110,6 @@ func TestLeaseOutputQuotesTheCommandAndPairsItsLines(t *testing.T) {
 	}
 }
 
-func TestShellJoinQuotesOnlyWhatAShellWouldSplit(t *testing.T) {
-	for argv, want := range map[string]string{
-		"make\x00check":            "make check",
-		"go\x00test\x00./...":      "go test ./...",
-		"sh\x00-c\x00echo it's ok": `sh -c 'echo it'\''s ok'`,
-		"printf\x00":               "printf ''",
-	} {
-		if got := shellJoin(strings.Split(argv, "\x00")); got != want {
-			t.Errorf("shellJoin(%q) = %s, want %s", argv, got, want)
-		}
-	}
-}
-
 // Without color the board's bars would be solid blocks with nothing to tell their states apart, so
 // a pipe gets the counts alone; they and the JSON name states as a person reads them and as the
 // JSON counts already do, never by folder.

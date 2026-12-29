@@ -21,6 +21,7 @@ import (
 	agents "github.com/AndrewDryga/coop/internal/agent"
 	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/scaffold"
+	"github.com/AndrewDryga/coop/internal/shellword"
 	"github.com/AndrewDryga/coop/internal/tasks"
 	"github.com/AndrewDryga/coop/internal/ui"
 )
@@ -904,7 +905,7 @@ func (a *app) commitPaths(repo string, p initPreview, setup *uncommittedSetup, m
 	}
 	checkIndex := func() error {
 		if err := update.Check(ctx, repo); err != nil {
-			return initFailed(failed, "Cannot merge the reviewed files with the current staging area.", "Check what is staged: git diff --cached -- "+ui.SafeInline(shellWords(setup.paths)), "No commit was made.")
+			return initFailed(failed, "Cannot merge the reviewed files with the current staging area.", "Check what is staged: git diff --cached -- "+ui.SafeInline(shellword.Join(setup.paths)), "No commit was made.")
 		}
 		return nil
 	}
@@ -978,7 +979,7 @@ func (a *app) commitPaths(repo string, p initPreview, setup *uncommittedSetup, m
 		return "", initFailed("Could not confirm the setup commit", "Git did not confirm the branch update.",
 			"Check git --no-optional-locks status and commit "+shortCommitID(id)+" before retrying.", p.retryAdvice())
 	}
-	checkStaging := "Check what is still staged: git diff --cached -- " + ui.SafeInline(shellWords(setup.paths))
+	checkStaging := "Check what is still staged: git diff --cached -- " + ui.SafeInline(shellword.Join(setup.paths))
 	if !published.current(repo) {
 		return id, initFailed("Committed "+commitWhat(toolVersions)+", and the checkout changed",
 			"The staging area was left alone.", "Commit: "+shortCommitID(id)+" "+message, checkStaging, p.retryAdvice())
@@ -989,7 +990,7 @@ func (a *app) commitPaths(repo string, p initPreview, setup *uncommittedSetup, m
 		// merge. A reset could otherwise discard a competing staged edit.
 		if current, checkErr := forkspace.IndexGeneration(ctx, repo); checkErr == nil && current == version &&
 			!toolVersions && p.apply == "" && published.current(repo) && update.Check(ctx, repo) == nil {
-			checkStaging = "Update the index: git reset -- " + ui.SafeInline(shellWords(setup.paths))
+			checkStaging = "Update the index: git reset -- " + ui.SafeInline(shellword.Join(setup.paths))
 		}
 		return id, initFailed("Committed "+commitWhat(toolVersions)+", and could not update the index",
 			sentence(ui.SafeInline(firstLine(err))), "Commit: "+shortCommitID(id)+" "+message, checkStaging, p.retryAdvice())

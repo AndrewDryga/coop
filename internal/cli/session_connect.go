@@ -21,6 +21,7 @@ import (
 
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/sessionsvc"
+	"github.com/AndrewDryga/coop/internal/shellword"
 	"github.com/AndrewDryga/coop/internal/ui"
 	"github.com/AndrewDryga/coop/internal/workerconnector"
 	"github.com/AndrewDryga/coop/internal/workerproto"
@@ -206,12 +207,12 @@ func firstConnectionRefusal(state string, options sessionConnectOptions) error {
 // them the command would enroll in another folder, or fail the certificate check. The address is
 // one the transport already accepted, so it has no user name to leak.
 func noTokenRefusal(state string, options sessionConnectOptions) error {
-	command := "coop sessions connect --controller " + shellWord(options.Controller)
+	command := "coop sessions connect --controller " + shellword.Quote(options.Controller)
 	if options.CAFile != "" {
-		command += " --ca-file " + shellWord(options.CAFile)
+		command += " --ca-file " + shellword.Quote(options.CAFile)
 	}
 	if def, err := sessionStatePath(""); err != nil || state != def {
-		command += " --state " + shellWord(state)
+		command += " --state " + shellword.Quote(state)
 	}
 	return ui.CommandFailed("A first connection needs an enrollment token",
 		"No worker identity is saved in "+ui.SafeInline(state)+".\n"+

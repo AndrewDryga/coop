@@ -10,6 +10,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/box"
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/project"
+	"github.com/AndrewDryga/coop/internal/shellword"
 	"github.com/AndrewDryga/coop/internal/ui"
 )
 
@@ -54,7 +55,7 @@ func writeProjectMCPReview(w io.Writer, pal ui.Palette, review box.ProjectMCPRev
 	}
 	for _, name := range slices.Sorted(maps.Keys(review.Servers)) {
 		server := review.Servers[name]
-		command := shellWords(append([]string{server.Command}, server.Args...))
+		command := shellword.Join(append([]string{server.Command}, server.Args...))
 		fmt.Fprintf(w, "  %s  %s\n", pal.Bold(ui.SafeInline(name)), ui.SafeInline(command))
 		for _, variable := range slices.Sorted(maps.Keys(server.Env)) {
 			fmt.Fprintf(w, "    env      %s=%s\n", variable, ui.SafeInline(server.Env[variable]))

@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/AndrewDryga/coop/internal/sessionsvc"
+	"github.com/AndrewDryga/coop/internal/shellword"
 	"github.com/AndrewDryga/coop/internal/testutil/workertls"
 	"github.com/AndrewDryga/coop/internal/workerconnector"
 	"io"
@@ -157,11 +158,11 @@ func TestSessionConnectExplainsAFirstConnectionWithoutAToken(t *testing.T) {
 	}
 	state := filepath.Join(home, "w1")
 	refuse(sessionConnectOptions{Controller: controller, CAFile: ca, State: state}, state,
-		"coop sessions connect --controller "+shellWord(controller)+" --ca-file "+shellWord(ca)+" --state "+shellWord(state)+
+		"coop sessions connect --controller "+shellword.Quote(controller)+" --ca-file "+shellword.Quote(ca)+" --state "+shellword.Quote(state)+
 			" --token-file /path/to/token")
 	// The default state folder is left out, as it is when it is not typed.
 	refuse(sessionConnectOptions{Controller: controller}, filepath.Join(home, ".local", "state", "coop", "sessions"),
-		"coop sessions connect --controller "+shellWord(controller)+" --token-file /path/to/token")
+		"coop sessions connect --controller "+shellword.Quote(controller)+" --token-file /path/to/token")
 	if contacts.Load() != 0 {
 		t.Errorf("a connection with no token contacted the controller %d times", contacts.Load())
 	}

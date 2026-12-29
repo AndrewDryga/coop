@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/AndrewDryga/coop/internal/forkspace"
+	"github.com/AndrewDryga/coop/internal/shellword"
 	"github.com/AndrewDryga/coop/internal/ui"
 )
 
@@ -678,7 +679,7 @@ func TestInitSignedSetupRechecksTheOwnersIndex(t *testing.T) {
 			// Simulate a separate client staging a change while the owner
 			// approves the signature. Keep the working files as reviewed.
 			signer := filepath.Join(t.TempDir(), "sign")
-			stage := shellWords([]string{"git", "-C", repo, "update-index", "--add", "--cacheinfo", "100644," + blob + "," + path})
+			stage := shellword.Join([]string{"git", "-C", repo, "update-index", "--add", "--cacheinfo", "100644," + blob + "," + path})
 			script := "#!/bin/sh\nset -e\nenv -i PATH=\"$PATH\" " + stage + "\nexec ssh-keygen \"$@\"\n"
 			if err := os.WriteFile(signer, []byte(script), 0700); err != nil {
 				t.Fatal(err)

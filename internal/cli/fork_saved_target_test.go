@@ -14,6 +14,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/forkctl"
 	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/loop"
+	"github.com/AndrewDryga/coop/internal/shellword"
 	"github.com/AndrewDryga/coop/internal/testutil/wait"
 )
 
@@ -233,7 +234,7 @@ func TestDetachedForkLoopResumesOnItsSavedTarget(t *testing.T) {
 			}
 		}
 	})
-	want := "coop fork " + name + " claude:haiku@personal --loop -d --tasks " + shellWord(queue) + " --egress open"
+	want := "coop fork " + name + " claude:haiku@personal --loop -d --tasks " + shellword.Quote(queue) + " --egress open"
 	for i, args := range [][]string{
 		{name, "claude:haiku@personal", "--loop", "-d", "--tasks", queue, "--egress", "open"},
 		{name, "--loop", "-d", "--tasks", queue, "--egress", "open"},
@@ -395,7 +396,7 @@ func TestDetachedForkLoopResumesWithItsSavedPreset(t *testing.T) {
 			}
 		}
 	})
-	want := "coop fork " + name + " frontier --loop -d --tasks " + shellWord(queue) + " --egress open"
+	want := "coop fork " + name + " frontier --loop -d --tasks " + shellword.Quote(queue) + " --egress open"
 	for i, args := range [][]string{
 		{name, "frontier", "--loop", "-d", "--tasks", queue, "--egress", "open"},
 		{name, "--loop", "-d", "--tasks", queue, "--egress", "open"},

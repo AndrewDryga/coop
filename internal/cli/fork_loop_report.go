@@ -8,6 +8,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/forkctl"
 	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/loop"
+	"github.com/AndrewDryga/coop/internal/shellword"
 	"github.com/AndrewDryga/coop/internal/tasks"
 	"github.com/AndrewDryga/coop/internal/ui"
 )
@@ -39,7 +40,7 @@ func closedForkErr(name string, landed bool, args []string) *ui.UsageError {
 		headline, cause = "Fork "+name+"'s reviewed work was discarded", "A fork whose work was discarded takes no new tasks."
 	}
 	return ui.CommandFailed(headline, cause,
-		[2]string{"Start it over:", forkCommandLine(shellWord(name), args, "--fresh")},
+		[2]string{"Start it over:", forkCommandLine(shellword.Quote(name), args, "--fresh")},
 		[2]string{"Use a new fork:", forkCommandLine("<new-name>", args)},
 	)
 }
@@ -51,7 +52,7 @@ func forkCommandLine(name string, args []string, add ...string) string {
 	if len(args) > 1 {
 		for _, arg := range args[1:] {
 			if arg != "--_detached" {
-				parts = append(parts, shellWord(arg))
+				parts = append(parts, shellword.Quote(arg))
 			}
 		}
 	}

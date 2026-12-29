@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/AndrewDryga/coop/internal/shellword"
 )
 
 // pinToolsProject sets up a Go project whose box lacks Go with --pin-tools, which adds the
@@ -158,7 +160,7 @@ func TestInitCommitIndexAdviceKeepsOtherStagedChanges(t *testing.T) {
 case " $* " in
   *" read-tree --no-sparse-checkout --no-recurse-submodules -i -m "*) exit 1 ;;
 esac
-exec ` + shellWords([]string{realGit}) + ` "$@"
+exec ` + shellword.Join([]string{realGit}) + ` "$@"
 `
 	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0755); err != nil {
 		t.Fatal(err)
@@ -174,7 +176,7 @@ exec ` + shellWords([]string{realGit}) + ` "$@"
 			advice = strings.TrimPrefix(row[1], "Update the index: ")
 		}
 	}
-	want := "git reset -- " + shellWords(plan.Git.Uncommitted)
+	want := "git reset -- " + shellword.Join(plan.Git.Uncommitted)
 	if advice != want || !strings.Contains(advice, " AGENTS.md") || strings.Contains(advice, "staged.go") || strings.HasSuffix(advice, " .") {
 		t.Fatalf("advice = %q, want %q", advice, want)
 	}

@@ -15,6 +15,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/box"
 	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/processidentity"
+	"github.com/AndrewDryga/coop/internal/shellword"
 	"github.com/AndrewDryga/coop/internal/ui"
 )
 
@@ -194,12 +195,12 @@ func (a *app) stopBox(repo string, observation forkspace.ExecutionObservation, k
 	result := stopResult{ID: record.ID, Kind: string(record.Kind), Role: string(record.Role), PID: pid, Result: "already_gone"}
 	unverified := func() error {
 		return fmt.Errorf("%s could not be checked, so it was not signalled — inspect it with: ps -p %d -o pid=,lstart=,command=; if it is gone, remove its record: %s",
-			name, pid, "rm -- "+shellWord(observation.Path()))
+			name, pid, "rm -- "+shellword.Quote(observation.Path()))
 	}
 	switch {
 	case observation.Foreign:
 		return result, fmt.Errorf("%s was started on %s, so co:op cannot signal it from here — stop it there with: coop stop %s; if that system is gone, remove its record: %s",
-			name, forkspace.ProcTokenSystem(token), short, "rm -- "+shellWord(observation.Path()))
+			name, forkspace.ProcTokenSystem(token), short, "rm -- "+shellword.Quote(observation.Path()))
 	case observation.Stale:
 	case !observation.Running:
 		return result, unverified()

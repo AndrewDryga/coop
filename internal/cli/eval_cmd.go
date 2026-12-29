@@ -19,6 +19,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/eval"
 	"github.com/AndrewDryga/coop/internal/loopcfg"
+	"github.com/AndrewDryga/coop/internal/shellword"
 	"github.com/AndrewDryga/coop/internal/ui"
 )
 
@@ -751,7 +752,7 @@ func (a *app) evalInit(args []string) (int, error) {
 		return 1, err
 	}
 	fmt.Printf("Wrote a starter suite to %s\n", dir)
-	fmt.Printf("Dry run: coop eval run %s codex --timeout 12m --dry-run\n", shellWord(manifest))
+	fmt.Printf("Dry run: coop eval run %s codex --timeout 12m --dry-run\n", shellword.Quote(manifest))
 	fmt.Println("Edit suite.yaml and its fixture/verifier, then remove --dry-run to execute.")
 	return 0, nil
 }

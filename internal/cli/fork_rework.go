@@ -13,6 +13,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/forkctl"
 	"github.com/AndrewDryga/coop/internal/forkspace"
+	"github.com/AndrewDryga/coop/internal/shellword"
 	"github.com/AndrewDryga/coop/internal/tasks"
 	"github.com/AndrewDryga/coop/internal/ui"
 )
@@ -159,7 +160,7 @@ func (a *app) forkRework(args []string) (int, error) {
 	}
 	code, err := a.cmdFork(start)
 	if err != nil || code != 0 {
-		command := "coop fork " + shellWords(start)
+		command := "coop fork " + shellword.Join(start)
 		failure := ui.CommandFailed("Your feedback is saved, but fork "+ui.SafeInline(name)+" did not start", safeErrorText(err),
 			[2]string{"Start the fork:", command})
 		return 1, failure
@@ -220,14 +221,6 @@ func forkReworkStart(repo, name, kind string, sent []tasks.ForkFeedback) []strin
 	return args
 }
 
-func shellWords(args []string) string {
-	quoted := make([]string, len(args))
-	for i, arg := range args {
-		quoted[i] = shellWord(arg)
-	}
-	return strings.Join(quoted, " ")
-}
-
 func printForkRework(name, kind string, sent []tasks.ForkFeedback, start []string) error {
 	type sentTask struct {
 		ID    string `json:"id"`
@@ -239,7 +232,7 @@ func printForkRework(name, kind string, sent []tasks.ForkFeedback, start []strin
 		Tasks   []sentTask `json:"tasks"`
 		Started string     `json:"started"`
 		Log     string     `json:"log"`
-	}{Fork: name, Kind: kind, Started: "coop fork " + shellWords(start), Log: "coop fork logs " + shellWord(name) + " -f"}
+	}{Fork: name, Kind: kind, Started: "coop fork " + shellword.Join(start), Log: "coop fork logs " + shellword.Quote(name) + " -f"}
 	for _, task := range sent {
 		out.Tasks = append(out.Tasks, sentTask{task.TaskID, task.Round})
 	}

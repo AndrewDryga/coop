@@ -19,6 +19,7 @@ import (
 
 	"github.com/AndrewDryga/coop/internal/box"
 	"github.com/AndrewDryga/coop/internal/forkspace"
+	"github.com/AndrewDryga/coop/internal/shellword"
 	"github.com/AndrewDryga/coop/internal/testutil/gitrepo"
 	"github.com/AndrewDryga/coop/internal/testutil/wait"
 
@@ -408,6 +409,19 @@ func TestLoopResolvesReviewTasksBeforeStarting(t *testing.T) {
 	})
 }
 
+// The same folder must read alike in every command co:op prints, whichever package writes it.
+func TestPrintedCommandsQuoteAWordTheSameWay(t *testing.T) {
+	for _, word := range []string{"it's", "a=b", "100%", "a:b/c", "=ls"} {
+		want, ok := ui.ShellWord(word)
+		if got, err := loopContinueCommand(agents.Target{}, false, "", []string{word}, nil, nil, networkFlags{}); !ok || err != nil || got != "coop loop --tasks "+want {
+			t.Errorf("the loop prints %q (%v), want the word as %s", got, err, want)
+		}
+		if got := agents.RunCommand(word); got != "coop "+want {
+			t.Errorf("an account's command is %q, want the word as %s", got, want)
+		}
+	}
+}
+
 func TestLoopContinueCommandPreservesExplicitQueues(t *testing.T) {
 	target, err := agents.ParseTarget("claude:opus@personal")
 	if err != nil {
@@ -418,7 +432,7 @@ func TestLoopContinueCommandPreservesExplicitQueues(t *testing.T) {
 		"apps/customer portal/.agent/tasks",
 		"queue'; touch nope; '",
 	}, nil, nil, networkFlags{})
-	want := "coop loop claude:opus@personal --tasks .agent/tasks --tasks 'apps/customer portal/.agent/tasks' --tasks 'queue'\"'\"'; touch nope; '\"'\"''"
+	want := "coop loop claude:opus@personal --tasks .agent/tasks --tasks 'apps/customer portal/.agent/tasks' --tasks 'queue'\\''; touch nope; '\\'''"
 	if err != nil || got != want {
 		t.Fatalf("continue command = %q (%v), want %q", got, err, want)
 	}
@@ -456,7 +470,7 @@ func TestLoopContinueCommandRepeatsTheNetworkFlags(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err := loopContinueCommand(target, true, "", []string{".agent/tasks"}, nil, nil, network)
-	want := "coop loop claude --tasks .agent/tasks --egress filtered --allow-domain proxy.golang.org --allow-domain repo.hex.pm --egress-rules " + shellWord(rules)
+	want := "coop loop claude --tasks .agent/tasks --egress filtered --allow-domain proxy.golang.org --allow-domain repo.hex.pm --egress-rules " + shellword.Quote(rules)
 	if err != nil || got != want {
 		t.Fatalf("continue command = %q (%v), want %q", got, err, want)
 	}

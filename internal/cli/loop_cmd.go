@@ -15,6 +15,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/loop"
 	"github.com/AndrewDryga/coop/internal/loopcfg"
 	"github.com/AndrewDryga/coop/internal/preset"
+	"github.com/AndrewDryga/coop/internal/shellword"
 	"github.com/AndrewDryga/coop/internal/tasks"
 	"github.com/AndrewDryga/coop/internal/ui"
 )
@@ -344,7 +345,7 @@ func resolveReviewTasks(repo string, queues, ids, taskFlags []string) (int, erro
 		case len(matches) == 0 || matches[0].State != tasks.StateDone:
 			listing := "coop tasks ls --done --all"
 			for _, queue := range taskFlags {
-				listing += " --tasks " + shellWord(queue)
+				listing += " --tasks " + shellword.Quote(queue)
 			}
 			rows := [][2]string{{"See completed tasks:", listing}, {"Help:", ui.HelpCommand(loopCommand)}}
 			// --review-task takes a whole ID, unlike coop tasks, so name the one a part of it fits.
@@ -462,15 +463,15 @@ func loopContinueCommand(t agents.Target, hasTarget bool, presetName string, tas
 	command := "coop loop"
 	switch {
 	case hasTarget:
-		command += " " + shellWord(t.String()) // a model may hold [ ] * ?, which a shell would expand
+		command += " " + shellword.Quote(t.String()) // a model may hold [ ] * ?, which a shell would expand
 	case presetName != "":
 		command += " " + presetName
 	}
 	for _, queue := range taskFlags {
-		command += " --tasks " + shellWord(queue)
+		command += " --tasks " + shellword.Quote(queue)
 	}
 	for _, peer := range peers {
-		command += " --peer " + shellWord(peer.String())
+		command += " --peer " + shellword.Quote(peer.String())
 	}
 	for _, option := range options {
 		command += " " + option
@@ -507,22 +508,9 @@ func withNetworkArgs(command string, network networkFlags) (string, error) {
 		return "", err
 	}
 	for _, arg := range args {
-		command += " " + shellWord(arg)
+		command += " " + shellword.Quote(arg)
 	}
 	return command, nil
-}
-
-// shellWord quotes one user-supplied queue path for the POSIX shells Coop supports. Continuation
-// text is a command a person pastes, so a metacharacter must stay data rather than become a second
-// argument or shell program.
-func shellWord(s string) string {
-	if s != "" && strings.IndexFunc(s, func(r rune) bool {
-		return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' ||
-			strings.ContainsRune("_+,-./:@", r))
-	}) < 0 {
-		return s
-	}
-	return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'"
 }
 
 // loopctl builds the loop engine for one run: the config and runtime it works with, the version

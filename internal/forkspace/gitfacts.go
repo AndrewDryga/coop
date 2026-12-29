@@ -17,6 +17,8 @@ import (
 	"syscall"
 	"time"
 	"unicode"
+
+	"github.com/AndrewDryga/coop/internal/shellword"
 )
 
 // A box shares the project's Git folder, so its commits and staging reach the host as they
@@ -197,7 +199,7 @@ func (f *GitFacts) refChanges() []GitChange {
 	for _, name := range names {
 		was, existed := f.refs[name]
 		is, kept := now[name]
-		restore := "git update-ref " + shellWord(name) + " " + was.id
+		restore := "git update-ref " + shellword.Quote(name) + " " + was.id
 		switch {
 		case !existed:
 			changed = append(changed, lost{GitChange{Name: name, What: "new replacement " + shortID(is.id)}, ""})
@@ -233,7 +235,7 @@ func (f *GitFacts) refChanges() []GitChange {
 			}
 			// Git takes a link to any name, and only one under refs/ is a ref to restore.
 			if strings.HasPrefix(was.symref, "refs/") {
-				change.Fix = "git symbolic-ref -- " + shellWord(name) + " " + shellWord(was.symref)
+				change.Fix = "git symbolic-ref -- " + shellword.Quote(name) + " " + shellword.Quote(was.symref)
 			}
 			changed = append(changed, lost{change, ""})
 		case !kept:
@@ -241,7 +243,7 @@ func (f *GitFacts) refChanges() []GitChange {
 		case is.symref != "":
 			// update-ref follows a link and would move the ref it names.
 			changed = append(changed, lost{GitChange{Name: name, What: "now a link, was " + shortID(was.id), Detail: "now: " + is.symref,
-				Fix: "git update-ref --no-deref " + shellWord(name) + " " + was.id}, was.id})
+				Fix: "git update-ref --no-deref " + shellword.Quote(name) + " " + was.id}, was.id})
 		case is.id == was.id:
 		case name == f.branch:
 			if !gitIsAncestor(ctx, f.repo, was.id, is.id) {
@@ -701,21 +703,6 @@ func gitDetail(text string) string {
 		return string(runes[:gitDetailRunes]) + "…"
 	}
 	return text
-}
-
-// shellWord writes a ref name as one shell word: a box names refs, and a person pastes the
-// command, so a name with anything a shell reads is quoted whole.
-func shellWord(value string) string {
-	plain := value != ""
-	for _, r := range value {
-		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("_@%+=,./-", r)) {
-			plain = false
-		}
-	}
-	if plain {
-		return value
-	}
-	return "'" + strings.ReplaceAll(value, "'", `'\''`) + "'"
 }
 
 // HasPrivateRefs includes new refs, unlike the ordinary Git-change

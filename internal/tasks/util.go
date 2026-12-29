@@ -3,7 +3,6 @@ package tasks
 import (
 	"os"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/AndrewDryga/coop/internal/randid"
 	"github.com/AndrewDryga/coop/internal/safetext"
@@ -46,24 +45,6 @@ func sanitizeCell(s string) string {
 		kept = r
 		return r
 	}, s)
-}
-
-// shellJoin writes argv the way a shell reads it back: a plain argument as is, any other in single
-// quotes, closing and reopening them around each single quote it holds.
-func shellJoin(argv []string) string {
-	quoted := make([]string, len(argv))
-	for i, arg := range argv {
-		plain := arg != ""
-		for _, r := range arg {
-			plain = plain && (r < utf8.RuneSelf && (r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("-_./=:@%+,", r)))
-		}
-		if plain {
-			quoted[i] = arg
-		} else {
-			quoted[i] = "'" + strings.ReplaceAll(arg, "'", `'\''`) + "'"
-		}
-	}
-	return strings.Join(quoted, " ")
 }
 
 // lastLines returns the last n lines of s (trailing blank lines trimmed first).

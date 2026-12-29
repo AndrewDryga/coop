@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/AndrewDryga/coop/internal/prose"
+	"github.com/AndrewDryga/coop/internal/shellword"
 )
 
 // Target is coop's single addressing scheme — WHO runs on WHAT: a provider, optionally a
@@ -63,31 +64,14 @@ func CredentialsCommand(provider, account, action string) string {
 	return "coop credentials " + provider + " " + commandWord(account) + " " + action
 }
 
-// commandWord is word as one argument of a printed command.
+// commandWord is word as one argument of a printed command. One that cannot print is written with
+// its codes, which bash and zsh read back.
 func commandWord(word string) string {
-	printable := true
-	for _, r := range word {
-		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') ||
-			strings.ContainsRune("_@.+-", r) {
-			continue
-		}
-		if !unicode.IsPrint(r) {
-			printable = false
-			break
-		}
-	}
-	if !printable {
+	if strings.ContainsFunc(word, func(r rune) bool { return !unicode.IsPrint(r) }) {
 		quoted := strconv.QuoteToASCII(word)
 		return "$'" + strings.ReplaceAll(quoted[1:len(quoted)-1], `'`, `\'`) + "'"
 	}
-	for _, r := range word {
-		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') ||
-			strings.ContainsRune("_@.+-", r) {
-			continue
-		}
-		return "'" + strings.ReplaceAll(word, "'", `'"'"'`) + "'"
-	}
-	return word
+	return shellword.Quote(word)
 }
 
 // SignIn is what an account still needs before Coop can run it. box.ProfileSignIn decides it from

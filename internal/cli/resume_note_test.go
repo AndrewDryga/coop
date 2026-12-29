@@ -16,6 +16,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/box"
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/runtime"
+	"github.com/AndrewDryga/coop/internal/shellword"
 )
 
 const (
@@ -63,7 +64,7 @@ func newResumeFixture(t *testing.T, provider, account string, writes ...string) 
 	f.cwd = box.Workdir(seed.cfg, f.root)
 	dir := t.TempDir()
 	f.calls = filepath.Join(dir, "calls")
-	script := "#!/bin/sh\nprintf '%s\\n' \"$*\" >> " + shellWord(f.calls) + "\nif [ \"$1\" = run ]; then\n  :\n"
+	script := "#!/bin/sh\nprintf '%s\\n' \"$*\" >> " + shellword.Quote(f.calls) + "\nif [ \"$1\" = run ]; then\n  :\n"
 	if provider == "antigravity" {
 		f.staged = filepath.Join(dir, "conversation_summaries.db")
 		for _, name := range writes {
@@ -71,14 +72,14 @@ func newResumeFixture(t *testing.T, provider, account string, writes ...string) 
 		}
 		index := filepath.Join(f.home, "antigravity-cli", "conversation_summaries.db")
 		if len(writes) > 0 {
-			script += "  mkdir -p " + shellWord(filepath.Dir(index)) + "\n  cp " + shellWord(f.staged) + " " + shellWord(index) + "\n"
+			script += "  mkdir -p " + shellword.Quote(filepath.Dir(index)) + "\n  cp " + shellword.Quote(f.staged) + " " + shellword.Quote(index) + "\n"
 		}
 	}
 	for _, name := range writes {
 		path, contents := f.sessionFile(name)
-		script += "  mkdir -p " + shellWord(filepath.Dir(path)) + "\n" +
-			"  if [ ! -f " + shellWord(path) + " ]; then printf '%s\\n' " + shellWord(contents) + " > " + shellWord(path) + "; fi\n" +
-			"  printf '\\n' >> " + shellWord(path) + "\n"
+		script += "  mkdir -p " + shellword.Quote(filepath.Dir(path)) + "\n" +
+			"  if [ ! -f " + shellword.Quote(path) + " ]; then printf '%s\\n' " + shellword.Quote(contents) + " > " + shellword.Quote(path) + "; fi\n" +
+			"  printf '\\n' >> " + shellword.Quote(path) + "\n"
 	}
 	script += "fi\n"
 	shim := filepath.Join(dir, "runtime")

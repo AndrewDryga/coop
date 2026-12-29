@@ -6,6 +6,7 @@ import (
 	agents "github.com/AndrewDryga/coop/internal/agent"
 	"github.com/AndrewDryga/coop/internal/box"
 	"github.com/AndrewDryga/coop/internal/config"
+	"github.com/AndrewDryga/coop/internal/shellword"
 	"github.com/AndrewDryga/coop/internal/ui"
 )
 
@@ -42,7 +43,7 @@ func (a *app) resumeNoteAfter(agent, repo string, cmd []string, checkout *sessio
 				target += "@" + profile
 			}
 		}
-		words := []string{"coop", shellWord(target)}
+		words := []string{"coop", shellword.Quote(target)}
 		if checkout != nil && checkout.kept != "" {
 			words = append(words, "--resume-checkout", checkout.kept)
 		}

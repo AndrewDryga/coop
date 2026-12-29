@@ -12,6 +12,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/forkctl"
 	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/loop"
+	"github.com/AndrewDryga/coop/internal/shellword"
 	"github.com/AndrewDryga/coop/internal/tasks"
 	"github.com/AndrewDryga/coop/internal/ui"
 )
@@ -1064,7 +1065,7 @@ func TestForkRebaseCheckPassLeftMidRebaseNamesTheAbort(t *testing.T) {
 	rebased := forkspace.GitOut(f.ws, "rev-parse", "HEAD")
 	f.passes.checkStopsRebase = true
 	code, out, err := f.loop(t)
-	hardened := "git -C " + shellWord(f.ws) + " " + personGitFlags() + " "
+	hardened := "git -C " + shellword.Quote(f.ws) + " " + personGitFlags() + " "
 	wantBack := hardened + "rebase --abort && " + hardened + "checkout -f -B beta " + rebased
 	if code == 0 || err == nil || !strings.Contains(err.Error(), wantBack) {
 		t.Fatalf("loop whose check pass stopped mid-rebase = (%d, %v); want %q\n%s", code, err, wantBack, out)

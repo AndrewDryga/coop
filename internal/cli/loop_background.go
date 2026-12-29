@@ -13,6 +13,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/forkctl"
 	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/loop"
+	"github.com/AndrewDryga/coop/internal/shellword"
 	"github.com/AndrewDryga/coop/internal/ui"
 )
 
@@ -154,10 +155,10 @@ func unverifiedLoopWorker(observation forkspace.ExecutionObservation) error {
 	pid := observation.Record.PID
 	if observation.Foreign {
 		return fmt.Errorf("the background loop (pid %d) was started on %s, so co:op cannot tell from here whether it still runs — stop it there with: coop loop stop; if that system is gone, remove its record: %s",
-			pid, forkspace.ProcTokenSystem(observation.Record.Token), "rm -- "+shellWord(observation.Path()))
+			pid, forkspace.ProcTokenSystem(observation.Record.Token), "rm -- "+shellword.Quote(observation.Path()))
 	}
 	return fmt.Errorf("the background loop (pid %d) could not be checked — inspect it with: ps -p %d -o pid=,lstart=,command=; if it is gone, remove its record: %s",
-		pid, pid, "rm -- "+shellWord(observation.Path()))
+		pid, pid, "rm -- "+shellword.Quote(observation.Path()))
 }
 
 // runLoopWorker is the re-executed background loop. Its first act is its record, so the start that

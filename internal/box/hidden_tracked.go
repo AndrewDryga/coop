@@ -10,6 +10,7 @@ import (
 
 	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/fsfilter"
+	"github.com/AndrewDryga/coop/internal/shellword"
 	"github.com/AndrewDryga/coop/internal/ui"
 )
 
@@ -220,7 +221,7 @@ func hiddenTrackedNote(tracked []string, mountProtected bool, listErr error) str
 	if len(named) > 0 {
 		var excludes strings.Builder
 		for _, name := range named {
-			excludes.WriteString(" " + shellQuote(":(top,exclude,literal)"+name))
+			excludes.WriteString(" " + shellword.Quote(":(top,exclude,literal)"+name))
 		}
 		b.WriteString("These commands leave the named paths out, from any folder of the repository:\n")
 		for _, command := range []string{"git status --short", "git diff --quiet", "git diff --quiet HEAD"} {
@@ -245,9 +246,4 @@ func hiddenTrackedNote(tracked []string, mountProtected bool, listErr error) str
 // valid UTF-8.
 func shellPlain(name string) bool {
 	return name != "" && ui.SafeInline(name) == name
-}
-
-// shellQuote writes value as one single-quoted POSIX shell word.
-func shellQuote(value string) string {
-	return "'" + strings.ReplaceAll(value, "'", `'\''`) + "'"
 }

@@ -223,7 +223,7 @@ func TestLoginCommandQuotesUnsafeTarget(t *testing.T) {
 	if got := LoginCommand("claude@work; $(touch nope)"); got != "coop login 'claude@work; $(touch nope)'" {
 		t.Fatalf("unsafe login command = %q", got)
 	}
-	if got := LoginCommand("claude@founder's"); got != `coop login 'claude@founder'"'"'s'` {
+	if got := LoginCommand("claude@founder's"); got != `coop login 'claude@founder'\''s'` {
 		t.Fatalf("quoted login command = %q", got)
 	}
 	if got := LoginCommand("claude@line\nnext"); got != `coop login $'claude@line\nnext'` {

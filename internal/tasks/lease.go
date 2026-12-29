@@ -1306,7 +1306,7 @@ func leaseProvider(provider string) string {
 }
 
 // removeLeaseAuthorityRecord removes one file of the registry; one that is not there is no error.
-// It must never name a lock another process can hold: see removeLeaseAuthorityLock.
+// Only removeLeaseAuthorityLock may pass a lock's name.
 func removeLeaseAuthorityRecord(name string) error {
 	registry, err := OpenLeaseAuthorityRoot()
 	if err != nil {

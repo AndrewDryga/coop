@@ -14,6 +14,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/loop"
 	"github.com/AndrewDryga/coop/internal/project"
 	"github.com/AndrewDryga/coop/internal/runtime"
+	"github.com/AndrewDryga/coop/internal/shellword"
 	"github.com/AndrewDryga/coop/internal/tasks"
 	"github.com/AndrewDryga/coop/internal/testutil/dockersock"
 	"github.com/AndrewDryga/coop/internal/testutil/wait"
@@ -144,7 +145,7 @@ func TestDetachedForkLoopNotesHowToContinueIt(t *testing.T) {
 	if code != 0 || runErr != nil {
 		t.Fatalf("detached start = (%d, %v)\n%s%s", code, runErr, stdout, stderr)
 	}
-	want := "coop fork " + name + " claude --loop -d --tasks " + shellWord(web) + " --tasks " + shellWord(root) + " --egress open"
+	want := "coop fork " + name + " claude --loop -d --tasks " + shellword.Quote(web) + " --tasks " + shellword.Quote(root) + " --egress open"
 	if got := forkspace.ReadWorkerContinue(repo, name); got != want {
 		t.Errorf("the detached start noted %q, want %q", got, want)
 	}
@@ -217,7 +218,7 @@ func TestDetachedForkLoopTakesTheQueuesCOOPTASKSNames(t *testing.T) {
 			}
 			want := "coop fork " + name + " claude --loop -d"
 			for _, queue := range tc.wantQueue(root, filepath.Join(project, "web", ".agent", "tasks"), filepath.Join(project, "api", ".agent", "tasks")) {
-				want += " --tasks " + shellWord(queue)
+				want += " --tasks " + shellword.Quote(queue)
 			}
 			want += " --egress open"
 			if got := forkspace.ReadWorkerContinue(repo, name); got != want {

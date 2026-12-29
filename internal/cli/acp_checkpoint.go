@@ -14,6 +14,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/acpproxy"
 	"github.com/AndrewDryga/coop/internal/box"
 	"github.com/AndrewDryga/coop/internal/forkspace"
+	"github.com/AndrewDryga/coop/internal/shellword"
 	"github.com/AndrewDryga/coop/internal/tasks"
 	"github.com/AndrewDryga/coop/internal/ui"
 )
@@ -445,7 +446,7 @@ func sharingChangedNotice(key, dir string, r box.SharingResult, notes []string, 
 		// Fetching runs no program named by the box's own Git settings.
 		// Running git log in the private checkout could.
 		text += "\n\nThe original commits are saved there too. To read them, run this in your project:\n\n" +
-			acpctl.CodeBlock(shellWords([]string{"git", "fetch", dir, r.Originals})+"\ngit log -p FETCH_HEAD")
+			acpctl.CodeBlock(shellword.Join([]string{"git", "fetch", dir, r.Originals})+"\ngit log -p FETCH_HEAD")
 	}
 	return text
 }

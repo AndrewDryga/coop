@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/AndrewDryga/coop/internal/processidentity"
+	"github.com/AndrewDryga/coop/internal/shellword"
 	"github.com/AndrewDryga/coop/internal/ui"
 )
 
@@ -233,7 +234,7 @@ func holdTaskLease(ctx context.Context, root string, req leaseRequest, poll time
 	// ending is not: the task stays in progress and claimed.
 	ui.OK("Leased %s%s", t.ID, claimSuffix(req.actor))
 	if len(req.command) > 0 {
-		ui.Note("  Running: %s", shellJoin(req.command))
+		ui.Note("  Running: %s", shellword.Join(req.command))
 		cmd := exec.CommandContext(ctx, req.command[0], req.command[1:]...)
 		cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 		cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }

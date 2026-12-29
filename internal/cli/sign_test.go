@@ -13,6 +13,7 @@ import (
 
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/forkspace"
+	"github.com/AndrewDryga/coop/internal/shellword"
 	"github.com/AndrewDryga/coop/internal/tasks"
 	"github.com/AndrewDryga/coop/internal/testutil/gitrepo"
 )
@@ -1051,9 +1052,9 @@ func TestSignUnpushedWritesNoTrackedFiles(t *testing.T) {
 	ran, found := filepath.Join(dir, "ran"), filepath.Join(dir, "found")
 	const marker = "tracked-content-7f3a"
 	program := filepath.Join(dir, "look-gpg")
-	script := "#!/bin/sh\nset -- " + shellWord(scratch) + "/snapshot-*\n" +
-		"test -f \"$1/message\" || exit 1\n: > " + shellWord(ran) +
-		"\ngrep -rl " + marker + " \"$1\" > " + shellWord(found) + "\nexit 1\n"
+	script := "#!/bin/sh\nset -- " + shellword.Quote(scratch) + "/snapshot-*\n" +
+		"test -f \"$1/message\" || exit 1\n: > " + shellword.Quote(ran) +
+		"\ngrep -rl " + marker + " \"$1\" > " + shellword.Quote(found) + "\nexit 1\n"
 	if err := os.WriteFile(program, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}

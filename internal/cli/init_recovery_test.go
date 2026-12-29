@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/AndrewDryga/coop/internal/forkspace"
+	"github.com/AndrewDryga/coop/internal/shellword"
 )
 
 // Only the post-publication two-tree merge fails. The prepublication
@@ -20,12 +21,12 @@ func interruptSetupMerge(t *testing.T, touch string) func() {
 		t.Fatal(err)
 	}
 	bin := t.TempDir()
-	run := shellWords([]string{git}) + ` "$@"`
+	run := shellword.Join([]string{git}) + ` "$@"`
 	attempt := ""
 	if touch != "" {
 		// The owner replaced the index with the same entries between
 		// publication and private merge. Let the merge itself succeed.
-		attempt = "touch -t 202001010000 " + shellWords([]string{touch}) + " && exec " + run
+		attempt = "touch -t 202001010000 " + shellword.Join([]string{touch}) + " && exec " + run
 	}
 	script := `#!/bin/sh
 case " $* " in
@@ -182,9 +183,9 @@ func TestInitSetupUncertainBranchUpdate(t *testing.T) {
 			bin := t.TempDir()
 			lock := filepath.Join(repo, ".git", "index.lock")
 			action := ""
-			run := shellWords([]string{real}) + ` "$@"`
+			run := shellword.Join([]string{real}) + ` "$@"`
 			if moved {
-				action = run + "\n    echo busy > " + shellWords([]string{lock})
+				action = run + "\n    echo busy > " + shellword.Join([]string{lock})
 			}
 			script := `#!/bin/sh
 case " $* " in

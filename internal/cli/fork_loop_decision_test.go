@@ -9,6 +9,7 @@ import (
 
 	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/loop"
+	"github.com/AndrewDryga/coop/internal/shellword"
 	"github.com/AndrewDryga/coop/internal/tasks"
 )
 
@@ -207,10 +208,10 @@ func TestForkLoopContinueLineKeepsItsChosenQueues(t *testing.T) {
 			code, err = a.runForkLoop(repo, ws, identity, "claude", []string{web, queue}, "", "", "", nil, networkFlags{}, false, nil, false, nil)
 		})
 	})
-	if want := "Continue:  coop fork chosen claude --loop --tasks " + shellWord(web) + " --tasks " + shellWord(queue) + "\n"; code != loopDecisionExit || err != nil || !strings.Contains(stdout+stderr, want) {
+	if want := "Continue:  coop fork chosen claude --loop --tasks " + shellword.Quote(web) + " --tasks " + shellword.Quote(queue) + "\n"; code != loopDecisionExit || err != nil || !strings.Contains(stdout+stderr, want) {
 		t.Errorf("fork loop = (%d, %v), want it to stop for the decision and continue with %q:\n%s", code, err, want, stdout+stderr)
 	}
-	if want := "Answer it: coop tasks --tasks " + shellWord(web) + " --tasks " + shellWord(queue) + " decisions -i\n"; !strings.Contains(stdout+stderr, want) {
+	if want := "Answer it: coop tasks --tasks " + shellword.Quote(web) + " --tasks " + shellword.Quote(queue) + " decisions -i\n"; !strings.Contains(stdout+stderr, want) {
 		t.Errorf("fork loop output lacks %q:\n%s", want, stdout+stderr)
 	}
 }
@@ -356,7 +357,7 @@ func TestTasksUnblockAnswersAForksTaskFromTheForksCheckout(t *testing.T) {
 			restart := "resume it: coop fork here --loop -d\n"
 			if where == "fork" {
 				t.Chdir(ws)
-				restart = "resume it: cd " + shellWord(project) + " && coop fork here --loop -d\n"
+				restart = "resume it: cd " + shellword.Quote(project) + " && coop fork here --loop -d\n"
 			} else {
 				t.Chdir(repo)
 			}
@@ -398,7 +399,7 @@ func TestTasksUnblockFindsATaskInAForksChosenQueue(t *testing.T) {
 	if code != loopDecisionExit || err != nil {
 		t.Fatalf("fork loop = (%d, %v)\n%s", code, err, output)
 	}
-	if want := "Answer it: coop tasks --tasks " + shellWord(queue) + " decisions -i"; !strings.Contains(output, want) {
+	if want := "Answer it: coop tasks --tasks " + shellword.Quote(queue) + " decisions -i"; !strings.Contains(output, want) {
 		t.Errorf("fork loop output lacks %q:\n%s", want, output)
 	}
 	blocked := filepath.Join(queue, tasks.StateBlocked, id)

@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/AndrewDryga/coop/internal/shellword"
 )
 
 // UsageError is coop's ONE shape for a command that could not proceed: a red headline naming
@@ -232,17 +234,13 @@ func ShellLine(args []string) string {
 	return strings.Join(words, " ")
 }
 
-// ShellWord quotes one argument for a shell. A control character has no form a person could paste.
+// ShellWord is arg as one word of a command a person pastes (shellword.Quote), or false when it
+// holds a character a printed line must not carry (SafeInline).
 func ShellWord(arg string) (string, bool) {
-	if arg != "" && strings.IndexFunc(arg, func(r rune) bool {
-		return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("-_./:=@%+,", r))
-	}) < 0 {
-		return arg, true
-	}
 	if SafeInline(arg) != arg {
 		return "", false
 	}
-	return "'" + strings.ReplaceAll(arg, "'", `'\''`) + "'", true
+	return shellword.Quote(arg), true
 }
 
 // UnknownValue refuses a positional VALUE its command does not accept — an agent name, a preset,

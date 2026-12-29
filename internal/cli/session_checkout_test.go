@@ -16,6 +16,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/runtime"
+	"github.com/AndrewDryga/coop/internal/shellword"
 	"github.com/AndrewDryga/coop/internal/taskmcp"
 	"github.com/AndrewDryga/coop/internal/tasks"
 	"github.com/AndrewDryga/coop/internal/ui"
@@ -227,7 +228,7 @@ func TestPublishSessionTasks(t *testing.T) {
 					t.Fatalf("notes: %q", notes)
 				}
 				// The command in the notice shows the original commits.
-				command := shellWords([]string{"git", "fetch", g.Dir(), result.Originals}) + "\ngit log -p FETCH_HEAD"
+				command := shellword.Join([]string{"git", "fetch", g.Dir(), result.Originals}) + "\ngit log -p FETCH_HEAD"
 				if text := sharingChangedNotice("key", g.Dir(), result, notes, nil); !strings.Contains(text, command) {
 					t.Fatalf("no command to read the commits: %s", text)
 				}
