@@ -109,6 +109,11 @@ func PolicyScan(repo, ref string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	return policyScanOf(repo, ref, diffRange, changes)
+}
+
+// policyScanOf is PolicyScan over the changes readForkChangesIn already listed for diffRange.
+func policyScanOf(repo, ref, diffRange string, changes []gitdiff.Change) ([]string, error) {
 	if len(changes) == 0 {
 		return nil, nil
 	}

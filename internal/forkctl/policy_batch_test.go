@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/AndrewDryga/coop/internal/forkspace"
 )
 
 // countGit puts a git first on PATH that logs each run and then runs the real one. The function it
@@ -90,6 +92,46 @@ func TestPolicyScanReadsManyFilesInAFewGitRuns(t *testing.T) {
 	if len(manyRuns) > len(fewRuns) || len(fewRuns) > 5 {
 		t.Fatalf("PolicyScan ran Git %d times for 13 files and %d times for 63; want the same few:\n%s",
 			len(fewRuns), len(manyRuns), strings.Join(manyRuns, "\n"))
+	}
+}
+
+// A review lists a fork's changed files once and counts their lines once: the policy scan reads the
+// same listing. The totals are what git's own shortstat says, with a binary file and a rename in them.
+func TestForkReviewListsTheChangesOnce(t *testing.T) {
+	repo := initRepo(t)
+	writeTaskFile(t, filepath.Join(repo, "old.txt"), strings.Repeat("a line that stays\n", 20))
+	git(t, repo, "add", "-A")
+	git(t, repo, "commit", "-qm", "base")
+	git(t, repo, "checkout", "-q", "-b", "review/once")
+	git(t, repo, "mv", "old.txt", "new.txt")
+	writeTaskFile(t, filepath.Join(repo, "new.txt"), strings.Repeat("a line that stays\n", 19)+"one\ntwo\n")
+	writeTaskFile(t, filepath.Join(repo, "blob.bin"), "a\x00b\n")
+	writeTaskFile(t, filepath.Join(repo, ".env"), "A=1\n")
+	git(t, repo, "add", "-Af")
+	git(t, repo, "commit", "-qm", "work")
+	git(t, repo, "checkout", "-q", "main")
+	wantIns, wantDel := forkspace.ParseShortstat(forkspace.GitOut(repo, "diff", "--shortstat", "HEAD...review/once"))
+	wantBlocked := mustPolicyScan(t, repo, "review/once")
+
+	runs := countGit(t)
+	b, err := readForkBrief(repo, repo, "main", "HEAD..review/once", "once", "review/once", forkReviewGate{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b.ins != wantIns || b.del != wantDel || wantIns == 0 || wantDel == 0 {
+		t.Fatalf("the review counts +%d -%d; git says +%d -%d", b.ins, b.del, wantIns, wantDel)
+	}
+	if len(wantBlocked) == 0 || !slices.Equal(b.blocked, wantBlocked) {
+		t.Fatalf("the review blocks on %q; the merge's scan says %q", b.blocked, wantBlocked)
+	}
+	var diffs []string
+	for _, run := range runs() {
+		if strings.Contains(run, " diff ") {
+			diffs = append(diffs, run)
+		}
+	}
+	if len(diffs) != 2 {
+		t.Fatalf("the review ran git diff %d times; want one listing and one count:\n%s", len(diffs), strings.Join(diffs, "\n"))
 	}
 }
 

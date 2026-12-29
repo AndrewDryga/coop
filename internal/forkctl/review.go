@@ -800,18 +800,22 @@ type briefFinding struct{ path, reason, when string }
 
 func readForkBrief(repo, authority, into, commits, name, ref string, gate forkReviewGate) (forkBrief, error) {
 	b := forkBrief{name: name, into: into, gate: gate}
-	b.ins, b.del = forkspace.ParseShortstat(forkspace.GitOut(repo, "diff", "--shortstat", forkDiffRange(repo, ref)))
-	changes, err := readForkChanges(repo, ref)
+	diffRange := forkDiffRange(repo, ref)
+	changes, err := readForkChangesIn(repo, diffRange)
 	if err != nil {
 		return b, err
 	}
-	rawCounts, err := forkspace.GitOutput(repo, "diff", "--numstat", "-z", forkDiffRange(repo, ref))
+	rawCounts, err := forkspace.GitOutput(repo, "diff", "--numstat", "-z", diffRange)
 	if err != nil {
 		return b, err
 	}
 	counts, err := gitdiff.Numstat(rawCounts)
 	if err != nil {
 		return b, err
+	}
+	for _, lines := range counts { // -1 for a binary file, which has no lines to count
+		b.ins += max(lines[0], 0)
+		b.del += max(lines[1], 0)
 	}
 	// One commit per line: full id, short id and subject, split on a byte no subject contains.
 	for _, line := range strings.Split(forkspace.GitOut(repo, "log", "--no-decorate", "--format=%H%x1f%h%x1f%s", commits), "\n") {
@@ -844,7 +848,7 @@ func readForkBrief(repo, authority, into, commits, name, ref string, gate forkRe
 		// The SAME scan `coop fork merge` enforces — surfaced here so findings appear at review,
 		// not as a failed merge. Only a deny-policy hit actually blocks; a host-executed file is
 		// advisory, and calling it blocked would send a reviewer to --force it never needed.
-		warns, scanErr := PolicyScan(repo, ref)
+		warns, scanErr := policyScanOf(repo, ref, diffRange, changes)
 		if scanErr != nil {
 			warns = append(warns, "co:op could not check these changes: "+scanErr.Error())
 		}
