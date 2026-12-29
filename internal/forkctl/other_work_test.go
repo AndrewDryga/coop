@@ -165,3 +165,37 @@ func TestIsolatedMergeKeepsAForkWithAnotherBranch(t *testing.T) {
 		}
 	}
 }
+
+// The project can name a submodule commit that is on no branch of the submodule's remote. A fork that
+// only checked it out made nothing there, though a commit it adds on top is its own.
+func TestMergeDeletesAForkWithAPinnedSubmoduleCommit(t *testing.T) {
+	for _, own := range []bool{false, true} {
+		lib, repo := initRepo(t), initRepo(t)
+		git(t, repo, "-c", "protocol.file.allow=always", "submodule", "add", "--quiet", lib, "lib")
+		git(t, filepath.Join(repo, "lib"), "commit", "-q", "--allow-empty", "-m", "pinned")
+		pinned := nativeGitOut(t, filepath.Join(repo, "lib"), "rev-parse", "HEAD")
+		git(t, repo, "add", "lib")
+		git(t, repo, "commit", "-qm", "pin lib")
+		git(t, lib, "config", "uploadpack.allowAnySHA1InWant", "true")
+		git(t, lib, "fetch", "-q", filepath.Join(repo, "lib"), pinned)
+		git(t, repo, "submodule", "deinit", "-f", "lib")
+
+		ws, err := forkspace.Setup(repo, "api")
+		if err != nil {
+			t.Fatal(err)
+		}
+		git(t, ws, "-c", "protocol.file.allow=always", "submodule", "update", "--init", "--quiet")
+		if own {
+			git(t, filepath.Join(ws, "lib"), "commit", "-q", "--allow-empty", "-m", "own")
+			git(t, ws, "commit", "-qam", "bump")
+		} else {
+			git(t, ws, "commit", "-q", "--allow-empty", "-m", "own")
+		}
+		c := &Control{cfg: &config.Config{RepoOverride: repo}}
+		var code int
+		out := captureStderr(t, func() { code, err = c.ForkMerge([]string{"api", "--yes"}) })
+		if code != 0 || err != nil || pathExists(ws) != own || strings.Contains(out, "Not merged: submodule lib") != own {
+			t.Fatalf("own commit %v: merge = %d, %v; fork kept: %v\n%s", own, code, err, pathExists(ws), out)
+		}
+	}
+}

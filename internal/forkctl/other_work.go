@@ -27,7 +27,7 @@ func otherWork(repo, ws, landed string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	modules, err := unpublishedSubmodules(repo, ws, 0)
+	modules, err := unpublishedSubmodules(repo, ws, creationCommit(ws), 0)
 	if err != nil {
 		return nil, err
 	}
@@ -175,8 +175,11 @@ func detachedWorktrees(ws string) ([]heldCommit, error) {
 
 // unpublishedSubmodules lists the fork's submodules that hold a commit which neither their own
 // remote had when they last fetched nor the parent's copy of the submodule has. The fork's Git
-// folder is then the only place that commit exists.
-func unpublishedSubmodules(repo, ws string, depth int) ([]string, error) {
+// folder is then the only place that commit exists. A submodule commit that the project named before
+// the fork existed is not the fork's work, even one on no branch of its remote: pinned is the commit
+// of ws whose submodules are such, or "". The parent's HEAD would not do, as a merge puts the fork's
+// own submodule commits there.
+func unpublishedSubmodules(repo, ws, pinned string, depth int) ([]string, error) {
 	if depth > 16 {
 		return nil, errors.New("too many nested submodules")
 	}
@@ -193,14 +196,19 @@ func unpublishedSubmodules(repo, ws string, depth int) ([]string, error) {
 		if _, err := os.Lstat(filepath.Join(child, ".git")); errors.Is(err, os.ErrNotExist) {
 			continue // not initialized
 		}
-		out, err := observed(child, "rev-list", "--max-count=1", "HEAD", "--branches", "--not", "--remotes", "--tags")
+		read := []string{"rev-list", "--max-count=1", "HEAD", "--branches", "--not", "--remotes", "--tags"}
+		link := pinnedGitlink(ws, pinned, path, child)
+		if link != "" {
+			read = append(read, link)
+		}
+		out, err := observed(child, read...)
 		if err != nil {
 			return nil, fmt.Errorf("read the commits of submodule %s: %w", ui.SafeInline(path), err)
 		}
 		if out != "" && !submoduleHasTips(filepath.Join(repo, path), child) {
 			paths = append(paths, path)
 		}
-		nested, err := unpublishedSubmodules(filepath.Join(repo, path), child, depth+1)
+		nested, err := unpublishedSubmodules(filepath.Join(repo, path), child, link, depth+1)
 		if err != nil {
 			return nil, err
 		}
@@ -210,6 +218,37 @@ func unpublishedSubmodules(repo, ws string, depth int) ([]string, error) {
 	}
 	slices.Sort(paths)
 	return paths, nil
+}
+
+// creationCommit is the project's commit the fork was cloned at, from the first line of its reflog, or
+// "" once Git has expired that line.
+func creationCommit(ws string) string {
+	out, err := forkspace.GitOutErr(ws, "log", "--walk-reflogs", "--format=%H %gs", "HEAD", "--") // a snapshot has no reflogs
+	if err != nil {
+		return ""
+	}
+	commit, message, _ := strings.Cut(out[strings.LastIndexByte(out, '\n')+1:], " ")
+	if !strings.HasPrefix(message, "clone: from ") {
+		return ""
+	}
+	return commit
+}
+
+// pinnedGitlink is the submodule commit that commit of ws names at path, if child has it, or "".
+func pinnedGitlink(ws, commit, path, child string) string {
+	if commit == "" {
+		return ""
+	}
+	entry, err := observed(ws, "ls-tree", "-z", commit, "--", path)
+	meta, _, _ := strings.Cut(entry, "\t")
+	link, ok := strings.CutPrefix(meta, "160000 commit ")
+	if err != nil || !ok {
+		return ""
+	}
+	if _, err := observed(child, "cat-file", "-e", link+"^{commit}"); err != nil {
+		return ""
+	}
+	return link
 }
 
 // submoduleHasTips reports whether the parent's copy of a submodule has every commit that child, the
