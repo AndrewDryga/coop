@@ -1,11 +1,13 @@
 package scaffold
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 
+	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/project"
 )
 
@@ -80,14 +82,37 @@ func DockerfileOutdated(repo string) bool {
 	return err == nil && len(installedTools(versions)) > 0
 }
 
-// RewriteDockerfile replaces the recipe DockerfileOutdated reports with this co:op's. A file that is no
-// longer that recipe is left alone: it is the project's.
-func RewriteDockerfile(repo string) error {
+// NextDockerfile is the recipe RewriteDockerfile writes: this co:op's, for the tools .tool-versions pins.
+func NextDockerfile(repo string) (string, error) {
 	versions, err := readToolVersions(repo)
 	if err != nil {
-		return err
+		return "", err
 	}
-	next, err := ToolchainDockerfile(versions)
+	return ToolchainDockerfile(versions)
+}
+
+// DockerfileCopy is where RewriteDockerfile keeps the file it replaces, or "" when Git's last commit
+// has it as it is now.
+func DockerfileCopy(repo string) string {
+	// Git lists a file it does not track, ignores or sees changed, and nothing for a committed one.
+	status, err := forkspace.GitOutput(repo, "status", "--porcelain", "--ignored", "--", ":(literal)"+project.DefaultDockerfile)
+	if err == nil && status == "" {
+		return ""
+	}
+	name := project.DefaultDockerfile + ".old"
+	for n := 2; ; n++ {
+		if _, err := os.Lstat(filepath.Join(repo, filepath.FromSlash(name))); err != nil {
+			return name
+		}
+		name = fmt.Sprintf("%s.old%d", project.DefaultDockerfile, n)
+	}
+}
+
+// RewriteDockerfile replaces the recipe DockerfileOutdated reports with this co:op's, after it kept the
+// old one at keep unless that is "" (DockerfileCopy). A file that is no longer that recipe is left
+// alone: it is the project's.
+func RewriteDockerfile(repo, keep string) error {
+	next, err := NextDockerfile(repo)
 	if err != nil {
 		return err
 	}
@@ -103,6 +128,15 @@ func RewriteDockerfile(repo string) error {
 	defer before.dir.Close()
 	if !isOldRecipe(string(before.data)) {
 		return nil
+	}
+	if keep != "" {
+		wrote, err := writeNewRepoFile(repo, filepath.Join(repo, filepath.FromSlash(keep)), before.data, 0o644, writeAndSync)
+		if err != nil {
+			return err
+		}
+		if !wrote {
+			return fmt.Errorf("%s was just created by something else; run coop init again", keep)
+		}
 	}
 	return replaceProjectFile(before, project.DefaultDockerfile, []byte(next), writeAndSync)
 }

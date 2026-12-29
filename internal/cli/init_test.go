@@ -1060,6 +1060,74 @@ func TestInitFailsBesideABrokenProjectFile(t *testing.T) {
 	}
 }
 
+// The offer says where the replaced file stays: in Git, or beside the new one when Git has no copy. A no
+// is remembered until the recipe on offer changes.
+func TestInitDockerfileOfferKeepsTheOldFileAndRemembersANo(t *testing.T) {
+	old, err := os.ReadFile("../scaffold/testdata/oldrecipe/v20.1.0-php")
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo := reinitProject(t)
+	write := func(rel, body string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(repo, rel), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	state := t.TempDir()
+	const question = "Write .agent/Dockerfile again?"
+	offer := func(answer string) string {
+		t.Helper()
+		initInput = strings.NewReader(answer)
+		t.Cleanup(func() { initInput = nil })
+		a, _ := initApp(t, repo)
+		a.cfg.LocalDir = state
+		out, code, err := runInit(t, a)
+		if code != 0 || err != nil {
+			t.Fatalf("init = (%d, %v)\n%s", code, err, out)
+		}
+		return out
+	}
+	write(".tool-versions", "php 8.4.1\n")
+	write(".agent/Dockerfile", string(old))
+	if out := offer(""); !strings.Contains(out, question) {
+		t.Fatalf("the first run did not ask:\n%s", out)
+	}
+	if out := offer("n\n"); !strings.Contains(out, question) {
+		t.Fatalf("no answer was remembered as a no:\n%s", out)
+	}
+	if out := offer("y\n"); strings.Contains(out, question) || !strings.Contains(out, "rm .agent/Dockerfile && coop init") {
+		t.Fatalf("a declined offer came back, or its commands are gone:\n%s", out)
+	}
+	// Another tool changes the recipe on offer.
+	write(".tool-versions", "php 8.4.1\nruby 3.3.6\n")
+	write(".agent/Dockerfile.old", "mine")
+	if out := offer("y\n"); !strings.Contains(out, "co:op keeps it as .agent/Dockerfile.old2.") {
+		t.Fatalf("the offer does not name the copy:\n%s", out)
+	}
+	for rel, want := range map[string]string{".agent/Dockerfile.old": "mine", ".agent/Dockerfile.old2": string(old)} {
+		if got, err := os.ReadFile(filepath.Join(repo, rel)); err != nil || string(got) != want {
+			t.Errorf("%s = %q (%v)", rel, got, err)
+		}
+	}
+	// A committed file needs no copy.
+	write(".agent/Dockerfile", string(old))
+	for _, args := range [][]string{{"add", "-f", ".agent/Dockerfile"}, {"commit", "-q", "--no-verify", "-m", "box"}} {
+		if out, err := exec.Command("git", append([]string{"-C", repo}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	if out := offer("y\n"); !strings.Contains(out, "Your last commit has the current file.") {
+		t.Fatalf("the offer does not say the file is committed:\n%s", out)
+	}
+	if copies, _ := filepath.Glob(filepath.Join(repo, ".agent/Dockerfile.old*")); len(copies) != 2 {
+		t.Errorf("copies = %q, want the two from before", copies)
+	}
+	if !scaffold.Stock(repo, ".agent/Dockerfile") {
+		t.Error("the committed file was not replaced")
+	}
+}
+
 // A project an earlier co:op set up keeps that recipe until its owner says yes to this one's. Any other
 // answer, or nobody to ask, leaves the file and gives the commands.
 func TestInitOffersToWriteAnEarlierDockerfileAgain(t *testing.T) {

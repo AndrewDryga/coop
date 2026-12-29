@@ -366,8 +366,8 @@ func (a *app) cmdInit(args []string) (int, error) {
 	}
 	// Setup keeps a Dockerfile that is there, so an earlier co:op's recipe goes only on a yes. Without
 	// one, a notice in the result gives the commands.
-	if atTerminal && scaffold.DockerfileOutdated(repo) && confirmDockerfile(ask) {
-		if err := scaffold.RewriteDockerfile(repo); err != nil {
+	if atTerminal && scaffold.DockerfileOutdated(repo) {
+		if err := a.offerDockerfile(ask, repo); err != nil {
 			return 1, setupFailure(repo, err)
 		}
 	}
@@ -499,15 +499,6 @@ func confirmInstructions(ask *bufio.Scanner, p scaffold.InstructionsProposal) bo
 		ui.Note("  %s", line)
 	}
 	answer, ok := askOneOK(ask, fmt.Sprintf("\nAdd these %d lines to AGENTS.md? [y/N]: ", len(lines)))
-	return ok && ui.ConfirmationResponse(answer, false)
-}
-
-// confirmDockerfile asks before the recipe an earlier co:op wrote is replaced by this one's.
-func confirmDockerfile(ask *bufio.Scanner) bool {
-	ui.Note("")
-	ui.Note("An earlier co:op wrote %s, and it has no edits of yours.", project.DefaultDockerfile)
-	ui.Note("This co:op's version has later fixes to how the box installs tools.")
-	answer, ok := askOneOK(ask, "\nWrite "+project.DefaultDockerfile+" again? [y/N]: ")
 	return ok && ui.ConfirmationResponse(answer, false)
 }
 

@@ -33,14 +33,14 @@ func TestDockerfileOutdatedKnowsWhatEarlierReleasesWrote(t *testing.T) {
 		if DockerfileOutdated(repo) {
 			t.Errorf("%s: recognized after an edit", file)
 		}
-		if err := RewriteDockerfile(repo); err != nil {
+		if err := RewriteDockerfile(repo, ""); err != nil {
 			t.Fatal(err)
 		}
 		if got, _ := os.ReadFile(filepath.Join(repo, ".agent/Dockerfile")); string(got) != edited {
 			t.Errorf("%s: an edited file was replaced", file)
 		}
 		write(t, repo, ".agent/Dockerfile", string(data))
-		if err := RewriteDockerfile(repo); err != nil {
+		if err := RewriteDockerfile(repo, ""); err != nil {
 			t.Fatal(err)
 		}
 		if !Stock(repo, ".agent/Dockerfile") || DockerfileOutdated(repo) {
