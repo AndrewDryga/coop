@@ -1248,7 +1248,8 @@ pub(super) fn value_field(of: ValueOf, cx: &mut Context<Shell>) -> gpui::Statefu
     div()
         .id(if place == ValueIn::SignInCode { "sign-in-code" } else { "secret-value" })
         .key_context("SecretInput")
-        .track_focus(of.focus)
+        // A plain handle is not a Tab stop: Tab from the field above went past the value.
+        .track_focus(&of.focus.clone().tab_index(0).tab_stop(true))
         .h(px(36.))
         .px(px(theme::SPACE_12))
         .flex()

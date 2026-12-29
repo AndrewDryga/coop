@@ -10140,6 +10140,19 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         (first, both)
     });
     check("a key typed in one open value field never lands in another form", typed.ok() == Some(((Some(true), Some(false)), (Some(false), Some(false)))));
+    // The form that lists a secret opens with the keyboard in the name. One Tab goes to the value
+    // below it, and not past it to the request.
+    let _ = window.update(cx, |s, window, cx| s.open_secret_add("atlas-api", window, cx));
+    draw_until(window.into(), cx, "the form that lists a secret is drawn", |_| true).await;
+    let tabbed = window.update(cx, |s, window, cx| {
+        let named = gpui::Focusable::focus_handle(s.secret_name.read(cx), cx).is_focused(window);
+        window.focus_next(cx);
+        let valued = s.secret_add.as_ref().and_then(|a| a.focus.as_ref()).is_some_and(|value| value.is_focused(window));
+        s.secret_add = None;
+        s.clear_network_panel();
+        (named, valued)
+    });
+    check("Tab from a new secret's name goes to its value", tabbed.ok() == Some((true, true)));
     let _ = window.update(cx, |s, window, cx| {
         window.blur(cx);
         s.shared().update(|w| w.projects.iter_mut().for_each(|p| p.secrets = None));
