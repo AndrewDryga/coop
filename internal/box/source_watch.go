@@ -434,6 +434,9 @@ func (w *sourceWatch) exchange(ctx context.Context) error {
 		}
 	}
 	w.last = files
+	for _, at := range w.edits.releasedFolders() {
+		w.respell(at)
+	}
 	first := !w.compared
 	if links != nil {
 		w.edits.holdLinks(w.links, *links)
@@ -508,6 +511,18 @@ func (w *sourceWatch) exchange(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// respell compares again the files that only one side lists below a folder,
+// which gives the folder the new spelling the other side has.
+func (w *sourceWatch) respell(folder string) {
+	profile := w.edits.authority.profile
+	below := fsfilter.NormalizeName(folder, profile) + "/"
+	for name, stamps := range w.last {
+		if (stamps[0] == sourceStamp{}) != (stamps[1] == sourceStamp{}) && strings.HasPrefix(fsfilter.NormalizeName(name, profile), below) {
+			w.pending[name] = true
+		}
+	}
 }
 
 // retryHeld compares held files again after names were settled. A settled

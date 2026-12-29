@@ -3,6 +3,7 @@ package box
 import (
 	"os"
 	"path"
+	"strings"
 
 	"github.com/AndrewDryga/coop/internal/fsfilter"
 	"github.com/AndrewDryga/coop/internal/safefile"
@@ -18,15 +19,18 @@ func (e *sourceEdits) sharedName(name string) string {
 		return name
 	}
 	if e.folded == nil {
-		e.folded = make(map[string]string, len(e.Common))
+		e.folded, e.foldedTwice = make(map[string]string, len(e.Common)), false
 		for at, version := range e.Common {
 			if version.Sum != "" {
-				e.folded[fsfilter.NormalizeName(at, e.authority.profile)] = at
+				e.fold(at)
 			}
 		}
 	}
 	shared := e.folded[fsfilter.NormalizeName(name, e.authority.profile)]
-	if shared == "" || shared == name {
+	if shared == "" {
+		return e.inKeptFolder(name)
+	}
+	if shared == name {
 		return name
 	}
 	// The profile describes the volume. Ask the folder itself, because two
@@ -39,6 +43,14 @@ func (e *sourceEdits) sharedName(name string) string {
 	return shared
 }
 
+func (e *sourceEdits) fold(name string) {
+	key := fsfilter.NormalizeName(name, e.authority.profile)
+	if at := e.folded[key]; at != "" && at != name {
+		e.foldedTwice = true
+	}
+	e.folded[key] = name
+}
+
 // refold keeps the index of a large project after a save instead of
 // folding every name again for the next new file.
 func (e *sourceEdits) refold(names []string) {
@@ -46,10 +58,13 @@ func (e *sourceEdits) refold(names []string) {
 		return
 	}
 	for _, name := range names {
-		key := fsfilter.NormalizeName(name, e.authority.profile)
 		if e.Common[name].Sum != "" {
-			e.folded[key] = name
-		} else if e.folded[key] == name {
+			e.fold(name)
+		} else if key := fsfilter.NormalizeName(name, e.authority.profile); e.folded[key] == name {
+			if e.foldedTwice {
+				e.folded = nil // The other name of this key may still be shared.
+				return
+			}
 			delete(e.folded, key)
 		}
 	}
@@ -121,45 +136,101 @@ func (e *sourceEdits) mirrorSpelling(shared string, allowed func(string) bool, v
 // does not carry keeps its own spelling: a hidden name must stay hidden.
 func (e *sourceEdits) mirrorFolders(shared string, done map[string]bool, allowed func(string) bool, valid func() bool) {
 	for i := range shared {
-		if shared[i] != '/' || done[shared[:i]] || e.keptFolders[shared[:i]] {
+		if shared[i] != '/' || done[shared[:i]] {
 			continue
 		}
 		at := shared[:i]
+		if kept, found := e.keptFolders[at]; found && !e.released(kept) {
+			continue
+		}
 		done[at] = true
 		now := e.mirrorEntry(at, unix.S_IFDIR, func(root *os.File, to string) bool {
-			if e.allShared(root, at, to, allowed) {
-				return true
+			delete(e.keptFolders, at)
+			entry, ok := e.allShared(root, at, to, allowed)
+			if entry != "" {
+				if e.keptFolders == nil {
+					e.keptFolders = map[string]keptFolder{}
+				}
+				// Do not walk it again for every save.
+				e.keptFolders[at] = keptFolder{root: root, entry: entry, shared: e.shares(entry)}
 			}
-			if e.keptFolders == nil {
-				e.keptFolders = map[string]bool{}
-			}
-			e.keptFolders[at] = true // Do not walk it again for every save.
-			return false
+			return ok
 		}, valid)
 		e.respell(at, now)
 	}
 }
 
+// keptFolder is a folder that keeps its own spelling because of one entry.
+type keptFolder struct {
+	root   *os.File
+	entry  string
+	shared bool // sync carried the entry already, so only its removal helps
+}
+
+// inKeptFolder names a new file by the spelling its folder has in Common.
+// Under another one, the folder would look renamed on the wrong side.
+func (e *sourceEdits) inKeptFolder(name string) string {
+	parts, longest := strings.Split(name, "/"), 0
+	for at := range e.keptFolders {
+		n := strings.Count(at, "/") + 1
+		if n > longest && n < len(parts) && fsfilter.NormalizeName(path.Join(parts[:n]...), e.authority.profile) == fsfilter.NormalizeName(at, e.authority.profile) {
+			longest, name = n, path.Join(at, path.Join(parts[n:]...))
+		}
+	}
+	return name
+}
+
+func (e *sourceEdits) shares(name string) bool { return e.Common[e.sharedName(name)].Sum != "" }
+
+// released reports whether the entry that kept a folder's spelling is gone
+// or became a file sync carries.
+func (e *sourceEdits) released(kept keptFolder) bool {
+	if _, found, err := lstatSource(kept.root, kept.entry); err != nil || !found {
+		return err == nil
+	}
+	return !kept.shared && e.shares(kept.entry)
+}
+
+// releasedFolders returns the folders that can take their new spelling now.
+func (e *sourceEdits) releasedFolders() []string {
+	var folders []string
+	for at, kept := range e.keptFolders {
+		if e.released(kept) {
+			delete(e.keptFolders, at)
+			folders = append(folders, at)
+		}
+	}
+	return folders
+}
+
 // allShared reports whether sync carries everything below the folder at,
-// under its present name and below to.
-func (e *sourceEdits) allShared(root *os.File, at, to string, allowed func(string) bool) bool {
+// under its present name and below to. If not, it names the entry in the way.
+func (e *sourceEdits) allShared(root *os.File, at, to string, allowed func(string) bool) (string, bool) {
 	dir, err := safefile.OpenDir(root, at)
 	if err != nil {
-		return false
+		return "", false
 	}
 	defer dir.Close()
 	entries, err := dir.Readdirnames(-1)
 	if err != nil {
-		return false
+		return "", false
 	}
 	for _, leaf := range entries {
 		name, next := path.Join(at, leaf), path.Join(to, leaf)
-		if !allowed(name) || !allowed(next) ||
-			e.Common[e.sharedName(name)].Sum == "" && (!holdsFolder(root, name) || !e.allShared(root, name, next, allowed)) {
-			return false
+		if !allowed(name) || !allowed(next) {
+			return name, false
+		}
+		if e.shares(name) {
+			continue
+		}
+		if !holdsFolder(root, name) {
+			return name, false
+		}
+		if entry, ok := e.allShared(root, name, next, allowed); !ok {
+			return entry, false
 		}
 	}
-	return true
+	return "", true
 }
 
 func (e *sourceEdits) mirrorEntry(shared string, kind uint32, allowed func(root *os.File, to string) bool, valid func() bool) string {
@@ -187,12 +258,19 @@ func (e *sourceEdits) mirrorEntry(shared string, kind uint32, allowed func(root 
 		return was
 	}
 	to := spelled[1-dst]
-	if !allowed(e.roots[dst], path.Join(path.Dir(e.listedName(shared)), to)) || !valid() || !sameEntryType(dirs[dst], was, to, kind) {
+	next := path.Join(path.Dir(e.listedName(shared)), to)
+	if !allowed(e.roots[dst], next) || !valid() || !sameEntryType(dirs[dst], was, to, kind) {
 		return was
 	}
 	// Both names open this one entry, so the rename cannot replace another
 	// file. RenameNew also refuses if the folder changed since the check.
-	if safefile.RenameNew(int(dirs[dst].Fd()), was, int(dirs[dst].Fd()), to) != nil {
+	at := int(dirs[dst].Fd())
+	if safefile.RenameNew(at, was, at, to) != nil {
+		return was
+	}
+	// A file added to a folder since the check must not get a new path that
+	// the hide rules do not know.
+	if !allowed(e.roots[dst], next) && safefile.RenameNew(at, to, at, was) == nil {
 		return was
 	}
 	return to

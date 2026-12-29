@@ -179,7 +179,7 @@ func TestSourceWatchCaseOnlyFolderRename(t *testing.T) {
 			if !foldsCase(filepath.Join(host, "source")) {
 				t.Skip("requires a disk that folds letter case")
 			}
-			for _, name := range []string{"docs/a", "docs/deep/b", "docs/deep/c", "hidden/a"} {
+			for _, name := range []string{"docs/a", "docs/deep/b", "docs/deep/c", "hidden/a", "late/a"} {
 				putHostFile(t, host, name, "start", 0644)
 			}
 			putHostFile(t, host, ".coopignore", "/Hidden/secret\n", 0600)
@@ -245,11 +245,58 @@ func TestSourceWatchCaseOnlyFolderRename(t *testing.T) {
 			rename(from, "hidden", "Hidden")
 			putHostFile(t, from, "Hidden/a", "still synced", 0644)
 			scan()
+			putHostFile(t, from, "Hidden/New", "new", 0644)
+			scan()
+			assertSource(t, to, "hidden/New", "new")
+			if got := spelledIn(t, from, "hidden"); got != "Hidden" {
+				t.Fatalf("undid a rename the other side could not take: %q", got)
+			}
 			assertSource(t, to, "hidden/a", "still synced")
 			if got := spelledIn(t, to, "hidden"); got != "hidden" {
 				t.Fatalf("renamed a folder with a hidden file: %q", got)
 			}
+			if err := os.Remove(filepath.Join(to, "hidden/secret")); err != nil {
+				t.Fatal(err)
+			}
+			scan()
+			spelled("Hidden")
+			// A file added with the rename does not stand in its way.
+			rename(from, "late", "Late")
+			putHostFile(t, from, "Late/Added", "new", 0644)
+			scan()
+			spelled("Late", "Late/Added")
 		})
+	}
+}
+
+// A hidden file that appears while its folder gets a new spelling must not
+// come out under a path the rules do not know.
+func TestSourceFolderRenameChecksAgain(t *testing.T) {
+	host, work, stage, _ := sourcePair(t)
+	if !foldsCase(filepath.Join(host, "source")) {
+		t.Skip("requires a disk that folds letter case")
+	}
+	putHostFile(t, host, "docs/a", "start", 0644)
+	e := seedSourcePair(t, host, work, stage)
+	if err := os.Rename(filepath.Join(work, "docs"), filepath.Join(work, "Docs")); err != nil {
+		t.Fatal(err)
+	}
+	allowed := func(name string) bool { return e.authority.allows(name) }
+	valid := func() bool { // the last question before the rename
+		putHostFile(t, host, "docs/.env", "secret", 0600)
+		return true
+	}
+	e.mirrorFolders("docs/a", map[string]bool{}, allowed, valid)
+	if got := spelledIn(t, host, "docs"); got != "docs" {
+		t.Fatalf("a folder with a hidden file is spelled %q", got)
+	}
+	assertSource(t, host, "docs/.env", "secret")
+	if err := os.Remove(filepath.Join(host, "docs/.env")); err != nil {
+		t.Fatal(err)
+	}
+	e.mirrorFolders("docs/a", map[string]bool{}, allowed, func() bool { return true })
+	if got := spelledIn(t, host, "docs"); got != "Docs" {
+		t.Fatalf("the folder is spelled %q after the hidden file went", got)
 	}
 }
 
@@ -318,6 +365,25 @@ func TestSourceNameIndexFollowsSaves(t *testing.T) {
 		e.sharedName("unknown")
 		if len(kept) == 0 || !reflect.DeepEqual(kept, e.folded) {
 			t.Fatalf("kept index %v, want %v", kept, e.folded)
+		}
+	}
+}
+
+// Two shared names can fold to one key. Losing one must not lose the other.
+func TestSourceNameIndexKeepsTheOtherName(t *testing.T) {
+	e := &sourceEdits{}
+	e.authority.profile.Fold = true
+	version := sourceVersion{"sum", 0644}
+	for _, name := range []string{"Read", "read"} {
+		e.Common, e.folded = map[string]sourceVersion{"Read": version, "read": version}, nil
+		e.sharedName("unknown")
+		delete(e.Common, name)
+		e.refold([]string{name})
+		e.sharedName("unknown")
+		for left := range e.Common {
+			if got := e.folded["read"]; got != left {
+				t.Fatalf("removed %q: the index has %q, want %q", name, got, left)
+			}
 		}
 	}
 }

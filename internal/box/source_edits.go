@@ -264,8 +264,9 @@ type sourceEdits struct {
 	conflicts      map[string]bool
 	pending        map[string]bool
 	folded         map[string]string // sharedName's index of Common, built on demand
+	foldedTwice    bool              // two shared names have one key in folded
 	respelled      bool              // Respelled has a change to save
-	keptFolders    map[string]bool   // see mirrorFolders
+	keptFolders    map[string]keptFolder
 	held           heldFiles
 	views, private []string
 }
@@ -743,6 +744,28 @@ func (e *sourceEdits) reconcileAt(ctx context.Context, names []string, observed 
 	}
 	names = slices.Clone(names)
 	spellings, folders := map[string][]string{}, map[string]bool{}
+	valid := func() bool { return e.matchesGit(ctx, observed) }
+	carried := func(name string) bool {
+		return allowed(name) && !slices.ContainsFunc(spellings[name], func(at string) bool { return !allowed(at) }) &&
+			!hasNestedStore(e.roots[0], name) && !hasNestedStore(e.roots[1], name)
+	}
+	// Folders first: a file that is new in a renamed folder would otherwise
+	// arrive under the old spelling and stand in the way of the new one.
+	for _, name := range names {
+		if shared := e.sharedName(name); e.Common[shared].Sum != "" && (shared != name || e.Respelled[name] != "") {
+			spellings[shared] = append(spellings[shared], name)
+		}
+	}
+	// A service's mounted single file keeps the name its mount has.
+	if e.service == nil {
+		for _, name := range slices.Sorted(maps.Keys(spellings)) {
+			listed := path.Dir(e.listedName(name))
+			if slices.ContainsFunc(spellings[name], func(at string) bool { return path.Dir(at) != listed }) && carried(name) {
+				e.mirrorFolders(name, folders, allowed, valid)
+			}
+		}
+	}
+	clear(spellings)
 	for i, name := range names {
 		if shared := e.sharedName(name); shared != name || e.Respelled[name] != "" {
 			spellings[shared], names[i] = append(spellings[shared], name), shared
@@ -755,21 +778,11 @@ func (e *sourceEdits) reconcileAt(ctx context.Context, names []string, observed 
 		if err := ctx.Err(); err != nil {
 			return result, err
 		}
-		others := spellings[name]
-		if !allowed(name) || slices.ContainsFunc(others, func(at string) bool { return !allowed(at) }) {
+		if !carried(name) {
 			result.Private = append(result.Private, name)
 			continue
 		}
-		if hasNestedStore(e.roots[0], name) || hasNestedStore(e.roots[1], name) {
-			result.Private = append(result.Private, name)
-			continue
-		}
-		// A service's mounted single file keeps the name its mount has.
-		if len(others) != 0 && e.service == nil {
-			valid := func() bool { return e.matchesGit(ctx, observed) }
-			if listed := path.Dir(e.listedName(name)); slices.ContainsFunc(others, func(at string) bool { return path.Dir(at) != listed }) {
-				e.mirrorFolders(name, folders, allowed, valid)
-			}
+		if others := spellings[name]; len(others) != 0 && e.service == nil {
 			if listed := path.Base(e.listedName(name)); slices.ContainsFunc(others, func(at string) bool { return path.Base(at) != listed }) {
 				e.respell(name, e.mirrorSpelling(name, allowed, valid))
 			}
