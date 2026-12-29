@@ -1050,7 +1050,7 @@ func (c *Control) mergeOneMode(repo string, plan gatePlan, name string, force, s
 		}
 	}
 	if forkspace.ValidObjectID(tip) && forkspace.ValidObjectID(parentHead) { // else the rebase refuses
-		if err := forkspace.WriteUncheckedRebase(repo, name, forkspace.UncheckedRebase{Tip: tip, Onto: parentHead}); err != nil {
+		if err := forkspace.WriteUncheckedRebase(repo, name, forkspace.UncheckedRebase{Tip: tip, Onto: parentHead, Named: true}); err != nil {
 			return mergeOutcome{}, err
 		}
 	}

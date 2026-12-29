@@ -366,7 +366,8 @@ whole, `CreationUnfinished` reads it, `ls` reports it as a problem, and rm clear
 or deletes such a folder by itself. A merge without a reviewed candidate holds `<name>.rebase.json`
 (`forkspace.WriteUncheckedRebase`) from before its rebase until `refuseLostMergeWork` passed, so the
 next merge can check a killed one's rebase (`checkInterruptedRebase`, which finds the result in the
-branch's reflog by `mergeRebaseAction`, so a person's own rebase onto the same commit is never taken for it). `<name>.checkout.json` (`WriteMergeCheckout`) covers the parent's fast-forward: when
+branch's reflog by `mergeRebaseAction`, so a person's own rebase onto the same commit is never taken for it; a record without `named` is from an
+older co:op, whose rebase looks the same, so the refusal then moves nothing and comes once). `<name>.checkout.json` (`WriteMergeCheckout`) covers the parent's fast-forward: when
 the parent is still at `from` and has files of `to`, `interruptedCheckoutRefusal` names the reset that
 finishes it instead of "commit or stash". `stop` and `rm` keep their own checks, as both act on a fork's records without its
 folder. `WorkspaceFolders` keeps shells for status container matching, since a box can still have

@@ -21,6 +21,9 @@ const rebaseSuffix = ".rebase.json"
 type UncheckedRebase struct {
 	Tip  string `json:"tip"`
 	Onto string `json:"onto"`
+	// Named says that the rebase puts co:op's own name in the reflog. A co:op from before that left the
+	// words Git also writes for a rebase by hand.
+	Named bool `json:"named,omitempty"`
 }
 
 // WriteUncheckedRebase records r for fork name.

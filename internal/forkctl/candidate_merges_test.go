@@ -438,7 +438,7 @@ func mergeAfterRebaseByHand(t *testing.T, killed bool) {
 	c := &Control{cfg: &config.Config{}}
 	if killed {
 		git(t, ws, "fetch", "-q", "origin") // the merge has the parent's commit there before it rebases
-		if err := forkspace.WriteUncheckedRebase(repo, "api", forkspace.UncheckedRebase{Tip: tip, Onto: parent}); err != nil {
+		if err := forkspace.WriteUncheckedRebase(repo, "api", forkspace.UncheckedRebase{Tip: tip, Onto: parent, Named: true}); err != nil {
 			t.Fatal(err)
 		}
 	} else {
@@ -470,6 +470,59 @@ func mergeAfterRebaseByHand(t *testing.T, killed bool) {
 	got, _ := os.ReadFile(filepath.Join(repo, "shared.txt"))
 	if err != nil || !landed || string(got) != resolved || !pathExists(filepath.Join(repo, "side.txt")) {
 		t.Fatalf("merge after the rebase by hand = %v, %v; shared.txt = %q", landed, err, got)
+	}
+}
+
+// A co:op from before mergeRebaseAction was killed right after its rebase, so the reflog has Git's own
+// words, as for a rebase by hand. The next merge says once what the rebase left out and moves nothing.
+func TestMergeChecksTheRebaseOfAKilledOlderCoop(t *testing.T) {
+	for _, edited := range []bool{false, true} {
+		t.Run(fmt.Sprintf("edited=%t", edited), func(t *testing.T) {
+			repo := initRepo(t)
+			ws, err := forkspace.Setup(repo, "api")
+			if err != nil {
+				t.Fatal(err)
+			}
+			commit := func(dir, file string) {
+				t.Helper()
+				writeFile(t, filepath.Join(dir, file), file+"\n")
+				git(t, dir, "add", file)
+				git(t, dir, "commit", "-qm", file)
+			}
+			commit(ws, "own.txt")
+			commit(repo, "parent.txt")
+			git(t, ws, "fetch", "-q", "origin")
+			git(t, ws, "merge", "-q", "--no-commit", "origin/main")
+			if edited {
+				writeFile(t, filepath.Join(ws, "fixup.txt"), "made in the merge\n")
+				git(t, ws, "add", "fixup.txt")
+			}
+			git(t, ws, "commit", "-qm", "merge the parent")
+			commit(repo, "later.txt")
+			tip, parent := forkspace.GitOut(ws, "rev-parse", "HEAD"), forkspace.GitOut(repo, "rev-parse", "HEAD")
+			if err := forkspace.WriteUncheckedRebase(repo, "api", forkspace.UncheckedRebase{Tip: tip, Onto: parent}); err != nil {
+				t.Fatal(err)
+			}
+			git(t, ws, "fetch", "-q", "origin")
+			git(t, ws, "rebase", "-q", parent, "api")
+			rebased := forkspace.GitOut(ws, "rev-parse", "HEAD")
+
+			c := &Control{cfg: &config.Config{}}
+			landed, err := mergeOneForTest(t, c, repo, "", "api", false)
+			if edited {
+				var refusal *ui.UsageError
+				if landed || !errors.As(err, &refusal) || !strings.Contains(refusal.Headline, "lost changes in an interrupted merge") {
+					t.Fatalf("merge = %v, %v", landed, err)
+				}
+				if forkspace.GitOut(repo, "rev-parse", "HEAD") != parent || forkspace.GitOut(ws, "rev-parse", "refs/heads/api") != rebased {
+					t.Fatal("the refusal moved a branch, which can hold a rebase by hand")
+				}
+				landed, err = mergeOneForTest(t, c, repo, "", "api", false)
+			}
+			if err != nil || !landed {
+				t.Fatalf("merge = %v, %v", landed, err)
+			}
+		})
 	}
 }
 

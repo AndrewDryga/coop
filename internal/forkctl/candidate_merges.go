@@ -194,7 +194,7 @@ func landsWholeChange(dir, parent, tip, rebased string) bool {
 // checkInterruptedRebase does what a merge killed right after its rebase did not get to:
 // refuseLostMergeWork, against the commit the branch had before. A fork with commits on top of that
 // rebase keeps them: its refusal moves nothing and is given once, as only the person can put the
-// change back.
+// change back. So does a rebase that only looks like co:op's own (interruptedRebaseResult).
 func checkInterruptedRebase(repo, ws, name string) error {
 	started, ok, err := forkspace.ReadUncheckedRebase(repo, name)
 	if err != nil {
@@ -203,20 +203,24 @@ func checkInterruptedRebase(repo, ws, name string) error {
 	if !ok {
 		return nil
 	}
-	branch, rebased, err := interruptedRebaseResult(ws, name, started)
+	branch, rebased, own, err := interruptedRebaseResult(ws, name, started)
 	if err != nil {
 		return fmt.Errorf("%s: find what its interrupted merge did: %w", name, err)
 	}
 	if rebased != "" {
-		if branch == rebased && forkspace.GitOut(ws, "symbolic-ref", "--quiet", "HEAD") == "refs/heads/"+name {
+		if own && branch == rebased && forkspace.GitOut(ws, "symbolic-ref", "--quiet", "HEAD") == "refs/heads/"+name {
 			if err := refuseLostMergeWork(repo, ws, name, started.Onto, started.Tip, rebased); err != nil {
 				return err
 			}
 		} else if _, merges, lostErr := lostMergeWork(ws, name, started.Onto, started.Tip, rebased); lostErr != nil {
 			return lostErr
 		} else if len(merges) > 0 {
+			after := "The interrupted merge rebased the fork without them, and the fork has changed since."
+			if !own {
+				after = "The fork was rebased without them, by the interrupted merge or by hand."
+			}
 			err = ui.CommandFailed("Fork "+name+" lost changes in an interrupted merge",
-				mergeCommitsSubject(merges)+" two lines of history and held changes of its own. The interrupted merge rebased the fork without them, and the fork has changed since. Nothing was merged.",
+				mergeCommitsSubject(merges)+" two lines of history and held changes of its own. "+after+" Nothing was merged.",
 				[2]string{"Open the fork:", "coop fork open " + name},
 				[2]string{"See those changes and commit what is missing:", "git show " + strings.Join(merges, " ")},
 				[2]string{"Then merge it:", "coop fork merge " + name})
@@ -232,30 +236,33 @@ const mergeRebaseAction = "co:op merge"
 
 // interruptedRebaseResult is the fork's branch, and the commit the recorded rebase left it on while
 // the branch still has that commit: "" when the rebase never finished, or the branch was moved off
-// its result. Only the branch's reflog has that commit, which later work can cover.
-func interruptedRebaseResult(ws, name string, started forkspace.UncheckedRebase) (branch, rebased string, err error) {
+// its result. Only the branch's reflog has that commit, which later work can cover. own is false when a
+// person may have made that rebase: the record of an older co:op, whose rebase left Git's words too.
+func interruptedRebaseResult(ws, name string, started forkspace.UncheckedRebase) (branch, rebased string, own bool, err error) {
 	ref := "refs/heads/" + name
 	if branch, err = forkspace.GitOutErr(ws, "rev-parse", "--verify", ref+"^{commit}"); err != nil {
-		return "", "", err
+		return "", "", false, err
 	}
 	out, err := forkspace.GitOutErr(ws, "log", "--walk-reflogs", "--format=%H %gs", ref, "--")
 	if err != nil {
-		return "", "", err
+		return "", "", false, err
 	}
 	lines := strings.Split(out, "\n")
 	for i, line := range lines[:len(lines)-1] {
 		commit, message, _ := strings.Cut(line, " ")
 		before, _, _ := strings.Cut(lines[i+1], " ")
-		if before != started.Tip || !strings.HasPrefix(message, mergeRebaseAction+" ") || !strings.HasSuffix(message, started.Onto) {
+		own = strings.HasPrefix(message, mergeRebaseAction+" ")
+		if before != started.Tip || !strings.HasSuffix(message, started.Onto) ||
+			!own && (started.Named || !strings.HasPrefix(message, "rebase ")) {
 			continue
 		}
 		gone, err := observed(ws, "rev-list", "--max-count=1", branch+".."+commit)
 		if err != nil || gone != "" {
-			return branch, "", err
+			return branch, "", false, err
 		}
-		return branch, commit, nil
+		return branch, commit, own, nil
 	}
-	return branch, "", nil
+	return branch, "", false, nil
 }
 
 // refuseLostIsolatedMergeWork is refuseLostMergeWork for an isolated fork without a reviewed
