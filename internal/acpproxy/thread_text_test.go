@@ -13,6 +13,8 @@ func TestThreadMessagesAreStructured(t *testing.T) {
 		"no box":          sessionEndedNoBoxText,
 		"restart":         restartFailureText(nil),
 		"status":          restartFailureText(ErrStatusRefresh),
+		"unread input":    unreadInputText,
+		"line too long":   boxLineTooLongText(),
 		"replay failed":   replayFailedText("The provider refused."),
 		"replay, sign in": replayFailedText(sign),
 		"no such method":  errorMessage(parse(authenticationUnavailableResponse("1", "grok", "x")).Error),

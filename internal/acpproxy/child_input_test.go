@@ -169,6 +169,19 @@ func TestEditorLeavingEndsABoxThatReadNoneOfALotOfInput(t *testing.T) {
 	}
 }
 
+func TestThreadsHearWhyABoxThatReadsNothingIsReplaced(t *testing.T) {
+	shrinkQueuedInput(t, 200)
+	shrinkChildReadWindow(t, 50*time.Millisecond)
+	h := newProxyHarness(t, 1, nil)
+	openTwoThreads(h)
+	sent := make(chan struct{})
+	go func() { sendBigPrompts(h, 4); close(sent) }()
+	wantThreadsTold(h, unreadInputText)
+	go func() { _, _ = io.Copy(io.Discard, h.clientOut) }()
+	<-sent
+	_ = h.shutdown()
+}
+
 func TestBoxThatReadsSlowlyKeepsRunning(t *testing.T) {
 	shrinkQueuedInput(t, 200)
 	shrinkChildReadWindow(t, time.Second)

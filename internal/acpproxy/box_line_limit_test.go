@@ -2,6 +2,7 @@ package acpproxy
 
 import (
 	"bufio"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -40,6 +41,43 @@ func TestBoxThatNeverEndsItsLineIsReplaced(t *testing.T) {
 	}
 	if got := parse(readLine(t, h.childIn[1])); got.Method != "initialize" {
 		t.Fatalf("the next box read %+v, want initialize", got)
+	}
+}
+
+func TestThreadsHearWhyABoxWithAnEndlessLineIsReplaced(t *testing.T) {
+	shrinkBoxLine(t, 1<<20)
+	h := newProxyHarness(t, 2, nil)
+	openTwoThreads(h)
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		_, _ = h.children[0].outW.Write([]byte(strings.Repeat("x", 8<<20)))
+	}()
+	select { // the editor reads nothing yet
+	case <-stopped:
+	case <-time.After(3 * time.Second):
+		t.Fatal("an editor that took no output kept the box alive")
+	}
+	wantThreadsTold(h, boxLineTooLongText())
+}
+
+// wantThreadsTold reads what the editor gets until text has reached S1 and S2. The answers to prompts the
+// old box took may come around it.
+func wantThreadsTold(h *proxyHarness, text string) {
+	h.t.Helper()
+	for told := map[string]bool{}; !told["S1"] || !told["S2"]; {
+		var update struct {
+			SessionID string
+			Update    struct{ Content struct{ Text string } }
+		}
+		if params := parse(readLine(h.t, h.clientOut)).Params; len(params) > 0 {
+			if err := json.Unmarshal(params, &update); err != nil {
+				h.t.Fatal(err)
+			}
+		}
+		if strings.TrimSpace(update.Update.Content.Text) == text {
+			told[update.SessionID] = true
+		}
 	}
 }
 

@@ -4,6 +4,7 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- **See why co:op restarted an agent.** When co:op ends an editor agent that stopped reading messages, or that sent one message over 256 MiB, the open threads now say so. Before, the agent restarted with no reason given.
 - **Reopen a session in a very large project.** With more than about half a million files, a private checkout could be made but not opened again. It now reopens, up to the limit of one million files.
 - **Reclaim every private copy a crash leaves behind.** If co:op stopped at one exact moment while it prepared an editor or `coop shell` session, the unused copy stayed on disk for good. It is now removed after a day like any other unused copy.
 - **Keep saves moving during a build.** A build that makes and removes folders could hold an editor agent’s saves back for up to five seconds. They now arrive in about a third of a second.

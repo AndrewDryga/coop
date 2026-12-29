@@ -899,6 +899,16 @@ func restartFailureText(err error) string {
 // cannot start, which is what a stopped Docker looks like.
 const sessionEndedNoBoxText = "⚠ **This session stopped.**\n\nco:op could not start any box for this project. The reason is in the agent log. Fix it, then reconnect your editor."
 
+// Every open thread hears why co:op itself ended the box, or the agent restarts with no reason given.
+const (
+	boxStoppedTitle = "⚠ **co:op is restarting the agent.**\n\n"
+	unreadInputText = boxStoppedTitle + "It stopped reading your messages."
+)
+
+func boxLineTooLongText() string {
+	return boxStoppedTitle + fmt.Sprintf("It sent a message over %d MiB, more than co:op accepts.", maxBoxLine>>20)
+}
+
 // answeredInitialize reports whether this child, still the live one, gave the editor's initialize a
 // successful answer.
 func (p *proxy) answeredInitialize(c *Child) bool {
@@ -1796,11 +1806,17 @@ func (p *proxy) pumpChild(child *Child, br *bufio.Reader) {
 		}
 		return nil
 	})
-	if errors.Is(err, errBoxLineTooLong) {
+	tooLong := errors.Is(err, errBoxLineTooLong)
+	if tooLong {
 		Trace("%v; ending the box", err)
 		fmt.Fprintf(warnOut, "⚠ The agent sent a line over %d MiB\n\n      co:op is restarting its box.\n", maxBoxLine>>20)
+		// Before any write to the editor: one that takes no output must not keep the box alive.
+		child.Stop()
 	}
 	p.sendHeldText()
+	if tooLong {
+		p.tellOpenThreads(boxLineTooLongText())
+	}
 }
 
 // markTurnStartedLocked marks a session turned once its in-flight prompt streams turn output. The

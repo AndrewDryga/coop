@@ -169,15 +169,20 @@ func (p *proxy) waitForChildInput(editor, full context.Context) {
 		waiting, done := context.WithCancel(context.Background())
 		defer done()
 		limit, window := maxQueuedInput, childReadWindow
-		defer context.AfterFunc(full, func() { q.stopUnread(waiting, child, limit, window) })()
+		defer context.AfterFunc(full, func() {
+			if q.stopUnread(waiting, child, limit, window) {
+				p.tellOpenThreads(unreadInputText)
+			}
+		})()
 		q.waitForRoom(editor)
 	}
 }
 
 // stopUnread stops child, like a box that exited, once it took nothing from q for a whole window while
 // over limit bytes wait. A child that has answered nothing yet may still be starting, which
-// watchFirstAnswer decides.
-func (q *inputQueue) stopUnread(waiting context.Context, child *Child, limit int, window time.Duration) {
+// watchFirstAnswer decides. It reports whether it stopped child. The threads hear of it only after the
+// stop: an editor that takes no output must not keep the box alive.
+func (q *inputQueue) stopUnread(waiting context.Context, child *Child, limit int, window time.Duration) bool {
 	taken := -1
 	for {
 		q.mu.Lock()
@@ -188,11 +193,11 @@ func (q *inputQueue) stopUnread(waiting context.Context, child *Child, limit int
 			Trace("box %s read none of its input for %s; ending it", child.Provider, window)
 			fmt.Fprint(warnOut, "⚠ The agent stopped reading your messages\n\n      co:op is restarting its box.\n")
 			child.Stop()
-			return
+			return true
 		}
 		select {
 		case <-waiting.Done():
-			return
+			return false
 		case <-time.After(window):
 		}
 	}
