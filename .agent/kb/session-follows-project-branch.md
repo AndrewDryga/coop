@@ -208,7 +208,9 @@ session waits up to three seconds (`lockSession`).
 - `merge-tree` picks its base from history. Passing the real commits gives
   the wrong base when the project branch was reset or re-signed.
 - A hold (`SessionFollowHeld`) sets `EditorHold`, so the next checkpoints
-  stay quiet until the session or the project changes. It also sets
+  stay quiet until the session or the project changes. A dirty file hold
+  fingerprints that file in both folders, so resolving it wakes the next
+  checkpoint even without a commit. A transient error can retry. A hold sets
   `refs/coop/project` in the private checkout for the agent's rebase.
 - The loop's workers do not use this yet, and the two never meet:
   `followSession` runs only for a checkout with a session, `advanceLocal`
@@ -242,6 +244,7 @@ session waits up to three seconds (`lockSession`).
 
 ## Changelog
 
+- 2026-12-29 — Checked held checkpoints and replay. A session can follow a prefix already integrated by the project, retaining the message encoding of each unsigned commit left to replay.
 - 2026-12-29 — Checked a reopened editor after an interrupted follow with a staged draft and saves in both directions.
 
 - 2026-12-29 — corrected the name of the draft record.

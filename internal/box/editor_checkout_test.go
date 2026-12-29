@@ -993,6 +993,17 @@ func TestEditorSessionFollowsTheProjectBranch(t *testing.T) {
 				if e.CheckpointDue(ctx) {
 					t.Fatal("an unchanged hold asked for another checkpoint")
 				}
+				if held == "unsaved" {
+					putHostFile(t, work, "unrelated", "fine", 0644)
+					awaitSource(t, host, "unrelated", "fine")
+					if e.CheckpointDue(ctx) {
+						t.Fatal("unrelated file woke a held checkpoint")
+					}
+					putHostFile(t, work, "shared", "ONE\ntwo\nthree\nfour\nfive\n", 0644)
+					if !e.CheckpointDue(ctx) {
+						t.Fatal("resolving the unsaved file did not wake the checkpoint")
+					}
+				}
 				if held != "shared" {
 					if g, err = e.Stop(ctx, nil); err != nil {
 						t.Fatal(err)
@@ -1853,5 +1864,38 @@ func TestDesktopBriefRetryLimits(t *testing.T) {
 				t.Fatalf("after %d attempts: %v", calls, err)
 			}
 		})
+	}
+}
+
+func TestReplayPublishedPrefix(t *testing.T) {
+	repo, _, _, _ := sourcePair(t)
+	git := func(args ...string) string { return localFixtureGit(t, repo, args...) }
+	before := git("rev-parse", "HEAD")
+	git("commit", "--allow-empty", "-qm", "already published")
+	published := git("rev-parse", "HEAD")
+	putHostFile(t, repo, "other", "outside", 0644)
+	git("add", "other")
+	git("commit", "-qm", "project")
+	target := git("rev-parse", "HEAD")
+	putHostFile(t, repo, "source", "session", 0644)
+	git("add", "source")
+	git("reset", "-q", published, "--", "other")
+	private := git("-c", "i18n.commitEncoding=ISO-8859-1", "commit-tree", git("write-tree"), "-p", published, "-m", "session")
+	for _, from := range []string{published, private} {
+		changed := map[string]string{}
+		got, err := replaySession(t.Context(), repo, before, target, from, changed)
+		if err != nil {
+			t.Error(err)
+			continue
+		}
+		if from == published {
+			if got != target {
+				t.Fatal("duplicated the published tip")
+			}
+			continue
+		}
+		if changed[private] != got || git("rev-parse", got+"^") != target || git("show", got+":source") != "session" || git("show", got+":other") != "outside" || !strings.Contains(git("cat-file", "commit", got), "\nencoding ISO-8859-1\n") {
+			t.Fatal("lost the parent, content or encoding of the private commit")
+		}
 	}
 }

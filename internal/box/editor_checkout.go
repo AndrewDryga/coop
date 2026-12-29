@@ -231,7 +231,7 @@ func (e *EditorCheckout) CheckpointDue(ctx context.Context) bool {
 		if !moved && len(pending) == 0 && (!changed || version == e.g.draft.record.Declined) {
 			return false
 		}
-		if held != "" && err == nil && held == edits.holdVersion(ctx, version, pending) {
+		if held != "" && err == nil && held == edits.holdVersion(ctx, version, pending, e.g.draft.record.HeldFile) {
 			return false
 		}
 	}
@@ -240,14 +240,23 @@ func (e *EditorCheckout) CheckpointDue(ctx context.Context) bool {
 
 // A held commit cannot land just because the editor saved another file.
 // Only suppress automatic retries. Stop always verifies publication again.
-func (edits *sourceEdits) holdVersion(ctx context.Context, version string, requests []json.RawMessage) string {
+func (edits *sourceEdits) holdVersion(ctx context.Context, version string, requests []json.RawMessage, held string) string {
 	host, err := forkspace.ObserveSourceBase(ctx, edits.roots[0].Name())
 	// An unreadable session, on another branch or in a rebase, still has a
 	// version: it changes as soon as the session can be read again.
 	if err != nil {
 		return ""
 	}
-	body, _ := json.Marshal([]any{version, host, requests})
+	parts := []any{version, host, requests}
+	if held != "" {
+		// Only this ordinary file can resolve a dirty-file hold. Never
+		// consult the live watcher's mutable name or ignore caches here.
+		for _, root := range edits.roots {
+			file, ok := readSource(root, held)
+			parts = append(parts, ok, workingVersion(file))
+		}
+	}
+	body, _ := json.Marshal(parts)
 	sum := sha256.Sum256(body)
 	return hex.EncodeToString(sum[:])
 }

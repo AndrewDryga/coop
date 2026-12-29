@@ -371,7 +371,8 @@ func (g *GateCheckout) publishSession(ctx context.Context) error {
 			requests, _ := e.sessionTasks()
 			held.TasksPending = len(requests) != 0
 			version, _ := e.editorVersion(ctx)
-			d.record.EditorHold = e.holdVersion(ctx, version, requests)
+			d.record.HeldFile = ""
+			d.record.EditorHold = e.holdVersion(ctx, version, requests, "")
 			if saveErr := d.write(); saveErr != nil {
 				return saveErr
 			}

@@ -163,7 +163,7 @@ func (g *GateCheckout) ContinueSession(ctx context.Context) error {
 		}
 	}
 	next := d.record
-	next.EditorHold = ""
+	next.EditorHold, next.HeldFile = "", ""
 	next.Declined, next.DeclinedProposal = "", ""
 	next.Unfinished = append(slices.Clone(next.Unfinished), left...)
 	if n := len(next.Unfinished); n > 100 {

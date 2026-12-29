@@ -509,7 +509,8 @@ func (g *GateCheckout) finishFollow(ctx context.Context) error {
 	if err := publishStep("follow-host", nil, ""); err != nil {
 		return err
 	}
-	d.record.Base, d.record.InitialIndex, d.record.EditorHold = f.Host.Head, f.Initial, ""
+	d.record.Base, d.record.InitialIndex = f.Host.Head, f.Initial
+	d.record.EditorHold, d.record.HeldFile = "", ""
 	if err := d.write(); err != nil {
 		return err
 	}
@@ -594,6 +595,18 @@ func replaySession(ctx context.Context, repo, before, target, from string, commi
 	if err != nil {
 		return "", err
 	}
+	// The person may already have integrated a prefix of this session.
+	// Still refuse a private branch moved behind its original base.
+	published := func(id string) bool {
+		if id == before || id == target {
+			return true
+		}
+		if _, err := forkspace.ObserveGit(ctx, repo, "merge-base", "--is-ancestor", before, id); err != nil {
+			return false
+		}
+		_, err := forkspace.ObserveGit(ctx, repo, "merge-base", "--is-ancestor", id, target)
+		return err == nil
+	}
 	tip, last := target, ""
 	rows := strings.Split(strings.TrimSpace(string(history)), "\n")
 	if len(rows) > 4096 {
@@ -607,7 +620,7 @@ func replaySession(ctx context.Context, repo, before, target, from string, commi
 		if len(row) != 2 {
 			return "", hold("the session has a merge commit")
 		}
-		if last == "" && row[1] != before && row[1] != target || last != "" && row[1] != last {
+		if last == "" && !published(row[1]) || last != "" && row[1] != last {
 			return "", hold(strayed)
 		}
 		last = row[0]
@@ -620,9 +633,7 @@ func replaySession(ctx context.Context, repo, before, target, from string, commi
 		}
 		commits[row[0]] = tip
 	}
-	// Without commits of its own the session must still be where it
-	// started. A branch it moved back is not ours to move forward.
-	if last == "" && from != before && from != target || last != "" && last != from {
+	if last == "" && !published(from) || last != "" && last != from {
 		return "", hold(strayed)
 	}
 	return tip, nil
@@ -633,10 +644,9 @@ func replayOnto(ctx context.Context, repo, onto, parent, original string) (strin
 	if err != nil {
 		return "", err
 	}
-	headers, body, ok := bytes.Cut(raw, []byte("\n\n"))
-	lines := bytes.Split(headers, []byte("\n"))
-	if !ok || len(lines) != 4 || string(lines[1]) != "parent "+parent ||
-		!bytes.HasPrefix(lines[2], []byte("author ")) || !bytes.HasPrefix(lines[3], []byte("committer ")) {
+	headers, body, signed, err := carriedHeaders(raw, 1)
+	_, afterTree, _ := bytes.Cut(raw, []byte("\n"))
+	if err != nil || signed || !bytes.HasPrefix(afterTree, []byte("parent "+parent+"\n")) {
 		return "", &SessionFollowHeld{Reason: "a session commit has headers that cannot be carried over", Rebase: true}
 	}
 	tree, conflict, err := mergeTrees(ctx, repo, parent, onto, original)
@@ -655,7 +665,7 @@ func replayOnto(ctx context.Context, repo, onto, parent, original string) (strin
 	}
 	// The original is unsigned. Keep both identities and the whole
 	// message, including a task binding. Host signing follows publication.
-	return writeObject(ctx, repo, "commit", fmt.Appendf(nil, "tree %s\nparent %s\n%s\n%s\n\n%s", tree, onto, lines[2], lines[3], body))
+	return writeObject(ctx, repo, "commit", fmt.Appendf(nil, "tree %s\nparent %s\n%s\n\n%s", tree, onto, headers, body))
 }
 
 func treeOf(ctx context.Context, repo, id string) (string, error) {
@@ -729,11 +739,16 @@ func (g *GateCheckout) holdFollow(ctx context.Context, err error) error {
 	d, e := g.draft, g.draft.edits
 	requests, _ := e.sessionTasks()
 	var held *SessionFollowHeld
-	if errors.As(err, &held) {
-		held.TasksPending = len(requests) != 0
+	if !errors.As(err, &held) {
+		return err
+	}
+	held.TasksPending = len(requests) != 0
+	d.record.HeldFile = ""
+	if held.Reason == followDirty {
+		d.record.HeldFile = held.Path
 	}
 	version, _ := e.editorVersion(ctx)
-	d.record.EditorHold = e.holdVersion(ctx, version, requests)
+	d.record.EditorHold = e.holdVersion(ctx, version, requests, d.record.HeldFile)
 	if saveErr := d.write(); saveErr != nil {
 		return saveErr
 	}
