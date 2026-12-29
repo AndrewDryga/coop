@@ -1340,6 +1340,25 @@ func TestToolNoticesAreBounded(t *testing.T) {
 	}
 }
 
+// asdf reads a tool's first line alone, so a version on a later line can be long out of use while the box
+// build installs it.
+func TestToolNoticesNameVersionsOnLaterLines(t *testing.T) {
+	repo := t.TempDir()
+	writeSetupFile(t, repo, ".tool-versions", "node 20.11.1\ngolang 1.26.5 1.25.1\nNodejs 18.1.0 20.11.1 system\nnodejs 18.1.0\npython system\npython 3.12.4\n")
+	want := []initNoticeJSON{{
+		Headline: "The box installs every line of a tool in .tool-versions",
+		Reason:   "Later lines of a tool name `Nodejs 18.1.0` and `python 3.12.4`. asdf on your computer reads only the first line of each tool.",
+		Action:   "Remove each version you do not use, so the box build does not install it.",
+	}}
+	if got := toolsBesideToolVersions(repo, scaffold.Folders{}, nil); !slices.Equal(got, want) {
+		t.Errorf("notices = %+v, want %+v", got, want)
+	}
+	writeSetupFile(t, repo, ".tool-versions", "nodejs 20.11.1 18.1.0\nnode 18.1.0\n")
+	if got := toolsBesideToolVersions(repo, scaffold.Folders{}, nil); len(got) != 0 {
+		t.Errorf("a later line that names nothing new: notices = %+v", got)
+	}
+}
+
 // A large project whose folders all name versions the box has is told what co:op did not read, and
 // nothing to change.
 func TestToolNoticesAskForNothingWhenNoVersionIsMissing(t *testing.T) {

@@ -704,12 +704,13 @@ func parseToolVersions(data []byte) map[string]bool {
 
 // toolLines are the lines of a .tool-versions that name a tool, each as its words. They are read as the
 // awk step of the asdf Dockerfile reads them, so co:op never counts a tool the build does not install: a
-// space or a tab separates words, and no other blank, such as a no-break space.
+// space or a tab separates words, and no other blank, such as a no-break space. That step stops the
+// build at a name that starts with a dash.
 func toolLines(data []byte) [][]string {
 	var out [][]string
 	for line := range strings.Lines(notInToolVersions.Replace(string(data))) {
 		line, _, _ = strings.Cut(line, "#")
-		if f := strings.FieldsFunc(line, func(r rune) bool { return r == ' ' || r == '\t' || r == '\n' }); len(f) > 0 {
+		if f := strings.FieldsFunc(line, func(r rune) bool { return r == ' ' || r == '\t' || r == '\n' }); len(f) > 0 && !strings.HasPrefix(f[0], "-") {
 			out = append(out, f)
 		}
 	}

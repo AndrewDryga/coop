@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"go.yaml.in/yaml/v3"
@@ -131,6 +132,13 @@ func ToolchainDockerfile(toolVersions []byte) (string, error) {
 	return asdfDockerfile(installedTools(toolVersions))
 }
 
+// maxToolVersions bounds the versions of one tool the box build installs. A box can write
+// .tool-versions, and 1 MiB of versions kept the build busy for minutes before asdf saw one.
+const maxToolVersions = 100
+
+// maxTools bounds the tools it installs, for the same reason.
+const maxTools = 100
+
 // asdfDockerfile renders the asdf box image for the tools this repo pins. Unknown tools are fine
 // — they just add nothing, and the user edits the generated file.
 func asdfDockerfile(tools map[string]bool) (string, error) {
@@ -165,7 +173,8 @@ func asdfDockerfile(tools map[string]bool) (string, error) {
 	}
 	slices.Sort(pkgs)
 
-	out := string(data)
+	out := strings.ReplaceAll(string(data), "@MAX_VERSIONS@", strconv.Itoa(maxToolVersions))
+	out = strings.ReplaceAll(out, "@MAX_TOOLS@", strconv.Itoa(maxTools))
 	out = strings.ReplaceAll(out, "@SYSTEM_PACKAGES@", systemPackagesLayer(pkgs))
 	out = strings.ReplaceAll(out, "@TOOLCHAIN_ENV@", indentedContinuation(strings.Join(env, " \\\n    "), "    "))
 	out = strings.ReplaceAll(out, "@TOOLCHAIN_PREINSTALL@", seedContinuation(pre))

@@ -15,9 +15,10 @@ ENV PATH="/opt/coop/bin:/home/node/.asdf/shims:${PATH}"@TOOLCHAIN_ENV@
 # asdf reads a tool's first line alone, so a tool on several lines gets one line with all its versions.
 # "latest" and "latest:3" become the newest release when the box is built, and a link keeps the name
 # your .tool-versions uses.
+# asdf would read a tool name that starts with a dash as an option, so such a name stops the build.
 COPY --chown=node:node .tool-versions /home/node/.tool-versions
 RUN cd /home/node && set -f \
- && LC_ALL=C awk '{sub(/#.*/, ""); gsub(/[\r\v\f]/, ""); tool=tolower($1); if (tool == "go") tool="golang"; if (tool == "node") tool="nodejs"; for (i=2; i<=NF; i++) if ($i != "system" && $i !~ /^path:/ && !seen[tool, $i]++) {if (!(tool in line)) {order[++n]=tool; line[tool]=tool} line[tool]=line[tool] " " $i}} END {for (i=1; i<=n; i++) print line[order[i]]}' .tool-versions > .tool-versions.box \
+ && LC_ALL=C awk '{sub(/#.*/, ""); gsub(/[\r\v\f]/, ""); tool=tolower($1); if (tool == "go") tool="golang"; if (tool == "node") tool="nodejs"; for (i=2; i<=NF; i++) if ($i != "system" && $i !~ /^path:/ && !seen[tool, $i]++) {if (tool ~ /^-/ || $i ~ /^latest:-/) {bad="asdf cannot install \"" substr($1 " " $i, 1, 200) "\" from .tool-versions"; exit} if (++count[tool] > @MAX_VERSIONS@) {bad=".tool-versions names more than @MAX_VERSIONS@ versions of " tool; exit} if (!(tool in line)) {if (n == @MAX_TOOLS@) {bad=".tool-versions names more than @MAX_TOOLS@ tools"; exit} order[++n]=tool; line[tool]=tool} line[tool]=line[tool] " " $i}} END {if (bad) {gsub(/[^ -~]/, "?", bad); print bad > "/dev/stderr"; exit 1} for (i=1; i<=n; i++) print line[order[i]]}' .tool-versions > .tool-versions.box \
  && awk '{print $1}' .tool-versions.box | while read -r tool; do asdf plugin add "$tool" </dev/null || exit 1; done \
  && : > .tool-versions && : > .tool-versions.latest \
  && while read -r tool versions; do line=$tool; for v in $versions; do case $v in \

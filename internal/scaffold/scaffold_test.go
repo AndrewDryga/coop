@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -343,6 +344,55 @@ func TestAsdfDockerfileNamesALatestThatHasNoRelease(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(home, ".asdf/installs")); err == nil {
 		t.Error("asdf install ran after the refusal")
+	}
+}
+
+// A box can write .tool-versions, and asdf reads a tool's name or a release line that starts with a dash
+// as an option of its own. A file with a very long list kept the build busy for minutes.
+func TestAsdfDockerfileRefusesWhatAsdfCannotInstall(t *testing.T) {
+	many := func(n int) string {
+		var line strings.Builder
+		line.WriteString("golang")
+		for i := range n {
+			fmt.Fprintf(&line, " 1.0.%d", i)
+		}
+		return line.String() + "\n"
+	}
+	tools := func(n int) string {
+		var lines strings.Builder
+		for i := range n {
+			fmt.Fprintf(&lines, "tool%d 1\nTool%d 2\nskipped%d system\n", i, i, i)
+		}
+		return lines.String()
+	}
+	for name, tc := range map[string]struct{ versions, want string }{
+		"an option":                 {"golang 1.26.5\n-rf 1\n", `asdf cannot install "-rf 1" from .tool-versions`},
+		"a long option":             {"--help 2\n", `asdf cannot install "--help 2" from .tool-versions`},
+		"a control character":       {"-\x1b[2J 1\n", `asdf cannot install "-?[2J 1" from .tool-versions`},
+		"an option as release line": {"golang latest:--all\n", `asdf cannot install "golang latest:--all" from .tool-versions`},
+		"too many versions":         {many(maxToolVersions) + "golang 2\n", ".tool-versions names more than 100 versions of golang"},
+		"too many tools":            {tools(maxTools) + "golang 2\n", ".tool-versions names more than 100 tools"},
+		"a very long line":          {many(100_000), ".tool-versions names more than 100 versions of golang"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			out, home, err := runAsdfInstall(t, tc.versions)
+			if err == nil || !strings.Contains(out, tc.want+"\n") {
+				t.Errorf("install step = %v:\n%s\nwant a refusal with %q", err, out, tc.want)
+			}
+			if _, err := os.Stat(filepath.Join(home, "plugins")); err == nil {
+				t.Error("asdf ran before the refusal")
+			}
+		})
+	}
+	// A line the box installs nothing for stops nothing, and co:op counts no name the build refuses.
+	if out, _, err := runAsdfInstall(t, "-rf system\n"+many(maxToolVersions)+"golang 1.0.0 system\n"); err != nil {
+		t.Errorf("install step: %v\n%s", err, out)
+	}
+	if out, _, err := runAsdfInstall(t, tools(maxTools)); err != nil {
+		t.Errorf("install step: %v\n%s", err, out)
+	}
+	if got := installedTools([]byte("-rf 1\n--help 2\ngo-jsonnet 1\n")); !maps.Equal(got, map[string]bool{"go-jsonnet": true}) {
+		t.Errorf("installed tools = %v", got)
 	}
 }
 

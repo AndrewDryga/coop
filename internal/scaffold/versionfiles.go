@@ -255,6 +255,30 @@ func ShortVersions(repo string) []NamedVersion {
 	return out
 }
 
+// LaterVersions lists the versions .tool-versions names only on a later line of a tool. The box
+// installs them, while asdf itself reads a tool's first line alone, so one can be long out of use.
+func LaterVersions(repo string) []NamedVersion {
+	data, _ := readToolVersions(repo)
+	first, seen := map[string]int{}, map[string]bool{}
+	var out []NamedVersion
+	for i, f := range toolLines(data) {
+		tool := asdfPlugin(lowerASCII(f[0]))
+		if _, named := first[tool]; !named {
+			first[tool] = i
+		}
+		for _, v := range f[1:] {
+			if v == "system" || strings.HasPrefix(v, "path:") || seen[tool+" "+v] {
+				continue
+			}
+			seen[tool+" "+v] = true
+			if first[tool] != i {
+				out = append(out, NamedVersion{".tool-versions", f[0], v})
+			}
+		}
+	}
+	return out
+}
+
 // nodeTool is a Node.js version or package manager the project names and the box lacks.
 type nodeTool struct {
 	name string // as coop init names it: "Node.js 20", "pnpm"

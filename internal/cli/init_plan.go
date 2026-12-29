@@ -966,9 +966,9 @@ func versionsNamed(tc scaffold.Toolchain) string {
 }
 
 // toolsBesideToolVersions are notices for tools the project names and the box does not install, where
-// setup offers no pin: versions the box build cannot install as written, the version files below the
-// root, a Node.js version co:op does not know, and the rest of the project's mise files. A box can
-// write the files, so their names and contents are shown escaped.
+// setup offers no pin: versions the box build cannot install as written, versions on a later line of a
+// tool, the version files below the root, a Node.js version co:op does not know, and the rest of the
+// project's mise files. A box can write the files, so their names and contents are shown escaped.
 func toolsBesideToolVersions(repo string, folders scaffold.Folders, offered []scaffold.Toolchain) []initNoticeJSON {
 	var out []initNoticeJSON
 	var short, latest []string
@@ -981,6 +981,17 @@ func toolsBesideToolVersions(repo string, folders scaffold.Folders, offered []sc
 			Headline: "The box build needs whole versions in .tool-versions",
 			Reason:   ".tool-versions names " + codeList(short) + ". asdf installs the box's tools and does not choose a release for a partial version, so coop build fails.",
 			Action:   "Write each version in full, or write " + codeList(latest) + " to install the newest release when the box is built.",
+		})
+	}
+	var later []string
+	for _, v := range scaffold.LaterVersions(repo) {
+		later = append(later, v.Tool+" "+v.Version)
+	}
+	if len(later) > 0 {
+		out = append(out, initNoticeJSON{
+			Headline: "The box installs every line of a tool in .tool-versions",
+			Reason:   "Later lines of a tool name " + codeList(later) + ". asdf on your computer reads only the first line of each tool.",
+			Action:   "Remove each version you do not use, so the box build does not install it.",
 		})
 	}
 	nested, unread := scaffold.NestedToolVersions(repo, folders.ToolVersions, offered, maxListed)

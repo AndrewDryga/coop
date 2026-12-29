@@ -927,7 +927,10 @@ coop build
 the file exists. Plain `coop init` does the same in a repo that has a `.tool-versions`. The box
 installs only the `.tool-versions` at the repository root. When a file below it, such as
 `backend/.tool-versions`, names other versions, `coop init` lists them: add them to the root file,
-where one line can hold several versions (`golang 1.26.5 1.25.1`).
+where one line can hold several versions (`golang 1.26.5 1.25.1`). When a tool has several lines,
+the box installs the versions on all of them, while asdf on your computer reads only the first line.
+`coop init` lists the versions on later lines: remove the ones you do not use. The build stops at a
+tool with more than 100 versions, or a file with more than 100 tools.
 
 Beside it, `coop init` writes `.agent/Dockerfile.dockerignore`, which limits the build to
 `.tool-versions`, the one file that Dockerfile copies. An edit to any other file, such as a test,
