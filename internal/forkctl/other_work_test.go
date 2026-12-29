@@ -49,9 +49,34 @@ func TestMergeKeepsAForkWithCommitsItDidNotTake(t *testing.T) {
 			git(t, ws, "-c", "protocol.file.allow=always", "submodule", "update", "--init", "--quiet")
 			commit(t, ws, "own.txt")
 		}, ""},
+		{"a commit under a tag", func(t *testing.T, _, ws string) {
+			commit(t, ws, "own.txt")
+			git(t, ws, "checkout", "-q", "--detach")
+			commit(t, ws, "tagged.txt")
+			git(t, ws, "tag", "-am", "keep", "keep")
+			git(t, ws, "checkout", "-q", "api")
+		}, "tag keep"},
+		{"the project's own tags", func(t *testing.T, repo, ws string) {
+			git(t, ws, "tag", "mine") // on a commit the project has
+			commit(t, ws, "own.txt")
+		}, ""},
+		{"a commit in a linked worktree", func(t *testing.T, _, ws string) {
+			commit(t, ws, "own.txt")
+			tree := filepath.Join(t.TempDir(), "tree")
+			git(t, ws, "worktree", "add", "-q", "--detach", tree)
+			commit(t, tree, "aside.txt")
+		}, "worktree "},
+		{"a linked worktree with nothing of its own", func(t *testing.T, _, ws string) {
+			commit(t, ws, "own.txt")
+			git(t, ws, "worktree", "add", "-q", "--detach", filepath.Join(t.TempDir(), "tree"))
+		}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			lib, repo := initRepo(t), initRepo(t)
+			git(t, repo, "checkout", "-q", "--detach")
+			commit(t, repo, "side.txt")
+			git(t, repo, "tag", "-am", "side", "side") // on a commit its branch does not have
+			git(t, repo, "checkout", "-q", "main")
 			git(t, repo, "-c", "protocol.file.allow=always", "submodule", "add", "--quiet", lib, "lib")
 			git(t, repo, "commit", "-qm", "lib")
 			ws, err := forkspace.Setup(repo, "api")
@@ -71,7 +96,7 @@ func TestMergeKeepsAForkWithCommitsItDidNotTake(t *testing.T) {
 				}
 				return
 			}
-			if !pathExists(ws) || !strings.Contains(out, "Not merged: "+tc.kept+".") {
+			if !pathExists(ws) || !strings.Contains(out, "Not merged: "+tc.kept) {
 				t.Fatalf("the merge did not keep the fork and name %s:\n%s", tc.kept, out)
 			}
 			code, err = c.ForkRm([]string{"api", "--yes"})

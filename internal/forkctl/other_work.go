@@ -14,11 +14,11 @@ import (
 )
 
 // A merge takes only the fork's own branch, and deleting the fork deletes the rest: commits an agent
-// left on a branch it made, a stash, and commits inside a submodule, which the project's commits
-// name but do not carry.
+// left on a branch it made, under a tag, in a stash or in a worktree it added, and commits inside a
+// submodule, which the project's commits name but do not carry.
 
 // otherWork lists what the fork at ws holds that the parent does not have, besides its checked out
-// commit: "branch <name>", "a stash" and "submodule <path>", in that order. A box writes the refs
+// commit: "branch <name>", "a stash", "tag <name>", "worktree <path>" and "submodule <path>". A box writes the refs
 // it reads, so they can only hide the box's own work from the person, never select anything of the
 // parent's. landed is a commit of the fork whose work the parent has. A read that fails is an error,
 // and the caller keeps the fork.
@@ -43,8 +43,8 @@ func parentHas(repo, commit string) bool {
 	return err == nil
 }
 
-// unlandedRefs is otherWork's branches and stash. A rebase gives merged commits new names, so a
-// branch still counts as merged when every commit it adds to landed is one of landed's by its
+// unlandedRefs is otherWork's branches, stash, tags and worktrees. A rebase gives merged commits new
+// names, so one still counts as merged when every commit it adds to landed is one of landed's by its
 // change, as git cherry compares them. A merge commit never compares equal, which keeps the fork.
 func unlandedRefs(repo, ws, landed string) ([]string, error) {
 	out, err := observed(ws, "for-each-ref", "--format=%(objectname) %(refname)", "refs/heads", "refs/stash")
@@ -53,6 +53,24 @@ func unlandedRefs(repo, ws, landed string) ([]string, error) {
 	}
 	var work []string
 	merged := map[string]bool{landed: true}
+	add := func(sha, what string) error {
+		done, seen := merged[sha]
+		if !seen {
+			done = parentHas(repo, sha)
+			if !done {
+				count, err := observed(ws, "rev-list", "--count", "--cherry-pick", "--right-only", landed+"..."+sha)
+				if err != nil {
+					return fmt.Errorf("compare the fork's %s: %w", what, err)
+				}
+				done = count == "0"
+			}
+			merged[sha] = done
+		}
+		if !done {
+			work = append(work, what)
+		}
+		return nil
+	}
 	for line := range strings.SplitSeq(out, "\n") {
 		sha, ref, ok := strings.Cut(line, " ")
 		if !ok {
@@ -63,23 +81,96 @@ func unlandedRefs(repo, ws, landed string) ([]string, error) {
 			work = append(work, "a stash")
 			continue
 		}
-		done, seen := merged[sha]
-		if !seen {
-			done = parentHas(repo, sha)
-			if !done {
-				count, err := observed(ws, "rev-list", "--count", "--cherry-pick", "--right-only", landed+"..."+sha)
-				if err != nil {
-					return nil, fmt.Errorf("compare the fork's branch %s: %w", ui.SafeInline(branch), err)
-				}
-				done = count == "0"
-			}
-			merged[sha] = done
+		if err := add(sha, "branch "+ui.SafeInline(branch)); err != nil {
+			return nil, err
 		}
-		if !done {
-			work = append(work, "branch "+ui.SafeInline(branch))
+	}
+	tags, err := ownTags(repo, ws)
+	if err != nil {
+		return nil, err
+	}
+	for _, tag := range tags {
+		if err := add(tag.commit, "tag "+ui.SafeInline(tag.name)); err != nil {
+			return nil, err
+		}
+	}
+	worktrees, err := detachedWorktrees(ws)
+	if err != nil {
+		return nil, err
+	}
+	for _, tree := range worktrees {
+		if err := add(tree.commit, "worktree "+ui.SafeInline(tree.name)); err != nil {
+			return nil, err
 		}
 	}
 	return work, nil
+}
+
+// heldCommit is a commit that something other than a branch keeps: a tag, or a worktree.
+type heldCommit struct{ name, commit string }
+
+// ownTags lists the fork's tags whose commit came from the fork: not those the parent has too, which
+// its clone brought, nor one on a commit some remote had.
+func ownTags(repo, ws string) ([]heldCommit, error) {
+	list := func(dir string) ([]string, error) {
+		out, err := observed(dir, "for-each-ref", "--format=%(objectname) %(refname)", "refs/tags")
+		return strings.Split(out, "\n"), err
+	}
+	theirs, err := list(repo)
+	if err != nil {
+		return nil, fmt.Errorf("list the project's tags: %w", err)
+	}
+	ours, err := list(ws)
+	if err != nil {
+		return nil, fmt.Errorf("list the fork's tags: %w", err)
+	}
+	known := pathSet(theirs)
+	var own []heldCommit
+	for _, line := range ours {
+		_, ref, ok := strings.Cut(line, " ")
+		if !ok || known[line] {
+			continue
+		}
+		name := strings.TrimPrefix(ref, "refs/tags/")
+		commit, err := observed(ws, "rev-parse", "--verify", "--quiet", ref+"^{commit}")
+		if err != nil {
+			continue // a tag on a file or folder, which holds no commit
+		}
+		out, err := observed(ws, "rev-list", "--max-count=1", commit, "--not", "--remotes")
+		if err != nil {
+			return nil, fmt.Errorf("read the commits of the fork's tag %s: %w", ui.SafeInline(name), err)
+		}
+		if out != "" {
+			own = append(own, heldCommit{name, commit})
+		}
+	}
+	return own, nil
+}
+
+// detachedWorktrees lists the fork's worktrees that have a commit checked out and no branch.
+func detachedWorktrees(ws string) ([]heldCommit, error) {
+	out, err := forkspace.GitRefCommand(context.Background(), ws, "worktree", "list", "--porcelain", "-z").Output()
+	if err != nil {
+		return nil, fmt.Errorf("list the fork's worktrees: %w", err)
+	}
+	var detached []heldCommit
+	for record := range strings.SplitSeq(string(out), "\x00\x00") {
+		var tree heldCommit
+		for field := range strings.SplitSeq(record, "\x00") {
+			key, value, _ := strings.Cut(field, " ")
+			switch key {
+			case "worktree":
+				tree.name = value
+			case "HEAD":
+				tree.commit = value
+			case "detached":
+				if strings.Trim(tree.commit, "0") != "" {
+					detached = append(detached, tree)
+				}
+			}
+		}
+	}
+	return detached, nil
 }
 
 // unpublishedSubmodules lists the fork's submodules that hold a commit which neither their own

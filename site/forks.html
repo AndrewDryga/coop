@@ -1054,7 +1054,7 @@ stops the merge only when the fork adds a file at the same path. If co:op was ki
 the fork&#39;s files into your checkout, the next merge says so and shows the commands that finish it. Don&#39;t
 commit or stash those files.</p>
 <p>A merge takes only the branch named after the fork, and never deletes a fork that still has
-uncommitted changes or commits it did not take: on another branch, in a stash, or in a submodule
+uncommitted changes or commits it did not take: on another branch, under a tag, in a stash, in a worktree, or in a submodule
 whose remote and whose copy in your checkout don&#39;t have them. co:op names what is left. If the
 fork&#39;s commits are on no branch at all, the merge stops before it changes anything.</p>
 <p>Review and merge put the fork&#39;s commits on a branch <code>review/&lt;name&gt;</code> in your repository, and it is
