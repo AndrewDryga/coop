@@ -1,6 +1,7 @@
 package forkctl
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -229,11 +230,28 @@ func TestIsolatedForkGetsNoPayloadItOnlyNames(t *testing.T) {
 // names a withheld payload.
 func TestInstalledRebaseGetsNoWithheldPayload(t *testing.T) {
 	repo, ws, identity, c := reviewedForkForGate(t, "resolved")
+	looks := filepath.Join(forkspace.StateDir(repo), identity.Name+".pointers.json")
+	before, err := os.ReadFile(looks)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The project had another picture for a while, which the fork's copy of this history does not hold.
+	old, oldObject := lfsrepo.Pointer("an older picture")
+	writeTaskFile(t, filepath.Join(repo, oldObject), "an older picture")
+	writeTaskFile(t, filepath.Join(repo, "old.bin"), old)
+	git(t, repo, "add", "old.bin")
+	git(t, repo, "commit", "-qm", "old")
+	git(t, repo, "rm", "-q", "old.bin")
+	git(t, repo, "commit", "-qm", "remove")
 	lfsrepo.CommitWithheld(t, repo)
 	request := mergeConflictRecorded(t, c, repo, identity)
 	candidate, current, err := tasks.ReadForkCandidate(repo, identity)
 	if err != nil || !current {
 		t.Fatalf("candidate: %v", err)
+	}
+	// The refused merge looked at the fork already. The installation must not need it.
+	if err := os.WriteFile(looks, before, 0o600); err != nil {
+		t.Fatal(err)
 	}
 	private := filepath.Join(t.TempDir(), "private")
 	git(t, ws, "clone", "-q", "--no-local", ws, private)
@@ -260,6 +278,103 @@ func TestInstalledRebaseGetsNoWithheldPayload(t *testing.T) {
 		t.Fatal(err)
 	}
 	lfsrepo.CheckWithheld(t, ws, true)
+	_, leak := lfsrepo.Pointer(lfsrepo.Secret)
+	if listed, _, err := forkspace.WithheldLFSList(t.Context(), repo); err != nil || len(listed) != 1 || listed[0].SHA256 != filepath.Base(leak) {
+		t.Fatalf("the project's own pictures count as the fork's: %+v, %v", listed, err)
+	}
+}
+
+// The person merged the fork's pull request as a squash and pulled. A rebase then drops the fork's own commit,
+// and nothing else says that its box named the payload.
+func TestRebaseOntoAPulledForkKeepsItsPointersOnRecord(t *testing.T) {
+	for _, merge := range []bool{false, true} {
+		repo := initRepo(t)
+		writeTaskFile(t, filepath.Join(repo, ".gitattributes"), lfsrepo.Attributes)
+		git(t, repo, "add", ".gitattributes")
+		git(t, repo, "commit", "-qm", "attributes")
+		ws, err := forkspace.Setup(repo, "art")
+		if err != nil {
+			t.Fatal(err)
+		}
+		pointer, object := lfsrepo.Pointer(lfsrepo.Secret)
+		writeTaskFile(t, filepath.Join(repo, object), lfsrepo.Secret)
+		writeTaskFile(t, filepath.Join(ws, "leak.bin"), pointer)
+		git(t, ws, "add", "leak.bin")
+		git(t, ws, "commit", "-qm", "leak")
+		git(t, repo, "fetch", "-q", ws, "art")
+		git(t, repo, "merge", "-q", "--squash", "FETCH_HEAD")
+		git(t, repo, "commit", "-qm", "the pull request")
+		if merge {
+			writeTaskFile(t, filepath.Join(ws, "more.txt"), "more\n")
+			git(t, ws, "add", "more.txt")
+			git(t, ws, "commit", "-qm", "more")
+			if landed, err := mergeOneForTest(t, &Control{cfg: &config.Config{}}, repo, "", "art", false); err != nil || !landed {
+				t.Fatalf("merge = %v, %v", landed, err)
+			}
+		} else {
+			onto := forkspace.GitOut(repo, "rev-parse", "HEAD")
+			git(t, ws, "fetch", "-q", repo, onto)
+			if conflicts, err := RebaseOnHost(repo, ws, "art", onto, "coop fork art --loop"); err != nil || len(conflicts) != 0 {
+				t.Fatalf("rebase = %v, %v", conflicts, err)
+			}
+			SetForkBase(repo, ws, onto)
+		}
+		later, err := forkspace.Setup(repo, "later")
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantLFSFiles(t, later, map[string]string{"leak.bin": pointer})
+		if pathExists(filepath.Join(later, object)) {
+			t.Errorf("merge %t: a new fork holds the payload", merge)
+		}
+	}
+}
+
+// A box can make its own fork unreadable for co:op. The project's other forks are still made, rebased and landed,
+// their files only wait as pointers, and coop fork rm removes the broken one.
+func TestBrokenForkStopsNoOtherFork(t *testing.T) {
+	for name, damage := range map[string]func(git string) error{
+		"config is a link": func(git string) error {
+			return errors.Join(os.Rename(filepath.Join(git, "config"), filepath.Join(git, "config2")), os.Symlink("config2", filepath.Join(git, "config")))
+		},
+		"no HEAD": func(git string) error { return os.Remove(filepath.Join(git, "HEAD")) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			repo := initRepo(t)
+			lfsrepo.CommitWithheld(t, repo)
+			installLFSFilter(t, repo)
+			broken, err := forkspace.Setup(repo, "broken")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := damage(filepath.Join(broken, ".git")); err != nil {
+				t.Fatal(err)
+			}
+			ws, err := forkspace.Setup(repo, "art")
+			if err != nil {
+				t.Fatalf("a new fork = %v", err)
+			}
+			kept, _ := lfsrepo.Pointer(lfsrepo.Kept)
+			wantLFSFiles(t, ws, map[string]string{"kept.bin": kept})
+			writeTaskFile(t, filepath.Join(ws, "more.txt"), "more\n")
+			writeTaskFile(t, filepath.Join(ws, "new.bin"), "the fork's picture")
+			git(t, ws, "add", "more.txt", "new.bin")
+			git(t, ws, "commit", "-qm", "more")
+			git(t, repo, "commit", "-q", "--allow-empty", "-m", "the project goes on")
+			if landed, err := mergeOneForTest(t, &Control{cfg: &config.Config{}}, repo, "", "art", false); err != nil || !landed {
+				t.Fatalf("merge = %v, %v", landed, err)
+			}
+			wantLFSFiles(t, repo, map[string]string{"new.bin": "the fork's picture"}) // the project's own file waits for nothing
+			if code, err := (&Control{cfg: &config.Config{RepoOverride: repo}}).ForkRm([]string{"broken", "--force", "--yes"}); code != 0 || err != nil || pathExists(broken) {
+				t.Fatalf("coop fork rm = %d, %v", code, err)
+			}
+			later, err := forkspace.Setup(repo, "later")
+			if err != nil {
+				t.Fatal(err)
+			}
+			lfsrepo.CheckWithheld(t, later, true)
+		})
+	}
 }
 
 // A land can come while co:op clones the project for a new fork. The clone's Git LFS then filled the file,

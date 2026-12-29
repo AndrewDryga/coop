@@ -31,20 +31,23 @@ var lfsStoreReaders = map[string]struct {
 	"lfs_storage.go:object":              {1, "The path of one payload in an opened store."},
 	"lfs.go:lfsMetadataObjectPath":       {2, "The path of one payload in the default store."},
 
-	"lfs.go:CopyLandedLFS":                  {2, "Reads the fork's store and writes the project's."},
-	"lfs.go:WithholdAbsentLFS":              {1, "Only asks what the box's own copy holds."},
-	"lfs_withheld.go:Save":                  {1, "Only asks what the box's own copy holds."},
-	"lfs.go:fillNewFork":                    {1, "Writes the fork's store. The project's payloads come from the gate."},
-	"lfs.go:DehydrateLFSFiles":              {1, "Writes the project's store."},
-	"lfs.go:DehydrateForkLFSFiles":          {1, "Writes the fork's store."},
-	"lfs.go:CopyRebaseTargetLFS":            {1, "Opens the destination's store. The payloads come from the gate."},
-	"lfs.go:CopyLFSObjects":                 {1, "Opens the destination's store. The payloads come from the gate."},
-	"lfs.go:PublishChangedLFS":              {1, "Opens the destination's store. The payloads come from the gate."},
-	"lfs.go:hydrateLFS":                     {2, "Opens the destination's store. The payloads come from the gate."},
-	"lfs.go:ensureLFSObject":                {1, "Writes the destination's store. The payloads come from the gate."},
-	"lfs.go:VerifyLFS":                      {2, "Compares a checkout with its own store."},
-	"lfs.go:DropViewLFSPayloads":            {1, "Empties the store of co:op's own Git view."},
-	"internal/forkctl/merge.go:fastForward": {1, "Names the store in a message."},
+	"lfs.go:CopyLandedLFS":                                                  {2, "Reads the fork's store and writes the project's."},
+	"lfs.go:WithholdAbsentLFS":                                              {1, "Only asks what the box's own copy holds."},
+	"lfs_withheld.go:Save":                                                  {1, "Only asks what the box's own copy holds."},
+	"lfs_fork_pointers.go:listForkPointers":                                 {1, "Only asks what the fork holds."},
+	"lfs_storage.go:givenLFSFolders":                                        {1, "The folders of the project's stores. The callers only ask whether they hold anything."},
+	"lfs_withheld.go:waitsLocked":                                           {1, "Only asks whether the project holds a payload."},
+	"lfs.go:fillNewFork":                                                    {1, "Writes the fork's store. The project's payloads come from the gate."},
+	"lfs.go:DehydrateLFSFiles":                                              {1, "Writes the project's store."},
+	"lfs.go:DehydrateForkLFSFiles":                                          {1, "Writes the fork's store."},
+	"lfs.go:CopyRebaseTargetLFS":                                            {1, "Opens the destination's store. The payloads come from the gate."},
+	"lfs.go:CopyLFSObjects":                                                 {1, "Opens the destination's store. The payloads come from the gate."},
+	"lfs.go:PublishChangedLFS":                                              {1, "Opens the destination's store. The payloads come from the gate."},
+	"lfs.go:hydrateLFS":                                                     {2, "Opens the destination's store. The payloads come from the gate."},
+	"lfs.go:ensureLFSObject":                                                {1, "Writes the destination's store. The payloads come from the gate."},
+	"lfs.go:VerifyLFS":                                                      {2, "Compares a checkout with its own store."},
+	"lfs.go:DropViewLFSPayloads":                                            {1, "Empties the store of co:op's own Git view."},
+	"internal/forkctl/merge.go:fastForward":                                 {1, "Names the store in a message."},
 	"internal/sessionsvc/checkpoint_repository.go:checkpointLFSPath":        {1, "The path of one payload in a session's own copy."},
 	"internal/sessionsvc/review_scan.go:scanReviewLFS":                      {1, "Scans a payload in the review's own copy."},
 	"check_copy.go:seedWorkingStore":                                        {3, "Copies what the checkout's own commit names into a private copy, and asks the record itself: the store it reads can be a module's."},
@@ -63,7 +66,7 @@ var lfsStoreReaders = map[string]struct {
 	"internal/cli/cli.go:familyVerbs":                                       {1, "The name of a coop command."},
 	"internal/cli/completion.go:completionCandidatesFor":                    {1, "The name of a coop command."},
 	"internal/cli/help.go:package-level":                                    {2, "The name of a coop command."},
-	"lfs.go:visitSelectedLFSPointers":                                       {1, "The value of an attribute."},
+	"lfs.go:visitLFSBlobs":                                                  {1, "The value of an attribute."},
 }
 
 func TestProjectLFSStoresAreReadInOnePlace(t *testing.T) {
@@ -128,7 +131,7 @@ func TestWithheldPayloadsAreOneRecordForAllWorktrees(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, dir := range []string{repo, linked} {
-		if withheld, err := readWithheldLFS(t.Context(), dir); err != nil || !withheld[hash] {
+		if withheld, err := readWithheldLFS(t.Context(), dir); err != nil || !withheld.has(hash) {
 			t.Fatalf("%s withholds %v, %v", dir, withheld, err)
 		}
 	}

@@ -114,6 +114,21 @@ func openDefaultLFSStore(repository string) ([]landedLFS, error) {
 	return []landedLFS{{root: root, storage: "lfs"}}, nil
 }
 
+// givenLFSFolders is the folders of the stores that co:op gives a project's payloads from: the default one in
+// its common Git folder, and an lfs.storage from the person's own config.
+func givenLFSFolders(common string) []string {
+	folders := []string{filepath.Join(common, "lfs")}
+	if used := GlobalGitConfig("--get", "lfs.storage"); used != "" {
+		if !filepath.IsAbs(used) {
+			used = filepath.Join(common, used)
+		}
+		if used = filepath.Clean(used); used != folders[0] {
+			folders = append(folders, used)
+		}
+	}
+	return folders
+}
+
 // openForkLFSStores opens the storage inside the fork's own .git folder, and nothing outside it: an
 // absolute lfs.storage in the person's config holds the payloads of every project, and a box can write
 // a gitdir: or commondir there that names the project's.

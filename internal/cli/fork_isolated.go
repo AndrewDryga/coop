@@ -84,8 +84,10 @@ func cloneForkBoundary(repo, name string, isolated bool) error {
 		if err := forkctl.RefuseOwnReviewBranch(repo, name, ""); err != nil {
 			return err
 		}
-		_, err := forkspace.Setup(repo, name)
-		return err
+		if _, err := forkspace.Setup(repo, name); err != nil {
+			return err
+		}
+		return warnWaitingLFS(repo)
 	}
 	output, err := forkspace.ObserveGit(context.Background(), repo, "rev-parse", "HEAD")
 	if err != nil {
@@ -96,7 +98,18 @@ func cloneForkBoundary(repo, name string, isolated bool) error {
 	if len(commit) > 0 && commit[len(commit)-1] == '\n' {
 		commit = commit[:len(commit)-1]
 	}
-	_, err = forkspace.SetupIsolatedContext(context.Background(), repo, name, commit)
+	if _, err = forkspace.SetupIsolatedContext(context.Background(), repo, name, commit); err != nil {
+		return err
+	}
+	return warnWaitingLFS(repo)
+}
+
+// warnWaitingLFS says why the new fork has pointers in place of the project's Git LFS files, if it does.
+func warnWaitingLFS(repo string) error {
+	reason, err := forkspace.WaitingLFS(context.Background(), repo)
+	if reason != nil {
+		ui.Warn("%s", reason)
+	}
 	return err
 }
 

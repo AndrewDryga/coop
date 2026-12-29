@@ -459,6 +459,9 @@ func (w *sourceWatch) exchange(ctx context.Context) error {
 		}
 	}
 	w.last = files
+	for _, name := range w.edits.holdWaiting() {
+		w.pending[name] = true
+	}
 	for _, at := range w.edits.releasedFolders() {
 		w.respell(at)
 	}
@@ -543,6 +546,9 @@ func (w *sourceWatch) exchange(ctx context.Context) error {
 		}
 	}
 	w.edits.holdFiles(ctx, names, result, first)
+	for _, name := range w.edits.holdWaiting() {
+		w.pending[name] = true
+	}
 	w.compared = true
 	w.transferred = len(result.Sent)+len(result.Received) > 0
 	// Suppress only our own write. A fresh stat alone could hide a

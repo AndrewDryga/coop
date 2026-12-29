@@ -290,6 +290,7 @@ type sourceEdits struct {
 	kept           skippedSource // folders a service closed in its own copy
 	views, private []string
 	withheld       *forkspace.WithheldLFS // nil for a folder without Git
+	waiting        waitingFiles
 }
 
 func (e *sourceEdits) close() {
@@ -727,7 +728,11 @@ func readWorkingSource(root *os.File, name string, review bool) (hostFileState, 
 // a file whose payload the project withholds from boxes. The box has the pointer, so both sides are equal,
 // and an edit of either still travels. Every read of the project's file for its content goes through here.
 func (e *sourceEdits) sharedView(root *os.File, name string, state hostFileState, ok bool) (hostFileState, bool) {
-	if root != e.roots[0] || ok && !state.exists {
+	if root != e.roots[0] {
+		return state, ok
+	}
+	e.waiting.drop(name)
+	if ok && !state.exists {
 		return state, ok
 	}
 	if !ok {
@@ -738,6 +743,13 @@ func (e *sourceEdits) sharedView(root *os.File, name string, state hostFileState
 	pointer, err := e.withheld.Pointer(context.Background(), name, state.sha256)
 	if err != nil {
 		return hostFileState{}, false
+	}
+	if pointer != nil && e.withheld.OnlyWaits(context.Background(), state.sha256) {
+		// The box keeps contents that it has. Original is nil while the first comparison fills Common.
+		if e.Original != nil && e.Common[e.sharedName(name)].Sum == state.sha256 {
+			return state, true
+		}
+		e.waiting.add(name)
 	}
 	if pointer != nil {
 		sum := sha256.Sum256(pointer)

@@ -49,6 +49,12 @@ type lfsFiles struct {
 // rebase would refuse them; they become pointers until restore.
 func beforeRebase(repo, ws, tip, onto string) (lfsFiles, error) {
 	files := lfsFiles{repo: repo, ws: ws, onto: onto, names: map[string]bool{}}
+	// The rebase can drop commits that a pull already brought to the project.
+	if err := withPayloads(func(ctx context.Context) error {
+		return forkspace.RecordForkPointers(ctx, repo, filepath.Base(ws), onto)
+	}); err != nil {
+		return files, err
+	}
 	if forkspace.UsesLFS(repo) || forkspace.UsesLFS(ws) {
 		names, err := forkspace.RebasedFiles(context.Background(), ws, tip, onto)
 		if err != nil {

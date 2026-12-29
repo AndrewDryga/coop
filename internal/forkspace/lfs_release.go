@@ -12,34 +12,44 @@ type WithheldLFSFile struct {
 	Paths  []string `json:"paths"`
 }
 
-// WithheldLFSList is what boxes do not get from the project now, sorted by hash.
-func WithheldLFSList(ctx context.Context, repository string) ([]WithheldLFSFile, error) {
-	withheld, err := readWithheldLFS(ctx, repository)
+// WithheldLFSList is what boxes do not get from the project now, sorted by hash. waits says why they get none
+// of its Git LFS files at all, or is "".
+func WithheldLFSList(ctx context.Context, repository string) (files []WithheldLFSFile, waits string, err error) {
+	payloads, err := readWithheldLFS(ctx, repository)
+	if reason := payloads.unread.reason(); reason != nil {
+		waits = reason.Error()
+	}
+	withheld := payloads.listed
 	if err != nil || len(withheld) == 0 {
-		return nil, err
+		return nil, waits, err
 	}
 	paths := map[string][]string{}
 	if head, err := gitOutputContext(ctx, repository, "rev-parse", "--verify", "--quiet", "HEAD^{commit}"); err == nil {
-		if err := visitTreeLFSPointers(ctx, repository, head, func(p LFSPointer) error {
-			if withheld[p.OID] {
-				paths[p.OID] = append(paths[p.OID], p.Path)
+		if err := visitLFSBlobs(ctx, repository, head, nil, func(p LFSPointer) error {
+			for oid := range lfsPayloads(p.data) {
+				if withheld[oid] {
+					paths[oid] = append(paths[oid], p.Path)
+				}
 			}
 			return nil
 		}); err != nil {
-			return nil, err
+			return nil, waits, err
 		}
 	}
-	var files []WithheldLFSFile
 	for _, oid := range slices.Sorted(maps.Keys(withheld)) {
 		files = append(files, WithheldLFSFile{SHA256: oid, Paths: append([]string{}, paths[oid]...)})
 	}
-	return files, ctx.Err()
+	return files, waits, ctx.Err()
 }
 
-// ReleaseWithheldLFS takes one payload off the record. Only a person may decide it: the caller asks them.
+// ReleaseWithheldLFS gives one payload to boxes, also when a box names it again later. Only a person may
+// decide it: the caller asks them.
 func ReleaseWithheldLFS(ctx context.Context, repository, oid string) error {
-	return changeWithheldLFS(ctx, repository, func(withheld map[string][]string) error {
-		delete(withheld, oid)
+	if _, err := recordForkPointers(ctx, repository); err != nil {
+		return err
+	}
+	return changeLFSRecord(ctx, repository, func(record lfsRecord) error {
+		record.released[oid] = true
 		return nil
 	})
 }

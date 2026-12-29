@@ -770,8 +770,9 @@ because a box can change that file. The merge names the folder, and you copy the
 ### Git LFS files that boxes do not get
 
 An agent can write a Git LFS pointer to contents it never had, such as a file of another branch. The
-pointer reaches your project at once, as part of a merge or as an ordinary file edit. New boxes get that
-file as a pointer too, even after you fill it in your project with `git lfs pull`.
+pointer reaches your project as part of a merge, when you pull a pull request that you made from a fork, or
+at once as an ordinary file edit. New boxes get that file as a pointer too, even after you fill it in your
+project with `git lfs pull`.
 
 co:op gives boxes the contents when:
 
@@ -780,8 +781,20 @@ co:op gives boxes the contents when:
   wrote it, for example after you merge that branch
 - a box brings the contents
 
+For a fork's commits that you pulled, only commits that your project had when co:op made the fork count.
+
 `coop lfs` lists the files that boxes get as pointers. To give boxes the contents of one, run
-`coop lfs release <file>` in a terminal and confirm it.
+`coop lfs release <file>` in a terminal and confirm it. The release stays when an agent names the same
+contents again.
+
+When Git cannot read a fork, for example because its agent damaged the fork's `.git` folder, co:op cannot
+tell which files that fork named. Sessions still open and sync, and you can still make, rebase and merge
+other forks. Until co:op can read the fork again, boxes get every Git LFS file of your project that they
+don't have yet as a pointer. A new fork or shell prints the reason with the fork's name and Git's error, an
+editor thread names the files that wait, and `coop lfs` shows the reason too (`waiting` in `--json`). If you
+can't repair the fork, `coop fork rm <name>` ends the wait. Boxes can then get a file that only the unread
+commits of that fork named. A running session gets the files that waited without a restart, and a fork you
+made meanwhile keeps its pointers.
 
 co:op recognizes such a file only where your project's current commit or index has the pointer. If you
 copy the filled file to another name and don't commit the copy, boxes get the copy with its contents.

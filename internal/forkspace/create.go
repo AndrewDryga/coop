@@ -113,7 +113,7 @@ func setupContext(ctx context.Context, repo, name, commit string, kind checkoutK
 		return ws, err
 	}
 	env := os.Environ()
-	if len(withheld) > 0 {
+	if withheld.any() {
 		env = CheckoutEnv()
 	}
 	clone := func(ctx context.Context, src, dst string) error { return GitCloneContext(ctx, src, dst, env) }
@@ -190,13 +190,13 @@ func setupContext(ctx context.Context, repo, name, commit string, kind checkoutK
 	if err := Exclude(ws, "/"+GenerationMarkerName); err != nil {
 		return ws, fmt.Errorf("exclude fork identity marker: %w", err)
 	}
-	if kind == ordinaryFork && len(withheld) == 0 {
+	if kind == ordinaryFork && !withheld.any() {
 		// A land records what it withholds before the branch moves. One that came after the first look can be
 		// in this clone, so its files are not to be trusted.
 		if withheld, err = readWithheldLFS(ctx, repo); err != nil {
 			return ws, err
 		}
-		if len(withheld) > 0 {
+		if withheld.any() {
 			if err := os.RemoveAll(ws); err != nil {
 				return ws, fmt.Errorf("remove the fork workspace %s to start over: %w", ws, err)
 			}
@@ -204,7 +204,7 @@ func setupContext(ctx context.Context, repo, name, commit string, kind checkoutK
 			return setupContext(ctx, repo, name, commit, kind)
 		}
 	}
-	if kind == ordinaryFork && len(withheld) > 0 && UsesLFS(ws) {
+	if kind == ordinaryFork && withheld.any() && UsesLFS(ws) {
 		if err := fillNewFork(ctx, repo, ws); err != nil {
 			return ws, fmt.Errorf("copy the project's Git LFS files into the fork: %w", err)
 		}
@@ -214,6 +214,9 @@ func setupContext(ctx context.Context, repo, name, commit string, kind checkoutK
 		if err := startForkBases(ctx, repo, name, ws); err != nil {
 			return ws, fmt.Errorf("record the fork's base commit: %w", err)
 		}
+	}
+	if err := startForkPointers(ctx, repo, name, ws); err != nil {
+		return ws, fmt.Errorf("record the commits the fork starts with: %w", err)
 	}
 	complete = true
 	return ws, nil

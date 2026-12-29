@@ -1562,6 +1562,12 @@ func (r HostFilesReview) Publish(ctx context.Context) (HostFilesResult, error) {
 		if err := current.saveBackups(stage, changes, done); err != nil {
 			return err
 		}
+		for i, change := range changes {
+			save := forkspace.LFSSave{Start: staged[i][:min(len(staged[i]), forkspace.LFSPointerLimit)], Sum: change.CandidateSHA256}
+			if err := forkspace.SaveReviewed(ctx, r.Repo, current.CandidateFolder(change.Box), save); err != nil {
+				return err
+			}
+		}
 		if err := publishStep("prepared", nil, ""); err != nil {
 			return err
 		}

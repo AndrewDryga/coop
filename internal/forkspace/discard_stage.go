@@ -1,6 +1,7 @@
 package forkspace
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -86,6 +87,10 @@ func StageWorkspaceDiscardLocked(repo, name string, pinned os.FileInfo) (string,
 		return "", fmt.Errorf("refusing to stage %q: the workspace is missing or was replaced", workspace)
 	}
 	if _, _, err := ReadImmutablePrimarySnapshot(workspace); err != nil {
+		return "", err
+	}
+	// Its commits can be pushed and not pulled yet. Broken ones must not keep the fork from being removed.
+	if err := RecordForkPointers(context.Background(), repo, name, ""); errors.Is(err, ErrWithheldLFSUnreadable) {
 		return "", err
 	}
 	home, staging, err := openStagedDiscardDir(repo)

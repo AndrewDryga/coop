@@ -8,14 +8,15 @@ import (
 	"errors"
 	"fmt"
 	"hash"
+	"io"
 	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
+	"time"
 )
 
 // WithheldLFS asks the project's record while a copy for a box is made or kept in sync, and updates it for
@@ -25,11 +26,18 @@ type WithheldLFS struct {
 	project    string // whose record it is, "" for a repository that has none
 
 	mu     sync.Mutex
+	forks  time.Time   // the last look at the project's forks
+	unread unreadForks // what that look could not read
+	stores []string    // where the project's payloads are, for unread
 	read   os.FileInfo // the record that listed comes from, nil for none
 	listed map[string][]string
 	head   string          // the commit that now is for
 	now    map[string]bool // listed, without what the project's history proves (withheldNow)
 }
+
+// forkLookInterval spaces the looks of one WithheldLFS at the project's forks. A person needs longer to push a
+// fork's commit, merge it and pull. Tests set it to zero.
+var forkLookInterval = 2 * time.Second
 
 func OpenWithheldLFS(repository string) (*WithheldLFS, error) {
 	project, err := withheldLFSProject(repository)
@@ -55,7 +63,7 @@ func (w *WithheldLFS) Withholds(ctx context.Context, oid string) (bool, error) {
 		return false, err
 	}
 	if _, found := listed[oid]; !found {
-		return false, nil
+		return w.waits(oid), nil
 	}
 	head, _ := gitOutputContext(ctx, w.repository, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")
 	w.mu.Lock()
@@ -67,7 +75,47 @@ func (w *WithheldLFS) Withholds(ctx context.Context, oid string) (bool, error) {
 		}
 		w.now, w.head = now, head
 	}
-	return w.now[oid], nil
+	return w.now[oid] || w.waitsLocked(oid), nil
+}
+
+// Waiting is why boxes get no payload of the project now: a fork that co:op cannot read may have named any of
+// them. It is nil when they get those that are not on record. Everything else goes on.
+func (w *WithheldLFS) Waiting() error {
+	if _, err := w.current(); w == nil || err != nil {
+		return nil
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.unread.reason()
+}
+
+// OnlyWaits reports whether the payload is kept from boxes for that reason alone.
+func (w *WithheldLFS) OnlyWaits(ctx context.Context, oid string) bool {
+	if w.Waiting() == nil {
+		return false
+	}
+	withheld, err := w.Withholds(ctx, oid)
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	_, listed := w.listed[oid]
+	return err == nil && withheld && !(listed && w.now[oid])
+}
+
+func (w *WithheldLFS) waits(oid string) bool {
+	if w == nil {
+		return false
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.waitsLocked(oid)
+}
+
+// waitsLocked asks the project's stores, since most files of a checkout are no payload of any.
+func (w *WithheldLFS) waitsLocked(oid string) bool {
+	return len(w.unread) > 0 && len(oid) == 64 && slices.ContainsFunc(w.stores, func(store string) bool {
+		_, err := os.Lstat(lfsStoredObject(store, oid))
+		return !errors.Is(err, os.ErrNotExist)
+	})
 }
 
 func (w *WithheldLFS) current() (map[string][]string, error) {
@@ -76,6 +124,20 @@ func (w *WithheldLFS) current() (map[string][]string, error) {
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if time.Since(w.forks) >= forkLookInterval {
+		unread, err := recordForkPointers(context.Background(), w.repository)
+		if err != nil {
+			return nil, err
+		}
+		if w.unread = unread; len(unread) > 0 {
+			_, common, err := gitDirsOf(w.repository)
+			if err != nil {
+				return nil, err
+			}
+			w.stores = givenLFSFolders(common)
+		}
+		w.forks = time.Now()
+	}
 	info, err := os.Lstat(filepath.Join(StateDir(w.project), withheldLFSName))
 	if errors.Is(err, os.ErrNotExist) {
 		w.read, w.listed, w.now = nil, nil, nil
@@ -103,7 +165,7 @@ func (w *WithheldLFS) Pointer(ctx context.Context, name, sum string) ([]byte, er
 	if unread == nil && !withheld {
 		return nil, nil
 	}
-	pointer, err := committedLFSPointer(ctx, w.repository, name, func(p LFSPointer) bool { return p.OID == sum })
+	pointer, err := committedLFSPointer(ctx, w.repository, name, func(oid string, _ int64) bool { return oid == sum })
 	if err != nil || pointer == nil {
 		return nil, err
 	}
@@ -114,23 +176,24 @@ func (w *WithheldLFS) Pointer(ctx context.Context, name, sum string) ([]byte, er
 // size.
 func (w *WithheldLFS) WithholdsAt(ctx context.Context, name string, size int64) (bool, error) {
 	listed, err := w.current()
-	if err != nil || len(listed) == 0 {
+	if err != nil || len(listed) == 0 && w.Waiting() == nil {
 		return false, err
 	}
 	var failed error
-	pointer, err := committedLFSPointer(ctx, w.repository, name, func(p LFSPointer) bool {
-		if p.Size != size {
+	pointer, err := committedLFSPointer(ctx, w.repository, name, func(oid string, payload int64) bool {
+		if payload >= 0 && payload != size {
 			return false
 		}
-		withheld, err := w.Withholds(ctx, p.OID)
+		withheld, err := w.Withholds(ctx, oid)
 		failed = errors.Join(failed, err)
 		return withheld
 	})
 	return pointer != nil, errors.Join(failed, err)
 }
 
-// committedLFSPointer is the first pointer that match accepts at name in the repository's index or HEAD.
-func committedLFSPointer(ctx context.Context, repository, name string, match func(LFSPointer) bool) ([]byte, error) {
+// committedLFSPointer is the first pointer that match accepts, by a hash and size it names (lfsPayloads), at
+// name in the repository's index or HEAD.
+func committedLFSPointer(ctx context.Context, repository, name string, match func(oid string, size int64) bool) ([]byte, error) {
 	for _, list := range [][]string{{"ls-files", "-s", "-z", "--"}, {"ls-tree", "-z", "HEAD", "--"}} {
 		out, err := ObserveGit(ctx, repository, append(list, ":(literal)"+name)...)
 		if err != nil {
@@ -146,23 +209,48 @@ func committedLFSPointer(ctx context.Context, repository, name string, match fun
 			if list[0] == "ls-tree" {
 				object = fields[2] // mode, type, object
 			}
-			size, err := ObserveGit(ctx, repository, "cat-file", "-s", object)
+			data, err := lfsPointerData(ctx, repository, object)
 			if err != nil {
 				return nil, err
 			}
-			if n, err := strconv.Atoi(strings.TrimSpace(string(size))); err != nil || n > 1024 {
-				continue // no pointer
-			}
-			var data bytes.Buffer
-			if err := ObserveBlob(ctx, repository, object, &data); err != nil {
-				return nil, err
-			}
-			if oid, size, ok := ParseLFSPointer(data.Bytes()); ok && match(LFSPointer{Path: name, OID: oid, Size: size}) {
-				return data.Bytes(), nil
+			for oid, size := range lfsPayloads(data[:min(len(data), LFSPointerLimit)]) {
+				if match(oid, size) {
+					return data, nil
+				}
 			}
 		}
 	}
 	return nil, nil
+}
+
+// lfsPointerBlobLimit is the largest pointer that a box gets as it is.
+const lfsPointerBlobLimit = 64 << 10
+
+// lfsPointerData is the blob, if Git LFS may take it for a pointer. Git LFS reads only its start, so blank
+// characters of any size can follow. One over the limit comes without them.
+func lfsPointerData(ctx context.Context, repository, blob string) ([]byte, error) {
+	pointer := &pointerBlob{}
+	err := ObserveBlob(ctx, repository, blob, pointer)
+	if pointer.stopped && ctx.Err() == nil {
+		return append(bytes.TrimSpace(pointer.data[:LFSPointerLimit]), '\n'), nil
+	}
+	return pointer.data, err
+}
+
+// pointerBlob keeps what is written to it. It fails, which ends the Git command, once that is no pointer or is
+// over the limit.
+type pointerBlob struct {
+	data    []byte
+	stopped bool
+}
+
+func (b *pointerBlob) Write(data []byte) (int, error) {
+	b.data = append(b.data, data...)
+	if len(b.data) > lfsPointerBlobLimit || len(b.data) > LFSPointerLimit && !looksLikeLFSPointer(b.data[:LFSPointerLimit]) {
+		b.stopped = true
+		return 0, io.ErrShortWrite
+	}
+	return len(data), nil
 }
 
 // WithheldFiles finds the withheld payloads among the files that a copy for a box takes from a folder. A
@@ -228,12 +316,25 @@ func (f *WithheldFiles) Any(name string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	own, err := f.own.current()
-	if err != nil || len(own) != 0 {
-		return len(own) != 0, err
+	for _, record := range []*WithheldLFS{f.own, owner} {
+		if listed, err := record.current(); err != nil || len(listed) != 0 || record.Waiting() != nil {
+			return err == nil, err
+		}
 	}
-	nested, err := owner.current()
-	return len(nested) != 0, err
+	return false, nil
+}
+
+// Waiting is the first WithheldLFS.Waiting of the folder's repositories.
+func (f *WithheldFiles) Waiting() error {
+	f.mu.Lock()
+	records := slices.Collect(maps.Values(f.nested))
+	f.mu.Unlock()
+	for _, record := range records {
+		if reason := record.Waiting(); reason != nil {
+			return reason
+		}
+	}
+	return nil
 }
 
 // Pointer is WithheldLFS.Pointer for a file of the folder.
@@ -253,7 +354,7 @@ func (f *WithheldFiles) Pointer(ctx context.Context, name, sum string) ([]byte, 
 	if err != nil {
 		return nil, err
 	}
-	return committedLFSPointer(ctx, owner.repository, rel, func(p LFSPointer) bool { return p.OID == sum })
+	return committedLFSPointer(ctx, owner.repository, rel, func(oid string, _ int64) bool { return oid == sum })
 }
 
 // SettleIndex makes Git read the named files again in the copy at dst, which has pointers where the folder has
@@ -329,27 +430,23 @@ func (w *WithheldLFS) Save(ctx context.Context, source string, saves ...LFSSave)
 		if unread != nil {
 			return unread
 		}
-		oid, size, exact := ParseLFSPointer(save.Start)
-		if !exact {
-			// Git LFS reads more forms than co:op, such as one with CRLF line ends.
-			for _, found := range lfsHashes.FindAllSubmatch(save.Start, -1) {
-				absent[strings.ToLower(string(found[1]))] = -1
+		for oid, size := range lfsPayloads(save.Start) {
+			if oid == emptyLFSPayload {
+				continue
 			}
-			continue
-		}
-		if oid == emptyLFSPayload {
-			continue
-		}
-		if stores == nil {
-			// A service's copy has no store, and a box can break its own. Then it shows no payload.
-			if stores, _ = openForkLFSStores(source); stores == nil {
-				stores = []landedLFS{}
+			if stores == nil && size >= 0 {
+				// A service's copy has no store, and a box can break its own. Then it shows no payload.
+				if stores, _ = openForkLFSStores(source); stores == nil {
+					stores = []landedLFS{}
+				}
 			}
-		}
-		if _, held := lfsStoreWith(ctx, stores, LFSPointer{OID: oid, Size: size}); held {
-			brought[oid] = true
-		} else {
-			absent[oid] = size
+			if size < 0 {
+				absent[oid] = size
+			} else if _, held := lfsStoreWith(ctx, stores, LFSPointer{OID: oid, Size: size}); held {
+				brought[oid] = true
+			} else {
+				absent[oid] = size
+			}
 		}
 	}
 	// Most saves change nothing. The lock and the search are for the others.
@@ -358,9 +455,33 @@ func (w *WithheldLFS) Save(ctx context.Context, source string, saves ...LFSSave)
 	if len(brought) == 0 && len(absent) == 0 {
 		return ctx.Err()
 	}
+	forks, err := recordForkPointers(ctx, w.repository)
+	if err != nil {
+		return err
+	}
+	trusted, err := provenBefore(ctx, w.repository, forks)
+	if err != nil {
+		return err
+	}
 	return changeWithheldLFS(ctx, w.repository, func(withheld map[string][]string) error {
-		return listAbsentLFS(ctx, w.repository, withheld, brought, absent, nil)
+		return listAbsentLFS(ctx, w.repository, withheld, brought, absent, nil, trusted)
 	})
+}
+
+// SaveReviewed is Save for files that a person approved and that go to the project without a sync. A folder
+// without Git has no record.
+func SaveReviewed(ctx context.Context, repository, source string, saves ...LFSSave) error {
+	if !slices.ContainsFunc(saves, LFSSave.Names) {
+		return nil
+	}
+	withheld, err := OpenWithheldLFS(repository)
+	if errors.Is(err, errNoRepository) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return withheld.Save(ctx, source, saves...)
 }
 
 // SaveStaged is Save for what the box's index at source changes from the tree before to the tree after. A box
@@ -394,8 +515,9 @@ func (w *WithheldLFS) SaveStaged(ctx context.Context, source, before, after stri
 // listAbsentLFS takes the brought payloads off the list and puts the absent ones on it, by hash and size. One
 // that is on it already stays as it is: the person may have committed the box's pointer since, and that commit
 // proves nothing. landed is the commits that are about to come from a box. They prove nothing either, also
-// where a branch of the project has them.
-func listAbsentLFS(ctx context.Context, project string, withheld map[string][]string, brought map[string]bool, absent map[string]int64, landed map[string]bool) error {
+// where a branch of the project has them. trusted is the only histories of the project that can prove an added
+// payload, the best one first; nil is earlierLFSCommits's own.
+func listAbsentLFS(ctx context.Context, project string, withheld map[string][]string, brought map[string]bool, absent map[string]int64, landed map[string]bool, trusted [][]string) error {
 	added := map[string]int64{}
 	for oid := range brought {
 		delete(withheld, oid)
@@ -410,7 +532,7 @@ func listAbsentLFS(ctx context.Context, project string, withheld map[string][]st
 			added[oid] = size
 		}
 	}
-	earlier, err := earlierLFSCommits(ctx, project, added, landed)
+	earlier, err := earlierLFSCommits(ctx, project, added, landed, trusted)
 	if err != nil {
 		return err
 	}
@@ -427,7 +549,7 @@ const earlierLFSKept = 8
 // already, before a box's own pointer to it can get into one: a commit of the current branch, or else the last
 // ones of the other local branches. Remote-tracking branches and co:op's own review branches do not count,
 // since a box's commits get there without a land.
-func earlierLFSCommits(ctx context.Context, project string, payloads map[string]int64, landed map[string]bool) (map[string][]string, error) {
+func earlierLFSCommits(ctx context.Context, project string, payloads map[string]int64, landed map[string]bool, trusted [][]string) (map[string][]string, error) {
 	found := map[string][]string{}
 	head, err := gitOutputContext(ctx, project, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")
 	if err != nil || len(payloads) == 0 {
@@ -459,9 +581,19 @@ func earlierLFSCommits(ctx context.Context, project string, payloads map[string]
 			search = append(search, "--find-object="+id)
 		}
 	}
-	for _, branches := range [][]string{{head}, {"--exclude=review/*", "--branches", "--not", head}} {
+	histories := [][]string{{head}, {"--exclude=review/*", "--branches", "--not", head}}
+	if trusted != nil {
+		histories = [][]string{trusted[0], trusted[1]}
+		if len(trusted[0]) > 0 && len(trusted[1]) > 0 {
+			histories[1] = slices.Concat(trusted[1], []string{"--not"}, trusted[0])
+		}
+	}
+	for i, branches := range histories {
 		if len(search) == 0 {
 			break
+		}
+		if len(branches) == 0 { // Git would search HEAD
+			continue
 		}
 		type use struct{ commit, path, oid string }
 		var uses []use
@@ -494,7 +626,7 @@ func earlierLFSCommits(ctx context.Context, project string, payloads map[string]
 			return nil, errors.Join(err, ctx.Err())
 		}
 		kept := 1
-		if branches[0] != head {
+		if i > 0 {
 			kept = earlierLFSKept
 		}
 		had := maps.Clone(found)

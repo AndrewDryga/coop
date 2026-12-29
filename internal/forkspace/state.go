@@ -802,7 +802,7 @@ func RemoveWorkerState(repo, name string) error {
 // marks, continue note (which only repeats a stopped worker's start command), last check run,
 // request for changes, unfinished creation, unfinished merge steps and reviewed sparse checkout.
 // RemoveLeftoverRecordsLocked removes them and HasRemains counts them.
-var leftoverRecordSuffixes = []string{".log", ".attempts", ".continue", checkRunSuffix, requestSuffix, creatingSuffix, rebaseSuffix, checkoutSuffix, forkBasesSuffix, sparseSuffix}
+var leftoverRecordSuffixes = []string{".log", ".attempts", ".continue", checkRunSuffix, requestSuffix, creatingSuffix, rebaseSuffix, checkoutSuffix, forkBasesSuffix, forkPointersSuffix, sparseSuffix}
 
 // WorkerDraftKey names only one generation, including its recoverable private work.
 func WorkerDraftKey(id Identity) string { return "worker-drafts-" + string(id.Generation) }

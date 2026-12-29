@@ -144,6 +144,51 @@ func (e *sourceEdits) holdFiles(ctx context.Context, names []string, result sour
 	}
 }
 
+// waitingFiles is the Git LFS files that the box has as pointers only because co:op cannot read a fork.
+type waitingFiles struct {
+	mu    sync.Mutex
+	names map[string]bool
+}
+
+func (w *waitingFiles) add(name string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.names == nil {
+		w.names = map[string]bool{}
+	}
+	w.names[name] = true
+}
+
+func (w *waitingFiles) drop(name string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	delete(w.names, name)
+}
+
+// holdWaiting reports the waiting files. Once nothing keeps them, it returns their names, so that they are
+// compared again without a change.
+func (e *sourceEdits) holdWaiting() (ready []string) {
+	e.waiting.mu.Lock()
+	names := slices.Collect(maps.Keys(e.waiting.names))
+	e.waiting.mu.Unlock()
+	if len(names) == 0 {
+		return nil
+	}
+	reason := e.withheld.Waiting()
+	if reason == nil {
+		e.waiting.mu.Lock()
+		clear(e.waiting.names)
+		e.waiting.mu.Unlock()
+		return names
+	}
+	if e.editor {
+		for _, name := range names {
+			e.held.set(name, "is a Git LFS file, and "+reason.Error())
+		}
+	}
+	return nil
+}
+
 func unsupportedReason(root *os.File, name string) string {
 	st, found, err := lstatSource(root, name)
 	switch {

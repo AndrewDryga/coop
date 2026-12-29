@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -282,13 +281,13 @@ func seedWorkingStore(ctx context.Context, source, dst, common string, visible f
 	} else if err != nil {
 		return err
 	}
-	withheld := map[string]bool{}
+	var withheld []withheldPayloads
 	for _, repository := range records {
 		listed, err := readWithheldLFS(ctx, repository)
 		if err != nil {
 			return err
 		}
-		maps.Copy(withheld, listed)
+		withheld = append(withheld, listed)
 	}
 	to, err := openLFSMetadata(dst)
 	if err != nil {
@@ -296,7 +295,7 @@ func seedWorkingStore(ctx context.Context, source, dst, common string, visible f
 	}
 	defer to.Close()
 	return visitTreeLFSPointers(ctx, dst, head, func(p LFSPointer) error {
-		if withheld[p.OID] {
+		if slices.ContainsFunc(withheld, func(record withheldPayloads) bool { return record.has(p.OID) }) {
 			return nil
 		}
 		name := lfsMetadataObjectPath(p.OID)

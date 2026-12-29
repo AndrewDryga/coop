@@ -194,6 +194,9 @@ func (c *Control) installForkUpdate(ctx context.Context, repo string, controller
 	if err := i.parentCurrent(repo); err != nil {
 		return err
 	}
+	if err := forkspace.RecordForkPointers(ctx, repo, id.Name, i.Onto); err != nil {
+		return err
+	}
 	if err := forkspace.ValidateIndependentGit(source); err != nil {
 		return err
 	}

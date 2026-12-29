@@ -351,6 +351,13 @@ func warnSkippedFiles(root string, folders, files []string) {
 	warnUnlinked(root, files)
 }
 
+// warnWaitingLFS says once per process why the box got pointers for Git LFS files that are no secret.
+func warnWaitingLFS(root string, reason error) {
+	if reason != nil && warnOnce(root, "waiting", reason.Error()) {
+		ui.Warn("%s", reason)
+	}
+}
+
 // warnServiceFolders is warnSkippedFiles for services. opened is what
 // shadowPlans.opened says.
 func warnServiceFolders(root string, folders, files []string, opened map[string][]string) {

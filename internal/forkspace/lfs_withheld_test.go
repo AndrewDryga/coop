@@ -32,7 +32,7 @@ func withheldProject(t *testing.T) (repo string, git func(...string), commit fun
 		if err != nil {
 			t.Fatal(err)
 		}
-		return listed[oid]
+		return listed.has(oid)
 	}
 }
 
@@ -266,6 +266,72 @@ func TestSavedPointerInEveryFormIsWithheld(t *testing.T) {
 	saveFromBox(t, repo, box, "Read https://git-lfs.github.com/spec/v1 about\n"+text)
 	if withheld(pointer.OID) {
 		t.Error("text about a pointer is on record")
+	}
+}
+
+// A person's release holds when a box names the payload again, in a file, a landed commit or a fork.
+func TestReleasedPayloadStaysReleased(t *testing.T) {
+	pointer := lfsTestPointer("another branch's picture")
+	text := string(pointer.data)
+	repo, git, _, withheld := withheldProject(t)
+	fork := filepath.Join(t.TempDir(), "fork")
+	git("clone", "-q", repo, fork)
+	box := boxOf(t)
+	saveFromBox(t, repo, box, text)
+	if !withheld(pointer.OID) {
+		t.Fatal("not withheld")
+	}
+	if err := ReleaseWithheldLFS(t.Context(), repo, pointer.OID); err != nil {
+		t.Fatal(err)
+	}
+	saveFromBox(t, repo, box, text, "\n"+text)
+	if withheld(pointer.OID) {
+		t.Error("a save undoes the release")
+	}
+	if err := os.WriteFile(filepath.Join(fork, "a.bin"), []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	from := GitOut(fork, "rev-parse", "HEAD")
+	git("-C", fork, "add", "a.bin")
+	git("-C", fork, "commit", "-qm", "picture")
+	if err := WithholdAbsentLFS(t.Context(), fork, repo, from, GitOut(fork, "rev-parse", "HEAD")); err != nil {
+		t.Fatal(err)
+	}
+	if withheld(pointer.OID) {
+		t.Error("a landed commit undoes the release")
+	}
+	// Another hash is a decision of its own.
+	other := lfsTestPointer("a third picture")
+	saveFromBox(t, repo, box, string(other.data))
+	if !withheld(other.OID) || withheld(pointer.OID) {
+		t.Errorf("withheld: the other %t, the released %t", withheld(other.OID), withheld(pointer.OID))
+	}
+}
+
+// Git LFS fills a pointer with any number of blank characters after it.
+func TestPointerWithALongBlankEndIsPointedTo(t *testing.T) {
+	pointer := lfsTestPointer("another branch's picture")
+	repo, _, commit, _ := withheldProject(t)
+	saveFromBox(t, repo, boxOf(t), string(pointer.data))
+	open, err := OpenWithheldLFS(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for blanks, want := range map[int]string{
+		3000:                strings.Repeat("\n", 3000),
+		lfsPointerBlobLimit: "", // too long to keep
+	} {
+		commit("a.bin", string(pointer.data)+strings.Repeat("\n", blanks))
+		if got, err := open.Pointer(t.Context(), "a.bin", pointer.OID); err != nil || string(got) != string(pointer.data)+want {
+			t.Errorf("%d blanks: %d bytes, %v", blanks, len(got), err)
+		}
+		if on, err := open.WithholdsAt(t.Context(), "a.bin", pointer.Size); err != nil || !on {
+			t.Errorf("%d blanks: WithholdsAt = %t, %v", blanks, on, err)
+		}
+	}
+	commit("a.bin", strings.Repeat("no pointer ", 100_000))
+	if got, err := open.Pointer(t.Context(), "a.bin", pointer.OID); err != nil || got != nil {
+		t.Errorf("a large text: %d bytes, %v", len(got), err)
 	}
 }
 

@@ -23,6 +23,8 @@ const lfsUsage = "coop lfs [--json | release <file|sha256>]"
 type lfsJSON struct {
 	Version  int                         `json:"version"`
 	Withheld []forkspace.WithheldLFSFile `json:"withheld"`
+	// Waiting is why boxes get every Git LFS file of the project as a pointer for now.
+	Waiting string `json:"waiting,omitempty"`
 }
 
 // cmdLFS lists the Git LFS files whose contents boxes do not get, or lets a person give them one.
@@ -51,7 +53,7 @@ func (a *app) cmdLFS(args []string) (int, error) {
 		return 1, err
 	}
 	ctx := context.Background()
-	files, err := forkspace.WithheldLFSList(ctx, repo)
+	files, waits, err := forkspace.WithheldLFSList(ctx, repo)
 	if err != nil {
 		return 1, err
 	}
@@ -62,17 +64,23 @@ func (a *app) cmdLFS(args []string) (int, error) {
 		}
 		return releaseLFS(ctx, repo, files, release, confirm)
 	}
-	return 0, printLFS(os.Stdout, files, asJSON)
+	return 0, printLFS(os.Stdout, files, waits, asJSON)
 }
 
-func printLFS(w io.Writer, files []forkspace.WithheldLFSFile, asJSON bool) error {
+func printLFS(w io.Writer, files []forkspace.WithheldLFSFile, waits string, asJSON bool) error {
 	if asJSON {
-		body, err := json.MarshalIndent(lfsJSON{Version: 1, Withheld: append([]forkspace.WithheldLFSFile{}, files...)}, "", "  ")
+		body, err := json.MarshalIndent(lfsJSON{Version: 1, Withheld: append([]forkspace.WithheldLFSFile{}, files...), Waiting: waits}, "", "  ")
 		if err != nil {
 			return err
 		}
 		_, err = fmt.Fprintln(w, string(body))
 		return err
+	}
+	if waits != "" {
+		ui.Warn("%s", waits)
+		if len(files) == 0 {
+			return nil
+		}
 	}
 	if len(files) == 0 {
 		ui.Note("Boxes get every Git LFS file of this project.")

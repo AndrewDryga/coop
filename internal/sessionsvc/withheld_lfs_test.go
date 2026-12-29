@@ -136,3 +136,38 @@ func TestFleetWorkspaceSendsNoWithheldPayload(t *testing.T) {
 		t.Fatalf("after a person released the payload: %v", err)
 	}
 }
+
+// While co:op cannot read a fork, a payload of the project waits, and the refusal names the fork.
+func TestFleetWorkspaceWaitsForABrokenFork(t *testing.T) {
+	repo, git := gitrepo.New(t)
+	git("commit", "--allow-empty", "-qm", "base")
+	base := gitOut(repo, "rev-parse", "HEAD")
+	pointer, object := lfsrepo.Pointer(lfsrepo.Kept)
+	if err := os.MkdirAll(filepath.Join(repo, filepath.Dir(object)), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, data := range map[string]string{".gitattributes": lfsrepo.Attributes, "kept.bin": pointer, object: lfsrepo.Kept} {
+		sessionWorkspaceWrite(t, filepath.Join(repo, name), data)
+	}
+	git("add", ".gitattributes", "kept.bin")
+	git("commit", "-qm", "picture")
+	fork, err := forkspace.Setup(repo, "perf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	capture := func() error {
+		var wire bytes.Buffer
+		_, err := captureFleetWorkspace(t.Context(), repo, "job", "project", base, nil, &wire, fixtureCheckpointReserve)
+		return err
+	}
+	if err := capture(); err != nil {
+		t.Fatal(err)
+	}
+	head := filepath.Join(fork, ".git", "HEAD")
+	if err := os.Remove(head); err != nil {
+		t.Fatal(err)
+	}
+	if err := capture(); err == nil || !strings.Contains(err.Error(), `"kept.bin"`) || !strings.Contains(err.Error(), "coop fork rm perf") || strings.Contains(err.Error(), "coop lfs release") {
+		t.Fatalf("capture: %v", err)
+	}
+}

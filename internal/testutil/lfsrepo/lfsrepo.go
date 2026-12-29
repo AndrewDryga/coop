@@ -31,6 +31,21 @@ func Pointer(payload string) (pointer, object string) {
 		filepath.Join(".git", "lfs", "objects", oid[:2], oid[2:4], oid)
 }
 
+// OtherForms is the pointer in the forms that Git LFS fills too, though it writes none of them.
+func OtherForms(pointer string) map[string]string {
+	return map[string]string{
+		"CRLF":             strings.ReplaceAll(pointer, "\n", "\r\n"),
+		"blank lines":      "\n" + strings.ReplaceAll(pointer, "\n", "\n\n"),
+		"blank characters": "\u00a0\v\t " + pointer + "\f\u2028",
+		"no last line end": strings.TrimSuffix(pointer, "\n"),
+		"long blank end":   pointer + strings.Repeat("\n", 3000),
+		"hawser":           strings.Replace(pointer, "git-lfs", "hawser", 1),
+		"git-media":        strings.Replace(pointer, "https://git-lfs.github.com/spec/v1", "http://git-media.io/v/2", 1),
+		"size with a sign": strings.Replace(pointer, "size ", "size +", 1),
+		"size with a zero": strings.Replace(pointer, "size ", "size 0", 1),
+	}
+}
+
 // CommitWithheld commits kept.bin and leak.bin to the project's branch. Both payloads are in the project's
 // store, and leak.bin's is on record as one that the fork which landed its pointer did not have.
 func CommitWithheld(t *testing.T, project string) {

@@ -3,6 +3,7 @@ package box
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -67,6 +68,171 @@ func TestLocalWorkerGetsNoWithheldPayload(t *testing.T) {
 			defer g.Close()
 			lfsrepo.CheckWithheld(t, g.Dir(), !parked) // a parked copy gets kept.bin as its pointer
 		})
+	}
+	for form, pointer := range lfsrepo.OtherForms(leakPointer()) {
+		for _, committed := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, committed %t", form, committed), func(t *testing.T) {
+				spec, _, server := localCheckoutFixture(t)
+				saveFilledForm(t, spec.Repo, hostFilesProject(t.TempDir()), hostFilesProject(t.TempDir()), pointer, committed)
+				g, _, err := OpenLocalWorker(&config.Config{ConfigDir: t.TempDir()}, runtime.Runtime{}, spec, forkspace.GitOut(spec.Repo, "rev-parse", "HEAD"), server.root)
+				if err != nil {
+					// co:op copies no commit with such a pointer, so the copy does not start.
+					if !committed || !strings.Contains(err.Error(), "unsupported LFS pointer") {
+						t.Fatal(err)
+					}
+					return
+				}
+				defer g.Close()
+				holdsNoPayload(t, g.Dir())
+			})
+		}
+	}
+}
+
+func leakPointer() string {
+	pointer, _ := lfsrepo.Pointer(lfsrepo.Secret)
+	return pointer
+}
+
+// saveFilledForm has a session on host save pointer as leak.bin. The person stages it, or commits it too, and
+// their Git LFS fills the file.
+func saveFilledForm(t *testing.T, host, work, stage, pointer string, committed bool) *sourceEdits {
+	t.Helper()
+	_, object := lfsrepo.Pointer(lfsrepo.Secret)
+	putHostFile(t, host, object, lfsrepo.Secret, 0o644)
+	putHostFile(t, host, ".gitattributes", lfsrepo.Attributes, 0o644)
+	localFixtureGit(t, host, "add", ".gitattributes")
+	localFixtureGit(t, host, "commit", "-qm", "attributes", "--only", ".gitattributes")
+	e := seedSourcePair(t, host, work, stage)
+	putHostFile(t, work, "leak.bin", pointer, 0o644)
+	if result, err := e.reconcile(t.Context(), []string{"leak.bin"}); err != nil || len(result.Sent) != 1 {
+		t.Fatalf("the pointer does not sync at once: %+v %v", result, err)
+	}
+	localFixtureGit(t, host, "add", "leak.bin")
+	if committed {
+		localFixtureGit(t, host, "commit", "-qm", "the agent's picture", "--only", "leak.bin")
+	}
+	putHostFile(t, host, "leak.bin", lfsrepo.Secret, 0o644)
+	return e
+}
+
+func holdsNoPayload(t *testing.T, dir string) {
+	t.Helper()
+	_, object := lfsrepo.Pointer(lfsrepo.Secret)
+	for _, name := range []string{"leak.bin", object} {
+		if data, err := os.ReadFile(filepath.Join(dir, name)); string(data) == lfsrepo.Secret {
+			t.Errorf("%s in the copy holds the withheld payload", name)
+		} else if err != nil && !errors.Is(err, os.ErrNotExist) {
+			t.Error(err)
+		}
+	}
+}
+
+// Git LFS fills more forms of a pointer than it writes. An open session and a new one get none of them filled.
+func TestSessionGetsNoPayloadOfAPointerInAnotherForm(t *testing.T) {
+	for form, pointer := range lfsrepo.OtherForms(leakPointer()) {
+		for _, committed := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, committed %t", form, committed), func(t *testing.T) {
+				host, work, stage, _ := sourcePair(t)
+				e := saveFilledForm(t, host, work, stage, pointer, committed)
+				if file, ok := e.readProject("leak.bin", false); !ok || !strings.Contains(string(file.data), "oid sha256:") {
+					t.Errorf("leak.bin is read as %.70q, %t", file.data, ok)
+				}
+				if result, err := e.reconcile(t.Context(), []string{"leak.bin"}); err != nil || len(result.Conflicts)+len(result.Unsupported) != 0 {
+					t.Errorf("%+v %v", result, err)
+				}
+				holdsNoPayload(t, work)
+				next := hostFilesProject(t.TempDir())
+				var omitted []string
+				err := copyPrivateCheckout(t.Context(), host, next, localFixtureGit(t, host, "rev-parse", "HEAD"), nil, nil, &omitted, &checkShares{}, workingModules)
+				if committed != (err != nil) || err != nil && !strings.Contains(err.Error(), "unsupported LFS pointer") {
+					t.Errorf("a new copy = %v", err)
+				}
+				holdsNoPayload(t, next)
+			})
+		}
+	}
+}
+
+// The person commits a pointer that a session saved, and the session follows that commit.
+func TestFollowedCommitGivesNoWithheldPayload(t *testing.T) {
+	forms := lfsrepo.OtherForms(leakPointer())
+	forms["as Git LFS writes it"] = leakPointer()
+	for form, pointer := range forms {
+		t.Run(form, func(t *testing.T) {
+			cfg, rt, spec := editorFixture(t)
+			host := spec.Repo
+			_, object := lfsrepo.Pointer(lfsrepo.Secret)
+			putHostFile(t, host, object, lfsrepo.Secret, 0o644)
+			putHostFile(t, host, ".gitattributes", lfsrepo.Attributes, 0o644)
+			localFixtureGit(t, host, "add", ".gitattributes")
+			localFixtureGit(t, host, "commit", "-qm", "attributes", "--only", ".gitattributes")
+			e, err := OpenEditorCheckout(cfg, rt, spec, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			work := e.Workspace()
+			putHostFile(t, work, "leak.bin", pointer, 0o644)
+			awaitSource(t, host, "leak.bin", pointer)
+			localFixtureGit(t, host, "add", "leak.bin")
+			localFixtureGit(t, host, "commit", "-qm", "the agent's picture", "--only", "leak.bin")
+			putHostFile(t, host, "leak.bin", lfsrepo.Secret, 0o644)
+			g, err := e.Stop(t.Context(), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer g.Close()
+			if err := g.PublishSession(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if a, b := localFixtureGit(t, work, "rev-parse", "HEAD"), localFixtureGit(t, host, "rev-parse", "HEAD"); a != b {
+				t.Fatalf("the session is on %s, the project on %s", a, b)
+			}
+			holdsNoPayload(t, work)
+		})
+	}
+}
+
+// The person approves a protected file that is a pointer. The box named its payload like in any other file.
+func TestApprovedPointerGivesNoPayloadItOnlyNames(t *testing.T) {
+	repo, start := hostFilesFixture(t)
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_SYSTEM", os.DevNull)
+	if err := os.RemoveAll(filepath.Join(repo, ".git")); err != nil {
+		t.Fatal(err)
+	}
+	localFixtureGit(t, repo, "init", "-q")
+	pointer, object := lfsrepo.Pointer(lfsrepo.Secret)
+	putHostFile(t, repo, object, lfsrepo.Secret, 0o644)
+	box := start()
+	const name = ".claude/hooks/new.sh"
+	putHostFile(t, box.Source(), name, pointer, 0o755)
+	listed := func() bool {
+		t.Helper()
+		withheld, err := forkspace.OpenWithheldLFS(repo)
+		if err != nil {
+			t.Fatal(err)
+		}
+		on, err := withheld.Withholds(t.Context(), filepath.Base(object))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return on
+	}
+	before := false
+	hostFilePublishStep = func(step string, _ *os.File, _ string) error {
+		if step == "prepared" {
+			before = listed()
+		}
+		return nil
+	}
+	defer func() { hostFilePublishStep = nil }()
+	if result, err := hostFileReview(t, repo).Publish(t.Context()); err != nil || strings.Join(result.Published, " ") != name {
+		t.Fatalf("%+v %v", result, err)
+	}
+	assertSource(t, repo, name, pointer)
+	if !before || !listed() {
+		t.Fatalf("on record before the write %t, after it %t", before, listed())
 	}
 }
 
@@ -356,6 +522,114 @@ func TestUnreadableWithheldRecordHoldsOnlyLFSFiles(t *testing.T) {
 		t.Fatalf("after the repair: %+v %v", result, err)
 	}
 	assertSource(t, host, "new.bin", pointer)
+}
+
+// A box can make its fork unreadable for co:op. The sessions of the project still open and sync every file. Only
+// the Git LFS contents that they do not have yet wait, and the reason names the fork.
+func TestBrokenForkHoldsOnlyLFSContents(t *testing.T) {
+	kept, _ := lfsrepo.Pointer(lfsrepo.Kept)
+	leak, _ := lfsrepo.Pointer(lfsrepo.Secret)
+	setup := func(t *testing.T) (host, work, stage string, turn func(broken bool)) {
+		t.Helper()
+		host, work, stage, _ = sourcePair(t)
+		lfsrepo.CommitWithheld(t, host)
+		lfsrepo.FillFiles(t, host)
+		fork, err := forkspace.Setup(host, "perf")
+		if err != nil {
+			t.Fatal(err)
+		}
+		config := filepath.Join(fork, ".git", "config")
+		return host, work, stage, func(broken bool) {
+			t.Helper()
+			if broken {
+				err = errors.Join(os.Rename(config, config+"2"), os.Symlink("config2", config))
+			} else {
+				err = os.Rename(config+"2", config)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	// An open session looks at the forks every two seconds.
+	waits := func(t *testing.T, e *sourceEdits, want bool) {
+		t.Helper()
+		for end := time.Now().Add(20 * time.Second); (e.withheld.Waiting() != nil) != want; time.Sleep(50 * time.Millisecond) {
+			if time.Now().After(end) {
+				t.Fatalf("the session waits: %v, want %t", e.withheld.Waiting(), want)
+			}
+		}
+	}
+	sync := func(t *testing.T, e *sourceEdits, names ...string) sourceChanges {
+		t.Helper()
+		result, err := e.reconcile(t.Context(), names)
+		if err != nil || len(result.Conflicts)+len(result.Unsupported) != 0 {
+			t.Fatalf("%+v %v", result, err)
+		}
+		return result
+	}
+	t.Run("before the session", func(t *testing.T) {
+		host, work, stage, turn := setup(t)
+		turn(true)
+		e := seedSourcePair(t, host, work, stage)
+		e.editor = true
+		assertSource(t, work, "kept.bin", kept)
+		assertSource(t, work, "leak.bin", leak)
+		pointer, _ := lfsrepo.Pointer("a picture of the box")
+		putHostFile(t, work, "source", "the agent's edit", 0o644)
+		putHostFile(t, work, "new.bin", pointer, 0o644)
+		if result := sync(t, e, "kept.bin", "leak.bin", "new.bin", "source"); strings.Join(result.Sent, " ") != "new.bin source" || len(result.Received) != 0 {
+			t.Fatalf("%+v", result)
+		}
+		if ready := e.holdWaiting(); len(ready) != 0 {
+			t.Fatalf("%v do not wait", ready)
+		}
+		if reason := e.held.files["kept.bin"]; !strings.Contains(reason, "coop fork rm perf") || !strings.Contains(reason, ".git/config") {
+			t.Errorf("kept.bin is held: %q", reason)
+		}
+		if e.held.files["leak.bin"] != "" || e.held.files["source"] != "" {
+			t.Errorf("held: %v", e.held.files)
+		}
+		turn(false)
+		waits(t, e, false)
+		ready := e.holdWaiting()
+		if strings.Join(ready, " ") != "kept.bin" {
+			t.Fatalf("%v are compared again", ready)
+		}
+		e.holdFiles(t.Context(), ready, sync(t, e, ready...), false)
+		assertSource(t, work, "kept.bin", lfsrepo.Kept)
+		assertSource(t, work, "leak.bin", leak)
+		if len(e.held.files) != 0 {
+			t.Errorf("still held: %v", e.held.files)
+		}
+	})
+	t.Run("during the session", func(t *testing.T) {
+		host, work, stage, turn := setup(t)
+		e := seedSourcePair(t, host, work, stage)
+		assertSource(t, work, "kept.bin", lfsrepo.Kept)
+		turn(true)
+		waits(t, e, true)
+		if result := sync(t, e, "kept.bin"); len(result.Sent)+len(result.Received) != 0 {
+			t.Fatalf("contents that the box has change: %+v", result)
+		}
+		putHostFile(t, work, "kept.bin", "the agent's picture", 0o644)
+		sync(t, e, "kept.bin")
+		assertSource(t, host, "kept.bin", "the agent's picture")
+		putHostFile(t, host, "kept.bin", lfsrepo.Kept, 0o644)
+		sync(t, e, "kept.bin")
+		assertSource(t, work, "kept.bin", kept)
+	})
+	t.Run("a new private copy", func(t *testing.T) {
+		host, _, _, turn := setup(t)
+		turn(true)
+		spec := RunSpec{Ctx: t.Context(), Repo: host, ActivityRepo: host, ActivityKind: forkspace.ExecutionInteractive}
+		g, _, _, err := OpenSessionCheckout(&config.Config{ConfigDir: t.TempDir(), LocalDir: t.TempDir()}, runtime.Runtime{}, spec, SessionCheckpoint{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer g.Close()
+		assertSource(t, g.Dir(), "kept.bin", kept)
+	})
 }
 
 // The sync reads no ordinary file over 128 MiB. A filled one that boxes must not get travels as its pointer.

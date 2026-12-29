@@ -206,6 +206,7 @@ func newWorkerCheckout(cfg *config.Config, spec RunSpec, head, onto string, work
 	shares.dir = g.dir
 	if !editorKind(spec.ActivityKind) { // an editor's thread names them
 		warnSkippedFiles(ws, shares.unreadable, shares.unlinked)
+		warnWaitingLFS(ws, shares.waiting)
 	}
 	spec.PolicyRepo, spec.Repo, spec.Workdir = ws, g.dir, Workdir(cfg, ws)
 	if worker == nil || worker.reviewKey != "" {
@@ -514,6 +515,9 @@ func copyAndVerifyCheckout(ctx context.Context, source, dst, head string, queues
 	if err := payloads.SettleIndex(ctx, dst, pointers); err != nil {
 		return err
 	}
+	if len(pointers) > 0 {
+		shares.waiting = payloads.Waiting()
+	}
 	for _, name := range symlinks {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -627,6 +631,7 @@ type checkShares struct {
 	unlinked    []string       // files it went without (unaccountedLinks)
 	approved    []approvedFile // what a private copy for a box may hold; a service's copy has none
 	settings    []forkspace.ModuleSetting
+	waiting     error // why Git LFS files in it are pointers for now (forkspace.WithheldLFS.Waiting)
 }
 
 func (s *checkShares) forRoot(root string) []string {

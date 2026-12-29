@@ -169,15 +169,35 @@ func visitLandedLFSPointers(ctx context.Context, repository, from, to string, vi
 	if !ValidObjectID(from) || !ValidObjectID(to) {
 		return errors.New("invalid LFS landing range")
 	}
+	return visitAddedLFSBlobs(ctx, repository, "", []string{to, "--not", from}, func(path string, data []byte) error {
+		oid, size, ok := ParseLFSPointer(data)
+		if !ok || len(data) > LFSPointerLimit {
+			return fmt.Errorf("%q is a Git LFS pointer in a form that co:op does not support. Write it again with git lfs pointer, and leave the old form out of the commits", path)
+		}
+		if oid == emptyLFSPayload {
+			return nil
+		}
+		return visit(LFSPointer{Path: path, OID: oid, Size: size})
+	})
+}
+
+// visitAddedLFSBlobs visits the start of each blob that Git LFS may take for a pointer in what the commits
+// that revisions selects add, once. input is for revisions that has --stdin.
+func visitAddedLFSBlobs(ctx context.Context, repository, input string, revisions []string, visit func(path string, data []byte) error) error {
 	blobs, err := startLFSReader(ctx, repository, "cat-file", "--batch")
 	if err != nil {
 		return err
 	}
 	defer blobs.close()
 	// The root commit's files count whatever log.showRoot says.
-	log, err := GitCommand(ctx, repository, "log", "--root", "-m", "--raw", "-z", "--no-abbrev", "--no-renames", "--format=", to, "--not", from, "--")
+	stderr := &cappedOutput{left: 4 << 10}
+	log, err := GitCommand(ctx, repository, slices.Concat([]string{"log", "--root", "-m", "--raw", "-z", "--no-abbrev", "--no-renames", "--format="}, revisions, []string{"--"})...)
 	if err != nil {
 		return err
+	}
+	log.Stderr = stderr
+	if input != "" {
+		log.Stdin = strings.NewReader(input)
 	}
 	seen := map[string]bool{}
 	header := ""
@@ -200,15 +220,11 @@ func visitLandedLFSPointers(ctx context.Context, repository, from, to string, vi
 		if err != nil || !looksLikeLFSPointer(data) {
 			return err
 		}
-		oid, size, ok := ParseLFSPointer(data)
-		if !ok || len(data) > 1024 {
-			return fmt.Errorf("%q is a Git LFS pointer in a form that co:op does not support. Write it again with git lfs pointer, and leave the old form out of the commits", record)
-		}
-		if oid == emptyLFSPayload {
-			return nil
-		}
-		return visit(LFSPointer{Path: record, OID: oid, Size: size})
+		return visit(record, data)
 	})
+	if said := strings.TrimSpace(stderr.String()); err != nil && said != "" {
+		err = fmt.Errorf("%w: %s", err, said)
+	}
 	return errors.Join(err, ctx.Err())
 }
 
@@ -234,8 +250,16 @@ func withholdLFS(ctx context.Context, project, history, from, to string, brought
 	if len(brought) == 0 && len(absent) == 0 {
 		return nil
 	}
-	return changeWithheldLFS(ctx, project, func(withheld map[string][]string) error {
-		landed := map[string]bool{}
+	unread, err := recordForkPointers(ctx, project)
+	if err != nil {
+		return err
+	}
+	trusted, err := provenBefore(ctx, project, unread)
+	if err != nil {
+		return err
+	}
+	return changeLFSRecord(ctx, project, func(record lfsRecord) error {
+		withheld, landed := record.withheld, map[string]bool{}
 		if len(absent) > 0 {
 			log, err := GitCommand(ctx, history, "log", "-z", "--format=%H", to, "--not", from, "--")
 			if err != nil {
@@ -257,7 +281,10 @@ func withholdLFS(ctx context.Context, project, history, from, to string, brought
 				return err
 			}
 		}
-		return listAbsentLFS(ctx, project, withheld, brought, absent, landed)
+		for oid := range absent {
+			delete(record.unlanded, oid)
+		}
+		return listAbsentLFS(ctx, project, withheld, brought, absent, landed, trusted)
 	})
 }
 
@@ -531,6 +558,16 @@ func visitTreeLFSPointers(ctx context.Context, repository, commit string, visit 
 }
 
 func visitSelectedLFSPointers(ctx context.Context, repository, commit string, names map[string]bool, visit func(LFSPointer) error) error {
+	return visitLFSBlobs(ctx, repository, commit, names, func(pointer LFSPointer) error {
+		if pointer.OID == "" {
+			return fmt.Errorf("unsupported LFS pointer at %q", pointer.Path)
+		}
+		return visit(pointer)
+	})
+}
+
+// visitLFSBlobs also visits each pointer in a form that only Git LFS reads, without its hash and size.
+func visitLFSBlobs(ctx context.Context, repository, commit string, names map[string]bool, visit func(LFSPointer) error) error {
 	blobs, err := startLFSReader(ctx, repository, "cat-file", "--batch")
 	if err != nil {
 		return err
@@ -587,8 +624,8 @@ func visitSelectedLFSPointers(ctx context.Context, repository, commit string, na
 			continue
 		}
 		oid, payload, ok := ParseLFSPointer(data)
-		if !ok || size > 1024 {
-			return fmt.Errorf("unsupported LFS pointer at %q", path)
+		if !ok || size > LFSPointerLimit {
+			oid, payload = "", 0
 		}
 		mode := os.FileMode(0644)
 		if fields[0] == "100755" {
@@ -598,6 +635,22 @@ func visitSelectedLFSPointers(ctx context.Context, repository, commit string, na
 			return err
 		}
 	}
+}
+
+// lfsPayloads is each hash that Git LFS may take from the pointer data, with the payload's size, or -1 where
+// only Git LFS reads the form, such as one with CRLF line ends or blank lines. data that is no pointer has none.
+func lfsPayloads(data []byte) map[string]int64 {
+	if !looksLikeLFSPointer(data) {
+		return nil
+	}
+	if oid, size, exact := ParseLFSPointer(data); exact {
+		return map[string]int64{oid: size}
+	}
+	payloads := map[string]int64{}
+	for _, found := range lfsHashes.FindAllSubmatch(data, -1) {
+		payloads[strings.ToLower(string(found[1]))] = -1
+	}
+	return payloads
 }
 
 func looksLikeLFSPointer(data []byte) bool {
