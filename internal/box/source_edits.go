@@ -382,6 +382,7 @@ type sourceDigestFormat int
 const (
 	withBriefFiles sourceDigestFormat = iota
 	withHiddenChildren
+	withGitUpkeep
 	currentSourceDigest
 )
 
@@ -403,8 +404,9 @@ func sourceDigest(s *filesystemSnapshot, p sourcePolicy, format sourceDigestForm
 			strings.HasPrefix(name, desktopBrief+"/") && flag == fsfilter.Frozen)
 		// A log created under a hidden folder inherits its parent's rule.
 		// Keep the boundary, stronger rules and aliases outside that tree.
-		inherited := format == currentSourceDigest && flag == fsfilter.Secret && p.flags[path.Dir(name)]&fsfilter.Secret != 0
-		if !p.private[name] && (folder || brief || inherited || p.defaults[name] == flag) {
+		inherited := format >= withGitUpkeep && flag == fsfilter.Secret && p.flags[path.Dir(name)]&fsfilter.Secret != 0
+		upkeep := format == currentSourceDigest && gitUpkeep(name) && flag&^(fsfilter.Frozen|fsfilter.ReadOnly) == 0
+		if !p.private[name] && (folder || brief || inherited || upkeep || p.defaults[name] == flag) {
 			delete(flags, name)
 			continue
 		}
@@ -423,6 +425,13 @@ func sourceDigest(s *filesystemSnapshot, p sourcePolicy, format sourceDigestForm
 	body, _ := json.Marshal(inputs)
 	sum := sha256.Sum256(body)
 	return hex.EncodeToString(sum[:])
+}
+
+// gitUpkeep names what Git itself adds and removes in its folder: git gc writes info/refs and drops
+// the registration of a deleted worktree, and git worktree adds one. No file in a Git folder is ever
+// shared, so these say nothing about what the box may see.
+func gitUpkeep(name string) bool {
+	return strings.HasPrefix(name, ".git/worktrees/") || strings.HasPrefix(name, ".git/") && strings.HasSuffix(name, "/info/refs")
 }
 
 // The stage is a new host-only folder next to the draft, outside all box
@@ -505,8 +514,9 @@ func openSourceBaseline(ctx context.Context, host, work, stage string, views, pr
 	e.skipped.unlinked = outsideFolders(s.unlinked, private)
 	if resume {
 		// Match old journals exactly until any pending approval is resolved.
-		if saved.Policy != e.Policy && saved.Policy != sourceDigest(s, e.authority, withHiddenChildren) &&
-			saved.Policy != sourceDigest(s, e.authority, withBriefFiles) {
+		if saved.Policy != e.Policy && !slices.ContainsFunc([]sourceDigestFormat{withGitUpkeep, withHiddenChildren, withBriefFiles}, func(format sourceDigestFormat) bool {
+			return saved.Policy == sourceDigest(s, e.authority, format)
+		}) {
 			// Only a verified pending installation may change its own rules.
 			// It must finish before the checkout can run another command.
 			p, err := e.readPublication()

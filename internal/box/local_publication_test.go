@@ -813,6 +813,65 @@ func TestAnAdvanceStoppedMidwayFollowsTheProjectBack(t *testing.T) {
 	}
 }
 
+// Git's own upkeep in the project, and a worktree the person adds or deletes, change nothing about
+// what a box may see. A parked task resumes and publishes. A hook still refuses it.
+func TestParkedWorkerResumesAfterGitUpkeep(t *testing.T) {
+	spec, head, server := localCheckoutFixture(t)
+	host, cfg := spec.Repo, &config.Config{ConfigDir: t.TempDir()}
+	open := func() (*GateCheckout, error) {
+		g, _, err := OpenLocalWorker(cfg, runtime.Runtime{}, spec, head, server.root)
+		return g, err
+	}
+	g, err := open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := filepath.Join(t.TempDir(), "other")
+	for _, step := range []struct {
+		name string
+		run  func()
+	}{
+		{"gc", func() {
+			localFixtureGit(t, host, "gc", "-q")
+			localFixtureGit(t, host, "update-server-info")
+			if _, err := os.Stat(filepath.Join(host, ".git/info/refs")); err != nil {
+				t.Fatal("this Git writes no info/refs", err)
+			}
+		}},
+		{"worktree added", func() { localFixtureGit(t, host, "worktree", "add", "-q", "--detach", other) }},
+		{"worktree gone", func() {
+			if err := os.RemoveAll(other); err != nil {
+				t.Fatal(err)
+			}
+			localFixtureGit(t, host, "worktree", "prune", "--expire=now")
+		}},
+	} {
+		if err := g.ParkWorker(); err != nil {
+			t.Fatal(err)
+		}
+		step.run()
+		if g, err = open(); err != nil {
+			t.Fatalf("after %s: %v", step.name, err)
+		}
+	}
+	putHostFile(t, g.Dir(), "source", "task", 0644)
+	localFixtureGit(t, g.Dir(), "commit", "-qm", "task", "--only", "source")
+	if err := g.PublishLocalWorker(t.Context(), localFixtureGit(t, g.Dir(), "rev-parse", "HEAD")); err != nil {
+		t.Fatal(err)
+	}
+	assertSource(t, host, "source", "task")
+	if err := g.ParkWorker(); err != nil {
+		t.Fatal(err)
+	}
+	putHostFile(t, host, ".git/hooks/post-commit", "#!/bin/sh\n", 0755)
+	if g, err := open(); !errors.Is(err, errSharingChanged) {
+		if err == nil {
+			_ = g.Close()
+		}
+		t.Fatalf("a new hook = %v, want the changed-rules refusal", err)
+	}
+}
+
 // An amend, a rebase, a re-sign or an undo replaces the commit a parked task started from. The task
 // follows, also when a run stopped in the middle of following the commit that is now gone.
 func TestParkedWorkerFollowsARewrittenProject(t *testing.T) {

@@ -251,7 +251,7 @@ func TestSourceEditsAliasAndWithdrawal(t *testing.T) {
 }
 
 func TestSourceEditsResumeJournal(t *testing.T) {
-	for name, format := range map[string]sourceDigestFormat{"brief": withBriefFiles, "hidden": withHiddenChildren} {
+	for name, format := range map[string]sourceDigestFormat{"brief": withBriefFiles, "hidden": withHiddenChildren, "git upkeep": withGitUpkeep} {
 		t.Run(name, func(t *testing.T) { testSourceEditsResumeJournal(t, format) })
 	}
 }
@@ -261,6 +261,7 @@ func testSourceEditsResumeJournal(t *testing.T, format sourceDigestFormat) {
 	host, work, stage, _ := sourcePair(t)
 	putHostFile(t, host, desktopBrief+"/status.md", "ready", 0644)
 	putHostFile(t, host, ".private/run/log", "local", 0644)
+	putHostFile(t, host, ".git/info/refs", "", 0644)
 	e := seedSourcePair(t, host, work, stage)
 	snap, err := captureRememberedFilesystemSnapshot(ctx, host, ignoredProfile(host), nil)
 	if err != nil {

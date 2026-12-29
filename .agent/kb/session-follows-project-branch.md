@@ -192,13 +192,16 @@ points to the offered commit. Nothing else removes a record with offers:
   and `Outside` keep saying whose it is: the rest can be the task's own.
 - A checkout made after a rewrite lacks the run's first commit, which the
   check of task bindings reads. The loop fetches it (`loopStartHead`).
-- `git gc` can write `.git/info/refs`. That changes the sharing digest, and a
-  resumed checkout then refuses with "the project or sharing rules changed".
+- The sharing digest leaves out what Git itself adds and removes: `info/refs`,
+  which `git gc` writes, and `.git/worktrees/` (`gitUpkeep`). Any other new
+  rule there still refuses a resumed checkout with "the project or sharing
+  rules changed".
 
 ## Changelog
 
 - 2026-12-28 — The draft record names the offered commits, and discarding the checkout removes their refs.
 - 2026-12-28 — Commits that a sharing change leaves behind are offered to the person.
+- 2026-12-28 — `git gc` and `git worktree` no longer change the sharing digest.
 - 2026-12-28 — A landed update below other commits, a project reset during an advance, and typed replay errors.
 - 2026-12-28 — `advanceLocal` follows a rewritten branch, an open edit and a waiting update.
 - 2026-12-28 — A sharing change publishes the session's work before its checkout is retired.
