@@ -335,6 +335,8 @@ cannot exist, so it never searches a box's repository from coop's working folder
 global file's `[include]`s itself (identity, signing and the editor all come through it, as for the
 person's own git), but `includeIf "gitdir:"`/`"onbranch:"` cannot match without a repository and no
 repository config is ever read: trust still starts only at the global file.
+Its answers are kept for the process while the global files and `HOME` hold the same bytes
+(`globalGitConfigState`). A file that may include others is never cached, so git reads it each time.
 
 **A commit of chosen paths, with no hook.** `coop init --commit` commits the setup files on the
 person's yes, and it is no exception to the view: a hook is code in a folder a box can write
@@ -649,6 +651,7 @@ after relay selection and before launching the workload, with diagnostics on std
 
 ## Changelog
 
+- 2026-12-28 — One launch asked for the global config 8 times for 4 values. Unchanged files now answer from memory.
 - 2026-12-28 — One parse per config and process: a `coop run` started nine config parses for two configs, now two. Editor checkouts share the same cache.
 - 2026-12-28 — Measured both directions of ACP sync with a staged draft. Checked that the draft survives further saves before either side commits.
 

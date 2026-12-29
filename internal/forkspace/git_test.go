@@ -61,6 +61,72 @@ func TestWantsSigning(t *testing.T) {
 	}
 }
 
+// One launch reads the same global values several times. Git answers each once while the global
+// config holds the same bytes, and again after any change to what the answer comes from. A config
+// that may include other files is always read by git.
+func TestGlobalGitConfigAsksGitOncePerConfig(t *testing.T) {
+	real, err := exec.LookPath("git")
+	if err != nil {
+		t.Skip("git not available")
+	}
+	dir := t.TempDir()
+	log := filepath.Join(dir, "calls")
+	write := func(path, body string, mode os.FileMode) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(filepath.Join(dir, "bin", "git"), "#!/bin/sh\necho call >> '"+log+"'\nexec '"+real+"' \"$@\"\n", 0o755)
+	t.Setenv("PATH", filepath.Join(dir, "bin")+string(os.PathListSeparator)+os.Getenv("PATH"))
+	home := filepath.Join(dir, "home")
+	global := filepath.Join(home, ".gitconfig")
+	write(global, "[user]\n\tname = One\n[core]\n\texcludesfile = ~/ignore\n", 0o644)
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", "")
+	t.Setenv("GIT_CONFIG_GLOBAL", "") // restores the caller's value after the test
+	os.Unsetenv("GIT_CONFIG_GLOBAL")
+	check := func(step string, calls int, want string, args ...string) {
+		t.Helper()
+		_ = os.Remove(log)
+		for range 3 {
+			if got := GlobalGitConfig(args...); got != want {
+				t.Errorf("%s: %v = %q, want %q", step, args, got, want)
+			}
+		}
+		data, _ := os.ReadFile(log)
+		if got := strings.Count(string(data), "call"); got != calls {
+			t.Errorf("%s: three reads of %v started git %d times, want %d", step, args, got, calls)
+		}
+	}
+	check("first", 1, "One", "user.name")
+	check("another key", 1, filepath.Join(home, "ignore"), "--path", "core.excludesfile")
+	check("unset", 1, "", "--path", "core.hooksPath")
+	write(global, "[user]\n\tname = Two\n", 0o644)
+	check("same length, new bytes", 1, "Two", "user.name")
+	check("a removed key", 1, "", "--path", "core.excludesfile")
+	if err := os.Remove(global); err != nil { // some git versions read one file or the other
+		t.Fatal(err)
+	}
+	write(filepath.Join(home, ".config", "git", "config"), "[user]\n\temail = x@example.com\n", 0o644)
+	check("the other global file", 1, "x@example.com", "user.email")
+	write(filepath.Join(dir, "extra"), "[user]\n\tname = Included\n", 0o644)
+	write(global, "[Include]\n\tpath = "+filepath.Join(dir, "extra")+"\n", 0o644)
+	check("an include", 3, "Included", "user.name")
+	write(global, "[includeIf \"gitdir:/\"]\n\tpath = "+filepath.Join(dir, "extra")+"\n[user]\n\tname = Three\n", 0o644)
+	check("a conditional include", 3, "Three", "user.name")
+	if err := os.Remove(global); err != nil {
+		t.Fatal(err)
+	}
+	write(filepath.Join(home, ".config", "git", "config"), "[include]\n\tpath = "+filepath.Join(dir, "extra")+"\n", 0o644)
+	check("an include in the other global file", 3, "Included", "user.name")
+	write(global, "[user\n", 0o644)
+	check("a broken file", 3, "", "user.name")
+}
+
 // A global config that only includes another file (a common dotfiles layout) is read the way git
 // reads it: identity and signing come from the included file. Only the global config's own
 // includes count: an includeIf "gitdir:" cannot match without a repository, and the repository's

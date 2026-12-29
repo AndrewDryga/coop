@@ -1,6 +1,7 @@
 package forkspace
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -201,15 +202,105 @@ func inheritedTerminal(stream any, own *os.File) bool {
 // git starts with a git dir that cannot exist, so there is no repository to compare. That same
 // git dir keeps git from looking for a repository from coop's working folder, which may be a
 // box's, where a FIFO at .git/HEAD would hold it; and git is stopped at gitStallLimit.
+//
+// One launch asks for the same few values several times, so an answer is kept while the files that
+// give it hold the same bytes (globalGitConfigState). A change to them asks git again.
 func GlobalGitConfig(args ...string) string {
+	state, known := globalGitConfigState()
+	key := strings.Join(args, "\x00")
+	if known {
+		if value, hit := globalConfigAnswers.get(state, key); hit {
+			return value
+		}
+	}
+	value, answered := readGlobalGitConfig(args)
+	if known && answered {
+		// Keep the answer only for the bytes git read: a file changed meanwhile has another state.
+		if after, still := globalGitConfigState(); still && after == state {
+			globalConfigAnswers.put(state, key, value)
+		}
+	}
+	return value
+}
+
+// readGlobalGitConfig asks git. answered is false when git failed, not when the value is unset.
+func readGlobalGitConfig(args []string) (value string, answered bool) {
 	cmd := boundedGitCommand(context.Background(), "", append([]string{"config", "--global", "--includes"}, args...)...)
 	cmd.Dir = "/"
 	cmd.Env = append(withoutGitEnv(os.Environ()), "GIT_DIR="+noGitDir, "GIT_CEILING_DIRECTORIES=/")
 	out, err := cmd.Output()
 	if err != nil {
-		return ""
+		var exit *exec.ExitError
+		return "", errors.As(err, &exit) && exit.ExitCode() == 1
 	}
-	return strings.TrimSpace(string(out))
+	return strings.TrimSpace(string(out)), true
+}
+
+// globalAnswers holds what git answered for one state of the global config.
+type globalAnswers struct {
+	sync.Mutex
+	state  string
+	values map[string]string
+}
+
+var globalConfigAnswers globalAnswers
+
+func (a *globalAnswers) get(state, key string) (string, bool) {
+	a.Lock()
+	defer a.Unlock()
+	if a.state != state {
+		return "", false
+	}
+	value, ok := a.values[key]
+	return value, ok
+}
+
+func (a *globalAnswers) put(state, key, value string) {
+	a.Lock()
+	defer a.Unlock()
+	if a.values == nil || a.state != state {
+		a.state, a.values = state, map[string]string{}
+	}
+	a.values[key] = value
+}
+
+// globalGitConfigState is everything a global config value comes from: the bytes of the files git
+// reads for --global and the home folder that ~ stands for. ok is false when that is not all of it,
+// as when a file may include others, so git is asked every time.
+func globalGitConfigState() (state string, ok bool) {
+	home := os.Getenv("HOME")
+	if home == "" {
+		return "", false
+	}
+	xdg := os.Getenv("XDG_CONFIG_HOME")
+	if xdg == "" {
+		xdg = filepath.Join(home, ".config")
+	}
+	files := []string{filepath.Join(xdg, "git", "config"), filepath.Join(home, ".gitconfig")}
+	if one, set := os.LookupEnv("GIT_CONFIG_GLOBAL"); set {
+		files = []string{one}
+	}
+	parts := []string{home}
+	for _, file := range files {
+		if !filepath.IsAbs(file) {
+			return "", false
+		}
+		body := "absent"
+		if info, err := os.Stat(file); err == nil {
+			if file != os.DevNull && (!info.Mode().IsRegular() || info.Size() > maxCachedConfig) {
+				return "", false
+			}
+			data, err := os.ReadFile(file)
+			if err != nil || bytes.Contains(bytes.ToLower(data), []byte("include")) {
+				return "", false
+			}
+			body = "=" + string(data)
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return "", false
+		}
+		parts = append(parts, file, body)
+	}
+	return strings.Join(parts, "\x00"), true
 }
 
 // ConfigFile runs `git config --file path --no-includes <args>` and returns its output: Git reads
