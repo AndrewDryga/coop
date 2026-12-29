@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/AndrewDryga/coop/internal/randid"
 )
 
 // SnapshotForkApprovals carries existing authority to a newly created checkout. The caller owns
@@ -200,7 +202,7 @@ func (s *Store) projectBuildReview(project string) (string, map[string]string, e
 	}
 	var record projectBuildReviewRecord
 	if json.Unmarshal(data, &record) != nil || record.Version != 1 || record.ID != id ||
-		record.Project != project || !lowerHex(record.Review, 64) {
+		record.Project != project || !randid.IsHex(record.Review, 64) {
 		return "", nil, errors.New("parent project build review is invalid")
 	}
 	return record.Review, record.Files, nil

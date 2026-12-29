@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/AndrewDryga/coop/internal/forkspace"
+	"github.com/AndrewDryga/coop/internal/randid"
 	"github.com/AndrewDryga/coop/internal/safefile"
 	"golang.org/x/sys/unix"
 )
@@ -48,7 +49,7 @@ func SavedCheckouts(repo string) ([]SavedCheckout, error) {
 	var out []SavedCheckout
 	for _, entry := range entries {
 		key := entry.Name()
-		if !entry.IsDir() || len(key) != 32 || !lowerHex(key) {
+		if !entry.IsDir() || !randid.IsHex(key, 32) {
 			continue
 		}
 		if row, ok := savedCheckout(repo, key); ok {
@@ -116,7 +117,7 @@ func savedCheckout(repo, key string) (SavedCheckout, bool) {
 // project's Git too. A ref for them that points elsewhere by now stays, and
 // moved names it.
 func DiscardSavedCheckout(repo, key string, confirm func(offered bool) error) (moved []string, err error) {
-	if len(key) != 32 || !lowerHex(key) {
+	if !randid.IsHex(key, 32) {
 		return nil, errors.New("invalid session checkout key")
 	}
 	state, err := forkspace.OpenStateRoot(repo, filepath.Join("local-sessions", key), false)
@@ -250,6 +251,6 @@ func DiscardSavedCheckout(repo, key string, confirm func(offered bool) error) (m
 }
 
 func validCheckoutName(name string) bool {
-	const prefix = "checkout-"
-	return len(name) == len(prefix)+8 && strings.HasPrefix(name, prefix) && lowerHex(name[len(prefix):])
+	id, ok := strings.CutPrefix(name, "checkout-")
+	return ok && randid.IsHex(id, 8)
 }

@@ -48,7 +48,7 @@ func artifactDigest(data []byte) string {
 
 func validArtifact(record Execution) error {
 	artifact := record.Artifact
-	bound := artifact.Inode != 0 && lowerHex(artifact.Digest, 64) && artifact.Size >= 1 && artifact.Size <= maxPrivateRecordBytes
+	bound := artifact.Inode != 0 && randid.IsHex(artifact.Digest, 64) && artifact.Size >= 1 && artifact.Size <= maxPrivateRecordBytes
 	empty := artifact.Inode == 0 && artifact.Device == 0 && artifact.Digest == "" && artifact.Size == 0
 	valid := false
 	switch artifact.State {

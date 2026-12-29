@@ -7,6 +7,8 @@ import (
 	"errors"
 	"slices"
 	"strings"
+
+	"github.com/AndrewDryga/coop/internal/randid"
 )
 
 // maxImageFilePaths bounds one record's path set. A qualified closure pins a
@@ -122,5 +124,5 @@ func (s *Store) RememberImageFiles(image string, paths []string, files map[strin
 }
 
 func validImageFile(file ImageFile) bool {
-	return lowerHex(file.SHA256, 64) && file.Size >= 0 && file.Mode >= 0
+	return randid.IsHex(file.SHA256, 64) && file.Size >= 0 && file.Mode >= 0
 }

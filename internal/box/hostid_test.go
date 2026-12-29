@@ -10,13 +10,15 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/AndrewDryga/coop/internal/randid"
 )
 
 // The first coop on a host makes its id, owner-only, and every later one reads the same id back.
 func TestHostIDIsMadeOnceAndKept(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "state", "coop", hostIDFile)
 	id, err := readOrCreateHostID(path)
-	if err != nil || len(id) != 32 || !lowerHex(id) {
+	if err != nil || !randid.IsHex(id, 32) {
 		t.Fatalf("readOrCreateHostID = %q, %v; want a new 32-digit hex id", id, err)
 	}
 	again, err := readOrCreateHostID(path)

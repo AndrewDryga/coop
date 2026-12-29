@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"path/filepath"
 	"time"
+
+	"github.com/AndrewDryga/coop/internal/randid"
 )
 
 // projectBuildRecord approves the immutable image a project build produced from these inputs. A
@@ -57,7 +59,7 @@ func (s *Store) ApprovedProjectBuild(tag, inputs string) string {
 // ProjectBuildStatus explains a readiness miss without granting build or launch authority.
 // The immutable image still needs the caller's existence and derivation/client proofs.
 func (s *Store) ProjectBuildStatus(tag, inputs string) (image, reason string) {
-	if s.intactAuthority() != nil || !lowerHex(inputs, 64) {
+	if s.intactAuthority() != nil || !randid.IsHex(inputs, 64) {
 		return "", "the saved project build approval is unavailable"
 	}
 	id, err := s.projectBuildID(tag)
@@ -94,7 +96,7 @@ func (s *Store) ApproveBuildOf(owner BuildOwner, tag, inputs, image string) erro
 	if err != nil {
 		return err
 	}
-	if !lowerHex(inputs, 64) || !imageDigest(image) {
+	if !randid.IsHex(inputs, 64) || !imageDigest(image) {
 		return errors.New("a project build record needs an inputs digest and an image id")
 	}
 	data, err := json.Marshal(projectBuildRecord{Version: 2, ID: id, Tag: tag, Inputs: inputs, Image: image, Project: owner.Project, Daemon: owner.Daemon})
@@ -137,7 +139,7 @@ func (s *Store) RecordProjectBuildRefusal(project, tag, inputs, reason string) e
 	if err != nil {
 		return err
 	}
-	if !lowerHex(inputs, 64) || reason == "" || len(reason) > maxProjectBuildRefusal {
+	if !randid.IsHex(inputs, 64) || reason == "" || len(reason) > maxProjectBuildRefusal {
 		return errors.New("a project build refusal needs an inputs digest and a short reason")
 	}
 	data, err := json.Marshal(projectBuildRefusalRecord{Version: 1, ID: id, Tag: tag, Inputs: inputs, Reason: reason, Project: project})
@@ -150,7 +152,7 @@ func (s *Store) RecordProjectBuildRefusal(project, tag, inputs, reason string) e
 // ProjectBuildRefusal returns why Coop refused the image the last build of exactly these inputs made,
 // or "" when it refused no build of them.
 func (s *Store) ProjectBuildRefusal(tag, inputs string) string {
-	if s.intactAuthority() != nil || !lowerHex(inputs, 64) {
+	if s.intactAuthority() != nil || !randid.IsHex(inputs, 64) {
 		return ""
 	}
 	id, err := s.projectBuildID(tag)
@@ -204,7 +206,7 @@ func projectBuildReviewName(id string) string { return "projectreview-" + id + "
 // ProjectBuildReviewed reports whether review is what a person last approved for project. Anything
 // missing, unreadable or foreign is no: a miss waits for a person, so it is always the safe answer.
 func (s *Store) ProjectBuildReviewed(project, review string) bool {
-	if s.intactAuthority() != nil || !filepath.IsAbs(project) || !lowerHex(review, 64) {
+	if s.intactAuthority() != nil || !filepath.IsAbs(project) || !randid.IsHex(review, 64) {
 		return false
 	}
 	id := projectBuildReviewID(project)
@@ -232,7 +234,7 @@ func (s *Store) RecordProjectBuildReview(project, review string, files map[strin
 	if err := s.intactAuthority(); err != nil {
 		return err
 	}
-	if !filepath.IsAbs(project) || !lowerHex(review, 64) {
+	if !filepath.IsAbs(project) || !randid.IsHex(review, 64) {
 		return errors.New("a project build review needs a project directory and a review digest")
 	}
 	id := projectBuildReviewID(project)

@@ -6,6 +6,7 @@ import (
 	"errors"
 
 	"github.com/AndrewDryga/coop/internal/egress"
+	"github.com/AndrewDryga/coop/internal/randid"
 )
 
 // JobSnapshotRef identifies controller authority after the worker has authenticated and
@@ -16,7 +17,7 @@ type JobSnapshotRef struct {
 }
 
 func (r JobSnapshotRef) Validate() error {
-	if !lowerHex(r.JobDigest, 64) || !safeRecordToken(r.SessionID, 128) {
+	if !randid.IsHex(r.JobDigest, 64) || !safeRecordToken(r.SessionID, 128) {
 		return errors.New("invalid controller job network identity")
 	}
 	return nil

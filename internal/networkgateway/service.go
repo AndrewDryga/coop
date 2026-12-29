@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/AndrewDryga/coop/internal/egress"
+	"github.com/AndrewDryga/coop/internal/randid"
 )
 
 const (
@@ -353,7 +354,7 @@ func (c LaunchConfig) Validate() error {
 	if !validSSHDestinations(c.SSHDestinations) || len(c.SSHDestinations) > 0 && slices.Contains(c.Serve, SSHProxyPort) {
 		return Failure("gateway_configuration_invalid")
 	}
-	if c.Version != 1 || !validAgentUID(c.AgentUID) || !lowerHex(c.RunID, 32) || !lowerHex(c.Epoch, 32) || !lowerHex(c.Policy.Fingerprint, 64) || c.Policy.Version != egress.Version ||
+	if c.Version != 1 || !validAgentUID(c.AgentUID) || !randid.IsHex(c.RunID, 32) || !randid.IsHex(c.Epoch, 32) || !randid.IsHex(c.Policy.Fingerprint, 64) || c.Policy.Version != egress.Version ||
 		len(c.Policy.Grants) > egress.MaxGrants || len(c.Protected) > MaxProtectedRanges || c.Policy.RequireSupported() != nil {
 		return Failure("gateway_configuration_invalid")
 	}
@@ -361,7 +362,7 @@ func (c LaunchConfig) Validate() error {
 		// The host authenticated this immutable capture. Reapplying today's
 		// suffix catalog here would change authority across helper upgrades.
 		rules, err := egress.CanonicalRules([]egress.Rule{grant.Rule})
-		if err != nil || len(rules) != 1 || !lowerHex(grant.ID, 32) {
+		if err != nil || len(rules) != 1 || !randid.IsHex(grant.ID, 32) {
 			return Failure("gateway_configuration_invalid")
 		}
 		original, _ := json.Marshal(grant.Rule)
@@ -379,7 +380,7 @@ func (c LaunchConfig) Validate() error {
 		return Failure("gateway_configuration_invalid")
 	}
 	for _, binding := range c.Services {
-		if !lowerHex(binding.RuleID, 32) || binding.Name == "" || !binding.Address.Is4() {
+		if !randid.IsHex(binding.RuleID, 32) || binding.Name == "" || !binding.Address.Is4() {
 			return Failure("gateway_configuration_invalid")
 		}
 	}

@@ -7,6 +7,8 @@ import (
 	"errors"
 	"path"
 	"strings"
+
+	"github.com/AndrewDryga/coop/internal/randid"
 )
 
 // ImageTree is a memoized digest of one directory archive in an immutable
@@ -72,5 +74,5 @@ func (s *Store) RememberImageTree(image, root string, tree ImageTree) error {
 }
 
 func validImageTree(tree ImageTree) bool {
-	return tree.Size > 0 && lowerHex(tree.SHA256, 64)
+	return tree.Size > 0 && randid.IsHex(tree.SHA256, 64)
 }

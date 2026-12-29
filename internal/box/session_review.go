@@ -16,6 +16,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/hostsurface"
+	"github.com/AndrewDryga/coop/internal/randid"
 	"github.com/AndrewDryga/coop/internal/runtime"
 )
 
@@ -319,7 +320,7 @@ func sessionGroups(cfg *config.Config, repo string) ([]HostFilesReview, error) {
 	var groups []HostFilesReview
 	for _, file := range entries {
 		request := strings.TrimSuffix(strings.TrimPrefix(file.Name(), "session-"), ".json")
-		if len(request) != 32 || !lowerHex(request) || file.Name() != filepath.Base(sessionReviewPath(home, request)) {
+		if !randid.IsHex(request, 32) || file.Name() != filepath.Base(sessionReviewPath(home, request)) {
 			continue
 		}
 		data, err := forkspace.ReadRecord(sessionReviewPath(home, request), "session review", 32<<20)
@@ -330,7 +331,7 @@ func sessionGroups(cfg *config.Config, repo string) ([]HostFilesReview, error) {
 			return groups, err
 		}
 		var s sessionReview
-		if err := json.Unmarshal(data, &s); err != nil || s.Request != request || len(s.Key) != 32 || !lowerHex(s.Key) || len(s.Digest) != 64 || !lowerHex(s.Digest) {
+		if err := json.Unmarshal(data, &s); err != nil || s.Request != request || !randid.IsHex(s.Key, 32) || !randid.IsHex(s.Digest, 64) {
 			return groups, ErrHostFilesChanged
 		}
 		s.cfg = cfg
@@ -348,7 +349,7 @@ func (s *sessionReview) lock(repo string) (*workerDraft, error) {
 	}
 	data, err := forkspace.ReadRecordIn(d.state, workerDraftFile, "session checkpoint", workerDraftLimit)
 	var record workerDraftRecord
-	if err != nil || json.Unmarshal(data, &record) != nil || record.Session == nil || record.Session.Key != s.Key || record.Name != s.Name || !strings.HasPrefix(s.Name, "checkout-") || len(s.Name) != len("checkout-")+8 || !lowerHex(s.Name[len("checkout-"):]) || record.Owner != [2]string{} {
+	if err != nil || json.Unmarshal(data, &record) != nil || record.Session == nil || record.Session.Key != s.Key || record.Name != s.Name || !validCheckoutName(s.Name) || record.Owner != [2]string{} {
 		return nil, errors.Join(ErrHostFilesChanged, err, d.close())
 	}
 	d.record = record

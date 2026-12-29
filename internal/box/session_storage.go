@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/AndrewDryga/coop/internal/forkspace"
+	"github.com/AndrewDryga/coop/internal/randid"
 	"github.com/AndrewDryga/coop/internal/safefile"
 	"golang.org/x/sys/unix"
 )
@@ -50,7 +51,7 @@ func ScanSessionStorage(ctx context.Context, repos []string, reap bool) SessionS
 			if ctx.Err() != nil {
 				return total
 			}
-			if entry.IsDir() && len(entry.Name()) == 32 && lowerHex(entry.Name()) {
+			if entry.IsDir() && randid.IsHex(entry.Name(), 32) {
 				total.inspect(repo, entry.Name(), scan, reap)
 			}
 		}

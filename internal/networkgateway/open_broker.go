@@ -11,6 +11,8 @@ import (
 	"os"
 	"sync"
 	"sync/atomic"
+
+	"github.com/AndrewDryga/coop/internal/randid"
 )
 
 const (
@@ -35,7 +37,7 @@ type OpenBrokerConfig struct {
 // Validate holds an open helper to MCP routes only: its box's traffic passes no gateway, so a
 // provider key is kept to filtered runs, where the gateway holds the agent to its route.
 func (c OpenBrokerConfig) Validate() error {
-	if c.Version != 1 || !lowerHex(c.RunID, 32) || !lowerHex(c.Epoch, 32) || len(c.Brokers) == 0 || !validBrokerRoutes(c.Brokers, nil, nil) {
+	if c.Version != 1 || !randid.IsHex(c.RunID, 32) || !randid.IsHex(c.Epoch, 32) || len(c.Brokers) == 0 || !validBrokerRoutes(c.Brokers, nil, nil) {
 		return Failure("credential_broker_configuration_invalid")
 	}
 	for _, route := range c.Brokers {

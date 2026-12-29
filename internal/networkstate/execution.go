@@ -189,17 +189,6 @@ func (e *Evidence) Execution(id string) (Execution, error) { return e.files.exec
 func (s *Store) Execution(id string) (Execution, error)    { return s.execution(id) }
 
 func randomExecutionID() string { return randid.Hex(16) }
-func lowerHex(value string, size int) bool {
-	if len(value) != size {
-		return false
-	}
-	for _, char := range value {
-		if char < '0' || char > '9' && char < 'a' || char > 'f' {
-			return false
-		}
-	}
-	return true
-}
 
 func (s *Store) CreateExecution(ctx context.Context, spec ExecutionSpec) (Execution, error) {
 	return s.createExecution(ctx, spec, nil, false)
@@ -275,7 +264,7 @@ func (s *Store) createExecution(ctx context.Context, spec ExecutionSpec, smoke *
 	if err != nil {
 		return Execution{}, err
 	}
-	if (!apple && spec.Runtime != "docker") || spec.DaemonID == "" || len(spec.DaemonID) > 128 || !executionEndpoint(spec.Runtime, spec.Endpoint) || !strings.HasPrefix(spec.GatewayImage, "sha256:") || !lowerHex(strings.TrimPrefix(spec.GatewayImage, "sha256:"), 64) {
+	if (!apple && spec.Runtime != "docker") || spec.DaemonID == "" || len(spec.DaemonID) > 128 || !executionEndpoint(spec.Runtime, spec.Endpoint) || !strings.HasPrefix(spec.GatewayImage, "sha256:") || !randid.IsHex(strings.TrimPrefix(spec.GatewayImage, "sha256:"), 64) {
 		return Execution{}, errors.New("network execution requires exact daemon and helper image identity")
 	}
 	id := spec.PlannedID.value
@@ -343,7 +332,7 @@ func (s *Store) execution(id string) (Execution, error) {
 }
 
 func (s *Store) executionBytes(id string) ([]byte, error) {
-	if !lowerHex(id, 32) {
+	if !randid.IsHex(id, 32) {
 		return nil, ErrEvidenceUnavailable
 	}
 	data, err := s.read("execution-" + id + ".json")
@@ -371,12 +360,12 @@ func decodeExecution(id string, data []byte) (Execution, error) {
 }
 
 func validExecution(record Execution) error {
-	if record.Version != ExecutionVersion || !lowerHex(record.ID, 32) || !lowerHex(record.Epoch, 32) || record.Revision == 0 ||
-		!lowerHex(record.Scope, 64) || !filepath.IsAbs(record.Project) || filepath.Clean(record.Project) != record.Project ||
+	if record.Version != ExecutionVersion || !randid.IsHex(record.ID, 32) || !randid.IsHex(record.Epoch, 32) || record.Revision == 0 ||
+		!randid.IsHex(record.Scope, 64) || !filepath.IsAbs(record.Project) || filepath.Clean(record.Project) != record.Project ||
 		record.Supervisor.PID <= 1 || !processidentity.Stable(record.Supervisor.StartToken) || record.StartedAt.IsZero() ||
-		!safeRecordToken(record.DaemonID, 128) || !executionEndpoint(record.Runtime, record.Endpoint) || !strings.HasPrefix(record.GatewayImage, "sha256:") || !lowerHex(strings.TrimPrefix(record.GatewayImage, "sha256:"), 64) ||
+		!safeRecordToken(record.DaemonID, 128) || !executionEndpoint(record.Runtime, record.Endpoint) || !strings.HasPrefix(record.GatewayImage, "sha256:") || !randid.IsHex(strings.TrimPrefix(record.GatewayImage, "sha256:"), 64) ||
 		record.Snapshot.Version != networkview.Version || record.Snapshot.RunID != record.ID || record.Snapshot.Epoch != record.Epoch || record.Snapshot.Mode != egress.Filtered ||
-		!lowerHex(record.Snapshot.PolicyFingerprint, 64) || len(record.Resources) != len(executionRoles(record.Runtime)) || len(record.BundleReferences) > egress.MaxGrants ||
+		!randid.IsHex(record.Snapshot.PolicyFingerprint, 64) || len(record.Resources) != len(executionRoles(record.Runtime)) || len(record.BundleReferences) > egress.MaxGrants ||
 		record.LaunchAgent != "" && !safeRecordToken(record.LaunchAgent, 128) ||
 		record.SessionID != "" && !safeRecordToken(record.SessionID, 128) || record.AttemptID != "" && !safeRecordToken(record.AttemptID, 128) {
 		return errors.New("invalid network execution identity")
@@ -398,7 +387,7 @@ func validExecution(record Execution) error {
 	// The shape the gateway's launch check accepts: one IPv4 address outside the
 	// fixed permanent denials for each approved rule.
 	if record.AppleLaunch != "" || record.AppleProject != "" {
-		if record.Runtime != "container" || !lowerHex(record.AppleLaunch, 32) || !safeRecordToken(record.AppleProject, 255) || len(record.Services) == 0 {
+		if record.Runtime != "container" || !randid.IsHex(record.AppleLaunch, 32) || !safeRecordToken(record.AppleProject, 255) || len(record.Services) == 0 {
 			return errors.New("invalid Apple service launch")
 		}
 	}
@@ -406,7 +395,7 @@ func validExecution(record Execution) error {
 		return errors.New("invalid network execution service binding")
 	}
 	for i, binding := range record.Services {
-		if !safeRecordToken(binding.Name, 63) || !lowerHex(binding.RuleID, 32) || !binding.Address.Is4() || egress.Protected(binding.Address, nil) ||
+		if !safeRecordToken(binding.Name, 63) || !randid.IsHex(binding.RuleID, 32) || !binding.Address.Is4() || egress.Protected(binding.Address, nil) ||
 			slices.ContainsFunc(record.Services[:i], func(prior ServiceAddress) bool { return prior.RuleID == binding.RuleID }) {
 			return errors.New("invalid network execution service binding")
 		}
@@ -416,7 +405,7 @@ func validExecution(record Execution) error {
 	}
 	switch record.Purpose {
 	case "workload":
-		if !lowerHex(record.QualificationID, 64) {
+		if !randid.IsHex(record.QualificationID, 64) {
 			return errors.New("invalid qualified workload binding")
 		}
 	case "qualification":
@@ -476,7 +465,7 @@ func safeRecordToken(value string, limit int) bool {
 // bounds lock files without an ever-growing inode set or split-lock GC race.
 // Only bounded read/CAS/publish work holds a lock; runtime calls never do.
 func (s *Store) lockExecution(ctx context.Context, id string, operation func() error) error {
-	if !lowerHex(id, 32) {
+	if !randid.IsHex(id, 32) {
 		return ErrEvidenceUnavailable
 	}
 	return s.lockRecord(ctx, "execution", id, operation)
@@ -485,7 +474,7 @@ func (s *Store) lockExecution(ctx context.Context, id string, operation func() e
 // Approval review uses a separate bounded stripe set, so a human prompt never
 // holds an execution lock and publication cannot race another approval writer.
 func (s *Store) lockRecord(ctx context.Context, kind, id string, operation func() error) error {
-	if (kind != "execution" && kind != "approval") || (!lowerHex(id, 32) && !lowerHex(id, 64)) {
+	if (kind != "execution" && kind != "approval") || (!randid.IsHex(id, 32) && !randid.IsHex(id, 64)) {
 		return errors.New("invalid network record lock")
 	}
 	if ctx == nil {
@@ -716,7 +705,7 @@ func (e *Evidence) executionNames() (ids, invalid []string, err error) {
 			if !strings.HasPrefix(name, "execution-") || !strings.HasSuffix(name, ".json") {
 				continue
 			}
-			if id := strings.TrimSuffix(strings.TrimPrefix(name, "execution-"), ".json"); lowerHex(id, 32) {
+			if id := strings.TrimSuffix(strings.TrimPrefix(name, "execution-"), ".json"); randid.IsHex(id, 32) {
 				ids = append(ids, id)
 			} else {
 				invalid = append(invalid, name)

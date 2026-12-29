@@ -165,7 +165,7 @@ func (s *Store) ensureProjectAnchor(project, projectID string, allowTransition b
 
 func parseAnyProjectAnchorBody(body []byte) (string, string, error) {
 	lines := strings.Split(string(body), "\n")
-	if len(lines) != 4 || lines[0] != "coop-network-approval-v3" || !lowerHex(lines[1], 64) ||
+	if len(lines) != 4 || lines[0] != "coop-network-approval-v3" || !randid.IsHex(lines[1], 64) ||
 		lines[3] != "" || !projectAnchorRE.MatchString(lines[2]) {
 		return "", "", errors.New("reserved network approval marker does not have co:op's expected shape")
 	}

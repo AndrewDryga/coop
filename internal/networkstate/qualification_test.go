@@ -14,6 +14,7 @@ import (
 
 	"github.com/AndrewDryga/coop/internal/egress"
 	"github.com/AndrewDryga/coop/internal/networkview"
+	"github.com/AndrewDryga/coop/internal/randid"
 )
 
 const smokeDomain = "example.com"
@@ -268,7 +269,7 @@ func TestNetworkQualificationPublicationFailureReturnsNoAuthority(t *testing.T) 
 	wanted := errors.New("interrupted qualification publication")
 	smoke.store.afterPublish = func(name string) error {
 		id := strings.TrimSuffix(strings.TrimPrefix(name, "qualification-"), ".json")
-		if strings.HasPrefix(name, "qualification-") && lowerHex(id, 64) {
+		if strings.HasPrefix(name, "qualification-") && randid.IsHex(id, 64) {
 			return wanted
 		}
 		return nil

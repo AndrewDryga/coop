@@ -25,6 +25,7 @@ import (
 
 	"github.com/AndrewDryga/coop/internal/egress"
 	"github.com/AndrewDryga/coop/internal/networkview"
+	"github.com/AndrewDryga/coop/internal/randid"
 )
 
 const (
@@ -130,7 +131,7 @@ func (line NativeBrokerRequestLine) matchesPath(value string) bool {
 		return len(segment) == 36 && segment[8] == '-' && segment[13] == '-' && segment[18] == '-' && segment[23] == '-' &&
 			strings.Trim(strings.ReplaceAll(segment, "-", ""), "0123456789abcdef") == "" && strings.Count(segment, "-") == 4
 	case "sha1":
-		return lowerHex(segment, 40)
+		return randid.IsHex(segment, 40)
 	case "token":
 		return segment != "." && segment != ".." && strings.Trim(segment, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.") == ""
 	case "segments":
@@ -483,7 +484,7 @@ func NewNativeBroker(parent context.Context, binding NativeBrokerBinding, origin
 							return Failure("native_broker_pointer_invalid")
 						}
 						pointer := strings.TrimSpace(string(raw))
-						if !lowerHex(pointer, 40) {
+						if !randid.IsHex(pointer, 40) {
 							return Failure("native_broker_pointer_invalid")
 						}
 						b.recordPointer(host, line.SetsPointer, pointer)

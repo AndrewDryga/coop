@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/AndrewDryga/coop/internal/forkspace"
+	"github.com/AndrewDryga/coop/internal/randid"
 	"github.com/AndrewDryga/coop/internal/runtime"
 	"github.com/AndrewDryga/coop/internal/safefile"
 	"golang.org/x/sys/unix"
@@ -73,7 +74,7 @@ func (r workerDraftRecord) editsName() string {
 	if r.EditsID == "" {
 		return r.Name + "-edits"
 	}
-	if len(r.EditsID) != 16 || !lowerHex(r.EditsID) {
+	if !randid.IsHex(r.EditsID, 16) {
 		return ""
 	}
 	return r.Name + "-edits-" + r.EditsID
@@ -667,8 +668,8 @@ func (d *workerDraft) recoverWriters(ctx context.Context, rt runtime.Runtime, di
 // still leave private branches, ignored files or a stash. Keep these until
 // explicit fork removal. The caller holds the publication controller.
 func ArchiveWorker(parent string, id forkspace.Identity, assignment, name string) error {
-	if !forkspace.ValidGeneration(id.Generation) || len(assignment) != 32 || !lowerHex(assignment) ||
-		len(name) != len("checkout-")+8 || name[:len("checkout-")] != "checkout-" || !lowerHex(name[len("checkout-"):]) {
+	if !forkspace.ValidGeneration(id.Generation) || !randid.IsHex(assignment, 32) ||
+		!validCheckoutName(name) {
 		return errors.New("invalid completed worker identity")
 	}
 	state, err := forkspace.OpenStateRoot(parent, filepath.Join(forkspace.WorkerDraftKey(id), assignment), false)
@@ -849,7 +850,7 @@ func (g *GateCheckout) LocalReviewDeclined() (bool, error) {
 // RecoverLocalCompletion runs under the task's crash lock. Only a receipt
 // for that exact assignment permits retiring its active draft pointer.
 func RecoverLocalCompletion(repo string, ref forkspace.ExecutionTaskRef, received bool, matches func([]byte) bool) (bool, error) {
-	if len(ref.QueueID) != 32 || !lowerHex(ref.QueueID) || len(ref.TaskID) != 32 || !lowerHex(ref.TaskID) {
+	if !randid.IsHex(ref.QueueID, 32) || !randid.IsHex(ref.TaskID, 32) {
 		return false, errors.New("invalid local task identity")
 	}
 	state, err := forkspace.OpenStateRoot(repo, filepath.Join("local-workers", ref.QueueID, ref.TaskID), false)
@@ -877,7 +878,7 @@ func RecoverLocalCompletion(repo string, ref forkspace.ExecutionTaskRef, receive
 	}
 	var r workerDraftRecord
 	if err := json.Unmarshal(data, &r); err != nil || r.Version != 1 || r.Task != ref ||
-		len(r.Name) != len("checkout-")+8 || r.Name[:len("checkout-")] != "checkout-" || !lowerHex(r.Name[len("checkout-"):]) {
+		!validCheckoutName(r.Name) {
 		return false, errors.Join(errors.New("local worker identity changed"), err)
 	}
 	if len(r.Completion) == 0 {

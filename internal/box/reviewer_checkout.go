@@ -9,6 +9,7 @@ import (
 
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/forkspace"
+	"github.com/AndrewDryga/coop/internal/randid"
 	"github.com/AndrewDryga/coop/internal/runtime"
 	"github.com/AndrewDryga/coop/internal/ui"
 )
@@ -17,7 +18,7 @@ import (
 // has no assigned task, output channel or live source relay. Only commits
 // the host attributes to the reviewer are candidates for publication.
 func OpenLocalReviewer(ctx context.Context, cfg *config.Config, rt runtime.Runtime, repo, head, key string, queues, subjects []string) (*GateCheckout, error) {
-	if repo == "" || len(key) != 64 || !lowerHex(key) || len(queues) == 0 {
+	if repo == "" || !randid.IsHex(key, 64) || len(queues) == 0 {
 		return nil, ErrHostFilesChanged
 	}
 	for _, q := range queues {

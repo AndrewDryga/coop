@@ -12,6 +12,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/AndrewDryga/coop/internal/randid"
 )
 
 // The run index caches each retained run's project and start time, the two fields a listing selects
@@ -150,7 +152,7 @@ func (s *Store) loadRunIndex(key []byte) map[string]IndexedExecution {
 	}
 	entries := make(map[string]IndexedExecution, len(runs))
 	for _, run := range runs {
-		if _, seen := entries[run.ID]; seen || !lowerHex(run.ID, 32) || !filepath.IsAbs(run.Project) ||
+		if _, seen := entries[run.ID]; seen || !randid.IsHex(run.ID, 32) || !filepath.IsAbs(run.Project) ||
 			filepath.Clean(run.Project) != run.Project || run.StartedAt.IsZero() {
 			return nil
 		}

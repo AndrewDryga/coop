@@ -17,6 +17,7 @@ import (
 
 	"github.com/AndrewDryga/coop/internal/egress"
 	"github.com/AndrewDryga/coop/internal/networkview"
+	"github.com/AndrewDryga/coop/internal/randid"
 )
 
 // QualificationContract changes when the host preflight changes what it accepts.
@@ -227,7 +228,7 @@ func canonicalQualifiedClients(clients []QualifiedClient) ([]QualifiedClient, er
 
 func canonicalQualification(q Qualification) (Qualification, error) {
 	if q.Version != qualificationVersion || q.Contract != QualificationContract || q.CompletedAt.IsZero() ||
-		!lowerHex(q.SmokeRun, 32) {
+		!randid.IsHex(q.SmokeRun, 32) {
 		return Qualification{}, errors.New("a setup record on this host is unreadable — run 'coop net setup'")
 	}
 	var err error
@@ -248,7 +249,7 @@ func qualificationID(q Qualification) string {
 }
 
 func (s *Store) Qualification(id string) (Qualification, error) {
-	if !lowerHex(id, 64) {
+	if !randid.IsHex(id, 64) {
 		return Qualification{}, errors.New("that is not a setup record id")
 	}
 	if err := s.intactAuthority(); err != nil {
@@ -312,7 +313,7 @@ func (s *Store) qualifications(ctx context.Context, limit int) ([]Qualification,
 			continue
 		}
 		id, ok := strings.CutPrefix(base, "qualification-")
-		if !ok || !lowerHex(id, 64) {
+		if !ok || !randid.IsHex(id, 64) {
 			continue
 		}
 		// A record from an earlier enforcement contract or record version is not this host's
@@ -447,7 +448,7 @@ func (s *Store) RemoveSupersededQualifications(ctx context.Context, now time.Tim
 		for _, name := range all {
 			id, held := strings.CutPrefix(name, "qualification-held-")
 			id, named := strings.CutSuffix(id, ".json")
-			if held && named && lowerHex(id, 64) && !present[id] {
+			if held && named && randid.IsHex(id, 64) && !present[id] {
 				_, err := s.removeUnusedQualification(ctx, id, now, false)
 				failures = append(failures, err)
 			}

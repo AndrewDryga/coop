@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/AndrewDryga/coop/internal/egress"
+	"github.com/AndrewDryga/coop/internal/randid"
 	"github.com/AndrewDryga/coop/internal/safefile"
 )
 
@@ -154,7 +155,7 @@ const MaxNativeAccounts = 16
 func validateNativeRunConfig(config NativeRunConfig, runID string, origins []string) error {
 	// A run with no agent account still brokers its project secrets (coop run, coop shell).
 	if config.Version != 1 ||
-		!lowerHex(config.RunID, 32) || runID != "" && config.RunID != runID || len(config.Accounts) == 0 && len(config.Secrets) == 0 || len(config.Accounts) > 3+MaxNativeAccounts {
+		!randid.IsHex(config.RunID, 32) || runID != "" && config.RunID != runID || len(config.Accounts) == 0 && len(config.Secrets) == 0 || len(config.Accounts) > 3+MaxNativeAccounts {
 		return Failure("native_broker_configuration_invalid")
 	}
 	var seen []string
@@ -166,7 +167,7 @@ func validateNativeRunConfig(config NativeRunConfig, runID string, origins []str
 		accounts := byProvider[binding.Provider]
 		if binding.RunID != config.RunID || binding.Epoch == 0 || binding.Account == "" || files[account.SnapshotFile()] ||
 			accounts[binding.Account] || len(accounts) >= MaxNativeAccounts ||
-			(account.Slot != "" && (!lowerHex(account.Slot, 24) || account.Relay || accounts == nil)) ||
+			(account.Slot != "" && (!randid.IsHex(account.Slot, 24) || account.Relay || accounts == nil)) ||
 			binding.Provider == "" || strings.Trim(binding.Provider, "abcdefghijklmnopqrstuvwxyz") != "" || len(account.Origins) == 0 {
 			return Failure("native_broker_configuration_invalid")
 		}

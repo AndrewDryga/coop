@@ -86,7 +86,7 @@ func hostField(id, namespace string) string {
 }
 
 // isHostField reports whether field has hostField's shape.
-func isHostField(field string) bool { return len(field) == 24 && lowerHex(field) }
+func isHostField(field string) bool { return randid.IsHex(field, 24) }
 
 // readOrCreateHostID returns the id in the file at path, creating the file the first time. A new id
 // is written in full under a private name, then linked into place. The link fails when another coop
@@ -162,7 +162,7 @@ func readHostID(root *os.Root, name string) (string, error) {
 	}
 	var record hostIDRecord
 	if err := json.Unmarshal(data, &record); err != nil || record.Version != hostIDVersion ||
-		len(record.ID) != 32 || !lowerHex(record.ID) {
+		!randid.IsHex(record.ID, 32) {
 		return "", fmt.Errorf("%s holds no host id this co:op can read", path)
 	}
 	return record.ID, nil

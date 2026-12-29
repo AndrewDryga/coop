@@ -12,6 +12,7 @@ import (
 
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/forkspace"
+	"github.com/AndrewDryga/coop/internal/randid"
 	"github.com/AndrewDryga/coop/internal/runtime"
 	"github.com/AndrewDryga/coop/internal/shadowpath"
 	"golang.org/x/sys/unix"
@@ -310,7 +311,7 @@ func EditorReviewPending(repo, id string) bool {
 	if id == "" {
 		return false
 	}
-	if len(id) != 32 || !lowerHex(id) {
+	if !randid.IsHex(id, 32) {
 		return true
 	}
 	home, err := hostFilesHome(repo)

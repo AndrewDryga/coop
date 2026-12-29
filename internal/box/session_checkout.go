@@ -29,7 +29,7 @@ func SavedSessionCheckpoint(repo, key string) (SessionCheckpoint, error) {
 
 func readSavedSession(repo, key string) (SessionCheckpoint, *sessionBinding, error) {
 	var empty SessionCheckpoint
-	if len(key) != 32 || !lowerHex(key) {
+	if !randid.IsHex(key, 32) {
 		return empty, nil, errors.New("invalid session checkout key")
 	}
 	state, err := forkspace.OpenStateRoot(repo, filepath.Join("local-sessions", key), false)
@@ -141,7 +141,7 @@ func OpenSessionCheckout(cfg *config.Config, rt runtime.Runtime, spec RunSpec, c
 			return nil, RunSpec{}, checkpoint, err
 		}
 		checkpoint.Key, checkpoint.Base = randid.Hex(16), base.Head
-	} else if len(checkpoint.Key) != 32 || !lowerHex(checkpoint.Key) || checkpoint.Name == "" || checkpoint.Base != "" && !forkspace.ValidObjectID(checkpoint.Base) {
+	} else if !randid.IsHex(checkpoint.Key, 32) || checkpoint.Name == "" || checkpoint.Base != "" && !forkspace.ValidObjectID(checkpoint.Base) {
 		return nil, RunSpec{}, checkpoint, invalid
 	}
 	binding := &sessionBinding{Fork: fork, Folder: checkpoint.Base == "", Key: checkpoint.Key, Kind: spec.ActivityKind, Session: spec.ActivitySession, Queues: queues}

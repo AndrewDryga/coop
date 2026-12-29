@@ -43,7 +43,7 @@ func (r serviceRelay) volume() string {
 func privateSourceVolume(project, name string) bool {
 	key, ok := strings.CutPrefix(name, project+"-")
 	key, end := strings.CutSuffix(key, "_"+legacyWorkspaceVolume)
-	return ok && end && len(key) == 32 && lowerHex(key)
+	return ok && end && randid.IsHex(key, 32)
 }
 
 type serviceView struct {

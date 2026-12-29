@@ -5,6 +5,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/AndrewDryga/coop/internal/randid"
 )
 
 // BootInstant is an absolute nanosecond position on the qualified namespace's
@@ -53,7 +55,7 @@ func (d ClockDomain) Valid() bool {
 		return false
 	}
 	for i, size := range []int{8, 4, 4, 4, 12} {
-		if !lowerHex(parts[i], size) {
+		if !randid.IsHex(parts[i], size) {
 			return false
 		}
 	}

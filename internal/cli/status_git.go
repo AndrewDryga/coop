@@ -14,6 +14,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/box"
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/forkspace"
+	"github.com/AndrewDryga/coop/internal/randid"
 	"github.com/AndrewDryga/coop/internal/tasks"
 )
 
@@ -292,18 +293,16 @@ func loadClosingLog(repo string) closingAt {
 	data, err := os.ReadFile(file)
 	var saved savedClosingLog
 	if err != nil || json.Unmarshal(data, &saved) != nil || saved.Version != savedClosingVersion || saved.Repo != repo ||
-		len(saved.Head) < 40 || !lowerHex(saved.Head) || len(saved.Records) > closingCommitScan {
+		len(saved.Head) < 40 || !randid.IsHex(saved.Head, len(saved.Head)) || len(saved.Records) > closingCommitScan {
 		return closingAt{}
 	}
 	for _, record := range saved.Records { // these become git arguments
-		if len(record.Commit.SHA) != len(saved.Head) || !lowerHex(record.Commit.SHA) {
+		if !randid.IsHex(record.Commit.SHA, len(saved.Head)) {
 			return closingAt{}
 		}
 	}
 	return newClosingLog(saved.Head, saved.Records)
 }
-
-func lowerHex(s string) bool { return strings.Trim(s, "0123456789abcdef") == "" }
 
 // saveClosingLog keeps log for the next process and reports whether it did. Best effort: without it
 // the history is searched again. A shallow clone's log is not kept, since git fetch can add older commits below its head.

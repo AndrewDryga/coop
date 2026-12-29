@@ -146,7 +146,7 @@ func localGroups(repo string) ([]HostFilesReview, error) {
 	var failed error
 	for _, file := range files {
 		request := strings.TrimSuffix(strings.TrimPrefix(file.Name(), "local-"), ".json")
-		if len(request) != 32 || !lowerHex(request) || file.Name() != filepath.Base(localAnswerName(home, request)) {
+		if !randid.IsHex(request, 32) || file.Name() != filepath.Base(localAnswerName(home, request)) {
 			continue
 		}
 		d, err := readLocalDecision(home, request)
@@ -376,7 +376,7 @@ func (e *sourceEdits) readPublication() (localPublication, error) {
 	if err = json.Unmarshal(body, &p); err != nil {
 		return p, err
 	}
-	if p.Request != "" && (len(p.Request) != 32 || !lowerHex(p.Request)) {
+	if p.Request != "" && !randid.IsHex(p.Request, 32) {
 		return p, ErrHostFilesChanged
 	}
 	return p, nil

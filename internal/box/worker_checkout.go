@@ -8,6 +8,7 @@ import (
 
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/forkspace"
+	"github.com/AndrewDryga/coop/internal/randid"
 	"github.com/AndrewDryga/coop/internal/runtime"
 )
 
@@ -32,8 +33,7 @@ func workerForTask(spec RunSpec, ws string) (workerAssignment, bool) {
 	id := task.ID
 	if (spec.AssignedTask != "" && spec.AssignedTask != id) ||
 		!filepath.IsLocal(id) || id == "." || filepath.Base(id) != id ||
-		!lowerHex(task.QueueID) || !lowerHex(task.TaskID) || !lowerHex(task.Assignment) ||
-		len(task.QueueID) != 32 || len(task.TaskID) != 32 || len(task.Assignment) != 32 {
+		!randid.IsHex(task.QueueID, 32) || !randid.IsHex(task.TaskID, 32) || !randid.IsHex(task.Assignment, 32) {
 		return workerAssignment{}, false
 	}
 	dir := filepath.Join(ws, ".coop", "task-executions", spec.ForkGeneration, task.Assignment)
@@ -121,7 +121,7 @@ func openLocalWorker(cfg *config.Config, rt runtime.Runtime, spec RunSpec, head,
 		return nil, RunSpec{}, invalid
 	}
 	ref := *spec.ActivityTask
-	if ref.Assignment != "" || !lowerHex(ref.QueueID) || len(ref.QueueID) != 32 || !lowerHex(ref.TaskID) || len(ref.TaskID) != 32 ||
+	if ref.Assignment != "" || !randid.IsHex(ref.QueueID, 32) || !randid.IsHex(ref.TaskID, 32) ||
 		!filepath.IsLocal(ref.ID) || ref.ID == "." || filepath.Base(ref.ID) != ref.ID || (spec.AssignedTask != "" && spec.AssignedTask != ref.ID) {
 		return nil, RunSpec{}, invalid
 	}

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/AndrewDryga/coop/internal/egress"
+	"github.com/AndrewDryga/coop/internal/randid"
 )
 
 // ClosedSession is a controller session its session service proved closed or
@@ -35,7 +36,7 @@ func (e *Evidence) RemoveClosedSessions(ctx context.Context, sessions []ClosedSe
 	pending := map[string]ClosedSession{}
 	var failures []error
 	for _, closed := range sessions {
-		if err := closed.Job.Validate(); err != nil || !lowerHex(closed.Fingerprint, 64) {
+		if err := closed.Job.Validate(); err != nil || !randid.IsHex(closed.Fingerprint, 64) {
 			failures = append(failures, fmt.Errorf("closed session %q: invalid network identity", closed.Job.SessionID))
 			continue
 		}

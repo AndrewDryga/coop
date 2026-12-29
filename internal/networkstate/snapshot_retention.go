@@ -11,6 +11,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/AndrewDryga/coop/internal/egress"
+	"github.com/AndrewDryga/coop/internal/randid"
 )
 
 // Retention removes only the policy snapshots a launch admission created, and
@@ -139,7 +140,7 @@ func admittedFingerprint(name string) (string, bool) {
 		return "", false
 	}
 	fingerprint, found = strings.CutSuffix(fingerprint, ".json")
-	return fingerprint, found && lowerHex(fingerprint, 64)
+	return fingerprint, found && randid.IsHex(fingerprint, 64)
 }
 
 // removeUnusedSnapshot looks once more under the snapshot lock, where nothing can

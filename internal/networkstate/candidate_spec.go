@@ -4,6 +4,8 @@ import (
 	"errors"
 	"slices"
 	"strings"
+
+	"github.com/AndrewDryga/coop/internal/randid"
 )
 
 // RuntimeBinding is owner-private qualification identity, not a public runtime
@@ -67,7 +69,7 @@ func EqualRuntimeBinding(a, b RuntimeBinding) bool {
 }
 
 func imageDigest(value string) bool {
-	return strings.HasPrefix(value, "sha256:") && lowerHex(strings.TrimPrefix(value, "sha256:"), 64)
+	return strings.HasPrefix(value, "sha256:") && randid.IsHex(strings.TrimPrefix(value, "sha256:"), 64)
 }
 
 func pinnedBase(value string) bool {
@@ -83,7 +85,7 @@ func canonicalCandidate(spec CandidateSpec) (CandidateSpec, error) {
 		return CandidateSpec{}, err
 	}
 	if !imageDigest(spec.ClientImage) || !imageDigest(spec.GatewayImage) || spec.ClientImage == spec.GatewayImage ||
-		!lowerHex(spec.ClientDefinition, 64) || !lowerHex(spec.ClientClosure, 64) || !lowerHex(spec.GatewaySource, 64) ||
+		!randid.IsHex(spec.ClientDefinition, 64) || !randid.IsHex(spec.ClientClosure, 64) || !randid.IsHex(spec.GatewaySource, 64) ||
 		spec.Libc != "glibc" || !pinnedBase(spec.NodeBase) || !pinnedBase(spec.GoBase) {
 		return CandidateSpec{}, errors.New("network candidate requires an exact constructed image pair and closure")
 	}

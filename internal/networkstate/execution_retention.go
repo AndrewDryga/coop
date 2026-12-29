@@ -5,6 +5,8 @@ import (
 	"errors"
 	"strings"
 	"time"
+
+	"github.com/AndrewDryga/coop/internal/randid"
 )
 
 // ExecutionRetention is how long a finished run's record is kept after the run
@@ -32,7 +34,7 @@ func (s ExecutionSummary) Expired(now time.Time) bool {
 // for its session service to remove.
 func editorSession(id string) bool {
 	supervisor, found := strings.CutPrefix(id, "acp-")
-	return found && lowerHex(supervisor, 16)
+	return found && randid.IsHex(supervisor, 16)
 }
 
 // Expired names the listed runs retention may remove: each one Expired allows,

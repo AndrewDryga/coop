@@ -14,6 +14,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/egress"
 	"github.com/AndrewDryga/coop/internal/fsidentity"
 	"github.com/AndrewDryga/coop/internal/project"
+	"github.com/AndrewDryga/coop/internal/randid"
 )
 
 var ErrApprovalChanged = errors.New("the request changed while you were reviewing it — run 'coop approve' again")
@@ -195,7 +196,7 @@ func copyApproval(value *Approval) *Approval {
 // caller passes back the exact rules it displayed plus the review digest, and
 // a changed pending request or stored approval fails with ErrApprovalChanged.
 func (s *Store) Approve(ctx context.Context, project string, mode egress.Mode, requests []egress.Rule, bundles []egress.Bundle, services map[string]string, secrets project.Secrets, ssh []SSHGrant, digest string) error {
-	if !lowerHex(digest, 64) {
+	if !randid.IsHex(digest, 64) {
 		return errors.New("network approval requires the digest of a current review")
 	}
 	review, selected, err := s.reviewApproval(project, mode, requests, bundles, services, secrets, ssh, false)
@@ -318,7 +319,7 @@ func approvedServices(rules []egress.Rule, digests map[string]string) (map[strin
 		}
 		hasServiceRule = true
 		digest := digests[name]
-		if !lowerHex(digest, 64) {
+		if !randid.IsHex(digest, 64) {
 			return nil, errors.New("approving the Compose service " + name + " requires the digest of its reviewed definition")
 		}
 	}
@@ -327,7 +328,7 @@ func approvedServices(rules []egress.Rule, digests map[string]string) (map[strin
 	}
 	out := make(map[string]string, len(digests))
 	for name, digest := range digests {
-		if !lowerHex(digest, 64) {
+		if !randid.IsHex(digest, 64) {
 			return nil, errors.New("approving the Compose service " + name + " requires the digest of its reviewed definition")
 		}
 		out[name] = digest

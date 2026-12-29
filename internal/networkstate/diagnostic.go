@@ -10,6 +10,7 @@ import (
 
 	"github.com/AndrewDryga/coop/internal/egress"
 	"github.com/AndrewDryga/coop/internal/networkview"
+	"github.com/AndrewDryga/coop/internal/randid"
 )
 
 const retainedIntegrity = "retained-evidence-only"
@@ -240,7 +241,7 @@ func (e *Evidence) recordedPolicy(record Execution) (egress.Snapshot, error) {
 }
 
 func (e *Evidence) Explain(runID, eventID string, exportDestinations bool) (EventExplanation, error) {
-	if !lowerHex(eventID, 32) {
+	if !randid.IsHex(eventID, 32) {
 		return EventExplanation{}, errors.New("invalid network evidence id")
 	}
 	record, err := e.Execution(runID)
@@ -285,7 +286,7 @@ func (e *Evidence) Explain(runID, eventID string, exportDestinations bool) (Even
 
 func validateDiagnosticDenial(d networkview.Denial, fingerprint string) error {
 	bad := errors.New("invalid retained network decision")
-	if d.Sequence == 0 || d.At.IsZero() || d.DestinationID != "" && !lowerHex(d.DestinationID, 32) {
+	if d.Sequence == 0 || d.At.IsZero() || d.DestinationID != "" && !randid.IsHex(d.DestinationID, 32) {
 		return bad
 	}
 	// The client's own port is a source inside the box, not a destination, so it is
@@ -344,7 +345,7 @@ func validateDiagnosticDenial(d networkview.Denial, fingerprint string) error {
 		}
 		expected := egress.Rule{To: egress.Destination{Domain: d.Name}, Protocol: "tls", Ports: []int{*d.Port}}
 		if d.Source != "guard" || d.Kind != "tls_denied" || d.Reason != "unapproved_name" || d.Name == "" ||
-			!lowerHex(c.ID, 32) || c.EvidenceID != d.ID || c.PolicyFingerprint != fingerprint || c.AppliesTo != "next_run" || !equalJSON(c.Rule, expected) {
+			!randid.IsHex(c.ID, 32) || c.EvidenceID != d.ID || c.PolicyFingerprint != fingerprint || c.AppliesTo != "next_run" || !equalJSON(c.Rule, expected) {
 			return bad
 		}
 	}

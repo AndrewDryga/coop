@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/AndrewDryga/coop/internal/egress"
+	"github.com/AndrewDryga/coop/internal/randid"
 )
 
 // approve is the ordinary host sequence: review the diff, then commit exactly
@@ -59,7 +60,7 @@ func TestApprovalReviewPublishesOnlyReviewedRules(t *testing.T) {
 	requests := []egress.Rule{rule("reviewed.example.com")}
 	before := inventory(t, s)
 	review, err := s.ReviewApproval(project, egress.Filtered, requests, nil, nil, nil, nil)
-	if err != nil || review.Before != nil || review.After == nil || !lowerHex(review.Digest, 64) {
+	if err != nil || review.Before != nil || review.After == nil || !randid.IsHex(review.Digest, 64) {
 		t.Fatal(review, err)
 	}
 	afterReview := inventory(t, s)

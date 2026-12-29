@@ -15,6 +15,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/networkgateway"
 	"github.com/AndrewDryga/coop/internal/networkstate"
 	"github.com/AndrewDryga/coop/internal/project"
+	"github.com/AndrewDryga/coop/internal/randid"
 )
 
 const fixtureSecret = "ghp_fixture_real_value_42"
@@ -222,7 +223,7 @@ func TestAttachProjectSecretsStartsABrokerForARunWithoutAnAccount(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if run == nil || len(run.accounts) != 0 || len(run.secrets) != 1 || !lowerHex(run.runID) || len(run.runID) != 32 || run.filtered {
+	if run == nil || len(run.accounts) != 0 || len(run.secrets) != 1 || !randid.IsHex(run.runID, 32) || run.filtered {
 		t.Fatalf("secrets-only run = %+v", run)
 	}
 	if run, _, err := attachProjectSecrets(l.cfg, RunSpec{Repo: l.repo, Login: true}, l.project, l.repo); err != nil || run != nil {

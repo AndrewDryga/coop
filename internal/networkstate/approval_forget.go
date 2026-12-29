@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"os"
 	"strings"
+
+	"github.com/AndrewDryga/coop/internal/randid"
 )
 
 // ApprovalRecord is one remembered approval and the id it is filed under. It is
@@ -71,7 +73,7 @@ func (s *Store) ApprovalAt(project string) (ApprovalRecord, error) {
 // launch with no approval asks for one. What it must never do is report success
 // for a record it could not locate, so removal is proven, not assumed.
 func (s *Store) Forget(ctx context.Context, record ApprovalRecord) (bool, error) {
-	if !lowerHex(record.ID, 64) {
+	if !randid.IsHex(record.ID, 64) {
 		return false, errors.New("forgetting a network approval needs the record it was read from")
 	}
 	if err := s.intactAuthority(); err != nil {

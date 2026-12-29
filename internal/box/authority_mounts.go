@@ -15,6 +15,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/fsidentity"
 	"github.com/AndrewDryga/coop/internal/networkstate"
+	"github.com/AndrewDryga/coop/internal/randid"
 	"github.com/AndrewDryga/coop/internal/runtime"
 )
 
@@ -196,8 +197,8 @@ func allowControllerJobSources(cfg *config.Config, spec RunSpec, stateRoot strin
 		return err
 	}
 	parts := strings.Split(rel, string(filepath.Separator))
-	if len(parts) != 2 || len(parts[0]) != 64 || parts[1] != "repository" ||
-		!lowerHex(parts[0]) || spec.Repo != forkspace.Workspace(sourceRepo, spec.ForkName) {
+	if len(parts) != 2 || !randid.IsHex(parts[0], 64) || parts[1] != "repository" ||
+		spec.Repo != forkspace.Workspace(sourceRepo, spec.ForkName) {
 		return nil
 	}
 	if err := validateGeneratedSessionSource(sourceStateRoot, spec.Repo); err != nil {
@@ -251,15 +252,6 @@ func validateGeneratedSessionSource(root, source string) error {
 		}
 	}
 	return nil
-}
-
-func lowerHex(value string) bool {
-	for _, digit := range value {
-		if digit < '0' || digit > '9' && digit < 'a' || digit > 'f' {
-			return false
-		}
-	}
-	return true
 }
 
 func remoteSessionStateRoot(cfg *config.Config, spec RunSpec) string {

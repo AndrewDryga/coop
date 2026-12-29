@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/AndrewDryga/coop/internal/randid"
 )
 
 const MaxEnvoyEventBytes = 1024
@@ -167,7 +169,7 @@ func parseEnvoyEvent(data []byte) (EnvoyEvent, error) {
 	}
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
-	if decoder.Decode(&raw) != nil || decoder.Decode(new(any)) != io.EOF || !lowerHex(raw.FlowID, 32) {
+	if decoder.Decode(&raw) != nil || decoder.Decode(new(any)) != io.EOF || !randid.IsHex(raw.FlowID, 32) {
 		return EnvoyEvent{}, Failure("observation_invalid")
 	}
 	if _, err := decimal(raw.ConnectionID); err != nil || raw.ConnectionID == "-" {
