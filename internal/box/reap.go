@@ -516,7 +516,7 @@ func tempEntryMounted(path string, mounted map[string]runtime.MountHolder) (runt
 	for source, holder := range mounted {
 		source = filepath.Clean(source)
 		rel, err := filepath.Rel(path, source)
-		if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		if err == nil && filepath.IsLocal(rel) {
 			return holder, true
 		}
 	}

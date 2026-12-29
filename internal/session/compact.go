@@ -239,7 +239,7 @@ func validateBackupPath(root, backupPath string) (string, error) {
 
 func pathWithin(root, path string) bool {
 	relative, err := filepath.Rel(root, path)
-	return err == nil && relative != ".." && !strings.HasPrefix(relative, ".."+string(filepath.Separator))
+	return err == nil && filepath.IsLocal(relative)
 }
 
 func backupSQLiteDatabase(ctx context.Context, db *sql.DB, path string, sourceVersion int) (err error) {

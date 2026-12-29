@@ -198,7 +198,7 @@ func repoBindSpelling(composeDir, repo, realRepo, real string) (spelling string,
 	if err != nil {
 		return path, true // no relative form; the path under the repo is spelled inside it too
 	}
-	if spelling != "." && spelling != ".." && !strings.HasPrefix(spelling, ".."+string(filepath.Separator)) {
+	if spelling != "." && filepath.IsLocal(spelling) {
 		spelling = "." + string(filepath.Separator) + spelling
 	}
 	return spelling, true

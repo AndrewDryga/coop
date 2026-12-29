@@ -183,7 +183,7 @@ func canonicalPath(path string) (string, error) {
 
 func contains(root, path string) bool {
 	rel, err := filepath.Rel(root, path)
-	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+	return err == nil && filepath.IsLocal(rel)
 }
 
 func privateInfo(info os.FileInfo, dir bool) error {

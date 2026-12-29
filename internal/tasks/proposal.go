@@ -157,7 +157,7 @@ func ensureRealSubroot(base *os.Root, rel string, mode os.FileMode) (*os.Root, e
 
 func realSubroot(base *os.Root, rel string, create bool, mode os.FileMode) (*os.Root, error) {
 	rel = filepath.Clean(rel)
-	if filepath.IsAbs(rel) || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+	if !filepath.IsLocal(rel) {
 		return nil, errors.New("rooted task path escapes its workspace")
 	}
 	if rel == "." {

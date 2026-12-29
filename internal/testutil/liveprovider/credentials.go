@@ -603,7 +603,7 @@ func canonicalSourcePath(root, path string) (string, string, error) {
 		return "", "", err
 	}
 	rel, err := filepath.Rel(cleanRoot, cleanPath)
-	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+	if err != nil || rel == "." || !filepath.IsLocal(rel) {
 		return "", "", errors.New("source path is outside root")
 	}
 	canonicalRoot, err := filepath.EvalSymlinks(cleanRoot)

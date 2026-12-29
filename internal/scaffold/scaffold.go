@@ -487,7 +487,7 @@ func repoRelativePath(repo, dest string) (string, error) {
 		return "", fmt.Errorf("resolve scaffold path %s: %w", dest, err)
 	}
 	rel, err := filepath.Rel(repoAbs, destAbs)
-	if err != nil || rel == "." || rel == ".." || filepath.IsAbs(rel) || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+	if err != nil || rel == "." || !filepath.IsLocal(rel) {
 		return "", fmt.Errorf("scaffold path %s is not a file inside %s", dest, repo)
 	}
 	return rel, nil

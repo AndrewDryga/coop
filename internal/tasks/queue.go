@@ -281,7 +281,7 @@ func TaskQueues(cfg *config.Config, repo string, flags []string) ([]string, erro
 			rel = r
 		}
 		rel = filepath.Clean(rel)
-		if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		if !filepath.IsLocal(rel) {
 			return nil, queueOutsideRepo(g, len(flags) > 0)
 		}
 		rels = append(rels, rel)

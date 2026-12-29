@@ -1015,7 +1015,7 @@ func within(dir, path string) bool {
 		dirs = append(dirs, resolved)
 	}
 	for _, d := range dirs {
-		if rel, err := filepath.Rel(d, path); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		if rel, err := filepath.Rel(d, path); err == nil && filepath.IsLocal(rel) {
 			return true
 		}
 	}

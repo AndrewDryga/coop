@@ -290,7 +290,7 @@ func (plan *shadowPlan) walkAround(gap *folderGap, repo, composeFile string, dat
 				return nil, nil, nil, err
 			}
 			rel, err := filepath.Rel(realRepo, real)
-			if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			if err != nil || !filepath.IsLocal(rel) {
 				continue // validated binds never leave the repo; a stray one is not ours to project
 			}
 			info, err := os.Stat(real)

@@ -144,7 +144,7 @@ func snapshotSymlink(root, path, target string) error {
 		return err
 	}
 	rel, err := filepath.Rel(root, resolved)
-	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+	if err != nil || !filepath.IsLocal(rel) {
 		return fmt.Errorf("symlink resolves outside the workspace")
 	}
 	return os.Symlink(dest, target)

@@ -3369,7 +3369,7 @@ func removePrivateSessionState(stateRoot, sessionID string) error {
 func removePrivateSessionDir(root, sessionID string) error {
 	path := filepath.Join(root, sessionID)
 	rel, err := filepath.Rel(root, path)
-	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+	if err != nil || !filepath.IsLocal(rel) {
 		return &session.Error{Code: session.CodeInvalidRequest, Detail: "private session state escaped its root"}
 	}
 	info, err := os.Lstat(path)

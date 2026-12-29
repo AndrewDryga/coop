@@ -3628,7 +3628,7 @@ func displayPath(abs string) string {
 // relativeTo reports path relative to base, and whether it actually sits beneath it.
 func relativeTo(base, path string) (string, bool) {
 	rel, err := filepath.Rel(base, path)
-	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+	if err != nil || !filepath.IsLocal(rel) {
 		return "", false
 	}
 	return rel, true

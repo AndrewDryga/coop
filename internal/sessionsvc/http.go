@@ -2038,7 +2038,7 @@ func ListenSocket(stateRoot, socketPath string) (net.Listener, func(), error) {
 		return nil, nil, err
 	}
 	rel, err := filepath.Rel(root, socketPath)
-	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+	if err != nil || !filepath.IsLocal(rel) {
 		return nil, nil, errors.New("session socket must be contained beneath the state root")
 	}
 	if err := ensureSessionPrivatePath(root, filepath.Dir(socketPath)); err != nil {
@@ -2103,7 +2103,7 @@ func ensureSessionPrivatePath(root, target string) error {
 		return err
 	}
 	rel, err := filepath.Rel(root, target)
-	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+	if err != nil || !filepath.IsLocal(rel) {
 		return errors.New("session socket parent escaped state root")
 	}
 	parts := []string{}

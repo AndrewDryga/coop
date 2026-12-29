@@ -610,5 +610,5 @@ func fixtureMountPlan(options []string) (map[string]runtime.DockerMount, error) 
 
 func pathContains(root, path string) bool {
 	rel, err := filepath.Rel(root, path)
-	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+	return err == nil && filepath.IsLocal(rel)
 }

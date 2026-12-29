@@ -2049,7 +2049,7 @@ func validArtifactName(value string) bool {
 
 func sameOrBelow(path, root string) bool {
 	rel, err := filepath.Rel(root, path)
-	return err == nil && (rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))))
+	return err == nil && filepath.IsLocal(rel)
 }
 
 func ensurePrivateDirectory(path string) error {

@@ -149,7 +149,7 @@ func (a *app) contextScope(repo string, p *project.Project, paths []string, chan
 	// rejected, and nothing may escape the repo.
 	for _, arg := range paths {
 		clean := filepath.Clean(arg)
-		if filepath.IsAbs(arg) || clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
+		if !filepath.IsLocal(clean) {
 			return nil, &ui.UsageError{
 				Headline: fmt.Sprintf("Invalid path %q for %q", arg, "coop context"),
 				Cause:    "Use a path inside the repository, relative to its root.",

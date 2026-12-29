@@ -263,7 +263,7 @@ func (s *Suite) relPath(field, p string) error {
 	if clean == "." {
 		return fmt.Errorf("%s %q is the suite directory itself; name a subdirectory or file", field, p)
 	}
-	if clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
+	if !filepath.IsLocal(clean) {
 		return fmt.Errorf("%s %q escapes the suite directory with '..'", field, p)
 	}
 	if err := refuseSymlink(field, s.Dir, filepath.Join(s.Dir, clean)); err != nil {

@@ -5,7 +5,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/AndrewDryga/coop/internal/testutil/procharness"
 )
@@ -56,7 +55,7 @@ func CopyRegularTree(sourceRoot, source, destination string, maxBytes int64) err
 			return errors.New("inspect regular tree source")
 		}
 		relative, err := filepath.Rel(canonicalSource, path)
-		if err != nil || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
+		if err != nil || !filepath.IsLocal(relative) {
 			return errors.New("regular tree entry escapes its source")
 		}
 		if entry.Type()&os.ModeSymlink != 0 {

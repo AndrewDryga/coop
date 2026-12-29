@@ -154,7 +154,7 @@ type bulkMeasure struct {
 func taskFolderBulk(top, taskDir string) bulkMeasure {
 	var m bulkMeasure
 	rel, err := filepath.Rel(top, taskDir)
-	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+	if err != nil || rel == "." || !filepath.IsLocal(rel) {
 		return m
 	}
 	fd, err := unix.Open(top, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC|unix.O_NONBLOCK, 0)

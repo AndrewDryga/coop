@@ -306,7 +306,7 @@ func appendSnapshotProblem(snapshot *ProjectSnapshot, scope string, err error) {
 
 func queueSnapshotLabel(repo, root string) string {
 	label, err := filepath.Rel(repo, root)
-	if err != nil || label == "." || label == ".." || strings.HasPrefix(label, ".."+string(filepath.Separator)) {
+	if err != nil || label == "." || !filepath.IsLocal(label) {
 		return root
 	}
 	return label

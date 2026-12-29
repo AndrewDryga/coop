@@ -474,7 +474,7 @@ func Parse(data []byte) (*Project, error) {
 	members := p.Subprojects[:0]
 	for _, sub := range p.Subprojects {
 		clean := filepath.Clean(sub)
-		if clean == "." || clean == ".." || filepath.IsAbs(clean) || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
+		if clean == "." || !filepath.IsLocal(clean) {
 			return nil, fmt.Errorf("%s: subproject %q must be a relative path inside the repo", File, sub)
 		}
 		if !slices.Contains(members, clean) { // "api" and "./api" are one queue, listed and counted once
@@ -484,14 +484,14 @@ func Parse(data []byte) (*Project, error) {
 	p.Subprojects = members
 	for i, path := range p.Services.RequireRealFiles {
 		clean := filepath.Clean(path)
-		if path == "" || filepath.IsAbs(clean) || clean == "." || clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
+		if path == "" || clean == "." || !filepath.IsLocal(clean) {
 			return nil, fmt.Errorf("%s: services.require_real_files %q must be a relative path inside the repo", File, path)
 		}
 		p.Services.RequireRealFiles[i] = filepath.ToSlash(clean)
 	}
 	for i, path := range p.GateSources {
 		clean := filepath.Clean(path)
-		if path == "" || filepath.IsAbs(clean) || clean == "." || clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
+		if path == "" || clean == "." || !filepath.IsLocal(clean) {
 			return nil, fmt.Errorf("%s: gate_sources[%d] %q must be an exact relative path inside the repo", File, i, path)
 		}
 		p.GateSources[i] = filepath.ToSlash(clean)
@@ -559,7 +559,7 @@ func Parse(data []byte) (*Project, error) {
 		r := &p.Context.Routes[i]
 		for j, inc := range r.Include {
 			clean := filepath.Clean(inc)
-			if inc == "" || filepath.IsAbs(clean) || clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
+			if inc == "" || !filepath.IsLocal(clean) {
 				return nil, fmt.Errorf("%s: context.routes[%d].include %q must be a relative path inside the repo", File, i, inc)
 			}
 			r.Include[j] = clean
@@ -803,7 +803,7 @@ func projectRelPath(field, val string) (string, error) {
 		return "", nil
 	}
 	clean := filepath.Clean(val)
-	if filepath.IsAbs(clean) || clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
+	if !filepath.IsLocal(clean) {
 		return "", fmt.Errorf("%s: %s %q must be a relative path inside the repo", File, field, val)
 	}
 	return clean, nil

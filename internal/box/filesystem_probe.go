@@ -4,7 +4,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/AndrewDryga/coop/internal/fsfilter"
 )
@@ -70,7 +69,7 @@ func nonoverlappingFilesystemRoots(roots []string) error {
 		for _, other := range roots[:i] {
 			for _, pair := range [][2]string{{root, other}, {other, root}} {
 				rel, err := filepath.Rel(pair[0], pair[1])
-				if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+				if err == nil && filepath.IsLocal(rel) {
 					return errors.New("overlapping filesystem roots need one inherited policy")
 				}
 			}

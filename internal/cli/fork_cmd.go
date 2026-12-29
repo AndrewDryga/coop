@@ -1657,7 +1657,7 @@ func sessionOutputMountArgs(workspace, workdir string) ([]string, string, error)
 func pathsOverlap(left, right string) bool {
 	contains := func(root, path string) bool {
 		rel, err := filepath.Rel(root, path)
-		return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+		return err == nil && filepath.IsLocal(rel)
 	}
 	return contains(left, right) || contains(right, left)
 }
@@ -2587,7 +2587,7 @@ func blockedForkAssignments(assignments []tasks.LocatedForkAssignment) []tasks.L
 func queuesInsideProject(repo string, queues []string) bool {
 	for _, queue := range queues {
 		rel, err := box.RepoRelative(repo, queue)
-		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		if err != nil || !filepath.IsLocal(rel) {
 			return false
 		}
 	}

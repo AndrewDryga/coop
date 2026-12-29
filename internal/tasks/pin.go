@@ -5,7 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"sync"
 )
 
@@ -74,7 +73,7 @@ func PinQueues(top string, roots []string) (release func(), err error) {
 // pathBelow returns path relative to dir when dir holds it ("." for dir itself).
 func pathBelow(dir, path string) (string, bool) {
 	rel, err := filepath.Rel(dir, path)
-	if err != nil || filepath.IsAbs(rel) || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+	if err != nil || !filepath.IsLocal(rel) {
 		return "", false
 	}
 	return rel, true

@@ -1139,7 +1139,7 @@ func repoRel(root, p string) (rel string, inside bool) {
 		return p, true
 	}
 	r, err := filepath.Rel(root, p)
-	if err != nil || r == ".." || strings.HasPrefix(r, ".."+string(filepath.Separator)) {
+	if err != nil || !filepath.IsLocal(r) {
 		return p, false // escapes the repo tree
 	}
 	return r, true

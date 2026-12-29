@@ -3992,7 +3992,7 @@ func snapshotRepositoryPaths(ctx context.Context, repo, workdir string, paths []
 			return fail(fmt.Errorf("resolve read-only repository path %q: %w", path, err))
 		}
 		rel, err := filepath.Rel(repoAbs, pathAbs)
-		if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		if err != nil || rel == "." || !filepath.IsLocal(rel) {
 			return fail(fmt.Errorf("read-only repository path %q is not a real descendant of %q", path, repo))
 		}
 		if seen[rel] {
@@ -4022,7 +4022,7 @@ func snapshotRepositoryPaths(ctx context.Context, repo, workdir string, paths []
 			return fail(fmt.Errorf("resolve read-only repository path %q: %w", path, err))
 		}
 		resolvedRel, err := filepath.Rel(repoResolved, resolved)
-		if err != nil || resolvedRel == ".." || strings.HasPrefix(resolvedRel, ".."+string(filepath.Separator)) ||
+		if err != nil || !filepath.IsLocal(resolvedRel) ||
 			filepath.Clean(filepath.Join(repoResolved, rel)) != resolved {
 			return fail(fmt.Errorf("read-only repository path %q escapes through a symlink", path))
 		}

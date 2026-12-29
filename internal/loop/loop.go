@@ -254,7 +254,7 @@ func (c *Control) Run(spec RunSpec) (exit int, result error) {
 		proposalRoot := c.proposalOutboxPath(repo)
 		rel, relErr := filepath.Rel(repo, proposalRoot)
 		info, statErr := os.Lstat(proposalRoot)
-		if relErr != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) ||
+		if relErr != nil || !filepath.IsLocal(rel) ||
 			statErr != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
 			return 1, errors.Join(relErr, statErr, errors.New("fork task proposal outbox is outside the checkout or not a real directory"))
 		}

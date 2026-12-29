@@ -163,7 +163,7 @@ func CanonicalUnderRoot(root, path string) (string, error) {
 	}
 	clean := filepath.Clean(path)
 	rel, err := filepath.Rel(canonicalRoot, clean)
-	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+	if err != nil || !filepath.IsLocal(rel) {
 		return "", fmt.Errorf("path %q escapes fixture root %q", path, canonicalRoot)
 	}
 	current := canonicalRoot
@@ -198,7 +198,7 @@ func OpenRegularFile(root, path string, flag int) (*os.File, error) {
 		return nil, fmt.Errorf("resolve root: %w", err)
 	}
 	rel, err := filepath.Rel(canonicalRoot, clean)
-	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+	if err != nil || rel == "." || !filepath.IsLocal(rel) {
 		return nil, fmt.Errorf("control file %q is not beneath root %q", path, canonicalRoot)
 	}
 	r, err := os.OpenRoot(canonicalRoot)

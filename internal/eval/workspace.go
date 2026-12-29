@@ -153,7 +153,7 @@ func copySymlink(root, path, target string) error {
 		return fmt.Errorf("fixture symlink %q does not resolve inside the fixture: %w", path, err)
 	}
 	rel, err := filepath.Rel(root, resolved)
-	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+	if err != nil || !filepath.IsLocal(rel) {
 		return fmt.Errorf("fixture symlink %q resolves outside the fixture; refusing to carry it into the trial", path)
 	}
 	return os.Symlink(dest, target)

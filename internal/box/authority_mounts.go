@@ -229,7 +229,7 @@ func allowControllerJobSources(cfg *config.Config, spec RunSpec, stateRoot strin
 
 func validateGeneratedSessionSource(root, source string) error {
 	rel, err := filepath.Rel(root, source)
-	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+	if err != nil || rel == "." || !filepath.IsLocal(rel) {
 		return errors.New("controller job mount is outside session state")
 	}
 	parts := strings.Split(rel, string(filepath.Separator))
@@ -649,7 +649,7 @@ func evalSourceParts(root, source string) ([]string, bool) {
 		return nil, false
 	}
 	rel, err := filepath.Rel(root, source)
-	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+	if err != nil || rel == "." || !filepath.IsLocal(rel) {
 		return nil, false
 	}
 	return strings.Split(rel, string(filepath.Separator)), true
@@ -1060,7 +1060,7 @@ func (seen *mountObservations) contains(root, path string) (contains, exact bool
 
 func pathContains(root, path string) bool {
 	rel, err := filepath.Rel(root, path)
-	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+	return err == nil && filepath.IsLocal(rel)
 }
 
 func parseAuthorityMountPlan(options []string) (authorityMountPlan, error) {
