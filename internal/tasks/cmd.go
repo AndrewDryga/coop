@@ -4288,6 +4288,9 @@ func inProgressMarker(t Item) string {
 	lease := observeTaskLease(t, time.Now())
 	if rec, owned, err := ReadTaskClaim(root, t.ID); err == nil && owned {
 		if rec.Kind == TaskOwnerHuman && rec.ActorPID != 0 && !ownerProcessLive(rec) {
+			if n := len(t.Subtasks); n > 0 && t.doneSubtasks() == n && len(CommitsForTask(root, "", t.ID)) > 0 {
+				return "⚠ Owner process has stopped · Work is committed · close it: coop tasks done " + ui.SafeInline(t.ID)
+			}
 			return "⚠ Owner process has stopped"
 		}
 		if lease.State != leaseUnleased {
