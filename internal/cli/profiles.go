@@ -115,7 +115,7 @@ func (a *app) cmdCredentials(args []string) (int, error) {
 			fmt.Println()
 			fmt.Printf("  %s\n", pal.Yellow(fmt.Sprintf("⚠ Default account %q is missing", block.missingDefault)))
 			fmt.Println()
-			fmt.Printf("      Choose a default: %s\n", pal.Cyan(fmt.Sprintf("coop credentials %s %s default", block.agent, block.rows[0].profile)))
+			fmt.Printf("      Choose a default: %s\n", pal.Cyan(agents.CredentialsCommand(block.agent, block.rows[0].profile, "default")))
 		}
 		// The block ends with the failure the way coop usage reports it: the warning, then the
 		// first cause (a path and a reason) undimmed beneath it, unwrapped so the path copies whole.
@@ -253,20 +253,20 @@ func (a *app) profilePath(agent, profile string, rest []string) (int, error) {
 		return a.accountTransfer(agent, profile, rest[0])
 	case "default":
 		if len(rest) > 1 {
-			return 2, ui.UnexpectedArgument(rest[1], "coop credentials", fmt.Sprintf("coop credentials %s %s default", agent, profile))
+			return 2, ui.UnexpectedArgument(rest[1], "coop credentials", agents.CredentialsCommand(agent, profile, "default"))
 		}
 		return a.setProfileDefault(agent, profile)
 	case "rm":
 		for _, x := range rest[1:] { // only --yes may follow rm here; anything else is a mistake
 			if x != "-y" && x != "--yes" {
-				return 2, extraArgErr(x, "coop credentials", fmt.Sprintf("coop credentials %s %s rm [--yes]", agent, profile), []string{"--yes", "-y"})
+				return 2, extraArgErr(x, "coop credentials", agents.CredentialsCommand(agent, profile, "rm [--yes]"), []string{"--yes", "-y"})
 			}
 		}
 		return a.removeProfile(agent, profile, ui.HasYes(rest))
 	default:
 		suggestion := ""
 		if guess, ok := nearestCommand(rest[0], []string{"default", "rm", "export", "import"}); ok {
-			suggestion = fmt.Sprintf("coop credentials %s %s %s", agent, profile, guess)
+			suggestion = agents.CredentialsCommand(agent, profile, guess)
 		}
 		return 2, ui.UnknownValue("action", rest[0], "coop credentials",
 			"Choose default, rm, export or import.", suggestion)
@@ -320,22 +320,21 @@ func (a *app) showProfile(agent, profile string) (int, error) {
 		fmt.Printf("%s uses %s by default.\n\n", name, profile)
 	}
 
-	account := fmt.Sprintf("coop credentials %s %s ", agent, profile)
-	rows := [][2]string{{"Use this account:", "coop " + agent + "@" + profile}}
+	rows := [][2]string{{"Use this account:", agents.RunCommand(agent + "@" + profile)}}
 	if !isDefault {
-		rows = append(rows, [2]string{"Use it by default:", account + "default"})
+		rows = append(rows, [2]string{"Use it by default:", agents.CredentialsCommand(agent, profile, "default")})
 	}
 	// An env-backed account lives in the env file: editing that file is how it is renewed, copied or
 	// removed, so login, export and rm would name the wrong mechanism. A broken account already
 	// printed its login above, and has nothing to export.
 	if need == agents.SignedIn && !env {
-		rows = append(rows, [2]string{"Sign in again:", login}, [2]string{"Copy or move it:", account + "export"})
+		rows = append(rows, [2]string{"Sign in again:", login}, [2]string{"Copy or move it:", agents.CredentialsCommand(agent, profile, "export")})
 	}
 	// rm refuses the default while another account could take over, so it is offered only when it works.
 	profiles, listErr := box.EffectiveProfiles(a.cfg, agent)
 	others := listErr != nil || slices.ContainsFunc(profiles, func(p string) bool { return p != profile })
 	if !env && !(isDefault && others) {
-		rows = append(rows, [2]string{"Remove it:", account + "rm"})
+		rows = append(rows, [2]string{"Remove it:", agents.CredentialsCommand(agent, profile, "rm")})
 	}
 	rows = append(rows, [2]string{"Manage accounts:", "coop credentials " + agent})
 

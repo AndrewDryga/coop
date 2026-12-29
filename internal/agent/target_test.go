@@ -229,6 +229,15 @@ func TestLoginCommandQuotesUnsafeTarget(t *testing.T) {
 	if got := LoginCommand("claude@line\nnext"); got != `coop login $'claude@line\nnext'` {
 		t.Fatalf("control-character login command = %q", got)
 	}
+	for account, want := range map[string]string{
+		"work":           "coop credentials claude work rm",
+		"my work; $(id)": "coop credentials claude 'my work; $(id)' rm",
+		"line\nnext":     `coop credentials claude $'line\nnext' rm`,
+	} {
+		if got := CredentialsCommand("claude", account, "rm"); got != want {
+			t.Errorf("credentials command = %q, want %q", got, want)
+		}
+	}
 	if got := DisplayTarget("claude@line\nnext"); got != `"claude@line\nnext"` {
 		t.Fatalf("control-character target display = %q", got)
 	}

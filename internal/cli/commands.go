@@ -883,7 +883,7 @@ func (a *app) loginTo(tool, profile string) (int, error) {
 	}
 	// An agent's sign-in would replace the server this account holds, with its key and models.
 	if box.AccountBackend(a.cfg, tool, profile) != nil {
-		again := [2]string{"Remove the server first:", fmt.Sprintf("coop credentials %s %s rm", tool, profile)}
+		again := [2]string{"Remove the server first:", agents.CredentialsCommand(tool, profile, "rm")}
 		if server := agents.ServerName(profile); server != "" {
 			again = [2]string{"Sign in to the server:", agents.LoginCommand(server)}
 		}
@@ -975,7 +975,7 @@ func finishLogin(cfg *config.Config, tool, profile string) (int, error) {
 		slices.Equal(profiles, []string{profile}) {
 		if err := cfg.SetDefaultProfile(tool, profile); err != nil {
 			return -1, ui.CommandFailed(fmt.Sprintf("Signed in to %s as %s, but could not make it the default", titleName(tool), profile),
-				err.Error(), [2]string{"Choose a default:", fmt.Sprintf("coop credentials %s %s default", tool, profile)})
+				err.Error(), [2]string{"Choose a default:", agents.CredentialsCommand(tool, profile, "default")})
 		}
 		madeDefault = true
 	}

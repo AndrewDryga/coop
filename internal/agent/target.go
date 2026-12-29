@@ -52,9 +52,21 @@ func LooksLikeTarget(s string) bool {
 // LoginCommand renders a copy-pasteable shell command for one LoginTarget. Profile
 // directories can predate today's CLI validation or be created by hand, so quote an unsafe target
 // instead of letting its name become shell syntax in an actionable error.
-func LoginCommand(target string) string {
+func LoginCommand(target string) string { return "coop login " + commandWord(target) }
+
+// RunCommand renders the shell command that starts target, quoted like LoginCommand.
+func RunCommand(target string) string { return "coop " + commandWord(target) }
+
+// CredentialsCommand renders `coop credentials <provider> <account> <action>` to copy, with the
+// account's name quoted as LoginCommand quotes it.
+func CredentialsCommand(provider, account, action string) string {
+	return "coop credentials " + provider + " " + commandWord(account) + " " + action
+}
+
+// commandWord is word as one argument of a printed command.
+func commandWord(word string) string {
 	printable := true
-	for _, r := range target {
+	for _, r := range word {
 		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') ||
 			strings.ContainsRune("_@.+-", r) {
 			continue
@@ -65,17 +77,17 @@ func LoginCommand(target string) string {
 		}
 	}
 	if !printable {
-		quoted := strconv.QuoteToASCII(target)
-		return "coop login $'" + strings.ReplaceAll(quoted[1:len(quoted)-1], `'`, `\'`) + "'"
+		quoted := strconv.QuoteToASCII(word)
+		return "$'" + strings.ReplaceAll(quoted[1:len(quoted)-1], `'`, `\'`) + "'"
 	}
-	for _, r := range target {
+	for _, r := range word {
 		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') ||
 			strings.ContainsRune("_@.+-", r) {
 			continue
 		}
-		return "coop login '" + strings.ReplaceAll(target, "'", `'"'"'`) + "'"
+		return "'" + strings.ReplaceAll(word, "'", `'"'"'`) + "'"
 	}
-	return "coop login " + target
+	return word
 }
 
 // SignIn is what an account still needs before Coop can run it. box.ProfileSignIn decides it from

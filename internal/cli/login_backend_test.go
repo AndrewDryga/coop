@@ -535,16 +535,40 @@ func TestLoginKeepsAServerFromAnAgentsSignIn(t *testing.T) {
 			t.Errorf("the server %s changed: %+v", account, backend)
 		}
 	}
-	// The server's own sign-in would not bring Codex's model list back either.
-	if _, _, err := modelCatalogAccount(cfg, "codex"); err == nil || strings.Contains(err.Error(), "coop login") || !strings.Contains(err.Error(), "coop credentials codex") {
-		t.Errorf("Codex's catalog with a server as its default account = %v", err)
-	}
 	// The command a refusal names works for the default account too.
 	if code, err := login("lab"); code != 0 || err != nil {
 		t.Errorf("signing in again to the default server = (%d, %v)", code, err)
 	}
 	if code, err := login("codex@work"); code == 2 || err == nil || !strings.Contains(err.Error(), "coop-no-such-runtime-xyz") {
 		t.Errorf("an ordinary account's sign-in = (%d, %v), want it to reach the runtime", code, err)
+	}
+}
+
+// While a server is Codex's default account, its models are the server's, so Codex's own list is read
+// with an account that signs in to Codex. With none, the refusal does not name the server's sign-in,
+// which would not bring the list back.
+func TestModelCatalogReadsPastADefaultServer(t *testing.T) {
+	cfg := serverConfig(t)
+	stubBackendLogin(t, "openrouter-secret", []string{"org/mini"}, nil)
+	for _, args := range [][]string{{"openrouter"}, {"lab", "https://llm.example.com/v1"}} {
+		captureStderr(t, func() {
+			if code, err := (&app{cfg: cfg}).cmdLogin(args); code != 0 || err != nil {
+				t.Fatalf("coop login %q = (%d, %v)", args, code, err)
+			}
+		})
+	}
+	if err := cfg.SetDefaultProfile("codex", "lab"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := modelCatalogAccount(cfg, "codex"); err == nil || strings.Contains(err.Error(), "coop login") || !strings.Contains(err.Error(), "coop credentials codex") {
+		t.Errorf("Codex's catalog with only servers saved = %v", err)
+	}
+	signInCred(t, cfg, "codex", "work")
+	if got, note, err := modelCatalogAccount(cfg, "codex"); err != nil || got != "work" || note != "Reading Codex models with codex@work." {
+		t.Errorf("the catalog is read with %q, note %q (%v), want work", got, note, err)
+	}
+	if got := accountsFor(cfg, "codex"); !slices.Equal(got, []string{"lab"}) {
+		t.Errorf("a run rotates over %q, want the default server alone", got)
 	}
 }
 

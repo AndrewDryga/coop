@@ -154,6 +154,25 @@ func TestModelCatalogFallsBackToAnotherSignedInAccount(t *testing.T) {
 	}
 }
 
+// An account's name may hold a space or a shell character, so every command printed for it quotes it.
+func TestAccountCommandsQuoteTheName(t *testing.T) {
+	cfg := freshConfig(t)
+	writeAccount(t, cfg, "claude", "personal", claudeReadyCredential)
+	writeAccount(t, cfg, "claude", "my work; id", claudeReadyCredential)
+	setDefault(t, cfg, "claude", "personal")
+	out := captureStdout(t, func() {
+		if code, err := (&app{cfg: cfg}).profilePath("claude", "my work; id", nil); code != 0 || err != nil {
+			t.Fatalf("coop credentials claude 'my work; id' = (%d, %v)", code, err)
+		}
+	})
+	for _, want := range []string{"coop 'claude@my work; id'\n", "coop login 'claude@my work; id'\n",
+		"coop credentials claude 'my work; id' default\n", "coop credentials claude 'my work; id' export\n", "coop credentials claude 'my work; id' rm\n"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in:\n%s", want, out)
+		}
+	}
+}
+
 func TestGrokMissingCatalogRetainsGoodCache(t *testing.T) {
 	a := modelsApp(t)
 	if err := writeModelsCache(a.cfg, "grok", []agents.Model{{ID: "last-good"}}); err != nil {

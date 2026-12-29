@@ -165,7 +165,7 @@ func (a *app) loginServer(login serverLogin) (int, error) {
 		return refuse(fmt.Sprintf("Cannot name a server %q", account), "A Codex account already has this name.")
 	}
 	if saved != nil && agents.ServerName(account) != target {
-		return refuse(fmt.Sprintf("Cannot name a server %q", account), "Another kind of server is saved under this name. Remove it first: coop credentials codex "+account+" rm")
+		return refuse(fmt.Sprintf("Cannot name a server %q", account), "Another kind of server is saved under this name. Remove it first: "+agents.CredentialsCommand(provider, account, "rm"))
 	}
 	if !hosted {
 		var err error

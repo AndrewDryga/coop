@@ -201,9 +201,10 @@ func serverModelChoices(cfg *config.Config, agent string) []string {
 }
 
 // modelCatalogAccount picks the account a catalog is read with: the active one while it is signed
-// in, else the first runnable account in the order runs fail over (accountsFor), so one dead
-// sign-in does not freeze the menu while another account works. note names the account used and
-// the dead one's remedy when it fell back. An ACP catalog comes from a session the provider has to
+// in, else the default and then the first other signed-in account, so one dead sign-in does not freeze
+// the menu while another account works. Listing models spends nothing, so a default account that holds
+// a server does not stop the search here, as it stops a run's rotation (accountsFor). note names the
+// account used and the dead one's remedy when it fell back. An ACP catalog comes from a session the provider has to
 // authorize, so when no account can run the refresh is refused with the active account's remedy, as
 // coop credentials words it, instead of paying for a container.
 func modelCatalogAccount(cfg *config.Config, agent string) (account, note string, err error) {
@@ -218,8 +219,9 @@ func modelCatalogAccount(cfg *config.Config, agent string) (account, note string
 	if need == agents.SignedIn && provider(active) {
 		return active, "", nil
 	}
-	for _, other := range accountsFor(cfg, agent) {
-		if other != active && provider(other) {
+	profiles, _ := box.EffectiveProfiles(cfg, agent) // an account a failed listing hides is only not tried
+	for _, other := range append([]string{cfg.DefaultProfileOf(agent)}, profiles...) {
+		if other != active && box.ProfileCredentialReady(cfg, agent, other, time.Now()) && provider(other) {
 			note := fmt.Sprintf("Reading %s models with %s.", titleName(agent), agents.DisplayTarget(agent+"@"+other))
 			if need != agents.SignedIn {
 				note += " " + need.Remedy(agents.LoginTarget(agent, active))

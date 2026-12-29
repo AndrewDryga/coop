@@ -3,7 +3,6 @@ package box
 import (
 	"context"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -68,8 +67,8 @@ func MissingDefaultAccount(cfg *config.Config, agent, account string) error {
 		return nil
 	}
 	return ui.CommandFailed(ag.DisplayName()+" has no default account", "Signed in: "+strings.Join(signedIn, ", "),
-		[2]string{"Choose a default:", fmt.Sprintf("coop credentials %s %s default", agent, signedIn[0])},
-		[2]string{"Use this account:", "coop " + agent + "@" + signedIn[0]})
+		[2]string{"Choose a default:", agents.CredentialsCommand(agent, signedIn[0], "default")},
+		[2]string{"Use this account:", agents.RunCommand(agent + "@" + signedIn[0])})
 }
 
 // ProfileAuthed reports whether the named agent profile has its credential marker file, or is the
