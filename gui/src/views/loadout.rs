@@ -1126,19 +1126,23 @@ pub(super) fn foot(delete: Option<(bool, String)>, save: (String, &'static str),
 }
 
 pub(super) fn foot_with(delete: Option<(bool, String)>, save: Stateful<Div>, busy: bool, cx: &mut Context<Shell>) -> Div {
+    let waits = |s: &Shell| {
+        let l = &s.loadout;
+        l.mcp.as_ref().is_some_and(|f| f.armed) || l.ssh.as_ref().is_some_and(|f| f.armed) || l.skill.as_ref().is_some_and(|f| f.armed)
+    };
+    let twice = |button, armed: bool, says: String, cx: &Context<Shell>| crate::ui::tipped_twice(button, armed, waits, format!("{says} Asks once more first."), says, cx);
     let delete = delete.map(|(armed, says)| match armed {
         true => div()
             .flex()
             .gap(px(theme::SPACE_8))
             .child(
-                crate::controls::destroys(ButtonSize::LARGE.button("loadout-delete", "Delete it", false), "loadout-delete")
+                twice(crate::controls::destroys(ButtonSize::LARGE.button("loadout-delete", "Delete it", false), "loadout-delete"), true, says, cx)
                     .text_color(theme::danger())
-                    .tipped(says)
                     .on_click(cx.listener(|this, _, _, cx| this.delete_loadout(cx))),
             )
             .child(ButtonSize::LARGE.button("loadout-keep", "Keep", false).on_click(cx.listener(|this, _, _, cx| this.arm_loadout(false, cx)))),
         false => div().child(
-            ButtonSize::LARGE.button("loadout-delete", "Delete", false).text_color(theme::danger()).tipped(format!("{says} Asks once more first.")).on_click(cx.listener(|this, _, _, cx| this.arm_loadout(true, cx))),
+            twice(ButtonSize::LARGE.button("loadout-delete", "Delete", false), false, says, cx).text_color(theme::danger()).on_click(cx.listener(|this, _, _, cx| this.arm_loadout(true, cx))),
         ),
     });
     div()

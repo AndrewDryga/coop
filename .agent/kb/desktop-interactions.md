@@ -1238,6 +1238,12 @@ and runtime family. A matching approval gates its use. The comparison grants
 no access. Missing text falls back to full files, with Finder for inputs that
 cannot be shown inline. Fork retirement removes this comparison.
 
+## Buttons that act on a second press
+
+GPUI keeps the tooltip it was about to open before a press, with the words of that moment. Give every
+such button its tooltip with `ui::tipped_twice`, which asks the window whether the second press is
+awaited when it draws the words.
+
 ## Network settings
 
 Keep ports together in a policy rule. The loading panel and the final review

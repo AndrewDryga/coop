@@ -1885,14 +1885,17 @@ fn auto_review(shell: &Shell, w: &World, landing: &Landing, project: &str, cx: &
         let body = if running {
             // A second press stops it, as stopping any agent at work does.
             let armed = shell.delete_waits("auto-review-stop");
+            let twice = |button, cx: &Context<Shell>| {
+                let rest = "Stops the Super Agent’s review. Findings it has not written yet are lost.";
+                crate::ui::tipped_twice(button, armed, |s| s.delete_waits("auto-review-stop"), rest, "Press again to stop the review", cx)
+            };
             let stop = if armed {
-                danger_button("auto-review-stop", "Stop review").tipped("Press again to stop the review").on_click(cx.listener(|this, _, _, cx| {
+                twice(danger_button("auto-review-stop", "Stop review"), cx).on_click(cx.listener(|this, _, _, cx| {
                     this.delete_armed = None;
                     this.stop_auto_review(cx);
                 }))
             } else {
-                button("auto-review-stop", "Stop review", false)
-                    .tipped("Stops the Super Agent’s review. Findings it has not written yet are lost.")
+                twice(button("auto-review-stop", "Stop review", false), cx)
                     .on_click(cx.listener(|this, _, _, cx| this.arm("auto-review-stop".into(), cx)))
             };
             div()

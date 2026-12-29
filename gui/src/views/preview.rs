@@ -178,11 +178,12 @@ pub fn control(shell: &Shell, w: &World, p: &Project, fork: Option<&str>, cx: &m
 pub fn stop_button(shell: &Shell, project: &str, fork: Option<&str>, cx: &mut Context<Shell>) -> gpui::Stateful<Div> {
     let armed = shell.delete_waits(&stop_key(project, fork));
     let named = what(project, fork);
+    let key = stop_key(project, fork);
     let (project, fork) = (project.to_string(), fork.map(String::from));
     // A second press stops it: the same words in red, so the button keeps its width.
-    if armed { ButtonSize::REGULAR.danger("preview-stop", "Stop preview") } else { ButtonSize::REGULAR.button("preview-stop", "Stop preview", false) }
-        .track_scroll(&shell.scroll("preview-stop").handle)
-        .tipped(if armed { "Press again to stop it".to_string() } else { format!("Stops {named}’s dev server. Press twice.") })
+    let stop = if armed { ButtonSize::REGULAR.danger("preview-stop", "Stop preview") } else { ButtonSize::REGULAR.button("preview-stop", "Stop preview", false) }
+        .track_scroll(&shell.scroll("preview-stop").handle);
+    crate::ui::tipped_twice(stop, armed, move |s| s.delete_waits(&key), format!("Stops {named}’s dev server. Press twice."), "Press again to stop it", cx)
         .on_click(cx.listener(move |this, _, _, cx| this.stop_preview(&project, fork.as_deref(), cx)))
 }
 

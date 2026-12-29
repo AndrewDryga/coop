@@ -241,12 +241,9 @@ fn ran(at: Option<std::time::Instant>) -> String {
 fn stop_build(n: usize, image: bool, shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
     let armed = shell.delete_waits(&Shell::setup_stop_key(image));
     // Quiet beside Show the build until the first press arms it.
-    if armed { danger_button(("setup-stop-build", n), "Stop the build") } else { crate::controls::quiet_link(("setup-stop-build", n), "Stop the build", ButtonSize::REGULAR) }
-        .tipped(if armed {
-            "Press again to end the build now. Steps it finished are kept for the next build."
-        } else {
-            "Ends the build. The first press asks, a second one stops it."
-        })
+    let stop = if armed { danger_button(("setup-stop-build", n), "Stop the build") } else { crate::controls::quiet_link(("setup-stop-build", n), "Stop the build", ButtonSize::REGULAR) };
+    let (rest, again) = ("Ends the build. The first press asks, a second one stops it.", "Press again to end the build now. Steps it finished are kept for the next build.");
+    crate::ui::tipped_twice(stop, armed, move |s| s.delete_waits(&Shell::setup_stop_key(image)), rest, again, cx)
         .on_click(cx.listener(move |this, _, _, cx| this.setup_stop_build(image, cx)))
         .into_any_element()
 }
@@ -2033,11 +2030,12 @@ fn new_project(shell: &Shell, form: &crate::onboard::NewProject, cx: &mut Contex
                     .child(div().type_base().text_color(theme::text()).child(format!("Cloning the repository{}", ran(Some(c.started)))))
                     .child(div().min_w_0().type_sm().text_color(theme::muted()).when(!line.is_empty(), |d| d.font_family(MONO)).clipped(if line.is_empty() { "Connecting…".to_string() } else { line })),
             )
-            .child(
-                if armed { danger_button("clone-stop", "Stop") } else { button("clone-stop", "Stop", false) }
-                    .tipped(if armed { "Press again to end the clone now and remove the folder it started." } else { "Ends the clone. The first press asks, a second one stops it." })
-                    .on_click(cx.listener(|this, _, _, cx| this.clone_stop(cx))),
-            )
+            .child({
+                let stop = if armed { danger_button("clone-stop", "Stop") } else { button("clone-stop", "Stop", false) };
+                let (rest, again) = ("Ends the clone. The first press asks, a second one stops it.", "Press again to end the clone now and remove the folder it started.");
+                crate::ui::tipped_twice(stop, armed, |s| s.delete_waits(Shell::CLONE_STOP), rest, again, cx)
+                    .on_click(cx.listener(|this, _, _, cx| this.clone_stop(cx)))
+            })
     });
     let address = form.url.as_ref().map(|u| u.read(cx).text().trim().to_string()).unwrap_or_default();
     let stopped = form.failure.clone().map(|f| {

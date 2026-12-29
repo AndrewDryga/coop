@@ -667,6 +667,10 @@ fn card(shell: &Shell, w: &World, preset: &Preset, cx: &mut Context<Shell>) -> D
         _ => ButtonSize::REGULAR.button(id, text, false),
     };
     let able = !busy && !dirty;
+    let twice = |button, cx: &Context<Shell>| {
+        let waits = |s: &Shell| s.presets.draft().is_some_and(|d| d.armed);
+        crate::ui::tipped_twice(button, armed, waits, "Deletes the preset’s files. Asks once more first.", "Deletes the preset’s files.", cx)
+    };
     let gone = state.gone(&preset.key());
     let path = preset.path.clone();
     let name = |what: Naming| {
@@ -694,7 +698,7 @@ fn card(shell: &Shell, w: &World, preset: &Preset, cx: &mut Context<Shell>) -> D
         .when(draft.is_some(), |d| {
             d.child(act("preset-copy", "Duplicate").when(able, |d| d.tipped("Choose a project for the copy. The original keeps its access.").on_click(name(Naming::Copy)))).map(|d| match armed && able {
                 true => d
-                    .child(crate::controls::destroys(ButtonSize::REGULAR.button("preset-delete", "Delete it", false), "preset-delete").text_color(theme::danger()).on_click(cx.listener(
+                    .child(twice(crate::controls::destroys(ButtonSize::REGULAR.button("preset-delete", "Delete it", false), "preset-delete"), cx).text_color(theme::danger()).on_click(cx.listener(
                         |this, _, _, cx| {
                             if let Some(p) = this.presets.preset().cloned() {
                                 this.send_preset("delete", p.form(), None, format!("Deleted {}", p.name), cx)
@@ -703,7 +707,7 @@ fn card(shell: &Shell, w: &World, preset: &Preset, cx: &mut Context<Shell>) -> D
                     )))
                     .child(ButtonSize::REGULAR.button("preset-keep", "Keep", false).on_click(cx.listener(|this, _, _, cx| this.arm_preset(false, cx)))),
                 false => d.child(act("preset-delete", "Delete").when(able, |d| {
-                    d.text_color(theme::danger()).tipped("Deletes the preset’s files. Asks once more first.").on_click(cx.listener(|this, _, _, cx| this.arm_preset(true, cx)))
+                    twice(d, cx).text_color(theme::danger()).on_click(cx.listener(|this, _, _, cx| this.arm_preset(true, cx)))
                 })),
             })
         });

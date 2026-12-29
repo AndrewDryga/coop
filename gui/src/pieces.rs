@@ -90,22 +90,32 @@ fn notice_detail(tone: Tone, detail: impl Into<SharedString>) -> (SharedString, 
     }
 }
 
-/// `notice` over a longer text the caller has: "Copy details" copies `raw`.
-pub fn notice_over(tone: Tone, title: String, detail: String, raw: String) -> Div {
-    notice_of(tone.look(), title.into(), detail.into(), Some(raw))
+/// `notice` over a longer text the caller has: "Copy details" copies what `raw` gives when it is
+/// pressed. The text can be megabytes of a program's output, so no frame builds it: `of` says which
+/// notice this is.
+pub fn notice_over(tone: Tone, title: String, detail: String, of: impl Hash, raw: impl Fn() -> String + 'static) -> Div {
+    let mut hash = DefaultHasher::new();
+    of.hash(&mut hash);
+    notice_with(tone.look(), title.into(), detail.into(), Some((hash.finish(), Box::new(raw))))
 }
 
-fn notice_of((glyph, color): (Glyph, Hsla), title: SharedString, detail: SharedString, raw: Option<String>) -> Div {
-    let copy = raw.map(|raw| {
+fn notice_of(look: (Glyph, Hsla), title: SharedString, detail: SharedString, raw: Option<String>) -> Div {
+    let raw = raw.map(|raw| {
         let mut hash = DefaultHasher::new();
         (title.as_ref(), raw.as_str()).hash(&mut hash);
-        let key = hash.finish();
+        (hash.finish(), Box::new(move || raw.clone()) as Box<dyn Fn() -> String>)
+    });
+    notice_with(look, title, detail, raw)
+}
+
+fn notice_with((glyph, color): (Glyph, Hsla), title: SharedString, detail: SharedString, raw: Option<(u64, Box<dyn Fn() -> String>)>) -> Div {
+    let copy = raw.map(|(key, raw)| {
         let copied = COPIED.with(|c| c.get().is_some_and(|(k, at)| k == key && at.elapsed() < COPIED_FOR));
         div().flex().child(
             crate::controls::quiet_link(("notice-details", key), if copied { "Copied" } else { "Copy details" }, ButtonSize::SMALL)
                 .tipped("Copies the full message, to paste into a report or to an agent.")
                 .on_click(move |_, _, cx| {
-                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(crate::model::copied(&crate::model::without_codes(&raw))));
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(crate::model::copied(&crate::model::without_codes(&raw()))));
                     COPIED.with(|c| c.set(Some((key, std::time::Instant::now()))));
                     cx.refresh_windows();
                     cx.spawn(async move |cx| {
@@ -172,6 +182,37 @@ fn notice_mark_tracks_the_first_line_beside_taller_actions() {
         let offset = mark.center().y - title.top() - px(theme::LINE_BASE / 2.);
         assert!(offset.abs() <= px(1.), "notice mark is off by {offset:?}");
     }
+}
+
+/// The details can be megabytes of a program's output: drawing the notice builds none of it, and a
+/// press copies it as it is then.
+#[cfg(all(test, feature = "shots", debug_assertions))]
+#[test]
+fn a_notice_builds_its_details_only_when_they_are_copied() {
+    use std::{cell::Cell, rc::Rc};
+    struct Sample(Rc<Cell<u32>>);
+    impl Render for Sample {
+        fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+            let built = self.0.clone();
+            let raw = move || {
+                built.set(built.get() + 1);
+                format!("the box said\u{1b}[0m {}", built.get())
+            };
+            div().size_full().child(notice_over(Tone::Warn, "Box build failed".into(), String::new(), "build", raw).debug_selector(|| "notice".into()))
+        }
+    }
+    let mut app = gpui::TestAppContext::single();
+    let built = Rc::new(Cell::new(0));
+    let (_, cx) = app.add_window_view(|_, _| Sample(built.clone()));
+    for _ in 0..3 {
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+    }
+    assert_eq!(built.get(), 0, "a frame built the details");
+    // The link is the notice's last line.
+    let notice = cx.debug_bounds("notice").unwrap();
+    let title = cx.debug_bounds("notice-title").unwrap();
+    cx.simulate_click(gpui::point(title.left() + px(20.), notice.bottom() - px(theme::SPACE_8 + 8.)), Default::default());
+    assert_eq!((built.get(), cx.read_from_clipboard().and_then(|c| c.text())), (1, Some("the box said 1".into())));
 }
 
 /// How long "Copy details" reads "Copied" after a press.

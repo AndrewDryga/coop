@@ -7068,7 +7068,6 @@ pub(super) fn rich_view(
                                     .bg(alpha(theme::danger(), 0.10))
                                     .text_color(theme::text())
                                     .child(icon(glyph, theme::ICON_SM, theme::danger()))
-                                    .tipped(look.stop_tip(&kind, true))
                             })
                             .when(!armed && opens, |d| {
                                 d.border_color(theme::border_control()).text_color(theme::text()).hover(|s| s.bg(theme::wash_hover())).child(icon(glyph, theme::ICON_SM, theme::muted()))
@@ -7082,7 +7081,14 @@ pub(super) fn rich_view(
                             .when(look.followup, |d| {
                                 d.tipped("co:op cannot reopen this task: more than two commits carry its Coop-Task trailer. Adds a task with your whole feedback that names it.")
                             })
-                            .when(kind == "stop-queue" && !armed, |d| d.tipped("The loop stops after the task it is on."))
+                            .map(|d| match kind.as_str() {
+                                "stop-queue" => {
+                                    let stop_key = look.stop_key(offer_key, &dir, &kind, &about);
+                                    crate::ui::tipped_twice(d, armed, move |s| s.delete_waits(&stop_key), "The loop stops after the task it is on.", look.stop_tip(&kind, true), cx)
+                                }
+                                _ if armed => d.tipped(look.stop_tip(&kind, true)),
+                                _ => d,
+                            })
                             .when_some(undo_tip.filter(|_| !armed), |d, tip| d.aria_description(tip.clone()).tipped(tip))
                             .map(|d| crate::controls::probe(d, || format!("offer {kind}")))
                             .on_click(cx.listener(move |this, _, _, cx| this.take_offer(offer_key, &dir, &kind, &about, cx)))
@@ -7503,10 +7509,13 @@ fn restart_failed(items: &[crate::acp::Item]) -> bool {
 const PRINTED_CHARS: usize = 400;
 
 fn shown_line(raw: &str) -> String {
-    crate::model::cut_line(crate::model::without_codes(raw), PRINTED_CHARS)
+    // Read every frame: only the start of a line of megabytes, with room for its terminal codes.
+    let start = &raw[..raw.floor_char_boundary(PRINTED_CHARS * 32)];
+    let shown = crate::model::cut_line(crate::model::without_codes(start), PRINTED_CHARS);
+    if start.len() < raw.len() && !shown.ends_with('…') { shown + "…" } else { shown }
 }
 
-/// The lines coop printed, as a block of code.
+/// The lines coop printed, each through `shown_line`, as a block of code.
 fn printed_lines(lines: Vec<String>) -> Div {
     div()
         .px(px(theme::SPACE_12))
@@ -7515,7 +7524,7 @@ fn printed_lines(lines: Vec<String>) -> Div {
         .bg(theme::inset())
         .text_color(theme::body())
         .children(lines.into_iter().map(|l| {
-            crate::pieces::mono(shown_line(&l))
+            crate::pieces::mono(l)
                 .type_xs()
                 .line_height(px(theme::LINE_SM)) // looser: code reads line by line
         }))
@@ -7590,8 +7599,9 @@ fn build_card(
     let dir = thread_checkout(w, &thread.spec).unwrap_or_default();
     let project = action_project(w, &thread.spec.dir, dir);
     let warn = |text: &str| {
-        let details = format!("{}\n\n{}", failure_only(text), thread.log_tail(40).join("\n"));
-        crate::pieces::notice_over(Tone::Warn, "Box build failed".into(), String::new(), details).items_center()
+        let (said, log) = (text.to_string(), thread.clone());
+        let details = move || format!("{}\n\n{}", failure_only(&said), log.log_tail(40).join("\n"));
+        crate::pieces::notice_over(Tone::Warn, "Box build failed".into(), String::new(), (thread.key(), ix), details).items_center()
     };
     let current = thread.current_notice(ix) || thread.spec.argv.is_empty();
     let Some(p) = project.filter(|_| newest && current) else {
@@ -8382,11 +8392,10 @@ pub fn said(
                             if !newest || t.next == TroubleNext::Told || (t.next == TroubleNext::Retry && t.title.starts_with("The box ") && !holds) {
                                 return quiet_line(Glyph::Warning, t.title).into_any_element();
                             }
-                            let mut raw = t.raw;
-                            if t.next == TroubleNext::Restart || raw.contains("could not rebuild") { // text: coop's own title, matched
-                                raw = format!("{raw}\n\n{}", thread.log_tail(40).join("\n"));
-                            }
-                            let card = crate::pieces::notice_over(Tone::Warn, t.title, t.says, raw).items_center();
+                            let (raw, log) = (t.raw, thread.clone());
+                            let logged = t.next == TroubleNext::Restart || raw.contains("could not rebuild"); // text: coop's own title, matched
+                            let raw = move || if logged { format!("{raw}\n\n{}", log.log_tail(40).join("\n")) } else { raw.clone() };
+                            let card = crate::pieces::notice_over(Tone::Warn, t.title, t.says, (key, ix, n), raw).items_center();
                             match (&fix, t.next) {
                                 (Some((checkout, argv)), _) if n == last => {
                                     let (origin, dir, argv) = (thread.spec.dir.clone(), checkout.to_string(), argv.clone());
@@ -8406,23 +8415,19 @@ pub fn said(
                                 (_, TroubleNext::Restart) => {
                                     let agent = thread.clone();
                                     // A cause coop has no words for is in what it printed: one press shows it.
-                                    let lines: Vec<String> = if restart_unexplained(text) {
-                                        thread.log_tail(40)
-                                    } else {
-                                        Vec::new()
-                                    };
+                                    let logged = restart_unexplained(text) && thread.has_log();
                                     let card = card.child(
                                         button(("coop-restart", ix), "Try again", false)
                                             .flex_none()
                                             .tipped("Starts the box again. Queued messages go out once it is ready.")
                                             .on_click(cx.listener(move |this, _, _, cx| this.retry_box(&agent, cx))),
                                     );
-                                    div().flex().flex_col().gap(px(theme::SPACE_6)).child(card).when(!lines.is_empty(), |d| {
+                                    div().flex().flex_col().gap(px(theme::SPACE_6)).child(card).when(logged, |d| {
                                         d.child(div().flex().child(
                                             crate::controls::quiet_link(("restart-details", ix), if shown { "Hide details" } else { "Show details" }, ButtonSize::SMALL)
                                                 .on_click(cx.listener(move |this, _, _, cx| this.toggle_steps(details, cx))),
                                         ))
-                                        .when(shown, |d| d.child(printed_lines(lines)))
+                                        .when(shown, |d| d.child(printed_lines(thread.log_tail_as(40, shown_line))))
                                     })
                                 }
                                 (_, TroubleNext::Retry) => {
@@ -8457,7 +8462,7 @@ pub fn said(
                 if let Some((checkout, argv)) = fix {
                     let origin = thread.spec.dir.clone();
                     let dir = checkout.to_string();
-                    let why = if text.contains("could not rebuild") { thread.log_tail(8) } else { Vec::new() };
+                    let why = if text.contains("could not rebuild") { thread.log_tail_as(8, shown_line) } else { Vec::new() };
                     if !why.is_empty() {
                         card = card.child(printed_lines(why));
                     }
@@ -8785,6 +8790,8 @@ mod printed_line_tests {
         assert_eq!(shown.chars().count(), PRINTED_CHARS + 1);
         assert!(shown.starts_with("éx") && shown.ends_with("x…"));
         assert_eq!(shown_line(&"é".repeat(PRINTED_CHARS)).chars().count(), PRINTED_CHARS);
+        // Codes alone past what is read: still marked as cut.
+        assert_eq!(shown_line(&format!("a{}b", "\u{1b}[0m".repeat(10_000))), "a…");
     }
 }
 

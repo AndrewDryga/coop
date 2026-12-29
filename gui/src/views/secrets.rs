@@ -1751,16 +1751,19 @@ pub fn form_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option<D
     // Delete asks once more in place: the second press deletes and closes the panel.
     let armed = shell.secret_remove.as_ref().is_some_and(|(secret, project)| *secret == form.name && n.has(project));
     let (name, at) = (form.name.clone(), form.project.clone());
+    let why = match n.saved() {
+        Some(_) => format!("Deletes this saved value from this Mac and takes {} out of {}. co:op cannot show or restore the value.", n.name, files(n.listed.len())),
+        None => format!("Takes {} out of {}.", n.name, files(n.listed.len())),
+    };
+    let twice = |button, cx: &Context<Shell>| {
+        let rest = "Deletes this value and its entry in the projects that use it. Asks once more first.";
+        crate::ui::tipped_twice(button, armed, |s| s.secret_remove.is_some(), rest, why, cx)
+    };
     let remove: Vec<gpui::AnyElement> = if armed {
-        let why = match n.saved() {
-            Some(_) => format!("Deletes this saved value from this Mac and takes {} out of {}. co:op cannot show or restore the value.", n.name, files(n.listed.len())),
-            None => format!("Takes {} out of {}.", n.name, files(n.listed.len())),
-        };
         vec![
             // The armed button deletes: the keyboard that armed it does not stay on it.
-            crate::controls::destroys(ButtonSize::LARGE.button("secret-remove", if n.listed.len() > 1 { "Delete everywhere" } else { "Delete it" }, false), "secret-remove")
+            twice(crate::controls::destroys(ButtonSize::LARGE.button("secret-remove", if n.listed.len() > 1 { "Delete everywhere" } else { "Delete it" }, false), "secret-remove"), cx)
                 .text_color(theme::danger())
-                .tipped(&why)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.secret_form = None;
                     this.delete_secret(&name, &at, cx);
@@ -1775,10 +1778,8 @@ pub fn form_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option<D
                 .into_any_element(),
         ]
     } else {
-        vec![ButtonSize::LARGE
-            .button("secret-remove", "Delete", false)
+        vec![twice(ButtonSize::LARGE.button("secret-remove", "Delete", false), cx)
             .text_color(theme::danger())
-            .tipped("Deletes this value and its entry in the projects that use it. Asks once more first.")
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.secret_remove = Some((name.clone(), at.clone()));
                 cx.notify();

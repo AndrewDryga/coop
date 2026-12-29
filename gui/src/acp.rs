@@ -2496,9 +2496,19 @@ impl Thread {
 
     /// The last `n` lines coop wrote about this session that say something.
     pub fn log_tail(&self, n: usize) -> Vec<String> {
+        self.log_tail_as(n, str::to_string)
+    }
+
+    /// `log_tail` with each line through `f`, which can cut a long one before anything copies it.
+    pub fn log_tail_as(&self, n: usize, f: impl Fn(&str) -> String) -> Vec<String> {
         let errs = locked(&self.errs);
-        let lines: Vec<String> = errs.iter().map(|l| l.trim_end().to_string()).filter(|l| !l.trim().is_empty()).collect();
-        lines[lines.len().saturating_sub(n)..].to_vec()
+        let lines: Vec<&str> = errs.iter().map(|l| l.trim_end()).filter(|l| !l.is_empty()).collect();
+        lines[lines.len().saturating_sub(n)..].iter().map(|l| f(l)).collect()
+    }
+
+    /// Whether `log_tail` has a line, without copying any.
+    pub fn has_log(&self) -> bool {
+        locked(&self.errs).iter().any(|l| !l.trim().is_empty())
     }
 
     /// Its tab was closed and nothing was said in it since.

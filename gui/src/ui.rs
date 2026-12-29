@@ -548,6 +548,12 @@ impl Console {
         self.login.is_some()
     }
 
+    /// Whether the work whose log this console follows is over. A console that runs the start
+    /// itself has its own command: until that ends, the work has not begun.
+    fn log_ended(&self, at_work: bool) -> bool {
+        self.follows && self.stops.is_some() && !at_work
+    }
+
     fn takes_code(&self) -> bool {
         self.login.as_deref().is_some_and(|target| matches!(target.split('@').next(), Some("claude" | "antigravity")))
     }
@@ -6003,10 +6009,9 @@ impl Shell {
                         TabState::Failed => "stopped on an error",
                         TabState::Idle => "waits for your next message",
                     })))
-                    .child(tab_close(("talk-tab-close", i), armed).tipped(if armed {
-                        "Press again to stop"
-                    } else {
-                        "Stops this agent and closes the tab. The conversation stays, and your next message starts the agent again."
+                    .child(tab_close(("talk-tab-close", i), armed).map(|d| {
+                        let (key, rest) = (stop_key.clone(), "Stops this agent and closes the tab. The conversation stays, and your next message starts the agent again.");
+                        tipped_twice(d, armed, move |s| s.delete_waits(&key), rest, "Press again to stop", cx)
                     }).on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
                         this.close_talk_tab(stop_key.clone(), &rest, cx);
@@ -6435,7 +6440,7 @@ impl Shell {
             None if stalled => {
                 div().text_color(theme::warning()).type_sm().font_features(tnum()).child(format!("No output for {} · check the last step", fmt_dur(quiet)))
             }
-            None if console.stops.is_some() && !at_work => {
+            None if console.log_ended(at_work) => {
                 div().flex_none().type_sm().font_weight(FontWeight::SEMIBOLD).text_color(theme::muted()).child(
                     if console.stops.as_ref().is_some_and(|s| s.get(1).map(String::as_str) == Some("fork")) {
                         "The fork has stopped"
@@ -6550,16 +6555,11 @@ impl Shell {
                             let key = format!("console-stop\t{:p}", Arc::as_ptr(&console));
                             let armed = !login && self.delete_waits(&key);
                             let label = if login { "Cancel" } else { "Stop" };
-                            let says = move |armed: bool| match (login, armed) {
-                                (true, _) => "Ends this sign-in and closes the tab. Nothing is saved.",
-                                (false, true) => "Press again to stop",
-                                (false, false) => "Stops this command and closes the tab.",
-                            };
-                            let (shell, stop_key) = (cx.weak_entity(), key.clone());
-                            let now = move |cx: &gpui::App| says(shell.read_with(cx, |s, _| s.delete_waits(&stop_key)).unwrap_or(false)).into();
+                            let rest = if login { "Ends this sign-in and closes the tab. Nothing is saved." } else { "Stops this command and closes the tab." };
+                            let stop_key = key.clone();
                             let stop = if armed { danger_button("cancel-quiet-command", label) } else { button("cancel-quiet-command", label, false) };
                             d.child(crate::controls::probe(
-                                stop.tipped_live(says(armed), now).on_click(cx.listener(move |this, _, _, cx| {
+                                tipped_twice(stop, armed, move |s| s.delete_waits(&stop_key), rest, "Press again to stop", cx).on_click(cx.listener(move |this, _, _, cx| {
                                     if !login && !this.delete_waits(&key) {
                                         return this.arm(key.clone(), cx);
                                     }
@@ -14796,6 +14796,43 @@ fn toast_copy(toast: &Toast) -> String {
         return report.clone();
     }
     if toast.output.is_empty() { toast.text.to_string() } else { format!("{}\n\nWhat the command printed:\n{}", toast.text, toast.output) }
+}
+
+/// The tooltip of a button that acts on its second press: `rest` before the first, `again` while the
+/// second is awaited. `waits` answers when the tooltip is drawn, because GPUI keeps the one it was about to
+/// open before the first press, with its words. `armed` is the same answer for the frame being drawn.
+pub(crate) fn tipped_twice(
+    button: gpui::Stateful<Div>,
+    armed: bool,
+    waits: impl Fn(&Shell) -> bool + 'static,
+    rest: impl Into<SharedString>,
+    again: impl Into<SharedString>,
+    cx: &Context<Shell>,
+) -> gpui::Stateful<Div> {
+    let (rest, again, shell) = (rest.into(), again.into(), cx.weak_entity());
+    let now = if armed { again.clone() } else { rest.clone() };
+    button.tipped_live(now, move |cx| if shell.read_with(cx, |s, _| waits(s)).unwrap_or(false) { again.clone() } else { rest.clone() })
+}
+
+#[cfg(test)]
+mod console_tests {
+    use super::*;
+
+    /// A loop's own start still builds the box image: no loop is at work yet, and none has ended.
+    #[test]
+    fn only_a_followed_log_says_its_work_has_ended() {
+        let console = |argv: &str, follows: bool| {
+            let argv: Vec<String> = argv.split(' ').map(String::from).collect();
+            let mut console = Arc::into_inner(Console::ran("Loop", &shell_line(&argv), "/p", &["Building the box image"], None)).unwrap();
+            (console.stops, console.follows) = (stop_argv(&argv), follows);
+            console
+        };
+        assert!(!console("coop loop -d", false).log_ended(false), "a start that builds the box image");
+        for log in ["coop loop logs -f", "coop fork logs quota -f"] {
+            assert!(console(log, true).log_ended(false) && !console(log, true).log_ended(true), "{log}");
+        }
+        assert!(!console("coop up", false).log_ended(false));
+    }
 }
 
 #[cfg(test)]

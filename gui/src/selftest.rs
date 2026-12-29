@@ -4015,6 +4015,7 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     let console = window.update(cx, |shell, _, _| shell.console.as_ref().map(|c| c.label.clone())).ok().flatten();
     let first = press(cx, "preview-stop");
     let armed = previewing(cx);
+    check("the armed Stop preview's tooltip asks for the second press", drawn_box(any, cx, "tip Press again to stop it").await.is_some());
     let second = press(cx, "preview-stop");
     let stopped = !previewing(cx);
     let _ = window.update(cx, |shell, _, cx| shell.start_preview("atlas-api", Some("no-such-fork"), cx));
@@ -9785,6 +9786,8 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         window.update(cx, |s, _, _| s.landing.as_ref().is_some_and(|l| s.first_reads.contains_key(l))).unwrap_or(false)
     };
     let after_one = press_stop(cx).await;
+    // The press came before the tooltip opened: it must say what the next press does, not the first.
+    check("the armed Stop review's tooltip asks for the second press", drawn_box(any, cx, "tip Press again to stop the review").await.is_some());
     let after_two = press_stop(cx).await;
     check("Stop in a running Auto review's card asks for a second press, then stops the review", after_one && !after_two);
     let _ = window.update(cx, |s, _, cx| {
