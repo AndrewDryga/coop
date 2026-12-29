@@ -1,6 +1,7 @@
 package tasks
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -6463,6 +6464,37 @@ func TestInterruptedWorkFilesKeepsALeadingUnstagedPath(t *testing.T) {
 
 	if files := interruptedWorkFiles(repo); !slices.Equal(files, []string{"alpha.txt"}) {
 		t.Errorf("interruptedWorkFiles(unstaged edit) = %q, want [alpha.txt]", files)
+	}
+}
+
+// A Git LFS file that holds the payload its pointer names is no work anybody left, also where only the
+// project's config sets up Git LFS. A name with a line break stays on the prompt's line.
+func TestInterruptedWorkFilesLeavesOutUnchangedLFSFiles(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not available")
+	}
+	repo := initRepo(t)
+	write := func(name, body string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(repo, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pointer := func(payload string) string {
+		return fmt.Sprintf("version https://git-lfs.github.com/spec/v1\noid sha256:%x\nsize %d\n", sha256.Sum256([]byte(payload)), len(payload))
+	}
+	write(".gitattributes", "*.bin filter=lfs -text\n")
+	write("same.bin", pointer("a picture"))
+	write("edited.bin", pointer("another picture"))
+	git(t, repo, "add", "-A")
+	git(t, repo, "commit", "-qm", "pictures")
+	git(t, repo, "config", "filter.lfs.clean", "false")
+	write("same.bin", "a picture")
+	write("edited.bin", "a changed picture")
+	write("two\nlines ü.txt", "x\n")
+
+	if files := interruptedWorkFiles(repo); !slices.Equal(files, []string{"edited.bin", `two\u000Alines ü.txt`}) {
+		t.Errorf("interruptedWorkFiles = %q, want the edited picture and the new file", files)
 	}
 }
 

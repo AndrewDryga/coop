@@ -102,6 +102,28 @@ func visitStatus(ctx context.Context, repository string, visit func(string) erro
 // also a sparse one, where a payload belongs, and co:op must read all of it to know what it is.
 const PayloadTimeLimit = 10 * time.Minute
 
+// StatusPath is the state of the index and of the file, as Git's two letters with "." for unchanged, and
+// the path of an entry VisitStatus hands over. unmerged marks a conflict. ok is false for a header.
+func StatusPath(entry string) (state, path string, unmerged, ok bool) {
+	kind, rest, _ := strings.Cut(entry, " ")
+	fields := 0 // before the path, after the state
+	switch kind {
+	case "?":
+		return "??", rest, false, rest != ""
+	case "1":
+		fields = 6
+	case "u":
+		fields = 8
+	default:
+		return "", "", false, false
+	}
+	parts := strings.SplitN(rest, " ", fields+2)
+	if len(parts) != fields+2 || len(parts[0]) != 2 {
+		return "", "", false, false
+	}
+	return parts[0], parts[fields+1], kind == "u", true
+}
+
 var errStatusChange = errors.New("the checkout has changes")
 
 // HasChanges reports whether `git status <args>` lists any change, as VisitStatus counts them.

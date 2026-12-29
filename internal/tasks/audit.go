@@ -4898,24 +4898,17 @@ func uncommittedResumeLine(id string, files []string) string {
 // is gitignored working state, so it never appears here; a clean tree yields nothing and the
 // blind-resume prompt stays byte-identical.
 func interruptedWorkFiles(repo string) []string {
-	// Untrimmed: an unstaged edit's line starts with a space that the status columns need.
-	out, err := forkspace.GitOutput(repo, "status", "--porcelain")
-	if err != nil || out == "" {
-		return nil
-	}
 	var files []string
-	for _, line := range strings.Split(out, "\n") {
-		if len(line) < 4 {
-			continue
+	ctx, cancel := context.WithTimeout(context.Background(), forkspace.PayloadTimeLimit)
+	defer cancel()
+	err := forkspace.VisitStatus(ctx, repo, func(entry string) error {
+		if _, path, _, ok := forkspace.StatusPath(entry); ok {
+			files = append(files, ui.SafeInline(path)) // the line goes into an agent's prompt
 		}
-		// Porcelain v1: XY then a space then the path; a rename reads "old -> new", keep the new one.
-		path := strings.TrimSpace(line[3:])
-		if i := strings.LastIndex(path, " -> "); i >= 0 {
-			path = path[i+4:]
-		}
-		if path = strings.Trim(path, `"`); path != "" {
-			files = append(files, path)
-		}
+		return nil
+	})
+	if err != nil {
+		return nil
 	}
 	return files
 }

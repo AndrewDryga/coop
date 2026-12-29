@@ -57,31 +57,26 @@ func dirtyCheckout(dir string, nested bool, path string) *parentDirtyError {
 // dir. A failure to read leaves the lists empty, and the block then names no files.
 func readDirtyChanges(dir string, nested bool) *parentDirtyError {
 	e := &parentDirtyError{dir: dir, nested: nested}
-	out, err := forkspace.ObserveGit(context.Background(), dir, "status", "--porcelain=v1", "-z", "--untracked-files=no")
-	if err != nil {
-		return e
-	}
-	tokens := strings.Split(string(out), "\x00")
-	for i := 0; i < len(tokens); i++ {
-		entry := tokens[i]
-		if len(entry) < 4 {
-			continue
-		}
-		x, y, path := entry[0], entry[1], entry[3:]
-		if x == 'R' || x == 'C' || y == 'R' || y == 'C' {
-			i++ // a rename or copy is followed by the path it came from
-		}
+	ctx, cancel := context.WithTimeout(context.Background(), forkspace.PayloadTimeLimit)
+	defer cancel()
+	err := forkspace.VisitStatus(ctx, dir, func(entry string) error {
+		state, path, unmerged, ok := forkspace.StatusPath(entry)
 		switch {
-		case x == 'U' || y == 'U' || x == 'A' && y == 'A' || x == 'D' && y == 'D':
+		case !ok:
+		case unmerged:
 			e.conflicts = append(e.conflicts, path)
 		default:
-			if x != ' ' && x != '?' {
+			if state[0] != '.' {
 				e.staged = append(e.staged, path)
 			}
-			if y != ' ' && y != '?' {
+			if state[1] != '.' {
 				e.changed = append(e.changed, path)
 			}
 		}
+		return nil
+	}, "--untracked-files=no")
+	if err != nil {
+		return &parentDirtyError{dir: dir, nested: nested}
 	}
 	return e
 }

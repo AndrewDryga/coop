@@ -442,8 +442,6 @@ func TestMergeRefusesAnEditedLFSFile(t *testing.T) {
 // A gated review rebases a copy, which has none of the payloads, and its checks need them.
 func TestGatedReviewRebasesAForkWithLFSFiles(t *testing.T) {
 	repo, ws := lfsFork(t, "--global")
-	// The stand-in's smudge fails without a store, which the detached base would need.
-	git(t, repo, "config", "--global", "filter.lfs.smudge", "cat")
 	candidate, err := prepareForkReviewCandidate(&config.Config{}, repo, ws, "art")
 	if err != nil {
 		t.Fatal(err)
@@ -513,7 +511,6 @@ func TestForkNamedPointersStayPointers(t *testing.T) {
 			return ws
 		},
 		"review copy": func(t *testing.T, repo, ws string) string {
-			git(t, repo, "config", "--global", "filter.lfs.smudge", "cat") // for the detached base
 			candidate, err := prepareForkReviewCandidate(&config.Config{}, repo, ws, "art")
 			if err != nil {
 				t.Fatal(err)
@@ -849,6 +846,23 @@ func TestFailedFastForwardPutsTheProjectsLFSFilesBack(t *testing.T) {
 	wantLFSFiles(t, repo, map[string]string{"shared.bin": "shared, first version", "project.bin": "the project's new picture"})
 	if _, kept, err := forkspace.ReadMergeCheckout(repo, "art"); kept || err != nil {
 		t.Fatalf("the refused fast-forward left its record: %v, %v", kept, err)
+	}
+}
+
+// Only the project's config sets up Git LFS, so co:op's Git sees every payload as a change. The refusal
+// names what a person has to commit and no Git LFS file that holds its own payload.
+func TestDirtyProjectRefusalNamesNoUnchangedLFSFile(t *testing.T) {
+	repo, _ := lfsFork(t, "--local")
+	writeTaskFile(t, filepath.Join(repo, "notes.txt"), "one\n")
+	git(t, repo, "add", "notes.txt")
+	git(t, repo, "commit", "-qm", "notes")
+	writeTaskFile(t, filepath.Join(repo, "notes.txt"), "two\n")
+	writeTaskFile(t, filepath.Join(repo, "new.txt"), "staged\n")
+	git(t, repo, "add", "new.txt")
+	writeTaskFile(t, filepath.Join(repo, "project.bin"), "edited since")
+	dirty := readDirtyChanges(repo, false)
+	if strings.Join(dirty.staged, " ") != "new.txt" || strings.Join(dirty.changed, " ") != "notes.txt project.bin" || len(dirty.conflicts) != 0 {
+		t.Errorf("staged %q, changed %q, in conflict %q", dirty.staged, dirty.changed, dirty.conflicts)
 	}
 }
 

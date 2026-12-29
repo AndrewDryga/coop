@@ -844,12 +844,12 @@ func GitSwitchBranch(ctx context.Context, dir, branch string, env []string) erro
 	return cmd.Run()
 }
 
-// GitDetach is GitSwitchBranch for a detached HEAD at commit.
+// GitDetach is GitSwitchBranch for a detached HEAD at commit. Git LFS files stay pointers (CheckoutEnv).
 func GitDetach(ctx context.Context, dir, commit string) error {
 	if err := GitDetachHead(ctx, dir, commit, nil); err != nil {
 		return err
 	}
-	cmd, err := GitCommand(ctx, dir, "reset", "--hard", "--quiet", commit)
+	cmd, err := GitCommandWithEnv(ctx, dir, CheckoutEnv(), "reset", "--hard", "--quiet", commit)
 	if err != nil {
 		return err
 	}
