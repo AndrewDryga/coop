@@ -88,8 +88,8 @@ func (a *app) startTempReap() {
 // keeps a Docker client folder in that root while it lists, so a host without one is not pinned.
 // Docker at an endpoint that is not a local socket (TCP, SSH) cannot be pinned, and a pass with no
 // pinned daemon keeps every run folder while it still clears the rest. Apple's container cannot
-// list mounts at all, so there the pass removes only its own leftover tags and socket folders, and
-// stamps nothing.
+// list mounts at all, so there the pass removes only its own leftover tags and socket folders and
+// the temp entries no box mounts, and stamps nothing.
 //
 // It stamps the day only after a pass in which the runtime said what is mounted. A process that
 // exits mid-pass — a launch that fails at once, a coop stopped — stamps nothing, and a pass that
@@ -102,9 +102,12 @@ func reapTemp(rt runtime.Runtime, cfg *config.Config, stamp string) {
 	ctx, cancel := context.WithTimeout(context.Background(), tempReapTimeout)
 	defer cancel()
 	box.ScanSessionStorage(ctx, box.KnownProjectPaths(), true)
-	// These two first: on Apple's container tool the pass ends at the mounts below, and stamps nothing.
 	_, _ = box.ReapAppleTags(ctx, rt, time.Now())
 	_, _ = box.ReapAppleFolders(time.Now())
+	if rt.IsApple() {
+		_, _ = box.ReapUnmountedTempKinds(os.TempDir(), time.Now())
+		return
+	}
 	ambient := rt
 	if _, exists, err := config.ExistingRunfiles(cfg); err == nil && exists {
 		if pinned, err := rt.FreezeCompose(ctx); err == nil {

@@ -163,7 +163,8 @@ owner's bound daemon (`owner.docker.Info().ID`) instead and skips the start-time
 box starts through the bound endpoint. The record is never removed once written, and a write that
 fails stops the launch: an absent record means the run started no container.
 
-Apple's container tool cannot list mounts, so on it that pass ends early. Its host folders
+Apple's container tool cannot list mounts, so on it that pass ends early, after
+`box.ReapUnmountedTempKinds` took the old TMPDIR entries of kinds no box mounts. Its host folders
 (`coop-socket-*`, `coop-ports-*` and `coop-tls-*` in /private/tmp, `coop-ssh-mount-*` in TMPDIR) have
 a sweep of their own before it, `box.ReapAppleFolders`: only this user's private folders over an hour
 old whose owner record names a gone process. A service's ports folder changes owner when `coop up`
@@ -210,9 +211,8 @@ back. Only the frozen daemon's listing can prove a box gone, so with no pinned d
 goes only on its owner and boot evidence, though the rest is still swept: `bindDocker` binds only a
 local unix socket, so Docker over TCP or SSH never pins, and a `COOP_RUNTIME` co:op does not
 recognize names no daemon.
-On Apple's container the pass sweeps only its own tags and socket folders (above): `FreezeCompose` returns it unchanged, its
-`MountSourcesByLabel` fails, and the TMPDIR pass stops on `ErrMountsUnknown` before it removes or
-stamps anything. The ID, not the endpoint: `default` and `orbstack` reach one daemon on the
+On Apple's container the pass sweeps only its own tags and socket folders and the TMPDIR kinds no box
+mounts (above), and stamps nothing. The ID, not the endpoint: `default` and `orbstack` reach one daemon on the
 developer's Mac, and Docker Desktop and OrbStack take turns behind /var/run/docker.sock. The
 TMPDIR pass sweeps only kinds no box mounts, and two a box does mount by their owner record: a host network
 setup's folder and a commit draft's (audit snapshots, test leases, earlier versions' broker
@@ -331,6 +331,8 @@ Traps:
 
 ## Changelog
 
+- 2026-12-28 — on Apple's container tool the pass now takes the TMPDIR kinds no box mounts
+  (`ReapUnmountedTempKinds`); network setup and commit draft folders stay there, since a box may mount them.
 - 2026-12-28 — the TMPDIR sweep takes `coop-acp-resume-*` after an hour, `coop-build-id-*` and `coop-base-*`
   after a day (`buildFilePrefixes`), and `coop-commit-draft-*` by its owner.
 - 2026-12-28 — Apple Container's socket folders name their owner and are swept (`ReapAppleFolders`).

@@ -241,6 +241,35 @@ func TestTempReapRetriesAPassThatCouldNotListMounts(t *testing.T) {
 	}
 }
 
+// Apple's container tool cannot list mounts. Its pass still clears what a killed command left in the
+// temp folder, except a folder a box may mount, and stamps nothing.
+func TestTempReapClearsTheTempFolderOnAppleContainer(t *testing.T) {
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	cfg := &config.Config{BoxHome: t.TempDir()}
+	handoff, draft := oldDir(t, filepath.Join(tmp, "coop-acp-resume-1")), oldDir(t, filepath.Join(tmp, "coop-commit-draft-1"))
+	recent := filepath.Join(tmp, "coop-acp-resume-2")
+	if err := os.Mkdir(recent, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	container := filepath.Join(t.TempDir(), "container")
+	if err := os.WriteFile(container, []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	stamp := tempReapPath(cfg)
+	reapTemp(containerruntime.Runtime{Name: container}, cfg, stamp)
+	if pathExists(handoff) {
+		t.Error("the pass left an old editor handoff behind")
+	}
+	if !pathExists(draft) || !pathExists(recent) {
+		t.Errorf("the pass removed a folder a box may mount (%v) or a recent handoff (%v)", !pathExists(draft), !pathExists(recent))
+	}
+	if pathExists(stamp) {
+		t.Error("a pass that could not list mounts used up the day")
+	}
+}
+
 // No workspace's own recovery can reach a filesystem helper whose workspace is gone, such as the one
 // a timed-out host setup check leaves on its scratch folder, so the daily pass asks for those: it
 // names no workspace. A pass that could not ask the runtime what is mounted stops before that, and

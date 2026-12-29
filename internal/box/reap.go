@@ -202,6 +202,15 @@ func ReapOrphanTempEntries(
 	return removed, err
 }
 
+// ReapUnmountedTempKinds is ReapOrphanTempEntries for Apple's container tool, which can never list
+// mounts. It takes only the kinds no box mounts, by age alone. A folder a box does mount stays, even
+// when its owner is gone: nothing here can say that its box is.
+func ReapUnmountedTempKinds(dir string, now time.Time) (int, error) {
+	kinds := slices.DeleteFunc(slices.Clone(tempPrefixes), func(prefix string) bool { return slices.Contains(ownedFolderPrefixes, prefix) })
+	removed, _, err := reapOrphanEntries(dir, kinds, runJudge{}, nil, now)
+	return removed, err
+}
+
 // ReapOrphanRunfiles sweeps Coop's private runfiles root by the same rules, Docker client folders
 // included, and each run's folder only by the daemon it recorded. It locates the root itself, so
 // these folders are only ever reaped from the validated owner-only one, and it creates nothing: a
