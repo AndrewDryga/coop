@@ -31,6 +31,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/runtime"
 	"github.com/AndrewDryga/coop/internal/scaffold"
 	"github.com/AndrewDryga/coop/internal/tasks"
+	"github.com/AndrewDryga/coop/internal/ui"
 )
 
 // coop's "--" separator must be consumed, not forwarded to the agent: `coop claude -- -p x` must
@@ -2965,5 +2966,39 @@ func TestLoopAndEvalRunTakeTheEqualsForm(t *testing.T) {
 	}
 	if _, _, _, err := parseEvalRunArgs([]string{"core", "codex", "--jobs="}); err == nil {
 		t.Fatal("an empty --jobs= was accepted")
+	}
+}
+
+// Linux refuses such an argument inside the box, where the run printed only
+// "argument list too long". The refusal comes before any setup.
+func TestLaunchRefusesAnArgumentLinuxCannotTake(t *testing.T) {
+	long := strings.Repeat("x", 131072)
+	for _, tc := range []struct {
+		argv           []string
+		headline, says string
+	}{
+		{[]string{"run", "--", "bash", "-c", long}, "Argument 2 of bash is too long", "coop run -- bash script.sh"},
+		{[]string{"run", "--egress", "offline", "bash", "-c", long}, "Argument 2 of bash is too long", "coop run -- bash script.sh"},
+		{[]string{"claude", "-p", long}, "Argument 2 of coop claude is too long", "in a file"},
+		{[]string{"codex", "--", "exec", long}, "coop codex is too long", "in a file"},
+	} {
+		a, repo := servicesProject(t, "", "")
+		a.cfg.LocalDir, a.argv = t.TempDir(), tc.argv
+		before := directoryListing(t, repo, a.cfg.LocalDir)
+		var code int
+		var err error
+		switch tc.argv[0] {
+		case "run":
+			code, err = a.cmdRun(tc.argv[1:])
+		default:
+			code, err = a.runAgentCommandInBox(tc.argv[0], nil, tc.argv[1:], "")
+		}
+		var usage *ui.UsageError
+		if code != 2 || !errors.As(err, &usage) || !strings.Contains(usage.Headline, tc.headline) || !strings.Contains(usage.Error(), "has 131072 bytes") || !strings.Contains(usage.Error(), tc.says) {
+			t.Errorf("%q: %d %.400v", tc.argv[:len(tc.argv)-1], code, err)
+		}
+		if after := directoryListing(t, repo, a.cfg.LocalDir); after != before {
+			t.Errorf("%q set something up:\n%s", tc.argv[:len(tc.argv)-1], after)
+		}
 	}
 }

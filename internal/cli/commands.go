@@ -126,6 +126,9 @@ func (a *app) takeNetworkFlags(args []string) ([]string, error) {
 // runAgentCommandInBox runs an agent's autonomous default command with the arguments typed after
 // its name.
 func (a *app) runAgentCommandInBox(agent string, peers []agents.Target, args []string, resume string) (int, error) {
+	if err := box.CheckArguments(append([]string{a.launchCommand()}, args...)); err != nil {
+		return 2, err
+	}
 	if _, err := box.ResolveBoxRepo(a.cfg); err != nil {
 		return -1, err
 	}
@@ -399,6 +402,9 @@ func (a *app) cmdRun(args []string) (int, error) {
 	if len(command) == 0 {
 		// `coop run` runs a raw command; it does not default to an agent (use `coop claude`).
 		return 2, ui.MissingArgument("command", "coop run", "coop run [<options>] -- <command> [<args>...]")
+	}
+	if err := box.CheckArguments(command, [2]string{"Run a script:", "coop run -- bash script.sh"}); err != nil {
+		return 2, err
 	}
 	label := ""
 	if os.Getenv(serveRunEnv) != "" {

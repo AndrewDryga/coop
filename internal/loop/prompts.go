@@ -173,6 +173,21 @@ func quotedDecisionText(text string) string {
 	return text
 }
 
+// fittingAnswers cuts lines to limit bytes, because a work prompt is one
+// program argument (see reviewPromptLimit) and decision.md can be larger.
+func fittingAnswers(lines []string, limit int) []string {
+	for i, line := range lines {
+		if len(line) > limit {
+			for limit > 0 && !utf8.RuneStart(line[limit]) {
+				limit--
+			}
+			return append(slices.Clone(lines[:i]), line[:limit]+"\n[The rest is in decision.md.]")
+		}
+		limit -= len(line)
+	}
+	return lines
+}
+
 // quotedDecisionAnswers is lines between one prompt's markers.
 func quotedDecisionAnswers(nonce string, lines []string) string {
 	return decisionAnswerBegin + " " + nonce + "\n" + strings.Join(lines, "\n") + "\n" + decisionAnswerEnd + " " + nonce
@@ -221,6 +236,9 @@ func decisionResumePrompt(root, id, taskDir string) (string, error) {
 			}))
 		}
 	}
+	// Each source has its own share: a box can write an answer of any length,
+	// and that must not push out what the person said.
+	human, relayed, unconfirmed = fittingAnswers(human, 32<<10), fittingAnswers(relayed, 8<<10), fittingAnswers(unconfirmed, 8<<10)
 	nonce := ""
 	if len(relayed)+len(unconfirmed) > 0 {
 		if nonce, err = decisionAnswerNonce(); err != nil {

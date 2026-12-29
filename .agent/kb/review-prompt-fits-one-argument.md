@@ -2,14 +2,21 @@
 name: review-prompt-fits-one-argument
 description: a review prompt reaches its box as one program argument, which Linux caps at 131071 bytes; what the prompt bounds, what it never leaves out, what it drops whole, and how a review that still does not fit runs in parts
 subsystem: loop
-sources: [internal/loop/prompts.go, internal/loop/changes.go, internal/loop/review_packet.go, internal/loop/loop.go, internal/loop/report.go, internal/loop/util.go, internal/cli/loop_cmd.go, internal/agent/codex.go, internal/agent/claude.go]
-updated: 2026-12-13
+sources: [internal/loop/prompts.go, internal/loop/changes.go, internal/loop/review_packet.go, internal/loop/loop.go, internal/loop/report.go, internal/loop/util.go, internal/cli/loop_cmd.go, internal/agent/codex.go, internal/agent/claude.go, internal/box/argument_limit.go]
+updated: 2026-12-29
 ---
 
 Every agent takes its headless prompt as one program argument (`Headless`, `HeadlessSession`), and
 a Linux box refuses an argument of 131072 bytes or more with `argument list too long`. Measured
 with a real box (aarch64, 4096-byte pages): 131071 bytes start, 131072 do not. The limit is per
 argument, in bytes, and a reviewer that cannot start fails every retry the same way.
+
+`box.CheckArguments` refuses such an argument in `box.Run`, so every launch fails before a box starts,
+and `coop run` and agent launches check what was typed before a private checkout exists. A prompt
+co:op builds must fit by itself: a work prompt quotes at most 32 KB of a person's feedback and
+48 KB of decision answers (`fittingAnswers`, a share per source, so a box's text cannot push out
+the person's), and desktop drafts take 64 KB. Editor and remote session prompts travel as ACP
+messages on stdin.
 
 A final review resumed on a long-lived queue covers every commit since its saved base, most of it
 other work. One real range (Emisar, 2026-11-27) held 196 commits, 133 tasks and 1608 files: its
@@ -102,6 +109,9 @@ each run, not stored, so its too-long failure shows `Continue:`
 `...RefusesInstructionsTooLargeForAnyPart`).
 
 ## Changelog
+- 2026-12-29 — `box.CheckArguments` refuses a too long argument before any box starts, and decision
+  answers are bounded (task 2026-12-28-a-long-inline-coop-run-bash-c-command-printed-no). 182005
+  bytes in one `coop run` argument had printed only `argument list too long`.
 - 2026-12-13 — a later split keeps the planned part count and a first split leaves a reserve (task
   2026-12-12-keep-final-review-part-totals-consistent-when-th). Cause found in the scripted suite: with
   twelve tasks 190 bytes under the limit, a reopen in part 1 pushed part 2 over it.

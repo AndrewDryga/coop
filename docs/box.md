@@ -160,6 +160,10 @@ while read -r pkg; do
 done < packages.txt
 ```
 
+Linux takes at most 131071 bytes in one argument. co:op refuses a longer one, such as a long
+`bash -c` script or an agent's `-p` prompt, before it starts the box. Put the text in a file in the
+project: run a script with `coop run -- bash script.sh`, or name the file in the prompt.
+
 An agent session, such as `coop claude`, a preset or `coop fork <name> <target>`, needs a terminal
 and doesn't read piped input. Without a terminal, co:op refuses to start the box. Run one prompt,
 or let a fork work through its tasks in the background:

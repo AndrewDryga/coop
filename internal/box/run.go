@@ -708,6 +708,9 @@ func runChecked(cfg *config.Config, rt runtime.Runtime, spec RunSpec) (int, erro
 	if !boxAgentIdentity().valid() {
 		return -1, fmt.Errorf("this Linux user ID cannot run co:op boxes: the box user must be non-root and distinct from the gateway user 65532")
 	}
+	if err := CheckArguments(spec.Cmd); err != nil {
+		return -1, err
+	}
 	// The one rail on GradeSnapshot: it disables secret shadowing, so it must never be combined with
 	// a box that carries model credentials. Enforced here, at the single public entry point, rather
 	// than trusted to every caller.

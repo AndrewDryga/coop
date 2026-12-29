@@ -298,6 +298,9 @@ for the loop:</p>
   coop run -- go test &#34;$pkg&#34; &lt; /dev/null
 done &lt; packages.txt
 </code></pre></div>
+<p>Linux takes at most 131071 bytes in one argument. co:op refuses a longer one, such as a long
+<code>bash -c</code> script or an agent&#39;s <code>-p</code> prompt, before it starts the box. Put the text in a file in the
+project: run a script with <code>coop run -- bash script.sh</code>, or name the file in the prompt.</p>
 <p>An agent session, such as <code>coop claude</code>, a preset or <code>coop fork &lt;name&gt; &lt;target&gt;</code>, needs a terminal
 and doesn&#39;t read piped input. Without a terminal, co:op refuses to start the box. Run one prompt,
 or let a fork work through its tasks in the background:</p>

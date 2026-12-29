@@ -107,3 +107,33 @@ func TestTheLargestFeedbackFitsTheWorkPrompt(t *testing.T) {
 		t.Errorf("audit work prompt does not name the person's feedback")
 	}
 }
+
+// decision.md has room for more than one program argument. What does not fit
+// stays there, and the prompt says so, inside the same markers.
+func TestTheLargestDecisionFitsTheWorkPrompt(t *testing.T) {
+	repo, root, reopen := reopenedWithFeedback(t, strings.Repeat("é", tasks.FeedbackLimit/2))
+	feedback, err := tasks.FeedbackResumePrompt(root, "fix")
+	if err != nil {
+		t.Fatal(err)
+	}
+	item, ok, err := tasks.CurrentTask(root, "fix")
+	if err != nil || !ok {
+		t.Fatalf("task: %v %v", ok, err)
+	}
+	decision := "# Which one?\n\n**Resolution:** " + strings.Repeat("é", 100<<10) + "\n"
+	if err := os.WriteFile(filepath.Join(item.Dir, "decision.md"), []byte(decision), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	answer, err := decisionResumePrompt(root, "fix", item.Dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(answer, "ééé") || !strings.Contains(answer, "[The rest is in decision.md.]\n"+decisionAnswerEnd) {
+		t.Errorf("the answer lost its start or its end: %d bytes", len(answer))
+	}
+	prompt := tasks.ResumePrefixFor(repo, "fix", tasks.StateTodo, &reopen, nil) + "\n\n" + feedback + "\n\n" + answer + "\n\n" +
+		LoopWorkPrompt(repo, ".agent/tasks", "fix", "claude", nil, nil, true)
+	if len(prompt) >= 131071 {
+		t.Errorf("work prompt is %d bytes, over one program argument", len(prompt))
+	}
+}
