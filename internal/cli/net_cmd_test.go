@@ -1693,15 +1693,26 @@ func TestWatchExitsImmediatelyOnAnAlreadySealedRun(t *testing.T) {
 }
 
 func TestWatchReportsAReadFailureInsteadOfLoopingOnIt(t *testing.T) {
-	code, err := runNetWatch(netWatchDeps{
-		ctx: context.Background(), tick: make(chan time.Time), now: time.Now, out: &bytes.Buffer{}, id: "gone",
-		palette: ui.Palette{},
-		read: func(time.Time) (networkstate.Inspection, error) {
-			return networkstate.Inspection{}, networkstate.ErrEvidenceUnavailable
-		},
-	})
-	if code != 1 || err == nil || !strings.Contains(err.Error(), "coop net runs") {
-		t.Fatalf("runNetWatch = (%d, %v), want a failure naming the listing", code, err)
+	for name, test := range map[string]struct {
+		read error
+		code int
+		want string
+	}{
+		"a run nobody recorded": {networkstate.ErrEvidenceUnavailable, 2, "coop net runs"},
+		"an unreadable record":  {fs.ErrPermission, 1, `network run "gone": permission denied`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			code, err := runNetWatch(netWatchDeps{
+				ctx: context.Background(), tick: make(chan time.Time), now: time.Now, out: &bytes.Buffer{}, id: "gone",
+				palette: ui.Palette{},
+				read: func(time.Time) (networkstate.Inspection, error) {
+					return networkstate.Inspection{}, test.read
+				},
+			})
+			if code != test.code || err == nil || !strings.Contains(err.Error(), test.want) {
+				t.Fatalf("runNetWatch = (%d, %v), want exit %d and %q", code, err, test.code, test.want)
+			}
+		})
 	}
 }
 
