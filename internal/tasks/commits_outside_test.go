@@ -118,3 +118,35 @@ func TestCommitsOutsideMatchesTheWholeHistories(t *testing.T) {
 		}
 	}
 }
+
+// A box can leave many separate roots over a long history. One search from
+// each would make every check cost their number times the history.
+func BenchmarkOutsideSettled(b *testing.B) {
+	for _, roots := range []int{1, settledRoots} {
+		b.Run(fmt.Sprintf("roots=%d", roots), func(b *testing.B) {
+			walk := outsideWalk{nodes: map[string]*outsideCommit{}}
+			add := func(sha string, below, expanded bool, parents ...string) {
+				node := &outsideCommit{below: below, expanded: expanded, commit: rawReachableAuditCommit{sha: sha, parentIDs: parents}}
+				walk.nodes[sha] = node
+				if expanded {
+					walk.order = append(walk.order, node)
+				} else {
+					walk.pending = append(walk.pending, node)
+				}
+			}
+			const history = 50000
+			for i := range history {
+				add(fmt.Sprint(i), true, true, fmt.Sprint(i+1))
+			}
+			add(fmt.Sprint(history), true, false)
+			for i := range roots {
+				add(fmt.Sprint("fork", i), false, true, fmt.Sprint(i))
+			}
+			for b.Loop() {
+				if !walk.settled() {
+					b.Fatal("not settled")
+				}
+			}
+		})
+	}
+}

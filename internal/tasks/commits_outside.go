@@ -98,7 +98,13 @@ type outsideCommit struct {
 	commit          rawReachableAuditCommit
 	date            int64
 	below, expanded bool
+
+	// For settled: the lowest outside commits it is an ancestor of, and its children not visited yet.
+	roots    rootSet
+	children int
 }
+
+type rootSet [settledRoots / 64]uint64
 
 type outsideWalk struct {
 	nodes          map[string]*outsideCommit
@@ -181,26 +187,48 @@ func (w *outsideWalk) settled() bool {
 			return false
 		}
 	}
-	for _, start := range lowest {
-		left := len(w.pending)
-		seen := map[*outsideCommit]bool{start: true}
-		stack := []*outsideCommit{start}
-		for len(stack) > 0 && left > 0 {
-			node := stack[len(stack)-1]
-			stack = stack[:len(stack)-1]
-			if !node.expanded {
-				left--
-				continue
-			}
-			for _, id := range node.commit.parentIDs {
-				if parent := w.nodes[id]; !seen[parent] {
-					seen[parent] = true
-					stack = append(stack, parent)
-				}
+	// One pass over the history, children before parents, carries every root at once. A search from
+	// each root would let a box that planted many make each check cost their number times as much.
+	for _, nodes := range [][]*outsideCommit{w.order, w.pending} {
+		for _, node := range nodes {
+			node.roots, node.children = rootSet{}, 0
+		}
+	}
+	for _, node := range w.order {
+		for _, parent := range node.commit.parentIDs {
+			w.nodes[parent].children++
+		}
+	}
+	var all rootSet
+	for i, node := range lowest {
+		all[i/64] |= 1 << (i % 64)
+		node.roots[i/64] |= 1 << (i % 64)
+	}
+	var ready []*outsideCommit
+	for _, nodes := range [][]*outsideCommit{w.order, w.pending} {
+		for _, node := range nodes {
+			if node.children == 0 {
+				ready = append(ready, node)
 			}
 		}
-		if left > 0 {
-			return false
+	}
+	for len(ready) > 0 {
+		node := ready[len(ready)-1]
+		ready = ready[:len(ready)-1]
+		if !node.expanded {
+			if node.roots != all {
+				return false
+			}
+			continue
+		}
+		for _, id := range node.commit.parentIDs {
+			parent := w.nodes[id]
+			for i, bits := range node.roots {
+				parent.roots[i] |= bits
+			}
+			if parent.children--; parent.children == 0 {
+				ready = append(ready, parent)
+			}
 		}
 	}
 	return true
