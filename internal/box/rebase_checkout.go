@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -209,6 +210,9 @@ func newWorkerCheckout(cfg *config.Config, spec RunSpec, head, onto string, work
 		warnWaitingLFS(ws, shares.waiting)
 	}
 	spec.PolicyRepo, spec.Repo, spec.Workdir = ws, g.dir, Workdir(cfg, ws)
+	if runtime.GOOS == "darwin" && onto != "" {
+		g.rebaseGit = rebaseGitScript(spec.Workdir, head, onto)
+	}
 	if worker == nil || worker.reviewKey != "" {
 		for i, rel := range queues {
 			queues[i] = filepath.Join(g.dir, rel)

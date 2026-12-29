@@ -26,6 +26,7 @@ type GateCheckout struct {
 	mu                sync.Mutex
 	parent, dir, fork string
 	identity          forkspace.Identity
+	rebaseGit         string // only the disposable conflict resolver has a pinned replay
 	preview           bool
 	forkReview        bool
 	worker            *workerAssignment

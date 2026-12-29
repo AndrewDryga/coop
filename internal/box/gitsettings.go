@@ -25,6 +25,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/hostsurface"
 	"github.com/AndrewDryga/coop/internal/runtime"
 	"github.com/AndrewDryga/coop/internal/safefile"
+	"github.com/AndrewDryga/coop/internal/shellword"
 	"golang.org/x/sys/unix"
 )
 
@@ -950,6 +951,48 @@ func GitLauncherScript() string {
 func appleCheckoutGitScript() string {
 	return strings.ReplaceAll(appleCheckoutGit, "@LAUNCHER@", GitLauncherPath)
 }
+
+// Docker Desktop can change a file's guest inode between checkout and the
+// first pick. Git then refuses its own clean file and queues the pick again.
+// Only the resolver's exact invocation may resume, once. Let Git refresh the
+// index without relaxing its normal stat checks or staging anything.
+func rebaseGitScript(root, head, onto string) string {
+	if !forkspace.ValidObjectID(head) || !forkspace.ValidObjectID(onto) {
+		return ""
+	}
+	return strings.NewReplacer("@LAUNCHER@", GitLauncherPath, "@ROOT@", shellword.Quote(root), "@HEAD@", head, "@ONTO@", onto).Replace(rebaseGit)
+}
+
+const rebaseGit = `#!/bin/sh
+` + findRealGit + `
+state=.git/rebase-merge
+if [ "$#" -ne 2 ] || [ "$1" != rebase ] || [ "$2" != @ONTO@ ] ||
+	[ -n "$GIT_DIR$GIT_WORK_TREE$GIT_INDEX_FILE$GIT_COMMON_DIR" ] || [ ! . -ef @ROOT@ ] ||
+	[ ! -d .git ] || [ -e "$state" ] || [ -e .git/rebase-apply ] ||
+	[ "$("$real" rev-parse HEAD)" != @HEAD@ ]; then
+	exec "$real" "$@"
+fi
+
+"$real" "$@" && exit 0
+rc=$?
+rescheduled() {
+	[ -d "$state" ] && [ ! -e "$state/stopped-sha" ] || return 1
+	[ "$(cat "$state/orig-head")" = @HEAD@ ] && [ "$(cat "$state/onto")" = @ONTO@ ] || return 1
+	[ "$(cat .git/HEAD)" = @ONTO@ ] || return 1
+	IFS= read -r next < "$state/git-rebase-todo" || return 1
+	case "$next" in
+		pick\ *) [ "$(cat "$state/done")" = "$next" ] || return 1 ;;
+		*) return 1 ;;
+	esac
+	changes=$(GIT_OPTIONAL_LOCKS=1 "$real" status --porcelain --untracked-files=normal --ignore-submodules=none) || return 1
+	[ -z "$changes" ]
+}
+if [ "$rc" -eq 1 ] && rescheduled; then
+	echo "co:op: Git rescheduled the first pick with a clean checkout. Continuing once." >&2
+	exec "$real" rebase --continue
+fi
+exit "$rc"
+`
 
 const findRealGit = `# The real Git is the first one on PATH that is not this launcher.
 real=

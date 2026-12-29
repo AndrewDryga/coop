@@ -806,7 +806,11 @@ func TestGitLauncherShellcheck(t *testing.T) {
 	if err != nil {
 		t.Skip("shellcheck not installed")
 	}
-	for name, body := range map[string]string{"project": GitLauncherScript(), "apple": appleCheckoutGitScript()} {
+	for name, body := range map[string]string{
+		"project": GitLauncherScript(),
+		"apple":   appleCheckoutGitScript(),
+		"rebase":  rebaseGitScript("/a project's folder", strings.Repeat("a", 40), strings.Repeat("b", 40)),
+	} {
 		script := filepath.Join(t.TempDir(), "git")
 		if err := os.WriteFile(script, []byte(body), 0o644); err != nil {
 			t.Fatal(err)
@@ -814,6 +818,81 @@ func TestGitLauncherShellcheck(t *testing.T) {
 		if out, err := exec.Command(sc, "--severity=warning", script).CombinedOutput(); err != nil {
 			t.Errorf("shellcheck flagged the %s git launcher:\n%s", name, out)
 		}
+	}
+}
+
+func TestRebaseGitLauncher(t *testing.T) {
+	gitPath, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Simulate only the reschedule. Use Git itself to inspect the real index
+	// and files, and a distinctive exit status for the continuation.
+	const reschedule = `#!/bin/sh
+set -e
+if [ "$SCENARIO" = unreadable ] && [ "$1" = status ]; then exit 2; fi
+if [ "$1" != rebase ]; then exec "$GIT_PROGRAM" "$@"; fi
+if [ "$2" = --continue ]; then exit 23; fi
+"$GIT_PROGRAM" checkout -q --detach "$2"
+dir=.git/rebase-merge
+mkdir -p "$dir"
+echo "$2" >"$dir/onto"
+echo "$ORIGINAL" >"$dir/orig-head"
+echo "pick $ORIGINAL fork" >"$dir/done"
+cp "$dir/done" "$dir/git-rebase-todo"
+case "$SCENARIO" in
+	edited) echo changed >source ;;
+	staged) echo changed >source; "$GIT_PROGRAM" add source ;;
+	untracked) echo new >other ;;
+	stopped) echo "$ORIGINAL" >"$dir/stopped-sha" ;;
+	different) echo "pick $2 other" >"$dir/git-rebase-todo" ;;
+	later) echo "pick $2 other" >>"$dir/done" ;;
+	wrong-target) echo "$ORIGINAL" >"$dir/onto" ;;
+esac
+echo rescheduled
+exit 1
+`
+	fake := t.TempDir()
+	putHostFile(t, fake, "git", reschedule, 0755)
+	for _, scenario := range []string{
+		"clean", "edited", "staged", "untracked", "stopped", "different", "later",
+		"wrong-target", "existing", "nested", "custom-index", "unreadable",
+	} {
+		t.Run(scenario, func(t *testing.T) {
+			repo, git := gitrepo.New(t)
+			putHostFile(t, repo, "source", "parent\n", 0644)
+			git("add", "source")
+			git("commit", "-qm", "parent")
+			onto := forkspace.GitOut(repo, "rev-parse", "HEAD")
+			git("commit", "--allow-empty", "-qm", "fork")
+			head := forkspace.GitOut(repo, "rev-parse", "HEAD")
+			root := repo
+			switch scenario {
+			case "existing":
+				if err := os.Mkdir(filepath.Join(repo, ".git", "rebase-merge"), 0755); err != nil {
+					t.Fatal(err)
+				}
+			case "nested":
+				root = filepath.Dir(repo)
+			}
+			bin := t.TempDir()
+			putHostFile(t, bin, "git", rebaseGitScript(root, head, onto), 0755)
+			cmd := exec.Command(filepath.Join(bin, "git"), "rebase", onto)
+			cmd.Dir = repo
+			cmd.Env = append(gitrepo.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null",
+				"PATH="+fake+":"+os.Getenv("PATH"), "GIT_PROGRAM="+gitPath, "ORIGINAL="+head, "SCENARIO="+scenario)
+			if scenario == "custom-index" {
+				cmd.Env = append(cmd.Env, "GIT_INDEX_FILE="+filepath.Join(repo, ".git", "index"))
+			}
+			want := 1
+			if scenario == "clean" {
+				want = 23
+			}
+			out, err := cmd.CombinedOutput()
+			if cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != want || !strings.Contains(string(out), "rescheduled") {
+				t.Fatalf("rebase = %v, want exit %d: %s", err, want, out)
+			}
+		})
 	}
 }
 

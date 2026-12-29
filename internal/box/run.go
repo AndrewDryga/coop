@@ -2304,11 +2304,16 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 			spec.gateTmpfs = gateTmpfsOption(scratchBytes)
 		}
 	}
-	if spec.gitSettingsDir != "" || (spec.gateCheckout != nil && rt.IsApple()) {
-		script := GitLauncherScript()
-		if spec.gitSettingsDir == "" {
-			script = appleCheckoutGitScript()
-		}
+	var script string
+	switch {
+	case spec.gitSettingsDir != "":
+		script = GitLauncherScript()
+	case spec.gateCheckout != nil && rt.IsApple():
+		script = appleCheckoutGitScript()
+	case spec.gateCheckout != nil && rt.IsDocker():
+		script = spec.gateCheckout.rebaseGit
+	}
+	if script != "" {
 		launcher, err := artifacts.writeFile(artifacts.parent, script)
 		if err != nil {
 			return -1, fmt.Errorf("assemble git launcher: %w", err)
