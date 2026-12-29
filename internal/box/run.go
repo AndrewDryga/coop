@@ -5555,7 +5555,7 @@ func JobTimezone(environment map[string]string, runtime *workerproto.JobRuntime)
 
 func namedZone(name string) *time.Location {
 	zone, err := time.LoadLocation(name)
-	if err != nil {
+	if err != nil || zone == time.Local { // "Local" is Go's name for this computer's zone, and no zone in a box
 		return time.UTC
 	}
 	return zone

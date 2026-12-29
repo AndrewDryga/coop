@@ -1476,7 +1476,7 @@ func TestBoxEnvironmentTimezoneWinsOverTheHosts(t *testing.T) {
 
 // A clock time an agent printed is read in the zone its box ran in: agents/env over box.env, as the
 // box gets them, else the host's. A box without the agent homes gets no agents/env, and an unknown
-// name is UTC in the box.
+// name is UTC in the box. So is "Local", which only Go reads as this computer's zone.
 func TestTimezoneIsTheOneTheBoxRunsIn(t *testing.T) {
 	repo := t.TempDir()
 	cfg := &config.Config{ConfigDir: t.TempDir(), Homes: true}
@@ -1506,9 +1506,14 @@ func TestTimezoneIsTheOneTheBoxRunsIn(t *testing.T) {
 		t.Fatalf("a box without the agent homes = %v, want box.env's TZ", got)
 	}
 	cfg.Homes = true
-	write(cfg.EnvFile(), "TZ=../../etc/passwd\n")
-	if got := Timezone(cfg, repo); got != time.UTC {
-		t.Fatalf("an unknown zone = %v, want UTC", got)
+	for _, name := range []string{"../../etc/passwd", "Local"} {
+		write(cfg.EnvFile(), "TZ="+name+"\n")
+		if got := Timezone(cfg, repo); got != time.UTC {
+			t.Fatalf("TZ=%s = %v, want UTC", name, got)
+		}
+	}
+	if got := JobTimezone(map[string]string{"TZ": "Local"}, nil); got != time.UTC {
+		t.Fatalf("a job's TZ=Local = %v, want UTC", got)
 	}
 }
 
