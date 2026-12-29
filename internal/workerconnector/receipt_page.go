@@ -138,7 +138,7 @@ func (j *journal) advanceReceiptScan(commandID string) error {
 	if !reference(commandID, 256) {
 		return errors.New("worker receipt scan cursor is malformed")
 	}
-	if err := config.WriteFileAtomic(j.receiptScanPath(), []byte(commandID)); err != nil {
+	if err := config.WriteCacheFile(j.receiptScanPath(), []byte(commandID)); err != nil {
 		return fmt.Errorf("write worker receipt scan cursor: %w", err)
 	}
 	return nil

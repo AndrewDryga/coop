@@ -79,7 +79,7 @@ func ReapAppleTags(ctx context.Context, rt runtime.Runtime, now time.Time) (int,
 		err = os.MkdirAll(filepath.Dir(file), 0o700)
 	}
 	if err == nil {
-		err = config.WriteFileAtomicMode(file, append(body, '\n'), 0o600)
+		err = config.WriteCacheFile(file, append(body, '\n'))
 	}
 	return removed, errors.Join(append(errs, err)...)
 }

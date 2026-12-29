@@ -92,6 +92,6 @@ func writeDeclinedDockerfiles(cfg *config.Config, declined map[string]string) {
 	}
 	data, err := json.Marshal(declinedDockerfiles{Version: declinedDockerfilesVersion, Declined: declined})
 	if err == nil && os.MkdirAll(cfg.LocalHome(), 0o700) == nil {
-		_ = config.WriteFileAtomicMode(declinedDockerfilesPath(cfg), append(data, '\n'), 0o600)
+		_ = config.WriteCacheFile(declinedDockerfilesPath(cfg), append(data, '\n'))
 	}
 }

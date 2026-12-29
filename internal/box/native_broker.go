@@ -882,7 +882,7 @@ func (r *nativeRun) prepare(ctx context.Context, parent string) error {
 	}
 	r.publicCA = filepath.Join(dir, "ca.pem")
 	r.publicFiles = []string{r.publicCA}
-	if err := config.WriteFileAtomicMode(r.publicCA, public, 0444); err != nil {
+	if err := config.WriteCacheFileMode(r.publicCA, public, 0444); err != nil {
 		return err
 	}
 	plan := networkgateway.NativeRunConfig{Version: 1, RunID: r.runID, Downloads: r.downloads()}
@@ -972,7 +972,7 @@ func (r *nativeRun) prepare(ctx context.Context, parent string) error {
 	if err != nil {
 		return err
 	}
-	if err := config.WriteFileAtomicMode(filepath.Join(r.dir, "config.json"), data, 0444); err != nil {
+	if err := config.WriteCacheFileMode(filepath.Join(r.dir, "config.json"), data, 0444); err != nil {
 		return err
 	}
 	lifetime, cancel := context.WithCancel(ctx)

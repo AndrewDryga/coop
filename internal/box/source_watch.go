@@ -365,7 +365,7 @@ func (w *sourceWatch) scan(ctx context.Context) error {
 		return nil
 	}
 	if err == nil && len(request) == 32 {
-		return config.WriteFileAtomicMode(filepath.Join(stage.Name(), "scanned"), request, 0600)
+		return config.WriteCacheFile(filepath.Join(stage.Name(), "scanned"), request)
 	}
 	return err
 }

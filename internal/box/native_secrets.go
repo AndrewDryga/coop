@@ -368,7 +368,7 @@ func (r *nativeRun) prepareSecrets(plan *networkgateway.NativeRunConfig, mint fu
 		return err
 	}
 	defer clear(data)
-	if err := config.WriteFileAtomicMode(filepath.Join(r.dir, networkgateway.NativeSecretsFile), data, 0o444); err != nil {
+	if err := config.WriteCacheFileMode(filepath.Join(r.dir, networkgateway.NativeSecretsFile), data, 0o444); err != nil {
 		return err
 	}
 	if !r.countUsage {

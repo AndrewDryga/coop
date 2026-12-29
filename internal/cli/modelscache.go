@@ -154,7 +154,7 @@ func storeModelsCache(cfg *config.Config, agent string, mc modelsCache) error {
 	if err != nil {
 		return err
 	}
-	return config.WriteFileAtomic(modelsCachePath(cfg, agent), b)
+	return config.WriteCacheFile(modelsCachePath(cfg, agent), b)
 }
 
 // fetchModelCatalog asks the provider's ACP adapter for its catalog in a box. The ACP seam is

@@ -314,7 +314,7 @@ func saveClosingLog(repo string, log closingAt) bool {
 	}
 	data, err := json.Marshal(savedClosingLog{Version: savedClosingVersion, Repo: repo, Head: log.head, Records: log.records})
 	if err != nil || len(data) > maxSavedClosing || os.MkdirAll(dir, 0o700) != nil ||
-		config.WriteFileAtomic(box.KnownProjectFile(dir, repo), data) != nil {
+		config.WriteCacheFile(box.KnownProjectFile(dir, repo), data) != nil {
 		return false
 	}
 	// A project that is gone leaves its file. One still in use is searched and written again.

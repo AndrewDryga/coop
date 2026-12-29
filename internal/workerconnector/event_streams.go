@@ -96,7 +96,7 @@ func (j *journal) advanceEventScan(sessionRef string) error {
 	if !reference(sessionRef, 256) {
 		return errors.New("worker event scan cursor is malformed")
 	}
-	if err := config.WriteFileAtomic(j.eventScanPath(), []byte(sessionRef)); err != nil {
+	if err := config.WriteCacheFile(j.eventScanPath(), []byte(sessionRef)); err != nil {
 		return fmt.Errorf("write worker event scan cursor: %w", err)
 	}
 	return nil

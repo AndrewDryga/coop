@@ -348,8 +348,8 @@ func (b *openBroker) start(ctx context.Context, cfg *config.Config, rt runtime.R
 // user can enter. Modes are set, not left to the umask: under `umask 077` WriteFile leaves 0400.
 func (b *openBroker) writeFiles(configData, secretData []byte) (string, string, error) {
 	configPath, secretsPath := filepath.Join(b.dir, "broker.json"), filepath.Join(b.dir, "secrets.json")
-	return configPath, secretsPath, errors.Join(config.WriteFileAtomicMode(configPath, configData, 0o444),
-		config.WriteFileAtomicMode(secretsPath, secretData, 0o444))
+	return configPath, secretsPath, errors.Join(config.WriteCacheFileMode(configPath, configData, 0o444),
+		config.WriteCacheFileMode(secretsPath, secretData, 0o444))
 }
 
 // waitReady takes the one line the helper prints once every listener accepts: the address the box

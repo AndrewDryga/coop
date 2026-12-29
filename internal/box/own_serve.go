@@ -226,7 +226,7 @@ func SetOwnServeHolder(supervisor string, pid int) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	return config.WriteFileAtomicMode(path, []byte(strconv.Itoa(pid)+"\n"), 0o600)
+	return config.WriteCacheFile(path, []byte(strconv.Itoa(pid)+"\n"))
 }
 
 // ownServeNamed reports whether supervisor's session names this process's box.

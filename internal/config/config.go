@@ -681,10 +681,16 @@ func WriteFileAtomicMode(path string, data []byte, perm os.FileMode) error {
 	return writeFileAtomic(path, data, perm, true, true)
 }
 
-// WriteCacheFile is WriteFileAtomic for a record co:op can do without: it does not sync the folder,
-// so a power loss can bring the old contents back, never a partial file.
+// WriteCacheFile is WriteFileAtomic for a record co:op can do without, or that only processes running
+// now read: it does not sync the folder, so a power loss can bring the old contents back, never a
+// partial file.
 func WriteCacheFile(path string, data []byte) error {
 	return writeFileAtomic(path, data, 0o600, false, false)
+}
+
+// WriteCacheFileMode is WriteCacheFile with the mode rules of WriteFileAtomicMode.
+func WriteCacheFileMode(path string, data []byte, perm os.FileMode) error {
+	return writeFileAtomic(path, data, perm, true, false)
 }
 
 func writeFileAtomic(path string, data []byte, perm os.FileMode, preserveMode, durable bool) error {
