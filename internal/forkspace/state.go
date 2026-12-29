@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"testing"
 	"time"
 	"unicode"
 
@@ -62,7 +63,7 @@ const PrivateStateRootEnv = "COOP_SERVICE_STATE_ROOT"
 // fork records and service approvals. No box ever mounts it: box.authorityProtection refuses any
 // bind that overlaps it.
 func PrivateStateRoot() (string, error) {
-	if strings.HasSuffix(filepath.Base(os.Args[0]), ".test") {
+	if testing.Testing() {
 		if root := os.Getenv(PrivateStateRootEnv); root != "" {
 			return root, nil
 		}

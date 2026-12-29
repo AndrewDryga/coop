@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"testing"
 	"time"
 
 	"github.com/AndrewDryga/coop/internal/config"
@@ -376,7 +377,7 @@ func evalSymlinksOfGone(path string) (string, error) {
 // A test binary must name its own root: falling back to HOME let one package's tests leave 120,000
 // records in a developer's real registry (2026-10-06), so a package that forgets fails instead.
 func leaseAuthorityRoot() (string, error) {
-	if strings.HasSuffix(filepath.Base(os.Args[0]), ".test") {
+	if testing.Testing() {
 		if root := os.Getenv(TestLeaseAuthorityRootEnv); root != "" {
 			return root, nil
 		}

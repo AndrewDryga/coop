@@ -26,9 +26,8 @@ import (
 
 // ServiceStateRootEnv overrides where coop keeps the host-owned state behind sibling services —
 // approvals and the decoy files sidecars mount — and the host id of its supervisor labels
-// (hostIDFile). Honored only by test binaries (internal/testutil/teststate sets it), which otherwise
-// get a directory under the system temp dir, so a test never reads or writes the developer's real
-// state.
+// (hostIDFile). Only test binaries use this override. They require the private root
+// set by internal/testutil/teststate so no test writes the developer's real state.
 const ServiceStateRootEnv = forkspace.PrivateStateRootEnv
 
 // ServiceApproval records a human's decision that the sibling services defined by one exact
@@ -77,18 +76,11 @@ type ServiceVolumeBinding struct {
 // It stays under HOME whatever XDG_STATE_HOME says: every coop process on this machine, one an
 // editor starts without the shell's variables included, must find the same approvals and records.
 func serviceStateRoot(name string) (string, error) {
-	if strings.HasSuffix(filepath.Base(os.Args[0]), ".test") {
-		root := os.Getenv(ServiceStateRootEnv)
-		if root == "" {
-			root = filepath.Join(os.TempDir(), "coop-test-service-state")
-		}
-		return filepath.Join(root, name), nil
-	}
-	home, err := os.UserHomeDir()
+	root, err := forkspace.PrivateStateRoot()
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(home, ".local", "state", "coop", name), nil
+	return filepath.Join(root, name), nil
 }
 
 func serviceApprovalRoot() (string, error) { return serviceStateRoot("service-approvals") }

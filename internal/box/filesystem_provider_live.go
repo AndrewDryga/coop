@@ -40,7 +40,7 @@ func CleanupProviderFilesystem(t *testing.T, home string) {
 			return
 		}
 		t.Setenv(ServiceStateRootEnv, root)
-		// A renamed test binary can ignore the test override. Never clean its own home.
+		// Only retire controllers from the disposable provider home.
 		state, err := serviceStateRoot("filesystem-controllers")
 		if err != nil || state != filepath.Join(root, "filesystem-controllers") {
 			t.Error("provider cleanup could not select its private registry")

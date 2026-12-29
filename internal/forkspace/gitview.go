@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"testing"
 
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/shadowpath"
@@ -104,7 +105,7 @@ func GitViewRoot() (string, error) {
 	if root := os.Getenv(GitViewRootEnv); root != "" {
 		return root, nil
 	}
-	if strings.HasSuffix(os.Args[0], ".test") {
+	if testing.Testing() {
 		// A per-process temporary root could stand in here, but every test binary that never removed
 		// it would leave one behind in the temp directory.
 		return "", fmt.Errorf("a test binary must set %s (internal/testutil/teststate does)", GitViewRootEnv)

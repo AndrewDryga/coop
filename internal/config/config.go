@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"testing"
 
 	"github.com/AndrewDryga/coop/internal/boxlimit"
 	"github.com/AndrewDryga/coop/internal/prose"
@@ -981,10 +982,6 @@ const (
 	testLiveEnv      = "COOP_TEST_LIVE_HOMES"
 )
 
-// testBinary reports whether this process is a Go test binary, which must keep out of the
-// developer's real Coop folders.
-func testBinary() bool { return strings.HasSuffix(filepath.Base(os.Args[0]), ".test") }
-
 // CheckTestFolder guards a per-user root that follows a variable a developer's shell may set too:
 // XDG_CONFIG_HOME, XDG_STATE_HOME or HOME. It is nil outside tests. In a test binary the variable
 // must name a folder inside the temporary folder, where teststate's folder and every t.TempDir
@@ -992,7 +989,7 @@ func testBinary() bool { return strings.HasSuffix(filepath.Base(os.Args[0]), ".t
 // counts too, for a test that moved TMPDIR. A live provider run chose its folders on purpose and is
 // not checked.
 func CheckTestFolder(variable, path string) error {
-	if !testBinary() || os.Getenv(testLiveEnv) != "" {
+	if !testing.Testing() || os.Getenv(testLiveEnv) != "" {
 		return nil
 	}
 	if path == "" {

@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strings"
 	"syscall"
+	"testing"
 	"time"
 
 	"github.com/AndrewDryga/coop/internal/randid"
@@ -153,7 +154,7 @@ func openExecutionRegistry(repo string, create bool) (*os.Root, error) {
 
 // executionRegistryRoot holds the service-launch locks.
 func executionRegistryRoot() (string, error) {
-	if strings.HasSuffix(filepath.Base(os.Args[0]), ".test") {
+	if testing.Testing() {
 		// Falling back to HOME would let tests leave tens of thousands of service-launch locks in the
 		// developer's real registry, so a test binary that names no root fails instead.
 		if root := os.Getenv(TestExecutionRegistryRootEnv); root != "" {

@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strconv"
-	"strings"
+	"testing"
 )
 
 // viewName is the name openGitView gives a view: the first eight bytes of its git dir's hash.
@@ -36,7 +36,7 @@ func abandonedSnapshot(name string) bool {
 // rebuilt on its next use, so dropping one costs nothing. A test binary sweeps only a root it was
 // pointed at, never the real one.
 func SweepGitViews() (int, error) {
-	if os.Getenv(GitViewRootEnv) == "" && strings.HasSuffix(os.Args[0], ".test") {
+	if os.Getenv(GitViewRootEnv) == "" && testing.Testing() {
 		return 0, nil
 	}
 	path, err := GitViewRoot()

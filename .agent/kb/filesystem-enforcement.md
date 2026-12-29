@@ -1559,8 +1559,8 @@ kernel case also covers names created after admission. Docker helper and cgroup 
 Live provider children and the real ACP process use the same service state inside each
 disposable harness home. The parent retires only that registry's controllers after supervisor
 cleanup, before the home disappears. This also covers a killed child and both halves of resume.
-A renamed test binary must verify the actual registry before cleanup because only a binary
-with a `.test` suffix honors the test override.
+Test binaries use the isolated registry regardless of executable name. Provider cleanup
+also checks the selected path against its disposable home before retiring controllers.
 
 Docker tests that run a real box under the `boxruntimee2e` tag call
 `PrepareTaskFilesystemState(t)` before launching it. This includes standalone
@@ -1632,6 +1632,8 @@ driver options to rewrite and no changed volume definition to prompt about.
 Check the exact target inside a real service, including a second session.
 
 ## Changelog
+
+- 2026-12-29 — Reproduced a renamed test leaving controllers behind and traced it to the registry selection.
 
 - 2026-12-29 — Traced a requeued first pick to a changed inode on M1 Docker
   Desktop. Checked the recovery and its refusal cases in `TestRebaseGitLauncher`

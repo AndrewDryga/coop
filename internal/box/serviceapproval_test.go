@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -18,6 +19,30 @@ import (
 	"github.com/AndrewDryga/coop/internal/testutil/dockersock"
 	"github.com/AndrewDryga/coop/internal/testutil/procharness"
 )
+
+func TestRenamedTestUsesPrivateControllerRegistry(t *testing.T) {
+	if os.Args[0] != "live.box" {
+		exe, err := os.Executable()
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.CommandContext(t.Context(), exe, "-test.run=^"+t.Name()+"$")
+		cmd.Args[0] = "live.box"
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%v: %s", err, out)
+		}
+		return
+	}
+	root := t.TempDir()
+	t.Setenv(ServiceStateRootEnv, root)
+	if got, err := serviceStateRoot("filesystem-controllers"); err != nil || got != filepath.Join(root, "filesystem-controllers") {
+		t.Fatalf("controller registry %q outside test root %q: %v", got, root, err)
+	}
+	t.Setenv(ServiceStateRootEnv, "")
+	if got, err := serviceStateRoot("filesystem-controllers"); err == nil {
+		t.Fatalf("selected %q without a test root", got)
+	}
+}
 
 // serviceFixtureDaemon serves the fixture daemon's identity on a new socket: fixture-daemon,
 // unless COOP_TEST_DAEMON names a replacement.

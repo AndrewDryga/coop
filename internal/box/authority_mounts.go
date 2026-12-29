@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"syscall"
+	"testing"
 
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/forkspace"
@@ -790,7 +791,7 @@ func authorityProtection(spec RunSpec, networkState string) (projects, private, 
 	private = appendUniqueAuthorityPath(private, filepath.Dir(serviceApprovals))
 	// Host git trusts the config in a git view, so no box may mount the views, wherever
 	// XDG_STATE_HOME puts them. Only a test binary that names no root runs none.
-	if os.Getenv(forkspace.GitViewRootEnv) != "" || !strings.HasSuffix(filepath.Base(os.Args[0]), ".test") {
+	if os.Getenv(forkspace.GitViewRootEnv) != "" || !testing.Testing() {
 		views, err := forkspace.GitViewRoot()
 		if err != nil {
 			return nil, nil, nil, fmt.Errorf("locate co:op's git views: %w", err)
