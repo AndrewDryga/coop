@@ -1,0 +1,3 @@
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"1b2f5308-d39e-4c79-a431-69fd8deaba95","update":{"sessionUpdate":"usage_update","used":0,"size":1048576}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"1b2f5308-d39e-4c79-a431-69fd8deaba95","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"\n⚠ agent executor error: generating and executing: Error 403, Message: native route refused, Status: PERMISSION_DENIED, Details: []\n"},"messageId":"step-1"}}}
+{"jsonrpc":"2.0","result":{"stopReason":"end_turn"},"id":3}

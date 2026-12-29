@@ -1,6 +1,10 @@
 package acpctl
 
 import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -73,6 +77,63 @@ func TestACPControlRecoversFromAgysReportedSignInError(t *testing.T) {
 			out = append(held, out...)
 			if restart != tc.restart || !strings.Contains(string(out), tc.want) || strings.Contains(string(out), "executor error") {
 				t.Errorf("restart=%v, editor saw %s; want restart %v and %q", restart, out, tc.restart, tc.want)
+			}
+		})
+	}
+}
+
+// The updates here are agy 1.6.5's own, recorded against a scripted Gemini API. An answer whose last
+// chunk is the marker line reaches the editor and limits no account; the same line from agy itself
+// still moves the turn to the next account, also when partial work came before it.
+func TestACPControlTellsAnAnswerFromAgysOwnError(t *testing.T) {
+	for _, tc := range []struct {
+		capture string
+		rotates bool
+		shown   string
+	}{
+		{"answer-only", false, "RESOURCE_EXHAUSTED"},
+		{"answer-split", false, "RESOURCE_EXHAUSTED"},
+		{"answer-after-tool", false, "RESOURCE_EXHAUSTED"},
+		{"error-429", true, ""},
+		{"error-429-after-tool", true, "Running it."},
+		{"error-429-after-partial-answer", true, "Partial answer."},
+		{"error-403", false, "native route refused"},
+	} {
+		t.Run(tc.capture, func(t *testing.T) {
+			raw, err := os.ReadFile(filepath.Join("..", "agent", "testdata", "antigravity-acp", tc.capture+".jsonl"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			lines := bytes.SplitAfter(bytes.TrimSpace(raw), []byte("\n"))
+			var first struct {
+				Params struct {
+					SessionID string `json:"sessionId"`
+				} `json:"params"`
+			}
+			if err := json.Unmarshal(lines[0], &first); err != nil || first.Params.SessionID == "" {
+				t.Fatalf("capture names no session: %v", err)
+			}
+			session := first.Params.SessionID
+			dir := t.TempDir()
+			c := New(&config.Config{ConfigDir: dir}, "antigravity", "", "", dir, Selection{},
+				nil, nil, withTestAccounts(testHost(), map[string][]string{"antigravity": {"personal", "work"}}))
+			c.accounts = []string{"personal", "work"}
+			c.autoAccount = "personal"
+			fromEditorPrompt(c, []byte(`{"jsonrpc":"2.0","id":3,"method":"session/prompt","params":{"sessionId":"`+session+`","prompt":[{"type":"text","text":"hi"}]}}`+"\n"))
+			var editor []byte
+			restarted := false
+			for _, line := range lines {
+				out, restart := c.toEditor(line)
+				editor, restarted = append(editor, out...), restarted || restart
+			}
+			if restarted != tc.rotates || (c.autoAccount == "work") != tc.rotates || (len(c.limited) != 0) != tc.rotates {
+				t.Fatalf("restart=%v account=%q limited=%v, want rotation %v; editor saw: %s", restarted, c.autoAccount, c.limited, tc.rotates, editor)
+			}
+			if !strings.Contains(string(editor), tc.shown) || strings.Contains(string(editor), "executor error") == tc.rotates {
+				t.Errorf("editor saw: %s", editor)
+			}
+			if !tc.rotates && strings.Count(string(editor), "executor error") != 1 {
+				t.Errorf("the line must reach the editor once: %s", editor)
 			}
 		})
 	}

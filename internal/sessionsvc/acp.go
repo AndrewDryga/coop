@@ -2929,7 +2929,7 @@ func (r *sessionTurnRunner) runACP(
 	rungAgent, _ := agents.Get(limitProvider) // nil for an unknown provider: every chunk then counts as answer text
 	var transcriptBytes int
 	var assistant []byte
-	var lastChunk int // where the newest answer chunk starts in assistant
+	var lastChunk int // where the newest answer chunk starts in assistant; its end once the model is known to have written it
 	var outputArtifacts []session.OutputArtifact
 	var cumulativeCostUSD float64
 	var costRecorded bool
@@ -2993,6 +2993,9 @@ func (r *sessionTurnRunner) runACP(
 					}
 					if len(assistant) > before {
 						lastChunk = before
+					}
+					if reporter, ok := rungAgent.(agents.ACPTurnErrorReporter); ok && reporter.ACPModelReplied(envelope.Params) {
+						lastChunk = len(assistant)
 					}
 					if amount, ok := sessionACPReportedCost(envelope.Params); ok {
 						cumulativeCostUSD, costRecorded = amount, true

@@ -1397,7 +1397,8 @@ func formatWait(d time.Duration) string {
 // chunkGate buffers a limit/auth notice chunk until the turn reveals whether it is duplicate error UI
 // or real content. A limit notice is dropped by maybeRotate when transparent resend follows; an auth
 // notice is dropped when its terminal auth error follows. Otherwise the notice is flushed when the turn
-// produces real content or completes — never on an intermediate bookkeeping notification. A single-rung
+// produces real content or completes, or the adapter shows that the model wrote it (modelReplied) —
+// never on any other intermediate bookkeeping notification. A single-rung
 // preset (no failover to hide a limit notice behind) still shows its limit message immediately.
 func (c *Control) chunkGate(line []byte) (hold bool, flush []byte) {
 	// Holding applies only when a rotation could seamlessly resend (a credential session, or a
@@ -1444,6 +1445,10 @@ func (c *Control) chunkGate(line []byte) (hold bool, flush []byte) {
 		}
 		// A real (non-limit) content chunk in the same turn: the notice was a genuine warning the turn
 		// spoke around, so flush it just ahead of the content.
+		return false, c.takeHeld(s)
+	}
+	// The adapter showed that the model wrote the held text, so it is an answer and no notice.
+	if s := modelReplied(provider, line); s != "" {
 		return false, c.takeHeld(s)
 	}
 	// A prompt's TERMINAL response — result or error — releases any held notice for its session. (A
@@ -1510,6 +1515,28 @@ func reportedSignInFailure(provider, text string) bool {
 	ag, _ := agents.Get(provider)
 	reporter, ok := ag.(agents.ACPTurnErrorReporter)
 	return ok && reporter.ACPTurnError(text) && agents.AuthenticationFailure(provider, "error: "+strings.TrimSpace(text))
+}
+
+// modelReplied returns the session whose latest message chunks line proves to be the model's own words,
+// for an adapter that reports its failures in the same kind of chunk. Empty for any other line.
+func modelReplied(provider string, line []byte) string {
+	ag, _ := agents.Get(provider)
+	reporter, ok := ag.(agents.ACPTurnErrorReporter)
+	if !ok || !bytes.Contains(line, []byte(`"session/update"`)) {
+		return ""
+	}
+	var update struct {
+		Method string          `json:"method"`
+		Params json.RawMessage `json:"params"`
+	}
+	if json.Unmarshal(line, &update) != nil || update.Method != "session/update" || !reporter.ACPModelReplied(update.Params) {
+		return ""
+	}
+	var params struct {
+		SessionID string `json:"sessionId"`
+	}
+	_ = json.Unmarshal(update.Params, &params)
+	return params.SessionID
 }
 
 // reportedTurnFailure turns a turn that ended normally after the adapter reported a usage limit or a

@@ -1,0 +1,4 @@
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"edcabfbe-f0da-46a2-b465-45bbd4152dee","update":{"sessionUpdate":"usage_update","used":0,"size":1048576}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"edcabfbe-f0da-46a2-b465-45bbd4152dee","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"⚠ agent executor error: RESOURCE_EXHAUSTED"},"messageId":"step-1"}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"edcabfbe-f0da-46a2-b465-45bbd4152dee","update":{"sessionUpdate":"usage_update","used":2,"size":1048576,"_meta":{"antigravity":{"turnUsage":{"inputTokens":1,"outputTokens":1,"cachedReadTokens":0,"cachedWriteTokens":0,"thoughtTokens":0,"totalTokens":2}}}}}}
+{"jsonrpc":"2.0","result":{"stopReason":"end_turn","usage":{"inputTokens":1,"outputTokens":1,"cachedReadTokens":0,"cachedWriteTokens":0,"thoughtTokens":0,"totalTokens":2}},"id":3}

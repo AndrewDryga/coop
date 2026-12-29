@@ -1,0 +1,3 @@
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ff66ab83-486b-4d14-81e5-2351160044e5","update":{"sessionUpdate":"usage_update","used":0,"size":1048576}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ff66ab83-486b-4d14-81e5-2351160044e5","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"\n⚠ agent executor error: generating and executing: Error 429, Message: Resource has been exhausted (e.g. check quota)., Status: RESOURCE_EXHAUSTED, Details: []\n"},"messageId":"step-9"}}}
+{"jsonrpc":"2.0","result":{"stopReason":"end_turn"},"id":3}

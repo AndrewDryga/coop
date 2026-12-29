@@ -3,7 +3,7 @@ name: provider-client-qualification
 description: locked clients, conformance rows, on-demand live suites and the client bump procedure
 subsystem: agent
 sources: [internal/agent/locked_clients.go, internal/agent/model_catalog_test.go, internal/agent/codex.go, internal/agent/antigravity.go, internal/agent/grok.go, internal/networkgateway/native_client_requests_test.go, internal/agent/locked-clients/package.json, internal/agent/locked-clients/package-lock.json, internal/box/locked_image.go, internal/box/image.go, internal/box/gitenv.go, Makefile, internal/cli/provider_live_e2e_test.go, internal/cli/provider_loop_live_e2e_test.go, internal/cli/provider_resume_live_e2e_test.go, internal/cli/provider_network_live_e2e_test.go, internal/cli/provider_consult_live_e2e_test.go, internal/loop/provider_accounts_live_e2e_test.go, internal/acpproxy/e2e_test.go, internal/box/credential_broker_test.go, internal/box/locked_client_fixture_e2e_test.go, internal/box/skills_runtime_e2e_test.go, internal/box/native_roles_runtime_e2e_test.go, internal/box/mcp_runtime_e2e_test.go, internal/testutil/liveprovider/contract.go, internal/testutil/liveprovider/credentials.go, internal/acpctl/network.go, internal/acpctl/control.go, internal/acpctl/visible_selects.go, internal/box/mcp_broker_test.go, internal/ladder/limit_test.go, internal/cli/scripted_skills_process_e2e_test.go, internal/cli/scripted_mcp_process_e2e_test.go, internal/box/testdata/mcpprobe/main.go]
-updated: 2026-12-26
+updated: 2026-12-29
 ---
 
 **One manifest.** `locked-clients/package.json` + `package-lock.json` (embedded) and each adapter's
@@ -160,6 +160,14 @@ read-only and the client unprivileged. A Mac pass at umask 022 does not prove Li
   **Open: no captured loop-path sample for grok's credits exhaustion — its 402 is pinned only on the
   ACP path, and its 429 reads as "Rate limited", which the broad keyword case covers. No live proof:
   a real limit cannot be triggered on demand.**
+  **agy's ACP error report is ordinary message text.** A failed turn is an `agent_message_chunk`
+  ("⚠ agent executor error: …") and then `end_turn`, and a model can write the same line. What tells
+  them apart is the `usage_update` with `_meta.antigravity.turnUsage` that follows every model reply
+  and never agy's own error (`ACPModelReplied`). `messageId`, stderr and the stop reason do not.
+  Recorded updates: `internal/agent/testdata/antigravity-acp/`. Capture them again on an agy bump: if
+  the token counts stop, an answer that ends with the line counts as a failure again; if they start to
+  follow errors, a limit no longer rotates. A reply for which the API reports no usage gets no
+  `turnUsage` either, so it still reads as a failure.
 - helper discovery — D consult/delegate/preset/native-role matrices; R `native-roles-e2e`
   (Codex checks its user-level role directory through rejected parser canaries, and Grok reports
   the role by name; Antigravity has no offline row yet. These probes run outside the home so
@@ -247,6 +255,8 @@ executable or world-writable modes, retaining their paths/types and exact semant
 reflog and index checks.
 
 ## Changelog
+- 2026-12-29 — agy 1.6.5's ACP updates for a model reply and for its own 400, 403 and 429, captured
+  offline with a scripted Gemini API and an API key; the Google sign-in route was not captured.
 - 2026-12-26 — Claude Code 2.1.358, claude-agent-acp 0.119.2 (SDK 0.3.355, claude 2.1.355),
   Codex 0.180.0 with codex-acp 2.18.0 and agy 1.6.5. Replayed the offline kit on the old and
   new Linux arm64 images. Claude lists Opus and Sonnet 5.6. The adapter offers Fast by model,

@@ -117,6 +117,9 @@ type DefaultsRefresher interface {
 // adapters send.
 type ACPTurnErrorReporter interface {
 	ACPTurnError(text string) bool
+	// ACPModelReplied reports whether a session/update's params prove that the message chunks before
+	// it are the model's own words: a model can write the report's text too.
+	ACPModelReplied(params json.RawMessage) bool
 }
 
 // NativeMCPFiler is an agent whose own config file, at this path in its settings dir, holds MCP

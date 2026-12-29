@@ -1787,6 +1787,46 @@ func TestAFailureAntigravityReportsAsTextIsNotTheAnswer(t *testing.T) {
 	})
 }
 
+// The updates here are agy 1.6.5's own, recorded against a scripted Gemini API. An answer whose last
+// chunk is the marker line is the reply, on the same account; the same line from agy itself is not.
+func TestAnAntigravityAnswerThatEndsWithTheErrorMarkerIsTheAnswer(t *testing.T) {
+	const marker = "⚠ agent executor error: RESOURCE_EXHAUSTED"
+	for _, test := range []struct{ capture, answer, target string }{
+		{"answer-only", marker, "antigravity@work"},
+		{"answer-split", "Here is the line.\n" + marker, "antigravity@work"},
+		{"answer-after-tool", "Running it.\n\n\n" + marker, "antigravity@work"},
+		{"error-429", "rotated answer", "antigravity@backup"},
+		{"error-429-after-tool", "rotated answer", "antigravity@backup"},
+		{"error-429-after-partial-answer", "rotated answer", "antigravity@backup"},
+		{"error-403", "", "antigravity@work"},
+	} {
+		t.Run(test.capture, func(t *testing.T) {
+			capture, err := filepath.Abs(filepath.Join("..", "agent", "testdata", "antigravity-acp", test.capture+".jsonl"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			fixture := newSessionACPFixture(t, "text-failure-once", "antigravity@work")
+			fixture.signIn(t, "antigravity", "backup")
+			t.Setenv("COOP_TEST_SESSION_LIMIT_MARKER", filepath.Join(t.TempDir(), "limited"))
+			t.Setenv("COOP_TEST_SESSION_CAPTURE", capture)
+			leased := fixture.submit(t, "investigate")
+			ctx := ladderContext(t, contextWithTurnDeadline(t), "antigravity@work", "antigravity@backup")
+			result, err := fixture.runner.Run(ctx, fixture.session, leased)
+			if test.answer == "" {
+				if err == nil || result.State != session.TurnFailed || !strings.Contains(result.ErrorDetail, "native route refused") {
+					t.Fatalf("failed turn = %+v, %v; want agy's own failure", result, err)
+				}
+			} else if err != nil || result.State != session.TurnCompleted || result.AssistantMessage != test.answer {
+				t.Fatalf("turn = %+v, %v; want the answer %q", result, err, test.answer)
+			}
+			bound, err := fixture.store.GetSession(context.Background(), fixture.session.ID)
+			if err != nil || bound.Target != test.target {
+				t.Fatalf("session target = %q, %v; want %s", bound.Target, err, test.target)
+			}
+		})
+	}
+}
+
 func TestSessionTurnRunnerReusesWarmACPProcessAcrossTurns(t *testing.T) {
 	fixture := newSessionACPFixture(t, "require-target", "codex:gpt-6.1-sol/xhigh@work")
 	warmContext := func() context.Context {
@@ -4347,6 +4387,25 @@ func TestSessionACPChildHelper(t *testing.T) {
 				if _, err := os.Stat(marker); err != nil {
 					_ = os.WriteFile(marker, []byte("1"), 0o600)
 					chunks = os.Getenv("COOP_TEST_SESSION_TEXT_FAILURE")
+					if capture := os.Getenv("COOP_TEST_SESSION_CAPTURE"); capture != "" {
+						raw, err := os.ReadFile(capture)
+						if err != nil {
+							panic(err)
+						}
+						for line := range strings.Lines(string(raw)) {
+							var recorded map[string]any
+							if err := json.Unmarshal([]byte(line), &recorded); err != nil {
+								panic(err)
+							}
+							if params, ok := recorded["params"].(map[string]any); ok {
+								params["sessionId"] = frame.Params.SessionID
+							} else {
+								recorded["id"] = frame.ID
+							}
+							send(recorded)
+						}
+						continue
+					}
 				}
 				for chunk := range strings.SplitSeq(chunks, "|") {
 					send(map[string]any{"jsonrpc": "2.0", "method": "session/update", "params": map[string]any{"sessionId": frame.Params.SessionID, "update": map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]string{"type": "text", "text": chunk}}}})

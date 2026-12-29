@@ -132,10 +132,29 @@ func (antigravityAgent) ACPMissingTranscript(nativeID, detail string) bool {
 	return detail == "Session not found: "+nativeID
 }
 
-// ACPTurnError: agy 1.5.24 reports a failed turn as one message chunk, "⚠ agent executor error: …",
+// ACPTurnError: agy (1.5.24 to 1.6.5) reports a failed turn as one message chunk, "⚠ agent executor error: …",
 // and then ends the turn with end_turn instead of answering the prompt with an error.
 func (antigravityAgent) ACPTurnError(text string) bool {
 	return strings.HasPrefix(strings.TrimSpace(text), "⚠ agent executor error:")
+}
+
+// ACPModelReplied: agy 1.6.5 follows each model reply with a usage_update that carries the turn's
+// token counts, and sends none after its own error. Nothing else tells the two apart: both are
+// agent_message_chunk updates with a step's messageId, and both turns end with end_turn. The
+// usage_update that opens a turn has no token counts.
+func (antigravityAgent) ACPModelReplied(params json.RawMessage) bool {
+	var update struct {
+		Update struct {
+			SessionUpdate string `json:"sessionUpdate"`
+			Meta          struct {
+				Antigravity struct {
+					TurnUsage *struct{} `json:"turnUsage"`
+				} `json:"antigravity"`
+			} `json:"_meta"`
+		} `json:"update"`
+	}
+	return json.Unmarshal(params, &update) == nil && update.Update.SessionUpdate == "usage_update" &&
+		update.Update.Meta.Antigravity.TurnUsage != nil
 }
 
 // ACPRateLimitSignals: a quota hit is the Google API status RESOURCE_EXHAUSTED.
