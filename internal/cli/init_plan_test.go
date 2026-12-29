@@ -1286,13 +1286,13 @@ func TestInitPlanListsGuidanceAndCI(t *testing.T) {
 	hermeticGit(t)
 	files := map[string]string{
 		".cursor/rules/style.mdc": "PRIVATE RULE\n", ".cursor/rules/api/http.mdc": "x\n", ".cursor/rules/notes.txt": "x\n", ".cursor/mcp.json": "{}\n",
-		"CONTRIBUTING.md": "x\n", "docs/agents.md": "x\n",
+		"CONTRIBUTING.md": "x\n", "guides/agents.md": "x\n",
 		".github/workflows/ci.yml": "x\n", ".github/workflows/release.yaml": "x\n", ".github/workflows/README.md": "x\n", ".gitlab-ci.yml": "x\n",
 	}
 	guidance := []string{".github/copilot-instructions.md", "CONTRIBUTING.md", ".cursor/rules/api/http.mdc", ".cursor/rules/style.mdc"}
 	ci := []string{".gitlab-ci.yml", ".github/workflows/ci.yml", ".github/workflows/release.yaml"}
 	for _, noGit := range []bool{false, true} {
-		a, repo := planFixture{agent: "claude", noGit: noGit, files: files, links: map[string]string{".github/copilot-instructions.md": "../docs/agents.md"}}.build(t)
+		a, repo := planFixture{agent: "claude", noGit: noGit, files: files, links: map[string]string{".github/copilot-instructions.md": "../guides/agents.md"}}.build(t)
 		var plan initPlanJSON
 		if code := runInitJSON(t, a, []string{"--plan", "--json"}, &plan); code != 0 || plan.Ready == noGit {
 			t.Fatalf("plan exit = %d, ready %v", code, plan.Ready)
