@@ -293,6 +293,17 @@ type initDetectedJSON struct {
 	Toolchains []initToolchainJSON `json:"toolchains"`
 	Dockerfile string              `json:"dockerfile,omitempty"`
 	Compose    string              `json:"compose,omitempty"`
+	// Guidance are the project's own instructions for agents and contributors, and CI its CI workflow
+	// files, at most 100 of each. Setup writes nothing for them: they are for the setup agent to read
+	// and propose context.routes and a gate from.
+	Guidance []string `json:"guidance"`
+	CI       []string `json:"ci"`
+}
+
+// docs lists the guidance and CI files of the project, or the mirror of it, in dir.
+func (d *initDetectedJSON) docs(dir string) {
+	guidance, ci := scaffold.ProjectDocs(dir)
+	d.Guidance, d.CI = orEmpty(guidance), orEmpty(ci)
 }
 
 type initToolchainJSON struct {
@@ -766,6 +777,7 @@ func (a *app) initPlan(repo string, c initChoices) (*initPlanJSON, error) {
 		Stack:    c.stack,
 	}
 	if !inGit && !c.gitInit {
+		plan.Detected.docs(repo) // no mirror is made
 		// Nothing Coop sets up works outside Git, and creating a repository is the person's call.
 		plan.Questions = append(plan.Questions, initQuestionJSON{
 			ID:       "git",
@@ -1117,6 +1129,7 @@ func (a *app) planChanges(repo string, plan *initPlanJSON, c initChoices) error 
 		}
 	}
 	// From the mirror as copied, before setup runs in it.
+	plan.Detected.docs(mirror)
 	if setupFilesApply(repo) {
 		if plan.setupFiles, err = a.setupFiles(repo, mirror); err != nil {
 			return initFailed("Could not list the setup files that are not committed", sentence(ui.SafeInline(firstLine(err))), "No files were changed.")

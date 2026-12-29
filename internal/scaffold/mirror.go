@@ -120,7 +120,44 @@ func Mirror(repo, dst string) error {
 	}
 	defer src.Close()
 	m := &mirror{src: src, dst: dst, owned: mirrorOwnedDirs()}
-	return m.folder(".", 0, false)
+	if err := m.folder(".", 0, false); err != nil {
+		return err
+	}
+	return m.docs()
+}
+
+// docs adds the files ProjectDocs lists, each as an empty file unless it is copied already: the plan
+// reports their paths, and nothing reads them. The copy holds the project's own root-level links, so it
+// is written through an os.Root, which follows none out of it. A file it cannot add is left out.
+func (m *mirror) docs() error {
+	dst, err := os.OpenRoot(m.dst)
+	if err != nil {
+		return err
+	}
+	defer dst.Close()
+	guidance, ci := projectDocs(m.src)
+	for _, rel := range append(guidance, ci...) {
+		// Where the project links the top folder, such as .github, to another one, the copy has the link
+		// and needs the folder it leads to.
+		top, _, inFolder := strings.Cut(rel, "/")
+		if info, err := dst.Lstat(top); inFolder && err == nil && info.Mode()&fs.ModeSymlink != 0 {
+			repo, err := filepath.EvalSymlinks(m.src.Name())
+			target, linkErr := filepath.EvalSymlinks(filepath.Join(m.src.Name(), top))
+			if err != nil || linkErr != nil {
+				continue
+			}
+			if at, err := filepath.Rel(repo, target); err != nil || dst.MkdirAll(at, 0o755) != nil {
+				continue
+			}
+		}
+		if dst.MkdirAll(path.Dir(rel), 0o755) != nil {
+			continue
+		}
+		if file, err := dst.OpenFile(rel, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600); err == nil {
+			_ = file.Close()
+		}
+	}
+	return nil
 }
 
 // MirrorInputs is Mirror without what the folders Coop and the agents own hold. Init on that copy

@@ -2,7 +2,7 @@
 name: init-plan-runs-on-a-mirror
 description: coop init --plan runs the real setup on a mirror of the project and reports the difference; what the mirror holds, why a recording dry run was rejected, what the digest binds, and what --apply checks afterwards
 subsystem: cli
-sources: [internal/scaffold/hooks.go, internal/scaffold/gate_settings.go, internal/box/setup_review.go, internal/box/setup_review_test.go, internal/forkspace/hook_worktrees.go, internal/cli/init_hooks_test.go, internal/cli/init_hooks.go, internal/cli/init_recovery.go, internal/cli/init_recovery_test.go, gui/src/model.rs, internal/scaffold/stock.go, internal/scaffold/templates/skills/coop-setup/SKILL.md, internal/cli/build_cmd.go, internal/box/project_preparation.go, skills/coop/SKILL.md, skills/coop/references/setup.md, gui/src/onboard.rs, gui/src/views/setup.rs, gui/src/setup.rs, internal/cli/init_plan.go, internal/cli/init_commit.go, internal/forkspace/gitindex.go, internal/forkspace/reviewed_index.go, internal/cli/init_cmd.go, internal/scaffold/mirror.go, internal/scaffold/scaffold.go, internal/scaffold/instructions.go, internal/cli/init_plan_test.go, internal/cli/init_instructions_test.go, internal/cli/init_tools.go, internal/scaffold/toolprobe.go, internal/scaffold/gates.go, internal/box/network_admission.go, internal/box/derived_image.go, internal/box/filtered.go, internal/box/run.go]
+sources: [internal/scaffold/projectdocs.go, internal/scaffold/hooks.go, internal/scaffold/gate_settings.go, internal/box/setup_review.go, internal/box/setup_review_test.go, internal/forkspace/hook_worktrees.go, internal/cli/init_hooks_test.go, internal/cli/init_hooks.go, internal/cli/init_recovery.go, internal/cli/init_recovery_test.go, gui/src/model.rs, internal/scaffold/stock.go, internal/scaffold/templates/skills/coop-setup/SKILL.md, internal/cli/build_cmd.go, internal/box/project_preparation.go, skills/coop/SKILL.md, skills/coop/references/setup.md, gui/src/onboard.rs, gui/src/views/setup.rs, gui/src/setup.rs, internal/cli/init_plan.go, internal/cli/init_commit.go, internal/forkspace/gitindex.go, internal/forkspace/reviewed_index.go, internal/cli/init_cmd.go, internal/scaffold/mirror.go, internal/scaffold/scaffold.go, internal/scaffold/instructions.go, internal/cli/init_plan_test.go, internal/cli/init_instructions_test.go, internal/cli/init_tools.go, internal/scaffold/toolprobe.go, internal/scaffold/gates.go, internal/box/network_admission.go, internal/box/derived_image.go, internal/box/filtered.go, internal/box/run.go]
 updated: 2026-12-28
 ---
 
@@ -58,7 +58,8 @@ reads (a member's `.agent`, and one level down the Dockerfiles, Compose files an
 are recreated and never followed, FIFOs and devices are left out, and a file over 1 MiB becomes an
 empty file of the same size, so every reader refuses it as it would the real one. A new detector
 that reads another file must add that file to `Mirror`, or the plan and `coop init` disagree and
-the fixture test fails.
+the fixture test fails. `detected.guidance` and `detected.ci` (`ProjectDocs`, projectdocs.go) are
+paths alone, so the mirror holds those files empty; setup never acts on them.
 
 **What the mirror leaves out and adds.** The root's `.git` is never copied, whatever its kind:
 in a worktree or a submodule it is a file that names the real repository, and a copy would send
@@ -295,6 +296,7 @@ and returns a notice with the lines to add to the link's target.
   failing the plan (task 2026-12-14-report-a-linked-agents-md-in-the-setup-plan-inst).
 - 2026-12-14: a filtered project's tools are checked in its filtered image through
   `box.AdmitNoDestinations` (task 2026-12-14-check-the-tools-of-a-restricted-network-project).
+- 2026-12-28: `detected.guidance` and `detected.ci`.
 - 2026-12-28: the setup guide stops once and finishes the whole setup (task
   `2026-12-28-make-the-copied-setup-prompt-finish-the-whole-se`).
 - 2026-12-14: `--check-tools` and `tool_check` (task

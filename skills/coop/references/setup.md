@@ -110,6 +110,10 @@ which checkout owns it and confirm the target before proceeding. Read
 `detected`, `choices`, `questions` and `notices` even when `ready` is true.
 If false, ask the blocking question and preview again after the answer.
 
+Setup does nothing with the files in `detected.guidance` and `detected.ci`.
+Read them, and propose `context.routes` for the guidance, and a `gate` and
+exact tool versions from what CI runs.
+
 - Match `--agents` to the user's providers, for example `--agents claude,codex`.
   Defaults depend on signed-in accounts. Check `choices.agents.available`.
 - `--services postgres,redis` selects both starters. Use either alone or

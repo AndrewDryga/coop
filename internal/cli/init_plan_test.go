@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -129,6 +130,7 @@ var planFixtures = []planFixture{
 	{name: "partly set up", agent: "claude", files: map[string]string{"AGENTS.md": "mine\n", ".agent/tasks/00_todo/2026-01-01-a-task/task.md": "# A task\n", ".agent/kb/rules/README.md": "rules\n"}},
 	{name: "skills kept in the Claude folder", agent: "claude", files: map[string]string{".claude/skills/mine/SKILL.md": "mine\n"}},
 	{name: "docker files one level down", agent: "claude", files: map[string]string{"build/Dockerfile": "FROM alpine\n", "infra/main.tf": "\n", "deploy/compose.yaml": "services:\n  db:\n    image: postgres\n"}},
+	{name: "guidance and CI", agent: "claude", files: map[string]string{".cursor/rules/style.mdc": "rules\n", ".github/workflows/ci.yml": "on: push\n", "CONTRIBUTING.md": "Hello\n"}},
 	{name: "linked instructions kept", agent: "claude", files: map[string]string{"docs/rules.md": "mine\n"}, links: map[string]string{"AGENTS.md": "docs/rules.md"}},
 	// Setup's readers follow a link that stays inside the project, so the preview has to copy
 	// what the link names, however deep it sits.
@@ -1274,6 +1276,45 @@ func TestInitPlanListsNestedToolVersions(t *testing.T) {
 		if strings.HasSuffix(ch.Path, ".tool-versions") {
 			t.Errorf("the plan writes %s", ch.Path)
 		}
+	}
+}
+
+// A setup agent reads the project's own rules and CI to propose context routes and a gate, so the plan
+// names those files. Setup writes nothing for them.
+func TestInitPlanListsGuidanceAndCI(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	hermeticGit(t)
+	files := map[string]string{
+		".cursor/rules/style.mdc": "PRIVATE RULE\n", ".cursor/rules/api/http.mdc": "x\n", ".cursor/rules/notes.txt": "x\n", ".cursor/mcp.json": "{}\n",
+		"CONTRIBUTING.md": "x\n", "docs/agents.md": "x\n",
+		".github/workflows/ci.yml": "x\n", ".github/workflows/release.yaml": "x\n", ".github/workflows/README.md": "x\n", ".gitlab-ci.yml": "x\n",
+	}
+	guidance := []string{".github/copilot-instructions.md", "CONTRIBUTING.md", ".cursor/rules/api/http.mdc", ".cursor/rules/style.mdc"}
+	ci := []string{".gitlab-ci.yml", ".github/workflows/ci.yml", ".github/workflows/release.yaml"}
+	for _, noGit := range []bool{false, true} {
+		a, repo := planFixture{agent: "claude", noGit: noGit, files: files, links: map[string]string{".github/copilot-instructions.md": "../docs/agents.md"}}.build(t)
+		var plan initPlanJSON
+		if code := runInitJSON(t, a, []string{"--plan", "--json"}, &plan); code != 0 || plan.Ready == noGit {
+			t.Fatalf("plan exit = %d, ready %v", code, plan.Ready)
+		}
+		if !slices.Equal(plan.Detected.Guidance, guidance) || !slices.Equal(plan.Detected.CI, ci) {
+			t.Errorf("no Git %v: guidance %q, CI %q, want %q and %q", noGit, plan.Detected.Guidance, plan.Detected.CI, guidance, ci)
+		}
+		for _, ch := range plan.Changes {
+			if slices.Contains(guidance, ch.Path) || slices.Contains(ci, ch.Path) || strings.Contains(*cmp.Or(ch.After, new(string)), "PRIVATE RULE") {
+				t.Errorf("the plan writes %s", ch.Path)
+			}
+		}
+		if data, err := os.ReadFile(filepath.Join(repo, ".cursor/rules/style.mdc")); err != nil || string(data) != "PRIVATE RULE\n" {
+			t.Errorf("the rule file holds %q, %v", data, err)
+		}
+	}
+	// A project with neither has empty lists, never null.
+	a, _ := planFixture{agent: "claude"}.build(t)
+	var raw struct{ Detected map[string]json.RawMessage }
+	runInitJSON(t, a, []string{"--plan", "--json"}, &raw)
+	if string(raw.Detected["guidance"]) != "[]" || string(raw.Detected["ci"]) != "[]" {
+		t.Errorf("guidance %s, ci %s", raw.Detected["guidance"], raw.Detected["ci"])
 	}
 }
 
