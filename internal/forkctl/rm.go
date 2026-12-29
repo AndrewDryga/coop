@@ -157,7 +157,9 @@ func destroyForkWorkspace(rt runtime.Runtime, repo, name string, pinned os.FileI
 			}
 		}
 	}
-	if err := forkspace.Destroy(repo, name, pinned); err != nil {
+	if err := noteWhenSlow(deleteNoteAfter, "Deleting the files of fork "+name, func() error {
+		return forkspace.Destroy(repo, name, pinned)
+	}); err != nil {
 		return err
 	}
 	if forkspace.GitOut(repo, "rev-parse", "--verify", "--quiet", "refs/heads/review/"+name) != "" {
@@ -177,6 +179,25 @@ func destroyForkWorkspace(rt runtime.Runtime, repo, name string, pinned os.FileI
 		ui.Note("fork %s: could not retire its private folder list (%v)", name, err)
 	}
 	return nil
+}
+
+// deleteNoteAfter is how long a fork's deletion is silent. A large project takes several seconds.
+const deleteNoteAfter = time.Second
+
+// noteWhenSlow runs do, and prints note once if it still runs after wait. It never prints after do
+// returned, so the note cannot follow the result.
+func noteWhenSlow(wait time.Duration, note string, do func() error) error {
+	done := make(chan error, 1)
+	go func() { done <- do() }()
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	select {
+	case err := <-done:
+		return err
+	case <-timer.C:
+		ui.Note("%s", note)
+		return <-done
+	}
 }
 
 // teardownRuntime detects the container runtime before a fork's teardown. Fork commands start with

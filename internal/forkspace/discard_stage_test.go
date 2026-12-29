@@ -261,3 +261,37 @@ func TestStageWorkspaceDiscardKeepsToTheFolderItOpened(t *testing.T) {
 		t.Fatalf("the workspace is not in the folder staging opened: %v, %v", entries, err)
 	}
 }
+
+// The workers delete folders side by side and never leave the tree, whatever its links point at.
+func TestRemoveStagedDiscardStaysInsideItsTree(t *testing.T) {
+	outside := filepath.Join(t.TempDir(), "outside")
+	if err := os.MkdirAll(filepath.Join(outside, "deep"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	kept := filepath.Join(outside, "deep", "kept.txt")
+	if err := os.WriteFile(kept, []byte("kept\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	staged := filepath.Join(t.TempDir(), "staged")
+	for _, dir := range []string{"a/b/c/d/e/f", "a/x", "g", "h/i"} {
+		dir = filepath.Join(staged, dir)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "file.txt"), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(outside, filepath.Join(dir, "link")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := removeStagedDiscard(staged); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(staged); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the staged tree stays: %v", err)
+	}
+	if _, err := os.Stat(kept); err != nil {
+		t.Fatalf("a file outside the tree is gone: %v", err)
+	}
+}
