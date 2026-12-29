@@ -57,17 +57,21 @@ type declinedDockerfiles struct {
 	Declined map[string]string `json:"declined"`
 }
 
-const declinedDockerfilesVersion = 1
+const (
+	declinedDockerfilesVersion = 1
+	declinedDockerfilesBytes   = 1 << 20
+)
 
 func declinedDockerfilesPath(cfg *config.Config) string {
 	return filepath.Join(cfg.LocalHome(), "declined-dockerfiles.json")
 }
 
-// readDeclinedDockerfiles reads that record. One it cannot read only means the question comes again.
+// readDeclinedDockerfiles reads that record, never through a link or waiting on a FIFO. One it cannot
+// read only means the question comes again.
 func readDeclinedDockerfiles(cfg *config.Config) map[string]string {
 	var record declinedDockerfiles
 	if cfg.LocalHome() != "" {
-		if data, err := os.ReadFile(declinedDockerfilesPath(cfg)); err == nil && json.Unmarshal(data, &record) == nil &&
+		if data, err := forkspace.ReadRecord(declinedDockerfilesPath(cfg), "declined Dockerfile record", declinedDockerfilesBytes); err == nil && json.Unmarshal(data, &record) == nil &&
 			record.Version == declinedDockerfilesVersion && record.Declined != nil {
 			return record.Declined
 		}

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -13,7 +14,6 @@ import (
 	"unicode"
 
 	"github.com/AndrewDryga/coop/internal/box"
-	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/egress"
 	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/project"
@@ -410,7 +410,7 @@ type toolAdvice struct {
 	override     bool                // COOP_IMAGE names the image, which Coop does not build
 	dockerfile   string              // the box Dockerfile's path in the project
 	ownsImage    bool                // the project wrote or edited that file, and decides its tools there
-	lacks        string              // what setup's own Dockerfile lacks for the pins, or ""
+	lacks        string              // why setup's own Dockerfile has to be written again for the pins, or ""
 	toolVersions bool                // the project has a .tool-versions
 	pins         map[string][]string // by language name, the lines that add a toolchain .tool-versions lacks
 	edits        map[string]string   // by language name, the change to a line that installs nothing in the box
@@ -420,9 +420,12 @@ type toolAdvice struct {
 }
 
 func (a *app) toolAdvice(repo, dockerfile, build string) toolAdvice {
+	// The recipe an earlier co:op wrote is not the project's own: an edit would only keep it from being
+	// written again.
+	outdated := scaffold.DockerfileOutdated(repo)
 	advice := toolAdvice{
 		override: a.cfg.ImageOverride != "", dockerfile: filepath.ToSlash(dockerfile), build: build,
-		ownsImage:    projectOwnsDockerfile(repo),
+		ownsImage:    projectOwnsDockerfile(repo) && !outdated,
 		toolVersions: fileExists(filepath.Join(repo, ".tool-versions")),
 		pins:         map[string][]string{}, edits: map[string]string{}, pinnable: true,
 	}
@@ -441,10 +444,13 @@ func (a *app) toolAdvice(repo, dockerfile, build string) toolAdvice {
 	}
 	advice.rebuild = []string{"coop init --stack asdf", build}
 	if fileExists(filepath.Join(repo, dockerfile)) {
-		// Setup keeps the Dockerfile it wrote before: one that lacks what a tool builds with goes
-		// first, and any other needs only the build.
-		if lacks := scaffold.DockerfileLacks(repo, all); len(lacks) > 0 {
-			advice.lacks, advice.pinnable = dockerfileLacks(lacks), false
+		// Setup keeps the Dockerfile it wrote before: one an earlier co:op wrote, or that lacks what a
+		// tool builds with, goes first, and any other needs only the build.
+		if lacks := scaffold.DockerfileLacks(repo, all); outdated || len(lacks) > 0 {
+			advice.lacks, advice.pinnable = "An earlier co:op wrote "+project.DefaultDockerfile+".", false
+			if !outdated {
+				advice.lacks = dockerfileLacks(lacks)
+			}
 			advice.rebuild = append([]string{"rm " + project.DefaultDockerfile}, advice.rebuild...)
 		} else {
 			advice.rebuild = []string{build}
@@ -504,7 +510,28 @@ func saveToolCheck(repo string, saved savedToolCheck) error {
 		return err
 	}
 	defer root.Close()
-	return config.WriteFileAtomic(filepath.Join(root.Name(), toolCheckFile), append(data, '\n'))
+	return writeToolCheck(root, append(data, '\n'))
+}
+
+// writeToolCheck replaces the record through the opened folder, so it lands there even if another folder
+// or a link has the folder's name by now. The folder is not synced: a check that a power loss undoes is
+// run again.
+func writeToolCheck(root *os.Root, data []byte) error {
+	f, tmp, err := forkspace.CreateTempIn(root, "."+toolCheckFile+"-")
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(data)
+	if err == nil {
+		err = f.Sync()
+	}
+	if err = errors.Join(err, f.Close()); err == nil {
+		err = root.Rename(tmp, toolCheckFile)
+	}
+	if err != nil {
+		_ = root.Remove(tmp)
+	}
+	return err
 }
 
 // currentToolCheck returns the saved result while it still describes this project's box: the same
