@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/forkspace"
@@ -588,11 +589,22 @@ func TestEditorLiveSaveBoundaries(t *testing.T) {
 	assertSource(t, host, "after", "still live")
 }
 
+func awaitSource(t *testing.T, dir, name, want string) {
+	t.Helper()
+	for until := time.Now().Add(20 * time.Second); time.Now().Before(until); time.Sleep(20 * time.Millisecond) {
+		if data, err := os.ReadFile(filepath.Join(dir, name)); err == nil && string(data) == want {
+			time.Sleep(200 * time.Millisecond) // the baseline follows the file
+			return
+		}
+	}
+	assertSource(t, dir, name, want)
+}
+
 // Another agent or the person committing on the same branch is ordinary
 // work in a shared folder. The session continues from their commit.
 func TestEditorSessionFollowsTheProjectBranch(t *testing.T) {
 	const base = "one\ntwo\nthree\nfour\nfive\n"
-	scenarios := []string{"other-file", "re-sign", "same-file", "same-file-live", "already-committed", "no-commit", "new-and-gone", "conflict", "moved-back", "unsaved-edit", "merge-rules", "stop-then-commit"}
+	scenarios := []string{"other-file", "re-sign", "same-file", "same-file-live", "same-file-later", "same-file-partly", "already-committed", "no-commit", "new-and-gone", "conflict", "moved-back", "unsaved-edit", "merge-rules", "stop-then-commit"}
 	for _, step := range []string{"follow-files", "follow-index", "follow-branch", "follow-host", "follow-record"} {
 		scenarios = append(scenarios, "stop-at-"+step)
 	}
@@ -657,11 +669,36 @@ func TestEditorSessionFollowsTheProjectBranch(t *testing.T) {
 				// The person's edit reached the session before it edited
 				// the file, and the session's save reached the project.
 				putHostFile(t, host, "shared", "ONE\ntwo\nthree\nfour\nfive\n", 0644)
+				awaitSource(t, work, "shared", "ONE\ntwo\nthree\nfour\nfive\n")
 				localFixtureGit(t, host, "commit", "-qm", "top of shared", "--only", "shared")
 				private("shared", "ONE\ntwo\nthree\nfour\nFIVE\n")
 				request()
-				putHostFile(t, host, "shared", "ONE\ntwo\nthree\nfour\nFIVE\n", 0644)
 				want["shared"], want["source"], want["outside"], commits = "ONE\ntwo\nthree\nfour\nFIVE\n", "start", "", "2"
+			case "same-file-later":
+				// The person commits the file with the session's first edit
+				// in it, and the session edits it again.
+				putHostFile(t, host, "shared", "ONE\ntwo\nthree\nfour\nfive\n", 0644)
+				awaitSource(t, work, "shared", "ONE\ntwo\nthree\nfour\nfive\n")
+				putHostFile(t, work, "shared", "ONE\ntwo\nthree\nfour\nFIVE\n", 0644)
+				awaitSource(t, host, "shared", "ONE\ntwo\nthree\nfour\nFIVE\n")
+				localFixtureGit(t, host, "commit", "-qm", "both edits", "--only", "shared")
+				private("shared", "ONE\ntwo\nTHREE\nfour\nFIVE\n")
+				request()
+				want["shared"], want["source"], want["outside"], commits = "ONE\ntwo\nTHREE\nfour\nFIVE\n", "start", "", "2"
+			case "same-file-partly":
+				// The session's commit has both of the person's lines, and
+				// the person commits only the first.
+				putHostFile(t, host, "shared", "ONE\ntwo\nthree\nfour\nMINE\n", 0644)
+				awaitSource(t, work, "shared", "ONE\ntwo\nthree\nfour\nMINE\n")
+				private("shared", "ONE\ntwo\nthree\nfour\nMINE\n")
+				request()
+				part := filepath.Join(t.TempDir(), "part")
+				putHostFile(t, filepath.Dir(part), "part", "ONE\ntwo\nthree\nfour\nfive\n", 0644)
+				blob := localFixtureGit(t, host, "hash-object", "-w", part)
+				localFixtureGit(t, host, "update-index", "--cacheinfo", "100644,"+blob+",shared")
+				tree := localFixtureGit(t, host, "write-tree")
+				localFixtureGit(t, host, "update-ref", "HEAD", localFixtureGit(t, host, "commit-tree", tree, "-p", "HEAD", "-m", "top of shared"))
+				held = "partly"
 			case "already-committed":
 				// A live save reached the project and was committed there first.
 				private("source", "private")
@@ -770,6 +807,34 @@ func TestEditorSessionFollowsTheProjectBranch(t *testing.T) {
 				}
 			}
 			err = publish(g)
+			if held == "partly" {
+				var stop *EditorGitHeld
+				if !errors.As(err, &stop) || stop.Path != "shared" || !stop.TasksPending {
+					t.Fatalf("expected the session to keep its Git changes, got %v", err)
+				}
+				if got := localFixtureGit(t, host, "rev-parse", "HEAD"); got != moved || len(completed) != 0 {
+					t.Fatalf("committed the rest of the person's edit in %s", got)
+				}
+				assertSource(t, host, "shared", "ONE\ntwo\nthree\nfour\nMINE\n")
+				if err := g.Close(); err != nil {
+					t.Fatal(err)
+				}
+				// The person commits the rest after a restart, and the work arrives.
+				localFixtureGit(t, host, "commit", "-qm", "rest of shared", "--only", "shared")
+				if e, err = OpenEditorCheckout(cfg, rt, spec, key); err != nil {
+					t.Fatal(err)
+				}
+				if g, err = e.Stop(ctx, nil); err != nil {
+					t.Fatal(err)
+				}
+				if err := publish(g); err != nil || len(completed) != 1 {
+					t.Fatalf("still held: %v, completed %v", err, completed)
+				}
+				if err := g.Close(); err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
 			if held != "" {
 				var stop *SessionFollowHeld
 				if !errors.As(err, &stop) || !stop.Rebase || !errors.Is(err, errHostBranchMoved) || held == "shared" && (stop.Path != "shared" || !stop.TasksPending) || held == "unsaved" && stop.Path != "shared" || held == "rules" && stop.Path != ".gitattributes" && stop.Path != "shared" {

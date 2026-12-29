@@ -549,7 +549,7 @@ func BenchmarkExchangeNewFile(b *testing.B) {
 				next := maps.Clone(e.Common)
 				next[name] = sourceVersion{"new", 0644}
 				start = time.Now()
-				if err := e.saveVersions(next, nil, []string{name}); err != nil {
+				if err := e.saveVersions(next, nil, nil, []string{name}); err != nil {
 					b.Fatal(err)
 				}
 				saves += time.Since(start)

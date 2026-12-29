@@ -236,8 +236,11 @@ type saveRecord struct {
 	// advance the last shared version.
 	Original map[string]sourceVersion
 	Outside  map[string]bool
-	Replayed string   `json:",omitempty"` // see GateCheckout.ReplayedCommit
-	Marked   []string `json:",omitempty"` // see GateCheckout.MarkedFiles
+	// The last version of a file received from the project folder, then the
+	// ones the session's own saves made of it there. See ownersPart.
+	Received map[string][]sourceVersion `json:",omitempty"`
+	Replayed string                     `json:",omitempty"` // see GateCheckout.ReplayedCommit
+	Marked   []string                   `json:",omitempty"` // see GateCheckout.MarkedFiles
 	// The last name both checkouts list for a file or folder whose spelling
 	// is no longer the one in Common. See sharedName.
 	Respelled map[string]string `json:",omitempty"`
@@ -738,7 +741,7 @@ func (e *sourceEdits) reconcileAt(ctx context.Context, names []string, observed 
 		return result, err
 	}
 	next := maps.Clone(e.Common)
-	outside := maps.Clone(e.Outside)
+	outside, received := maps.Clone(e.Outside), cloneReceived(e.Received)
 	allowed := func(name string) bool {
 		return (e.service == nil || e.service.covers(name)) && e.authority.allows(name) && now.allows(name)
 	}
@@ -774,7 +777,7 @@ func (e *sourceEdits) reconcileAt(ctx context.Context, names []string, observed 
 	names = slices.Compact(slices.Sorted(slices.Values(names)))
 	// Keep the files a stopped batch already moved. A later save to one of
 	// them would otherwise look like a change on both sides.
-	keep := func(err error) error { return errors.Join(err, e.saveVersions(next, outside, names)) }
+	keep := func(err error) error { return errors.Join(err, e.saveVersions(next, outside, received, names)) }
 	last := len(names)
 	for i := 0; i < len(names); i++ {
 		name := names[i]
@@ -810,6 +813,7 @@ func (e *sourceEdits) reconcileAt(ctx context.Context, names []string, observed 
 			// Also completes a transfer interrupted after rename.
 			if !a.matches(base.Sum, base.Mode) {
 				outside[name] = true
+				received[name] = []sourceVersion{workingVersion(a)}
 			}
 			next[name] = sourceVersion{a.sha256, a.mode}
 			if !a.exists {
@@ -844,29 +848,53 @@ func (e *sourceEdits) reconcileAt(ctx context.Context, names []string, observed 
 		}
 		if dst == 0 {
 			result.Sent = append(result.Sent, name)
+			if outside[name] || outside[hostsurface.Key(name)] {
+				received[name] = e.builtOn(name, received[name], next[name])
+			}
 		} else {
 			outside[name] = true
+			received[name] = []sourceVersion{next[name]}
 			result.Received = append(result.Received, name)
 		}
 		if err == errHostFileSuperseded {
 			// The endpoints already differ again. A later interruption
 			// cannot recover this base by looking for identical files.
-			if err := e.saveVersions(next, outside, names); err != nil {
+			if err := e.saveVersions(next, outside, received, names); err != nil {
 				return result, err
 			}
-			next, outside = maps.Clone(next), maps.Clone(outside)
+			next, outside, received = maps.Clone(next), maps.Clone(outside), cloneReceived(received)
 		}
 	}
-	return result, e.saveVersions(next, outside, names)
+	return result, e.saveVersions(next, outside, received, names)
+}
+
+func cloneReceived(received map[string][]sourceVersion) map[string][]sourceVersion {
+	if received == nil {
+		return map[string][]sourceVersion{}
+	}
+	return maps.Clone(received)
+}
+
+// builtOn adds a version the session saved over the owner's. An agent can
+// save one file for hours, so only the owner's and the latest ones stay.
+func (e *sourceEdits) builtOn(name string, versions []sourceVersion, saved sourceVersion) []sourceVersion {
+	if len(versions) == 0 {
+		versions = []sourceVersion{e.Original[name]}
+	}
+	recent := versions[1:]
+	if len(recent) == 32 {
+		recent = recent[1:]
+	}
+	return slices.Concat(versions[:1], recent, []sourceVersion{saved})
 }
 
 // Common and next may differ only at names.
-func (e *sourceEdits) saveVersions(next map[string]sourceVersion, outside map[string]bool, names []string) error {
+func (e *sourceEdits) saveVersions(next map[string]sourceVersion, outside map[string]bool, received map[string][]sourceVersion, names []string) error {
 	if e.respelled || !maps.Equal(next, e.Common) {
-		old, prior, folded := e.Common, e.Outside, e.folded
-		e.Common, e.Outside = next, outside
+		old, prior, last, folded := e.Common, e.Outside, e.Received, e.folded
+		e.Common, e.Outside, e.Received = next, outside, received
 		if err := e.save(); err != nil {
-			e.Common, e.Outside = old, prior
+			e.Common, e.Outside, e.Received = old, prior, last
 			return err
 		}
 		e.folded = folded

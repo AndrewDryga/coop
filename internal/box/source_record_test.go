@@ -6,6 +6,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -59,10 +60,14 @@ func TestSourceRecordKeepsOriginals(t *testing.T) {
 	one, two := sourceVersion{"one", 0644}, sourceVersion{"two", 0755}
 	e.Common = map[string]sourceVersion{"same": one, "edited": two, "new": two, "removed": {}, "gone": {}}
 	e.Original = map[string]sourceVersion{"same": one, "edited": one, "removed": one, "only-original": two, "gone": {}}
+	e.Received = map[string][]sourceVersion{"edited": {one, two}}
 	if err := e.save(); err != nil {
 		t.Fatal(err)
 	}
 	saved, err := readSaveRecord(e.stage.Name())
+	if !reflect.DeepEqual(saved.Received, e.Received) {
+		t.Fatalf("lost what the person sent: %v", saved.Received)
+	}
 	if err != nil || !maps.Equal(saved.Common, e.Common) || !maps.Equal(saved.Original, e.Original) {
 		t.Fatalf("%v: %v", saved.Original, err)
 	}

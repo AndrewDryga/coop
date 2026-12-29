@@ -433,12 +433,15 @@ func (g *GateCheckout) finishFollow(ctx context.Context) error {
 		}
 		committed := workingVersion(src).matchesGit(item.After)
 		// The person's own edit stays protected until all of it is
-		// committed. Staging or more typing keeps the file theirs.
-		// A file that is exactly what the session committed has nothing
-		// left out: the commit records what the project folder shows.
-		if key := hostsurface.Key(item.Name); !staged[key] && (committed || item.Session && workingVersion(src).matchesGit(item.Tip)) {
-			delete(e.Outside, key)
-			delete(e.Outside, item.Name)
+		// committed. Staging or more typing keeps the file theirs. The
+		// session's commit can hold a part of it the person left out, so a
+		// file both committed also needs their whole version in their commit.
+		if key := hostsurface.Key(item.Name); !staged[key] && (!item.Session && committed ||
+			item.Session && (committed || workingVersion(src).matchesGit(item.Tip)) && !e.ownersPart(item)) {
+			for _, name := range []string{key, item.Name} {
+				delete(e.Outside, name)
+				delete(e.Received, name)
+			}
 		}
 		// A file that was clean when the session started, or whose earlier
 		// edit the person has now committed, is clean at the new base too.
@@ -477,6 +480,18 @@ func (g *GateCheckout) finishFollow(ctx context.Context) error {
 	}
 	e.Follow = nil
 	return e.save()
+}
+
+// ownersPart reports whether the project's commit may lack a part of what
+// the session received from the project folder. A commit of a version the
+// session's save made of it there has everything the folder showed.
+func (e *sourceEdits) ownersPart(item followPath) bool {
+	versions := e.Received[item.Name]
+	if len(versions) == 0 {
+		versions = []sourceVersion{e.Original[item.Name]}
+	}
+	return !versions[0].matchesGit(item.Before) &&
+		!slices.ContainsFunc(versions, func(v sourceVersion) bool { return v.matchesGit(item.After) })
 }
 
 // A completion request names the private commit it was made at. Point it

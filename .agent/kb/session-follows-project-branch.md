@@ -70,7 +70,9 @@ preceded the session.
 
 - `Outside` (the person's own edit) is dropped for a path only when the
   project's working file is the committed one, or exactly what the session
-  committed, and it is not staged. A partly committed edit stays theirs.
+  committed, and it is not staged. When the session committed the file too,
+  the person's commit must also hold the whole version it received (see
+  Traps). A partly committed edit stays theirs.
   A security review found the first version dropped it for every path.
 - Pending completion requests name a private commit (`Head`). The journal
   maps each replaced commit to its replacement, and `retargetTasks`
@@ -106,11 +108,12 @@ preceded the session.
 - A project commit can turn a folder into a file. The removals run first
   (`removalsFirst`), and `transfer` then removes the emptied folder. A file
   of the session's own in it holds the plan before anything moves.
-- `Outside` records that a file's content came from the project folder,
-  not which version. So a file both sides committed is released when the
-  folder's copy is exactly the merged commit, also when the person
-  committed only part of their edit. Queued as
-  `2026-12-28-record-which-version-of-a-file-came-from-the-per`.
+- `Outside` records that a file's content came from the project folder.
+  `Received` records which version, then the last 32 the session's own live
+  saves made of it. A file both sides committed is released only when the
+  person's commit is one of those (`ownersPart`): the agent may have
+  committed lines the person left out. Without the later versions, a person
+  who commits the file with the agent's edits in it would be held.
 - `ContinueSession` follows only a project still on the session's branch.
   Another branch keeps the old refusal.
 - `ReviewedIndexUpdate.Apply` holds `index.lock` while it calls its
@@ -143,6 +146,7 @@ preceded the session.
 ## Changelog
 
 - 2026-12-28 — `advanceLocal` follows a rewritten branch, an open edit and a waiting update.
+- 2026-12-28 — `Received` keeps the version that came from the person, so a partly committed edit stays theirs in a file both committed.
 - 2026-12-28 — A folder the project replaced with a file follows too.
 - 2026-12-28 — `advanceLocal` now merges files that both sides changed.
 - 2026-12-28 — The loop's `advanceLocal` now moves a draft with its own commits too.
