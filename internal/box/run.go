@@ -4047,8 +4047,7 @@ func snapshotRepositoryPaths(ctx context.Context, repo, workdir string, paths []
 		})
 		copyErr = errors.Join(copyErr, source.Close())
 		if errors.Is(copyErr, errSourceCopyEntries) {
-			return fail(fmt.Errorf("task queue %s has more than %d files and folders for a review to copy, even without its backlog and the archive's artifacts; "+
-				"move bulky files out of its live tasks", path, maxSourceCopyEntries))
+			return fail(fmt.Errorf("task queue %s exceeds the limit of %d files and folders outside archived task notes", path, maxSourceCopyEntries))
 		}
 		if copyErr != nil {
 			return fail(fmt.Errorf("snapshot read-only repository path %q: %w", path, copyErr))

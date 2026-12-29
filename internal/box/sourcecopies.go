@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 
@@ -286,6 +287,7 @@ func (s *repositorySources) readFile(name string) ([]byte, error) {
 
 const (
 	maxSourceCopyEntries = 16 << 10
+	maxArchiveEntries    = 256 << 10
 	maxSourceCopyBytes   = 256 << 20
 	maxSourceCopyDepth   = 64
 )
@@ -293,13 +295,31 @@ const (
 var errSourceCopyEntries = fmt.Errorf("repository copy exceeds %d entries", maxSourceCopyEntries)
 
 type sourceCopyBudget struct {
-	ctx         context.Context
-	archive     bool
-	entries     atomic.Int64
-	bytes       atomic.Int64
-	policyBytes atomic.Int64
-	mu          sync.Mutex
-	links       []string
+	ctx            context.Context
+	archive        bool
+	entries        atomic.Int64
+	archiveEntries atomic.Int64
+	bytes          atomic.Int64
+	policyBytes    atomic.Int64
+	mu             sync.Mutex
+	links          []string
+}
+
+// History shares the byte limit but needs its own allowance for small
+// notes and empty folders. Links, evidence and nested trees stay on the
+// ordinary budget even when a reviewer asks for an archived task.
+func (b *sourceCopyBudget) chargeEntry(parent, name string, mode os.FileMode, depth int) error {
+	if b.archive && (parent == "99_done" && mode.IsDir() ||
+		depth == 2 && strings.HasPrefix(parent, "99_done/") && reviewTaskNotes[name] && mode.IsRegular()) {
+		if b.archiveEntries.Add(1) > maxArchiveEntries {
+			return fmt.Errorf("task archive exceeds %d folders and note files", maxArchiveEntries)
+		}
+		return nil
+	}
+	if b.entries.Add(1) > maxSourceCopyEntries {
+		return errSourceCopyEntries
+	}
+	return nil
 }
 
 // Charge the bytes actually read, including a note appended during copying.
@@ -411,14 +431,14 @@ func copySourceDirectory(dst string, source *os.File, sourceRoot os.FileInfo, so
 			if skip != nil && skip(filepath.ToSlash(childTreeRel)) {
 				continue
 			}
-			if budget.entries.Add(1) > maxSourceCopyEntries {
-				return errSourceCopyEntries
+			mode := entry.Type()
+			if err := budget.chargeEntry(treeRel, name, mode, depth); err != nil {
+				return err
 			}
 			repoRel := filepath.ToSlash(filepath.Join(sourceRel, childTreeRel))
 			if policy.Shadowed(repoRel) {
 				continue
 			}
-			mode := entry.Type()
 			destination := filepath.Join(dst, name)
 			switch {
 			case mode&os.ModeSymlink != 0:
@@ -503,7 +523,7 @@ func copySourceDirectory(dst string, source *os.File, sourceRoot os.FileInfo, so
 		}
 		entries, readErr := source.ReadDir(128)
 		// Only queue copies have a pure skip predicate and independent
-		// archived tasks. Share one byte, policy and entry limit across them.
+		// archived tasks. Share all copy limits across the workers.
 		if budget.archive && treeRel == "99_done" && len(entries) >= 16 {
 			var steps []func() error
 			for chunk := range slices.Chunk(entries, (len(entries)+3)/4) {

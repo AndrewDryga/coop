@@ -3,7 +3,7 @@ name: repository-source-copies
 description: skills and fallback copies retain rooted content authority and validate links only after relocation; a lead's own agents are copied without following any link
 subsystem: box
 sources: [internal/runfiles/drafts.go, internal/box/filtered_cleanup.go, internal/box/reap.go, internal/networkstate/artifact.go, internal/box/native_roles.go, internal/box/native_conversations.go, internal/box/native_editable.go, internal/box/sourcecopies.go, internal/box/run.go, internal/box/services.go, internal/shadowpath/shadowpath.go, internal/safefile/safefile.go, internal/box/mounts_test.go]
-updated: 2026-12-23
+updated: 2026-12-29
 ---
 
 Skills and adapter fallback settings/hooks become writable provider-home copies. The source is
@@ -19,6 +19,12 @@ walks, so swapping a child by pathname cannot pair one child's bytes with anothe
 Trees preserve safe internal symlinks; absolute internal links relocate to relative links. Every
 link in the completed copy must still resolve inside it before exposure. The aggregate policy and
 copy budgets bound untrusted trees.
+
+Queue snapshots count `99_done/<task>` directories and their regular task
+notes separately from live entries. The archive allowance bounds empty
+files and folders too. All file contents share the original byte limit.
+Links, nested paths and review evidence use the normal entry allowance.
+Only queue snapshots select this behavior. Refresh copies live notes only.
 
 Temporary copies use canonical paths outside the repository, credential configuration, exact ACP
 transcript roots and companion mounts. Where they are made depends on the run: an ordinary run uses
@@ -98,6 +104,8 @@ home lock protects the merge of that entry. A stale writer yields to a changed h
 An unreadable list stays on disk and the summary database remains available.
 
 ## Changelog
+- 2026-12-29 — Checked the read-only snapshot against 3,930 archived tasks and
+  verified that oversized live output still stops the copy.
 - 2026-12-23 — Separated Antigravity preferences and first-run answers from conversation storage. Retained independent approval for its MCP inputs.
 
 - 2026-12-23 — Claude settings and plugin manifests bind to separate approval records. Recheck the complete plugin tree before each launch. See claude-first-run-answers.

@@ -4,7 +4,7 @@ description: validation matches the changed surface; unrelated slow suites run o
 scope: agent-workflow
 sources: [AGENTS.md, internal/loop/prompts.go, .agent/loop.yaml, .agent/skills/work/SKILL.md, .agent/skills/sweep/SKILL.md, .agent/skills/review-board/SKILL.md, Makefile]
 check: none
-updated: 2026-11-28
+updated: 2026-12-29
 ---
 
 # Match validation to the changed surface and honor focused verification requests
@@ -75,6 +75,10 @@ operation approval. CI stays Make-owned and preserves its complete free acceptan
 do not change runtime acceptance to speed supervision.
 
 ## Changelog
+- 2026-12-29 — The owner asked for parallel work and fewer slow checks during
+  release review. Overlap independent investigation, focused checks and builds.
+  Keep checkout writes serialized. Reuse the batch result and repeat affected
+  checks for late changes. Checked the workflow, loop and gate instructions.
 - 2026-11-28 — the owner asked loops to run the full gate once per run, not per task: every task
   in a long run spent 30-40 minutes on `make check` in its box. Workers stop at
   `make check-local`; the final review asks the last task for `make check` once.

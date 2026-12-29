@@ -136,6 +136,7 @@ updated: <YYYY-MM-DD>                # last edit
 - [site-stories-use-mobile-cards](site-stories-use-mobile-cards.md) — mobile landing stories pair their pinned animation with readable sticky cards
 
 **The box**
+- [task-history-keeps-boxes-usable](task-history-keeps-boxes-usable.md) — archived notes leave room for live work when opening a box
 - [acp-saves-follow-working-files](acp-saves-follow-working-files.md) — keep ordinary editor saves live while protecting the user's staged work
 - [boxes-share-one-folder](boxes-share-one-folder.md) — a box's private checkout follows the project by itself; finished work is never left waiting for a person
 - [update-prepares-the-effective-project-image](update-prepares-the-effective-project-image.md) — updates use installed definitions and effective mode; missing project builds are handled before slow setup

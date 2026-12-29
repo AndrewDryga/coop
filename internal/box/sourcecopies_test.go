@@ -642,6 +642,47 @@ func TestCanceledArchiveReleasesPartialSnapshot(t *testing.T) {
 	}
 }
 
+func TestArchivedTaskNotesKeepTheLiveCopyBudget(t *testing.T) {
+	b := sourceCopyBudget{archive: true}
+	for i := range 4000 {
+		id := fmt.Sprint(i)
+		if err := b.chargeEntry("99_done", id, os.ModeDir, 1); err != nil {
+			t.Fatal(err)
+		}
+		for name := range reviewTaskNotes {
+			if err := b.chargeEntry("99_done/"+id, name, 0, 2); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if b.entries.Load() != 0 || b.bytes.Load() != 0 {
+		t.Fatal("history consumed the live entry or content allowance")
+	}
+	b.entries.Store(maxSourceCopyEntries)
+	for _, entry := range []struct {
+		parent, name string
+		mode         os.FileMode
+		depth        int
+	}{
+		{"10_in_progress/task", "task.md", 0, 2},
+		{"99_done/task", "task.md", os.ModeSymlink, 2},
+		{"99_done/task", "log.md", os.ModeDir, 2},
+		{"99_done/task/artifacts", "task.md", 0, 3},
+	} {
+		if err := b.chargeEntry(entry.parent, entry.name, entry.mode, entry.depth); !errors.Is(err, errSourceCopyEntries) {
+			t.Fatalf("ordinary entry %+v: %v", entry, err)
+		}
+	}
+	b.archiveEntries.Store(maxArchiveEntries)
+	if err := b.chargeEntry("99_done/task", "log.md", 0, 2); err == nil || !strings.Contains(err.Error(), "task archive") {
+		t.Fatalf("unbounded history: %v", err)
+	}
+	b.archive = false
+	if err := b.chargeEntry("99_done/task", "log.md", 0, 2); !errors.Is(err, errSourceCopyEntries) {
+		t.Fatalf("unrelated repository copy: %v", err)
+	}
+}
+
 func TestParallelArchiveChecksEveryTask(t *testing.T) {
 	pinHome(t)
 	repo, parent := t.TempDir(), t.TempDir()
