@@ -114,3 +114,18 @@ func TestToolRequirementsChangeWithEachInput(t *testing.T) {
 		}
 	})
 }
+
+func TestProbesAndSuggestionsRespectPinnedTools(t *testing.T) {
+	node := t.TempDir()
+	write(t, node, ".tool-versions", "node 22.11.0\n")
+	if got := probeLines(node); !slices.Equal(got, []string{"javascript=JavaScript=node --version"}) {
+		t.Errorf("probes for pinned Node = %v", got)
+	}
+	java := t.TempDir()
+	write(t, java, ".tool-versions", "java temurin-21.0.5+11.0.LTS\n")
+	write(t, java, "pom.xml", "<project><properties><java.version>21</java.version></properties></project>")
+	got := Toolchains(java, DetectStacks(java))
+	if len(got) != 1 || !slices.Equal(got[0].Pins, []string{"maven <version>"}) || got[0].Major != "" || len(got[0].MajorFiles) != 0 {
+		t.Errorf("suggestions with Java already pinned = %+v", got)
+	}
+}

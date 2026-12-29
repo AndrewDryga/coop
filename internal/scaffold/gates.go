@@ -56,7 +56,7 @@ var otherLanguages = []struct {
 	probe   []string                   // the fixed command that prints the toolchain's version (toolprobe.go)
 	inBox   bool                       // Coop's box has a copy, which a "system" version runs
 }{
-	{"javascript", "JavaScript", []string{"package.json"}, nil, []string{"nodejs"}, nil, nil, []string{"node", "--version"}, true},
+	{"javascript", "JavaScript", []string{"package.json"}, nil, []string{"nodejs", "node"}, nil, nil, []string{"node", "--version"}, true},
 	{"python", "Python", []string{"pyproject.toml", "requirements.txt", "setup.py", "Pipfile"}, nil, []string{"python"}, pin("python"), versionFile(".python-version", ""), []string{"python3", "--version"}, true},
 	{"ruby", "Ruby", []string{"Gemfile"}, nil, []string{"ruby"}, pin("ruby"), versionFile(".ruby-version", "ruby-"), []string{"ruby", "--version"}, false},
 	{"java", "Java", []string{"pom.xml", "build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts"}, nil, []string{"java"}, javaPins, nil, []string{"java", "-version"}, false},
@@ -386,7 +386,7 @@ func toolchainsLacking(repo string, langs []string, toolVersions []byte) []Toolc
 		if !lacking(&tc, l.tools, l.pins(repo), version) || l.inBox && len(tc.Lines) > 0 {
 			continue
 		}
-		if l.lang == "java" {
+		if l.lang == "java" && slices.Contains(tc.Pins, "java <version>") {
 			tc.Major, tc.MajorFiles = javaMajor(repo)
 		}
 		out = append(out, tc)
