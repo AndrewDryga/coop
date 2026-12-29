@@ -1598,7 +1598,7 @@ func defaultsEntry(line string) (key, val string, ok bool) {
 
 // Clone returns a copy that can be mutated without touching the original. A plain `*cfg` is NOT
 // enough: Config carries per-run maps (the explicitly-set keys, and the per-agent profile, model,
-// effort and fast-mode tiers), and a shallow copy shares them — so a caller that "copied the config" to change one
+// effort and fast-mode tiers) and lists, and a shallow copy shares them — so a caller that "copied the config" to change one
 // run's model would silently change every other holder's too, and a concurrent one would race.
 // Callers that run several configurations side by side (coop eval) rely on this.
 func (c *Config) Clone() *Config {
@@ -1619,6 +1619,9 @@ func (c *Config) Clone() *Config {
 	out.targetEfforts = maps.Clone(c.targetEfforts)
 	out.activeFast = maps.Clone(c.activeFast)
 	out.targetFast = maps.Clone(c.targetFast)
+	out.TasksFiles = slices.Clone(c.TasksFiles)
+	out.Gate = slices.Clone(c.Gate)
+	out.ExtraRunArgs = slices.Clone(c.ExtraRunArgs)
 	return &out
 }
 

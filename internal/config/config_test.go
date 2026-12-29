@@ -642,24 +642,32 @@ func TestProfilesListing(t *testing.T) {
 	}
 }
 
-// TestCloneSharesNoMap: a caller that changes one run's settings must not change another holder's.
-func TestCloneSharesNoMap(t *testing.T) {
+// TestCloneSharesNoMapOrSlice: a caller that changes one run's settings must not change another holder's.
+func TestCloneSharesNoMapOrSlice(t *testing.T) {
 	c := &Config{}
 	v := reflect.ValueOf(c).Elem()
-	maps := 0
+	shareable := map[reflect.Kind]int{}
 	for i := range v.NumField() {
-		if f := v.Field(i); f.Kind() == reflect.Map {
-			maps++
-			// The fields are unexported, so set them through their address.
-			reflect.NewAt(f.Type(), f.Addr().UnsafePointer()).Elem().Set(reflect.MakeMap(f.Type()))
+		f := v.Field(i)
+		var value reflect.Value
+		switch f.Kind() {
+		case reflect.Map:
+			value = reflect.MakeMap(f.Type())
+		case reflect.Slice:
+			value = reflect.MakeSlice(f.Type(), 1, 1)
+		default:
+			continue
 		}
+		shareable[f.Kind()]++
+		// Some fields are unexported, so set them through their address.
+		reflect.NewAt(f.Type(), f.Addr().UnsafePointer()).Elem().Set(value)
 	}
-	if maps == 0 {
-		t.Fatal("Config has no map fields; this test checks nothing")
+	if shareable[reflect.Map] == 0 || shareable[reflect.Slice] == 0 {
+		t.Fatalf("Config has %v fields that can be shared; this test checks too little", shareable)
 	}
 	copied := reflect.ValueOf(c.Clone()).Elem()
 	for i := range v.NumField() {
-		if v.Field(i).Kind() == reflect.Map && v.Field(i).UnsafePointer() == copied.Field(i).UnsafePointer() {
+		if kind := v.Field(i).Kind(); (kind == reflect.Map || kind == reflect.Slice) && v.Field(i).UnsafePointer() == copied.Field(i).UnsafePointer() {
 			t.Errorf("Clone shares %s with the original", v.Type().Field(i).Name)
 		}
 	}
