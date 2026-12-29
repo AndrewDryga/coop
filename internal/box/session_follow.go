@@ -148,8 +148,8 @@ func (g *GateCheckout) planFollow(ctx context.Context, now localGitBase) error {
 		return err
 	}
 	tip := f.Tip
-	// A request made at a commit the session has since rewritten, as a
-	// rebase onto the project does, follows to where its work is now.
+	// A manual rebase leaves no replay mapping. Only follow a replacement
+	// that includes the requested work. A reset can also drop the commit.
 	requests, err := e.sessionTasks()
 	if err != nil {
 		return err
@@ -159,7 +159,7 @@ func (g *GateCheckout) planFollow(ctx context.Context, now localGitBase) error {
 		if json.Unmarshal(request, &task) != nil || !forkspace.ValidObjectID(task.Head) || f.Commits[task.Head] != "" {
 			continue
 		}
-		if _, err := forkspace.ObserveGit(ctx, work, "merge-base", "--is-ancestor", task.Head, tip); err != nil {
+		if tip != target && replacedTaskCommit(ctx, work, before, task.Head, tip) {
 			f.Commits[task.Head] = tip
 		}
 	}
@@ -533,6 +533,34 @@ func (e *sourceEdits) ownersPart(item followPath) bool {
 		!slices.ContainsFunc(versions, func(v sourceVersion) bool { return v.matchesGit(item.After) })
 }
 
+// Reapplying the session's work up to the requested commit must leave
+// the new tip unchanged. An unreadable, empty or unrelated commit is not
+// evidence of a replacement. Leave its original binding for the host.
+func replacedTaskCommit(ctx context.Context, repo, before, head, tip string) bool {
+	_, err := forkspace.ObserveGit(ctx, repo, "merge-base", "--is-ancestor", head, tip)
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != 1 {
+		return false
+	}
+	if _, err := forkspace.ObserveGit(ctx, repo, "merge-base", "--is-ancestor", before, head); err != nil {
+		return false
+	}
+	base, err := treeOf(ctx, repo, before)
+	if err != nil {
+		return false
+	}
+	old, err := treeOf(ctx, repo, head)
+	if err != nil || base == old {
+		return false
+	}
+	current, err := treeOf(ctx, repo, tip)
+	if err != nil {
+		return false
+	}
+	merged, conflict, err := mergeTreeIDs(ctx, repo, [3]string{base, current, old})
+	return err == nil && conflict == "" && merged == current
+}
+
 // A completion request names the private commit it was made at. Point it
 // at the commit that replaced that one, so the published history contains it.
 func (e *sourceEdits) retargetTasks(commits map[string]string) error {
@@ -698,6 +726,10 @@ func mergeTrees(ctx context.Context, repo, base, ours, theirs string) (tree, con
 			return "", "", err
 		}
 	}
+	return mergeTreeIDs(ctx, repo, ids)
+}
+
+func mergeTreeIDs(ctx context.Context, repo string, ids [3]string) (tree, conflict string, err error) {
 	switch {
 	case ids[0] == ids[2] || ids[1] == ids[2]:
 		return ids[1], "", nil

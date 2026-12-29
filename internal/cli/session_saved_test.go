@@ -436,3 +436,34 @@ func TestStoppedRetryEndsAtABusyTask(t *testing.T) {
 		t.Fatalf("not closed: %s %+v", s.task(t).State, s.saved(t))
 	}
 }
+
+func TestSavedSessionDoesNotCloseDroppedCommit(t *testing.T) {
+	for _, next := range []string{"reset", "other", "same tree"} {
+		t.Run(next, func(t *testing.T) {
+			s := newSavedSession(t, "note.txt", "session\n")
+			if next == "same tree" {
+				s.git("-C", s.private, "-c", "user.name=Session", "-c", "user.email=test@example.org", "commit", "--amend", "-qm", "rewritten\n\nCoop-Task: one")
+			} else {
+				s.git("-C", s.private, "reset", "--hard", "HEAD^")
+				if next == "other" {
+					writeHostFileFixture(t, filepath.Join(s.private, "different"), "unrelated")
+					s.git("-C", s.private, "add", "different")
+					s.git("-C", s.private, "-c", "user.name=Session", "-c", "user.email=test@example.org", "commit", "-qm", "other")
+				}
+			}
+			writeHostFileFixture(t, filepath.Join(s.repo, "outside"), "project")
+			s.git("add", "outside")
+			s.git("commit", "-qm", "concurrent")
+			if _, err := s.a.publishStoppedSession(t.Context(), s.repo, s.g); err != nil {
+				t.Fatal(err)
+			}
+			if next == "same tree" {
+				if s.task(t).State != tasks.StateDone || s.note(t) != "session\n" {
+					t.Fatal("lost equivalent rewrite")
+				}
+			} else if s.task(t).State != tasks.StateInProgress || s.note(t) != "base\n" {
+				t.Fatalf("closed dropped work: %s %q", s.task(t).State, s.note(t))
+			}
+		})
+	}
+}
