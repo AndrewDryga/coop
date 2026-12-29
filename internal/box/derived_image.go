@@ -669,7 +669,7 @@ func createImageProofContainer(ctx context.Context, docker filteredDocker, image
 // removeImageProofContainer runs after an interrupt too: a proof container left behind would keep the
 // image that the interrupted build then tries to remove.
 func removeImageProofContainer(ctx context.Context, docker filteredDocker, ref runtime.DockerRef) {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), leftoverTimeout)
+	ctx, cancel := leftoverContext(ctx)
 	defer cancel()
 	_ = docker.RemoveContainer(ctx, ref)
 }

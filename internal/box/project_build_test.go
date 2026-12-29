@@ -13,6 +13,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	agents "github.com/AndrewDryga/coop/internal/agent"
@@ -501,6 +502,41 @@ func TestInterruptedProjectBuildRemovesItsImage(t *testing.T) {
 	}
 	if got, err := os.ReadFile(removed); err != nil || strings.TrimSpace(string(got)) != fixtureBuiltImage {
 		t.Errorf("images removed = %q, %v, want the unnamed build", got, err)
+	}
+}
+
+// stuckDocker is a daemon that never answers a removal.
+type stuckDocker struct{ filteredDocker }
+
+func (stuckDocker) RemoveContainer(ctx context.Context, _ runtime.DockerRef) error {
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+// A stuck daemon must not hold a build after Ctrl-C, whether the key came before its cleanup or
+// during it. A build nobody stopped keeps the whole time for it.
+func TestInterruptedCleanupLeavesAStuckDaemonSoon(t *testing.T) {
+	for name, test := range map[string]struct{ interrupt, want time.Duration }{
+		"before the cleanup": {0, 15 * time.Second},
+		"during the cleanup": {20 * time.Second, 35 * time.Second},
+		"never":              {time.Hour, time.Minute},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				if test.interrupt == 0 {
+					cancel()
+				} else {
+					defer time.AfterFunc(test.interrupt, cancel).Stop()
+				}
+				started := time.Now()
+				removeImageProofContainer(ctx, stuckDocker{}, runtime.DockerRef{})
+				if took := time.Since(started); took != test.want {
+					t.Errorf("the cleanup took %v, want %v", took, test.want)
+				}
+			})
+		})
 	}
 }
 

@@ -35,7 +35,10 @@ const (
 	// leftoverTimeout bounds the removal of what a build no longer needs, which runs even after the
 	// build itself was interrupted.
 	leftoverTimeout = time.Minute
-	imageUseDirName = "image-use"
+	// interruptedLeftoverTimeout is what is left of that once the build is interrupted: enough for a
+	// daemon that answers, while one that does not cannot hold the command after Ctrl-C.
+	interruptedLeftoverTimeout = 15 * time.Second
+	imageUseDirName            = "image-use"
 )
 
 // reclaimFamilies are the image repositories Coop builds and may therefore remove. An operator's
@@ -215,6 +218,20 @@ func familyTag(family, definition string) string {
 	return family + ":" + definition[:32]
 }
 
+// leftoverContext is the context for removing what a build no longer needs. It outlives the build's
+// own, by interruptedLeftoverTimeout at most.
+func leftoverContext(build context.Context) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(build), leftoverTimeout)
+	stop := context.AfterFunc(build, func() {
+		select {
+		case <-ctx.Done():
+		case <-time.After(interruptedLeftoverTimeout):
+			cancel()
+		}
+	})
+	return ctx, func() { stop(); cancel() }
+}
+
 // removeReplacedImages removes images Coop built that no tag names any more: one a rebuild took its tag
 // from, read only where Coop's ownership of that tag is proven, and one a failed project build never
 // named. No tag-based reclaim will ever weigh either. Each goes once it really has no tag left (a cache
@@ -223,7 +240,7 @@ func familyTag(family, definition string) string {
 // image later. It is best-effort and silent: the image had no name the user could
 // see, and one that stays is no worse off than before.
 func removeReplacedImages(ctx context.Context, rt runtime.Runtime, ids ...string) {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), leftoverTimeout)
+	ctx, cancel := leftoverContext(ctx)
 	defer cancel()
 	for _, id := range ids {
 		if id == "" {
