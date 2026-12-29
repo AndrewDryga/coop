@@ -41,6 +41,10 @@ func (e *sourceEdits) sharedName(name string) string {
 
 // sameEntry reports whether both names open one entry, or neither does.
 func sameEntry(root *os.File, a, b string) bool {
+	return sameEntryType(root, a, b, unix.S_IFREG)
+}
+
+func sameEntryType(root *os.File, a, b string, kind uint32) bool {
 	x, foundA, err := lstatSource(root, a)
 	if err != nil {
 		return false
@@ -49,7 +53,7 @@ func sameEntry(root *os.File, a, b string) bool {
 	if err != nil || foundA != foundB {
 		return false
 	}
-	return !foundA || x.Dev == y.Dev && x.Ino == y.Ino && x.Nlink == 1 && x.Mode&unix.S_IFMT == unix.S_IFREG
+	return !foundA || x.Dev == y.Dev && x.Ino == y.Ino && (kind != unix.S_IFREG || x.Nlink == 1) && uint32(x.Mode&unix.S_IFMT) == kind
 }
 
 func lstatSource(root *os.File, name string) (unix.Stat_t, bool, error) {
@@ -91,8 +95,58 @@ func (e *sourceEdits) entrySpelling(dir *os.File, leaf string) string {
 // mirrorSpelling gives the other side the new spelling of a renamed file and
 // returns the spelling both sides now share. It moves no bytes: the ordinary
 // comparison still decides those. Both sides renaming the file differently
-// leaves each name alone, and so does a folder that changed its spelling.
+// leaves each name alone.
 func (e *sourceEdits) mirrorSpelling(shared string, allowed func(string) bool, valid func() bool) string {
+	return e.mirrorEntry(shared, unix.S_IFREG, func(_ *os.File, to string) bool { return allowed(to) }, valid)
+}
+
+// mirrorFolders does the same for the folders above a file. Every file in a
+// folder gets a new path with it, so a folder that also holds a file sync
+// does not carry keeps its own spelling: a hidden name must stay hidden.
+func (e *sourceEdits) mirrorFolders(shared string, done map[string]bool, allowed func(string) bool, valid func() bool) {
+	for i := range shared {
+		if shared[i] != '/' || done[shared[:i]] || e.keptFolders[shared[:i]] {
+			continue
+		}
+		at := shared[:i]
+		done[at] = true
+		now := e.mirrorEntry(at, unix.S_IFDIR, func(root *os.File, to string) bool {
+			if e.allShared(root, at, to, allowed) {
+				return true
+			}
+			if e.keptFolders == nil {
+				e.keptFolders = map[string]bool{}
+			}
+			e.keptFolders[at] = true // Do not walk it again for every save.
+			return false
+		}, valid)
+		e.respell(at, now)
+	}
+}
+
+// allShared reports whether sync carries everything below the folder at,
+// under its present name and below to.
+func (e *sourceEdits) allShared(root *os.File, at, to string, allowed func(string) bool) bool {
+	dir, err := safefile.OpenDir(root, at)
+	if err != nil {
+		return false
+	}
+	defer dir.Close()
+	entries, err := dir.Readdirnames(-1)
+	if err != nil {
+		return false
+	}
+	for _, leaf := range entries {
+		name, next := path.Join(at, leaf), path.Join(to, leaf)
+		if !allowed(name) || !allowed(next) ||
+			e.Common[e.sharedName(name)].Sum == "" && (!holdsFolder(root, name) || !e.allShared(root, name, next, allowed)) {
+			return false
+		}
+	}
+	return true
+}
+
+func (e *sourceEdits) mirrorEntry(shared string, kind uint32, allowed func(root *os.File, to string) bool, valid func() bool) string {
 	was := path.Base(e.listedName(shared))
 	var dirs [2]*os.File
 	var spelled [2]string
@@ -117,7 +171,7 @@ func (e *sourceEdits) mirrorSpelling(shared string, allowed func(string) bool, v
 		return was
 	}
 	to := spelled[1-dst]
-	if !allowed(path.Join(path.Dir(shared), to)) || !valid() || !sameEntry(dirs[dst], was, to) {
+	if !allowed(e.roots[dst], path.Join(path.Dir(e.listedName(shared)), to)) || !valid() || !sameEntryType(dirs[dst], was, to, kind) {
 		return was
 	}
 	// Both names open this one entry, so the rename cannot replace another
@@ -130,10 +184,34 @@ func (e *sourceEdits) mirrorSpelling(shared string, allowed func(string) bool, v
 
 // listedName is the name both folders list for a file recorded as shared.
 func (e *sourceEdits) listedName(shared string) string {
-	if now := e.Respelled[shared]; now != "" {
-		return path.Join(path.Dir(shared), now)
+	if len(e.Respelled) == 0 {
+		return shared
 	}
-	return shared
+	listed := ""
+	for i := 0; i <= len(shared); i++ {
+		if i == len(shared) || shared[i] == '/' {
+			leaf := path.Base(shared[:i])
+			if now := e.Respelled[shared[:i]]; now != "" {
+				leaf = now
+			}
+			listed = path.Join(listed, leaf)
+		}
+	}
+	return listed
+}
+
+// removed forgets the spelling of a file that is gone from both sides, and
+// of the folders that went with it.
+func (e *sourceEdits) removed(shared string) {
+	if len(e.Respelled) == 0 {
+		return
+	}
+	e.respell(shared, path.Base(shared))
+	for dir := path.Dir(shared); dir != "."; dir = path.Dir(dir) {
+		if e.Respelled[dir] != "" && !holdsFolder(e.roots[0], dir) && !holdsFolder(e.roots[1], dir) {
+			e.respell(dir, path.Base(dir))
+		}
+	}
 }
 
 func (e *sourceEdits) respell(shared, now string) {

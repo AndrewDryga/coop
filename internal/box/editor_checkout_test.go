@@ -441,7 +441,8 @@ func TestEditorCommitsCaseOnlyRename(t *testing.T) {
 			ctx, host := t.Context(), spec.Repo
 			localFixtureGit(t, host, "reset", "-q", "--hard")
 			putHostFile(t, host, "docs/readme", "readme", 0644)
-			localFixtureGit(t, host, "add", "docs")
+			putHostFile(t, host, "guides/one", "one", 0644)
+			localFixtureGit(t, host, "add", "docs", "guides")
 			localFixtureGit(t, host, "commit", "-qm", "docs")
 			e, err := OpenEditorCheckout(cfg, rt, spec, "")
 			if err != nil {
@@ -469,6 +470,9 @@ func TestEditorCommitsCaseOnlyRename(t *testing.T) {
 			localFixtureGit(t, work, "commit", "-qm", "rename again")
 			localFixtureGit(t, work, "mv", "new", "New")
 			localFixtureGit(t, work, "commit", "-qm", "rename a new file")
+			localFixtureGit(t, work, "mv", "guides", "moving")
+			localFixtureGit(t, work, "mv", "moving", "Guides")
+			localFixtureGit(t, work, "commit", "-qm", "rename a folder")
 			tip := localFixtureGit(t, work, "rev-parse", "HEAD")
 			if live {
 				stop()
@@ -485,6 +489,9 @@ func TestEditorCommitsCaseOnlyRename(t *testing.T) {
 			}
 			if got := localFixtureGit(t, host, "rev-parse", "HEAD"); got != tip {
 				t.Fatalf("the project is at %s, not the session's commit", got)
+			}
+			if got := spelledIn(t, host, "guides"); got != "Guides" {
+				t.Fatalf("the project spells the folder %q", got)
 			}
 			for _, fold := range []string{"true", "false"} {
 				if got := localFixtureGit(t, host, "-c", "core.ignorecase="+fold, "status", "--porcelain"); got != "" {

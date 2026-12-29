@@ -26,6 +26,10 @@ that opens either spelling. Compare it under the name `Common` records
 the first spelling because Git's index usually does. Never join two names
 that open different files.
 
+A folder's new spelling crosses only when sync carries every file in it
+(`mirrorFolders`). The hiding rules read a path's exact spelling, so the
+rename could otherwise show the box a hidden file.
+
 A file whose versions stay different must reach the person: the watcher
 records it in `heldFiles` with a reason, and the thread names it once. A
 new way to skip a file needs a reason there. Leave out what the sharing
@@ -38,6 +42,8 @@ A moved project branch does not hold it: see [[boxes-share-one-folder]].
 withheld the agent's next save because the index had changed.
 
 ## Changelog
+
+- 2026-12-28 — A folder renamed by letter case only gets the new name on the other side too, in the watcher and in publication.
 
 - 2026-12-28 — A committed case-only rename now publishes: `sessionFiles` joins Git's two names into the one file and `localPath.Git` keeps both for the index. Two names left in one tree still hold. A loop task's commit (`prepareLocal`) and a project commit a session follows (`planFollow`) still refuse such a rename (reported).
 

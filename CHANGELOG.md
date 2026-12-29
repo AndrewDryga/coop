@@ -4,6 +4,7 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- **Rename a folder by letter case only.** On a Mac disk, `docs` renamed to `Docs` now gets the new name in an editor agent’s copy too, and the other way round. A folder that holds a hidden file, a link or a protected setting keeps its name on the other side. Its files still sync.
 - **Commit a rename that changes only letter case.** On a Mac disk, an editor agent’s commit that renamed `readme.md` to `README.md` waited in the private checkout. It now reaches your branch, and the file gets the new name.
 - **Replace a folder with a file of the same name.** When `parser/main.go` became `parser` in your project or in an editor agent’s box, both versions stayed and the commit waited in the private checkout. The change now arrives. A folder that still holds an edited or hidden file stays, and the thread names it.
 - **Keep the pause between polls.** A worker keeps its normal pause between polls when a controller sends commands again that it already answered. Each one used to start the next poll at once.

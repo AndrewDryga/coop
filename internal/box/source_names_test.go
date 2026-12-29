@@ -1,6 +1,7 @@
 package box
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -124,8 +125,9 @@ func TestSourceWatchCaseOnlyRename(t *testing.T) {
 	}
 }
 
-// Two different new spellings, or a folder's, are not mirrored. The bytes
-// still sync, and an overlapping edit still keeps both versions.
+// Two different new spellings are not mirrored, nor one of a folder with a
+// file sync does not carry, here src/.gitignore. The bytes still sync, and an
+// overlapping edit still keeps both versions.
 func TestSourceWatchCompetingCaseRenames(t *testing.T) {
 	host, work, stage, _ := sourcePair(t)
 	if !foldsCase(filepath.Join(host, "source")) {
@@ -166,6 +168,88 @@ func TestSourceWatchCompetingCaseRenames(t *testing.T) {
 	exchange()
 	if len(e.conflicts) != 0 {
 		t.Fatalf("a settled conflict stayed: %v", e.conflicts)
+	}
+}
+
+// A folder's new spelling reaches the other side with its files.
+func TestSourceWatchCaseOnlyFolderRename(t *testing.T) {
+	for _, toHost := range []bool{false, true} {
+		t.Run(fmt.Sprintf("to host %t", toHost), func(t *testing.T) {
+			host, work, stage, _ := sourcePair(t)
+			if !foldsCase(filepath.Join(host, "source")) {
+				t.Skip("requires a disk that folds letter case")
+			}
+			for _, name := range []string{"docs/a", "docs/deep/b", "docs/deep/c", "hidden/a"} {
+				putHostFile(t, host, name, "start", 0644)
+			}
+			putHostFile(t, host, ".coopignore", "/Hidden/secret\n", 0600)
+			e := seedSourcePair(t, host, work, stage)
+			e.editor, e.conflicts = true, map[string]bool{}
+			w := sourceWatch{edits: e, last: e.first, pending: map[string]bool{}}
+			from, to := host, work
+			if toHost {
+				from, to = work, host
+			}
+			rename := func(dir, a, b string) {
+				t.Helper()
+				if err := os.Rename(filepath.Join(dir, a), filepath.Join(dir, b)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			scan := func() {
+				t.Helper()
+				for range 2 { // the second scan settles names this one wrote
+					if err := w.scan(t.Context()); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if len(e.conflicts) != 0 || len(w.pending) != 0 {
+					t.Fatalf("held: %v %v", e.conflicts, w.pending)
+				}
+				if err := w.scan(t.Context()); err != nil || w.transferred {
+					t.Fatal("an idle scan moved a file", err)
+				}
+			}
+			spelled := func(want ...string) {
+				t.Helper()
+				for _, dir := range []string{host, work} {
+					for _, name := range want {
+						if got := spelledIn(t, dir, name); got != filepath.Base(name) {
+							t.Fatalf("%s spells %s %q", dir, name, got)
+						}
+					}
+				}
+			}
+			rename(from, "docs", "Docs")
+			rename(from, "Docs/deep", "Docs/Deep")
+			rename(from, "Docs/Deep/b", "Docs/Deep/B")
+			putHostFile(t, from, "Docs/Deep/c", "saved", 0644)
+			scan()
+			spelled("Docs", "Docs/Deep", "Docs/Deep/B", "Docs/Deep/c")
+			assertSource(t, to, "Docs/Deep/c", "saved")
+			putHostFile(t, to, "Docs/Deep/B", "reply", 0644)
+			scan()
+			assertSource(t, from, "Docs/Deep/B", "reply")
+			rename(to, "Docs", "docs")
+			scan()
+			spelled("docs", "docs/Deep")
+			for _, name := range []string{"docs/a", "docs/Deep/B", "docs/Deep/c"} {
+				if err := os.Remove(filepath.Join(from, name)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			scan()
+			assertSource(t, to, "docs/a", "")
+			// The new spelling would show a file the rules hide by name.
+			putHostFile(t, to, "hidden/secret", "secret", 0600)
+			rename(from, "hidden", "Hidden")
+			putHostFile(t, from, "Hidden/a", "still synced", 0644)
+			scan()
+			assertSource(t, to, "hidden/a", "still synced")
+			if got := spelledIn(t, to, "hidden"); got != "hidden" {
+				t.Fatalf("renamed a folder with a hidden file: %q", got)
+			}
+		})
 	}
 }
 

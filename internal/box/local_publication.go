@@ -507,10 +507,13 @@ func (p localPublication) finish(ctx context.Context, e *sourceEdits) error {
 				return err
 			}
 		}
+		folders := map[string]bool{}
 		for _, item := range p.Paths {
 			if item.Git != nil {
 				allowed := func(name string) bool { return e.authority.allows(name) && current.allows(name) }
-				e.mirrorSpelling(item.Name, allowed, func() bool { return p.checked(ctx, e) == nil })
+				valid := func() bool { return p.checked(ctx, e) == nil }
+				e.mirrorFolders(item.Name, folders, allowed, valid)
+				e.mirrorSpelling(item.Name, allowed, valid)
 			}
 		}
 		if err := p.verifyFiles(e, true); err != nil {

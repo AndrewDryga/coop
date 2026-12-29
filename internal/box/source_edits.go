@@ -238,8 +238,8 @@ type saveRecord struct {
 	Outside  map[string]bool
 	Replayed string   `json:",omitempty"` // see GateCheckout.ReplayedCommit
 	Marked   []string `json:",omitempty"` // see GateCheckout.MarkedFiles
-	// The last name both folders list for a file whose spelling is no
-	// longer its key in Common. See sharedName.
+	// The last name both checkouts list for a file or folder whose spelling
+	// is no longer the one in Common. See sharedName.
 	Respelled map[string]string `json:",omitempty"`
 	Host      localGitBase
 	Incoming  *localPublication
@@ -265,6 +265,7 @@ type sourceEdits struct {
 	pending        map[string]bool
 	folded         map[string]string // sharedName's index of Common, built on demand
 	respelled      bool              // Respelled has a change to save
+	keptFolders    map[string]bool   // see mirrorFolders
 	held           heldFiles
 	views, private []string
 }
@@ -733,9 +734,9 @@ func (e *sourceEdits) reconcileAt(ctx context.Context, names []string, observed 
 		return (e.service == nil || e.service.covers(name)) && e.authority.allows(name) && now.allows(name)
 	}
 	names = slices.Clone(names)
-	spellings := map[string][]string{}
+	spellings, folders := map[string][]string{}, map[string]bool{}
 	for i, name := range names {
-		if shared := e.sharedName(name); shared != name {
+		if shared := e.sharedName(name); shared != name || e.Respelled[name] != "" {
 			spellings[shared], names[i] = append(spellings[shared], name), shared
 		}
 	}
@@ -757,7 +758,13 @@ func (e *sourceEdits) reconcileAt(ctx context.Context, names []string, observed 
 		}
 		// A service's mounted single file keeps the name its mount has.
 		if len(others) != 0 && e.service == nil {
-			e.respell(name, e.mirrorSpelling(name, allowed, func() bool { return e.matchesGit(ctx, observed) }))
+			valid := func() bool { return e.matchesGit(ctx, observed) }
+			if listed := path.Dir(e.listedName(name)); slices.ContainsFunc(others, func(at string) bool { return path.Dir(at) != listed }) {
+				e.mirrorFolders(name, folders, allowed, valid)
+			}
+			if listed := path.Base(e.listedName(name)); slices.ContainsFunc(others, func(at string) bool { return path.Base(at) != listed }) {
+				e.respell(name, e.mirrorSpelling(name, allowed, valid))
+			}
 		}
 		a, ok := e.readEdit(e.roots[0], name)
 		if !ok {
@@ -782,7 +789,7 @@ func (e *sourceEdits) reconcileAt(ctx context.Context, names []string, observed 
 			}
 			next[name] = sourceVersion{a.sha256, a.mode}
 			if !a.exists {
-				e.respell(name, path.Base(name))
+				e.removed(name)
 			}
 			continue
 		case a.matches(base.Sum, base.Mode):
@@ -811,7 +818,7 @@ func (e *sourceEdits) reconcileAt(ctx context.Context, names []string, observed 
 		}
 		next[name] = sourceVersion{from.sha256, from.mode}
 		if !from.exists {
-			e.respell(name, path.Base(name))
+			e.removed(name)
 		}
 		if dst == 0 {
 			result.Sent = append(result.Sent, name)
