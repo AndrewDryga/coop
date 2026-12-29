@@ -379,6 +379,8 @@ func scanVisibleTree(l *projectListing, includeIgnored bool) (treeScan, error) {
 		return treeScan{}, err
 	}
 	defer repoRoot.Close()
+	folder := scanFolder{repo: repoRoot}
+	defer folder.close()
 	committable := make(map[string]bool, len(l.commit))
 	for _, rel := range l.commit {
 		committable[rel] = true
@@ -395,7 +397,7 @@ func scanVisibleTree(l *projectListing, includeIgnored bool) (treeScan, error) {
 		if hidden && !committable[rel] {
 			continue
 		}
-		content, status := readScannable(repoRoot, filepath.FromSlash(rel))
+		content, status := readScannable(folder.of(filepath.FromSlash(rel)))
 		switch status.kind {
 		case scanUnreadable:
 			scan.unreadable = append(scan.unreadable, fmt.Sprintf("%s could not be read: %s.", ui.SafeInline(rel), status.cause))
@@ -409,6 +411,39 @@ func scanVisibleTree(l *projectListing, includeIgnored bool) (treeScan, error) {
 		}
 	}
 	return scan, nil
+}
+
+// scanFolder keeps the folder of the last file open. A repository's root opens every folder on a
+// file's path again for each call, and the listing names the files of one folder together, so most
+// of a scan was opening the same few folders.
+type scanFolder struct {
+	repo, open *os.Root // open is nil when rel's folder could not be opened
+	rel        string
+}
+
+// of is the open folder that holds path and path's name in it, or the repository's root and the
+// whole path when that folder is the root or cannot be opened, so the read itself says why.
+func (f *scanFolder) of(path string) (*os.Root, string) {
+	dir, name := filepath.Split(path)
+	if dir == "" {
+		return f.repo, path
+	}
+	if dir != f.rel {
+		f.close()
+		f.rel = dir
+		f.open, _ = f.repo.OpenRoot(dir)
+	}
+	if f.open == nil {
+		return f.repo, path
+	}
+	return f.open, name
+}
+
+func (f *scanFolder) close() {
+	if f.open != nil {
+		_ = f.open.Close()
+		f.open = nil
+	}
 }
 
 // projectListing is what one `coop secrets find` run asks Git about the project, asked once: the

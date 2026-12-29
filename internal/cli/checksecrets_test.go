@@ -235,6 +235,48 @@ func TestScanVisibleTree(t *testing.T) {
 	}
 }
 
+// The scan keeps one folder open at a time. Files listed in and out of a folder, deeper ones, one
+// behind a folder that became a link out of the repository and one in a folder that is gone read as
+// they do by their whole path from the repository.
+func TestScanFolderReadsLikeTheWholePath(t *testing.T) {
+	repo, outside := t.TempDir(), t.TempDir()
+	for _, rel := range []string{"top.txt", "a/one.txt", "a/two.txt", "a/b/deep.txt", "c d/three.txt"} {
+		if err := os.MkdirAll(filepath.Join(repo, filepath.Dir(rel)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(repo, rel), []byte(rel), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(outside, "far.txt"), []byte("far"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for link, target := range map[string]string{"out": outside, "in": "a"} {
+		if err := os.Symlink(target, filepath.Join(repo, link)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	root, err := os.OpenRoot(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	folder := scanFolder{repo: root}
+	defer folder.close()
+	for _, rel := range []string{"a/one.txt", "a/two.txt", "top.txt", "a/b/deep.txt", "a/one.txt", "out/far.txt", "in/two.txt",
+		"gone/x.txt", "gone/y.txt", "c d/three.txt", "a/missing.txt", "top.txt/below"} {
+		wantContent, want := readScannable(root, rel)
+		if content, got := readScannable(folder.of(rel)); content != wantContent || got != want {
+			t.Errorf("%s = %q, %+v; by its whole path %q, %+v", rel, content, got, wantContent, want)
+		}
+	}
+	if in, name := folder.of("a/one.txt"); name != "one.txt" {
+		t.Fatalf("a/one.txt is read as %q", name)
+	} else if again, _ := folder.of("a/two.txt"); again != in {
+		t.Error("the second file of a folder opened the folder again")
+	}
+}
+
 func TestUnscannedIgnoredFiles(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not available")
