@@ -39,13 +39,19 @@ func TestInitListsBuildFoldersAsPrivate(t *testing.T) {
 		"below the root":             {map[string]string{"package.json": "", "api/Cargo.toml": "", "ml/jobs/pyproject.toml": ""}, []string{"ml/jobs/.venv", "api/target"}},
 		"a workspace below the root": {map[string]string{"api/Cargo.toml": "", "api/crates/core/Cargo.toml": "", "worker/Cargo.toml": ""}, []string{"api/target", "worker/target"}},
 		"a member of the root":       {map[string]string{"Cargo.toml": "", "api/Cargo.toml": ""}, []string{"target"}},
-		"a linked folder below":      {map[string]string{"api/Cargo.toml": "", "api/target": "->/tmp"}, nil},
-		"a dependency's own":         {map[string]string{"node_modules/x/Cargo.toml": "", ".cache/Cargo.toml": ""}, nil},
-		"a test's sample project":    {map[string]string{"testdata/a/Cargo.toml": "", "api/fixtures/setup.py": ""}, nil},
-		"a name YAML would misread":  {map[string]string{"a, b/Cargo.toml": "", "-x/setup.py": ""}, nil},
-		"more than the file takes":   {manyCrates(project.MaxPrivateFolders + 1), nil},
-		"as many as the file takes":  {manyCrates(2), []string{"crate00/target", "crate01/target"}},
-		"hidden by .coopignore":      {map[string]string{"Cargo.toml": "", ".coopignore": "target/\n"}, nil},
+		"a crate the root leaves out": {map[string]string{"Cargo.toml": "[workspace]\nmembers = [\"crates/*\"]\nexclude = [\"./fuzz/\", \"tools\"]\n", "fuzz/Cargo.toml": "", "fuzz/sub/Cargo.toml": "", "crates/a/Cargo.toml": "", "tools/gen/Cargo.toml": "", "tools2/Cargo.toml": ""},
+			[]string{"target", "fuzz/target", "tools/gen/target"}},
+		"a member in a left out folder": {map[string]string{"Cargo.toml": "[workspace]\nmembers = [\"tools/a\", \"tools/*\"]\nexclude = [\"tools\"]\n", "tools/a/Cargo.toml": "", "tools/b/Cargo.toml": ""},
+			[]string{"target", "tools/b/target"}},
+		"left out below the root":     {map[string]string{"api/Cargo.toml": "[workspace]\nexclude = [\"fuzz\"]\n", "api/fuzz/Cargo.toml": "", "api/core/Cargo.toml": ""}, []string{"api/target", "api/fuzz/target"}},
+		"a manifest that is not TOML": {map[string]string{"Cargo.toml": "[workspace\nexclude = [\"fuzz\"]\n", "fuzz/Cargo.toml": ""}, []string{"target"}},
+		"a linked folder below":       {map[string]string{"api/Cargo.toml": "", "api/target": "->/tmp"}, nil},
+		"a dependency's own":          {map[string]string{"node_modules/x/Cargo.toml": "", ".cache/Cargo.toml": ""}, nil},
+		"a test's sample project":     {map[string]string{"testdata/a/Cargo.toml": "", "api/fixtures/setup.py": ""}, nil},
+		"a name YAML would misread":   {map[string]string{"a, b/Cargo.toml": "", "-x/setup.py": ""}, nil},
+		"more than the file takes":    {manyCrates(project.MaxPrivateFolders + 1), nil},
+		"as many as the file takes":   {manyCrates(2), []string{"crate00/target", "crate01/target"}},
+		"hidden by .coopignore":       {map[string]string{"Cargo.toml": "", ".coopignore": "target/\n"}, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			repo := t.TempDir()
@@ -186,5 +192,23 @@ func TestPreviewListsBuildFoldersBelowTheRoot(t *testing.T) {
 	}
 	if got := privateFolderCandidates(mirror); !slices.Equal(got, []string{"services/api/target"}) {
 		t.Errorf("the copy lists %v, want services/api/target", got)
+	}
+}
+
+// Two folders can differ only by letter case on Linux. project.yaml refuses names that do, or a folder
+// inside another, so setup lists one of them and the file stays readable.
+func TestBuildFoldersOfListsNoNameTwice(t *testing.T) {
+	repo := t.TempDir()
+	got := buildFoldersOf(repo, []string{"Api/Cargo.toml", "Target/setup.py", "api/Cargo.toml", "target/web/setup.py", "worker/Cargo.toml"})
+	if want := []string{"Target/.venv", "target/web/.venv", "Api/target", "worker/target"}; !slices.Equal(got, want) {
+		t.Errorf("folders = %v, want %v", got, want)
+	}
+	if err := project.NormalizePrivate(slices.Clone(got)); err != nil {
+		t.Errorf("project.yaml refuses the list: %v", err)
+	}
+	// A folder named like Cargo's own holds a Python project: its virtual environment is inside target.
+	write(t, repo, "Cargo.toml", "")
+	if got := buildFoldersOf(repo, []string{"Target/setup.py"}); project.NormalizePrivate(slices.Clone(got)) != nil || len(got) != 1 {
+		t.Errorf("a folder inside another: %v", got)
 	}
 }

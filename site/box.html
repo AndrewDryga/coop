@@ -253,8 +253,9 @@ second hard link back to your checkout. The command ends with <code>kept the pri
 </ul>
 <p><code>coop init</code> lists them in the file it writes for a project with a <code>Cargo.toml</code>, or with a
 <code>pyproject.toml</code>, <code>requirements.txt</code>, <code>setup.py</code> or <code>Pipfile</code>, at its root. When the root has none,
-it lists the folder beside the topmost ones below it, such as <code>api/target</code>. For a file that exists,
-<code>coop init</code> and <code>coop doctor</code> show the line to add.</p>
+it lists the folder beside the topmost ones below it, such as <code>api/target</code>. A crate that a Cargo
+workspace excludes gets its own entry. For a file that exists, <code>coop init</code> and <code>coop doctor</code> show
+the line to add.</p>
 <p><code>coop init</code> doesn&#39;t list a folder that Git tracks files in. The box would see those files as deleted,
 and an agent could commit that. Run <code>git rm -r --cached</code> on the folder and commit before you list it.</p>
 <p>Recreating a fork with the same name gives it fresh private folders, even if cleanup of

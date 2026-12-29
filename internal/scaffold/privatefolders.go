@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/pelletier/go-toml/v2"
+
 	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/project"
 	"github.com/AndrewDryga/coop/internal/shadowpath"
@@ -48,30 +50,86 @@ func marksBuildFolder(name string) bool {
 // box can name a folder, so setup lists no other.
 var plainFolder = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]*(/[A-Za-z0-9_][A-Za-z0-9._-]*)*$`)
 
-// languageRoots are the folders of repo where lang's tools write: "" when its root has one of the
-// markers, else every folder below that has one and no folder above it does. A Cargo workspace and
-// most Python projects build at the top one, for their members too. manifests are repo-relative.
+// languageRoots are the folders of repo where lang's tools write, "" for the root: each folder with one
+// of the markers, unless a folder above it has one too. A Cargo workspace and most Python projects
+// build at the top one, for their members too; Cargo builds a crate the workspace excludes in the
+// crate's own folder. manifests are repo-relative.
 func languageRoots(repo, lang string, manifests []string) []string {
 	markers := languageMarkers(lang)
-	if slices.ContainsFunc(markers, func(name string) bool { return regularFile(repo, name) }) {
-		return []string{""}
-	}
 	var dirs, roots []string
+	if slices.ContainsFunc(markers, func(name string) bool { return regularFile(repo, name) }) {
+		if lang != "rust" {
+			return []string{""}
+		}
+		dirs = append(dirs, "")
+	}
 	for _, manifest := range manifests {
 		if slices.Contains(markers, path.Base(manifest)) {
 			dirs = append(dirs, path.Dir(manifest))
 		}
 	}
 	slices.Sort(dirs) // a folder comes before the ones inside it
+	excludes := map[string]func(string) bool{}
 	for _, dir := range slices.Compact(dirs) {
-		inside := slices.ContainsFunc(roots, func(root string) bool { return strings.HasPrefix(dir, root+"/") })
+		inside := slices.ContainsFunc(roots, func(root string) bool {
+			rel, below := dir, true
+			if root != "" {
+				rel, below = strings.CutPrefix(dir, root+"/")
+			}
+			if !below || lang != "rust" {
+				return below
+			}
+			if excludes[root] == nil {
+				excludes[root] = cargoExcludes(repo, root)
+			}
+			return !excludes[root](rel)
+		})
 		// A test's sample project is input, and one repository can hold hundreds.
 		sample := slices.ContainsFunc(strings.Split(dir, "/"), func(name string) bool { return name == "testdata" || name == "fixtures" })
-		if !inside && !sample && plainFolder.MatchString(dir) {
+		if !inside && !sample && (dir == "" || plainFolder.MatchString(dir)) {
 			roots = append(roots, dir)
 		}
 	}
 	return roots
+}
+
+// cargoExcludes reports, as Cargo decides it, whether the workspace in the folder root of repo leaves
+// out the crate in the folder rel below it: exclude names the crate's folder or one above it, and
+// members does not name one as it is written, with no pattern.
+func cargoExcludes(repo, root string) func(rel string) bool {
+	var manifest struct {
+		Workspace struct {
+			Members []string `toml:"members"`
+			Exclude []string `toml:"exclude"`
+		} `toml:"workspace"`
+	}
+	if dir, err := os.OpenRoot(repo); err == nil {
+		defer dir.Close()
+		name := path.Join(root, "Cargo.toml")
+		if data, err := readRegular(dir, name, name); err != nil || toml.Unmarshal(data, &manifest) != nil {
+			manifest.Workspace.Exclude = nil // Cargo cannot build this workspace either
+		}
+	}
+	names := func(list []string) func(rel string) bool {
+		named := map[string]bool{}
+		for _, name := range list {
+			named[path.Clean(name)] = true
+		}
+		return func(rel string) bool {
+			for ; rel != "." && !named[rel]; rel = path.Dir(rel) {
+			}
+			return named[rel]
+		}
+	}
+	excluded, member := names(manifest.Workspace.Exclude), names(manifest.Workspace.Members)
+	return func(rel string) bool { return excluded(rel) && !member(rel) }
+}
+
+// overlap reports whether two box.private folders are the same one, or one is inside the other.
+// project.yaml refuses both together, and compares names as a Mac's disk does, ignoring letter case.
+func overlap(a, b string) bool {
+	a, b = strings.ToLower(a)+"/", strings.ToLower(b)+"/"
+	return strings.HasPrefix(a, b) || strings.HasPrefix(b, a)
 }
 
 // privateFolderCandidates are the build folders this project's box needs private and a launch accepts
@@ -82,15 +140,27 @@ func privateFolderCandidates(repo string) []string {
 	if err != nil {
 		folders.Manifests = nil // setup itself reports a folder that changed during the walk
 	}
+	return buildFoldersOf(repo, folders.Manifests)
+}
+
+// buildFoldersOf is privateFolderCandidates for manifests as SurveyFolders finds them.
+func buildFoldersOf(repo string, manifests []string) []string {
 	var out, atRoot []string
 	hidden := shadowpath.NewDecider(repo)
 	for _, folder := range buildFolders {
-		for _, dir := range languageRoots(repo, folder.lang, folders.Manifests) {
+		for _, dir := range languageRoots(repo, folder.lang, manifests) {
+			if dir != "" && len(out) > project.MaxPrivateFolders {
+				continue // only the ones at the root are listed now
+			}
 			name := path.Join(dir, folder.name)
 			if info, err := os.Lstat(filepath.Join(repo, filepath.FromSlash(name))); err == nil && !info.IsDir() || err != nil && !os.IsNotExist(err) {
 				continue
 			}
 			if secret, err := hidden(name); secret || err != nil {
+				continue
+			}
+			// Api and api are two folders on Linux, and project.yaml takes the build folder of one.
+			if slices.ContainsFunc(out, func(have string) bool { return overlap(have, name) }) {
 				continue
 			}
 			out = append(out, name)
@@ -172,11 +242,7 @@ func PrivateFolderNotices(repo string) []Notice {
 	// A listed folder inside this one, such as target/debug, or around it is the project's own choice,
 	// and project.yaml refuses both.
 	listed := func(folder string) bool {
-		folder = strings.ToLower(folder) + "/"
-		return slices.ContainsFunc(pj.Box.Private, func(have string) bool {
-			have = strings.ToLower(have) + "/"
-			return strings.HasPrefix(have, folder) || strings.HasPrefix(folder, have)
-		})
+		return slices.ContainsFunc(pj.Box.Private, func(have string) bool { return overlap(have, folder) })
 	}
 	why := func(folders []string) string {
 		var out []string
