@@ -3,7 +3,7 @@ name: status-watch-read-cost
 description: what one coop status read costs, what the watch stamps, and where the project record lives
 subsystem: cli
 sources: [internal/tasks/archive_cache.go, internal/cli/status.go, internal/cli/status_containers.go, internal/cli/status_git.go, internal/runtime/container_use.go, internal/runtime/docker.go, internal/forkctl/status.go, internal/loop/telemetry.go, internal/box/known_projects.go, internal/tasks/dtos.go, internal/tasks/snapshot.go, internal/tasks/watch.go, internal/tasks/dir.go]
-updated: 2026-12-28
+updated: 2026-12-29
 ---
 
 `statusDocument` reads its parts side by side: the task snapshot on the calling goroutine, and
@@ -71,6 +71,11 @@ while a box runs there or its Git folder is still unknown, otherwise every five 
 moves no stamped file is late by that much, so a new field needs a stamp or a reason to wait: an
 approval and a sign-in are the known ones without a stamp.
 
+`branch.head` is the checked-out commit. A watch prints a line only when the document changed, and
+a commit on a branch with no upstream can change nothing else in it. The desktop app compares a
+repository's worktrees with main again when that field, or the ahead and behind counts, move
+(`follow_moves` in gui/src/live.rs).
+
 The tick reuses the queue paths and Dockerfile name while the project configuration has
 the same device, inode, size, mode, modification and change times and the root queue
 presence matches. It checks the Dockerfile and build record on every tick. A new, invalid
@@ -93,6 +98,7 @@ removed folder moves its stamps and gets one broken line before it leaves.
 
 ## Changelog
 
+- 2026-12-29 - `branch.head`, which the desktop app follows (task 2026-12-29-a-worktree-s-unmerged-count-stays-old-after-main)
 - 2026-12-28 — the project record is written by `box.RememberProject`.
 - 2026-12-28 - a new HEAD continues the closing-commit log already read
 - 2026-12-28 — Reused the configured Dockerfile path across idle ticks and skipped

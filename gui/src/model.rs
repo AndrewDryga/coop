@@ -768,6 +768,8 @@ pub struct Worktree {
     pub base: String,
     /// `missing` was compared with origin's copy of the base, not with the local branch.
     pub on_origin: bool,
+    /// The commit `missing` was compared with.
+    pub tip: String,
     /// Remote-tracking ref and its exact commit, independent of the patch comparison.
     pub upstream: Option<(String, String)>,
     /// The commit of origin's branch with this checkout's own branch name, when origin has one and
@@ -803,6 +805,8 @@ pub enum Signing {
 #[derive(Clone, Default)]
 pub struct Branch {
     pub name: String,
+    /// The checked-out commit. Empty before the first one, or from a coop that does not say.
+    pub head: String,
     /// It has no commit yet, as in a new repository.
     pub unborn: bool,
     /// Empty when the branch tracks nothing.

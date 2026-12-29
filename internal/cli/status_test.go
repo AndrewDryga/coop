@@ -996,16 +996,18 @@ func TestStatusCountsClosingLinesAgainAfterAFailure(t *testing.T) {
 // name HEAD.
 func TestStatusNamesTheBranchBeforeTheFirstCommit(t *testing.T) {
 	repo := initRepo(t)
-	if got := statusBranchOf(repo); got == nil || got.Name != "main" || got.Unborn {
+	head := forkspace.GitOut(repo, "rev-parse", "HEAD")
+	// The desktop app follows Head: with no upstream, nothing else here changes with a commit.
+	if got := statusBranchOf(repo); got == nil || got.Name != "main" || got.Head != head || got.Unborn {
 		t.Errorf("after a commit the branch = %+v", got)
 	}
 	git(t, repo, "checkout", "-q", "--orphan", "feature/é")
-	if got := statusBranchOf(repo); got == nil || got.Name != "feature/é" || !got.Unborn || got.Upstream != "" || got.Ahead == nil || len(got.Ahead) != 0 {
+	if got := statusBranchOf(repo); got == nil || got.Name != "feature/é" || got.Head != "" || !got.Unborn || got.Upstream != "" || got.Ahead == nil || len(got.Ahead) != 0 {
 		t.Errorf("before the first commit the branch = %+v", got)
 	}
 	git(t, repo, "checkout", "-q", "main")
 	git(t, repo, "checkout", "-q", "--detach")
-	if got := statusBranchOf(repo); got == nil || got.Name != "HEAD" || got.Unborn {
+	if got := statusBranchOf(repo); got == nil || got.Name != "HEAD" || got.Head != head || got.Unborn {
 		t.Errorf("a detached HEAD = %+v", got)
 	}
 	if got := statusBranchOf(t.TempDir()); got != nil {

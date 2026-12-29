@@ -3205,20 +3205,31 @@ fn gone_upstream(out: &str) -> Option<(String, String)> {
     (remote == "origin" && !branch.is_empty() && sha).then(|| (format!("origin/{branch}"), tip.to_string()))
 }
 
-/// The main branch of `repo`, and whether origin's copy of it is the one to compare a worktree
-/// with. The local branch is where the person lands work, and it holds commits that are not
-/// pushed yet, so it wins. Origin's copy stands in when there is no local branch, or when it has
-/// all the local one has and more: a main that was fetched and not pulled.
-fn worktree_base(repo: &str) -> (String, bool) {
-    let base = main_branch(repo).unwrap_or_else(|| "main".into());
-    let (local, origin) = (format!("refs/heads/{base}"), format!("refs/remotes/origin/{base}"));
+/// What the worktrees of a repository are compared with.
+struct Base {
+    /// The main branch by its own name.
+    name: String,
+    /// The commit is origin's copy of that branch, not the local one.
+    on_origin: bool,
+    /// None when the branch is neither here nor on origin.
+    tip: Option<String>,
+}
+
+/// The main branch of `repo`, and which copy of it to compare a worktree with. The local branch
+/// is where the person lands work, and it holds commits that are not pushed yet, so it wins.
+/// Origin's copy stands in when there is no local branch, or when it has all the local one has
+/// and more: a main that was fetched and not pulled.
+fn worktree_base(repo: &str) -> Base {
+    let name = main_branch(repo).unwrap_or_else(|| "main".into());
+    let (local, origin) = (format!("refs/heads/{name}"), format!("refs/remotes/origin/{name}"));
     let refs = crate::git::read(repo, &["for-each-ref", "--format=%(refname) %(objectname)", &local, &origin]).unwrap_or_default();
-    let tip = |name: &str| refs.lines().find_map(|line| line.strip_prefix(name)?.strip_prefix(' '));
-    let on_origin = match (tip(&local), tip(&origin)) {
+    let tip = |of: &str| refs.lines().find_map(|line| line.strip_prefix(of)?.strip_prefix(' '));
+    let (local, origin) = (tip(&local), tip(&origin));
+    let on_origin = match (local, origin) {
         (Some(a), Some(b)) => a != b && crate::git::read(repo, &["merge-base", "--is-ancestor", a, b]).is_some(),
         (local, _) => local.is_none(),
     };
-    (base, on_origin)
+    Base { name, on_origin, tip: if on_origin { origin } else { local }.map(String::from) }
 }
 
 /// What a linked worktree has that its base branch lacks. None for a folder that is no worktree.
@@ -3227,15 +3238,15 @@ fn worktree_state(path: &str) -> Option<Worktree> {
     if repo.is_empty() {
         return None;
     }
-    let (base, on_origin) = worktree_base(&repo);
-    let compared = if on_origin { format!("refs/remotes/origin/{base}") } else { format!("refs/heads/{base}") };
-    let missing = worktree_changes(path, &compared);
+    let base = worktree_base(&repo);
+    let missing = base.tip.as_ref().and_then(|tip| worktree_changes(path, tip));
     let dirty = crate::git::read(path, &["status", "--porcelain"]).map(|s| !s.trim().is_empty());
     Some(Worktree {
         upstream: worktree_upstream(path),
         own: worktree_own(path),
-        base,
-        on_origin,
+        base: base.name,
+        on_origin: base.on_origin,
+        tip: base.tip.unwrap_or_default(),
         unknown: missing.is_none() || dirty.is_none(),
         missing: missing.unwrap_or_default(),
         dirty: dirty.unwrap_or(false),
@@ -3252,6 +3263,52 @@ fn read_worktree(live: &Live, path: &str) {
         live.update_parts(Change::Status, |parts| {
             if let Some(p) = parts.projects.iter_mut().find(|p| p.project.path == path) {
                 p.project.worktree = Some(read);
+            }
+        });
+    }
+}
+
+/// Brings the worktrees' comparisons up to date after HEAD, or the remote branch it follows, moved
+/// in these checkouts, each its path and the repository it is a worktree of, if one. The base is read
+/// once for a repository, and a worktree is compared again only when the base's commit is another
+/// one: a move of main costs two or three git runs and one for each worktree.
+/// A worktree that moved itself is read whole.
+fn follow_moves(live: &Live, moved: Vec<(String, String)>) {
+    // One at a time: a slower pass over an older main must not replace a newer one's result.
+    static ONE: Mutex<()> = Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut repos = Vec::new();
+    for (path, worktree_of) in moved {
+        let repo = if worktree_of.is_empty() {
+            path
+        } else {
+            read_worktree(live, &path);
+            worktree_of
+        };
+        if !repos.contains(&repo) {
+            repos.push(repo);
+        }
+    }
+    for repo in repos {
+        let base = worktree_base(&repo);
+        let Some(tip) = &base.tip else { continue };
+        let old: Vec<String> = {
+            let parts = live.parts.lock().unwrap_or_else(|e| e.into_inner());
+            let trees = parts.projects.iter().filter(|p| p.project.worktree_of == repo);
+            // One with no comparison yet is its own reader's to read.
+            trees.filter(|p| p.project.worktree.as_ref().is_some_and(|w| w.tip != *tip)).map(|p| p.project.path.clone()).collect()
+        };
+        let read: HashMap<String, Vec<Ahead>> =
+            old.into_iter().filter_map(|path| worktree_changes(&path, tip).map(|missing| (path, missing))).collect();
+        if read.is_empty() {
+            continue;
+        }
+        live.update_parts(Change::Status, |parts| {
+            for p in &mut parts.projects {
+                if let (Some(tree), Some(missing)) = (&mut p.project.worktree, read.get(&p.project.path)) {
+                    (tree.base, tree.on_origin, tree.tip) = (base.name.clone(), base.on_origin, tip.clone());
+                    tree.missing = missing.clone();
+                }
             }
         });
     }
@@ -5974,12 +6031,12 @@ fn status_cache(path: &str) -> PathBuf {
 }
 
 /// Applies one `coop status --json` document to its project.
-fn apply_status(live: &Live, path: &str, line: &str, persist: bool) -> bool {
+fn apply_status(live: &Arc<Live>, path: &str, line: &str, persist: bool) -> bool {
     let Ok(v) = serde_json::from_str(line) else { return false };
     apply_document(live, path, line, v, persist)
 }
 
-fn apply_document(live: &Live, path: &str, line: &str, v: Value, persist: bool) -> bool {
+fn apply_document(live: &Arc<Live>, path: &str, line: &str, v: Value, persist: bool) -> bool {
     // While a change of several projects is being written, each project's new state waits, so
     // the window shows the whole change in one step.
     if persist {
@@ -6076,6 +6133,7 @@ fn document(path: &str, v: Value) -> Option<Document> {
     let secrets = secrets_from(&v);
     let branch = v.get("branch").filter(|b| !b.is_null()).map(|b| Branch {
         name: text(b, "name"),
+        head: text(b, "head"),
         unborn: flag(b, "unborn"),
         upstream: text(b, "upstream"),
         ahead: list(b, "ahead")
@@ -6171,7 +6229,7 @@ fn document(path: &str, v: Value) -> Option<Document> {
 /// Puts status documents on their projects' rows in one change, and says which projects' it
 /// took. A document with its line is a
 /// live read, saved as the project's cache; one without is a replay of that cache.
-fn apply_documents(live: &Live, docs: Vec<(Document, Option<String>)>) -> HashSet<String> {
+fn apply_documents(live: &Arc<Live>, docs: Vec<(Document, Option<String>)>) -> HashSet<String> {
     // A slower read must not replace a newer one. Do the parsing and project file
     // reads before serializing acceptance, publication and caching.
     let mut snapshots = live.snapshots.lock().unwrap_or_else(|e| e.into_inner());
@@ -6201,6 +6259,8 @@ fn apply_documents(live: &Live, docs: Vec<(Document, Option<String>)>) -> HashSe
         return paths;
     }
     let mut save = Vec::new();
+    // The checkouts whose HEAD, or the remote branch it follows, is not where it was: (path, worktree_of).
+    let mut moved: Vec<(String, String)> = Vec::new();
     live.update_parts(Change::Status, |parts| {
         let at: HashMap<String, usize> = parts.projects.iter().enumerate().map(|(i, p)| (p.project.path.clone(), i)).collect();
         for (doc, live_status, line) in taken {
@@ -6212,7 +6272,15 @@ fn apply_documents(live: &Live, docs: Vec<(Document, Option<String>)>) -> HashSe
                 if doc.preview && parts.projects[i].project.loaded {
                     continue;
                 }
+                let place = |p: &ProjectPart| {
+                    p.project.branch.as_ref().map(|b| (b.name.clone(), b.head.clone(), b.ahead.first().map(|c| c.sha.clone()), b.ahead.len(), b.behind))
+                };
+                let was = place(&parts.projects[i]);
                 (doc.apply)(&mut parts.projects[i]);
+                if was.is_some() && was != place(&parts.projects[i]) {
+                    let p = &parts.projects[i].project;
+                    moved.push((p.path.clone(), p.worktree_of.clone()));
+                }
                 parts.projects[i].project.live_status = live_status;
                 // The cache paints the window before the first live status. It cannot start a build.
                 let build = &mut parts.projects[i].project.box_build;
@@ -6221,7 +6289,16 @@ fn apply_documents(live: &Live, docs: Vec<(Document, Option<String>)>) -> HashSe
                 }
             }
         }
+        // Only what a worktree's comparison depends on: most projects have no worktree.
+        moved.retain(|(path, of)| match of.is_empty() {
+            true => parts.projects.iter().any(|p| p.project.worktree_of == *path),
+            false => parts.projects.iter().any(|p| p.project.path == *path && p.project.worktree.is_some()),
+        });
     });
+    if !moved.is_empty() {
+        let live = live.clone();
+        std::thread::spawn(move || follow_moves(&live, moved));
+    }
     for (cache, line) in save {
         if let Some(parent) = cache.parent() {
             let _ = std::fs::create_dir_all(parent);
@@ -6443,7 +6520,7 @@ pub fn refresh_now(path: &str) {
     }
 }
 
-fn read_once(live: &Live, path: &str) {
+fn read_once(live: &Arc<Live>, path: &str) {
     if let Some(line) = live.coop(&[STATUS, "--json"], Some(path)) {
         let line = line.trim();
         apply_status(live, path, line, true);
@@ -6569,7 +6646,7 @@ fn status_interrupted(live: &Live, path: &str) {
 /// Shows a project's saved snapshot. Discovery can receive a failed queue read before a project
 /// has a row. The failure never replaces its cache. Ask once for the missing status.
 /// Many projects' snapshots go on in one update, so a long list does not publish once per row.
-fn restore_status(live: &Live, paths: &[String]) {
+fn restore_status(live: &Arc<Live>, paths: &[String]) {
     let docs = paths.iter().filter_map(|path| {
         let saved = std::fs::read_to_string(status_cache(path)).ok()?;
         document(path, serde_json::from_str(&saved).ok()?)
@@ -10673,14 +10750,14 @@ mod tests {
             log_head: String::new(),
             log_more: false,
         };
-        let live = Live {
+        let live = Arc::new(Live {
             shared: Arc::new(Shared::default()),
             parts: Mutex::new(Parts { projects: vec![part], ..Default::default() }),
             coop: PathBuf::new(),
             watching: Mutex::new(HashSet::new()),
             reads: Mutex::default(),
             snapshots: Mutex::default(),
-        };
+        });
         let mut status = json!({"project": path, "version": 2, "queues": [{"counts": {"todo": 0}}], "unapproved": ["uses", "mcp"]});
         assert!(apply_status(&live, path, &status.to_string(), false));
         let snapshot = || live.parts.lock().unwrap().projects[0].project.clone();
@@ -10717,7 +10794,7 @@ mod tests {
         assert_eq!(approval(&live), [("Dependencies and MCP servers are not approved".to_string(), "Review")]);
     }
 
-    fn empty_project(path: &str) -> Live {
+    fn empty_project(path: &str) -> Arc<Live> {
         let part = ProjectPart {
             project: Project { path: path.into(), ..Default::default() },
             unsigned: false,
@@ -10729,14 +10806,74 @@ mod tests {
             log_head: String::new(),
             log_more: false,
         };
-        Live {
+        Arc::new(Live {
             shared: Arc::new(Shared::default()),
             parts: Mutex::new(Parts { projects: vec![part], ..Default::default() }),
             coop: PathBuf::new(),
             watching: Mutex::new(HashSet::new()),
             reads: Mutex::default(),
             snapshots: Mutex::default(),
+        })
+    }
+
+    /// The status lines coop's watch prints when a checkout's HEAD moves reach the worktrees' rows,
+    /// with no worktree selected and long before the readers' own pass.
+    #[test]
+    fn a_worktrees_count_follows_main_and_its_own_commits_without_being_selected() {
+        let (dir, git) = scratch_repo("worktree-follows");
+        let dir = dir.canonicalize().unwrap();
+        let repo = dir.to_str().unwrap();
+        git(&["commit", "-q", "--allow-empty", "-m", "Base"]);
+        // A real change each: Git takes two empty commits for one patch.
+        let commit = |tree: &str, name: &str| {
+            std::fs::write(dir.join(tree).join(format!("{name}.txt")), name).unwrap();
+            git(&["-C", tree, "add", "."]);
+            git(&["-C", tree, "commit", "-q", "-m", name]);
+        };
+        let trees = ["one", "two"].map(|name| {
+            git(&["worktree", "add", "-q", "--detach", name]);
+            commit(name, name);
+            dir.join(name).to_str().unwrap().to_string()
+        });
+        let live = empty_project(repo);
+        for path in &trees {
+            let mut parts = live.parts.lock().unwrap();
+            let mut row = empty_project(path).parts.lock().unwrap().projects.remove(0);
+            row.project.worktree_of = worktree_of(path);
+            parts.projects.push(row);
+            drop(parts);
+            read_worktree(&live, path);
         }
+        let status = |path: &str| {
+            let head = git(&["-C", path, "rev-parse", "HEAD"]);
+            let line = json!({"project": path, "version": 2, "queues": [], "branch": {"name": "main", "head": head, "ahead": [], "behind": 0}});
+            assert!(apply_status(&live, path, &line.to_string(), true));
+        };
+        let missing = || -> Vec<Vec<String>> {
+            let parts = live.parts.lock().unwrap();
+            let rows = parts.projects.iter().filter_map(|p| p.project.worktree.as_ref());
+            rows.map(|w| w.missing.iter().map(|c| c.subject.clone()).collect()).collect()
+        };
+        let becomes = |want: &[&[&str]]| {
+            let started = Instant::now();
+            while missing() != want && started.elapsed() < Duration::from_secs(10) {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            assert_eq!(missing(), want);
+        };
+        for path in [repo, &trees[0], &trees[1]] {
+            status(path);
+        }
+        becomes(&[&["one"], &["two"]]);
+        // Main takes the first worktree's commit. Nothing is pushed, so there is no ahead list to go by.
+        git(&["merge", "-q", "--ff-only", &git(&["-C", "one", "rev-parse", "HEAD"])]);
+        status(repo);
+        becomes(&[&[], &["two"]]);
+        // A commit made in a worktree shows on its own row.
+        commit("one", "more");
+        status(&trees[0]);
+        becomes(&[&["more"], &["two"]]);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -10832,14 +10969,14 @@ mod tests {
                 log_head: String::new(),
                 log_more: false,
             };
-            let live = Live {
+            let live = Arc::new(Live {
                 shared: Arc::new(Shared::default()),
                 parts: Mutex::new(Parts { projects: vec![part], ..Default::default() }),
                 coop: PathBuf::new(),
                 watching: Mutex::new(HashSet::new()),
                 reads: Mutex::default(),
                 snapshots: Mutex::default(),
-            };
+            });
             let status = json!({"project":path,"version":2,"queues":[],"branch":branch});
             assert!(apply_status(&live, &path, &status.to_string(), false));
             let parts = live.parts.lock().unwrap();
@@ -10873,14 +11010,14 @@ mod tests {
             log_head: String::new(),
             log_more: false,
         };
-        let live = Live {
+        let live = Arc::new(Live {
             shared: Arc::new(Shared::default()),
             parts: Mutex::new(Parts { projects: vec![part], ..Default::default() }),
             coop: PathBuf::new(),
             watching: Mutex::new(HashSet::new()),
             reads: Mutex::default(),
             snapshots: Mutex::default(),
-        };
+        });
         let status = json!({"project":path,"version":2,"queues":[{"counts":{"done":1}}],"tasks":[
             {"state":"done","id":"2026-12-14-a-task","path":task,"screenshots":["login/v1.png","login/before.png"]}
         ]});

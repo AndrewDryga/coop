@@ -196,6 +196,7 @@ func statusLoopOf(repo string) (*statusLoop, error) {
 // commits the upstream has that the branch lacks, as of the last fetch.
 type statusBranch struct {
 	Name     string         `json:"name"`
+	Head     string         `json:"head,omitempty"`     // the checked-out commit
 	Unborn   bool           `json:"unborn,omitempty"`   // the repository has no commit on it yet
 	Upstream string         `json:"upstream,omitempty"` // empty when it tracks nothing
 	Ahead    []statusCommit `json:"ahead"`
@@ -1049,7 +1050,7 @@ func statusInBackground[T any](read func() T) func() T {
 // statusBranchOf is the checked-out branch and what its upstream lacks, newest first, at most 2000
 // commits. A commit is signed when it carries a signature header, as coop sign decides it.
 func statusBranchOf(repo string) *statusBranch {
-	name := forkspace.GitOut(repo, "rev-parse", "--abbrev-ref", "HEAD")
+	head, name, _ := strings.Cut(forkspace.GitOut(repo, "rev-parse", "HEAD", "--abbrev-ref", "HEAD"), "\n")
 	unborn := name == ""
 	if unborn { // before the first commit HEAD resolves to nothing, but it names the branch
 		name = forkspace.GitOut(repo, "symbolic-ref", "--quiet", "--short", "HEAD")
@@ -1057,7 +1058,7 @@ func statusBranchOf(repo string) *statusBranch {
 	if name == "" {
 		return nil
 	}
-	branch := &statusBranch{Name: name, Unborn: unborn, Ahead: []statusCommit{}}
+	branch := &statusBranch{Name: name, Head: head, Unborn: unborn, Ahead: []statusCommit{}}
 	branch.Upstream = forkspace.GitOut(repo, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}")
 	if branch.Upstream == "" {
 		return branch
