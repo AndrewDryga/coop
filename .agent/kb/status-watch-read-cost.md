@@ -56,7 +56,7 @@ modification time, plus the last day and task references across known projects.
 The timeline takes the last 400 after sorting by time and path. Match that
 selection on ties and leave future files outside the count.
 It removes a validated stage ledger and its matching peer file only under an
-idle loop lock. A failed reference scan skips the pass. Known project paths
+idle loop lock. The first candidate triggers one shared scan of task references. A failed scan keeps all candidates. Known project paths
 exclude fork workspaces.
 
 A fork's reported cost (`loop.WorkspaceCost`) sums every `.agent/runs/*.jsonl` the fork ever
@@ -106,6 +106,8 @@ The watch reads the list again before it reads a project whose stamp moved. With
 removed folder moves its stamps and gets one broken line before it leaves.
 
 ## Changelog
+
+- 2026-12-29 — Skip the task archive when there are no old checkout or run candidates.
 
 - 2026-12-29 — Checked equal and future ledger timestamps against the timeline and the idle loop sweep.
 

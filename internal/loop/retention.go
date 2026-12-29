@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/randid"
 	"github.com/AndrewDryga/coop/internal/tasks"
 )
@@ -20,11 +21,16 @@ import (
 // is lifetime accounting and follows the fork itself.
 const retainedRuns = 400
 
-func PruneRuns(ctx context.Context, repo string, refs map[string]bool) {
-	pruneRuns(ctx, repo, refs, retainedRuns)
+func PruneRuns(ctx context.Context, repo string, references func() (map[string]bool, error)) {
+	pruneRuns(ctx, repo, references, retainedRuns)
 }
 
-func pruneRuns(ctx context.Context, repo string, refs map[string]bool, keep int) {
+func pruneRuns(ctx context.Context, repo string, references func() (map[string]bool, error), keep int) {
+	// Test commands can remember the developer's checkout in a temporary
+	// registry. The run ledgers themselves live in that checkout.
+	if config.CheckTestFolder("project run logs", repo) != nil {
+		return
+	}
 	root, err := openRunsRoot(repo, false)
 	if err != nil {
 		return
@@ -55,6 +61,10 @@ func pruneRuns(ctx context.Context, repo string, refs map[string]bool, keep int)
 		}
 	}
 	if len(runs) <= keep {
+		return
+	}
+	refs, err := references()
+	if err != nil {
 		return
 	}
 	slices.SortFunc(runs, func(a, b ledger) int {

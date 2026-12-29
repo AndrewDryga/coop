@@ -86,7 +86,12 @@ func TestSavedCheckoutRetention(t *testing.T) {
 			case "under budget":
 				now = time.Now().Add(48 * time.Hour)
 			}
-			pruneSaved(t.Context(), host, refs, now, budget)
+			pruneSaved(t.Context(), host, func() (map[string]bool, error) {
+				if mode == "young" || mode == "held" {
+					t.Fatal("ineligible checkout read the task archive")
+				}
+				return refs, nil
+			}, now, budget)
 			_, err = os.Stat(filepath.Dir(run.Repo))
 			discard := canDate && (mode == "expired" || mode == "size" || mode == "mounts")
 			if os.IsNotExist(err) != discard || err != nil && !os.IsNotExist(err) {

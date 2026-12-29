@@ -29,13 +29,19 @@ const (
 // PruneSavedCheckouts keeps a week of stopped copies per project, newest
 // first. Pressure shortens that to a day. Neither limit authorizes dropping
 // unpublished work. The scan takes no lease during storage measurement.
-func PruneSavedCheckouts(ctx context.Context, repo string, refs map[string]bool) {
-	pruneSaved(ctx, repo, refs, time.Now(), savedBudget)
+func PruneSavedCheckouts(ctx context.Context, repo string, references func() (map[string]bool, error)) {
+	pruneSaved(ctx, repo, references, time.Now(), savedBudget)
 }
 
-func pruneSaved(ctx context.Context, repo string, refs map[string]bool, now time.Time, budget int64) {
+func pruneSaved(ctx context.Context, repo string, references func() (map[string]bool, error), now time.Time, budget int64) {
 	rows, err := savedCheckouts(repo)
-	if err != nil || !slices.ContainsFunc(rows, func(row SavedCheckout) bool { return now.Sub(row.Updated) >= savedGrace }) {
+	if err != nil || !slices.ContainsFunc(rows, func(row SavedCheckout) bool {
+		return !row.CheckRuntime && len(row.Offers) == 0 && now.Sub(row.Updated) >= savedGrace
+	}) {
+		return
+	}
+	refs, err := references()
+	if err != nil {
 		return
 	}
 	base, err := sessionBase(ctx, repo)

@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -270,16 +271,17 @@ func readKeptRunFolders(cfg *config.Config) map[string]box.KeptRunFolder {
 func pruneProjectState(repos, configured []string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	refs, err := tasks.RetainedReferences(ctx, repos, configured)
-	if err != nil {
-		return
-	}
+	// An empty sweep should never have to read the task archive. Once
+	// either kind has a candidate, protect references across all projects.
+	references := sync.OnceValues(func() (map[string]bool, error) {
+		return tasks.RetainedReferences(ctx, repos, configured)
+	})
 	rand.Shuffle(len(repos), func(i, j int) { repos[i], repos[j] = repos[j], repos[i] })
 	for _, repo := range repos {
 		if ctx.Err() != nil {
 			return
 		}
-		loop.PruneRuns(ctx, repo, refs)
-		box.PruneSavedCheckouts(ctx, repo, refs)
+		loop.PruneRuns(ctx, repo, references)
+		box.PruneSavedCheckouts(ctx, repo, references)
 	}
 }

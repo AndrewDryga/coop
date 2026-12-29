@@ -71,15 +71,19 @@ func TestRunRetention(t *testing.T) {
 			}
 		}
 	}
+	PruneRuns(t.Context(), repo, func() (map[string]bool, error) { t.Fatal("short history read the task archive"); return nil, nil })
+	pruneRuns(t.Context(), repo, func() (map[string]bool, error) { return nil, os.ErrPermission }, 1)
+	check(false)
+	references := func() (map[string]bool, error) { return refs, nil }
 	release, err := tasks.HoldLoopRun(repo)
 	if err != nil {
 		t.Fatal(err)
 	}
-	pruneRuns(t.Context(), repo, refs, 1)
+	pruneRuns(t.Context(), repo, references, 1)
 	check(false)
 	if err := release(); err != nil {
 		t.Fatal(err)
 	}
-	pruneRuns(t.Context(), repo, refs, 1)
+	pruneRuns(t.Context(), repo, references, 1)
 	check(true)
 }
