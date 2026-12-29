@@ -230,8 +230,10 @@ func withMissingCopy(err error, repo, dir, dfRel string) error {
 }
 
 // missingBase is Docker's error for an image a FROM or a COPY --from names that it found neither on
-// this computer nor in a registry: the name as the Dockerfile has it, then what the registry said.
-var missingBase = regexp.MustCompile(`(\S+): failed to resolve source metadata for \S+: (.+)`)
+// this computer nor in a registry: the name as the Dockerfile has it, then what the registry said. It is
+// a line of its own, so a Dockerfile line the check prints beside a number never reads as one, nor does
+// a line that lost its start.
+var missingBase = regexp.MustCompile(`(?m)^ERROR: (?:failed to build: )?(?:failed to solve: )?(\S+): failed to resolve source metadata for \S+: (.+)`)
 
 // registryLacks is how registries say they have no such image, or none for this person. A network
 // failure is not in the list: the image may well be there.
@@ -257,8 +259,12 @@ func withMissingBase(ctx context.Context, err error, rt runtime.Runtime, dfRel s
 	if code == 0 || checkErr != nil {
 		return err
 	}
-	found := missingBase.FindStringSubmatch(said.String())
-	if found == nil || rt.ImageIDContext(ctx, found[1]) != "" { // a builder of its own does not see this computer's images
+	errorLines := missingBase.FindAllStringSubmatch(said.String(), -1)
+	if len(errorLines) == 0 {
+		return err
+	}
+	found := errorLines[len(errorLines)-1]      // Docker ends with its error
+	if rt.ImageIDContext(ctx, found[1]) != "" { // a builder of its own does not see this computer's images
 		return err
 	}
 	image, fix := ui.SafeInline(found[1]), ""

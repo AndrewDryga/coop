@@ -779,10 +779,14 @@ func TestFailedBuildNamesTheCopiedFileCoopLeftOut(t *testing.T) {
 
 // Docker names a base image it cannot find in its own output only. The failed build's error names it
 // and what to do, on the open build and on the filtered one. An image Docker could not ask about, one
-// that is on this computer, and a build that failed later get no guess.
+// that is on this computer, and a build that failed later get no guess. The Dockerfile lines Docker prints
+// above its error name nothing.
 func TestFailedBuildNamesTheBaseImageThatIsGone(t *testing.T) {
 	pinHome(t)
 	const lookup = "ERROR: failed to build: failed to solve: %[1]s: failed to resolve source metadata for %[1]s: %[2]s"
+	const excerpt = "Dockerfile:3\n--------------------\n" +
+		"   2 |     # localhost/old:dev: failed to resolve source metadata for localhost/old:dev: EOF\n" +
+		"   3 | >>> FROM %[1]s\n--------------------\n"
 	for name, tc := range map[string]struct{ image, said, want string }{
 		"an image built locally": {"localhost/marker:dev", `failed to do request: Head "https://localhost/v2/marker/manifests/dev": EOF`,
 			"localhost/marker:dev, which is not on this computer. Build that image locally first"},
@@ -798,7 +802,7 @@ func TestFailedBuildNamesTheBaseImageThatIsGone(t *testing.T) {
 			calls, said := filepath.Join(dir, "calls"), filepath.Join(dir, "said")
 			check := "exit 0"
 			if tc.image != "" {
-				if err := os.WriteFile(said, fmt.Appendf(nil, "\x1b[31m"+lookup+"\x1b[0m\n", tc.image, tc.said), 0o600); err != nil {
+				if err := os.WriteFile(said, fmt.Appendf(nil, excerpt+"\x1b[31m"+lookup+"\x1b[0m\n", tc.image, tc.said), 0o600); err != nil {
 					t.Fatal(err)
 				}
 				check = "cat '" + said + "' >&2; exit 1"
