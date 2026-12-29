@@ -86,7 +86,10 @@ func verifyEmptyJobRepository(ctx context.Context, directory string) error {
 		}
 	}
 	head, err := sessionWorkspaceCommitContext(ctx, repository, "HEAD")
-	if err != nil || head != emptyJobCommit {
+	if err != nil {
+		return emptyJobVerificationError(ctx, "commit")
+	}
+	if head != emptyJobCommit {
 		return errors.New("empty job baseline commit changed")
 	}
 	entries, err := os.ReadDir(repository)
@@ -94,8 +97,19 @@ func verifyEmptyJobRepository(ctx context.Context, directory string) error {
 		return errors.New("empty job baseline working tree changed")
 	}
 	remote, truncated, err := runSessionWorkspaceGitWithEnvContext(ctx, repository, 1024, nil, "remote")
-	if err != nil || truncated || len(remote) != 0 {
+	if err != nil {
+		return emptyJobVerificationError(ctx, "remotes")
+	}
+	if truncated || len(remote) != 0 {
 		return errors.New("empty job baseline cannot have a remote")
 	}
 	return nil
+}
+
+// Keep Git stderr out of the session record. A failed check is not evidence of a changed seed.
+func emptyJobVerificationError(ctx context.Context, subject string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return fmt.Errorf("cannot verify empty job baseline %s", subject)
 }

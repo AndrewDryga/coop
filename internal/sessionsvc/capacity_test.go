@@ -104,8 +104,7 @@ func TestRuntimeCapacityReservationIsAtomicAndCleanupFailureStaysOccupied(t *tes
 // The turn's model budget starts when capacity is granted, not when the turn was queued. The test
 // compares the runner's deadline with the moment capacity was freed rather than with the wall time
 // left at runner entry, so a starved host that is slow to wake the turn cannot spend the margin: a
-// budget started at submit would end before the release, and one started at admission ends a full
-// TurnTimeout after it however late the runner begins.
+// budget started at submit ends too early even if the queue wait is shorter than the budget.
 func TestRuntimeCapacityWaitDoesNotLeaseOrSpendTurnTimeout(t *testing.T) {
 	type runnerStart struct{ deadline, entered time.Time }
 	started := make(chan runnerStart, 1)
@@ -133,7 +132,8 @@ func TestRuntimeCapacityWaitDoesNotLeaseOrSpendTurnTimeout(t *testing.T) {
 			t.Fatal("could not fill runtime pool")
 		}
 	}
-	const budget = 500 * time.Millisecond
+	// After admission the job still has to verify its Git baseline before entering the runner.
+	const budget = wait.Deadline
 	service.Job.Limits.TurnTimeoutMS = budget.Milliseconds()
 	bound, err := service.CreateRemoteSession(context.Background(), "capacity-create", service.request(t, "capacity"))
 	if err != nil {
@@ -145,7 +145,7 @@ func TestRuntimeCapacityWaitDoesNotLeaseOrSpendTurnTimeout(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Waiting longer than the whole model budget must still leave a queued turn.
+	// Keep the pool full long enough to distinguish submission from admission in the deadline.
 	select {
 	case <-started:
 		t.Fatal("started a fifth runtime")

@@ -627,14 +627,15 @@ func TestTempReapReadsItsOwnCopyOfTheConfiguration(t *testing.T) {
 	cfg := &config.Config{BoxHome: filepath.Join(dir, "home"), LocalDir: filepath.Join(dir, "local")}
 	a := &app{cfg: cfg, rt: containerruntime.Runtime{Name: runtimePath}, rtSet: true, tempReapPending: true}
 	stamp := tempReapPath(cfg)
-	a.startTempReap()
-	for i := 0; i < 2000 && !pathExists(stamp); i++ {
-		cfg.SetActiveProfile("claude", "account-"+strconv.Itoa(i))
-		time.Sleep(time.Millisecond)
+	if !a.startTempReap() {
+		t.Fatal("the sweep did not start")
 	}
-	if !pathExists(stamp) {
-		t.Fatal("the sweep did not finish")
-	}
+	changes := 0
+	wait.For(t, "the background sweep to stamp its pass", func() bool {
+		changes++
+		cfg.SetActiveProfile("claude", "account-"+strconv.Itoa(changes))
+		return pathExists(stamp)
+	})
 }
 
 // Doctor names a removed project's data volumes with the exact command that removes them, says

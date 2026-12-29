@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -181,6 +182,40 @@ func TestEmptySourceJobRetainsCompanionsToolsAndSemanticValidation(t *testing.T)
 	}
 }
 
+func TestEmptySourceFailedVerification(t *testing.T) {
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_SYSTEM", os.DevNull)
+	root := t.TempDir()
+	if _, err := emptyJobRepository(t.Context(), root); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := emptyJobRepository(ctx, root); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled verification: %v", err)
+	}
+
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	t.Setenv("REAL_GIT", git)
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	const failRemote = `#!/bin/sh
+for arg do
+    if [ "$arg" = remote ]; then echo private-detail >&2; exit 1; fi
+done
+exec "$REAL_GIT" "$@"
+`
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(failRemote), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := emptyJobRepository(t.Context(), root); err == nil || err.Error() != "cannot verify empty job baseline remotes" {
+		t.Fatalf("failed remote lookup: %v", err)
+	}
+}
+
 func TestEmptySourceConcurrentInitializationAndTamperRefusal(t *testing.T) {
 	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
 	t.Setenv("GIT_CONFIG_SYSTEM", os.DevNull)
@@ -204,7 +239,7 @@ func TestEmptySourceConcurrentInitializationAndTamperRefusal(t *testing.T) {
 	if out, err := exec.Command("git", "-C", repository, "remote", "add", "origin", "https://example.invalid/changed").CombinedOutput(); err != nil {
 		t.Fatalf("plant a remote: %v\n%s", err, out)
 	}
-	if _, err := emptyJobRepository(context.Background(), root); err == nil {
-		t.Fatal("adopted empty baseline with a remote")
+	if _, err := emptyJobRepository(context.Background(), root); err == nil || err.Error() != "empty job baseline cannot have a remote" {
+		t.Fatalf("empty baseline with a remote: %v", err)
 	}
 }
