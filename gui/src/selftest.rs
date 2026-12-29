@@ -4533,6 +4533,42 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         "Escape closes the merge question and focus goes back to the button that opened it",
         window.update(cx, |s, window, _| !s.confirm_merge && s.confirm_opener[0].is_focused(window)).unwrap_or(false),
     );
+    // The project's sparse checkout changed after the review: the question says so.
+    let _ = window.update(cx, |s, _, cx| {
+        let text = demo::review_text(&s.shared().world.lock().unwrap_or_else(|e| e.into_inner()), "atlas-api", "quota");
+        let sparse = model::SparseCheckout { digest: "d1".into(), changed: true, left_out: vec!["docs/quota.md".into()], left_out_count: 1 };
+        s.review = Some(std::sync::Arc::new(model::ForkReview { sparse: Some(sparse), ..model::parse_review(&text) }));
+        cx.notify();
+    });
+    send(cx, Vec::new());
+    press_drawn(cx, "fork primary").await;
+    check("the merge question says that the sparse checkout changed", drawn_at(any, cx, "merge sparse").await.is_some());
+    snap(cx, "merge-sparse");
+    // A merge that co:op refused, as for such a change, reads the review again.
+    let again = window
+        .update(cx, |s, _, cx| {
+            let op = model::Op {
+                kind: model::OpKind::Merge,
+                project: "atlas-api".into(),
+                target: "quota".into(),
+                projects: vec!["atlas-api".into()],
+                started: std::time::SystemTime::now(),
+                basis: String::new(),
+                size: (0, 0),
+                state: Default::default(),
+            };
+            op.end(1);
+            let was = (s.op.replace(std::sync::Arc::new(op)), s.op_settled);
+            s.op_settled = false;
+            s.settle_op(cx);
+            (s.op, s.op_settled) = was;
+            s.toast = None;
+            cx.notify();
+            s.review.as_ref().is_some_and(|r| r.sparse.is_none()) && !s.confirm_merge
+        })
+        .unwrap_or(false);
+    check("a refused merge reads the fork's review again", again);
+    send(cx, Vec::new());
     press_drawn(cx, "fork primary").await;
     snap(cx, "merge-confirm");
     let merge_go = drawn_box(any, cx, "merge go").await;

@@ -10916,7 +10916,7 @@ impl Shell {
                 let world = self.demo.world.lock().unwrap_or_else(|e| e.into_inner());
                 demo::review_text(&world, project, name)
             };
-            let review = Arc::new(parse_review(&text));
+            let review = Arc::new(ForkReview { sparse: demo::sparse_checkout(), ..parse_review(&text) });
             self.confirm_discard = discard && self.offer_discard(&want, &review);
             self.review = Some(review);
             self.settle_comments();

@@ -823,6 +823,51 @@ pub struct ForkReview {
     /// The pictures and the other files the fork's tasks kept, as paths.
     pub shots: Vec<String>,
     pub artifacts: Vec<String>,
+    pub sparse: Option<SparseCheckout>,
+}
+
+/// The project's own `git sparse-checkout`, which a merge keeps to. A box in the project can change it,
+/// so coop merges with a changed one only by the digest of what the person saw.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SparseCheckout {
+    pub digest: String,
+    /// Not the selection the fork was reviewed with before.
+    pub changed: bool,
+    /// The fork's changed files that a merge keeps out of the project folder, and how many there are:
+    /// coop names only the first of a long list.
+    pub left_out: Vec<String>,
+    pub left_out_count: usize,
+}
+
+impl SparseCheckout {
+    fn from_json(v: &serde_json::Value) -> Option<SparseCheckout> {
+        let digest = v.get("digest")?.as_str().filter(|d| !d.is_empty())?.to_string();
+        let left_out: Vec<String> = v.get("left_out")?.as_array()?.iter().filter_map(|f| f.as_str()).map(path_line).collect();
+        let count = v.get("left_out_count").and_then(serde_json::Value::as_u64).unwrap_or(0) as usize;
+        Some(SparseCheckout { digest, changed: v.get("changed")?.as_bool()?, left_out_count: count.max(left_out.len()), left_out })
+    }
+
+    /// What the merge does with the fork's files, as the merge question says it.
+    pub fn says(&self) -> String {
+        let Some(more) = self.left_out_count.checked_sub(1) else {
+            return "Every changed file goes into your project folder.".into();
+        };
+        let shown = self.left_out.len().min(3);
+        let names = match (&self.left_out[..shown], more + 1 - shown) {
+            (names, 0) => crate::setup::list(names),
+            (names, rest) => format!("{} and {rest} more", names.join(", ")),
+        };
+        format!("Your sparse checkout keeps {} out of the project folder: {names}.", if more == 0 { "1 changed file".into() } else { format!("{} changed files", more + 1) })
+    }
+}
+
+/// `coop fork merge` for a fork the person said yes to, with the sparse checkout they were shown.
+pub fn merge_command(fork: &str, sparse: Option<&SparseCheckout>) -> Vec<String> {
+    let mut argv: Vec<String> = ["coop", "fork", "merge", fork, "--yes"].map(String::from).to_vec();
+    if let Some(sparse) = sparse {
+        argv.extend(["--sparse-checkout".to_string(), sparse.digest.clone()]);
+    }
+    argv
 }
 
 /// The labels coop's loop asks an agent to start these two lines of its log with.
@@ -5686,6 +5731,7 @@ pub fn parse_review_json(text: &str) -> ForkReview {
         r.notes.push(format!("Reported cost: ${cost:.2}"));
     }
     r.checks = Some(checks);
+    r.sparse = v.get("sparse_checkout").and_then(SparseCheckout::from_json);
     r.diff = parse_review_diff(v["diff"].as_str().unwrap_or_default());
     split_for_users(&mut r);
     r
@@ -7553,6 +7599,23 @@ mod preset_tests {
         let local_only = super::parse_review_json(r#"{"attention":{"local":[{"path":"Makefile","when":"make"}]}}"#);
         assert_eq!(local_only.warnings.len(), 1);
         assert_eq!(local_only.warnings[0].1, "Makefile — make");
+    }
+
+    /// The merge question names what a sparse checkout leaves out, and the merge passes the digest of
+    /// exactly that selection. A coop that says nothing of it gets the command it knows.
+    #[test]
+    fn a_merge_takes_the_sparse_checkout_the_review_showed() {
+        let review = |sparse: &str| super::parse_review_json(&format!(r#"{{"sparse_checkout":{sparse}}}"#)).sparse;
+        let one = review(r#"{"active":true,"digest":"d1","changed":true,"left_out":["docs/a\n.md"],"left_out_count":1}"#).unwrap();
+        assert!(one.changed);
+        assert_eq!(one.says(), "Your sparse checkout keeps 1 changed file out of the project folder: docs/a␊.md.");
+        assert_eq!(super::merge_command("quota", Some(&one)), ["coop", "fork", "merge", "quota", "--yes", "--sparse-checkout", "d1"]);
+        let many = review(r#"{"active":true,"digest":"d2","changed":false,"left_out":["a","b","c","d"],"left_out_count":300}"#).unwrap();
+        assert_eq!(many.says(), "Your sparse checkout keeps 300 changed files out of the project folder: a, b, c and 297 more.");
+        let off = review(r#"{"active":false,"digest":"full","changed":true,"left_out":[],"left_out_count":0}"#).unwrap();
+        assert_eq!(off.says(), "Every changed file goes into your project folder.");
+        assert_eq!(super::parse_review_json("{}").sparse, None);
+        assert_eq!(super::merge_command("quota", None), ["coop", "fork", "merge", "quota", "--yes"]);
     }
 
     #[test]

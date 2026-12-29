@@ -1097,7 +1097,8 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
 /// (thirty more needs, of every kind), "hosts" (sixteen more hosts reached), "net-runs" (forty
 /// ended network runs), "ports" (five ports on atlas-api's database), "low-ports" (five on
 /// ledger's, whose ports menu opens near the bottom of a short window) "priorities" (a high and
-/// a low priority todo task) and "box-run" (a plain `coop run` box first on Overview).
+/// a low priority todo task), "box-run" (a plain `coop run` box first on Overview) and "sparse" (a
+/// changed sparse checkout in every project, `sparse_checkout`).
 fn grow(w: &mut World, spec: Option<&str>) {
     let Some(spec) = spec else { return };
     for key in spec.split(',') {
@@ -2137,6 +2138,17 @@ fn fork_sha(name: &str, index: usize, reply: bool) -> String {
 pub const USERS_ANSWER: &str = "I read the fork's two commits.\n\n\
     **What changes for your users:** Invoices can be saved as a CSV file that opens in a spreadsheet, and a customer name with a comma stays in one column.\n\
     **How to try it:** Open an invoice list, press Export, pick CSV, and open the file in a spreadsheet.";
+
+/// What a fork's review says of the project's sparse checkout: nothing, but for `COOP_GUI_GROW=sparse`.
+pub fn sparse_checkout() -> Option<SparseCheckout> {
+    let asked = !cfg!(test) && std::env::var("COOP_GUI_GROW").is_ok_and(|spec| spec.split(',').any(|key| key == "sparse"));
+    asked.then(|| SparseCheckout {
+        digest: "5a1f0c".into(),
+        changed: true,
+        left_out: ["docs/limits.md", "docs/quota.md"].map(String::from).to_vec(),
+        left_out_count: 2,
+    })
+}
 
 pub fn review_text(w: &World, project: &str, name: &str) -> String {
     let Some(f) = w.project(project).and_then(|p| p.forks.iter().find(|f| f.name == name)) else { return String::new() };

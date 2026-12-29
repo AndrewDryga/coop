@@ -3926,6 +3926,19 @@ fn checks_button(id: &'static str, primary: bool, cx: &Context<Shell>) -> Statef
     )
 }
 
+/// A line of a merge question that the person should read before the yes.
+fn before_yes(text: &'static str) -> Div {
+    div()
+        .flex()
+        .items_start()
+        .gap(px(theme::SPACE_6))
+        .type_base()
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(theme::warning())
+        .child(first_line_mark(theme::LINE_BASE, icon(Glyph::Warning, theme::ICON_SM, theme::warning())))
+        .child(text)
+}
+
 fn confirm_merge(this: &mut Shell, cx: &mut Context<Shell>) {
     this.run_menu = None;
     this.confirm_discard = false;
@@ -4331,23 +4344,16 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
         })
         .when(shell.confirm_merge && can_merge, |d| {
             // The second press. It says everything the merge will do.
+            let sparse = review.as_ref().and_then(|r| r.sparse.as_ref());
             d.child(confirm_card(
                 Tone::Warn,
                 format!("Merge {commits} {} into {into}?", if commits == 1 { "commit" } else { "commits" }),
                 div()
-                            .when(asked.is_some_and(|a| !a.answered), |d| {
-                                d.child(
-                                    div()
-                                        .flex()
-                                        .items_start()
-                                        .gap(px(theme::SPACE_6))
-                                        .type_base()
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .text_color(theme::warning())
-                                        .child(first_line_mark(theme::LINE_BASE, icon(Glyph::Warning, theme::ICON_SM, theme::warning())))
-                                        .child("Your review has not been answered yet."),
-                                )
+                            .when(asked.is_some_and(|a| !a.answered), |d| d.child(before_yes("Your review has not been answered yet.")))
+                            .when(sparse.is_some_and(|s| s.changed), |d| {
+                                d.child(crate::controls::probe(before_yes("The project’s sparse checkout changed since this fork was reviewed."), || "merge sparse"))
                             })
+                            .when_some(sparse.filter(|s| s.changed || s.left_out_count > 0), |d, sparse| d.child(sparse.says()))
                             .child(format!("co:op adds this work to {into}, runs checks, signs it if you sign your commits, and deletes the fork’s copy."))
                             .when_some(destination, |d, link| d.child(format!("This does not merge pull request #{} on the remote.", link.number()))),
                 button("merge-cancel", "Cancel", false).on_click(cx.listener(|this, _, _, cx| {
@@ -8288,7 +8294,8 @@ impl Shell {
                         )
                     }),
                     OpKind::Merge => {
-                        steps.push(Step::run(&dir, vec!["coop".into(), "fork".into(), "merge".into(), target.clone(), "--yes".into()]))
+                        let sparse = self.review.as_ref().and_then(|r| r.sparse.as_ref());
+                        steps.push(Step::run(&dir, crate::model::merge_command(&target, sparse)))
                     }
                     OpKind::Sign => steps.push(Step::run(&dir, words("coop sign"))),
                     // Setup starts its own (`fetch_history`); `start_op` returned above.
@@ -8474,6 +8481,11 @@ impl Shell {
             (OpKind::Merge, _) => {
                 self.warn_as("Merge", "co:op did not merge it. The output says why.", cx);
                 self.offer_output(Work::Op(op.clone()));
+                // What the merge refused, such as a sparse checkout that changed, may be news to the page:
+                // read again, so the next question shows it.
+                if matches!(&self.landing, Some(Landing::Fork { project, name }) if project == &op.project && name == &op.target) {
+                    self.load_review(&op.project, &op.target, cx);
+                }
             }
             (OpKind::Sign, 0) => self.say("Signed.", cx),
             (OpKind::Sign, _) => {
