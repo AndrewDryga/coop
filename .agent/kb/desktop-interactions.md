@@ -483,7 +483,7 @@ labels with a row ID so their hover state stays separate.
 A commit mark on the timeline shows `Shipped::card` in its tooltip. The marks themselves take
 no pointer: `stacks` groups a row's marks whose middles are under 10 points apart, and each group
 gets one target (`commit-spot`) whose tooltip is `commit_tip` for one commit or `commits_tip`
-listing each (the self-test reads `stack_card`); a press opens the newest. The task bar's `span_lines` tooltip totals `state_periods` from
+listing each (the self-test reads `stack_card`); a press opens the newest. The task bar's `span_facts` tooltip totals `state_periods` from
 the timed log notes made at task creation and on folder moves. A stage measures
 execution only. Older cards can have stages without any lifecycle history. GPUI lays a tooltip out at min-content size, where text
 measures as one unwrapped line, then paints it wrapped at the card's `max_w`: `wraps` shapes the
@@ -600,9 +600,9 @@ strings. It lists the old attachments first and then reads each saved file once,
 names no file read so far holds, so it never holds more than one file's text. When any of those
 exists but cannot be read, it removes no attachment. A fork's folder is left to its checkout.
 
-After a normal launch restores a project, `warm_restored_agent` waits for account data,
-resolves a possible saved preset and reads the transcript off the UI thread. Only the
-restored project gets this one attempt. Skip it in All projects. Recheck the scope, folder, queue
+After a project is restored or chosen in the sidebar, `warm_selected_agent` waits 1.5 seconds and
+for account data, resolves a possible saved preset and reads the transcript off the UI thread. It
+gives up after a minute. Skip it in All projects. Recheck the scope, folder, queue
 and open threads before starting ACP so a drawer opened during the read wins.
 Opening Super Agent reuses the session or prepares it on demand. `BeganWriting` does the same after
 an idle shutdown. A paused queue stays paused. `State::Preparing` accepts one submission.
@@ -820,7 +820,7 @@ elsewhere first.
 `live::publish` runs on every network watch line, container sample and second of a live run.
 What it builds from the projects alone (the world's projects with each fork's tasks, Shipped,
 unlanded commits, the Review history and the needs) is kept in `Parts::built`, rebuilt only after
-`Live::update`, or when the first future `not_before` passes. `Live::update_net` keeps it, so
+`Live::update`, or when the first future `not_before` passes. `Live::update_aux` keeps it, so
 use it only for a change to records, containers, focus or notes: a project change made through
 it stays invisible until the next `update`. A task whose `not_before` passed is cleared in
 `Parts` itself, so its shared `TaskList` is copied once and not at every publish.
@@ -1031,7 +1031,8 @@ are live, and a worktree never takes part. Every reader of an offer finds its pr
 `all_projects::named_project` (the longest listed name, so `os/api/quota` is project `os/api`);
 gating with one parse and acting with another let an offer reach a project it was not checked for.
 `brief::write_overview` writes through `git::Held` (the folder held open, no link followed),
-because the agent can write in that folder. `handoff <project> <message>` opens `handoff_sheet`; `send_handoff` checks the project's
+because the agent can write in that folder. `handoff <project> <message>` opens a preview in the
+conversation (`preview_handoff`, `handoff_card`); `send_handoff` checks the project's
 name, folder and membership again and sends through `send_review_message`, and only then marks the
 offer taken. Its replies link `<project>/<task id>` and `<project>/<fork>`. Shot hook:
 `COOP_GUI_TASKS=all-agent`, `all-agent=handoff`, `all-agent=out`.
@@ -1075,7 +1076,7 @@ modification time, so a mark survives the folder moving between states and a pic
 counts as new. A task's pictures come from the status JSON's `screenshots` list, and
 `apply_document` stamps their keys on the reader thread; a picture with no key is not counted. The
 lightbox marks the picture it opens and the one it compares against. The Screens group
-(`TaskGroup::Screens`) shows finished tasks with unopened pictures from `Board::pictured_shown`, so
+(`TaskGroup::Screens`) shows finished tasks with unopened pictures from `Board::pictured`, so
 a frame only checks marks; its tiles are Quick Look thumbnails from `want_thumbs`, keyed by the
 change time in each picture's seen key (`shot_modified`), because GPUI's image cache keeps every
 decoded picture until it is dropped; rows far from the view draw marks, so the decoded tiles follow
@@ -1286,6 +1287,7 @@ Loadout selects a native provider or a model server. Account and effort
 live together in the options menu for leads and Codex helpers.
 
 ## Changelog
+- 2026-12-28 — choosing a project warms its Super Agent too (`warm_selected_agent`); a handoff opens a preview card in the conversation; the bar tooltip is `span_facts`; auxiliary changes go through `Live::update_aux`, and the Screens group reads `Board::pictured`.
 - 2026-12-28 — Traced grouped needs from the sample projects to Overview and
   checked how the window test opens a second project's approval.
 - 2026-12-27 — Traced the native README captures and the demo branch's editor action.
