@@ -13,7 +13,8 @@ import (
 // interruptedCheckoutRefusal is the refusal of a project whose changed files come from a merge that was
 // killed while Git moved the checkout, or nil when they are the person's own. Committing or stashing
 // them, as an ordinary change needs, would put half of the fork's work in the wrong commit. The fork's
-// commit passed its checks before the move began, so finishing the move is the way on.
+// commit passed its checks before the move began, so finishing the move is the way on. Once the fork no
+// longer has that commit, finishing would put replaced work on the branch, so the files go back instead.
 func interruptedCheckoutRefusal(repo string) *ui.UsageError {
 	names, err := forkspace.Names(repo)
 	if err != nil {
@@ -24,15 +25,26 @@ func interruptedCheckoutRefusal(repo string) *ui.UsageError {
 		if err != nil || !ok || forkspace.GitOut(repo, "rev-parse", "HEAD") != move.From {
 			continue
 		}
-		merged, other, err := interruptedCheckoutFiles(repo, move)
-		if err != nil || len(merged) == 0 {
+		files, err := interruptedCheckoutFiles(repo, move)
+		if err != nil || len(files.merged) == 0 {
 			continue
 		}
-		cause := "co:op was interrupted while it merged fork " + name + ". These files already hold the fork's version: " + fileList(merged) +
+		cause := "co:op was interrupted while it merged fork " + name + ". These files already hold the fork's version: " + fileList(files.merged) +
 			". Committing or stashing them would split the fork's work."
+		finishing, replaced := "finishing the merge", slices.Concat(files.other, files.untracked)
+		steps := [][2]string{{"Finish updating the files:", "git reset --hard " + move.To}}
+		if forkspace.GitRun(forkspace.Workspace(repo, name), "merge-base", "--is-ancestor", move.To, "refs/heads/"+name) != nil {
+			cause = "co:op was interrupted while it merged fork " + name + ". These files hold a version the fork has since replaced: " + fileList(files.merged) + "."
+			finishing, replaced = "putting your branch's files back", files.other
+			steps[0] = [2]string{"Put your branch's files back:", "git reset --hard HEAD"}
+			if len(files.added) > 0 {
+				const label = "Remove the files that merge added:"
+				steps = append(steps, filesRow(label, "rm --", files.added, [2]string{label, fileList(files.added)}))
+			}
+		}
 		var rows [][2]string
-		if len(other) > 0 {
-			cause += "\nThese hold something else, and finishing the merge replaces them: " + fileList(other) + "."
+		if len(replaced) > 0 {
+			cause += "\nThese hold something else, and " + finishing + " replaces them: " + fileList(replaced) + "."
 			rows = append(rows, [2]string{"", "Copy what you need from them first."})
 		}
 		if metadata, err := forkspace.GitMetadataDirectories(repo); err == nil {
@@ -42,18 +54,21 @@ func interruptedCheckoutRefusal(repo string) *ui.UsageError {
 					[2]string{"If none does, remove the lock Git left:", ui.ShellLine([]string{"rm", lock})})
 			}
 		}
-		refusal := ui.CommandFailed("An interrupted merge left files in your project", cause, append(rows,
-			[2]string{"Finish updating the files:", "git reset --hard " + move.To},
-			[2]string{"Then finish the merge:", "coop fork merge " + name})...)
+		steps = append(steps, [2]string{"Then finish the merge:", "coop fork merge " + name})
+		refusal := ui.CommandFailed("An interrupted merge left files in your project", cause, append(rows, steps...)...)
 		refusal.ExitCode = ExitCheckoutChanged
 		return refusal
 	}
 	return nil
 }
 
-// interruptedCheckoutFiles splits the files of repo that finishing the move would write over: merged
-// are tracked ones that hold what it was writing, and other hold something else, tracked or not.
-func interruptedCheckoutFiles(repo string, move forkspace.MergeCheckout) (merged, other []string, err error) {
+// interruptedFiles are the files of a project that finishing an interrupted move would write over.
+type interruptedFiles struct {
+	merged, other    []string // tracked: what the move was writing, and something else
+	added, untracked []string // the same, for files Git does not track
+}
+
+func interruptedCheckoutFiles(repo string, move forkspace.MergeCheckout) (files interruptedFiles, err error) {
 	paths := func(args ...string) []string {
 		if err != nil {
 			return nil
@@ -66,21 +81,21 @@ func interruptedCheckoutFiles(repo string, move forkspace.MergeCheckout) (merged
 	moving, unfinished := pathSet(paths(move.From, move.To, "--")), pathSet(paths(move.To, "--"))
 	for _, path := range changed {
 		if moving[path] && !unfinished[path] {
-			merged = append(merged, path)
+			files.merged = append(files.merged, path)
 		} else {
-			other = append(other, path)
+			files.other = append(files.other, path)
 		}
 	}
-	if err != nil || len(merged) == 0 {
-		return nil, nil, err
+	if err != nil || len(files.merged) == 0 {
+		return interruptedFiles{}, err
 	}
 	added := untrackedCollisions(repo, move.To)
 	if len(added) == 0 {
-		return merged, other, nil
+		return files, nil
 	}
 	tree, err := forkspace.GitOutput(repo, "ls-tree", "-r", "-z", move.To)
 	if err != nil {
-		return nil, nil, err
+		return interruptedFiles{}, err
 	}
 	blobs := map[string]string{} // what the fork has at each path
 	for _, entry := range strings.Split(tree, "\x00") {
@@ -94,11 +109,13 @@ func interruptedCheckoutFiles(repo string, move forkspace.MergeCheckout) (merged
 		hashes := strings.Fields(out)
 		for i, path := range chunk {
 			if len(hashes) != len(chunk) || hashes[i] != blobs[path] {
-				other = append(other, path)
+				files.untracked = append(files.untracked, path)
+			} else {
+				files.added = append(files.added, path)
 			}
 		}
 	}
-	return merged, other, nil
+	return files, nil
 }
 
 func pathSet(paths []string) map[string]bool {

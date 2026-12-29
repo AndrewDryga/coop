@@ -114,11 +114,11 @@ func parentDirtyBlock(e *parentDirtyError) *ui.UsageError {
 		add("Marked skip-worktree", e.skipped)
 		var rows [][2]string
 		if len(e.assumed) > 0 {
-			rows = append(rows, undoFlagRow("Undo assume-unchanged:", gitCmd, "--no-assume-unchanged", e.assumed,
+			rows = append(rows, filesRow("Undo assume-unchanged:", gitCmd+" update-index --no-assume-unchanged --", e.assumed,
 				[2]string{"List them:", gitCmd + " ls-files -v"}))
 		}
 		if len(e.skipped) > 0 {
-			rows = append(rows, undoFlagRow("Undo skip-worktree:", gitCmd, "--no-skip-worktree", e.skipped,
+			rows = append(rows, filesRow("Undo skip-worktree:", gitCmd+" update-index --no-skip-worktree --", e.skipped,
 				[2]string{"A sparse checkout?", gitCmd + " sparse-checkout disable"}))
 		}
 		return ui.CommandFailed("Some files in "+inside+" are hidden from Git's change checks", cause, append(rows, again)...)
@@ -133,11 +133,11 @@ func parentDirtyBlock(e *parentDirtyError) *ui.UsageError {
 	return refusal
 }
 
-// undoFlagRow is the command that clears flag on files, or fallback when there are too many files, or
-// one of them cannot be written as a shell word, for one command to name them all.
-func undoFlagRow(label, gitCmd, flag string, files []string, fallback [2]string) [2]string {
+// filesRow is command with files as its last words, or fallback when there are too many files, or one
+// of them cannot be written as a shell word, for one command to name them all.
+func filesRow(label, command string, files []string, fallback [2]string) [2]string {
 	const most = 20
-	words := []string{gitCmd, "update-index", flag, "--"}
+	words := []string{command}
 	for _, file := range files {
 		quoted, ok := ui.ShellWord(file)
 		if !ok || len(files) > most {
