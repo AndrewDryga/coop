@@ -284,10 +284,10 @@ func (e *sourceEdits) close() {
 
 func (e *sourceEdits) save() error {
 	e.folded = nil // every change to Common ends here
-	stored := storedSaves{saveRecord: e.saveRecord, Original: map[string]sourceVersion{}, Compact: true}
+	stored := storedSaves{saveRecord: e.saveRecord, Version: savesVersion, Changed: map[string]sourceVersion{}}
 	for name, original := range e.Original {
 		if common, found := e.Common[name]; !found || common != original {
-			stored.Original[name] = original
+			stored.Changed[name] = original
 		}
 	}
 	for name := range e.Common {
@@ -316,33 +316,44 @@ var errSharingChanged = errors.New("the project or sharing rules changed, keepin
 // list, with room for long paths. Only the host writes this file.
 const sourceRecordLimit = 512 << 20
 
+const savesVersion = 2
+
 // storedSaves is common.json. Nearly every file keeps the content its session
-// began with, so Original lists only the files that differ from Common.
-// Records from before Compact list them all.
+// began with, so Changed lists only the originals that differ from Common.
+// Records from before Version list them all in Original, and those with
+// Compact list the changed ones there. A co:op that knows no Version refuses
+// a record without Original. It must never take a part of the list for all.
 type storedSaves struct {
 	saveRecord
-	Original map[string]sourceVersion
-	Compact  bool
-	Added    []string `json:",omitempty"` // in Common, with no original
+	Version  int                      `json:",omitempty"`
+	Original map[string]sourceVersion `json:",omitempty"`
+	Changed  map[string]sourceVersion `json:",omitempty"`
+	Compact  bool                     `json:",omitempty"`
+	Added    []string                 `json:",omitempty"` // in Common, with no original
 }
 
 func readSaveRecord(stage string) (saveRecord, error) {
 	var stored storedSaves
-	body, err := forkspace.ReadRecord(filepath.Join(stage, "common.json"), "shared source history", sourceRecordLimit)
+	at := filepath.Join(stage, "common.json")
+	body, err := forkspace.ReadRecord(at, "shared source history", sourceRecordLimit)
 	if err != nil {
 		return stored.saveRecord, err
 	}
 	if json.Unmarshal(body, &stored) != nil {
 		return stored.saveRecord, errSharingChanged
 	}
+	if stored.Version != 0 && stored.Version != savesVersion {
+		return stored.saveRecord, fmt.Errorf("the session's file list %s has version %d, and this co:op reads version %d", at, stored.Version, savesVersion)
+	}
 	saved := stored.saveRecord
 	saved.Original = stored.Original
-	if stored.Compact {
+	if stored.Compact || stored.Version != 0 {
 		saved.Original = maps.Clone(saved.Common)
 		for _, name := range stored.Added {
 			delete(saved.Original, name)
 		}
 		maps.Copy(saved.Original, stored.Original)
+		maps.Copy(saved.Original, stored.Changed)
 	}
 	return saved, nil
 }

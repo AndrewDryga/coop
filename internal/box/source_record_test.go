@@ -1,6 +1,7 @@
 package box
 
 import (
+	"encoding/json"
 	"fmt"
 	"maps"
 	"os"
@@ -64,6 +65,26 @@ func TestSourceRecordKeepsOriginals(t *testing.T) {
 	saved, err := readSaveRecord(e.stage.Name())
 	if err != nil || !maps.Equal(saved.Common, e.Common) || !maps.Equal(saved.Original, e.Original) {
 		t.Fatalf("%v: %v", saved.Original, err)
+	}
+	// An earlier co:op reads the record as this type and refuses one with
+	// no Original. A part of the list would look like files it never shared.
+	body, err := os.ReadFile(filepath.Join(e.stage.Name(), "common.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var earlier saveRecord
+	if err := json.Unmarshal(body, &earlier); err != nil || earlier.Original != nil {
+		t.Fatalf("an earlier co:op would accept %v (%v)", earlier.Original, err)
+	}
+	compact := `{"Compact":true,"Added":["c"],"Common":{"a":{"Sum":"x","Mode":420},"b":{"Sum":"y","Mode":420},"c":{"Sum":"z","Mode":420}},"Original":{"b":{"Sum":"w","Mode":420}}}`
+	putHostFile(t, e.stage.Name(), "common.json", compact, 0600)
+	saved, err = readSaveRecord(e.stage.Name())
+	if err != nil || !maps.Equal(saved.Original, map[string]sourceVersion{"a": {"x", 0644}, "b": {"w", 0644}}) {
+		t.Fatalf("%v: %v", saved.Original, err)
+	}
+	putHostFile(t, e.stage.Name(), "common.json", `{"Version":3,"Common":{}}`, 0600)
+	if _, err = readSaveRecord(e.stage.Name()); err == nil || !strings.Contains(err.Error(), "has version 3, and this co:op reads version 2") {
+		t.Fatalf("read a later version: %v", err)
 	}
 	// A session from before this version lists every original.
 	full := `{"Common":{"a":{"Sum":"x","Mode":420},"b":{"Sum":"y","Mode":420}},"Original":{"a":{"Sum":"x","Mode":420}}}`
