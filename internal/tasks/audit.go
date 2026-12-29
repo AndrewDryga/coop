@@ -338,6 +338,12 @@ func auditHistory(project string) (repo, head string) {
 	if project == "" {
 		return "", ""
 	}
+	if out, err := forkspace.GitOutErr(project, "rev-parse", "--show-toplevel", "HEAD^{commit}"); err == nil {
+		if at := strings.LastIndexByte(out, '\n'); at > 0 && validAuditReopenHead(out[at+1:]) {
+			return out[:at], out[at+1:]
+		}
+	}
+	// No commit yet, or git failed: which of the two is known is asked one by one.
 	return forkspace.GitOut(project, "rev-parse", "--show-toplevel"), forkspace.GitOut(project, "rev-parse", "--verify", "HEAD^{commit}")
 }
 
@@ -1101,6 +1107,11 @@ func earlierTasks(ids []string, noun string) string {
 func boundTaskNote(project, id string) (fact, remedy string) {
 	repo, head := auditHistory(project)
 	if repo == "" || head == "" {
+		return "", ""
+	}
+	// Almost no task taken up is bound, and the walk below reads every commit there is. A binding
+	// commit has the ID in its message, so when git finds none that does, there is nothing to walk for.
+	if named, err := forkspace.GitOutErr(repo, "log", "-1", "--format=%H", "--fixed-strings", "--grep="+id, head); err == nil && named == "" {
 		return "", ""
 	}
 	bindings, ok := rawTaskBindings(repo, head)
