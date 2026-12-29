@@ -1,8 +1,11 @@
 package forkctl
 
 import (
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -124,8 +127,24 @@ func TestInterruptedMergeOfAReplacedCommitPutsTheFilesBack(t *testing.T) {
 	if strings.Contains(text, to) {
 		t.Errorf("the refusal names the replaced commit: %s", text)
 	}
-	git(t, repo, "reset", "-q", "--hard", "HEAD")
-	if err := os.Remove(filepath.Join(repo, "perf.txt")); err != nil {
+	if want := `they hold the replaced version. The merge added them, unless you did: "perf.txt".`; !strings.Contains(text, want) {
+		t.Errorf("the refusal does not say that perf.txt can be the person's: %s", text)
+	}
+
+	// The printed commands do the same from a subfolder that has a file of the same name.
+	sub := filepath.Join(repo, "sub")
+	writeTaskFile(t, filepath.Join(sub, "perf.txt"), "mine\n")
+	for _, command := range refusedCommands(t, c, "rm --", "git reset") {
+		shell := exec.Command("sh", "-c", command)
+		shell.Dir = sub
+		if out, err := shell.CombinedOutput(); err != nil {
+			t.Fatalf("%s: %v: %s", command, err, out)
+		}
+	}
+	if pathExists(filepath.Join(repo, "perf.txt")) || !pathExists(filepath.Join(sub, "perf.txt")) {
+		t.Fatal("the printed rm did not remove the merge's file, and only it")
+	}
+	if err := os.RemoveAll(sub); err != nil {
 		t.Fatal(err)
 	}
 	if code, err := c.ForkMerge([]string{"perf", "--yes"}); code != 0 || err != nil {
@@ -133,6 +152,59 @@ func TestInterruptedMergeOfAReplacedCommitPutsTheFilesBack(t *testing.T) {
 	}
 	if forkspace.GitOut(repo, "rev-parse", "HEAD") != head || gitDirty(repo) {
 		t.Fatal("the merge did not land the fork's present commit")
+	}
+}
+
+// refusedCommands is the commands with one of these words that the refusal of merging perf prints.
+func refusedCommands(t *testing.T, c *Control, words ...string) (commands []string) {
+	t.Helper()
+	code, err := c.ForkMerge([]string{"perf", "--yes"})
+	for _, row := range requireBlock(t, code, err, ExitCheckoutChanged).Rows {
+		if slices.ContainsFunc(words, func(word string) bool { return strings.Contains(row[1], word) }) {
+			commands = append(commands, row[1])
+		}
+	}
+	if len(commands) != len(words) {
+		t.Fatalf("commands with %q = %q", words, commands)
+	}
+	return commands
+}
+
+// With too many added files for one command, the refusal gives the command that lists them.
+func TestInterruptedMergeListsManyAddedFiles(t *testing.T) {
+	repo := initRepo(t)
+	writeTaskFile(t, filepath.Join(repo, "a.txt"), "old\n")
+	git(t, repo, "add", "-A")
+	git(t, repo, "commit", "-qm", "files")
+	ws := setupMergeFork(t, repo, "perf")
+	writeTaskFile(t, filepath.Join(ws, "a.txt"), "first version\n")
+	var added []string
+	for i := range 30 {
+		name := fmt.Sprintf("new/file-%02d.txt", i)
+		added = append(added, name)
+		writeTaskFile(t, filepath.Join(ws, name), "new\n")
+		writeTaskFile(t, filepath.Join(repo, name), "new\n")
+	}
+	git(t, ws, "add", "-A")
+	git(t, ws, "commit", "-qm", "change")
+	from, to := forkspace.GitOut(repo, "rev-parse", "HEAD"), forkspace.GitOut(ws, "rev-parse", "HEAD")
+	git(t, repo, "fetch", "-q", ws, "refs/heads/perf:refs/heads/review/perf")
+	if err := forkspace.WriteMergeCheckout(repo, "perf", forkspace.MergeCheckout{From: from, To: to}); err != nil {
+		t.Fatal(err)
+	}
+	writeTaskFile(t, filepath.Join(repo, "a.txt"), "first version\n")
+	git(t, ws, "commit", "-q", "--amend", "-m", "another")
+
+	list := exec.Command("sh", "-c", refusedCommands(t, &Control{cfg: &config.Config{RepoOverride: repo, ConfigDir: t.TempDir()}}, "git diff")[0])
+	list.Dir = filepath.Join(repo, "new")
+	out, err := list.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range added {
+		if !strings.Contains(string(out), name+"\n") {
+			t.Errorf("the listing lacks %s: %s", name, out)
+		}
 	}
 }
 

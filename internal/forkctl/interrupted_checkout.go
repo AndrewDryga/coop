@@ -37,20 +37,26 @@ func interruptedCheckoutRefusal(repo string) *ui.UsageError {
 		}
 		cause := "co:op was interrupted while it merged fork " + name + ". These files already hold the fork's version: " + fileList(files.merged) +
 			". Committing or stashing them would split the fork's work."
+		var untracked []string // files to remove
 		finishing, replaced := "finishing the merge", slices.Concat(files.other, files.untracked)
 		steps := [][2]string{{"Finish updating the files:", "git reset --hard " + move.To}}
 		if forkspace.GitRun(forkspace.Workspace(repo, name), "merge-base", "--is-ancestor", move.To, "refs/heads/"+name) != nil {
 			cause = "co:op was interrupted while it merged fork " + name + ". These files hold a version the fork has since replaced: " + fileList(files.merged) + "."
 			finishing, replaced = "putting your branch's files back", files.other
 			steps[0] = [2]string{"Put your branch's files back:", "git reset --hard HEAD"}
-			if len(files.added) > 0 {
-				const label = "Remove the files that merge added:"
-				steps = append(steps, filesRow(label, "rm --", files.added, [2]string{label, fileList(files.added)}))
+			untracked = files.added
+			if len(untracked) > 0 {
+				steps = append(steps, removeUntrackedRow(repo, move, untracked))
 			}
 		}
 		var rows [][2]string
 		if len(replaced) > 0 {
 			cause += "\nThese hold something else, and " + finishing + " replaces them: " + fileList(replaced) + "."
+		}
+		if len(untracked) > 0 {
+			cause += "\nGit does not track these, and they hold the replaced version. The merge added them, unless you did: " + fileList(untracked) + "."
+		}
+		if len(replaced)+len(untracked) > 0 {
 			rows = append(rows, [2]string{"", "Copy what you need from them first."})
 		}
 		if metadata, err := forkspace.GitMetadataDirectories(repo); err == nil {
@@ -92,6 +98,23 @@ func interruptedPointersRefusal(repo, name string, move forkspace.MergeCheckout)
 		[2]string{"Then finish the merge:", "coop fork merge " + name})
 	refusal.ExitCode = ExitCheckoutChanged
 	return refusal
+}
+
+// removeUntrackedRow is the command that removes files, which are paths in repo, from any folder. For too
+// many to name it lists what the merge adds, which can include files that hold something else by now.
+func removeUntrackedRow(repo string, move forkspace.MergeCheckout, files []string) [2]string {
+	root, ok := ui.ShellWord(repo)
+	list := [2]string{"Remove the untracked ones of these files in " + ui.SafeInline(repo) + ":",
+		"git diff --no-renames --diff-filter=A --name-only " + move.From + " " + move.To}
+	if !ok {
+		return list
+	}
+	const command = "rm --"
+	row := filesRow("Remove those untracked files:", command, files, list)
+	if strings.HasPrefix(row[1], command) {
+		row[1] = "(cd " + root + " && " + row[1] + ")"
+	}
+	return row
 }
 
 // interruptedFiles are the files of a project that finishing an interrupted move would write over.
