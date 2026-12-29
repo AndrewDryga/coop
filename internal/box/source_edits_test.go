@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -1510,7 +1512,39 @@ func TestSourceBaselineRechecksReplacedAlias(t *testing.T) {
 // Sync never carries a link, and a folder's permissions are no save. Either
 // can be all that keeps a file from the place of a folder.
 func TestSourceWatchRetriesBlockedFolder(t *testing.T) {
-	for _, scenario := range []string{"link", "read-only parent"} {
+	change := func(name string, args ...string) error {
+		out, err := exec.Command(name, args...).CombinedOutput()
+		if err != nil {
+			return fmt.Errorf("%s %v: %w\n%s", name, args, err, out)
+		}
+		return nil
+	}
+	// How to keep the folder in place, and how to let go of it.
+	blocks := map[string][2]func(top string) error{
+		"link": {
+			func(top string) error { return os.Symlink("nowhere", filepath.Join(top, "kept/below/link")) },
+			func(top string) error { return os.Remove(filepath.Join(top, "kept/below/link")) },
+		},
+		"read-only parent": {
+			func(top string) error { return os.Chmod(top, 0500) },
+			func(top string) error { return os.Chmod(top, 0755) },
+		},
+	}
+	if runtime.GOOS == "darwin" {
+		for name, at := range map[string]string{"immutable parent": "", "immutable folder": "kept"} {
+			blocks[name] = [2]func(string) error{
+				func(top string) error { return change("chflags", "uchg", filepath.Join(top, at)) },
+				func(top string) error { return change("chflags", "nouchg", filepath.Join(top, at)) },
+			}
+		}
+		blocks["access list"] = [2]func(string) error{
+			func(top string) error {
+				return errors.Join(change("chmod", "+a", "everyone deny delete", filepath.Join(top, "kept")), change("chmod", "+a", "everyone deny delete_child", top))
+			},
+			func(top string) error { return change("chmod", "-RN", top) },
+		}
+	}
+	for scenario, block := range blocks {
 		t.Run(scenario, func(t *testing.T) {
 			if scenario != "link" && os.Geteuid() == 0 {
 				t.Skip("root can remove from a read-only folder")
@@ -1529,15 +1563,9 @@ func TestSourceWatchRetriesBlockedFolder(t *testing.T) {
 				}
 			}
 			scan(1)
-			top, link := filepath.Join(host, "top"), filepath.Join(host, "top/kept/below/link")
-			t.Cleanup(func() { _ = os.Chmod(top, 0755) })
-			var err error
-			if scenario == "link" {
-				err = os.Symlink("nowhere", link)
-			} else {
-				err = os.Chmod(top, 0500)
-			}
-			if err != nil {
+			top := filepath.Join(host, "top")
+			t.Cleanup(func() { _ = block[1](top) })
+			if err := block[0](top); err != nil {
 				t.Fatal(err)
 			}
 			if err := os.RemoveAll(filepath.Join(work, "top/kept")); err != nil {
@@ -1552,12 +1580,7 @@ func TestSourceWatchRetriesBlockedFolder(t *testing.T) {
 			if len(w.pending) != 0 {
 				t.Fatalf("compares again while nothing changed: %v", w.pending)
 			}
-			if scenario == "link" {
-				err = os.Remove(link)
-			} else {
-				err = os.Chmod(top, 0755)
-			}
-			if err != nil {
+			if err := block[1](top); err != nil {
 				t.Fatal(err)
 			}
 			scan(2)

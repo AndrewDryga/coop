@@ -13,6 +13,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -1096,7 +1097,8 @@ func (e *sourceEdits) clearFolder(root *os.File, name string) error {
 
 // folderState describes the folder that stands where a held file belongs, by
 // what decides whether takeFolder can remove it. Times and inodes stay out:
-// putBack changes both.
+// putBack changes both. An immutable flag or an access list shows only in
+// what the system permits.
 func (e *sourceEdits) folderState(name string) string {
 	var state strings.Builder
 	for i, root := range e.roots {
@@ -1111,14 +1113,29 @@ func (e *sourceEdits) folderState(name string) string {
 		if parent := path.Dir(name); parent != "." {
 			folders = append(folders, parent)
 		} else if st, err := root.Stat(); err == nil {
-			fmt.Fprintf(&state, "%d %v\n", i, st.Mode())
+			fmt.Fprintf(&state, "%d %v %t\n", i, st.Mode(), unix.Faccessat(int(root.Fd()), ".", unix.W_OK|unix.X_OK, 0) == nil)
 		}
 		for _, at := range folders {
 			st, _, err := lstatSource(root, at)
-			fmt.Fprintf(&state, "%d %q %o %d %t\n", i, at, st.Mode, st.Uid, err == nil)
+			fmt.Fprintf(&state, "%d %q %o %d %t %t\n", i, at, st.Mode, st.Uid, err == nil, changeable(root, at))
 		}
 	}
 	return state.String()
+}
+
+// changeable reports whether the system lets co:op change the entries of the
+// folder at name and, on a Mac, remove the folder itself.
+func changeable(root *os.File, name string) bool {
+	dir, leaf, err := openParentAt(root, name, false)
+	if err != nil {
+		return false
+	}
+	defer dir.Close()
+	if unix.Faccessat(int(dir.Fd()), leaf, unix.W_OK|unix.X_OK, 0) != nil {
+		return false
+	}
+	const deleteOK = 1 << 12 // _DELETE_OK in <sys/unistd.h>
+	return runtime.GOOS != "darwin" || unix.Faccessat(int(dir.Fd()), leaf, deleteOK, 0) == nil
 }
 
 // takeFolder removes the empty folder at name with the empty ones in it, or
