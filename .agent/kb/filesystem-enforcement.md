@@ -168,8 +168,9 @@ such copy: its private view and its running relay still refuse.
 
 When undoing a folder rename fails, a wildcard hide rule may no longer
 match a file at its new path. `strand` then holds the whole folder until
-the rename back works or no hidden file is left in it. The hold lives in
-memory: a reopened session sees the folder's name on disk as the owner's.
+the rename back works or no hidden file is left in it. The hold is
+in the saved file list (`saveRecord.Stranded`), written as it starts, and
+goes on in a reopened session and in the next baseline.
 
 Only the exchange of a running session (`snapshotScope.live`) walks this
 way. It checks each file again before it moves, and the next exchange finds

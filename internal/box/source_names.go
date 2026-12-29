@@ -275,7 +275,7 @@ func (e *sourceEdits) mirrorEntry(shared string, kind uint32, allowed func(root 
 		if safefile.RenameNew(at, to, at, was) == nil {
 			return was
 		}
-		e.strand(shared, strandedEntry{e.roots[dst], was, to})
+		e.strand(shared, strandedEntry{dst, was, to})
 	}
 	return to
 }
@@ -284,8 +284,8 @@ func (e *sourceEdits) mirrorEntry(shared string, kind uint32, allowed func(root 
 // must stay hidden, because the rename back failed. The hide rules may not
 // match the file's new path, so nothing below the folder syncs.
 type strandedEntry struct {
-	root    *os.File
-	was, to string
+	Side    int // of sourceEdits.roots
+	Was, To string
 }
 
 func (e *sourceEdits) strand(shared string, s strandedEntry) {
@@ -294,11 +294,26 @@ func (e *sourceEdits) strand(shared string, s strandedEntry) {
 		e.skipped.stranded = map[string]strandedEntry{}
 	}
 	if first, found := e.skipped.stranded[shared]; found {
-		s.was = first.was // a later spelling may be the one the hide rules miss
+		s.Was = first.Was // a later spelling may be the one the hide rules miss
 	}
 	e.skipped.stranded[shared] = s
 	e.skipped.mu.Unlock()
 	e.held.set(shared, heldFolder)
+	// A stop from here on must not make the new name look like the owner's.
+	// If this fails, the end of the exchange saves it or reports why not.
+	e.respelled = true
+	_ = e.save()
+}
+
+// keepStranded goes on with the folders an earlier process, or the baseline
+// before this one, could not rename back.
+func (e *sourceEdits) keepStranded(stranded map[string]strandedEntry) {
+	e.skipped.mu.Lock()
+	e.skipped.stranded = maps.Clone(stranded)
+	e.skipped.mu.Unlock()
+	for at := range stranded {
+		e.held.set(at, heldFolder)
+	}
 }
 
 // isStranded reports whether name is a stranded folder or below one, in any
@@ -335,6 +350,7 @@ func (e *sourceEdits) freeStranded() []string {
 		e.skipped.mu.Unlock()
 		e.held.set(at, "")
 		e.respell(at, now)
+		e.respelled = true
 		freed = append(freed, at)
 	}
 	return freed
@@ -342,10 +358,11 @@ func (e *sourceEdits) freeStranded() []string {
 
 // unstrand returns the folder's spelling when no hidden file has a new path.
 func (e *sourceEdits) unstrand(at string, s strandedEntry) (string, bool) {
-	if _, found, err := lstatSource(s.root, at); err != nil || !found {
+	root := e.roots[s.Side]
+	if _, found, err := lstatSource(root, at); err != nil || !found {
 		return path.Base(at), err == nil
 	}
-	dir, leaf, err := openParentAt(s.root, at, false)
+	dir, leaf, err := openParentAt(root, at, false)
 	if err != nil {
 		return "", false
 	}
@@ -354,13 +371,13 @@ func (e *sourceEdits) unstrand(at string, s strandedEntry) (string, bool) {
 	if now == "" {
 		return "", false
 	}
-	if now == s.was || !e.hidesAny(s.root, path.Join(path.Dir(at), s.was)) {
+	if now == s.Was || !e.hidesAny(root, path.Join(path.Dir(at), s.Was)) {
 		return now, true
 	}
-	if now != s.to {
+	if now != s.To {
 		return "", false // the person's own name for it: keep that and hold the folder
 	}
-	return s.was, safefile.RenameNew(int(dir.Fd()), s.to, int(dir.Fd()), s.was) == nil
+	return s.Was, safefile.RenameNew(int(dir.Fd()), s.To, int(dir.Fd()), s.Was) == nil
 }
 
 // hidesAny reports whether the folder at holds a file that is hidden under

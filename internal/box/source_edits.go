@@ -252,9 +252,11 @@ type saveRecord struct {
 	// The last name both checkouts list for a file or folder whose spelling
 	// is no longer the one in Common. See sharedName.
 	Respelled map[string]string `json:",omitempty"`
-	Host      localGitBase
-	Incoming  *localPublication
-	Follow    *sessionFollow `json:",omitempty"`
+	// Folders a failed rename back left with a new name. See strand.
+	Stranded map[string]strandedEntry `json:",omitempty"`
+	Host     localGitBase
+	Incoming *localPublication
+	Follow   *sessionFollow `json:",omitempty"`
 }
 
 type sourceEdits struct {
@@ -297,6 +299,9 @@ func (e *sourceEdits) close() {
 
 func (e *sourceEdits) save() error {
 	e.folded = nil // every change to Common ends here
+	e.skipped.mu.Lock()
+	e.Stranded = maps.Clone(e.skipped.stranded)
+	e.skipped.mu.Unlock()
 	stored := storedSaves{saveRecord: e.saveRecord, Version: savesVersion, Changed: map[string]sourceVersion{}}
 	for name, original := range e.Original {
 		if common, found := e.Common[name]; !found || common != original {
@@ -470,6 +475,11 @@ func openSourceBaseline(ctx context.Context, host, work, stage string, views, pr
 		if saved.Roots != e.Roots || saved.Common == nil {
 			return errSharingChanged
 		}
+		for at, s := range saved.Stranded {
+			if !filepath.IsLocal(at) || s.Side < 0 || s.Side >= len(e.roots) || s.Was != filepath.Base(s.Was) || s.To != filepath.Base(s.To) {
+				return errSharingChanged
+			}
+		}
 		if saved.Host.Folder != folder || saved.Original == nil || saved.Outside == nil || saved.Host.Checkout == "" {
 			return errors.New("worker draft has no publication baseline")
 		}
@@ -503,7 +513,14 @@ func openSourceBaseline(ctx context.Context, host, work, stage string, views, pr
 			}
 		}
 		e.saveRecord = saved
+		e.keepStranded(saved.Stranded)
 		return e, nil
+	}
+	if previous != nil && previous.Roots == e.Roots {
+		previous.skipped.mu.Lock()
+		stranded := maps.Clone(previous.skipped.stranded)
+		previous.skipped.mu.Unlock()
+		e.keepStranded(stranded)
 	}
 	// An editor may save unrelated files while a proposal awaits
 	// review. Preserve the shared ancestor through rotation so the
