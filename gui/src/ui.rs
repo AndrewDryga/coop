@@ -310,6 +310,8 @@ pub struct Console {
 pub struct WorkMarks {
     /// The strip shows its tab: it was opened, by the person or because it asks something.
     pub tab: std::sync::atomic::AtomicBool,
+    /// The person closed its tab while it ran: what closes every tab still stops it.
+    put_away: std::sync::atomic::AtomicBool,
     /// The person saw how it ended: its output, or the list of background work.
     pub seen: std::sync::atomic::AtomicBool,
     /// Its failure was told in a toast.
@@ -325,6 +327,7 @@ impl Default for WorkMarks {
     fn default() -> Self {
         Self {
             tab: Default::default(),
+            put_away: Default::default(),
             seen: Default::default(),
             reported: Default::default(),
             fed: Default::default(),
@@ -5079,6 +5082,7 @@ impl Shell {
     /// Opens one of the consoles.
     pub fn show_console(&mut self, console: Arc<Console>, cx: &mut Context<Self>) {
         console.work.tab.store(true, Ordering::Relaxed);
+        console.work.put_away.store(false, Ordering::Relaxed);
         console.work.seen.store(true, Ordering::Relaxed);
         if let Some(op) = console.operation.upgrade() {
             self.ops_seen.insert(Arc::as_ptr(&op) as usize);
@@ -5095,9 +5099,14 @@ impl Shell {
         cx.notify();
     }
 
-    /// Closes every terminal tab.
+    /// Closes every terminal tab and stops what runs in them, and what still runs of a tab the
+    /// person closed.
     pub fn close_consoles(&mut self, cx: &mut Context<Self>) {
-        for console in self.consoles.clone().iter().filter(|c| c.work.tab.load(Ordering::Relaxed)) {
+        let held = |c: &Console| {
+            let running = || c.text.lock().unwrap_or_else(|e| e.into_inner()).exit.is_none();
+            c.work.tab.load(Ordering::Relaxed) || (c.work.put_away.load(Ordering::Relaxed) && running())
+        };
+        for console in self.consoles.clone().iter().filter(|c| held(c)) {
             self.remove_console(console);
         }
         cx.notify();
@@ -5114,12 +5123,26 @@ impl Shell {
         self.live.poke.store(true, Ordering::Relaxed);
     }
 
-    /// Takes a finished command's tab off the strip. It stays in the list of background work.
+    /// Takes a command's tab off the strip. It stays in the list of background work, and one that
+    /// still runs goes on.
     fn hide_console(&mut self, console: &Arc<Console>) {
         console.work.tab.store(false, Ordering::Relaxed);
+        let running = console.text.lock().unwrap_or_else(|e| e.into_inner()).exit.is_none();
+        console.work.put_away.store(running, Ordering::Relaxed);
         if self.console.as_ref().is_some_and(|c| Arc::ptr_eq(c, console)) {
             self.console = None;
         }
+    }
+
+    /// What the × on a console's tab does. Only a log's tab and a running sign-in leave for good.
+    fn close_console_tab(&mut self, console: &Arc<Console>, cx: &mut Context<Self>) {
+        let running = console.text.lock().unwrap_or_else(|e| e.into_inner()).exit.is_none();
+        if console.follows || (running && console.signs_in()) {
+            self.remove_console(console);
+        } else {
+            self.hide_console(console);
+        }
+        cx.notify();
     }
 
     /// The background work of the last hour: every console that runs a command (not one that
@@ -6055,21 +6078,20 @@ impl Shell {
                             // Cut short, its full name shows with its state.
                             .clipped_as(label, format!("{} · {says}", console.label)),
                     )
-                    // Every tab closes from the tab. Closing a command that runs ends it, which asks
-                    // once more except for a sign-in, where nothing is lost.
+                    // Every tab closes from the tab. A command that runs goes on without it: its
+                    // output opens again from the background work. A sign-in nobody can answer is
+                    // no use, so closing its tab cancels it, and nothing is lost.
                     .child({
                         let gone = console.clone();
                         let runs = exit.is_none() && !console.follows;
-                        let key = format!("console-tab\t{}\t{}", console.label, console.pid);
-                        let armed = runs && self.delete_waits(&key);
                         let login = console.signs_in();
-                            tab_close(("console-tab-close", i), armed)
-                                .tipped(if armed {
-                                    "Press again to stop"
-                                } else if runs && login {
+                        let place = format!("close tab {}", console.label);
+                        crate::controls::probe(
+                            tab_close(("console-tab-close", i), false)
+                                .tipped(if runs && login {
                                     "Cancels the sign-in and closes the tab. Nothing is saved."
                                 } else if runs {
-                                    "Stops this command and closes the tab."
+                                    "Closes the tab. The command keeps running."
                                 } else if exit.is_none() {
                                     "Closes the tab. What it follows keeps running."
                                 } else {
@@ -6077,20 +6099,10 @@ impl Shell {
                                 })
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     cx.stop_propagation();
-                                    // It may have ended since this was drawn: then nothing is left to stop.
-                                    let still = runs && gone.text.lock().unwrap_or_else(|e| e.into_inner()).exit.is_none();
-                                    if still && !login && !this.delete_waits(&key) {
-                                        return this.arm(key.clone(), cx);
-                                    }
-                                    this.delete_armed = None;
-                                    // A finished command stays in the list of background work.
-                                    if gone.follows || still {
-                                        this.remove_console(&gone);
-                                    } else {
-                                        this.hide_console(&gone);
-                                    }
-                                    cx.notify();
-                                }))
+                                    this.close_console_tab(&gone, cx);
+                                })),
+                            || place,
+                        )
                     })
                     // The open tab is lit along its bottom edge.
                     .child(div().absolute().bottom_0().left_0().right_0().h(px(2.)).bg(if open {
@@ -6528,20 +6540,35 @@ impl Shell {
                                 }
                             })))
                         })
-                        // Every command can be ended from here. A sign-in is only cancelled: its tab goes too.
-                        .when(running && !console.follows && console.stops.is_none(), |d| {
+                        // Every command can be ended from here: the only place for one that is no
+                        // service and no loop at work. A sign-in is only cancelled, which loses nothing.
+                        .when(running && !console.follows && !at_work, |d| {
                             let command = console.clone();
                             let login = console.signs_in();
-                            d.child(
-                                button("cancel-quiet-command", if login { "Cancel" } else { "Stop" }, false)
-                                    .tipped(if login { "Ends this sign-in and closes the tab. Nothing is saved." } else { "Stops this command and closes the tab." })
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        if this.consoles.iter().any(|c| Arc::ptr_eq(c, &command)) {
-                                            this.remove_console(&command);
-                                            cx.notify();
-                                        }
-                                    })),
-                            )
+                            let key = format!("console-stop\t{:p}", Arc::as_ptr(&console));
+                            let armed = !login && self.delete_waits(&key);
+                            let label = if login { "Cancel" } else { "Stop" };
+                            let says = move |armed: bool| match (login, armed) {
+                                (true, _) => "Ends this sign-in and closes the tab. Nothing is saved.",
+                                (false, true) => "Press again to stop",
+                                (false, false) => "Stops this command and closes the tab.",
+                            };
+                            let (shell, stop_key) = (cx.weak_entity(), key.clone());
+                            let now = move |cx: &gpui::App| says(shell.read_with(cx, |s, _| s.delete_waits(&stop_key)).unwrap_or(false)).into();
+                            let stop = if armed { danger_button("cancel-quiet-command", label) } else { button("cancel-quiet-command", label, false) };
+                            d.child(crate::controls::probe(
+                                stop.tipped_live(says(armed), now).on_click(cx.listener(move |this, _, _, cx| {
+                                    if !login && !this.delete_waits(&key) {
+                                        return this.arm(key.clone(), cx);
+                                    }
+                                    this.delete_armed = None;
+                                    if this.consoles.iter().any(|c| Arc::ptr_eq(c, &command)) {
+                                        this.remove_console(&command);
+                                    }
+                                    cx.notify();
+                                })),
+                                || "console stop",
+                            ))
                         })
                         .when(at_work, |d| {
                             d.child(

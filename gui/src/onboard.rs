@@ -1280,7 +1280,7 @@ impl Shell {
                         // coop could not say: the line goes back to what the last check knew.
                         Err(why) => (s.check_error, s.confirming) = (Some(why), false),
                     }
-                    // A tab closed by hand stopped its command: it counts as ended, and failed.
+                    // A command stopped by hand left the list: it counts as ended, and failed.
                     let open: Vec<Arc<Console>> = this.consoles.clone();
                     let exit = |c: &Arc<Console>| {
                         let code = c.text.lock().unwrap_or_else(|e| e.into_inner()).exit;
@@ -2010,7 +2010,7 @@ impl Shell {
                 cx.background_executor().timer(Duration::from_millis(400)).await;
                 let Some(code) = console.text.lock().unwrap_or_else(|e| e.into_inner()).exit else { continue };
                 let next = this.update(cx, |this, cx| {
-                    // A tab closed by hand stopped the fix.
+                    // The person stopped the fix.
                     if code != 0 || !this.consoles.iter().any(|c| Arc::ptr_eq(c, &console)) {
                         return None;
                     }

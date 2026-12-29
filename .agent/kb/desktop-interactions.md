@@ -1156,6 +1156,13 @@ resolve the checkout first, then match the files helper by its synthetic
 multiple services must stay detached even in All projects, where matching
 on that key alone would count one helper under each service.
 
+A console's tab and its command are apart. The tab's × (`close_console_tab`) hides the tab of a
+command that still runs (`hide_console`) and leaves it in `Shell::consoles`, so the background work
+list, the Boxes page and `active_console` still find it. `WorkMarks::put_away` marks such a
+command, and `close_consoles` stops it with the open tabs; a command that never had a tab goes on.
+**Stop** in the console's header ends the command on the second press through `remove_console`. A
+running sign-in is the exception: its × cancels it, since nobody can answer a hidden one.
+
 ## Runtime selection
 
 Finder does not source shell startup files. The desktop reader's `--runtime`
@@ -1292,6 +1299,7 @@ live together in the options menu for leads and Codex helpers.
 ## Changelog
 - 2026-12-28 — choosing a project warms its Super Agent too (`warm_selected_agent`); a handoff opens a preview card in the conversation; the bar tooltip is `span_facts`; auxiliary changes go through `Live::update_aux`, and the Screens group reads `Board::pictured`.
 - 2026-12-28 — a service row's state is its mark alone; a project's header lost its Stopped and Starting chips.
+- 2026-12-28 — closing a running command's tab hides the tab; Stop is in the console's header.
 - 2026-12-28 — Traced grouped needs from the sample projects to Overview and
   checked how the window test opens a second project's approval.
 - 2026-12-27 — Traced the native README captures and the demo branch's editor action.

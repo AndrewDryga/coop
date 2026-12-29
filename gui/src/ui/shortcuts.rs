@@ -72,12 +72,14 @@ impl Shell {
         }
         if let Some(console) = self.console.clone() {
             let ended = console.text.lock().unwrap_or_else(|e| e.into_inner()).exit.is_some();
-            // A finished command's tab, or one that follows a log, closes as its close button does.
-            // A command that still runs has no close button: its tab is put away and it goes on.
+            // A finished command, or a tab that follows a log, leaves for good. A command that runs
+            // goes on without its tab. A sign-in only folds: closing its tab would cancel it.
             if ended || console.follows {
                 self.remove_console(&console);
-            } else {
+            } else if console.signs_in() {
                 self.console = None;
+            } else {
+                self.hide_console(&console);
             }
             cx.notify();
             return true;

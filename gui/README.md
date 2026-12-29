@@ -1336,7 +1336,8 @@ does not name it back is not read, nor is one whose object or ref store links el
   how long) and what ended in the last hour, the last 20 (result, how long it took, how long ago). Pressing a row opens its output in a
   console tab, live while it runs. A failure also shows a toast with **Show output**. A command that
   asks something (a sign-in, `git push` at a terminal, a fix coop named) still opens its tab.
-  Closing a finished command's tab keeps it in the list.
+  Closing a command's tab keeps it in the list, and one that still runs goes on. **Stop** in its output
+  ends it on the second press. Closing the tab of a running sign-in cancels the sign-in.
 - **Boxes → Diagnostics** and **Help → Diagnostics** show the latest 160 events on this
   device across all projects. Search by project, event or result. Select **Failures** or
   **Warnings** to narrow the list. Open **Startup steps** and click **Duration** to

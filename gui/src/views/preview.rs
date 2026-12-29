@@ -302,7 +302,7 @@ pub fn running_list(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option
 
 impl Shell {
     /// Stop preview, on its second press within six seconds, as a running preview is work it
-    /// interrupts. A preview this window started stops as closing its console tab stops it; one
+    /// interrupts. A preview this window started stops as Stop in its console stops it; one
     /// started elsewhere stops with `coop stop <id>`, run in the project's folder.
     pub fn stop_preview(&mut self, project: &str, fork: Option<&str>, cx: &mut Context<Self>) {
         let key = views::preview::stop_key(project, fork);

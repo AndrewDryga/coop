@@ -327,7 +327,8 @@ pub fn confirm_card(tone: Tone, question: impl Into<SharedString>, detail: Div, 
         .child(div().flex_none().flex().items_center().gap(px(theme::SPACE_12)).child(cancel).child(act))
 }
 
-struct Tip(SharedString, std::time::Instant);
+/// What a tooltip says, read each time it is drawn, and when it opened.
+struct Tip(Rc<dyn Fn(&App) -> SharedString>, std::time::Instant);
 
 /// How wide a tooltip can be.
 pub(crate) const TIP: f32 = 340.;
@@ -442,12 +443,14 @@ pub(crate) fn tip_body(frame: Div, says: SharedString, keys: Option<String>) -> 
 }
 
 impl Render for Tip {
-    fn render(&mut self, window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        let (says, keys) = tip_parts(&self.0);
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let text = (self.0)(cx);
+        let (says, keys) = tip_parts(&text);
         let wide = wraps(window, &says, FontWeight::NORMAL, TIP - TIP_INSIDE);
         let frame = tip_frame().when(wide, |d| d.w(px(TIP)));
         #[cfg(all(test, feature = "shots", debug_assertions))]
-        let frame = frame.debug_selector(|| format!("tip-{}", self.0));
+        let frame = frame.debug_selector(|| format!("tip-{text}"));
+        let frame = crate::controls::probe(frame, || format!("tip {text}"));
         tip_body(frame, says, keys).map(|card| pointer_gap(card, self.1))
     }
 }
@@ -459,6 +462,9 @@ pub trait Tipped: Sized {
     /// `tipped` for a control with a key context name of its own. A control holds one key context,
     /// so `.key_context(name)` beside `.tipped(..)` would lose one of the two.
     fn tipped_in(self, name: &'static str, text: impl Into<SharedString>) -> Self;
+    /// `tipped` for a control that a first press arms: `now` gives the words as they are when the
+    /// tooltip is drawn, so it never keeps those of before the press. `text` is what it says now.
+    fn tipped_live(self, text: impl Into<SharedString>, now: impl Fn(&App) -> SharedString + 'static) -> Self;
 }
 
 impl Tipped for Stateful<Div> {
@@ -474,12 +480,24 @@ impl Tipped for Stateful<Div> {
         let base = self.tooltip(tip(text.clone()));
         if crate::controls::keys_in_use() { crate::controls::tip_on_focus_in(base, name, text) } else { base.key_context(name) }
     }
+
+    fn tipped_live(self, text: impl Into<SharedString>, now: impl Fn(&App) -> SharedString + 'static) -> Self {
+        let base = self.tooltip(live_tip(now));
+        if crate::controls::keys_in_use() { crate::controls::tip_on_focus(base, text.into()) } else { base }
+    }
 }
 
 /// What to pass to `.tooltip(..)` for a line of plain text.
 pub fn tip(text: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
     let text: SharedString = text.into();
-    move |_, cx| cx.new(|_| Tip(text.clone(), std::time::Instant::now())).into()
+    live_tip(move |_| text.clone())
+}
+
+/// `tip` for a control whose words change under a pointer that stays on it. GPUI keeps the tooltip
+/// it was about to open before a press, with the words of that moment.
+fn live_tip(says: impl Fn(&App) -> SharedString + 'static) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    let says: Rc<dyn Fn(&App) -> SharedString> = Rc::new(says);
+    move |_, cx| cx.new(|_| Tip(says.clone(), std::time::Instant::now())).into()
 }
 
 /// What to pass to `.tooltip(..)` for what a control does and the command it runs.

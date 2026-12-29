@@ -3600,6 +3600,72 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         s.toast = None;
         cx.notify();
     });
+    // The × on a running command's tab takes the tab away and leaves the command: the list opens
+    // its output again, and Stop there ends it on the second press.
+    let slow = "Check slow · atlas-api";
+    let start = |cx: &mut gpui::AsyncApp| {
+        window
+            .update(cx, |s, _, cx| {
+                let argv = ["sh".to_string(), "-c".into(), "echo first line; exec sleep 300".into()];
+                let console = s.start_console(slow, "/tmp", &argv, false, cx);
+                if let Some(c) = &console {
+                    s.show_console(c.clone(), cx);
+                }
+                console
+            })
+            .ok()
+            .flatten()
+    };
+    let ended = |c: &std::sync::Arc<crate::ui::Console>| c.text.lock().unwrap().exit.is_some();
+    let printed = |c: &std::sync::Arc<crate::ui::Console>| c.text.lock().unwrap().lines.iter().any(|l| l.contains("first line"));
+    let listed = |cx: &mut gpui::AsyncApp, c: &std::sync::Arc<crate::ui::Console>| {
+        window.update(cx, |s, _, _| s.background_labels().iter().any(|l| *l == c.label)).unwrap_or(false)
+    };
+    if let Some(run) = start(cx) {
+        draw_until(any, cx, "the command prints", |_| printed(&run)).await;
+        press_drawn(cx, &format!("close tab {slow}")).await;
+        cx.background_executor().timer(Duration::from_millis(400)).await;
+        let away = !run.work.tab.load(relaxed) && window.update(cx, |s, _, _| s.console.is_none()).unwrap_or(false);
+        check("closing a running command's tab takes the tab away in one press and the command goes on", away && !ended(&run) && listed(cx, &run));
+        press_drawn(cx, "strip-work").await;
+        press_drawn(cx, &format!("work row {slow}")).await;
+        let back = window.update(cx, |s, _, _| s.console.as_ref().is_some_and(|c| std::sync::Arc::ptr_eq(c, &run))).unwrap_or(false);
+        check("the list of background work opens its output again with its earlier lines", back && run.work.tab.load(relaxed) && printed(&run));
+        press_drawn(cx, "console stop").await;
+        cx.background_executor().timer(Duration::from_millis(400)).await;
+        let kept = !ended(&run) && listed(cx, &run);
+        // The press came before the tooltip opened, which must not say what one press does.
+        check("the armed Stop's tooltip asks for the second press", drawn_box(any, cx, "tip Press again to stop").await.is_some());
+        press_drawn(cx, "console stop").await;
+        let stopped = draw_until(any, cx, "the command ends", |_| ended(&run)).await;
+        check("Stop in a console ends its command on the second press", kept && stopped && !listed(cx, &run));
+    } else {
+        check("a command starts in a console", false);
+    }
+    if let Some(run) = start(cx) {
+        send(cx, vec![]);
+        key(cx, "cmd-w");
+        let away = !run.work.tab.load(relaxed) && window.update(cx, |s, _, _| s.console.is_none()).unwrap_or(false);
+        check("cmd-w on a running command closes its tab and the command goes on", away && !ended(&run) && listed(cx, &run));
+        let _ = window.update(cx, |s, _, cx| s.close_consoles(cx));
+        draw_until(any, cx, "the command ends", |_| ended(&run)).await;
+    }
+    // What closes every tab stops a command whose tab was closed first; one that never had a tab goes on.
+    if let Some(run) = start(cx) {
+        press_drawn(cx, &format!("close tab {slow}")).await;
+        let _ = window.update(cx, |s, _, cx| s.close_consoles(cx));
+        let stopped = draw_until(any, cx, "the command ends", |_| ended(&run)).await;
+        check("closing every tab stops a running command whose own tab was closed", stopped);
+    }
+    let login = window.update(cx, |s, _, cx| s.sign_in_console("codex", "/tmp", cx)).ok().flatten();
+    if let Some(login) = login {
+        send(cx, vec![]);
+        key(cx, "cmd-w");
+        let folded = window.update(cx, |s, _, _| s.console.is_none()).unwrap_or(false);
+        check("cmd-w on a running sign-in folds its output, and its tab and the sign-in stay", folded && login.work.tab.load(relaxed) && !ended(&login) && listed(cx, &login));
+        press_drawn(cx, &format!("close tab {}", login.label)).await;
+        check("closing a sign-in's tab cancels the sign-in", !listed(cx, &login));
+    }
     // A service's state shows once, as its mark: the address stands alone in the middle of the row.
     let server = window
         .update(cx, |s, _, cx| {
