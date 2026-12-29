@@ -111,7 +111,13 @@ something (`usedDownloads`): that needs no knowledge of the image. Before
 adding a tool's downloads to the shared cache, check how the tool keeps two writers apart. An `flock`
 one belongs in `lockedDownloads`.
 
+On Apple those folders are not volumes, so nothing lists them by label. co:op writes the checkout beside
+each one (`.<folder>.checkout`, `recordAppleOwner`), where no box can reach it, and
+`ReapGoneAppleCaches` removes a folder on the same 30 days. It trusts a record only when the path gives
+the folder's own name, and keeps a folder a listed box has (`coop.apple.cache`, `coop.private.checkout`).
+
 ## Changelog
+- 2026-12-29 — the daily pass removes Apple caches and private folders of gone checkouts.
 - 2026-12-29 — on Apple Container one box at a time has the shared Cargo and Go downloads.
 - 2026-12-28 — crates that are workspaces of their own, or in none, are listed.
 - 2026-12-28 — crates a workspace excludes are listed; names that differ only by letter case are not.

@@ -229,6 +229,9 @@ When one has been missing for 30 days, co:op removes the project&#39;s cache vol
 boxes used to reach dev servers, unless a box is on them. It never removes the volumes of
 the project&#39;s <a href="#project-services">services</a>, which hold its databases: <code>coop doctor</code> lists them
 with the <code>docker volume rm</code> command that removes them.</p>
+<p>On Apple Container, co:op removes the project&#39;s cache and private folders under <code>apple-cache</code> after the
+same 30 days, unless a box has them. A folder that no box has used since an earlier co:op version stays
+until you remove it.</p>
 <p>A cache volume that an earlier co:op version created has no label, and stays until you remove it:</p>
 <div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="The project&#39;s cache volume code example" tabindex="0"><code class="language-bash">docker volume ls --filter name=coop-cache-
 docker volume rm &lt;volume&gt;

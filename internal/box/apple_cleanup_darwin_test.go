@@ -344,3 +344,107 @@ func TestRemoveApplePrivateFoldersWithGoModules(t *testing.T) {
 		t.Fatalf("remove = %v, folder left: %t", err, exists(filepath.Dir(dir)))
 	}
 }
+
+// Apple Container keeps caches and private folders in co:op's state folder, where no volume listing
+// finds them. They go once their checkout has been missing for 30 days and no box has them.
+func TestReapGoneAppleCaches(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	rt, list := appleListing(t)
+	local, projects, outside := t.TempDir(), t.TempDir(), t.TempDir()
+	writeCopyFixture(t, filepath.Join(outside, "keep"), "x")
+	cfg := &config.Config{LocalDir: local}
+	if _, err := appleCacheRoot(cfg, nil); err != nil {
+		t.Fatal(err)
+	}
+	base := filepath.Join(local, "apple-cache")
+	project := func(name string) (checkout, cache, private string) {
+		t.Helper()
+		checkout = filepath.Join(projects, name)
+		if err := os.Mkdir(checkout, 0700); err != nil {
+			t.Fatal(err)
+		}
+		cache, err := appleCacheDir(cfg, projectCacheName(checkout))
+		if err != nil {
+			t.Fatal(err)
+		}
+		recordAppleOwner(base, filepath.Base(cache), checkout)
+		module := filepath.Join(cache, "go-mod", "m@v1.0.0")
+		if err := os.MkdirAll(module, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(outside, filepath.Join(module, "link")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(module, 0555); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(module, 0700) })
+		mounts := []Mount{{Source: privateVolume(checkout, "node_modules", ""), Kind: Private}}
+		if err := applePrivateFolders(local, checkout, mounts); err != nil {
+			t.Fatal(err)
+		}
+		return checkout, cache, filepath.Dir(mounts[0].Source)
+	}
+	gone, goneCache, gonePrivate := project("gone")
+	_, liveCache, livePrivate := project("live")
+	if err := os.WriteFile(filepath.Join(base, "."+filepath.Base(goneCache)+".gate-lock"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	// Neither a record that names another folder nor a link in place of one is trusted.
+	forged := filepath.Join(base, "coop-cache-forged")
+	if err := os.Mkdir(forged, 0700); err != nil {
+		t.Fatal(err)
+	}
+	recordAppleOwner(base, "coop-cache-forged", gone)
+	linkedCheckout := filepath.Join(projects, "linked")
+	linked := filepath.Join(base, projectCacheName(linkedCheckout))
+	if err := os.Symlink(outside, linked); err != nil {
+		t.Fatal(err)
+	}
+	recordAppleOwner(base, filepath.Base(linked), linkedCheckout)
+	if err := os.Remove(gone); err != nil {
+		t.Fatal(err)
+	}
+
+	start := time.Now()
+	pass := func(when string, after time.Duration, want int) {
+		t.Helper()
+		if n, err := ReapGoneAppleCaches(t.Context(), rt, local, start.Add(after)); err != nil || n != want {
+			t.Fatalf("%s: removed %d, %v; want %d", when, n, err, want)
+		}
+	}
+	pass("the first day", 0, 0)
+	pass("before 30 days", goneCheckoutKept-time.Hour, 0)
+	boxes := fmt.Sprintf(`[{"id":"a","configuration":{"id":"a","labels":{%q:%q}}},{"id":"b","configuration":{"id":"b","labels":{%q:%q}}}]`,
+		appleCacheLabel, filepath.Base(goneCache), LabelPrivateCheckout, filepath.Base(gonePrivate))
+	if err := os.WriteFile(list, []byte(boxes), 0600); err != nil {
+		t.Fatal(err)
+	}
+	pass("while boxes have them", goneCheckoutKept+time.Hour, 1) // the link alone
+	if exists(linked) || !exists(goneCache) || !exists(gonePrivate) {
+		t.Fatal("the pass removed a folder a box has, or kept a link in place of one")
+	}
+	if err := os.WriteFile(list, []byte("[]"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	pass("after the boxes ended", goneCheckoutKept+time.Hour, 2)
+	for _, path := range []string{liveCache, livePrivate, forged, filepath.Join(outside, "keep")} {
+		if !exists(path) {
+			t.Errorf("the pass removed %s", path)
+		}
+	}
+	left, err := filepath.Glob(filepath.Join(base, "*"+strings.TrimPrefix(filepath.Base(goneCache), "coop-cache-")+"*"))
+	if err != nil || len(left) != 0 || exists(goneCache) || exists(gonePrivate) {
+		t.Errorf("the pass left %q (%v)", left, err)
+	}
+	pass("the next pass", goneCheckoutKept+2*time.Hour, 0)
+
+	// A link in place of the whole cache folder is not co:op's.
+	other := t.TempDir()
+	if err := os.Symlink(base, filepath.Join(other, "apple-cache")); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := ReapGoneAppleCaches(t.Context(), rt, other, start.Add(goneCheckoutKept*2)); err != nil || n != 0 {
+		t.Fatalf("a linked cache root: removed %d, %v", n, err)
+	}
+}

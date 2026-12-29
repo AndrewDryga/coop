@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/runtime"
+	"golang.org/x/sys/unix"
 )
 
 // The labels that name the checkout a Docker object belongs to, so the daily pass can remove it once
@@ -189,6 +191,88 @@ func ReapGoneCheckouts(ctx context.Context, rt runtime.Runtime) (int, error) {
 		}
 	}
 	return removed, errors.Join(failures...)
+}
+
+// ReapGoneAppleCaches is ReapGoneCheckouts for the folders Apple Container keeps in place of volumes:
+// the shared cache of a project and the private folders of a checkout (apple.go), below co:op's own
+// state folder at local. Each is found by the record co:op keeps beside it, so one from before that
+// record stays until a box uses it again. One that a box still has stays too.
+func ReapGoneAppleCaches(ctx context.Context, rt runtime.Runtime, local string, now time.Time) (int, error) {
+	records, err := goneCheckoutsDir()
+	if err != nil || local == "" {
+		return 0, err
+	}
+	base := filepath.Join(local, "apple-cache")
+	if info, err := os.Lstat(base); err != nil || !info.IsDir() {
+		return 0, nil // a link is not co:op's folder
+	}
+	root, err := os.OpenRoot(base)
+	if err != nil {
+		return 0, err
+	}
+	defer root.Close()
+	entries, err := fs.ReadDir(root.FS(), ".")
+	if err != nil {
+		return 0, err
+	}
+	removed, tried := 0, 0
+	var failures []error
+	for _, entry := range entries {
+		name, ok := strings.CutSuffix(strings.TrimPrefix(entry.Name(), "."), appleOwnerFile)
+		if !ok || !entry.Type().IsRegular() || tried == goneCheckoutsPerPass || ctx.Err() != nil {
+			continue
+		}
+		data, err := root.ReadFile(entry.Name())
+		checkout := strings.TrimSuffix(string(data), "\n")
+		// A record is trusted only under the name its own path gives it.
+		if err != nil || !checkoutPath(checkout) || name != applePrivateName(checkout) && name != projectCacheName(checkout) {
+			continue
+		}
+		if checkoutMissingFor(records, checkout, now) < goneCheckoutKept {
+			continue
+		}
+		tried++
+		gone, err := removeGoneAppleCache(ctx, rt, root, name)
+		if gone {
+			removed++
+		}
+		failures = append(failures, err)
+	}
+	return removed, errors.Join(failures...)
+}
+
+// removeGoneAppleCache removes one folder of the Apple cache, with co:op's own files beside it, unless
+// a box has it or a launch is about to. The checkout's record goes last, so a removal that stopped
+// halfway is tried again.
+func removeGoneAppleCache(ctx context.Context, rt runtime.Runtime, root *os.Root, name string) (bool, error) {
+	lease, err := filesystemControllerLock(ctx, filepath.Join(root.Name(), "."+name+".downloads"), true, false)
+	if err != nil {
+		if errors.Is(err, unix.EWOULDBLOCK) {
+			err = nil
+		}
+		return false, err
+	}
+	defer lease.Close()
+	for _, label := range []string{appleCacheLabel, LabelPrivateCheckout} {
+		if boxes, err := rt.ContainerLabels(ctx, label, name); err != nil || len(boxes) > 0 {
+			return false, err
+		}
+	}
+	if err := removeReadOnlyTree(root, name); err != nil {
+		return false, err
+	}
+	entries, err := fs.ReadDir(root.FS(), ".")
+	if err != nil {
+		return false, err
+	}
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), "."+name+".") && entry.Name() != "."+name+appleOwnerFile {
+			if err := root.RemoveAll(entry.Name()); err != nil {
+				return false, err
+			}
+		}
+	}
+	return true, root.Remove("." + name + appleOwnerFile)
 }
 
 // goneUsesDocker binds the Docker the daily pass removes uses: networks through; tests replace it.

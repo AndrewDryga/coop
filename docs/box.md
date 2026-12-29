@@ -72,6 +72,10 @@ boxes used to reach dev servers, unless a box is on them. It never removes the v
 the project's [services](#project-services), which hold its databases: `coop doctor` lists them
 with the `docker volume rm` command that removes them.
 
+On Apple Container, co:op removes the project's cache and private folders under `apple-cache` after the
+same 30 days, unless a box has them. A folder that no box has used since an earlier co:op version stays
+until you remove it.
+
 A cache volume that an earlier co:op version created has no label, and stays until you remove it:
 
 ```bash

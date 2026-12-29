@@ -1946,6 +1946,10 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 			if err != nil {
 				return -1, err
 			}
+			if spec.isolatedPool == "" {
+				recordAppleOwner(filepath.Dir(spec.cacheVolume), filepath.Base(spec.cacheVolume), spec.cacheOwner)
+			}
+			spec.ExtraArgs = append(slices.Clone(spec.ExtraArgs), "--label", appleCacheLabel+"="+filepath.Base(spec.cacheVolume))
 			defer spec.leaseAppleDownloads(nativeCtx, rt)()
 		} else if spec.isolatedPool != "" {
 			spec.isolatedSlots, err = prepareIsolatedSlots(cfg, spec.isolatedPool)
@@ -5441,7 +5445,7 @@ func projectCachePlan(spec RunSpec) (name, checkout, pool string, err error) {
 	if root == "" {
 		return "", "", "", errors.New("a box with a cache needs a project")
 	}
-	return boxAgentIdentity().volume("coop-cache-" + strings.TrimPrefix(ComposeProject(root), "coop-")), canonicalWorkspace(root), "", nil
+	return projectCacheName(root), canonicalWorkspace(root), "", nil
 }
 
 // cachePrivateDirs lists the ~/.cache subdirectories covered by an empty directory of the run's own,

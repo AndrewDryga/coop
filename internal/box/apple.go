@@ -76,8 +76,26 @@ func appleIsolatedCacheDir(cfg *config.Config, volume, owner string) (string, er
 	if err := config.EnsurePrivateDir(base); err != nil {
 		return "", err
 	}
+	recordAppleOwner(filepath.Dir(base), filepath.Base(base), owner)
 	dir := filepath.Join(base, volume)
 	return dir, config.EnsurePrivateDir(dir)
+}
+
+// appleCacheLabel marks every box that mounts a project's shared cache; its value is the cache.
+const appleCacheLabel = "coop.apple.cache"
+
+// appleOwnerFile ends the name of the record beside a folder of the Apple cache, which no box sees, of
+// the checkout the folder belongs to: its own name has only a digest of it.
+const appleOwnerFile = ".checkout"
+
+// recordAppleOwner writes that record. Best effort: a folder without one stays when its checkout goes.
+func recordAppleOwner(root, name, checkout string) {
+	_ = config.WriteCacheFile(filepath.Join(root, "."+name+appleOwnerFile), []byte(canonicalWorkspace(checkout)+"\n"))
+}
+
+// projectCacheName names the cache the boxes of the project at root share.
+func projectCacheName(root string) string {
+	return boxAgentIdentity().volume("coop-cache-" + strings.TrimPrefix(ComposeProject(root), "coop-"))
 }
 
 // lockedDownloads are the ~/.cache subdirectories whose tools rely on file locks to keep two writers
@@ -164,6 +182,7 @@ func applePrivateFolders(local, checkout string, mounts []Mount) error {
 	if err := config.EnsurePrivateDir(root); err != nil {
 		return err
 	}
+	recordAppleOwner(filepath.Dir(root), filepath.Base(root), checkout)
 	for i, m := range mounts {
 		if !strings.HasPrefix(m.Source, "coop-private-") || filepath.Base(m.Source) != m.Source {
 			return errors.New("invalid Apple private folder")
@@ -208,6 +227,7 @@ func removeApplePrivateFolders(local, checkout string) (int, error) {
 	if err := removeReadOnlyTree(root, filepath.Base(dir)); err != nil {
 		return 0, err
 	}
+	_ = root.Remove("." + filepath.Base(dir) + appleOwnerFile)
 	return len(entries), nil
 }
 
