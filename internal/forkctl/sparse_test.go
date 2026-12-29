@@ -1,8 +1,10 @@
 package forkctl
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -235,7 +237,7 @@ func TestMergeRefusesASparseCheckoutChangedAfterTheReview(t *testing.T) {
 			if strings.Contains(text, "git sparse-checkout list") != tc.listsNow {
 				t.Errorf("git sparse-checkout list in the refusal, want %v: %s", tc.listsNow, text)
 			}
-			// A review for a program shows no selection, so it accepts none for the reviewed commit.
+			// A review for a program accepts no other selection by itself.
 			review(t, c, "--json")
 			refused(t, c, repo)
 			review(t, c)
@@ -265,21 +267,20 @@ func TestMergeRefusesASparseCheckoutChangedAfterTheReview(t *testing.T) {
 // A fork whose tasks were reviewed by a co:op that kept no selection needs one more review in a sparse
 // project, and the loop's own record for a reviewed commit is not replaced when it runs again.
 func TestReviewedTasksNeedARecordedSparseCheckout(t *testing.T) {
-	repo, ws, _, identity, c := prepareForkTaskCandidateHistory(t, "perf", false, func(t *testing.T, ws, id string) {
+	repo, _, _, identity, c := prepareForkTaskCandidateHistory(t, "perf", false, func(t *testing.T, ws, id string) {
 		writeTaskFile(t, filepath.Join(ws, "docs/new.md"), "from the fork\n")
 		git(t, ws, "add", "-A")
 		git(t, ws, "commit", "-qm", "change\n\nCoop-Task: "+id)
 	}, nil)
-	head := forkspace.GitOut(ws, "rev-parse", "HEAD")
 	git(t, repo, "sparse-checkout", "set", "--no-cone", "/*", "!/docs/")
 
 	landed, err := mergeOneForTest(t, c, repo, "", identity.Name, false)
 	if landed || err == nil || !strings.Contains(err.Error(), "No sparse checkout is recorded") {
 		t.Fatalf("merge without a record = %v, %v", landed, err)
 	}
-	RecordReviewedSparse(repo, identity.Name, head)
+	RecordReviewedSparse(repo, identity)
 	git(t, repo, "sparse-checkout", "add", "/docs/")
-	RecordReviewedSparse(repo, identity.Name, head)
+	RecordReviewedSparse(repo, identity)
 	landed, err = mergeOneForTest(t, c, repo, "", identity.Name, false)
 	if landed || err == nil || !strings.Contains(err.Error(), "changed after fork perf was reviewed") {
 		t.Fatalf("merge after a change = %v, %v", landed, err)
@@ -324,6 +325,152 @@ func TestMergeRefusesUnreadableSparseSettings(t *testing.T) {
 				t.Fatalf("merge = (%d, %v)", code, err)
 			}
 		})
+	}
+}
+
+// A selection that a box changed, together with a new commit in the fork, is not recorded by the loop or
+// by a review for a program: the person accepts it in a review that shows it, or by its digest.
+func TestOnlyAPersonAcceptsAnotherSparseCheckout(t *testing.T) {
+	type sparseJSON struct {
+		Sparse *struct {
+			Active, Changed bool
+			Digest          string
+			LeftOut         []string `json:"left_out"`
+			Count           int      `json:"left_out_count"`
+		} `json:"sparse_checkout"`
+	}
+	read := func(t *testing.T, c *Control) (doc sparseJSON) {
+		t.Helper()
+		var code int
+		var err error
+		out := captureStdout(t, func() { captureStderr(t, func() { code, err = c.ForkReview([]string{"perf", "--json"}) }) })
+		if code != 0 || err != nil {
+			t.Fatalf("review --json = (%d, %v)", code, err)
+		}
+		if err := json.Unmarshal([]byte(out), &doc); err != nil {
+			t.Fatal(err)
+		}
+		return doc
+	}
+	changed := func(t *testing.T) (repo, ws string, c *Control) {
+		t.Helper()
+		repo, ws, c = sparseProject(t)
+		if doc := read(t, c); doc.Sparse != nil { // records the full checkout
+			t.Fatalf("a full project's review has a sparse checkout: %+v", doc.Sparse)
+		}
+		git(t, repo, "sparse-checkout", "set", "--cone", "app")
+		writeTaskFile(t, filepath.Join(ws, "app/more.txt"), "more\n")
+		git(t, ws, "add", "-A")
+		git(t, ws, "commit", "-qm", "more")
+		identity, _, err := forkspace.ReadGeneration(repo, "perf")
+		if err != nil {
+			t.Fatal(err)
+		}
+		identity.Name = "perf"
+		if said := captureStderr(t, func() { RecordReviewedSparse(repo, identity) }); !strings.Contains(said, "sparse checkout changed after fork perf was reviewed") {
+			t.Errorf("the loop's record says nothing of the change: %s", said)
+		}
+		return repo, ws, c
+	}
+	refused := func(t *testing.T, repo string, c *Control, want string, args ...string) {
+		t.Helper()
+		before := checkoutState(repo)
+		code, err := c.ForkMerge(append([]string{"perf", "--yes"}, args...))
+		if text := requireBlock(t, code, err, 1).Error(); !strings.Contains(text, want) || checkoutState(repo) != before {
+			t.Fatalf("merge %q: %s", args, text)
+		}
+	}
+	left := []string{"docs/guide.md", "docs/new.md"}
+
+	t.Run("in the review", func(t *testing.T) {
+		repo, ws, c := changed(t)
+		refused(t, repo, c, "changed after fork perf was reviewed")
+		said := captureStderr(t, func() {
+			captureStdout(t, func() {
+				if code, err := c.ForkReview([]string{"perf", "--stat"}); code != 0 || err != nil {
+					t.Fatalf("review = (%d, %v)", code, err)
+				}
+			})
+		})
+		for _, want := range []string{"changed after fork perf was reviewed", "keeps 2 changed files out of the project's folder", left[0], left[1]} {
+			if !strings.Contains(said, want) {
+				t.Errorf("the review lacks %q: %s", want, said)
+			}
+		}
+		mergePerf(t, c, repo, ws)
+	})
+
+	t.Run("by its digest", func(t *testing.T) {
+		repo, _, c := changed(t)
+		doc := read(t, c)
+		if doc.Sparse == nil || !doc.Sparse.Active || !doc.Sparse.Changed || !slices.Equal(doc.Sparse.LeftOut, left) || doc.Sparse.Count != 2 {
+			t.Fatalf("sparse_checkout = %+v", doc.Sparse)
+		}
+		refused(t, repo, c, "changed after fork perf was reviewed")
+		git(t, repo, "sparse-checkout", "set", "--cone", "docs")
+		refused(t, repo, c, "changed after it was shown", "--sparse-checkout", doc.Sparse.Digest)
+		git(t, repo, "sparse-checkout", "set", "--cone", "app")
+		var code int
+		var err error
+		captureStderr(t, func() { code, err = c.ForkMerge([]string{"perf", "--yes", "--sparse-checkout", doc.Sparse.Digest}) })
+		if code != 0 || err != nil || inFolder(repo) != "app/main.txt" {
+			t.Fatalf("merge with the digest = (%d, %v); files %q", code, err, inFolder(repo))
+		}
+	})
+
+	t.Run("turned off", func(t *testing.T) {
+		repo, _, c := sparseProject(t, "--cone", "app")
+		read(t, c)
+		git(t, repo, "sparse-checkout", "disable")
+		doc := read(t, c)
+		if doc.Sparse == nil || doc.Sparse.Active || !doc.Sparse.Changed || doc.Sparse.LeftOut == nil {
+			t.Fatalf("sparse_checkout = %+v", doc.Sparse)
+		}
+		var code int
+		var err error
+		captureStderr(t, func() { code, err = c.ForkMerge([]string{"perf", "--yes", "--sparse-checkout=" + doc.Sparse.Digest}) })
+		if code != 0 || err != nil || inFolder(repo) != allFiles {
+			t.Fatalf("merge with the digest = (%d, %v); files %q", code, err, inFolder(repo))
+		}
+	})
+
+	t.Run("misused", func(t *testing.T) {
+		_, _, c := sparseProject(t)
+		for _, args := range [][]string{{"perf", "--sparse-checkout"}, {"perf", "--sparse-checkout="}, {"perf", "--sparse-checkout", "--yes"},
+			{"--all", "--sparse-checkout", "x"}, {"perf", "--sparse-checkout", "x", "--sparse-checkout", "y"}} {
+			if code, err := c.ForkMerge(args); code != 2 || err == nil {
+				t.Errorf("merge %q = (%d, %v)", args, code, err)
+			}
+		}
+	})
+}
+
+// Another merge in the project ends while this one is about to run: the patterns both use stay.
+func TestSparseMergeKeepsItsPatternsWhileAnotherEnds(t *testing.T) {
+	repo, ws, _ := sparseProject(t, "--cone", "app")
+	sparse, err := forkspace.ReadSparseCheckout(t.Context(), repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	from, head := forkspace.GitOut(repo, "rev-parse", "HEAD"), forkspace.GitOut(ws, "rev-parse", "HEAD")
+	git(t, repo, "fetch", "-q", ws, "refs/heads/perf:refs/heads/review/perf")
+	merge, err := sparse.MergeCommand(t.Context(), repo, forkspace.CheckoutEnv(), "merge", "--ff-only", head)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mine := filepath.Join(repo, "perf.txt")
+	writeTaskFile(t, mine, "mine\n") // Git refuses to write over it
+	if err := fastForward(repo, ws, "perf", from, head, sparse); err == nil {
+		t.Fatal("the other merge replaced an untracked file")
+	}
+	if err := os.Remove(mine); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := merge.CombinedOutput(); err != nil {
+		t.Fatalf("merge: %v: %s", err, out)
+	}
+	if got := inFolder(repo); got != "app/main.txt" {
+		t.Errorf("files in the folder = %q", got)
 	}
 }
 

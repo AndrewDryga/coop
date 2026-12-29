@@ -427,6 +427,12 @@ func (c *Control) ForkReview(args []string) (int, error) {
 	} else if isolated {
 		return c.forkReviewIsolated(repo, ws, name, identity, stat, tool, open, gate, asJSON)
 	}
+	// Before the review reads the fork, so what it records is never of a later fork with this name.
+	identity, _, err := forkspace.ReadGeneration(repo, name)
+	if err != nil {
+		return 1, err
+	}
+	identity.Name = name // empty for a fork without a generation
 	checks, err := c.gateFor(repo)
 	if err != nil {
 		return -1, err
@@ -434,7 +440,6 @@ func (c *Control) ForkReview(args []string) (int, error) {
 	reviewRepo, ref := repo, "refs/heads/review/"+name
 	var into string
 	var commits string // the fork's own commits, which a person can look up afterwards
-	var reviewed string
 	outcome := forkReviewGateUnchecked
 	var changed, conflictFiles []string
 	var results []checkResult
@@ -449,7 +454,7 @@ func (c *Control) ForkReview(args []string) (int, error) {
 		into = candidate.parentBranch()
 		// The copy's commits are the fork's rebased onto the parent, with new ids that exist nowhere
 		// once the copy is gone, so the dossier lists the fork's own, as the review without --gate does.
-		commits, reviewed = candidate.base+".."+candidate.tip, candidate.tip
+		commits = candidate.base + ".." + candidate.tip
 		if own := forkOwnBase(repo, "refs/heads/review/"+name); own != "" {
 			commits = own + ".." + candidate.tip
 		}
@@ -520,7 +525,7 @@ func (c *Control) ForkReview(args []string) (int, error) {
 			return -1, fmt.Errorf("%s: git fetch: %w", name, err)
 		}
 		commits = forkLogRange(repo, ref)
-		into, reviewed = gitBranch(repo), forkspace.GitOut(repo, "rev-parse", "--verify", "--quiet", ref)
+		into = gitBranch(repo)
 	}
 	local, err := reviewLocalFiles(repo, ws, false)
 	if err != nil {
@@ -537,11 +542,14 @@ func (c *Control) ForkReview(args []string) (int, error) {
 		if !stat {
 			out.diffRepo = reviewRepo
 		}
+		if out.sparse, err = readSparseReview(repo, name, reviewRepo, ref); err != nil {
+			return -1, err
+		}
 		if err := printReviewJSON(brief, out); err != nil {
 			return -1, err
 		}
 		if !stat { // the app asks for the summary on its own, with nobody reading it
-			RecordReviewedSparse(repo, name, reviewed)
+			RecordReviewedSparse(repo, identity)
 		}
 		return outcome.exitCode(), nil
 	}
@@ -558,7 +566,7 @@ func (c *Control) ForkReview(args []string) (int, error) {
 	if s := c.host.costLine(ws); s != "" {
 		ui.Note("  Reported cost: %s", s)
 	}
-	reviewSparse(repo, name, reviewed)
+	reviewSparse(repo, identity, name, reviewRepo, ref)
 	finish := func(code int, err error) (int, error) {
 		if err != nil || code != 0 {
 			return code, err

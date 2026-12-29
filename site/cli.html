@@ -1656,9 +1656,12 @@ EXAMPLES
        coop fork merge --all [&lt;options&gt;]
 
 OPTIONS
-  --all        merge eligible forks one at a time
-  -f, --force  allow changes otherwise blocked by the merge policy
-  -y, --yes    confirm merging and removal without prompting
+  --all                       merge eligible forks one at a time
+  -f, --force                 allow changes otherwise blocked by the merge
+                              policy
+  --sparse-checkout &lt;digest&gt;  accept the project&#39;s sparse checkout that coop
+                              fork review --json showed, and no other
+  -y, --yes                   confirm merging and removal without prompting
 
   Review first: coop fork review &lt;name&gt;. Your checkout must have no
   uncommitted changes to tracked files, and the fork must be stopped.

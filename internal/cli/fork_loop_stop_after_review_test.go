@@ -100,8 +100,8 @@ func TestForkLoopStopsAfterReviewReadyToMerge(t *testing.T) {
 				t.Fatalf("published candidate = %+v, exists=%v, err=%v; want one covering %v", candidate, exists, err, tc.want)
 			}
 			// A merge takes only the project's sparse checkout that this review saw.
-			if sparse, ok, err := forkspace.ReadReviewedSparse(repo, "stopper"); err != nil || !ok || sparse.Head != candidate.Head {
-				t.Errorf("reviewed sparse checkout = %+v, %v, %v; want one for %s", sparse, ok, err, candidate.Head)
+			if sparse, ok, err := forkspace.ReadReviewedSparse(repo, "stopper"); err != nil || !ok || sparse.Generation != identity.Generation {
+				t.Errorf("reviewed sparse checkout = %+v, %v, %v; want one of generation %s", sparse, ok, err, identity.Generation)
 			}
 			if tc.stopAfterReview {
 				assertForkNetworkTaskUnassigned(t, repo, second)

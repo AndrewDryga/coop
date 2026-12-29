@@ -1780,9 +1780,12 @@ Usage: coop fork merge <name> [<options>]
        coop fork merge --all [<options>]
 
 OPTIONS
-  --all        merge eligible forks one at a time
-  -f, --force  allow changes otherwise blocked by the merge policy
-  -y, --yes    confirm merging and removal without prompting
+  --all                       merge eligible forks one at a time
+  -f, --force                 allow changes otherwise blocked by the merge
+                              policy
+  --sparse-checkout <digest>  accept the project's sparse checkout that coop
+                              fork review --json showed, and no other
+  -y, --yes                   confirm merging and removal without prompting
 
   Review first: coop fork review <name>. Your checkout must have no
   uncommitted changes to tracked files, and the fork must be stopped.

@@ -35,6 +35,9 @@ type reviewJSON struct {
 	UncommittedTruncated bool                    `json:"uncommitted_truncated,omitempty"`
 	Cost                 float64                 `json:"reported_cost_usd,omitempty"`
 	Checks               reviewJSONChecks        `json:"checks"`
+	// SparseCheckout is there when the project has one, or had another selection when the fork was
+	// reviewed before.
+	SparseCheckout *reviewJSONSparse `json:"sparse_checkout,omitempty"`
 	// Diff is the unified diff the review shows; --stat leaves it out.
 	Diff *string `json:"diff,omitempty"`
 }
@@ -44,6 +47,29 @@ type reviewJSON struct {
 type reviewJSONUncommitted struct {
 	Status string `json:"status"`
 	Path   string `json:"path"`
+}
+
+// reviewJSONSparse is the project's own sparse checkout, which a merge keeps to.
+type reviewJSONSparse struct {
+	Active bool `json:"active"`
+	// Digest names this selection: coop fork merge --sparse-checkout <digest> merges with it and no other.
+	Digest string `json:"digest"`
+	// Changed is set when it is not the selection reviewed before. A merge without the digest stops.
+	Changed bool `json:"changed"`
+	// LeftOut are files of the fork's change that a merge keeps out of the project's folder, up to
+	// leftOutMax of LeftOutCount.
+	LeftOut      []string `json:"left_out"`
+	LeftOutCount int      `json:"left_out_count"`
+}
+
+const leftOutMax = 200
+
+func (r sparseReview) json() *reviewJSONSparse {
+	if !r.now.Active() && !r.changed {
+		return nil
+	}
+	return &reviewJSONSparse{Active: r.now.Active(), Digest: sparseDigest(r.now), Changed: r.changed,
+		LeftOut: append([]string{}, r.leftOut[:min(len(r.leftOut), leftOutMax)]...), LeftOutCount: len(r.leftOut)}
 }
 
 // uncommittedFilesMax bounds the list: a fork that left a build folder untracked has thousands.
@@ -226,6 +252,7 @@ type reviewJSONOut struct {
 	cost     float64
 	diffRepo string // where to read the diff, "" with --stat
 	ref      string
+	sparse   sparseReview
 }
 
 func printReviewJSON(b forkBrief, out reviewJSONOut) error {
@@ -238,6 +265,7 @@ func printReviewJSON(b forkBrief, out reviewJSONOut) error {
 			List:          checksJSON(b.gate.checks, b.gate.results)},
 	}
 	doc.UncommittedFiles, doc.UncommittedTruncated = out.local.files, out.local.truncated
+	doc.SparseCheckout = out.sparse.json()
 	doc.Attention.LocalTruncated = out.local.incomplete
 	for _, f := range out.local.runs {
 		doc.Attention.Local = append(doc.Attention.Local, reviewJSONFinding{Path: f.Path, Reason: f.Reason, When: f.When})

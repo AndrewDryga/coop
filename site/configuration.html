@@ -1093,6 +1093,10 @@ its own state folder, outside the fork, and removes it with the fork.</p>
 <td>That work as <code>git status</code> lists it, each with <code>status</code> (<code>M</code>, <code>A</code>, <code>D</code>, <code>??</code> for a new file…) and <code>path</code>. At most 200; <code>uncommitted_<wbr/>truncated</code> is true when there are more.</td>
 </tr>
 <tr>
+<td><code>sparse_<wbr/>checkout</code></td>
+<td>Your project&#39;s own <code>git sparse-checkout</code>: <code>active</code>, <code>digest</code> (for <code>coop fork merge --sparse-checkout &lt;digest&gt;</code>), <code>changed</code> (true when it is not the selection the fork was reviewed with), and <code>left_<wbr/>out</code>, the changed files a merge keeps out of your project&#39;s folder: at most 200 of <code>left_<wbr/>out_<wbr/>count</code>. Absent when all files are checked out and that did not change.</td>
+</tr>
+<tr>
 <td><code>reported_<wbr/>cost_<wbr/>usd</code></td>
 <td>What its loops reported spending, when they reported it.</td>
 </tr>

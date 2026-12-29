@@ -130,23 +130,20 @@ func gitConfigBool(record []byte) (bool, error) {
 }
 
 // MergeCommand is GitCommandWithEnv for a command that updates the project's files and leaves out what
-// s leaves out. The view holds the patterns until done; no other command there turns sparse checkout on,
-// so none uses them.
-func (s SparseCheckout) MergeCommand(ctx context.Context, repo string, env []string, args ...string) (cmd *exec.Cmd, done func(), err error) {
-	done = func() {}
+// s leaves out. The patterns stay in the view: without them Git takes sparse checkout for a full one, so
+// removing them would make another merge at work there write every file. No other command turns it on.
+func (s SparseCheckout) MergeCommand(ctx context.Context, repo string, env []string, args ...string) (*exec.Cmd, error) {
 	if !s.Active() {
-		cmd, err = GitCommandWithEnv(ctx, repo, env, args...)
-		return cmd, done, err
+		return GitCommandWithEnv(ctx, repo, env, args...)
 	}
 	view, viewEnv, err := openGitView(ctx, repo, env)
 	if err != nil {
-		return nil, done, err
+		return nil, err
 	}
-	path := filepath.Join(view.dir, "info", "sparse-checkout")
-	if err := config.WriteFileAtomic(path, s.patterns); err != nil {
-		return nil, done, err
+	if err := config.WriteFileAtomic(filepath.Join(view.dir, "info", "sparse-checkout"), s.patterns); err != nil {
+		return nil, err
 	}
-	return TrustedGitCommand(ctx, repo, viewEnv, append(s.gitArgs(), args...)...), func() { _ = os.Remove(path) }, nil
+	return TrustedGitCommand(ctx, repo, viewEnv, append(s.gitArgs(), args...)...), nil
 }
 
 func (s SparseCheckout) gitArgs() (args []string) {

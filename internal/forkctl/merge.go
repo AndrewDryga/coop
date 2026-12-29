@@ -411,6 +411,8 @@ type gatePlan struct {
 	parentRef string // ordinary merge destination, selected before confirmation
 	// sparse is the project's sparse checkout as it was before confirmation; nil reads it when needed.
 	sparse *forkspace.SparseCheckout
+	// acceptedSparse is the digest of the selection a person accepted for this merge, "" for none.
+	acceptedSparse string
 }
 
 func (c *Control) mergeGate(repo string) (gatePlan, error) {
@@ -929,6 +931,11 @@ func (c *Control) mergeOneMode(repo string, plan gatePlan, name string, force, s
 	}
 	if err := plan.readSparse(repo); err != nil {
 		return mergeOutcome{}, err
+	}
+	if plan.acceptedSparse != "" {
+		if err := acceptSparse(repo, identity, name, *plan.sparse, plan.acceptedSparse); err != nil {
+			return mergeOutcome{}, err
+		}
 	}
 	if hasGeneration {
 		if intent, ok, err := readLandIntent(repo, identity); err != nil {
@@ -1558,11 +1565,10 @@ func fastForward(repo, ws, name, from, head string, sparse forkspace.SparseCheck
 	// Under the trusted view Git LFS finds no payload and fails the checkout partway, so it leaves the
 	// pointers and hydrateLanded writes the files. Git overwrites an ignored file, such as your local
 	// .env, unless told not to. LANGUAGE keeps the words matched below in English.
-	merge, done, err := sparse.MergeCommand(ctx, repo, append(forkspace.CheckoutEnv(), "LANGUAGE=en"), "merge", "--ff-only", "--no-overwrite-ignore", head)
+	merge, err := sparse.MergeCommand(ctx, repo, append(forkspace.CheckoutEnv(), "LANGUAGE=en"), "merge", "--ff-only", "--no-overwrite-ignore", head)
 	if err != nil {
 		return err
 	}
-	defer done()
 	incoming, err := forkspace.ChangedFiles(ctx, repo, from, head)
 	if err != nil {
 		return err
@@ -1670,9 +1676,26 @@ func mergeNeedsConfirmation() *ui.UsageError {
 
 func (c *Control) ForkMerge(args []string) (int, error) {
 	const usage = "coop fork merge <name> [<options>]"
-	all, force, yes := false, false, false
+	const sparseFlag = "--sparse-checkout"
+	all, force, yes, sparse := false, false, false, ""
 	var pos []string
-	for _, x := range args {
+	for i := 0; i < len(args); i++ {
+		x := args[i]
+		if value, ok := strings.CutPrefix(x, sparseFlag); ok && (value == "" || value[0] == '=') {
+			value = strings.TrimPrefix(value, "=")
+			if x == sparseFlag && i+1 < len(args) {
+				i++
+				value = args[i]
+			}
+			if sparse != "" {
+				return 2, ui.RepeatedOption(sparseFlag, "coop fork merge")
+			}
+			if value == "" || strings.HasPrefix(value, "-") {
+				return 2, ui.MissingOptionValue(sparseFlag, "coop fork merge", "coop fork merge <name> --sparse-checkout <digest>")
+			}
+			sparse = value
+			continue
+		}
 		switch x {
 		case "--all":
 			all = true
@@ -1682,7 +1705,7 @@ func (c *Control) ForkMerge(args []string) (int, error) {
 			yes = true
 		default:
 			if strings.HasPrefix(x, "-") {
-				return 2, ui.UnknownOptionAmong(x, "coop fork merge", []string{"--all", "--force", "-f", "--yes", "-y"})
+				return 2, ui.UnknownOptionAmong(x, "coop fork merge", []string{"--all", "--force", "-f", sparseFlag, "--yes", "-y"})
 			}
 			pos = append(pos, x)
 		}
@@ -1708,6 +1731,9 @@ func (c *Control) ForkMerge(args []string) (int, error) {
 	if all && name != "" {
 		return 2, ui.ConflictingOptions("<name>", "--all", "coop fork merge")
 	}
+	if all && sparse != "" {
+		return 2, ui.ConflictingOptions("--all", sparseFlag, "coop fork merge")
+	}
 	if !all && !forkspace.ValidExistingName(name) {
 		return 2, InvalidForkName(name, "coop fork merge")
 	}
@@ -1715,9 +1741,21 @@ func (c *Control) ForkMerge(args []string) (int, error) {
 	if err != nil {
 		return -1, err
 	}
+	if sparse != "" {
+		if _, isolated, err := isolatedForkIdentity(repo, name); err != nil {
+			return 1, err
+		} else if isolated {
+			return 2, &ui.UsageError{Headline: "Option " + sparseFlag + " does not apply to isolated fork " + name,
+				Cause: "An isolated fork cannot merge into a sparse checkout.", Rows: [][2]string{{"Help:", ui.HelpCommand("coop fork merge")}}}
+		}
+	}
 	// One confirmation covers a whole batch. Select its checks once, but
 	// keep image preparation lazy for refusals and interrupted landings.
-	gate := sync.OnceValues(func() (gatePlan, error) { return c.mergeGate(repo) })
+	gate := sync.OnceValues(func() (gatePlan, error) {
+		plan, err := c.mergeGate(repo)
+		plan.acceptedSparse = sparse
+		return plan, err
+	})
 	return c.mergeSelected(repo, name, all, force, yes, gate)
 }
 

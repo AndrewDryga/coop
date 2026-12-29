@@ -78,27 +78,34 @@ func RemoveMergeCheckout(repo, name string) error {
 // sparseSuffix ends the name of the record of the project's sparse checkout when fork <name> was reviewed.
 const sparseSuffix = ".sparse.json"
 
-// ReviewedSparse is the SparseCheckout.ID of the project when the fork's commit Head was reviewed. A box
-// in the project can change that selection later, which would keep merged files out of the folder that
-// the person expects there, so a merge takes only the reviewed one.
+// ReviewedSparse is the SparseCheckout.ID of the project when the fork was reviewed. A box in the
+// project can change that selection later, which would keep merged files out of the folder that the
+// person expects there, so a merge takes only the reviewed one. A review can end after its fork was
+// removed and another made with its name, so the record says which one it is of.
 type ReviewedSparse struct {
-	Head   string `json:"head"`
-	Sparse string `json:"sparse"`
+	Generation Generation `json:"generation"` // "" for a fork that has none yet
+	Sparse     string     `json:"sparse"`
 }
 
-// WriteReviewedSparse records r for fork name. Unlike the records above it needs no lock: it is
-// replaced whole.
+// WriteReviewedSparse records r for the fork it names, unless that fork is gone. Unlike the records
+// above it needs no lock: it is replaced whole, and one for another generation counts for nothing.
 func WriteReviewedSparse(repo, name string, r ReviewedSparse) error {
+	if now, _, err := ReadGeneration(repo, name); err != nil || now.Generation != r.Generation {
+		return err
+	}
 	return writeMergeRecord(repo, name+sparseSuffix, r)
 }
 
-// ReadReviewedSparse is that record; ok is false when there is none.
+// ReadReviewedSparse is that record of the fork that has the name now; ok is false when there is none.
 func ReadReviewedSparse(repo, name string) (r ReviewedSparse, ok bool, err error) {
-	ok, err = readMergeRecord(repo, name+sparseSuffix, &r)
-	if ok && !ValidObjectID(r.Head) {
-		return ReviewedSparse{}, false, errors.New("invalid reviewed sparse checkout record")
+	if ok, err = readMergeRecord(repo, name+sparseSuffix, &r); err != nil || !ok {
+		return ReviewedSparse{}, false, err
 	}
-	return r, ok, err
+	now, _, err := ReadGeneration(repo, name)
+	if err != nil || now.Generation != r.Generation {
+		return ReviewedSparse{}, false, err
+	}
+	return r, true, nil
 }
 
 func writeMergeRecord(repo, base string, record any) error {

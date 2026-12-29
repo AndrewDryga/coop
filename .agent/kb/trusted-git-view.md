@@ -411,15 +411,16 @@ the unpinned command runs the planted upload-pack). A remote helper with another
 policy scans, checks and fork checkouts cover every file. Only the fast-forward of `coop fork merge`
 honors them, and only the project's: `ReadSparseCheckout` (`sparse_checkout.go`) reads
 `core.sparseCheckout`, `core.sparseCheckoutCone`, `index.sparse` and `info/sparse-checkout` as data,
-and `SparseCheckout.MergeCommand` passes them with `-c` and a copy of the patterns in the view, removed
-afterwards. A box can write those files, so each review records the selection's hash
-(`<name>.sparse.json`) and `checkSparse` in forkctl refuses a merge whose selection differs from it,
-or changed since the merge began. `coop fork review` replaces the record because it tells the person;
-`--json` and the loop only add one for a newly reviewed commit, and `--stat --json`, which the desktop
-app runs unattended, records nothing.
+and `SparseCheckout.MergeCommand` passes them with `-c` and a copy of the patterns in the view, which
+stays there: without a pattern file Git writes everything. A box can write those files, so a review
+records the selection's hash with the fork's generation (`<name>.sparse.json`), and `checkSparse` in
+forkctl refuses a merge whose selection differs from it, or changed since the merge began. Only a
+person replaces a different record: `coop fork review` shows the selection and what it leaves out
+(`SparseCheckout.LeftOut`, computed by Git in an empty scratch repository), and
+`coop fork merge --sparse-checkout <digest>` takes the one the review JSON showed. `--json` and the loop
+only add a first record; `--stat --json`, which the desktop app runs unattended, records nothing.
 With sparse checkout on, Git's merge writes over untracked and ignored files that it otherwise refuses
 to touch (seen on 2.39: unpack_trees turns the refusal into a warning), so `sparseOverwrites` refuses first.
-It asks `SparseCheckout.LeftOut`, which Git computes in an empty scratch repository.
 
 **The desktop app's counterpart** (`gui/src/git.rs`). The Rust app cannot call forkspace, so it
 lays out the same kind of view itself, in `app/` under the same root (`COOP_GITVIEW_ROOT` or
@@ -665,6 +666,7 @@ after relay selection and before launching the workload, with diagnostics on std
 
 ## Changelog
 
+- 2026-12-28 — Sparse merges: the record is per fork generation, and only a person accepts a changed selection.
 - 2026-12-28 — A merge honors the project's sparse checkout, as reviewed. It used to write every changed file.
 - 2026-12-28 — A view never finds the repository's Git LFS store. A command that writes files under one
   runs with `CheckoutEnv`, then `HydrateLFSFiles` writes the payloads. `VisitStatus` and `HasChanges`

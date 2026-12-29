@@ -42,7 +42,7 @@ func checkSparse(repo, name string, began forkspace.SparseCheckout) error {
 		return err
 	}
 	if recorded && reviewed.Sparse != now.ID() {
-		return sparseChanged(name, "The project's sparse checkout changed after fork "+name+" was reviewed", now)
+		return sparseChanged(name, sparseChangedSince(name), now)
 	}
 	if now.ID() != began.ID() {
 		return sparseChanged(name, "The project's sparse checkout changed during the merge", now)
@@ -72,34 +72,100 @@ func sparseChanged(name, headline string, now forkspace.SparseCheckout) error {
 			[2]string{"Then merge it:", "coop fork merge " + name})...)
 }
 
-// RecordReviewedSparse notes the project's sparse checkout for a review of fork name at commit head. A
-// record for that commit stays: only a review that shows the selection (reviewSparse) replaces it.
-func RecordReviewedSparse(repo, name, head string) {
-	if record, ok, err := forkspace.ReadReviewedSparse(repo, name); err == nil && ok && record.Head == head {
-		return
+// fullCheckout is the digest of a project without a sparse checkout, whose SparseCheckout.ID is empty.
+const fullCheckout = "full"
+
+func sparseDigest(sparse forkspace.SparseCheckout) string {
+	if !sparse.Active() {
+		return fullCheckout
 	}
+	return sparse.ID()
+}
+
+// acceptSparse records the selection that a person accepted for this merge, by the digest that the
+// review showed them (--sparse-checkout), as reviewed. The caller holds the fork's lifecycle lock.
+func acceptSparse(repo string, identity forkspace.Identity, name string, now forkspace.SparseCheckout, digest string) error {
+	if sparseDigest(now) != digest {
+		return sparseChanged(name, "The project's sparse checkout changed after it was shown", now)
+	}
+	return forkspace.WriteReviewedSparse(repo, name, forkspace.ReviewedSparse{Generation: identity.Generation, Sparse: now.ID()})
+}
+
+// RecordReviewedSparse notes the project's sparse checkout for a review that no person reads. One that
+// was recorded before stays: only a person accepts another selection (reviewSparse, acceptSparse), and
+// until then a merge stops.
+func RecordReviewedSparse(repo string, identity forkspace.Identity) {
+	name := identity.Name
 	sparse, err := forkspace.ReadSparseCheckout(context.Background(), repo)
 	if err == nil {
-		err = writeReviewedSparse(repo, name, head, sparse)
+		var reviewed forkspace.ReviewedSparse
+		var recorded bool
+		if reviewed, recorded, err = forkspace.ReadReviewedSparse(repo, name); recorded {
+			if reviewed.Sparse != sparse.ID() {
+				ui.Warn("%s. A merge stops until you accept it: coop fork review %s", sparseChangedSince(name), name)
+			}
+			return
+		}
+	}
+	if err == nil {
+		err = forkspace.WriteReviewedSparse(repo, name, forkspace.ReviewedSparse{Generation: identity.Generation, Sparse: sparse.ID()})
 	}
 	warnSparseRecord(name, err)
+}
+
+func sparseChangedSince(name string) string {
+	return "The project's sparse checkout changed after fork " + name + " was reviewed"
+}
+
+// sparseReview is what a review says of the project's sparse checkout.
+type sparseReview struct {
+	now     forkspace.SparseCheckout
+	changed bool     // another selection was recorded before
+	leftOut []string // files of the fork's change that a merge keeps out of the project's folder
+}
+
+// readSparseReview reads that for fork name, whose change is ref in reviewRepo.
+func readSparseReview(repo, name, reviewRepo, ref string) (review sparseReview, err error) {
+	ctx := context.Background()
+	if review.now, err = forkspace.ReadSparseCheckout(ctx, repo); err != nil {
+		return review, err
+	}
+	reviewed, recorded, err := forkspace.ReadReviewedSparse(repo, name)
+	if err != nil {
+		return review, err
+	}
+	review.changed = recorded && reviewed.Sparse != review.now.ID()
+	if !review.now.Active() {
+		return review, nil
+	}
+	out, err := forkspace.GitOutput(reviewRepo, "diff", "--no-renames", "--diff-filter=d", "--name-only", "-z", forkDiffRange(reviewRepo, ref), "--")
+	if err != nil {
+		return review, err
+	}
+	review.leftOut, err = review.now.LeftOut(ctx, strings.FieldsFunc(out, func(r rune) bool { return r == 0 }))
+	return review, err
 }
 
 // reviewSparse tells the person reading a review what the project's sparse checkout does to the merge,
-// and records that selection as reviewed.
-func reviewSparse(repo, name, head string) {
-	sparse, err := forkspace.ReadSparseCheckout(context.Background(), repo)
+// and records that selection as reviewed. identity is the fork's from when the review began.
+func reviewSparse(repo string, identity forkspace.Identity, name, reviewRepo, ref string) {
+	review, err := readSparseReview(repo, name, reviewRepo, ref)
 	if err == nil {
-		if sparse.Active() {
-			ui.Note("  Sparse checkout is on: a merge leaves the files it excludes out of the project's folder")
+		if review.changed {
+			ui.Warn("%s", sparseChangedSince(name))
 		}
-		err = writeReviewedSparse(repo, name, head, sparse)
+		switch {
+		case len(review.leftOut) > 0:
+			ui.Note("  Sparse checkout is on: a merge keeps %s out of the project's folder: %s",
+				ui.Count(len(review.leftOut), "changed file"), fileList(review.leftOut))
+		case review.now.Active():
+			ui.Note("  Sparse checkout is on: a merge writes every changed file to the project's folder")
+		case review.changed:
+			ui.Note("  Sparse checkout is off: a merge writes every changed file to the project's folder")
+		}
+		err = forkspace.WriteReviewedSparse(repo, name, forkspace.ReviewedSparse{Generation: identity.Generation, Sparse: review.now.ID()})
 	}
 	warnSparseRecord(name, err)
-}
-
-func writeReviewedSparse(repo, name, head string, sparse forkspace.SparseCheckout) error {
-	return forkspace.WriteReviewedSparse(repo, name, forkspace.ReviewedSparse{Head: head, Sparse: sparse.ID()})
 }
 
 func warnSparseRecord(name string, err error) {
