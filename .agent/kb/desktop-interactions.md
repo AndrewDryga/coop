@@ -875,7 +875,9 @@ Snapshot reads overlap task histories with registry lookups. Two readers
 at most fill a slice by queue index so missing logs cannot shift rows.
 Each watch worker hashes its document without the timestamp. Retain the
 digest between updates and send the original timestamp in the compact
-JSON line. Public one-shot status still uses indented JSON.
+JSON line. With `COOP_DESKTOP_BEAT=1` the desktop watch also prints `{"beat":true}` every half
+minute, and stops when no read has ended for ten minutes. `live::watch_lines` starts a watch again
+that is silent for three minutes after a beat. The public watch never prints it. Public one-shot status still uses indented JSON.
 A single-project desktop read also registers the checkout
 so adding an existing project brings it into the watch. Never start automatic
 builds from cached status.
@@ -1563,3 +1565,4 @@ live together in the options menu for leads and Codex helpers.
 - 2026-12-28 — the Timeline groups by state, fork or label (`Shell::timeline_by`, the Tasks header's second control; the board keeps its own grouping in `task_group`, and `board_by` is what the Board button returns to). `timeline::sets` turns the chart's tasks into `Line::Set` rows; a folded group draws all its tasks on one lane and stands in `bars` for each of them, so an arrow between two folded groups runs row to row. A group's row is a `ListStep::Set` on the board's cursor and Return folds it (`timeline_fold`). A task with two labels has a row under both: the second is not a keyboard step (`repeats`), because two equal steps would send Down from the second back to the row after the first. Shot hooks: `rows=label|state|forks|project`, `unfold=<group>`.
 - 2026-12-29 — idle polling: the day's runs follow the run list (`day_due`), the route follows `PF_ROUTE` notices, accounts slow down behind another app.
 - 2026-12-29 — `live::pressed` limits the commands of presses and forms; `VisitExecutions` can skip old records.
+- 2026-12-29 — the desktop status watch beats, and a silent one is started again.

@@ -163,6 +163,56 @@ func TestDesktopWatchActiveThenArchive(t *testing.T) {
 	watch.stop()
 }
 
+// The desktop app can tell a quiet watch from one that hangs: beats come while the watch works, and
+// stop when no read of a project ends. A watch that was not asked prints none.
+func TestDesktopWatchBeatsWhileItWorks(t *testing.T) {
+	repo := initRepo(t)
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	t.Setenv("COOP_DESKTOP_BEAT", "1")
+	a := &app{cfg: freshConfig(t), rt: runtime.Runtime{Name: fakeRuntimeScript(t, "", "")}, rtSet: true, desktopStatus: true}
+	a.cfg.RepoOverride = repo
+	watch := startStatusWatch(t, a, func() []string { return []string{repo} })
+	beats, docs := 0, 0
+	for beats < 3 || docs < 1 {
+		if watch.next() == statusBeat {
+			beats++
+		} else {
+			docs++
+		}
+	}
+	if docs != 1 {
+		t.Errorf("%d documents with nothing changed, want 1", docs)
+	}
+	watch.cancel()
+	if err := <-watch.watched; err != nil {
+		t.Fatal(err)
+	}
+	watch.restore()
+
+	// Every read waits for a Git that never answers.
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte("#!/bin/sh\nexec sleep 60\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	hung := startStatusWatchEvery(t, a, func() []string { return []string{repo} }, 5*time.Millisecond)
+	for beats = 0; ; beats++ {
+		select {
+		case line := <-hung.lines:
+			if line != statusBeat {
+				t.Fatalf("a watch whose Git hangs printed %s", line)
+			}
+			continue
+		case <-time.After(2 * time.Second):
+		}
+		break
+	}
+	if want := statusJamTicks / statusBeatTicks; beats < 1 || beats > want+1 {
+		t.Errorf("%d beats before a jam was told, want at most %d", beats, want+1)
+	}
+	hung.cancel()
+}
+
 func TestStatusWatchPrintsOnChange(t *testing.T) {
 	repo := initRepo(t)
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
@@ -223,6 +273,11 @@ type statusWatch struct {
 
 func startStatusWatch(t *testing.T, a *app, projects func() []string) *statusWatch {
 	t.Helper()
+	return startStatusWatchEvery(t, a, projects, 50*time.Millisecond)
+}
+
+func startStatusWatchEvery(t *testing.T, a *app, projects func() []string, every time.Duration) *statusWatch {
+	t.Helper()
 	reader, writer, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)
@@ -249,7 +304,7 @@ func startStatusWatch(t *testing.T, a *app, projects func() []string) *statusWat
 			default:
 			}
 			return projects()
-		}, 50*time.Millisecond)
+		}, every)
 		if err == nil && code != 0 {
 			err = fmt.Errorf("exit code %d", code)
 		}

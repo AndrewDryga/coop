@@ -435,6 +435,19 @@ func statusDigest(doc statusJSON) ([]byte, error) {
 // statusRelist is how many ticks pass between two readings of the project list.
 const statusRelist = 5
 
+const (
+	// statusBeat is the line a watch prints for the desktop app when it asks (COOP_DESKTOP_BEAT):
+	// a watch with nothing new is silent for hours, and so is one that hangs. The public watch
+	// never prints it.
+	statusBeat = `{"beat":true}`
+	// statusBeatTicks is how many ticks pass between two beats: half a minute.
+	statusBeatTicks = 15
+	// statusJamTicks is how many ticks reads may be under way with none of them ending before the
+	// beats stop, ten minutes: the tick goes on when every reader waits for a disk or a Git that
+	// does not answer, and no project's line would come any more.
+	statusJamTicks = 300
+)
+
 // watchStatus prints each project's status as one line, then again each time it changes, until ctx
 // ends or the reader goes away. Each line is one project's whole document, so a reader that missed
 // one loses nothing. projects is asked again every few ticks: with --all-projects a project Coop is
@@ -452,6 +465,8 @@ func (a *app) watchStatus(ctx context.Context, projects func() []string, every t
 	done := make(chan statusRead)
 	slots := make(chan struct{}, statusReaders)
 	var repos []string
+	beat := a.desktopStatus && os.Getenv("COOP_DESKTOP_BEAT") == "1"
+	jam := 0 // ticks since a read ended, while one is under way
 	tick := time.NewTimer(0)
 	defer tick.Stop()
 	for ticks := 0; ; {
@@ -459,6 +474,7 @@ func (a *app) watchStatus(ctx context.Context, projects func() []string, every t
 		case <-ctx.Done():
 			return 0, nil
 		case read := <-done:
+			jam = 0
 			w := watched[read.repo]
 			if w != read.watch {
 				continue // it left the list while it was read
@@ -476,6 +492,12 @@ func (a *app) watchStatus(ctx context.Context, projects func() []string, every t
 				return 1, err
 			}
 		case <-tick.C:
+			// Before the tick's own work, which looks into every project's folder and can hang.
+			if beat && ticks%statusBeatTicks == 0 && jam < statusJamTicks {
+				if _, err := fmt.Println(statusBeat); errors.Is(err, syscall.EPIPE) {
+					return 0, nil
+				}
+			}
 			relisted := ticks%statusRelist == 0
 			relist := func() {
 				repos = projects()
@@ -489,6 +511,8 @@ func (a *app) watchStatus(ctx context.Context, projects func() []string, every t
 				relist()
 			}
 			ticks++
+			jam++
+			reading := false
 			var due []string
 			for _, repo := range repos {
 				w := watched[repo]
@@ -497,6 +521,7 @@ func (a *app) watchStatus(ctx context.Context, projects func() []string, every t
 					watched[repo] = w
 				}
 				if w.reading {
+					reading = true
 					continue
 				}
 				if time.Since(w.readAt) < w.reread() {
@@ -506,6 +531,9 @@ func (a *app) watchStatus(ctx context.Context, projects func() []string, every t
 					}
 				}
 				due = append(due, repo)
+			}
+			if !reading {
+				jam = 0
 			}
 			// A folder that was removed moves its stamps too: the list is read again before
 			// anything is, so a project that is gone leaves without a line.

@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -6421,6 +6421,38 @@ fn signal_loop_with(coop: &Path, dir: &str, signal: i32) -> Option<bool> {
     Some(pid.and_then(|pid| i32::try_from(pid).ok()).is_some_and(|pid| pid > 0 && unsafe { libc::kill(pid, signal) } == 0))
 }
 
+/// What a watch prints every half minute while it works, when `COOP_DESKTOP_BEAT` asks for it: one
+/// with nothing new is silent for hours, and so is one that hangs.
+const BEAT: &str = r#"{"beat":true}"#;
+/// How long a watch may print nothing, no beat either, before it is started again.
+const WATCH_SILENT: Duration = Duration::from_secs(180);
+
+/// Hands each line of a status watch to `each` until it ends, or prints nothing for `silent` after
+/// its first beat, and then ends it. A coop that never prints a beat is waited for as before.
+fn watch_lines(mut child: Child, silent: Duration, mut each: impl FnMut(&str)) {
+    if let Some(out) = child.stdout.take() {
+        // One line waits at most, so a large status is held by coop's pipe and not by this queue.
+        let (send, lines) = std::sync::mpsc::sync_channel(1);
+        std::thread::spawn(move || {
+            for line in printed_lines(out) {
+                if send.send(line).is_err() {
+                    break;
+                }
+            }
+        });
+        let mut beats = false;
+        while let Some(line) = if beats { lines.recv_timeout(silent).ok() } else { lines.recv().ok() } {
+            if line == BEAT {
+                beats = true;
+            } else {
+                each(&line);
+            }
+        }
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
 /// Follows every project coop was run in through one `coop status --watch --all-projects`:
 /// each line is one project's state, printed when that project changed. The projects it names
 /// are the window's list.
@@ -6430,6 +6462,7 @@ fn follow_all(live: Arc<Live>) {
         let child = Command::new(find("coop"))
             .args([STATUS, "--json", "--watch", "--all-projects"])
             .env("COOP_DESKTOP_PROGRESSIVE", "1")
+            .env("COOP_DESKTOP_BEAT", "1")
             .current_dir(std::env::var("HOME").unwrap_or_else(|_| "/".into()))
             .env("PATH", child_path())
             .env("NO_COLOR", "1")
@@ -6437,34 +6470,30 @@ fn follow_all(live: Arc<Live>) {
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn();
-        if let Ok(mut child) = child {
+        if let Ok(child) = child {
             // The first lines are every project, the one used last first; later ones join.
             let (mut seen, started) = (Vec::new(), Instant::now());
-            if let Some(out) = child.stdout.take() {
-                for line in printed_lines(out) {
-                    let Ok(doc) = serde_json::from_str::<Value>(&line) else { continue };
-                    let path = text(&doc, "project");
-                    if !is_project(&path) || !apply_document(&live, &path, &line, doc, true) {
-                        continue;
-                    }
-                    // Discovery starts a watcher which immediately consumes the cache.
-                    if !seen.contains(&path) {
-                        joined(&mut seen, path.clone(), started.elapsed() > Duration::from_secs(10));
-                        let known = seen.clone();
-                        let _ = std::fs::write(&list, known.join("\n"));
-                        live.update_aux(|parts| {
-                            // In coop's order; one from the last start that coop has not
-                            // named yet keeps its place after them.
-                            let rest: Vec<String> = parts.known_paths.iter().filter(|p| !known.contains(p)).cloned().collect();
-                            parts.known_paths = known.into_iter().chain(rest).collect();
-                            parts.note("projects", None);
-                        });
-                        live.shared.relist.store(true, Ordering::Relaxed);
-                    }
+            watch_lines(child, WATCH_SILENT, |line| {
+                let Ok(doc) = serde_json::from_str::<Value>(line) else { return };
+                let path = text(&doc, "project");
+                if !is_project(&path) || !apply_document(&live, &path, line, doc, true) {
+                    return;
                 }
-            }
-            let _ = child.kill();
-            let _ = child.wait();
+                // Discovery starts a watcher which immediately consumes the cache.
+                if !seen.contains(&path) {
+                    joined(&mut seen, path.clone(), started.elapsed() > Duration::from_secs(10));
+                    let known = seen.clone();
+                    let _ = std::fs::write(&list, known.join("\n"));
+                    live.update_aux(|parts| {
+                        // In coop's order; one from the last start that coop has not
+                        // named yet keeps its place after them.
+                        let rest: Vec<String> = parts.known_paths.iter().filter(|p| !known.contains(p)).cloned().collect();
+                        parts.known_paths = known.into_iter().chain(rest).collect();
+                        parts.note("projects", None);
+                    });
+                    live.shared.relist.store(true, Ordering::Relaxed);
+                }
+            });
         }
         live.update_aux(|parts| parts.note("projects", Some("Project updates stopped. Retrying…".into())));
         std::thread::sleep(Duration::from_secs(3));
@@ -6779,6 +6808,7 @@ fn watch_project(live: Arc<Live>, path: String, active: Arc<AtomicBool>) {
         let child = Command::new(find("coop"))
             .args([STATUS, "--json", "--watch"])
             .env("COOP_DESKTOP_PROGRESSIVE", "1")
+            .env("COOP_DESKTOP_BEAT", "1")
             .current_dir(&path)
             .env("PATH", child_path())
             .env("NO_COLOR", "1")
@@ -6786,14 +6816,10 @@ fn watch_project(live: Arc<Live>, path: String, active: Arc<AtomicBool>) {
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn();
-        if let Ok(mut child) = child {
-            if let Some(out) = child.stdout.take() {
-                for line in printed_lines(out) {
-                    apply_status(&live, &path, &line, true);
-                }
-            }
-            let _ = child.kill();
-            let _ = child.wait();
+        if let Ok(child) = child {
+            watch_lines(child, WATCH_SILENT, |line| {
+                apply_status(&live, &path, line, true);
+            });
         }
         status_interrupted(&live, &path);
         std::thread::sleep(Duration::from_secs(3));
@@ -10323,6 +10349,22 @@ mod tests {
         for long in ["fork merge x", "fork rework x", "fork rm x", "build", "up", "login codex", "loop"] {
             assert!(limit(long) > limit("fork review x"), "{long}");
         }
+    }
+
+    #[test]
+    fn a_silent_watch_is_ended_only_after_it_beat() {
+        let watch = |script: &str| {
+            let child = Command::new("/bin/sh").args(["-c", script]).stdin(Stdio::null()).stdout(Stdio::piped()).spawn().unwrap();
+            let (mut lines, asked) = (Vec::new(), Instant::now());
+            watch_lines(child, Duration::from_secs(2), |line| lines.push(line.to_string()));
+            (lines, asked.elapsed())
+        };
+        let (lines, took) = watch(&format!("echo '{BEAT}'; echo one; exec sleep 30"));
+        assert!(lines == ["one"] && took < Duration::from_secs(15), "{lines:?} after {took:?}");
+        // A coop that knows no beat is quiet for as long as nothing changes.
+        assert_eq!(watch("echo one; sleep 3; echo two").0, ["one", "two"]);
+        // Beats alone keep a watch with nothing new.
+        assert_eq!(watch(&format!("for i in 1 2 3 4 5 6; do echo '{BEAT}'; sleep .4; done; echo two")).0, ["two"]);
     }
 
     #[test]
