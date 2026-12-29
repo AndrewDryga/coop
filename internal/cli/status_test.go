@@ -827,6 +827,14 @@ func TestStatusClosingLogContinuesFromTheLastHead(t *testing.T) {
 	if got, want := statusClosingLog(repo), whole(); !slices.Equal(got.order, []string{"fifth", "second", "side", "first"}) || !reflect.DeepEqual(got, want) {
 		t.Errorf("after a reset = %+v, the whole history = %+v", got, want)
 	}
+	commit(6, "skewed")
+	if got, want := statusClosingLog(repo), whole(); !reflect.DeepEqual(got, want) {
+		t.Errorf("after a clock change = %v, fresh = %v", got.order, want.order)
+	}
+	git(t, repo, "commit", "-q", "--allow-empty", "-m", "No task")
+	if got, want := statusClosingLog(repo), whole(); !reflect.DeepEqual(got, want) {
+		t.Errorf("after an unrelated commit = %v, fresh = %v", got.order, want.order)
+	}
 }
 
 // A slow search of the history is kept on disk, so the next process reads only the commits since.

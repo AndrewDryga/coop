@@ -64,13 +64,11 @@ type closingAt struct {
 	records []closingRecord // what the rest is built from, newest first
 }
 
-// closingRecord is one trailer commit as git log listed it. committed orders the commits a new HEAD
-// adds among those already read: a merge can bring in commits older than some of them.
+// closingRecord is one trailer commit as git log listed it.
 type closingRecord struct {
-	Commit    tasks.ClosingCommit `json:"commit"`
-	IDs       []string            `json:"ids"`
-	Written   time.Time           `json:"written"`
-	Committed time.Time           `json:"committed"`
+	Commit  tasks.ClosingCommit `json:"commit"`
+	IDs     []string            `json:"ids"`
+	Written time.Time           `json:"written"`
 }
 
 // savedClosingLog is a closing log kept on disk between processes. A repository with few closing
@@ -84,7 +82,7 @@ type savedClosingLog struct {
 }
 
 const (
-	savedClosingVersion = 1
+	savedClosingVersion = 2
 	maxSavedClosing     = 4 << 20
 )
 
@@ -231,15 +229,22 @@ func countClosingLines(repo string, log closingAt, ids []string) {
 
 // readClosingLog lists the newest closingCommitScan commits with a Coop-Task trailer reachable from
 // head, by the task ids their trailers name. The limit counts matches, so git walks the whole history
-// where few commits match. When head descends from the HEAD of known, the log read before it, only
-// the commits since are read.
+// where few commits match. Reuse the previous suffix on a linear extension.
 func readClosingLog(repo, head string, known closingAt) (closingAt, error) {
 	args := []string{"log", "-n", strconv.Itoa(closingCommitScan), "--grep=^Coop-Task: ",
-		"--format=%H%x1f%s%x1f%(trailers:key=Coop-Task,valueonly,separator=%x1d)%x1f%at%x1f%ct%x1e", head}
+		"--format=%H%x1f%s%x1f%(trailers:key=Coop-Task,valueonly,separator=%x1d)%x1f%at%x1e", head}
+	// A merge can interleave old and new history. Only Git knows that
+	// order: even a parent can have a later timestamp than its child.
 	if known.head != "" && forkspace.GitOut(repo, "merge-base", known.head, head) == known.head {
-		args = append(args, "^"+known.head)
+		merges, err := forkspace.GitOutErr(repo, "rev-list", "--merges", "-1", head, "^"+known.head)
+		if err != nil || merges != "" {
+			known = closingAt{}
+		}
 	} else {
 		known = closingAt{}
+	}
+	if known.head != "" {
+		args = append(args, "^"+known.head)
 	}
 	out, err := forkspace.GitOutErr(repo, args...)
 	if err != nil {
@@ -248,7 +253,6 @@ func readClosingLog(repo, head string, known closingAt) (closingAt, error) {
 	records := parseClosingLog(out)
 	if len(known.records) != 0 {
 		records = append(records, known.records...)
-		slices.SortStableFunc(records, func(a, b closingRecord) int { return b.Committed.Compare(a.Committed) })
 		records = records[:min(closingCommitScan, len(records))]
 	}
 	return newClosingLog(head, records), nil
@@ -326,20 +330,17 @@ func saveClosingLog(repo string, log closingAt) bool {
 	return true
 }
 
-// parseClosingLog reads readClosingLog's format: commit, subject, task ids, author and commit time.
+// parseClosingLog reads the commit, subject, task ids and author time.
 func parseClosingLog(out string) []closingRecord {
 	var records []closingRecord
 	for raw := range strings.SplitSeq(out, "\x1e") {
 		fields := strings.Split(strings.TrimSpace(raw), "\x1f")
-		if len(fields) != 5 {
+		if len(fields) != 4 {
 			continue
 		}
 		record := closingRecord{Commit: tasks.ClosingCommit{SHA: fields[0], Subject: fields[1]}}
 		if seconds, err := strconv.ParseInt(fields[3], 10, 64); err == nil {
 			record.Written = time.Unix(seconds, 0)
-		}
-		if seconds, err := strconv.ParseInt(fields[4], 10, 64); err == nil {
-			record.Committed = time.Unix(seconds, 0)
 		}
 		for id := range strings.SplitSeq(fields[2], "\x1d") {
 			if id = strings.TrimSpace(id); id != "" {

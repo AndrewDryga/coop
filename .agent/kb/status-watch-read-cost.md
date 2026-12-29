@@ -59,8 +59,9 @@ the problem `cost: more than 4096 files in .agent/runs, not counted`.
 
 The closing-commit log is read ahead, beside the task read, and read again at HEAD after the task
 states, so a task committed and marked done during one read still lists its commit; an unchanged
-HEAD makes the second read one `git rev-parse`. A new HEAD that descends from the last one reads only
-the commits it adds (`readClosingLog`): the search limits matches, not commits walked, so a first
+HEAD makes the second read one `git rev-parse`. A linear extension reads only
+the commits it adds (`readClosingLog`). Merges need Git's traversal order again.
+The search limits matches, so a first
 read takes over a second at 300,000 commits.
 
 The closing-commit line counts read `git log --numstat` in up to eight calls side by side
@@ -97,6 +98,8 @@ The watch reads the list again before it reads a project whose stamp moved. With
 removed folder moves its stamps and gets one broken line before it leaves.
 
 ## Changelog
+
+- 2026-12-29 — Keep Git's order across skewed clocks and merges in the saved closing log.
 
 - 2026-12-29 - `branch.head`, which the desktop app follows (task 2026-12-29-a-worktree-s-unmerged-count-stays-old-after-main)
 - 2026-12-28 — the project record is written by `box.RememberProject`.
