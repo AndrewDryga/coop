@@ -495,7 +495,7 @@ func TestLoadBoxPrivate(t *testing.T) {
 		t.Fatalf("private = %q, want %q", p.Box.Private, want)
 	}
 	tooMany := "box:\n  private:\n"
-	for i := 0; i <= maxPrivateFolders; i++ {
+	for i := 0; i <= MaxPrivateFolders; i++ {
 		tooMany += fmt.Sprintf("    - f%d\n", i)
 	}
 	for body, want := range map[string]string{

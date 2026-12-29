@@ -211,7 +211,7 @@ func (m *mirror) folder(rel string, depth int, whole bool) error {
 			if whole && state {
 				continue // a task's file
 			}
-			if whole || depth == 0 || (depth == 1 && detectorReads(name)) {
+			if whole || depth == 0 || (depth == 1 && detectorReads(name)) || marksBuildFolder(name) {
 				if err := m.file(child, info); err != nil {
 					return err
 				}

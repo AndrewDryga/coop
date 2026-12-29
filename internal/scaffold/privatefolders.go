@@ -3,7 +3,9 @@ package scaffold
 import (
 	"context"
 	"os"
+	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -12,47 +14,93 @@ import (
 	"github.com/AndrewDryga/coop/internal/shadowpath"
 )
 
-// buildFolders are the folders a language's own tools write at the project's root that work in a box
-// only as a private folder (box.private). The names are fixed here: none comes from the project.
+// buildFolders are the folders a language's own tools write beside its manifest that work in a box
+// only as a private folder (box.private).
 var buildFolders = []struct{ name, lang, why string }{
 	{".venv", "python", "A box cannot create a dot folder that Git ignores, so python3 -m venv .venv ends with Permission denied."},
 	{"target", "rust", "Cargo hard-links the programs it builds, and co:op cannot copy a hard-linked file back to your checkout, so cargo build in a box ends with an error."},
 }
 
-// markedAs reports a file at repo's root that implies lang. A .tool-versions line alone does not: the
-// language's own tools then write elsewhere.
-func markedAs(repo, lang string) bool {
-	var markers []string
+// languageMarkers are the files that imply lang. A .tool-versions line does not: the language's own
+// tools then write elsewhere.
+func languageMarkers(lang string) []string {
 	for _, st := range knownStacks {
 		if st.lang == lang {
-			markers = st.markers
+			return st.markers
 		}
 	}
 	for _, l := range otherLanguages {
 		if l.lang == lang {
-			markers = l.markers
+			return l.markers
 		}
 	}
-	return slices.ContainsFunc(markers, func(name string) bool { return regularFile(repo, name) })
+	return nil
+}
+
+// marksBuildFolder reports whether a file of this name implies a language with a build folder.
+func marksBuildFolder(name string) bool {
+	return slices.ContainsFunc(buildFolders, func(folder struct{ name, lang, why string }) bool {
+		return slices.Contains(languageMarkers(folder.lang), name)
+	})
+}
+
+// plainFolder is a folder path that reads the same in project.yaml, in a sentence and in a command. A
+// box can name a folder, so setup lists no other.
+var plainFolder = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]*(/[A-Za-z0-9_][A-Za-z0-9._-]*)*$`)
+
+// languageRoots are the folders of repo where lang's tools write: "" when its root has one of the
+// markers, else every folder below that has one and no folder above it does. A Cargo workspace and
+// most Python projects build at the top one, for their members too. manifests are repo-relative.
+func languageRoots(repo, lang string, manifests []string) []string {
+	markers := languageMarkers(lang)
+	if slices.ContainsFunc(markers, func(name string) bool { return regularFile(repo, name) }) {
+		return []string{""}
+	}
+	var dirs, roots []string
+	for _, manifest := range manifests {
+		if slices.Contains(markers, path.Base(manifest)) {
+			dirs = append(dirs, path.Dir(manifest))
+		}
+	}
+	slices.Sort(dirs) // a folder comes before the ones inside it
+	for _, dir := range slices.Compact(dirs) {
+		inside := slices.ContainsFunc(roots, func(root string) bool { return strings.HasPrefix(dir, root+"/") })
+		// A test's sample project is input, and one repository can hold hundreds.
+		sample := slices.ContainsFunc(strings.Split(dir, "/"), func(name string) bool { return name == "testdata" || name == "fixtures" })
+		if !inside && !sample && plainFolder.MatchString(dir) {
+			roots = append(roots, dir)
+		}
+	}
+	return roots
 }
 
 // privateFolderCandidates are the build folders this project's box needs private and a launch accepts
 // so. A folder whose name is a link or a file, or that is hidden from the box, is left out: listing it
-// would stop every box.
+// would stop every box. When there are more than project.yaml takes, only those at the root are listed.
 func privateFolderCandidates(repo string) []string {
-	var out []string
+	folders, err := SurveyFolders(repo)
+	if err != nil {
+		folders.Manifests = nil // setup itself reports a folder that changed during the walk
+	}
+	var out, atRoot []string
 	hidden := shadowpath.NewDecider(repo)
 	for _, folder := range buildFolders {
-		if !markedAs(repo, folder.lang) {
-			continue
+		for _, dir := range languageRoots(repo, folder.lang, folders.Manifests) {
+			name := path.Join(dir, folder.name)
+			if info, err := os.Lstat(filepath.Join(repo, filepath.FromSlash(name))); err == nil && !info.IsDir() || err != nil && !os.IsNotExist(err) {
+				continue
+			}
+			if secret, err := hidden(name); secret || err != nil {
+				continue
+			}
+			out = append(out, name)
+			if dir == "" {
+				atRoot = append(atRoot, name)
+			}
 		}
-		if info, err := os.Lstat(filepath.Join(repo, folder.name)); err == nil && !info.IsDir() || err != nil && !os.IsNotExist(err) {
-			continue
-		}
-		if secret, err := hidden(folder.name); secret || err != nil {
-			continue
-		}
-		out = append(out, folder.name)
+	}
+	if len(out) > project.MaxPrivateFolders {
+		return atRoot
 	}
 	return out
 }
@@ -121,18 +169,19 @@ func PrivateFolderNotices(repo string) []Notice {
 	if err != nil {
 		return nil // Git's own trouble, which setup and every launch report
 	}
-	// A listed folder inside this one, such as target/debug, is the project's own choice, and
-	// project.yaml refuses both.
+	// A listed folder inside this one, such as target/debug, or around it is the project's own choice,
+	// and project.yaml refuses both.
 	listed := func(folder string) bool {
+		folder = strings.ToLower(folder) + "/"
 		return slices.ContainsFunc(pj.Box.Private, func(have string) bool {
-			root, _, _ := strings.Cut(have, "/")
-			return strings.EqualFold(root, folder)
+			have = strings.ToLower(have) + "/"
+			return strings.HasPrefix(have, folder) || strings.HasPrefix(folder, have)
 		})
 	}
 	why := func(folders []string) string {
 		var out []string
 		for _, folder := range buildFolders {
-			if slices.Contains(folders, folder.name) {
+			if slices.ContainsFunc(folders, func(name string) bool { return path.Base(name) == folder.name }) {
 				out = append(out, folder.why)
 			}
 		}
@@ -147,10 +196,14 @@ func PrivateFolderNotices(repo string) []Notice {
 		})
 	}
 	missing := slices.DeleteFunc(needed, listed)
-	if len(missing) == 0 {
-		return notices
+	if len(missing) == 0 || len(missing)+len(pj.Box.Private) > project.MaxPrivateFolders {
+		return notices // project.yaml refuses a longer list
 	}
-	names := strings.Join(missing, " and ")
+	last := len(missing) - 1
+	names := missing[last]
+	if last > 0 {
+		names = strings.Join(missing[:last], ", ") + " and " + names
+	}
 	headline := "The box needs a private " + names + " folder"
 	if len(missing) > 1 {
 		headline = "The box needs private " + names + " folders"

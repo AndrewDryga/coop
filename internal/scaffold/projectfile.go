@@ -110,6 +110,8 @@ type Folders struct {
 	Subprojects []string // see DetectSubprojects
 	// ToolVersions are the .tool-versions files below the root.
 	ToolVersions []string
+	// Manifests are the files below the root that imply a language with a build folder (buildFolders).
+	Manifests []string
 }
 
 // SurveyFolders is the walk DetectSubprojects describes.
@@ -130,6 +132,9 @@ func SurveyFolders(repo string) (Folders, error) {
 		for _, e := range entries {
 			if e.Name() == ".tool-versions" && rel != "" && e.Type().IsRegular() {
 				found.ToolVersions = append(found.ToolVersions, path.Join(rel, e.Name()))
+			}
+			if rel != "" && e.Type().IsRegular() && marksBuildFolder(e.Name()) {
+				found.Manifests = append(found.Manifests, path.Join(rel, e.Name()))
 			}
 			if !e.IsDir() || strings.HasPrefix(e.Name(), ".") || subprojectSkipDirs[e.Name()] {
 				continue
@@ -160,6 +165,7 @@ func SurveyFolders(repo string) (Folders, error) {
 	}
 	sort.Strings(found.Subprojects)
 	sort.Strings(found.ToolVersions)
+	sort.Strings(found.Manifests)
 	return found, nil
 }
 

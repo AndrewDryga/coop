@@ -753,7 +753,7 @@ func isEnvNameStart(c byte) bool {
 
 // Bounds on box.private: each folder is one volume and one mount in every box of the checkout.
 const (
-	maxPrivateFolders     = 16
+	MaxPrivateFolders     = 16
 	maxPrivateFolderBytes = 1024
 )
 
@@ -763,8 +763,8 @@ const (
 // or inside another. Names are compared ignoring letter case, as a Mac's disk does. Whether the
 // folder is a link or a file is a fact of the disk, checked at launch.
 func NormalizePrivate(folders []string) error {
-	if len(folders) > maxPrivateFolders {
-		return fmt.Errorf("%s: box.private lists more than %d folders", File, maxPrivateFolders)
+	if len(folders) > MaxPrivateFolders {
+		return fmt.Errorf("%s: box.private lists more than %d folders", File, MaxPrivateFolders)
 	}
 	for i, folder := range folders {
 		clean := path.Clean(folder)

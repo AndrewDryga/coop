@@ -1,6 +1,7 @@
 package scaffold
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -10,6 +11,14 @@ import (
 	"github.com/AndrewDryga/coop/internal/project"
 	"github.com/AndrewDryga/coop/internal/testutil/gitrepo"
 )
+
+func manyCrates(n int) map[string]string {
+	files := map[string]string{}
+	for i := range n {
+		files[fmt.Sprintf("crate%02d/Cargo.toml", i)] = ""
+	}
+	return files
+}
 
 // A project whose tools write a folder no box can share gets it as a private folder from setup, so the
 // first build in a box works. A folder a launch would refuse to mount over is never listed.
@@ -27,13 +36,25 @@ func TestInitListsBuildFoldersAsPrivate(t *testing.T) {
 		"no known language":          {map[string]string{"README.md": ""}, nil},
 		"a linked folder":            {map[string]string{"Cargo.toml": "", "target": "->/tmp"}, nil},
 		"a file in its place":        {map[string]string{"Cargo.toml": "", "target": "x"}, nil},
+		"below the root":             {map[string]string{"package.json": "", "api/Cargo.toml": "", "ml/jobs/pyproject.toml": ""}, []string{"ml/jobs/.venv", "api/target"}},
+		"a workspace below the root": {map[string]string{"api/Cargo.toml": "", "api/crates/core/Cargo.toml": "", "worker/Cargo.toml": ""}, []string{"api/target", "worker/target"}},
+		"a member of the root":       {map[string]string{"Cargo.toml": "", "api/Cargo.toml": ""}, []string{"target"}},
+		"a linked folder below":      {map[string]string{"api/Cargo.toml": "", "api/target": "->/tmp"}, nil},
+		"a dependency's own":         {map[string]string{"node_modules/x/Cargo.toml": "", ".cache/Cargo.toml": ""}, nil},
+		"a test's sample project":    {map[string]string{"testdata/a/Cargo.toml": "", "api/fixtures/setup.py": ""}, nil},
+		"a name YAML would misread":  {map[string]string{"a, b/Cargo.toml": "", "-x/setup.py": ""}, nil},
+		"more than the file takes":   {manyCrates(project.MaxPrivateFolders + 1), nil},
+		"as many as the file takes":  {manyCrates(2), []string{"crate00/target", "crate01/target"}},
 		"hidden by .coopignore":      {map[string]string{"Cargo.toml": "", ".coopignore": "target/\n"}, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			repo := t.TempDir()
 			for rel, body := range tc.files {
 				path := filepath.Join(repo, rel)
-				var err error
+				err := os.MkdirAll(filepath.Dir(path), 0o755)
+				if err != nil {
+					t.Fatal(err)
+				}
 				if target, link := strings.CutPrefix(body, "->"); link {
 					err = os.Symlink(target, path)
 				} else if body == "/" {
@@ -73,6 +94,25 @@ func TestPrivateFolderNotices(t *testing.T) {
 	if got := PrivateFolderNotices(repo); len(got) != 1 || got[0].Headline != "The box needs private .venv and target folders" ||
 		got[0].Action != "Add private: [.venv, target] under box in .agent/project.yaml." {
 		t.Errorf("two folders missing: %+v", got)
+	}
+	write(t, repo, "api/Cargo.toml", "") // the root's own Cargo.toml comes first
+	if err := os.Remove(filepath.Join(repo, "Cargo.toml")); err != nil {
+		t.Fatal(err)
+	}
+	for private, want := range map[string]string{
+		"[.venv]":                   "Add api/target to box.private in .agent/project.yaml.",
+		"[.venv, api]":              "",
+		"[.venv, API/Target/debug]": "",
+		"[.venv, a, b, c, d, e, f, g, h, i, j, k, l, m, n, o]": "", // full
+	} {
+		write(t, repo, project.File, "box:\n  private: "+private+"\n")
+		got := ""
+		for _, notice := range PrivateFolderNotices(repo) {
+			got += notice.Action
+		}
+		if got != want {
+			t.Errorf("private %s: action = %q, want %q", private, got, want)
+		}
 	}
 	const box = "box:\n  egress: filtered\n"
 	for name, tc := range map[string]struct {
@@ -134,5 +174,17 @@ func TestInitLeavesATrackedBuildFolderShared(t *testing.T) {
 	git("rm", "-r", "-q", "--cached", "target")
 	if got := PrivateFolderNotices(repo); len(got) != 1 || !strings.HasPrefix(got[0].Action, "Add private: [target]") {
 		t.Errorf("after git rm --cached: %+v", got)
+	}
+}
+
+// The preview runs setup on a copy of the project, which must hold the files that decide the list.
+func TestPreviewListsBuildFoldersBelowTheRoot(t *testing.T) {
+	repo, mirror := t.TempDir(), t.TempDir()
+	write(t, repo, "services/api/Cargo.toml", "")
+	if err := Mirror(repo, mirror); err != nil {
+		t.Fatal(err)
+	}
+	if got := privateFolderCandidates(mirror); !slices.Equal(got, []string{"services/api/target"}) {
+		t.Errorf("the copy lists %v, want services/api/target", got)
 	}
 }
