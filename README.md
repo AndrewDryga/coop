@@ -115,18 +115,18 @@ ask it to find out why a CSV export failed, write up a task and delegate the fix
 Start with Overview to see which agents are running and what needs your attention.
 These screenshots show the Mac app with sample projects. Click any image to see it full size.
 
-[![Overview showing a network approval, a sign-in request, task questions and a fork ready to merge alongside running agents and account limits](.github/assets/overview-2efb73e1638c.png)](.github/assets/overview-2efb73e1638c.png)
+[![Overview showing a network approval, a sign-in request, task questions and a fork ready to merge alongside running agents and account limits](.github/assets/overview-82942e91d7ad.png)](.github/assets/overview-82942e91d7ad.png)
 
 | [![Task board with the search indexing task open beside its progress, fork and agent conversation](.github/assets/tasks-86ac1b0cc925.png)](.github/assets/tasks-86ac1b0cc925.png) | [![Needs you with an approval, a sign-in request, questions, fork reviews and unsigned commits](.github/assets/needs-you-c86fbe63e49f.png)](.github/assets/needs-you-c86fbe63e49f.png) |
 | --- | --- |
 | **Tasks** · Check progress and chat with an agent in the task panel. | **Needs you** · Answer questions, approve access and sign commits. |
-| [![Tasks open to Screens with before and after images from two completed tasks](.github/assets/screens-c52e057dd626.png)](.github/assets/screens-c52e057dd626.png) | [![A link preview before and after a change, with differences outlined side by side](.github/assets/compare-2ba54448f23f.png)](.github/assets/compare-2ba54448f23f.png) |
+| [![Tasks open to Screens with before and after images from two completed tasks](.github/assets/screens-cf7328d86d0f.png)](.github/assets/screens-cf7328d86d0f.png) | [![A link preview before and after a change, with differences outlined side by side](.github/assets/compare-2ba54448f23f.png)](.github/assets/compare-2ba54448f23f.png) |
 | **Screens** · Review before-and-after screenshots from completed tasks. | **Compare** · Step through the highlighted changes and comment on a detail. |
 | [![Fork summary with steps to try the change and three reviewed tasks](.github/assets/fork-257685aec287.png)](.github/assets/fork-257685aec287.png) | [![Three unsigned commits above a Super Agent conversation about which forks can merge](.github/assets/branch-181136bd93d3.png)](.github/assets/branch-181136bd93d3.png) |
 | **Review** · Read the agent's summary and check the changes before merging. | **Git** · See which commits are still local, sign them and push when you're ready. |
 | [![A preset with a lead agent, three helpers and a fallback model](.github/assets/loadout-1061b2f5514e.png)](.github/assets/loadout-1061b2f5514e.png) | [![Claude and Codex accounts with usage limits and reset times](.github/assets/accounts-fae5bd992f45.png)](.github/assets/accounts-fae5bd992f45.png) |
 | **Loadout** · Choose the presets, skills, MCP servers, secrets and SSH keys your agents can use. | **Accounts** · Compare usage limits and reset times for each account. |
-| [![Agent boxes, a running dev server and database services grouped by project](.github/assets/boxes-731bd7d381e0.png)](.github/assets/boxes-731bd7d381e0.png) | [![Network map of allowed and blocked connections beside the connection log](.github/assets/network-a39ad3ca36e1.png)](.github/assets/network-a39ad3ca36e1.png) |
+| [![Agent boxes, a running dev server and database services grouped by project](.github/assets/boxes-d15b8bf0f1d6.png)](.github/assets/boxes-d15b8bf0f1d6.png) | [![Network map of allowed and blocked connections beside the connection log](.github/assets/network-a0c33d5f185e.png)](.github/assets/network-a0c33d5f185e.png) |
 | **Boxes** · See how much CPU and memory your agents, Postgres and Redis are using. | **Network** · See which sites each box reached and which the filter blocked. |
 
 To try a change in a running app, open [a development preview](#your-projects-tools-and-services).

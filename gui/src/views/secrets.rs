@@ -805,29 +805,18 @@ fn need(entry: &SecretEntry) -> u8 {
 /// The secrets of the Loadout page: one table with a row per saved value, the rows that need the person first.
 /// A selected project keeps the rows it is in.
 pub fn table(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<Shell>) -> Div {
-    let hidden = shell.scope.project.as_deref().and_then(|name| w.project(name)).map(|p| hidden_files_card(p, cx));
-    div().flex().flex_col().gap(px(theme::SPACE_16)).child(values(shell, w, window, cx)).children(hidden)
+    values(shell, w, window, cx)
 }
 
-/// The selected project's tracked files that boxes do not see because of their names. The panel it
-/// opens reads them from coop and answers for each.
-fn hidden_files_card(p: &Project, cx: &mut Context<Shell>) -> Div {
+/// Opens the selected project's tracked files that boxes do not see because of their names. It sits
+/// with the page's other buttons: the panel it opens reads the files from coop and answers for each.
+fn hidden_files_button(p: &Project, size: ButtonSize, cx: &mut Context<Shell>) -> Div {
     let (project, waits) = (p.name.clone(), p.hidden_files_wait());
-    let open = ButtonSize::REGULAR.button("hidden-files-open", "Review", waits).role(gpui::Role::Button).aria_label("Review hidden files");
-    panel().flex_none().child(
-        panel_head(
-            crate::model::HIDDEN_FILES,
-            div()
-                .flex()
-                .items_center()
-                .gap(px(theme::SPACE_12))
-                .when(waits, |d| d.child(chip("1 needs you", theme::attention())))
-                .child(
-                    crate::controls::probe(open, || "hidden files")
-                        .tipped("Opens the files that boxes do not see because of their names, and the Git LFS files they get only as pointers.")
-                        .on_click(cx.listener(move |this, _, _, cx| this.open_hidden_files(&project, cx))),
-                ),
-        ),
+    let open = size.button("hidden-files-open", crate::model::HIDDEN_FILES, waits).role(gpui::Role::Button).aria_label("Review hidden files");
+    div().flex().items_center().gap(px(theme::SPACE_8)).when(waits, |d| d.child(chip("1 needs you", theme::attention()))).child(
+        crate::controls::probe(open, || "hidden files")
+            .tipped("Opens the files that boxes do not see because of their names, and the Git LFS files they get only as pointers.")
+            .on_click(cx.listener(move |this, _, _, cx| this.open_hidden_files(&project, cx))),
     )
 }
 
@@ -841,12 +830,14 @@ fn values(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<Shel
     let waiting = all.iter().filter(|n| n.ask.is_some() || need(n.worst()) > 0).count();
     let beside = super::network::has_side_panel(shell, w) && super::network::panel_fits(window);
     let at = only.unwrap_or("").to_string();
+    let project = only.and_then(|name| w.project(name));
     let head = panel_head(
         "Secrets",
         div()
             .flex()
             .items_center()
             .gap(px(theme::SPACE_12))
+            .children(project.map(|p| hidden_files_button(p, ButtonSize::SMALL, cx)))
             .when(shell.secret_add.is_none(), |d| {
                 d.child(
                     super::loadout::add_button("secret-add", "Lists a new secret in a project’s .agent/project.yaml. You type its value and approve the change after.")
@@ -894,10 +885,11 @@ fn values(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<Shel
     if all.is_empty() {
         let at = only.unwrap_or("").to_string();
         let add = super::loadout::blank_button("secret-add-first", "Add a secret", true).on_click(cx.listener(move |this, _, window, cx| this.open_secret_add(&at, window, cx)));
+        let hidden = project.map(|p| hidden_files_button(p, ButtonSize::REGULAR, cx));
         return super::loadout::blank_page(
             super::loadout::none_yet(shell, "secrets"),
             "Agents use a placeholder. co:op adds the real key only to approved\u{a0}requests.",
-            shell.secret_add.is_none().then_some(add),
+            shell.secret_add.is_none().then_some(add.into_any_element()).into_iter().chain(hidden.map(|d| d.into_any_element())),
         );
     }
     panel().flex_none().flex().flex_col().overflow_hidden().child(head).child(columns).children(rows)

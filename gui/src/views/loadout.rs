@@ -842,7 +842,7 @@ pub(super) fn blank_button(id: &'static str, text: &'static str, main: bool) -> 
 }
 
 /// A page with nothing in it yet: what the thing is for, and the way to add the first one.
-pub(super) fn blank_page(title: String, says: &'static str, actions: impl IntoIterator<Item = Stateful<Div>>) -> Div {
+pub(super) fn blank_page(title: String, says: &'static str, actions: impl IntoIterator<Item = impl IntoElement>) -> Div {
     div()
         .flex_none()
         .w_full()

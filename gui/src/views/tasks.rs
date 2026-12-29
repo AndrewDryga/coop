@@ -1103,10 +1103,14 @@ fn option_row(ix: usize, option: &str, recommended: bool, on: bool) -> gpui::Sta
                     .child(letter),
             )
         })
-        .child(div().flex_1().min_w_0().type_md().line_height(px(theme::LINE_LG)).text_color(theme::text()).child(text)) // looser: an option may wrap to two lines
-        .when(recommended, |d| {
-            d.child(chip_sized(PillSize::Small, theme::cyan()).mt(px(theme::SPACE_1)).child("Recommended"))
-        })
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                // Above the option's words, so they keep the row's whole width.
+                .when(recommended, |d| d.child(div().type_sm().line_height(px(theme::LINE_LG)).font_weight(FontWeight::MEDIUM).text_color(theme::cyan()).child("Recommended")))
+                .child(div().type_md().line_height(px(theme::LINE_LG)).text_color(theme::text()).child(text)), // looser: an option may wrap to two lines
+        )
         // Chosen is said by a mark as well as by the row's look.
         .when(on, |d| d.child(first_line_mark(theme::LINE_LG, icon(Glyph::Ticked, theme::ICON_MD, theme::text()))))
 }
@@ -3686,14 +3690,16 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
 
 /// Whether the page that shows a task alone has this file to show. A state.md nobody filled in
 /// says nothing, as in the panel.
-fn page_has(docs: &TaskDocs, file: TaskFile) -> bool {
-    file.has(docs) && (file != TaskFile::State || says_something(&docs.state))
+fn page_has(docs: &TaskDocs, file: TaskFile, blocked: bool) -> bool {
+    // A blocked task's decision is read and answered in the panel beside the page, so the page
+    // does not show it a second time. Once answered, the file is the record and has its segment.
+    file.has(docs) && (file != TaskFile::State || says_something(&docs.state)) && !(blocked && file == TaskFile::Decision)
 }
 
 /// The file the Tasks page shows while the open task has it: the picked one, or the task itself
 /// when the task has no such file. `None` while the board is shown.
-fn page_file(shell: &Shell, docs: &TaskDocs) -> Option<TaskFile> {
-    shell.task_has_page().then(|| Some(shell.task_file).filter(|f| page_has(docs, *f)).unwrap_or_default())
+fn page_file(shell: &Shell, docs: &TaskDocs, blocked: bool) -> Option<TaskFile> {
+    shell.task_has_page().then(|| Some(shell.task_file).filter(|f| page_has(docs, *f, blocked)).unwrap_or_default())
 }
 
 /// The open task with the page to itself, in the board's place: one of its files as a page, at
@@ -3709,8 +3715,9 @@ fn task_page(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option<gpui::
     let empty = TaskDocs::default();
     let docs = shell.docs.as_ref().unwrap_or(&empty);
     // A file the task does not have has no segment, and the page falls back to the task itself.
-    let has = |f: &TaskFile| page_has(docs, *f);
-    let shown = page_file(shell, docs)?;
+    let blocked = t.state == TaskState::Blocked;
+    let has = |f: &TaskFile| page_has(docs, *f, blocked);
+    let shown = page_file(shell, docs, blocked)?;
     let files = TaskFile::ALL.into_iter().filter(has).map(|f| {
         segment(("task-file", f as usize), f.label(), f == shown).tipped(f.file()).on_click(cx.listener(move |this, _, _, cx| {
             this.task_file = f;
