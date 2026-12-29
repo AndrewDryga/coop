@@ -1902,6 +1902,7 @@ Guide:   https://coop.dryga.com/box.html#using-another-projects-dev-server</code
        coop approve --host-files-digest &lt;digest&gt; --no
        coop approve --share-file &lt;path&gt; [--digest &lt;digest&gt; --yes [--secret]]
        coop approve --unshare-file &lt;path&gt; [--digest &lt;digest&gt; --yes]
+       coop approve --reset-hidden-files [--yes]
 
   Shows the access set in .agent/project.yaml, compared with your last approval.
   Confirm the changes to allow new runs to use them.
@@ -1944,6 +1945,8 @@ OPTIONS
   --share-file &lt;path&gt;    let new boxes read one tracked file that a secret name
                          hides, or read and edit one Git-ignored hidden file
   --unshare-file &lt;path&gt;  hide that file from new boxes again
+  --reset-hidden-files   replace a damaged record of approved tracked files, so
+                         all of them are hidden; refuses a record it can read
   --secret               with --share-file and --yes, accept that the file is a
                          private key or another secret
   --case-exposure        additionally review file exposure with mount protection
@@ -1973,7 +1976,9 @@ OPTIONS
   own digest. Answer for one with --share-file &lt;path&gt; or --unshare-file
   &lt;path&gt;, that --digest and --yes. A row with &#34;secret&#34; is a private key or
   another secret: show that to the person and add --secret to share it.
-  hidden_files_error says why the files could not be listed.
+  hidden_files_error says why the files could not be listed. When
+  hidden_files_error_reason is &#34;damaged_record&#34;, --reset-hidden-files --yes
+  hides them all and starts a new record.
   When the review reads box.ssh host keys after the yes, the program runs
   --digest &lt;digest&gt; --host-keys between the two, and --yes saves the answers
   only while the servers offer the keys it printed. A host left untrusted

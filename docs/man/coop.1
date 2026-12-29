@@ -2085,6 +2085,7 @@ Usage: coop approve [--case-exposure] [--json]
        coop approve --host-files-digest <digest> --no
        coop approve --share-file <path> [--digest <digest> --yes [--secret]]
        coop approve --unshare-file <path> [--digest <digest> --yes]
+       coop approve --reset-hidden-files [--yes]
 
   Shows the access set in .agent/project.yaml, compared with your last approval.
   Confirm the changes to allow new runs to use them.
@@ -2127,6 +2128,8 @@ OPTIONS
   --share-file <path>    let new boxes read one tracked file that a secret name
                          hides, or read and edit one Git-ignored hidden file
   --unshare-file <path>  hide that file from new boxes again
+  --reset-hidden-files   replace a damaged record of approved tracked files, so
+                         all of them are hidden; refuses a record it can read
   --secret               with --share-file and --yes, accept that the file is a
                          private key or another secret
   --case-exposure        additionally review file exposure with mount protection
@@ -2156,7 +2159,9 @@ OPTIONS
   own digest. Answer for one with --share-file <path> or --unshare-file
   <path>, that --digest and --yes. A row with "secret" is a private key or
   another secret: show that to the person and add --secret to share it.
-  hidden_files_error says why the files could not be listed.
+  hidden_files_error says why the files could not be listed. When
+  hidden_files_error_reason is "damaged_record", --reset-hidden-files --yes
+  hides them all and starts a new record.
   When the review reads box.ssh host keys after the yes, the program runs
   --digest <digest> --host-keys between the two, and --yes saves the answers
   only while the servers offer the keys it printed. A host left untrusted

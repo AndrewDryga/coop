@@ -43,7 +43,7 @@ impl Settings {
             && doc["digest"] == self.approval_digest
             && doc["approve"] == json!({"mode":self.approval_mode(),"rules":[]})
             && doc.as_object().is_some_and(|obj| {
-                obj.keys().all(|key| matches!(key.as_str(), "version" | "project" | "pending" | "why" | "approved" | "approve" | "digest" | "hidden_files" | "more_hidden_files" | "hidden_files_error"))
+                obj.keys().all(|key| matches!(key.as_str(), "version" | "project" | "pending" | "why" | "approved" | "approve" | "digest" | "hidden_files" | "more_hidden_files" | "hidden_files_error" | "hidden_files_error_reason"))
             })
     }
 

@@ -23,15 +23,18 @@ import (
 
 const approveUsage = "coop approve [--case-exposure] [--json | --digest <digest> --host-keys | --digest <digest> --yes [--share-folders] [--use-accounts] " +
 	"[--use-agent-key <host:port>]... [--host-keys-digest <digest> [--trust-host-keys] [--trust-changed-key <host:port>]...] | " +
-	"--host-files-digest <digest> --yes | --host-files-digest <digest> --no | --share-file <path> [--digest <digest> --yes [--secret]] | --unshare-file <path> [--digest <digest> --yes]]"
+	"--host-files-digest <digest> --yes | --host-files-digest <digest> --no | --share-file <path> [--digest <digest> --yes [--secret]] | --unshare-file <path> [--digest <digest> --yes] | --reset-hidden-files [--yes]]"
 
 // secretFlag is a program's word that the person saw the file is a private key or another secret.
 const secretFlag = "--secret"
 
+// resetHiddenFilesFlag replaces a damaged record of approved tracked files, and only a damaged one.
+const resetHiddenFilesFlag = "--reset-hidden-files"
+
 // approveOptions is every option of coop approve; approveValueOptions the ones that take a value.
 var (
 	approveOptions = []string{"--case-exposure", "--json", "--digest", "--yes", "--host-keys", "--host-keys-digest",
-		"--trust-host-keys", "--trust-changed-key", "--use-agent-key", hostFilesDigestFlag, "--no", shareFoldersFlag, useAccountsFlag, secretFlag, "--share-file", "--unshare-file"}
+		"--trust-host-keys", "--trust-changed-key", "--use-agent-key", hostFilesDigestFlag, "--no", shareFoldersFlag, useAccountsFlag, secretFlag, "--share-file", "--unshare-file", resetHiddenFilesFlag}
 	approveValueOptions = []string{"--digest", "--host-keys-digest", "--trust-changed-key", "--use-agent-key", hostFilesDigestFlag, "--share-file", "--unshare-file"}
 )
 
@@ -44,7 +47,7 @@ var (
 // A review that reads box.ssh host keys after the yes takes one more: --digest
 // <digest> --host-keys reads them, and --yes saves them by their own digest.
 func (a *app) cmdApprove(args []string) (int, error) {
-	var caseExposure, asJSON, yes, no, hostKeys, shareFolders, useAccounts, secret bool
+	var caseExposure, asJSON, yes, no, hostKeys, shareFolders, useAccounts, secret, resetHidden bool
 	var digest, hostKeysDigest, hostFilesDigest *string
 	var shareFlag, sharePath string
 	alone := func(name string) error {
@@ -99,6 +102,8 @@ func (a *app) cmdApprove(args []string) (int, error) {
 			flag = &shareFolders
 		case secretFlag:
 			flag = &secret
+		case resetHiddenFilesFlag:
+			flag = &resetHidden
 		case "--case-exposure":
 			flag = &caseExposure
 		case "--json":
@@ -124,6 +129,24 @@ func (a *app) cmdApprove(args []string) (int, error) {
 		return 2, ui.OptionNeedsAnother(secretFlag, "--share-file", "coop approve")
 	case secret && !yes:
 		return 2, ui.OptionNeedsAnother(secretFlag, "--yes", "coop approve")
+	}
+	if resetHidden {
+		if len(args) > 1 && !(len(args) == 2 && yes) {
+			return 2, &ui.UsageError{
+				Headline: fmt.Sprintf("Use %q on its own in %q", resetHiddenFilesFlag, "coop approve"),
+				Rows:     [][2]string{{"Usage:", "coop approve " + resetHiddenFilesFlag}, {"From a program:", "coop approve " + resetHiddenFilesFlag + " --yes"}},
+			}
+		}
+		if !yes && (!ui.IsTerminal(os.Stdin) || !ui.IsTerminal(os.Stderr)) {
+			return 2, ui.OptionNeedsAnother(resetHiddenFilesFlag, "--yes", "coop approve")
+		}
+		repo, err := netApprovalProject(a.cfg.RepoOverride)
+		if err != nil {
+			return 1, err
+		}
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		return resetHiddenFiles(ctx, repo, func(s string) bool { return yes || confirmTerminalPrompt(ctx, s) })
 	}
 	if shareFlag != "" {
 		// Beside the path only the digest a review showed and its yes, together, and secretFlag.
@@ -268,8 +291,7 @@ func approveTrackedFile(ctx context.Context, repo, name, digest string, share, s
 		done = "Hidden from new boxes and image builds."
 		question := fmt.Sprintf("Hide %q in %q from new boxes and image builds?", name, repo)
 		if box.TrackedSharesDamaged(repo) {
-			done = "Every approval of a tracked hidden file in this checkout is gone."
-			question = fmt.Sprintf("The record of approved hidden files in %q is damaged. Remove every approval in it?", repo)
+			done, question = recordResetDone, damagedRecordQuestion(repo)
 		}
 		err = box.WithdrawTrackedFile(ctx, repo, name, digest, func() bool {
 			return ask(question)
@@ -282,6 +304,26 @@ func approveTrackedFile(ctx context.Context, repo, name, digest string, share, s
 		ui.OK("%s", done)
 	}
 	return 0, nil
+}
+
+func resetHiddenFiles(ctx context.Context, repo string, confirm func(string) bool) (int, error) {
+	accepted := false
+	if err := box.ResetTrackedShares(ctx, repo, func() bool {
+		accepted = confirm(damagedRecordQuestion(repo))
+		return accepted
+	}); err != nil {
+		return 1, err
+	}
+	if accepted {
+		ui.OK("%s", recordResetDone)
+	}
+	return 0, nil
+}
+
+const recordResetDone = "Every approval of a tracked hidden file in this checkout is gone."
+
+func damagedRecordQuestion(repo string) string {
+	return fmt.Sprintf("The record of approved hidden files in %q is damaged. Remove every approval in it?", repo)
 }
 
 // approveChangedFiles asks again about each approved file whose content changed.

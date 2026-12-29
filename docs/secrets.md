@@ -65,6 +65,9 @@ A private key, or a file with another secret name such as `.env`, can be shown t
 question then says that it is a secret. In the Mac app, **Show** asks for a second press. A program
 that answers with `--digest <digest> --yes` must add `--secret`.
 
+If co:op cannot read its record of these approvals, every file stays hidden. Run
+`coop approve --reset-hidden-files`, or press **Reset** in the Mac app, to start a new record.
+
 co:op also hides [Git-ignored dotfiles and local editor settings](box.md#local-editor-settings).
 An ordinary ignored file such as `serviceAccount.json` can still be readable. Add it to
 `.coopignore` to keep it private regardless of Git's index or ignore rules.

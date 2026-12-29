@@ -3160,6 +3160,17 @@ pub fn hidden_files_json(changed: bool) -> serde_json::Value {
     ])
 }
 
+/// The same project while coop's record of the approvals is damaged. The files are the ones the list
+/// has after a reset: none is approved.
+pub fn hidden_files_damaged_json() -> serde_json::Value {
+    let mut files = hidden_files_json(false);
+    for file in files.as_array_mut().into_iter().flatten() {
+        file["approved"] = false.into();
+    }
+    serde_json::json!({"version": 2, "pending": false, "hidden_files": files, "hidden_files_error_reason": "damaged_record",
+        "hidden_files_error": "the record of approved hidden files is damaged: /Users/dev/.local/state/coop/services/tracked-file-approvals/413aff2039c8d16bc16fb11ba97a8319.json. coop approve --reset-hidden-files starts a new one"})
+}
+
 /// A file a person showed to boxes changed: it waits in Needs you and in the approval panel.
 pub fn hidden_file_changed(w: &mut World, project: &str) {
     let Some(p) = w.projects.iter_mut().find(|p| p.name == project) else { return };

@@ -226,6 +226,8 @@ pub struct HiddenFiles {
     pub failed: Option<String>,
     /// Why coop could not list the files.
     pub unread: Option<String>,
+    /// That is because coop's record of the approvals is damaged, which a reset answers.
+    pub damaged: bool,
 }
 
 impl HiddenFiles {
@@ -752,6 +754,35 @@ impl Session {
             state.hidden_busy = Some(path.to_string());
             args
         };
+        self.run_hidden_files(args);
+    }
+
+    /// Starts a new record of the approvals when coop's is damaged: every file is hidden after it.
+    pub fn reset_hidden_files(self: &Arc<Session>) {
+        let args = ["approve", "--reset-hidden-files", "--yes"].map(String::from).to_vec();
+        {
+            let mut state = self.lock();
+            if state.hidden_busy.is_some() || !state.doc.as_ref().is_some_and(hidden_record_damaged) {
+                return;
+            }
+            state.hidden_args = args.clone();
+            state.hidden_failed = None;
+            if self.dir.is_empty() {
+                state.hidden_answered = true;
+                if let Some(doc) = state.doc.as_mut().and_then(Value::as_object_mut) {
+                    doc.remove("hidden_files_error");
+                    doc.remove("hidden_files_error_reason");
+                }
+                return;
+            }
+            // No file has an empty path.
+            state.hidden_busy = Some(String::new());
+        }
+        self.run_hidden_files(args);
+    }
+
+    /// Runs one answer about the hidden files, then reads their list again.
+    fn run_hidden_files(self: &Arc<Session>, args: Vec<String>) {
         let shared = self.clone();
         std::thread::spawn(move || {
             let args: Vec<&str> = args.iter().map(String::as_str).collect();
@@ -801,6 +832,7 @@ impl Session {
             busy: state.hidden_busy.clone(),
             failed: state.hidden_failed.clone(),
             unread: state.doc.as_ref().and_then(|doc| doc["hidden_files_error"].as_str()).filter(|why| !why.is_empty()).map(String::from),
+            damaged: state.doc.as_ref().is_some_and(hidden_record_damaged),
         };
         // A review of its own: shown whatever the access review beside it is doing.
         let changes = state.doc.as_ref().map(host_files_changes).unwrap_or_default();
@@ -1006,11 +1038,18 @@ fn file_groups(doc: &Value) -> Vec<&Value> {
     doc.get("host_files").into_iter().chain(list(doc, "more_host_files")).filter(|g| g.is_object()).collect()
 }
 
-const HIDDEN_FILES_KEYS: [&str; 3] = ["hidden_files", "more_hidden_files", "hidden_files_error"];
+const HIDDEN_FILES_KEYS: [&str; 4] = ["hidden_files", "more_hidden_files", "hidden_files_error", "hidden_files_error_reason"];
+
+fn hidden_record_damaged(doc: &Value) -> bool {
+    doc["hidden_files_error"].is_string() && doc["hidden_files_error_reason"] == "damaged_record"
+}
 
 /// The tracked files whose names look like secrets, in the order coop printed, so an answer moves
 /// no row.
 fn hidden_files(doc: &Value) -> Vec<HiddenFile> {
+    if doc["hidden_files_error"].is_string() {
+        return Vec::new();
+    }
     list(doc, "hidden_files")
         .iter()
         .filter_map(|f| {
@@ -3036,6 +3075,39 @@ esac
         assert_eq!((files[0].version().as_str(), files[1].version().as_str()), ("1.70\u{a0}kB · c4d7e0b2f5a8", "c4d7e0b2f5a8"));
         let unread = Session::simulated("p", Some(json!({"pending": false, "hidden_files_error": "damaged record"}))).review();
         assert_eq!((unread.hidden_files.unread.as_deref(), unread.settled), (Some("damaged record"), true));
+    }
+
+    /// Only a damaged record offers a reset. It runs coop's own command, and the list is read again.
+    #[test]
+    fn a_damaged_record_of_hidden_files_is_reset() {
+        use std::os::unix::fs::PermissionsExt;
+        let other = Session::simulated("p", Some(json!({"pending": false, "hidden_files_error": "Git failed"})));
+        other.reset_hidden_files();
+        assert!(!other.review().hidden_files.damaged && other.hidden_file_args().is_empty() && other.review().hidden_files.unread.is_some());
+        let dir = std::env::temp_dir().join(format!("coop-gui-approve-reset-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("coop"),
+            r#"#!/bin/sh
+d=$(dirname "$0")
+case "$*" in
+  "approve --json") if [ -f "$d/reset" ]; then echo '{"version":2,"project":"/p","pending":false,"hidden_files":[{"path":"a.pem","path_display":"a.pem","digest":"one"}]}'
+    else echo '{"version":2,"project":"/p","pending":false,"hidden_files_error":"damaged","hidden_files_error_reason":"damaged_record"}'; fi ;;
+  "net settings --json") echo '{"mode":"filtered","services":true,"from_mode":"filtered","from_services":true}' ;;
+  "approve --reset-hidden-files --yes") touch "$d/reset" ;;
+  *) echo "unexpected: $*" >&2; exit 2 ;;
+esac
+"#,
+        )
+        .unwrap();
+        std::fs::set_permissions(dir.join("coop"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        let session = Session::start_with("p", dir.to_str().unwrap(), dir.join("coop"));
+        assert!(wait_for(&session, |r| r.hidden_files.unread.is_some()).hidden_files.damaged);
+        session.reset_hidden_files();
+        let after = wait_for(&session, |r| !r.hidden_files.files.is_empty()).hidden_files;
+        assert!(after.unread.is_none() && !after.damaged && after.failed.is_none() && !after.files[0].shown);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// What a box chose reaches its row whole, however long: the end of a host is what is allowed,

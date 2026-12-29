@@ -1250,7 +1250,8 @@ Hidden files have their own panel (`Shell::open_hidden_files`, `approval_hidden`
 Secrets. It reads the same `coop approve --json` and draws only that list. The access review has the
 section only when a file shown to boxes changed, beside a request or in a fork. `open_approval` goes to
 the panel when only hidden files wait, and `waits_on_network` leaves them out. A row coop marks `secret`
-takes two presses and adds `--secret`. Each answer carries that file's path and
+takes two presses and adds `--secret`. Reset appears only for `hidden_files_error_reason`
+`damaged_record`, and coop refuses it for a record it can read. Each answer carries that file's path and
 digest, and the refresh replaces only this list, so the digest of the review beside it still names
 what the person read.
 

@@ -2170,7 +2170,24 @@ fn hidden_files_section(shell: &Shell, hidden: &crate::approve::HiddenFiles, tit
         .id("hidden-files")
         .mt(px(if titled { theme::SPACE_24 } else { theme::SPACE_16 }))
         .when(titled, |d| d.child(div().type_md().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(gpui::text!(crate::model::HIDDEN_FILES))))
-        .children(hidden.unread.clone().map(|why| review_notice(Tone::Fail, "Could not list the hidden files", why)))
+        .children(hidden.unread.clone().map(|why| {
+            const TITLE: &str = "Could not list the hidden files";
+            if !hidden.damaged {
+                return review_notice(Tone::Fail, TITLE, why);
+            }
+            let armed = shell.delete_waits(HIDDEN_RESET);
+            let reset = if hidden.busy.is_some() {
+                ButtonSize::SMALL.busy("hidden-reset-busy", "Resetting…").role(gpui::Role::Label).aria_value("Resetting")
+            } else {
+                let button = if armed { ButtonSize::SMALL.danger(HIDDEN_RESET, "Reset") } else { ButtonSize::SMALL.button(HIDDEN_RESET, "Reset", false) };
+                let effect = "Starts a new record. Every file stays hidden until you show it again.";
+                let button = button.role(gpui::Role::Button).aria_label("Reset the record of shown files").aria_description(effect);
+                let button = crate::ui::tipped_twice(button, armed, |s| s.delete_waits(HIDDEN_RESET), effect, "Press again to reset", cx);
+                crate::controls::probe(button, || HIDDEN_RESET).on_click(cx.listener(|this, _, _, cx| this.press_hidden_reset(cx)))
+            };
+            // coop's own words name a command. Here the button does it.
+            review_notice(Tone::Fail, TITLE, "The record of the files you showed is damaged, so boxes read none of them.").items_center().child(reset)
+        }))
         .when(!rows.is_empty(), |d| {
             d.child(div().when(titled, |d| d.mt(px(theme::SPACE_4))).type_base().text_color(theme::muted()).child(gpui::text!("Their names look like secrets. Boxes read only the ones you show.")))
                 .child(panel().mt(px(theme::SPACE_8)).bg(theme::bg()).flex().flex_col().children(rows))
@@ -2179,6 +2196,9 @@ fn hidden_files_section(shell: &Shell, hidden: &crate::approve::HiddenFiles, tit
         .when(hidden.more > 0, |d| d.child(div().mt(px(theme::SPACE_8)).type_sm().text_color(theme::muted()).child(gpui::text!(format!("{} more are not listed", hidden.more)))))
         .children(hidden.failed.clone().map(|why| review_notice(Tone::Fail, "Nothing was saved", why).mt(px(theme::SPACE_12))))
 }
+
+/// Names the button that resets a damaged record, for a test and for the first of its two presses.
+const HIDDEN_RESET: &str = "hidden-reset";
 
 /// Names a hidden file's button: for a test, and for the first of its two presses.
 fn hidden_file_key(path: &str, show: bool) -> String {
@@ -3772,6 +3792,19 @@ impl Shell {
         }
         self.delete_armed = None;
         self.answer_hidden_file(path, show, cx);
+    }
+
+    /// A press of Reset over a damaged record of the files shown to boxes: the second one resets it.
+    pub fn press_hidden_reset(&mut self, cx: &mut Context<Self>) {
+        if !self.delete_waits(HIDDEN_RESET) {
+            return self.arm(HIDDEN_RESET.into(), cx);
+        }
+        self.delete_armed = None;
+        if let Some(session) = &self.approve {
+            session.reset_hidden_files();
+        }
+        self.watch_approval(cx); // a simulated answer is settled at once
+        cx.notify();
     }
 
     /// One hidden file shown to boxes or hidden again, apart from every review beside it.

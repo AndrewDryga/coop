@@ -3004,6 +3004,33 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         );
     }
     snap(cx, "hidden-files-answered");
+    // A damaged record of the approvals is reset in the panel, on the second press. Another failure
+    // offers no reset.
+    let other = window
+        .update(cx, |shell, _, cx| {
+            let doc = serde_json::json!({"version": 2, "pending": false, "hidden_files_error": "Git failed"});
+            shell.approve = Some(crate::approve::Session::simulated("orbit-web", Some(doc)));
+            cx.notify();
+        })
+        .is_ok()
+        && drawn_box(window.into(), cx, "hidden-reset").await.is_none();
+    let _ = window.update(cx, |shell, _, cx| {
+        shell.approve = Some(crate::approve::Session::simulated("orbit-web", Some(demo::hidden_files_damaged_json())));
+        cx.notify();
+    });
+    let damaged = |cx: &mut gpui::AsyncApp| {
+        window.update(cx, |shell, _, _| shell.approve.as_ref().map(|s| s.review().hidden_files)).ok().flatten().unwrap_or_default()
+    };
+    let first = press_drawn(cx, "hidden-reset").await && damaged(cx).damaged && hidden(cx).1.is_empty();
+    cx.background_executor().timer(Duration::from_millis(300)).await;
+    let second = press_drawn(cx, "hidden-reset").await;
+    cx.background_executor().timer(Duration::from_millis(300)).await;
+    let (rows, args) = hidden(cx);
+    check("only a damaged record of hidden files offers Reset", other);
+    check(
+        "Reset takes two presses, and every file is hidden after it",
+        first && second && !damaged(cx).damaged && rows == [(false, false); 5] && args == ["approve", "--reset-hidden-files", "--yes"],
+    );
     let _ = window.update(cx, |shell, _, cx| {
         shell.close_approval(cx);
         shell.scope = Default::default();

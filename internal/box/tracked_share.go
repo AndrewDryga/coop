@@ -65,7 +65,7 @@ func trackedShareRecord(anchor string) (string, error) {
 }
 
 // ErrTrackedSharesDamaged says the host record of the approvals cannot be understood. It approves
-// nothing, so withdrawing any file resets it.
+// nothing, so a reset or withdrawing any file loses no approval that still worked.
 var ErrTrackedSharesDamaged = errors.New("the record of approved hidden files is damaged")
 
 func readTrackedShares(anchor string) ([]approvedFile, error) {
@@ -94,7 +94,7 @@ func readTrackedShares(anchor string) ([]approvedFile, error) {
 		bad = bad || !validTrackedShare(f.Path) || len(f.Sha256) != 64 || i > 0 && files[i-1].Path >= f.Path
 	}
 	if bad {
-		return nil, fmt.Errorf("%w: %s. coop approve --unshare-file <path> starts a new one", ErrTrackedSharesDamaged, file)
+		return nil, fmt.Errorf("%w: %s. coop approve --reset-hidden-files starts a new one", ErrTrackedSharesDamaged, file)
 	}
 	return files, nil
 }
@@ -129,7 +129,7 @@ func checkoutTrackedShares(repo string) ([]approvedFile, error) {
 	return readTrackedShares(anchor)
 }
 
-// TrackedSharesDamaged reports a record of approvals that only a withdrawal can replace.
+// TrackedSharesDamaged reports a record of approvals that only a reset or a withdrawal can replace.
 func TrackedSharesDamaged(repo string) bool {
 	_, err := checkoutTrackedShares(repo)
 	return errors.Is(err, ErrTrackedSharesDamaged)
@@ -488,5 +488,20 @@ func WithdrawTrackedFile(ctx context.Context, repo, name, digest string, confirm
 			return err
 		}
 		return writeTrackedShares(file, slices.DeleteFunc(files, func(f approvedFile) bool { return f.Path == name }))
+	})
+}
+
+// ResetTrackedShares replaces a damaged record of approvals with an empty one. It refuses any other
+// record, so it never removes an approval coop can read.
+func ResetTrackedShares(ctx context.Context, repo string, confirm func() bool) error {
+	notDamaged := errors.New("the record of approved hidden files is not damaged, so nothing changed")
+	if !TrackedSharesDamaged(repo) {
+		return notDamaged
+	}
+	return changeFileApproval(ctx, repo, false, confirm, trackedShareRecord, func(anchor, file string) error {
+		if _, err := readTrackedShares(anchor); !errors.Is(err, ErrTrackedSharesDamaged) {
+			return notDamaged
+		}
+		return writeTrackedShares(file, nil)
 	})
 }

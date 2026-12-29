@@ -70,6 +70,9 @@ type approveReviewJSON struct {
 	MoreHiddenFiles int `json:"more_hidden_files,omitempty"`
 	// HiddenFilesError says why hidden_files could not be read.
 	HiddenFilesError string `json:"hidden_files_error,omitempty"`
+	// HiddenFilesErrorReason is "damaged_record" when coop approve --reset-hidden-files --yes answers
+	// that error. Any other error has none.
+	HiddenFilesErrorReason string `json:"hidden_files_error_reason,omitempty"`
 	// NeedsTerminal says why only coop approve at a terminal can answer this review: a path JSON
 	// cannot carry exactly. --yes refuses it.
 	NeedsTerminal string `json:"needs_terminal,omitempty"`
@@ -616,6 +619,9 @@ func (a *app) approveJSON(repo string, caseExposure bool) (int, error) {
 	}
 	if files, more, err := box.TrackedHiddenFiles(context.Background(), repo); err != nil {
 		doc.HiddenFilesError = ui.SafeInline(err.Error())
+		if errors.Is(err, box.ErrTrackedSharesDamaged) {
+			doc.HiddenFilesErrorReason = "damaged_record"
+		}
 	} else {
 		doc.HiddenFiles, doc.MoreHiddenFiles = hiddenFilesDocument(files), more
 	}

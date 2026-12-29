@@ -1291,3 +1291,84 @@ func TestApproveTrackedHiddenFileByItsContent(t *testing.T) {
 		}
 	}
 }
+
+// A program resets the record of approved hidden files only when it is damaged, so the call can never
+// remove approvals coop can still read.
+func TestApproveResetsOnlyADamagedRecordOfHiddenFiles(t *testing.T) {
+	repo, git := gitrepo.New(t)
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv(box.ServiceStateRootEnv, t.TempDir())
+	const name = "list.pem"
+	if err := os.WriteFile(filepath.Join(repo, name), []byte("public\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	git("add", ".")
+	git("commit", "-qm", "list")
+	a := &app{cfg: &config.Config{RepoOverride: repo}}
+	reset := func() (int, error) { return a.cmdApprove([]string{"--reset-hidden-files", "--yes"}) }
+	review := func() (doc struct {
+		Files  []approveHiddenFileJSON `json:"hidden_files"`
+		Error  string                  `json:"hidden_files_error"`
+		Reason string                  `json:"hidden_files_error_reason"`
+	}) {
+		t.Helper()
+		out := captureStdout(t, func() {
+			if code, err := a.approveJSON(repo, false); code != 0 || err != nil {
+				t.Errorf("the review: %d, %v", code, err)
+			}
+		})
+		if err := json.Unmarshal([]byte(out), &doc); err != nil {
+			t.Fatal(err)
+		}
+		return doc
+	}
+	refused := func(when string) {
+		t.Helper()
+		if code, err := reset(); code != 1 || err == nil || !strings.Contains(err.Error(), "not damaged") {
+			t.Errorf("%s: %d, %v; want a refusal that says the record is not damaged", when, code, err)
+		}
+	}
+	refused("no record")
+	if err := box.ApproveTrackedFile(t.Context(), repo, name, "", func(box.HiddenFile) bool { return true }); err != nil {
+		t.Fatal(err)
+	}
+	refused("a healthy record")
+	if doc := review(); len(doc.Files) != 1 || !doc.Files[0].Approved || doc.Reason != "" {
+		t.Fatalf("a refused reset changed the review: %+v", doc)
+	}
+	records, err := filepath.Glob(filepath.Join(os.Getenv(box.ServiceStateRootEnv), "tracked-file-approvals", "*.json"))
+	if err != nil || len(records) != 1 {
+		t.Fatalf("records = %q, %v", records, err)
+	}
+	if err := os.WriteFile(records[0], []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if doc := review(); doc.Error == "" || doc.Reason != "damaged_record" {
+		t.Errorf("a damaged record: %+v, want its reason", doc)
+	}
+	if code, err := reset(); code != 0 || err != nil {
+		t.Fatalf("reset: %d, %v", code, err)
+	}
+	if doc := review(); doc.Error != "" || doc.Reason != "" || len(doc.Files) != 1 || doc.Files[0].Approved || doc.Files[0].Changed {
+		t.Errorf("after the reset: %+v, want the file hidden", doc)
+	}
+	refused("a second reset")
+	// Any other failure to read the record is not one a reset answers.
+	if err := os.Remove(records[0]); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(records[0], 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if doc := review(); doc.Error == "" || doc.Reason != "" {
+		t.Errorf("a record that is a folder: %+v, want an error without a reason", doc)
+	}
+	refused("a record that is a folder")
+
+	for _, args := range [][]string{{"--reset-hidden-files", "--json"}, {"--reset-hidden-files", "--yes", "--digest", strings.Repeat("a", 64)}, {"--reset-hidden-files", "--yes", "--share-file", name}, {"--reset-hidden-files", "--yes", "--case-exposure"}} {
+		var refusal *ui.UsageError
+		if code, err := a.cmdApprove(args); code != 2 || !errors.As(err, &refusal) {
+			t.Errorf("%q: %d, %v, want a usage refusal", args, code, err)
+		}
+	}
+}

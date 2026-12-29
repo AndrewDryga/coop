@@ -2693,6 +2693,12 @@ impl Shell {
                 let doc = serde_json::json!({"version": 2, "pending": false, "hidden_files_error": parts.get(1)});
                 self.approve = Some(crate::approve::Session::simulated(parts[0], Some(doc)));
             }
+            // co:op's record of the files shown to boxes is damaged, and one press of its Reset.
+            "hidden-damaged" => {
+                self.open_hidden_files(value, cx);
+                self.approve = Some(crate::approve::Session::simulated(value, Some(crate::demo::hidden_files_damaged_json())));
+            }
+            "hidden-reset" => self.press_hidden_reset(cx),
             // One press of the row's own button.
             "hidden-show" => self.press_hidden_file(value, true, cx),
             "approve" => self.answer_approval(true, cx),
