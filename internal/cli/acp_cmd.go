@@ -925,11 +925,11 @@ func (a *app) cmdACPSupervise(rest []string, ctrl *acpctl.Control) (int, error) 
 		if a.editor != nil {
 			changed, err := a.editor.policyChanged(ctx)
 			if err != nil {
-				return nil, errors.Join(acpproxy.ErrEditorSharing, err)
+				return nil, restartFailure(acpproxy.ErrEditorSharing, err)
 			}
 			if a.editor.requested.Swap(false) || changed {
 				if err := a.checkpointEditor(pool, ctrl, changed); err != nil {
-					return nil, errors.Join(acpproxy.ErrEditorCheckpoint, err)
+					return nil, restartFailure(acpproxy.ErrEditorCheckpoint, err)
 				}
 			}
 		}
@@ -1786,7 +1786,7 @@ func (a *app) spawnBox(ctx context.Context, self string, inner []string, superID
 			return nil, errors.Join(acpproxy.ErrStatusRefresh, err)
 		}
 		if err != nil {
-			return nil, errors.Join(acpproxy.ErrEditorCheckout, err)
+			return nil, restartFailure(acpproxy.ErrEditorCheckout, err)
 		}
 		defer lease.Close()
 	}

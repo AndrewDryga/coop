@@ -108,7 +108,7 @@ func TestSessionOperationResume(t *testing.T) {
 }
 
 func TestSessionContinuation(t *testing.T) {
-	for _, scenario := range []string{"stash", "decline", "pending", "saved settings", "host settings", "host operation"} {
+	for _, scenario := range []string{"stash", "decline", "pending", "saved settings", "host settings", "host operation", "another branch", "no commits"} {
 		t.Run(scenario, func(t *testing.T) {
 			host, _, _, _ := sourcePair(t)
 			localFixtureGit(t, host, "commit", "-qam", "baseline")
@@ -136,6 +136,9 @@ func TestSessionContinuation(t *testing.T) {
 				}
 			case "decline", "pending":
 				putHostFile(t, work, ".claude/settings.json", "{}", 0644)
+			case "another branch", "no commits":
+				putHostFile(t, work, "source", "private", 0644)
+				localFixtureGit(t, work, "commit", "-qm", "private", "--only", "source")
 			case "host operation":
 				putHostFile(t, host, ".git/MERGE_HEAD", record.Base+"\n", 0644)
 			default:
@@ -164,7 +167,7 @@ func TestSessionContinuation(t *testing.T) {
 					}
 				}
 			case "host operation":
-				if err == nil || errors.Is(err, ErrPrivateOperation) {
+				if err == nil || errors.Is(err, ErrPrivateOperation) || CheckoutBlockOf(err) != CheckoutBlockGitOperation {
 					t.Fatalf("wrong owner for operation: %v", err)
 				}
 				assertSource(t, host, ".git/MERGE_HEAD", record.Base+"\n")
@@ -191,8 +194,28 @@ func TestSessionContinuation(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			if scenario == "another branch" {
+				localFixtureGit(t, host, "checkout", "-qb", "elsewhere")
+			}
+			if scenario == "no commits" {
+				localFixtureGit(t, host, "update-ref", "-d", "HEAD")
+			}
 			next, dir, _ := open(record)
 			err = next.ContinueSession(ctx)
+			if scenario == "another branch" {
+				defer next.Close()
+				if !errors.Is(err, ErrHostFilesChanged) || CheckoutBlockOf(err) != CheckoutBlockBranch {
+					t.Fatalf("the project left its branch: %v", err)
+				}
+				return
+			}
+			if scenario == "no commits" {
+				defer next.Close()
+				if !errors.Is(err, ErrHostFilesChanged) || CheckoutBlockOf(err) != CheckoutBlockFiles {
+					t.Fatalf("the project's branch lost its commits: %v", err)
+				}
+				return
+			}
 			if scenario == "pending" {
 				defer next.Close()
 				if !errors.Is(err, ErrPendingSession) {

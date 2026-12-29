@@ -136,6 +136,9 @@ func (g *GateCheckout) ContinueSession(ctx context.Context) error {
 			if signed := p; g.followSessionSigning(ctx, &signed) == nil {
 				p = signed
 			} else if now, err := observeLocalBase(ctx, g.parent); err != nil || now.Checkout != p.Base.Checkout || now.Branch != p.Base.Branch || now.Unborn {
+				if err == nil && now.Checkout == p.Base.Checkout && now.Branch != p.Base.Branch {
+					err = errProjectBranch
+				}
 				return errors.Join(err, ErrHostFilesChanged)
 			} else {
 				moved = true

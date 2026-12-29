@@ -7396,6 +7396,8 @@ const APPROVAL_WAITS: &str = "network access needs your approval";
 enum TroubleNext {
     /// The box can be started again from here.
     Retry,
+    /// coop ended the session: only a press here starts the box again.
+    Restart,
     /// The conversation's own notice says the same.
     Told,
     Nothing,
@@ -7430,26 +7432,12 @@ fn troubles_in(text: &str) -> Option<Vec<Trouble>> {
                     _ if has("box did not answer") => ("The box did not answer".to_string(), TroubleNext::Retry), // text: matched
                     _ if has("box took too long") => ("The box took too long to start".to_string(), TroubleNext::Retry), // text: matched
                     _ if has("Reconnect your editor") || has("could not be re-established") => ("This conversation has to start again".to_string(), TroubleNext::Retry), // text: matched
-                    _ if has("The box could not restart") => {
-                        let why = if rest.starts_with("Project status kept changing.") { // text: matched
-                            "Project status kept changing. Try again."
-                        } else if rest.starts_with("Could not save the private checkout.") { // text: matched
-                            "Could not save the private checkout. Check the agent log."
-                        } else if rest.starts_with("Could not reopen the private checkout.") { // text: matched
-                            "Could not reopen the private checkout. Check the agent log."
-                        } else if rest.starts_with("Could not check file sharing.") { // text: matched
-                            "Review the project’s file settings."
-                        } else if rest.starts_with("Could not verify the agent’s network access.") { // text: matched
-                            "Review Network settings."
-                        } else {
-                            "Check the agent log and try again."
-                        };
-                        (format!("The box could not restart. {why}"), TroubleNext::Told)
-                    }
+                    _ if has("The box could not restart") => (RESTART_FAILED.to_string(), TroubleNext::Restart), // text: matched
                     _ if has("This session stopped") => ("The session stopped because no box could start".to_string(), TroubleNext::Told), // text: matched
                     _ => (plain(&head).trim_end_matches('.').to_string(), TroubleNext::Nothing),
                 };
                 let first = rest.split("\n\n").map(str::trim).find(|p| !p.is_empty()).unwrap_or_default();
+                let first = if next == TroubleNext::Restart { restart_reason(first) } else { first };
                 // What to run, and where a log is, are for other editors: here there is a button.
                 let reason = match first.starts_with("Run this ") || first.starts_with("```") || first.contains("agent log") || first.starts_with("To allow another site") { // text: matched
                     true => String::new(),
@@ -7465,11 +7453,45 @@ fn troubles_in(text: &str) -> Option<Vec<Trouble>> {
     )
 }
 
+const RESTART_FAILED: &str = "The box could not restart";
+
+/// Why the box could not restart, without what a person in another editor does next. An older
+/// notice put both in one paragraph.
+fn restart_reason(first: &str) -> &str {
+    ["Check the agent log", "Reconnect your editor"].iter().fold(first, |says, next| says.split(next).next().unwrap_or(says)).trim_end() // text: matched
+}
+
+/// Whether coop's notice says the box could not restart for a reason only its own log has.
+fn restart_unexplained(text: &str) -> bool {
+    text.contains("agent log") // text: matched
+}
+
+/// Whether the newest thing said is that the box could not restart: that notice has the reason and
+/// the button, so the stopped agent needs no second one.
+fn restart_failed(items: &[crate::acp::Item]) -> bool {
+    items.iter().rev().take(2).any(|i| matches!(i, crate::acp::Item::Coop(text) if troubles_in(text).is_some_and(|t| t.iter().any(|t| t.next == TroubleNext::Restart))))
+}
+
+/// The lines coop printed, as a block of code.
+fn printed_lines(lines: Vec<String>) -> Div {
+    div()
+        .px(px(theme::SPACE_12))
+        .py(px(theme::SPACE_8))
+        .rounded(px(theme::RADIUS_6))
+        .bg(theme::inset())
+        .text_color(theme::body())
+        .children(lines.into_iter().map(|l| {
+            crate::pieces::mono(l)
+                .type_xs()
+                .line_height(px(theme::LINE_SM)) // looser: code reads line by line
+        }))
+}
+
 /// The failure itself, for "Copy details": coop's notice also says when it tries again, what the
 /// network allows and which commands to run, for editors that have no pages for those.
 fn failure_only(raw: &str) -> String {
     let raw = raw.replace('\\', "").replace("**", "");
-    let ends = ["co:op tries again when", "Nothing is published", "Network access is", "Run this "]; // text: matched
+    let ends = ["co:op tries again when", "Nothing is published", "Network access is", "Run this ", "Reconnect your editor"]; // text: matched
     raw.split("\n\n").map(str::trim).take_while(|p| !ends.iter().any(|e| p.starts_with(e))).collect::<Vec<_>>().join("\n\n")
 }
 
@@ -8319,6 +8341,10 @@ pub fn said(
                     // A box that could not start is a problem only until this session's box runs. A
                     // notice left from before the app was opened again tells what happened then.
                     let holds = thread.spec.argv.is_empty() || thread.box_problem().is_some();
+                    // coop ended the session with this one, so it holds until the agent runs again.
+                    let ended = matches!(thread.state(), crate::acp::State::Off | crate::acp::State::Failed(_));
+                    let details = (key, ix);
+                    let shown = unfold || shell.steps_open.borrow().contains(&details);
                     let last = troubles.len() - 1;
                     div()
                         .flex()
@@ -8326,11 +8352,14 @@ pub fn said(
                         .gap(px(theme::SPACE_8))
                         .children(troubles.into_iter().enumerate().map(|(n, t)| {
                             // The agent's own notice under it says the session stopped, with the button.
+                            if t.next == TroubleNext::Restart && (!newest || !ended) {
+                                return quiet_line(Glyph::Warning, format!("{}. {}", t.title, t.says).trim_end().to_string()).into_any_element();
+                            }
                             if !newest || t.next == TroubleNext::Told || (t.next == TroubleNext::Retry && t.title.starts_with("The box ") && !holds) {
                                 return quiet_line(Glyph::Warning, t.title).into_any_element();
                             }
                             let mut raw = t.raw;
-                            if raw.contains("could not rebuild") { // text: coop's own title, matched
+                            if t.next == TroubleNext::Restart || raw.contains("could not rebuild") { // text: coop's own title, matched
                                 raw = format!("{raw}\n\n{}", thread.log_tail(40).join("\n"));
                             }
                             let card = crate::pieces::notice_over(Tone::Warn, t.title, t.says, raw).items_center();
@@ -8349,6 +8378,28 @@ pub fn said(
                                             .tipped(tip)
                                             .on_click(cx.listener(move |this, _, _, cx| this.run_coop_fix(&origin, &dir, &argv, cx))),
                                     )
+                                }
+                                (_, TroubleNext::Restart) => {
+                                    let agent = thread.clone();
+                                    // A cause coop has no words for is in what it printed: one press shows it.
+                                    let lines: Vec<String> = if restart_unexplained(text) {
+                                        thread.log_tail(40).iter().map(|l| crate::model::without_codes(l)).collect()
+                                    } else {
+                                        Vec::new()
+                                    };
+                                    let card = card.child(
+                                        button(("coop-restart", ix), "Try again", false)
+                                            .flex_none()
+                                            .tipped("Starts the box again. Queued messages go out once it is ready.")
+                                            .on_click(cx.listener(move |this, _, _, cx| this.retry_box(&agent, cx))),
+                                    );
+                                    div().flex().flex_col().gap(px(theme::SPACE_6)).child(card).when(!lines.is_empty(), |d| {
+                                        d.child(div().flex().child(
+                                            crate::controls::quiet_link(("restart-details", ix), if shown { "Hide details" } else { "Show details" }, ButtonSize::SMALL)
+                                                .on_click(cx.listener(move |this, _, _, cx| this.toggle_steps(details, cx))),
+                                        ))
+                                        .when(shown, |d| d.child(printed_lines(lines)))
+                                    })
                                 }
                                 (_, TroubleNext::Retry) => {
                                     let agent = thread.clone();
@@ -8384,18 +8435,7 @@ pub fn said(
                     let dir = checkout.to_string();
                     let why = if text.contains("could not rebuild") { thread.log_tail(8) } else { Vec::new() };
                     if !why.is_empty() {
-                        card = card.child(
-                            div()
-                                .px(px(theme::SPACE_12))
-                                .py(px(theme::SPACE_8))
-                                .rounded(px(theme::RADIUS_6))
-                                .bg(theme::inset())
-                                .font_family(MONO)
-                                .type_xs()
-                                .line_height(px(theme::LINE_SM)) // looser: code reads line by line
-                                .text_color(theme::body())
-                                .children(why.into_iter().map(|l| div().child(l))),
-                        );
+                        card = card.child(printed_lines(why));
                     }
                     let approve = argv.get(1).is_some_and(|a| a == "approve");
                     card = card.child(
@@ -8652,6 +8692,7 @@ pub fn said(
         // Messages wait in this conversation's queue: its header says why and sends them again,
         // which starts the agent. A second box here would say the same.
         State::Failed(why) if matches!(failure_fix(&why), FailureFix::Restart) && shell.waits_for(thread) => out,
+        State::Failed(why) if !unsent && failure_fix(&why) == FailureFix::Restart && restart_failed(&items) => out,
         State::Failed(why) => {
             let fix = failure_fix(&why);
             let (label, then) = match fix {
@@ -12945,8 +12986,21 @@ mod trouble_tests {
         let docker = "⚠ **co:op could not start this project's box.**\n\nDocker attachment ended without a confirmed workload outcome: exit status 1\n\nco:op tries again later.";
         let ended = "⚠ **This session stopped.**\n\nco:op could not start any box for this project. The reason is in the agent log.";
         let restart = troubles_in("⚠ **The box could not restart.**\n\nProject status kept changing. Reconnect your editor and try again.").unwrap();
-        assert_eq!(restart[0].title, "The box could not restart. Project status kept changing. Try again.");
-        assert_eq!(restart[0].next, TroubleNext::Told);
+        assert_eq!((restart[0].title.as_str(), restart[0].says.as_str(), restart[0].next), ("The box could not restart", "Project status kept changing.", TroubleNext::Restart));
+        // coop's sentence is shown as it is, and only a cause coop has no words for offers its lines.
+        for (body, says, unexplained) in [
+            ("Could not reopen the private checkout: another co:op command is using this fork.\n\nReconnect your editor to try again.", "Could not reopen the private checkout: another co:op command is using this fork.", false),
+            ("Could not reopen the private checkout.\n\nThe reason is in the agent log. Reconnect your editor to try again.", "Could not reopen the private checkout.", true),
+            ("Could not reopen the private checkout. Check the agent log before retrying.", "Could not reopen the private checkout.", true),
+            ("Check the agent log, then reconnect your editor.", "", true),
+        ] {
+            let text = format!("⚠ **The box could not restart.**\n\n{body}");
+            let restart = troubles_in(&text).unwrap();
+            assert_eq!((restart[0].says.as_str(), restart[0].next, restart_unexplained(&text)), (says, TroubleNext::Restart, unexplained), "{body}");
+            assert!(!restart[0].raw.contains("Reconnect your editor to try again") || unexplained, "{}", restart[0].raw);
+            assert!(restart_failed(&[crate::acp::Item::Coop(text)]));
+        }
+        assert!(!restart_failed(&[crate::acp::Item::Coop(docker.into())]));
         let both = troubles_in(&format!("{docker}\n\n{ended}")).unwrap();
         assert_eq!(both.len(), 2);
         assert_eq!((both[0].title.as_str(), both[0].says.as_str(), both[0].next), ("The box could not start", "Docker did not start the box.", TroubleNext::Retry));

@@ -2,8 +2,8 @@
 name: acp-box-wait
 description: how an editor session stays connected while its project box cannot start, and why no turn runs meanwhile
 subsystem: acp
-sources: [internal/box/derived_image.go, internal/box/session_checkout.go, internal/box/rebase_checkout.go, internal/box/filesystem_snapshot.go, internal/box/service_launch_wait.go, internal/box/service_start_locks.go, internal/box/filtered_services.go, internal/box/service_observation.go, internal/runtime/service_observation.go, internal/cli/acp_box_wait.go, internal/cli/acp_build_command.go, internal/cli/acp_cmd.go, internal/cli/fork_cmd.go, internal/cli/acp_box_wait_test.go, internal/cli/acp_refresh.go, internal/cli/fork_acp.go, internal/acpproxy/proxy.go, internal/acpproxy/first_answer.go, internal/acpproxy/restarter.go, internal/acpproxy/holding_handoff.go, internal/acpproxy/holding_handoff_test.go, internal/acpctl/start_notice.go, internal/box/project_preparation.go, internal/box/run.go, internal/box/network_admission.go, internal/box/filtered.go, internal/box/filtered_launch.go, internal/box/authority_mounts.go, internal/cli/acp_serve.go, internal/cli/acp_serve_watch.go, internal/acpctl/control.go, internal/box/editor_box_wait_live_test.go, internal/cli/cli.go, internal/forkspace/execution.go, internal/forkspace/launch_wait.go, internal/forkctl/status.go, internal/cli/net_approve.go, internal/box/network_approval.go, internal/box/services.go, internal/cli/services_cmd.go]
-updated: 2026-12-27
+sources: [internal/box/checkout_block.go, internal/box/derived_image.go, internal/box/session_checkout.go, internal/box/rebase_checkout.go, internal/box/filesystem_snapshot.go, internal/box/service_launch_wait.go, internal/box/service_start_locks.go, internal/box/filtered_services.go, internal/box/service_observation.go, internal/runtime/service_observation.go, internal/cli/acp_box_wait.go, internal/cli/acp_build_command.go, internal/cli/acp_cmd.go, internal/cli/fork_cmd.go, internal/cli/acp_box_wait_test.go, internal/cli/acp_refresh.go, internal/cli/fork_acp.go, internal/acpproxy/proxy.go, internal/acpproxy/first_answer.go, internal/acpproxy/restarter.go, internal/acpproxy/holding_handoff.go, internal/acpproxy/holding_handoff_test.go, internal/acpctl/start_notice.go, internal/box/project_preparation.go, internal/box/run.go, internal/box/network_admission.go, internal/box/filtered.go, internal/box/filtered_launch.go, internal/box/authority_mounts.go, internal/cli/acp_serve.go, internal/cli/acp_serve_watch.go, internal/acpctl/control.go, internal/box/editor_box_wait_live_test.go, internal/cli/cli.go, internal/forkspace/execution.go, internal/forkspace/launch_wait.go, internal/forkctl/status.go, internal/cli/net_approve.go, internal/box/network_approval.go, internal/box/services.go, internal/cli/services_cmd.go]
+updated: 2026-12-28
 ---
 
 A filtered `coop acp` no longer exits when its project box cannot start. Admission runs with
@@ -305,6 +305,10 @@ A failed replacement can precede child creation. Its safe reason must reach open
 the proxy even when the editor is idle and no child can write a refusal.
 
 ## Changelog
+- 2026-12-28 — a restart that fails at the private checkout says a fixed cause: `box.CheckoutBlockOf` reads
+  the typed errors, `restartFailure` (internal/cli/acp_checkpoint.go) maps them to acpproxy's `Cause…`
+  values, and only acpproxy can make one, so no path reaches a thread. The error's first line repeats it,
+  which is what the app's "Not sent" shows. For an unknown cause the app shows the lines coop printed.
 - 2026-12-27 — checked the project build against a retagged client and existing qualifications.
 - 2026-12-25 — traced a status refresh through private checkout and the replacement factory.
 - 2026-12-14 — Apple reports the runtime launch separately from the Docker cidfile.

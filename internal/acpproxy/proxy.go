@@ -877,21 +877,57 @@ var (
 	ErrEditorTarget     = errors.New("could not verify the agent's network access")
 )
 
+// RestartCause is why a stage of the restart failed, in words a thread may show. Only this package
+// makes one, so no path or process text can become a thread's.
+type RestartCause struct{ says string }
+
+func (c *RestartCause) Error() string { return c.says }
+
+var (
+	CauseBranchMoved    = &RestartCause{"the project’s branch changed"}
+	CauseSharingChanged = &RestartCause{"the project’s folder or its file sharing changed"}
+	CauseForkBusy       = &RestartCause{"another co:op command is using this fork"}
+	CauseGitOperation   = &RestartCause{"a Git operation in the project, such as a commit or a rebase, is not finished"}
+	CauseFilesChanged   = &RestartCause{"files changed since co:op last checked them"}
+	CauseRuntimeDown    = &RestartCause{"the container runtime is not running"}
+	CauseDiskFull       = &RestartCause{"the disk is full"}
+)
+
+// RestartFailure is err at stage (an ErrEditor value) with its known cause, nil when there is none.
+// Its first line is what a program that reads one line shows.
+func RestartFailure(stage error, cause *RestartCause, err error) error {
+	if cause == nil {
+		return errors.Join(stage, err)
+	}
+	return fmt.Errorf("%w: %w\n%w", stage, cause, err)
+}
+
 func restartFailureText(err error) string {
 	const title = "⚠ **The box could not restart.**\n\n"
+	const again = "\n\nReconnect your editor to try again."
+	var cause *RestartCause
+	if errors.As(err, &cause) {
+		for _, stage := range []error{ErrEditorCheckpoint, ErrEditorCheckout, ErrEditorSharing} {
+			if errors.Is(err, stage) {
+				says := stage.Error()
+				return title + strings.ToUpper(says[:1]) + says[1:] + ": " + cause.says + "." + again
+			}
+		}
+	}
+	const logged = "\n\nThe reason is in the agent log. Reconnect your editor to try again."
 	switch {
 	case errors.Is(err, ErrStatusRefresh):
 		return title + "Project status kept changing. Reconnect your editor and try again."
 	case errors.Is(err, ErrEditorCheckpoint):
-		return title + "Could not save the private checkout. Check the agent log before retrying."
+		return title + "Could not save the private checkout." + logged
 	case errors.Is(err, ErrEditorCheckout):
-		return title + "Could not reopen the private checkout. Check the agent log before retrying."
+		return title + "Could not reopen the private checkout." + logged
 	case errors.Is(err, ErrEditorSharing):
 		return title + "Could not check file sharing. Review the project’s file settings."
 	case errors.Is(err, ErrEditorTarget):
 		return title + "Could not verify the agent’s network access. Review Network settings."
 	default:
-		return title + "Check the agent log, then reconnect your editor."
+		return title + "co:op could not start a new box." + logged
 	}
 }
 

@@ -233,6 +233,20 @@ func (a *app) checkpointEditor(pool *acpctl.WarmPool, ctrl *acpctl.Control, chan
 	return nil
 }
 
+// restartFailure is err at a stage of an editor box's restart, with its cause when it is one the
+// thread has words for.
+func restartFailure(stage, err error) error {
+	return acpproxy.RestartFailure(stage, map[box.CheckoutBlock]*acpproxy.RestartCause{
+		box.CheckoutBlockBranch:       acpproxy.CauseBranchMoved,
+		box.CheckoutBlockSharing:      acpproxy.CauseSharingChanged,
+		box.CheckoutBlockForkBusy:     acpproxy.CauseForkBusy,
+		box.CheckoutBlockGitOperation: acpproxy.CauseGitOperation,
+		box.CheckoutBlockFiles:        acpproxy.CauseFilesChanged,
+		box.CheckoutBlockRuntime:      acpproxy.CauseRuntimeDown,
+		box.CheckoutBlockDisk:         acpproxy.CauseDiskFull,
+	}[box.CheckoutBlockOf(err)], err)
+}
+
 func editorCheckpointNotice(key string, err error) string {
 	// The agent can see the project's commit and is the one who can fit
 	// its own commit onto it. Tell the person what to ask for.

@@ -12,6 +12,7 @@ func TestThreadMessagesAreStructured(t *testing.T) {
 	for name, text := range map[string]string{
 		"no box":          sessionEndedNoBoxText,
 		"restart":         restartFailureText(nil),
+		"restart, cause":  restartFailureText(RestartFailure(ErrEditorCheckpoint, CauseGitOperation, ErrStatusRefresh)),
 		"status":          restartFailureText(ErrStatusRefresh),
 		"unread input":    unreadInputText,
 		"line too long":   boxLineTooLongText(),

@@ -34,7 +34,7 @@ func (s *sessionBinding) lockWorkspace(ws string) (func(), error) {
 	}
 	release, ok := forkspace.TryLockState(s.Fork.Project, s.Fork.ID.Name)
 	if !ok {
-		return nil, errors.New("fork is busy, retry this update when it is free")
+		return nil, errForkBusy
 	}
 	if err := s.checkWorkspace(ws); err != nil {
 		release()

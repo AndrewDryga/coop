@@ -425,6 +425,27 @@ func TestRestartFailureKeepsPrivateDetailsOutOfTheThread(t *testing.T) {
 	}
 }
 
+// A known cause is one plain sentence in the thread and the first line of the error, for an app that
+// shows one line. The error itself stays out of the thread.
+func TestRestartFailureNamesAKnownCause(t *testing.T) {
+	err := RestartFailure(ErrEditorCheckout, CauseForkBusy, errors.New("/private/path is held"))
+	got := restartFailureText(err)
+	if !strings.Contains(got, "\n\nCould not reopen the private checkout: another co:op command is using this fork.\n\n") ||
+		strings.Contains(got, "/private") || strings.Contains(got, "agent log") {
+		t.Errorf("thread text = %s", got)
+	}
+	first, rest, _ := strings.Cut(err.Error(), "\n")
+	if first != "could not reopen the private checkout: another co:op command is using this fork" || rest != "/private/path is held" {
+		t.Errorf("error = %q", err)
+	}
+	if !errors.Is(err, ErrEditorCheckout) {
+		t.Error("the stage is lost")
+	}
+	if got := restartFailureText(RestartFailure(ErrEditorCheckout, nil, errors.New("/private/path is held"))); !strings.Contains(got, "agent log") || strings.Contains(got, "/private") {
+		t.Errorf("unknown cause = %s", got)
+	}
+}
+
 func TestRestartFailureTellsTheOpenThreadOnlyTheKnownReason(t *testing.T) {
 	old := newHoldingHandoffChild(true, false)
 	opts := RunOpts{Restarter: &Restarter{}, ChildFailed: func(ChildFailure) {}}

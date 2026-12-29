@@ -287,6 +287,9 @@ func CheckoutIsolatedTree(ctx context.Context, repository, before, publication s
 	return ctx.Err()
 }
 
+// ErrGitIndexLocked is a worktree whose index another Git command holds.
+var ErrGitIndexLocked = errors.New("the Git index is locked")
+
 // GitOperationError identifies a paused operation in the target worktree.
 type GitOperationError struct{ Name string }
 
@@ -329,7 +332,7 @@ func PendingBranchRebase(repo, branch string) (bool, error) {
 		}
 		switch name {
 		case "index.lock":
-			return false, errors.New("the Git index is locked")
+			return false, ErrGitIndexLocked
 		case "rebase-apply", "rebase-merge":
 			if found {
 				return false, errors.New("ambiguous rebase state")
@@ -378,7 +381,7 @@ func checkOperationMarkers(root *os.Root, names []string) error {
 			return fmt.Errorf("cannot check Git operation state: %w", err)
 		}
 		if name == "index.lock" {
-			return errors.New("the Git index is locked")
+			return ErrGitIndexLocked
 		}
 		return &GitOperationError{Name: gitOperations[name]}
 	}
@@ -679,7 +682,7 @@ func observeBase(ctx context.Context, repo string, paths []string, linkedConfig 
 		return "", errors.New("the Git operation changed during review")
 	}
 	if _, err := root.Lstat(filepath.Join(rel, "index.lock")); !errors.Is(err, os.ErrNotExist) {
-		return "", errors.New("the Git index is busy")
+		return "", ErrGitIndexLocked
 	}
 	return full, ctx.Err()
 }
