@@ -2034,6 +2034,10 @@ fn host_files_section(shell: &Shell, files: &crate::approve::HostFiles, answered
         .children(buttons)
 }
 
+/// "Show", "Hide" and the mark of an answer being saved are as wide as each other: a press moves
+/// nothing in its row.
+const HIDDEN_BUTTON: f32 = 52.;
+
 /// Hidden files past this many are folded, unless a person showed them to boxes before.
 const HIDDEN_ROWS: usize = 6;
 
@@ -2073,31 +2077,16 @@ fn hidden_files_panel(shell: &Shell, w: &World, name: String, review: &crate::ap
 /// The tracked files boxes do not see because of their names, each with its own answer: the files are
 /// apart from everything else the panel asks. `titled` is for a panel about something else too.
 fn hidden_files_section(shell: &Shell, hidden: &crate::approve::HiddenFiles, titled: bool, cx: &mut Context<Shell>) -> gpui::Stateful<Div> {
-    const FOLD: &str = "hidden files";
-    let open = shell.approval_folds.contains(FOLD);
-    let folded = |i: usize, f: &crate::approve::HiddenFile| i >= HIDDEN_ROWS && !f.shown && !f.changed && !f.gone;
-    let rest = hidden.files.iter().enumerate().filter(|(i, f)| folded(*i, f)).count();
     let answer = |id: &'static str, at: usize, label: &'static str, show: bool, primary: bool, effect: &'static str, file: &crate::approve::HiddenFile, cx: &mut Context<Shell>| {
         let id = (id, at);
         if hidden.busy.is_some() {
-            return ButtonSize::SMALL.idle(id, label, "co:op is saving another answer").role(gpui::Role::Label).aria_value(format!("{label} {}, unavailable", file.display));
+            return ButtonSize::SMALL.idle(id, label, "co:op is saving another answer").min_w(px(HIDDEN_BUTTON)).role(gpui::Role::Label).aria_value(format!("{label} {}, unavailable", file.display));
         }
         let path = file.path.clone();
         let button = ButtonSize::SMALL.button(id, label, primary).role(gpui::Role::Button).aria_label(format!("{label} {}", file.display)).aria_description(effect).tipped(effect);
         let key = hidden_file_key(&file.path, show);
-        // A box may send on a secret it read, so showing one takes a second press.
-        let twice = show && file.secret;
-        let armed = twice && shell.delete_waits(&key);
-        let button = if twice {
-            let (at, base) = (key.clone(), if armed { ButtonSize::SMALL.danger(id, label) } else { ButtonSize::SMALL.button(id, label, primary) });
-            let base = base.role(gpui::Role::Button).aria_label(format!("{label} {}", file.display)).aria_description(effect);
-            crate::ui::tipped_twice(base, armed, move |s| s.delete_waits(&at), effect, "Press again to show this secret to boxes", cx)
-        } else {
-            button
-        };
         // A yes that lets boxes read a file is held like every other approval.
-        // "Show" and "Hide" are as wide as each other: the row's other button keeps its place.
-        let button = button.min_w(px(52.));
+        let button = button.min_w(px(HIDDEN_BUTTON));
         let button = if show { crate::controls::grants(button, format!("hidden-show {}", file.path)) } else { button };
         crate::controls::probe(button, move || key).on_click(cx.listener(move |this, e: &gpui::ClickEvent, _, cx| {
             if e.click_count() == 1 {
@@ -2105,45 +2094,65 @@ fn hidden_files_section(shell: &Shell, hidden: &crate::approve::HiddenFiles, tit
             }
         }))
     };
-    let rows = hidden.files.iter().enumerate().filter(|(i, f)| open || !folded(*i, f)).map(|(i, file)| {
-        // The state and the version have a line each in every row, so an answer moves no other row's
-        // button under the pointer.
-        let (state, color) = match file {
-            f if f.changed => ("Changed since it was shown", theme::attention()),
-            f if f.gone => ("Cannot be shown", theme::muted()),
-            f if f.shown => ("Shown", theme::success()),
-            _ => ("Hidden", theme::muted()),
+    // Files of one folder share a line that names it, so a row is the file's name and its answer.
+    let mut rows: Vec<gpui::AnyElement> = Vec::new();
+    let mut folder: Option<&str> = None;
+    for (i, file) in hidden.files.iter().enumerate() {
+        let (dir, base) = file.display.rsplit_once('/').unwrap_or(("", &file.display));
+        if folder != Some(dir) {
+            let first = folder.is_none();
+            folder = Some(dir);
+            if !(first && dir.is_empty()) {
+                rows.push(
+                    div()
+                        .px(px(theme::SPACE_12))
+                        .pt(px(theme::SPACE_8))
+                        .when(!first, |d| d.mt(px(theme::SPACE_4)).border_t_1().border_color(theme::rule()))
+                        .child(crate::pieces::mono(format!("{dir}/")).text_color(theme::muted()).whole())
+                        .into_any_element(),
+                );
+            }
+        }
+        // A green eye and a bright name say that boxes read the file; a hidden one is dim. Only a
+        // file that waits for the person has a word. It is on the name's line, so an
+        // answer moves no other row's button under the pointer.
+        let mark = match file {
+            f if f.changed => Some(("Changed", "Changed since it was shown", theme::attention())),
+            f if f.gone => Some(("Cannot be shown", "The file is not what was shown", theme::muted())),
+            _ => None,
         };
+        let name = if file.shown { theme::text() } else { theme::muted() };
         let path = file.path.clone();
         const SHOW: &str = "Lets new boxes read this version. Hidden again if the file changes.";
-        div()
+        let size = if file.gone { String::new() } else { crate::model::fmt_bytes(file.size as f64) };
+        let row = div()
             .id(("hidden-file", i))
             .px(px(theme::SPACE_12))
-            .py(px(theme::SPACE_8))
-            .when(i > 0, |d| d.border_t_1().border_color(theme::rule()))
+            .py(px(theme::SPACE_4))
             .flex()
             .items_center()
             .gap(px(theme::SPACE_8))
+            // Every row keeps the eye's place, so the names stay in one column.
+            .child(div().id(("hidden-eye", i)).w(px(theme::ICON_SM)).flex_none().when(file.shown, |d| {
+                const SEEN: &str = "New boxes read this version";
+                d.role(gpui::Role::Label).aria_value("Shown").tipped(SEEN).child(crate::pieces::icon(Glyph::Look, theme::ICON_SM, theme::success()))
+            }))
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
                     .flex()
-                    .flex_col()
-                    .child(crate::pieces::mono(file.display.clone()).type_base().text_color(if file.gone { theme::muted() } else { theme::text() }).whole())
-                    .child(
-                        div()
-                            .flex()
-                            .gap(px(theme::SPACE_8))
-                            .type_sm()
-                            .child(div().text_color(color).child(gpui::text!(id = ("hidden-state", i), state)))
-                            .when(file.secret, |d| {
-                                let kind = if file.private_key { "Private key" } else { "Secret file" };
-                                d.child(div().text_color(theme::danger()).child(gpui::text!(id = ("hidden-key", i), kind)))
-                            }),
-                    )
-                    .child(div().type_sm().text_color(theme::muted()).child(gpui::text!(id = ("hidden-version", i), file.version()))),
+                    .flex_wrap()
+                    .items_center()
+                    .gap_x(px(theme::SPACE_8))
+                    .child(crate::pieces::mono(base.to_string()).type_base().text_color(name).whole())
+                    .children(mark.map(|(state, why, color)| div().id(("hidden-mark", i)).type_sm().text_color(color).tipped(why).child(gpui::text!(id = ("hidden-state", i), state))))
+                    .when(file.secret, |d| {
+                        let kind = if file.private_key { "Private key" } else { "Secret file" };
+                        d.child(div().id(("hidden-key", i)).flex_none().role(gpui::Role::Label).aria_value(kind).tipped(kind).child(crate::pieces::icon(Glyph::SignIn, theme::ICON_XS, theme::muted())))
+                    }),
             )
+            .child(div().id(("hidden-size", i)).type_sm().text_color(theme::muted()).tipped(file.version()).child(crate::pieces::num(size)))
             .when(!file.gone, |d| {
                 d.child(icon_button(("hidden-open", i), Glyph::File, format!("Opens the file in {}", crate::live::editor_name())).on_click(cx.listener(move |this, _, _, cx| {
                     if let Some(dir) = this.approval.clone().and_then(|p| this.approval_dir(&p)) {
@@ -2152,25 +2161,16 @@ fn hidden_files_section(shell: &Shell, hidden: &crate::approve::HiddenFiles, tit
                 })))
             })
             .map(|d| match file {
-                f if hidden.busy.as_ref() == Some(&f.path) => d.child(ButtonSize::SMALL.busy(("hidden-busy", i), "Saving…").role(gpui::Role::Label).aria_value("Saving")),
+                f if hidden.busy.as_ref() == Some(&f.path) => d.child(ButtonSize::SMALL.busy_mark(("hidden-busy", i)).min_w(px(HIDDEN_BUTTON)).role(gpui::Role::Label).aria_value("Saving")),
                 f if f.changed => d
                     .child(answer("hidden-hide", i, "Hide", false, false, "Removes your earlier approval.", f, cx))
                     .child(answer("hidden-show", i, "Show", true, true, SHOW, f, cx)),
                 f if f.gone => d.child(answer("hidden-hide", i, "Remove", false, false, "Removes your earlier approval.", f, cx)),
                 f if f.shown => d.child(answer("hidden-hide", i, "Hide", false, false, "Hides the file from new boxes.", f, cx)),
                 f => d.child(answer("hidden-show", i, "Show", true, false, SHOW, f, cx)),
-            })
-    });
-    let rows: Vec<_> = rows.collect();
-    let more = (rest > 0).then(|| {
-        let label = if open { "Show fewer".to_string() } else { format!("Show {rest} more") };
-        ButtonSize::SMALL.button("hidden-more", label.clone(), false).role(gpui::Role::Button).aria_label(label).aria_expanded(open).on_click(cx.listener(|this, _, _, cx| {
-            if !this.approval_folds.remove(FOLD) {
-                this.approval_folds.insert(FOLD.into());
-            }
-            cx.notify();
-        }))
-    });
+            });
+        rows.push(row.into_any_element());
+    }
     div()
         .id("hidden-files")
         .mt(px(if titled { theme::SPACE_24 } else { theme::SPACE_16 }))
@@ -2195,9 +2195,8 @@ fn hidden_files_section(shell: &Shell, hidden: &crate::approve::HiddenFiles, tit
         }))
         .when(!rows.is_empty(), |d| {
             d.child(div().when(titled, |d| d.mt(px(theme::SPACE_4))).type_base().text_color(theme::muted()).child(gpui::text!("Their names look like secrets. Boxes read only the ones you show.")))
-                .child(panel().mt(px(theme::SPACE_8)).bg(theme::bg()).flex().flex_col().children(rows))
+                .child(panel().mt(px(theme::SPACE_8)).py(px(theme::SPACE_4)).bg(theme::bg()).flex().flex_col().children(rows))
         })
-        .children(more.map(|more| div().mt(px(theme::SPACE_8)).flex().child(more)))
         .when(hidden.more > 0, |d| d.child(div().mt(px(theme::SPACE_8)).type_sm().text_color(theme::muted()).child(gpui::text!(format!("{} more are not listed", hidden.more)))))
         .children(hidden.failed.clone().map(|why| review_notice(Tone::Fail, "Nothing was saved", why).mt(px(theme::SPACE_12))))
 }
@@ -2296,7 +2295,7 @@ fn lfs_release_key(hash: &str) -> String {
 /// Names the button that resets a damaged record, for a test and for the first of its two presses.
 const HIDDEN_RESET: &str = "hidden-reset";
 
-/// Names a hidden file's button: for a test, and for the first of its two presses.
+/// Names a hidden file's button for a test.
 fn hidden_file_key(path: &str, show: bool) -> String {
     format!("hidden-{} {path}", if show { "show" } else { "hide" })
 }
@@ -3881,13 +3880,8 @@ impl Shell {
         cx.notify();
     }
 
-    /// A press of a hidden file's button: showing a private key or another secret waits for a second one.
+    /// A press of a hidden file's button. One press answers every file, a private key too.
     pub fn press_hidden_file(&mut self, path: &str, show: bool, cx: &mut Context<Self>) {
-        let secret = self.approve.as_ref().is_some_and(|s| s.review().hidden_files.files.iter().any(|f| f.path == path && f.secret));
-        let key = hidden_file_key(path, show);
-        if show && secret && !self.delete_waits(&key) {
-            return self.arm(key, cx);
-        }
         self.delete_armed = None;
         self.answer_hidden_file(path, show, cx);
     }

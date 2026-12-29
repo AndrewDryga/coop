@@ -2978,7 +2978,7 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     check("a shown file that changed is hidden again and waits", before == [at, (false, false), (false, false), (false, false), (false, false)] && unapproved(cx));
     check("changed hidden files wait on the Loadout page, not among the network requests", own);
     snap(cx, "hidden-files-changed");
-    // One press shows a certificate. A private key takes two, and only its answer names it a secret.
+    // One press shows a certificate and a private key alike. Only the key's answer names it a secret.
     for (key, flag, path, digest, rows, waits) in [
         ("hidden-show certs/public.pem", "--share-file", "certs/public.pem", 1, [at, shown, (false, false), (false, false)], true),
         ("hidden-show certs/partner-ca.pem", "--share-file", "certs/partner-ca.pem", 0, [shown, shown, (false, false), (false, false)], false),
@@ -2986,14 +2986,7 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         ("hidden-show test/fixtures/server.key", "--share-file", "test/fixtures/server.key", 3, [shown, (false, false), (false, false), shown], false),
     ] {
         let secret = path.ends_with(".key");
-        let was = hidden(cx);
-        let mut pressed = press_drawn(cx, key).await;
-        if secret {
-            cx.background_executor().timer(Duration::from_millis(300)).await;
-            check("the first press on a private key shows nothing", hidden(cx) == was);
-            snap(cx, "hidden-files-armed");
-            pressed &= press_drawn(cx, key).await;
-        }
+        let pressed = press_drawn(cx, key).await;
         cx.background_executor().timer(Duration::from_millis(300)).await;
         let (after, args) = hidden(cx);
         let mut wanted = vec!["approve", flag, path, "--digest", &digests[digest], "--yes"];

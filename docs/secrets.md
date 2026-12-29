@@ -53,7 +53,7 @@ coop approve --share-file marker/trust/C2PA-TRUST-LIST.pem
 New boxes and image builds can then read that version. A box cannot change the file. When the file
 changes, it is hidden again until you approve the new version: `coop approve` asks about it, and a
 launch names it. In the Mac app, select the project, open **Loadout** and **Secrets**, and use
-**Hidden files**.
+**Hidden files**. A green eye marks each file that boxes read.
 
 The approval is for one path in one checkout, and it stays on your computer, out of every box's
 reach. New forks take a copy. The file must be in the last commit and at most 1 MiB. A hidden folder, a
@@ -62,8 +62,8 @@ reach. New forks take a copy. The file must be in the last commit and at most 1 
 `coop approve --unshare-file` with its path.
 
 A private key, or a file with another secret name such as `.env`, can be shown the same way. The
-question then says that it is a secret. In the Mac app, **Show** asks for a second press. A program
-that answers with `--digest <digest> --yes` must add `--secret`.
+question then says that it is a secret. In the Mac app, a key icon after the file's name marks it. A
+program that answers with `--digest <digest> --yes` must add `--secret`.
 
 If co:op cannot read its record of these approvals, every file stays hidden. Run
 `coop approve --reset-hidden-files`, or press **Reset** in the Mac app, to start a new record.

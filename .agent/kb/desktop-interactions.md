@@ -1260,7 +1260,8 @@ Hidden files have their own panel (`Shell::open_hidden_files`, `approval_hidden`
 Secrets. It reads the same `coop approve --json` and draws only that list. The access review has the
 section only when a file shown to boxes changed, beside a request or in a fork. `open_approval` goes to
 the panel when only hidden files wait, and `waits_on_network` leaves them out. A row coop marks `secret`
-takes two presses and adds `--secret`. Reset appears only for `hidden_files_error_reason`
+has a key icon and adds `--secret`; one press answers every row (owner's decision, 2026-12-29). The
+list has no fold: files of a folder follow a line that names it, and a shown file has a green eye and a bright name. Reset appears only for `hidden_files_error_reason`
 `damaged_record`, and coop refuses it for a record it can read. Each answer carries that file's path and
 digest, and the refresh replaces only this list, so the digest of the review beside it still names
 what the person read.
@@ -1569,3 +1570,4 @@ live together in the options menu for leads and Codex helpers.
 - 2026-12-29 — `live::pressed` limits the commands of presses and forms; `VisitExecutions` can skip old records.
 - 2026-12-29 — the desktop status watch beats, and a silent one is started again.
 - 2026-12-29 — git commands of presses have limits too: `Run::output`, `live::local_git`.
+- 2026-12-29 — hidden files: one line per file under a folder line, no fold, one press for a secret too, `ButtonSize::busy_mark` keeps the saving button as wide as Show and Hide.

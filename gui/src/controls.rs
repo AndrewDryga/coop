@@ -1402,6 +1402,16 @@ impl ButtonSize {
         self.face().busy_as(id, work, doing)
     }
 
+    /// A busy button that shows only the loading arc, for a row whose button keeps its width while
+    /// its answer is saved. The caller gives it the width and says what it is doing.
+    pub fn busy_mark(self, id: impl Into<ElementId>) -> Stateful<Div> {
+        self.frame(div().id(id))
+            .border_1()
+            .border_color(theme::border_control())
+            .bg(theme::wash_hover())
+            .child(crate::charts::working(Glyph::Loading, theme::ICON_XS, theme::working()))
+    }
+
     pub fn ghost(self, id: impl Into<ElementId>, label: impl IntoElement, on: bool) -> Stateful<Div> {
         self.face().ghost(id, label, on)
     }
