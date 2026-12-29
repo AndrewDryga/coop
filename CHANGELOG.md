@@ -1,8 +1,6 @@
 # Changelog
 
-## Unreleased
-
-<!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
+## 20.2.0
 
 - **Reach a secret's value with Tab in the Mac app.** Tab went past the value field of a secret, a server's token, an account's API key and a sign-in code. It now stops there.
 - **Keep a Claude subscription working in a box after January 5, 2027.** From that date Claude Code sends some model requests to paths under `/v1/messages/`, and co:op refused them. A Claude subscription sign-in can now post to the paths under `/v1/messages/`. A subscription's token counts, which co:op also refused, now work.
