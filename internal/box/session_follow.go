@@ -485,6 +485,14 @@ func (g *GateCheckout) finishFollow(ctx context.Context) error {
 	maps.Copy(e.Outside, staged)
 	for i, root := range e.roots {
 		if i == 1 && e.Git[i] == "" {
+			// Keep the checkpoint due, but compare live editor saves at
+			// the new common ancestor, including after a crash and reopen.
+			if editorKind(d.record.Session.Kind) {
+				_, e.Index[i], err = forkspace.ObserveSourceIndexChange(ctx, root.Name(), "", f.Host.Head)
+				if err != nil {
+					return err
+				}
+			}
 			continue
 		}
 		e.Git[i], e.Index[i], err = forkspace.ObserveSourceIndex(ctx, root.Name())

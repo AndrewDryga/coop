@@ -304,7 +304,10 @@ func (e *sourceEdits) independentSaves(ctx context.Context, names []string) ([]s
 	held, parents := map[string]bool{}, map[string]bool{}
 	for i, after := range indexes {
 		before := e.Index[i]
-		if e.Git[i] == "" || before.Checkout == "" {
+		// Editors can carry outstanding private staging through a follow.
+		// The checkout identity and the fresh transfer fingerprints still
+		// have to match. Other workers pause until publication.
+		if before.Checkout == "" || e.Git[i] == "" && !(e.editor && i == 1) {
 			return nil, observed
 		}
 		// A long-lived service may outlive any number of host commits.

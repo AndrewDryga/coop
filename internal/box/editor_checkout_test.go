@@ -919,6 +919,18 @@ func TestEditorSessionFollowsTheProjectBranch(t *testing.T) {
 				if a, b := localFixtureGit(t, work, "rev-parse", back), moved; a != b {
 					t.Fatalf("reopening did not finish the follow: session on %s, project at %s", a, b)
 				}
+				if step == "follow-files" {
+					putHostFile(t, work, "reply", "staged", 0644)
+					localFixtureGit(t, work, "add", "reply")
+					putHostFile(t, work, "reply", "later", 0644)
+					awaitSource(t, host, "reply", "later")
+					putHostFile(t, host, "reply", "answer", 0644)
+					awaitSource(t, work, "reply", "answer")
+					if got := localFixtureGit(t, work, "show", ":reply"); got != "staged" {
+						t.Fatalf("changed the staged reply to %q", got)
+					}
+					localFixtureGit(t, work, "reset", "-q", "--", "reply")
+				}
 				if g, err = e.Stop(ctx, nil); err != nil {
 					t.Fatal(err)
 				}

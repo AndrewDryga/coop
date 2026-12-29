@@ -22,6 +22,12 @@ committed files as its own uncommitted changes.
 
 ## Reopening after a published update
 
+An empty private Git fingerprint keeps a checkpoint due. For an editor,
+`finishFollow` still records the checkout identity at the new project
+commit. Live saves compare that identity and recheck both full fingerprints
+before writing. The recovered writer sets `editor` only after continuing,
+so recovery checks the recorded session kind.
+
 `ContinueSession` used to require the project at the exact commit the
 session had just published (or its signed copy). Any later commit made the
 checkout impossible to reopen: "could not reopen the private checkout" in
@@ -235,6 +241,8 @@ session waits up to three seconds (`lockSession`).
   rules changed".
 
 ## Changelog
+
+- 2026-12-29 — Checked a reopened editor after an interrupted follow with a staged draft and saves in both directions.
 
 - 2026-12-29 — corrected the name of the draft record.
 - 2026-12-29 — A task close that failed for a passing reason is tried again, and a session goes on after its landed commit was amended away. A retry leaves work alone while anyone holds the task's lease.
