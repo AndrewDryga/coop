@@ -46,7 +46,8 @@ func interruptedCheckoutRefusal(repo string) *ui.UsageError {
 			steps[0] = [2]string{"Put your branch's files back:", "git reset --hard HEAD"}
 			untracked = files.added
 			if len(untracked) > 0 {
-				steps = append(steps, removeUntrackedRow(repo, move, untracked))
+				// First, while .gitattributes is as it was when these files were compared.
+				steps = slices.Insert(steps, 0, removeUntrackedRow(repo, move, untracked))
 			}
 		}
 		var rows [][2]string
@@ -100,18 +101,26 @@ func interruptedPointersRefusal(repo, name string, move forkspace.MergeCheckout)
 	return refusal
 }
 
-// removeUntrackedRow is the command that removes files, which are paths in repo, from any folder. It is
-// Git's, since a box can turn a folder on the way into a link by the time the person runs it: rm would
-// follow that out of the project. For too many to name it lists what the merge adds, which can include
-// files that hold something else by now.
+// removeUntrackedRow is the command that removes files, which are paths in repo, from any folder. It takes
+// back the patch that adds them, because a box can change what is there before the person runs it. Git
+// then removes nothing unless each one is still a regular file with the merge's contents and no link is
+// on the way to it. rm would follow that link out of the project, and git clean deletes a whole folder and
+// skips an ignored file. The patch ends in a tree, since the fork no longer has the commit. For too many
+// files to name it lists what the merge adds, which can include files that hold something else by now.
 func removeUntrackedRow(repo string, move forkspace.MergeCheckout, files []string) [2]string {
 	root, ok := ui.ShellWord(repo)
 	list := [2]string{"Remove the untracked ones of these files in " + ui.SafeInline(repo) + ":",
 		"git diff --no-renames --diff-filter=A --name-only " + move.From + " " + move.To}
-	if !ok {
+	tree := forkspace.GitOut(repo, "rev-parse", "--verify", "--quiet", move.To+"^{tree}")
+	if !ok || tree == "" {
 		return list
 	}
-	return filesRow("Remove those untracked files:", "git -C "+root+" --literal-pathspecs clean -f --", files, list)
+	row := filesRow("Remove those untracked files:", "git -C "+root+
+		" --literal-pathspecs diff-tree -r -p --binary --no-renames --diff-filter=A "+move.From+" "+tree+" --", files, list)
+	if row != list {
+		row[1] += " | git -C " + root + " apply -R"
+	}
+	return row
 }
 
 // interruptedFiles are the files of a project that finishing an interrupted move would write over.
@@ -141,7 +150,7 @@ func interruptedCheckoutFiles(repo string, move forkspace.MergeCheckout) (files 
 	if err != nil || len(files.merged) == 0 {
 		return interruptedFiles{}, err
 	}
-	added := untrackedCollisions(repo, move.To)
+	added := untrackedCollisions(repo, move.To, true)
 	if len(added) == 0 {
 		return files, nil
 	}

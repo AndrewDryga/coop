@@ -63,11 +63,15 @@ func gitTrackedDirty(dir string) bool {
 	return changed
 }
 
-// untrackedCollisions lists the untracked, not ignored files in dir that the commit ref changes from
-// HEAD, so a fast-forward to ref would land on them. A path untracked here is not in HEAD, so ref
+// untrackedCollisions lists the untracked files in dir, with or without the ignored ones, that the commit
+// ref changes from HEAD, so a fast-forward to ref would land on them. A path untracked here is not in HEAD, so ref
 // adds it. A list Git cannot give is empty, which leaves the refusal to the fast-forward.
-func untrackedCollisions(dir, ref string) []string {
-	untracked, err := forkspace.GitOutput(dir, "ls-files", "--others", "--exclude-standard", "-z")
+func untrackedCollisions(dir, ref string, ignored bool) []string {
+	list := []string{"ls-files", "--others", "-z"}
+	if !ignored {
+		list = append(list, "--exclude-standard")
+	}
+	untracked, err := forkspace.GitOutput(dir, list...)
 	if err != nil || untracked == "" {
 		return nil
 	}

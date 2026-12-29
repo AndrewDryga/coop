@@ -119,7 +119,7 @@ func TestInterruptedMergeOfAReplacedCommitPutsTheFilesBack(t *testing.T) {
 	head := forkspace.GitOut(ws, "rev-parse", "HEAD")
 	writeTaskFile(t, filepath.Join(repo, "mine.txt"), "my edit\n")
 	text := refuse()
-	for _, want := range []string{`since replaced: "a.txt".`, `files back replaces them: "mine.txt".`, "git reset --hard HEAD", "clean -f -- perf.txt", "coop fork merge perf"} {
+	for _, want := range []string{`since replaced: "a.txt".`, `files back replaces them: "mine.txt".`, "git reset --hard HEAD", "-- perf.txt | git -C ", "coop fork merge perf"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("the refusal lacks %q: %s", want, text)
 		}
@@ -134,7 +134,7 @@ func TestInterruptedMergeOfAReplacedCommitPutsTheFilesBack(t *testing.T) {
 	// The printed commands do the same from a subfolder that has a file of the same name.
 	sub := filepath.Join(repo, "sub")
 	writeTaskFile(t, filepath.Join(sub, "perf.txt"), "mine\n")
-	for _, command := range refusedCommands(t, c, " clean ", "git reset") {
+	for _, command := range refusedCommands(t, c, " apply ", "git reset") {
 		shell := exec.Command("sh", "-c", command)
 		shell.Dir = sub
 		if out, err := shell.CombinedOutput(); err != nil {
@@ -171,7 +171,7 @@ func refusedCommands(t *testing.T, c *Control, words ...string) (commands []stri
 }
 
 // A box can put a link in place of a folder after the refusal printed its command, which then deletes
-// nothing behind that link. Names with wildcards mean themselves.
+// nothing: the next refusal names what is left. Names with wildcards mean themselves.
 func TestInterruptedMergeCleanupStaysInTheProject(t *testing.T) {
 	repo := initRepo(t)
 	writeTaskFile(t, filepath.Join(repo, "a.txt"), "old\n")
@@ -194,7 +194,8 @@ func TestInterruptedMergeCleanupStaysInTheProject(t *testing.T) {
 	}
 	writeTaskFile(t, filepath.Join(repo, "a.txt"), "first version\n")
 	git(t, ws, "commit", "-q", "--amend", "-m", "another")
-	command := refusedCommands(t, &Control{cfg: &config.Config{RepoOverride: repo, ConfigDir: t.TempDir()}}, "new/key.txt")[0]
+	c := &Control{cfg: &config.Config{RepoOverride: repo, ConfigDir: t.TempDir()}}
+	command := refusedCommands(t, c, "new/key.txt")[0]
 
 	outside := t.TempDir()
 	writeTaskFile(t, filepath.Join(outside, "key.txt"), "outside\n")
@@ -208,8 +209,83 @@ func TestInterruptedMergeCleanupStaysInTheProject(t *testing.T) {
 	if !pathExists(filepath.Join(outside, "key.txt")) || !pathExists(mine) {
 		t.Fatalf("%s deleted a file that is not the merge's: %s", command, out)
 	}
+	command = refusedCommands(t, c, " apply ")[0]
+	out, _ = exec.Command("sh", "-c", command).CombinedOutput()
+	if !pathExists(filepath.Join(outside, "key.txt")) || !pathExists(mine) {
+		t.Fatalf("%s deleted a file that is not the merge's: %s", command, out)
+	}
 	if pathExists(filepath.Join(repo, "names/a*.txt")) {
 		t.Fatalf("%s left the merge's file: %s", command, out)
+	}
+}
+
+// The printed command removes the files the merge wrote, also ones the project ignores. When something
+// else has the place of one by then, it stays, with whatever is beside it.
+func TestInterruptedMergeCleanupRemovesOnlyTheMergesFiles(t *testing.T) {
+	type test struct {
+		name  string
+		added string                                // new.log is ignored
+		swap  func(t *testing.T, repo, file string) // after the command was printed
+		stays string                                // "" when the command removes the merge's file
+	}
+	folder := func(t *testing.T, repo, file string) {
+		writeTaskFile(t, filepath.Join(file, "mine.txt"), "mine\n")
+	}
+	edit := func(t *testing.T, repo, file string) { writeTaskFile(t, file, "mine\n") }
+	link := func(t *testing.T, repo, file string) {
+		writeTaskFile(t, filepath.Join(repo, "mine.txt"), "mine\n")
+		if err := os.Symlink("mine.txt", file); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []test{
+		{"unchanged", "new.txt", nil, ""},
+		{"unchanged and ignored", "new.log", nil, ""},
+		{"a folder in its place", "new.txt", folder, "new.txt/mine.txt"},
+		{"an ignored folder in its place", "new.log", folder, "new.log/mine.txt"},
+		{"edited", "new.txt", edit, "new.txt"},
+		{"a link in its place", "new.txt", link, "new.txt"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := initRepo(t)
+			writeTaskFile(t, filepath.Join(repo, "a.txt"), "old\n")
+			writeTaskFile(t, filepath.Join(repo, ".gitignore"), "*.log\n")
+			git(t, repo, "add", "-A")
+			git(t, repo, "commit", "-qm", "files")
+			ws := setupMergeFork(t, repo, "perf")
+			writeTaskFile(t, filepath.Join(ws, "a.txt"), "first version\n")
+			writeTaskFile(t, filepath.Join(ws, tc.added), "new\n")
+			git(t, ws, "add", "-Af")
+			git(t, ws, "commit", "-qm", "change")
+			from, to := forkspace.GitOut(repo, "rev-parse", "HEAD"), forkspace.GitOut(ws, "rev-parse", "HEAD")
+			git(t, repo, "fetch", "-q", ws, "refs/heads/perf:refs/heads/review/perf")
+			if err := forkspace.WriteMergeCheckout(repo, "perf", forkspace.MergeCheckout{From: from, To: to}); err != nil {
+				t.Fatal(err)
+			}
+			writeTaskFile(t, filepath.Join(repo, "a.txt"), "first version\n")
+			file, bystander := filepath.Join(repo, tc.added), filepath.Join(repo, "other.log")
+			writeTaskFile(t, file, "new\n")
+			writeTaskFile(t, bystander, "mine\n")
+			git(t, ws, "commit", "-q", "--amend", "-m", "another")
+
+			command := refusedCommands(t, &Control{cfg: &config.Config{RepoOverride: repo, ConfigDir: t.TempDir()}}, tc.added)[0]
+			if tc.swap != nil {
+				if err := os.Remove(file); err != nil {
+					t.Fatal(err)
+				}
+				tc.swap(t, repo, file)
+			}
+			out, err := exec.Command("sh", "-c", command).CombinedOutput()
+			if tc.stays == "" && (err != nil || pathExists(file)) {
+				t.Errorf("%s left the merge's file: %v: %s", command, err, out)
+			}
+			if tc.stays != "" && (err == nil || readLanded(t, filepath.Join(repo, tc.stays)) != "mine\n") {
+				t.Errorf("%s = %v, and did not keep %s: %s", command, err, tc.stays, out)
+			}
+			if !pathExists(bystander) {
+				t.Errorf("%s removed another ignored file: %s", command, out)
+			}
+		})
 	}
 }
 

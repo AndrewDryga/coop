@@ -1531,7 +1531,7 @@ func (c *Control) FastForwardParent(repo, ws, name string, update ForkUpdate) er
 		return fmt.Errorf("%s: the fork changed during its checks. Review it and retry the merge", name)
 	}
 	// Name untracked collisions separately from a changed parent.
-	if collisions := untrackedCollisions(repo, checked); len(collisions) > 0 {
+	if collisions := untrackedCollisions(repo, checked, false); len(collisions) > 0 {
 		return fmt.Errorf("%s: the fork adds %s, which %s already has as untracked files — nothing landed; move or delete them, then merge again", name, fileList(collisions), repo)
 	}
 	if !forkspace.ValidObjectID(update.ParentHead) || forkspace.GitOut(repo, "rev-parse", "HEAD") != update.ParentHead {
