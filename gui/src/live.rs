@@ -6206,6 +6206,19 @@ fn joined(seen: &mut Vec<String>, path: String, later: bool) {
     }
 }
 
+/// Sends `signal` to the loop that runs in `dir`: whether one runs there, or None when coop did
+/// not say, so a loop that goes on is never called one that is not there. Blocking.
+pub fn signal_loop(dir: &str, signal: i32) -> Option<bool> {
+    signal_loop_with(&find("coop"), dir, signal)
+}
+
+fn signal_loop_with(coop: &Path, dir: &str, signal: i32) -> Option<bool> {
+    let v: Value = serde_json::from_str(&run_within(coop, &["status", "--json"], Some(dir), SHORT_READ)?).ok()?;
+    let pid = v.pointer("/loop/pid").and_then(Value::as_i64).filter(|_| flag(&v["loop"], "running"));
+    // SAFETY: kill only sends a signal, to the one process a positive id names.
+    Some(pid.and_then(|pid| i32::try_from(pid).ok()).is_some_and(|pid| pid > 0 && unsafe { libc::kill(pid, signal) } == 0))
+}
+
 /// Follows every project coop was run in through one `coop status --watch --all-projects`:
 /// each line is one project's state, printed when that project changed. The projects it names
 /// are the window's list.
@@ -10008,6 +10021,29 @@ mod tests {
         assert!(docker_inventory("{\"Names\":\"web\"}\tnot json").is_none());
         assert!(docker_inventory("not json").is_none());
         assert!(docker_inventory("{\"Names\":\"web\"}\ntruncated").is_none());
+    }
+
+    #[test]
+    fn stopping_a_loop_tells_none_running_from_no_answer() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("coop gui stop é {}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (coop, here) = (dir.join("coop"), dir.to_string_lossy().into_owned());
+        let says = |script: &str| {
+            std::fs::write(&coop, format!("#!/bin/sh\n{script}\n")).unwrap();
+            std::fs::set_permissions(&coop, std::fs::Permissions::from_mode(0o755)).unwrap();
+            signal_loop_with(&coop, &here, libc::SIGTERM)
+        };
+        assert_eq!(says("echo 'no container runtime' >&2; exit 1"), None);
+        assert_eq!(says("echo 'not a document'"), None);
+        assert_eq!(says("exec sleep 20"), None, "a coop that hangs");
+        assert_eq!(says("echo '{\"loop\":{\"running\":false,\"pid\":1}}'"), Some(false));
+        // Never a process group, which a pid of 0 or less names.
+        assert_eq!(says("echo '{\"loop\":{\"running\":true,\"pid\":0}}'"), Some(false));
+        let mut running = Command::new("/bin/sleep").arg("30").spawn().unwrap();
+        assert_eq!(says(&format!("echo '{{\"loop\":{{\"running\":true,\"pid\":{}}}}}'", running.id())), Some(true));
+        assert!(!running.wait().unwrap().success(), "it got the signal");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

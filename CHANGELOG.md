@@ -4,6 +4,7 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- **See when the Mac app could not stop a loop.** If co:op did not answer, **Stop loop** said that no loop was running while the loop went on. It now says that co:op did not answer and that the loop was not stopped.
 - **Keep the Mac app up to date after Docker or co:op hangs.** One `docker ps` or co:op read that never ended, as when a container runtime stalls while the Mac wakes, stopped updates on its page until you opened the app again. The app now ends such a read and tries again.
 - **Close a finished task that was busy.** When another process held a task, or the disk was full, just as an editor or shell session's commit reached your project, the task stayed open for good. co:op now tries again when the session publishes or ends, and when the next editor or loop starts. If you amended or removed that commit first, the session can now go on, and the task stays open with that reason.
 - **Keep a Git LFS file from boxes also when a fork's pointer to it arrives by `git pull`.** After you pushed a fork, merged its pull request and pulled, new boxes got contents that the fork's agent had only named. They now get the pointer. When Git cannot read a fork, only the project's Git LFS contents wait, and the message names the fork.

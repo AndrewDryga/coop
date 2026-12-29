@@ -1912,6 +1912,9 @@ pub struct Shell {
     pub ticks: u64,
 }
 
+/// Stop was pressed and coop did not answer whether a loop runs.
+const LOOP_UNKNOWN: &str = "co:op did not answer, so the loop was not stopped. Try again.";
+
 /// What a project conversation's empty message box says.
 const AGENT_PLACEHOLDER: &str = "Message the Super Agent. @ for a file, / for a command";
 
@@ -3826,29 +3829,12 @@ impl Shell {
                 }
                 let Some(dir) = self.project_path(project) else { return };
                 cx.spawn(async move |this, cx| {
-                    let sent = cx
-                        .background_executor()
-                        .spawn(async move {
-                            let out = std::process::Command::new(live::find("coop"))
-                                .args(["status", "--json"])
-                                .current_dir(dir)
-                                .env("PATH", live::child_path())
-                                .env("NO_COLOR", "1")
-                                .stdin(std::process::Stdio::null())
-                                .output()
-                                .ok()?;
-                            let v: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
-                            let pid = v
-                                .pointer("/loop/pid")
-                                .and_then(|p| p.as_i64())
-                                .filter(|_| v.pointer("/loop/running").and_then(|r| r.as_bool()) == Some(true))?;
-                            // The loop ends its box and keeps its work: the task stays claimed.
-                            std::process::Command::new("/bin/kill").args(["-TERM", &pid.to_string()]).status().ok().filter(|s| s.success())
-                        })
-                        .await;
+                    // The loop ends its box and keeps its work: the task stays claimed.
+                    let sent = cx.background_executor().spawn(async move { live::signal_loop(&dir, libc::SIGTERM) }).await;
                     let _ = this.update(cx, |this, cx| match sent {
-                        Some(_) => this.say("Stopping the loop. Its task stays in progress.", cx),
-                        None => this.warn("No loop is running in this project.", cx),
+                        Some(true) => this.say("Stopping the loop. Its task stays in progress.", cx),
+                        Some(false) => this.warn("No loop is running in this project.", cx),
+                        None => this.warn(LOOP_UNKNOWN, cx),
                     });
                 })
                 .detach();
@@ -7927,32 +7913,15 @@ impl Shell {
         }
         let Some(dir) = self.project_path(project) else { return };
         cx.spawn(async move |this, cx| {
-            let sent = cx
-                .background_executor()
-                .spawn(async move {
-                    let out = std::process::Command::new(live::find("coop"))
-                        .args(["status", "--json"])
-                        .current_dir(dir)
-                        .env("PATH", live::child_path())
-                        .env("NO_COLOR", "1")
-                        .stdin(std::process::Stdio::null())
-                        .output()
-                        .ok()?;
-                    let v: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
-                    let pid = v
-                        .pointer("/loop/pid")
-                        .and_then(|p| p.as_i64())
-                        .filter(|_| v.pointer("/loop/running").and_then(|r| r.as_bool()) == Some(true))?;
-                    std::process::Command::new("/bin/kill").args(["-INT", &pid.to_string()]).status().ok().filter(|s| s.success())
-                })
-                .await;
+            let sent = cx.background_executor().spawn(async move { live::signal_loop(&dir, libc::SIGINT) }).await;
             let _ = this.update(cx, |this, cx| {
                 if let Some(key) = offer {
-                    this.finish_offer(key, sent.is_some());
+                    this.finish_offer(key, sent == Some(true));
                 }
                 match sent {
-                    Some(_) => this.say("The loop stops after the task it is on", cx),
-                    None => this.say_failed("Stop loop", "No loop is running in this project", "", "", cx),
+                    Some(true) => this.say("The loop stops after the task it is on", cx),
+                    Some(false) => this.say_failed("Stop loop", "No loop is running in this project", "", "", cx),
+                    None => this.say_failed("Stop loop", LOOP_UNKNOWN, "", "", cx),
                 }
             });
         })
