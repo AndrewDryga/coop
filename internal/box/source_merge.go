@@ -15,8 +15,9 @@ import (
 // Keep at most 4 MiB of recent editor text for a second round of edits.
 // A cached base is useful only for the exact digest in the save journal.
 type editorBases struct {
-	files [16]hostFileState
-	next  int
+	initialIndex string
+	files        [16]hostFileState
+	next         int
 }
 
 func mergeable(file hostFileState) bool {
@@ -39,22 +40,27 @@ func (e *sourceEdits) mergeBaseText(ctx context.Context, name, sum string) []byt
 			return file.data
 		}
 	}
-	// The first save usually starts at HEAD. Use the private copy's
-	// checkout conversion, and require the exact original working bytes.
-	if !forkspace.ValidObjectID(e.Host.Head) {
-		return nil
-	}
+	// A file already staged at launch can differ from HEAD, even if both
+	// sides have staged newer edits since. Neither live index is the base.
 	repo := e.roots[1].Name()
-	id, err := forkspace.ObserveGit(ctx, repo, "rev-parse", "--verify", e.Host.Head+":"+name)
-	if err != nil {
-		return nil
+	var previous string
+	for _, tree := range []string{e.Host.Head, e.bases.initialIndex} {
+		if !forkspace.ValidObjectID(tree) {
+			continue
+		}
+		id, err := forkspace.ObserveGit(ctx, repo, "rev-parse", "--verify", tree+":"+name)
+		object := strings.TrimSpace(string(id))
+		if err != nil || object == previous {
+			continue
+		}
+		previous = object
+		budget := maxHostFileBytes
+		file, err := rebaseBlob(ctx, repo, object, "100644", &budget, name, true)
+		if err == nil && file.sha256 == sum && mergeable(file) {
+			return file.data
+		}
 	}
-	budget := maxHostFileBytes
-	file, err := rebaseBlob(ctx, repo, strings.TrimSpace(string(id)), "100644", &budget, name, true)
-	if err != nil || file.sha256 != sum || !mergeable(file) {
-		return nil
-	}
-	return file.data
+	return nil
 }
 
 // Only use a clean result. Git never writes either working file or index,

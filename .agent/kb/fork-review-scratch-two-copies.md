@@ -2,7 +2,7 @@
 name: fork-review-scratch-two-copies
 description: forkctl and sessionsvc share Git transport but review different inputs
 subsystem: fork
-sources: [internal/box/session_retention.go, internal/tasks/retention.go, internal/box/session_storage.go, internal/cli/acp_checkpoint.go, gui/src/brief.rs, internal/box/session_idle.go, internal/box/session_list.go, internal/box/editor_checkout.go, internal/box/session_checkout.go, internal/box/session_publication.go, internal/forkspace/gitindex.go, internal/forkspace/lfs.go, internal/loop/local_worker.go, internal/box/local_forward.go, internal/box/local_replay.go, internal/box/local_review.go, internal/box/local_publication.go, internal/box/local_publication_test.go, internal/box/source_edits.go, internal/box/source_watch.go, internal/box/source_edits_test.go, internal/box/gate_checkout_live_test.go, internal/forkspace/gitobserve.go, internal/box/hostfiles_policy.go, internal/hostsurface/codex.go, internal/hostsurface/claude.go, internal/loop/fork_worker.go, internal/forkctl/worker_install.go, internal/tasks/fork_worker_update.go, internal/box/worker_draft.go, internal/box/worker_checkout.go, internal/forkspace/check_copy.go, internal/loop/fork_review.go, internal/tasks/fork_review_update.go, internal/forkctl/review.go, internal/forkctl/checks.go, internal/forkctl/merge.go, internal/forkctl/land.go, internal/forkctl/worktree_clean.go, internal/sessionsvc/review.go, internal/forkspace/git.go, internal/forkspace/create.go, internal/forkspace/review_copy.go, internal/box/gate_checkout.go, internal/forkctl/isolated_parent.go, internal/forkctl/rebase_install.go, internal/loop/rebase.go, internal/box/rebase_checkout.go, internal/box/rebase_review.go, internal/box/session_review.go, internal/box/session_continuation.go, internal/cli/session_checkout.go]
+sources: [internal/box/session_retention.go, internal/tasks/retention.go, internal/box/session_storage.go, internal/cli/acp_checkpoint.go, gui/src/brief.rs, internal/box/session_idle.go, internal/box/session_list.go, internal/box/editor_checkout.go, internal/box/session_checkout.go, internal/box/session_publication.go, internal/forkspace/gitindex.go, internal/forkspace/lfs.go, internal/loop/local_worker.go, internal/box/local_forward.go, internal/box/local_replay.go, internal/box/local_review.go, internal/box/local_publication.go, internal/box/local_publication_test.go, internal/box/source_edits.go, internal/box/source_merge.go, internal/box/session_follow.go, internal/box/source_watch.go, internal/box/source_edits_test.go, internal/box/gate_checkout_live_test.go, internal/forkspace/gitobserve.go, internal/box/hostfiles_policy.go, internal/hostsurface/codex.go, internal/hostsurface/claude.go, internal/loop/fork_worker.go, internal/forkctl/worker_install.go, internal/tasks/fork_worker_update.go, internal/box/worker_draft.go, internal/box/worker_checkout.go, internal/forkspace/check_copy.go, internal/loop/fork_review.go, internal/tasks/fork_review_update.go, internal/forkctl/review.go, internal/forkctl/checks.go, internal/forkctl/merge.go, internal/forkctl/land.go, internal/forkctl/worktree_clean.go, internal/sessionsvc/review.go, internal/forkspace/git.go, internal/forkspace/create.go, internal/forkspace/review_copy.go, internal/box/gate_checkout.go, internal/forkctl/isolated_parent.go, internal/forkctl/rebase_install.go, internal/loop/rebase.go, internal/box/rebase_checkout.go, internal/box/rebase_review.go, internal/box/session_review.go, internal/box/session_continuation.go, internal/cli/session_checkout.go]
 updated: 2026-12-29
 ---
 
@@ -225,6 +225,10 @@ file still matches the last shared content and mode, a save can arrive
 after either side commits on the same branch. The editor still holds
 sparse and flagged paths. The Git checkpoint separately protects edits
 from the owner. Report a saved file only after verifying both copies.
+For concurrent text saves, the private starting index tree can supply a
+base absent from HEAD. Carry its ID on open, continuation and branch
+follow. A blob is usable only if its checked-out bytes match the last
+shared digest. Both live indexes can already contain newer edits.
 An unchanged held update skips automatic retries until the host Git
 state, private proposal or pending task requests change. The final
 publication check still runs on exit.
@@ -299,6 +303,8 @@ An exact legacy policy digest retains its identity through approval. Update
 it only after continuation, while the editor still owns the checkout alone.
 
 ## Changelog
+
+- 2026-12-29 — Verified independent first edits to a staged addition on open and after a checkpoint.
 
 - 2026-12-29 — Reproduced lost root and nested deletions beside a private mount. Checked both and a clean mount against the session sweep.
 

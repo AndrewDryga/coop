@@ -510,6 +510,7 @@ func (g *GateCheckout) finishFollow(ctx context.Context) error {
 		return err
 	}
 	d.record.Base, d.record.InitialIndex = f.Host.Head, f.Initial
+	e.bases.initialIndex = f.Initial
 	d.record.EditorHold, d.record.HeldFile = "", ""
 	if err := d.write(); err != nil {
 		return err

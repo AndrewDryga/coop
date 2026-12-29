@@ -441,6 +441,9 @@ func (d *workerDraft) open(ctx context.Context, parent string, id forkspace.Iden
 			}
 		}
 	}
+	if d.edits != nil {
+		d.edits.bases.initialIndex = d.record.InitialIndex
+	}
 	g.draft = d
 	return g, nil
 }

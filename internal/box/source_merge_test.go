@@ -67,6 +67,57 @@ func TestEditorMergesIndependentSaves(t *testing.T) {
 	}
 }
 
+func TestEditorMergesFromStartingIndex(t *testing.T) {
+	cfg, rt, spec := editorFixture(t)
+	host := spec.Repo
+	const base = "one\ntwo\nthree\nfour\nfive\n"
+	const first = "ONE\ntwo\nthree\nfour\nfive\n"
+	const last = "one\ntwo\nthree\nfour\nFIVE\n"
+	for _, name := range []string{"shared", "unverified"} {
+		putHostFile(t, host, name, base, 0644)
+	}
+	localFixtureGit(t, host, "add", "shared", "unverified")
+	putHostFile(t, host, "unverified", "unsaved\n", 0644)
+	g, run, _, err := OpenSessionCheckout(cfg, rt, spec, SessionCheckpoint{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer g.Close()
+	if e := g.draft.edits; string(e.mergeBaseText(t.Context(), "shared", e.Common["shared"].Sum)) != base {
+		t.Fatal("missing staged base on first open")
+	}
+	if err := g.PublishSession(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.ContinueSession(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	e := g.draft.edits
+	e.editor = true
+	e.conflicts = map[string]bool{}
+	w := sourceWatch{edits: e, last: e.first, pending: map[string]bool{}}
+	// Both sides stage their first edit before the watcher sees either.
+	changes := map[string]string{host: first, run.Repo: last}
+	for root, text := range changes {
+		putHostFile(t, root, "shared", text, 0644)
+		putHostFile(t, root, "unverified", text, 0644)
+		localFixtureGit(t, root, "add", "shared", "unverified")
+	}
+	if err := w.scan(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	for root, text := range changes {
+		assertSource(t, root, "shared", "ONE\ntwo\nthree\nfour\nFIVE\n")
+		assertSource(t, root, "unverified", text)
+		if localFixtureGit(t, root, "show", ":shared")+"\n" != text {
+			t.Fatal("changed staged content")
+		}
+	}
+	if e.conflicts["shared"] || !e.conflicts["unverified"] {
+		t.Fatalf("held files: %v", e.conflicts)
+	}
+}
+
 func TestEditorFollowsCommitBesideUnsavedEdit(t *testing.T) {
 	cfg, rt, spec := editorFixture(t)
 	host := spec.Repo

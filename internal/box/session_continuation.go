@@ -211,6 +211,7 @@ func (g *GateCheckout) ContinueSession(ctx context.Context) error {
 		fresh.close()
 		return err
 	}
+	fresh.bases.initialIndex = next.InitialIndex
 	d.edits = fresh
 	e.close()
 	if moved {
