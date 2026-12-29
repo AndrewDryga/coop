@@ -1466,6 +1466,65 @@ co:op leaves alone:</p>
 <li>a <code>&lt;project&gt;-filtered</code> or <code>coop-&lt;folder&gt;</code> image without co:op&#39;s label</li>
 <li>your own <code>COOP_BASE_IMAGE</code></li>
 </ul>
+<h4 id="what-the-base-contains">What the base contains</h4>
+<div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="What the base contains table"><table class="ref">
+<thead>
+<tr>
+<th scope="col">Part</th>
+<th scope="col">Value</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Build argument</td>
+<td><code>COOP_<wbr/>BASE_<wbr/>IMAGE</code></td>
+</tr>
+<tr>
+<td>Distribution</td>
+<td>Debian 13 (trixie), from <code>node:26.15.1-trixie-slim</code></td>
+</tr>
+<tr>
+<td>User</td>
+<td><code>node</code>, with home <code>/home/node</code> and your UID/GID on native Linux, otherwise 1000</td>
+</tr>
+<tr>
+<td>Working directory</td>
+<td><code>/workspace</code></td>
+</tr>
+<tr>
+<td>Runtimes</td>
+<td>Node.js 26.15.1 and Debian&#39;s Python 3, as <code>python</code> and <code>python3</code></td>
+</tr>
+<tr>
+<td>Tool manager</td>
+<td>asdf 0.20.3 with no tools installed, data in <code>/home/node/.asdf</code></td>
+</tr>
+<tr>
+<td><code>PATH</code>, open and offline</td>
+<td><code>/opt/coop/bin:/home/node/.asdf/shims</code>, then the system folders</td>
+</tr>
+<tr>
+<td><code>PATH</code>, filtered</td>
+<td><code>/opt/coop/bin</code>, then the system folders</td>
+</tr>
+</tbody>
+</table></div></div>
+<p><code>/opt/coop/bin</code> holds the agent clients. When your Dockerfile sets <code>PATH</code>, keep that folder first. To use
+asdf&#39;s tools in filtered boxes too, add its shims after it, and do the same for login shells, which
+reset <code>PATH</code>:</p>
+<div class="reference-code-frame code-file" data-copy-kind="configuration"><p class="code-file-name">Dockerfile</p><pre class="code" role="region" aria-label="What the base contains code example" tabindex="0" data-copy-source=""><code class="language-dockerfile">ENV PATH=&#34;/opt/coop/bin:/home/node/.asdf/shims:${PATH}&#34;
+USER root
+RUN printf &#39;export PATH=&#34;/opt/coop/bin:/home/node/.asdf/shims:$PATH&#34;\n&#39; \
+      &gt; /etc/profile.d/zz-asdf.sh
+USER node
+</code></pre></div>
+<p>The base installs these Debian packages, besides the libraries that browsers need:</p>
+<div class="reference-code-frame"><pre class="code" role="region" aria-label="What the base contains code example" tabindex="0"><code class="language-text">autoconf build-essential ca-certificates curl fd-find git git-lfs inotify-tools jq
+libncurses-dev libpam-modules libpam-modules-bin libpam-runtime libpam0g libssl-dev
+libzstd1 locales login.defs m4 openssh-client passwd postgresql-client procps
+python-is-python3 python3 python3-pip python3-venv ripgrep shellcheck socat tree unzip
+util-linux zlib1g
+</code></pre></div>
 <h3 id="reusing-a-devcontainer">Reusing a devcontainer</h3>
 <p>If a repo already has a <code>.devcontainer/</code>, reuse its image as your base and add the agent layer on
 top:</p>

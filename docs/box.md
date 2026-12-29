@@ -1237,6 +1237,41 @@ co:op leaves alone:
 - a `<project>-filtered` or `coop-<folder>` image without co:op's label
 - your own `COOP_BASE_IMAGE`
 
+#### What the base contains
+
+| Part | Value |
+| --- | --- |
+| Build argument | `COOP_BASE_IMAGE` |
+| Distribution | Debian 13 (trixie), from `node:26.15.1-trixie-slim` |
+| User | `node`, with home `/home/node` and your UID/GID on native Linux, otherwise 1000 |
+| Working directory | `/workspace` |
+| Runtimes | Node.js 26.15.1 and Debian's Python 3, as `python` and `python3` |
+| Tool manager | asdf 0.20.3 with no tools installed, data in `/home/node/.asdf` |
+| `PATH`, open and offline | `/opt/coop/bin:/home/node/.asdf/shims`, then the system folders |
+| `PATH`, filtered | `/opt/coop/bin`, then the system folders |
+
+`/opt/coop/bin` holds the agent clients. When your Dockerfile sets `PATH`, keep that folder first. To use
+asdf's tools in filtered boxes too, add its shims after it, and do the same for login shells, which
+reset `PATH`:
+
+```dockerfile
+ENV PATH="/opt/coop/bin:/home/node/.asdf/shims:${PATH}"
+USER root
+RUN printf 'export PATH="/opt/coop/bin:/home/node/.asdf/shims:$PATH"\n' \
+      > /etc/profile.d/zz-asdf.sh
+USER node
+```
+
+The base installs these Debian packages, besides the libraries that browsers need:
+
+```text
+autoconf build-essential ca-certificates curl fd-find git git-lfs inotify-tools jq
+libncurses-dev libpam-modules libpam-modules-bin libpam-runtime libpam0g libssl-dev
+libzstd1 locales login.defs m4 openssh-client passwd postgresql-client procps
+python-is-python3 python3 python3-pip python3-venv ripgrep shellcheck socat tree unzip
+util-linux zlib1g
+```
+
 ### Reusing a devcontainer
 
 If a repo already has a `.devcontainer/`, reuse its image as your base and add the agent layer on

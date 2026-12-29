@@ -216,7 +216,7 @@ docs: ## Regenerate the CLI docs and manpage from internal/cli/help.go, and the 
 	@go run ./tools/gendocs
 
 docs-tests: ## Run the package-owned checks of published Markdown
-	@go test -count=1 -run '^TestDocs' . ./internal/agent ./internal/cli ./internal/sessionsvc
+	@go test -count=1 -run '^TestDocs' . ./internal/agent ./internal/box ./internal/cli ./internal/sessionsvc
 
 docs-check: docs-tests ## Fail if the generated docs or site pages drifted (run 'make docs' to fix) or the site fails its content tests
 	@go run ./tools/gendocs -check
