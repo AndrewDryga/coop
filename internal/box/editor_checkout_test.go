@@ -352,6 +352,86 @@ func TestEditorCommitsFileThatBecameFolder(t *testing.T) {
 	}
 }
 
+// A commit pauses the live sync, so publication itself has to replace the
+// folder. The commit of another agent then reaches a session the same way.
+func TestEditorCommitsFolderThatBecameFile(t *testing.T) {
+	cfg, rt, spec := editorFixture(t)
+	ctx, host := t.Context(), spec.Repo
+	localFixtureGit(t, host, "reset", "-q", "--hard")
+	putHostFile(t, host, "parts/a", "a", 0644)
+	putHostFile(t, host, "parts/deep/b", "b", 0644)
+	putHostFile(t, host, "docs/deep/c", "c", 0644)
+	localFixtureGit(t, host, "add", "parts", "docs")
+	localFixtureGit(t, host, "commit", "-qm", "parts")
+	join := func(dir, name string) {
+		t.Helper()
+		if err := os.RemoveAll(filepath.Join(dir, name)); err != nil {
+			t.Fatal(err)
+		}
+		putHostFile(t, dir, name, "joined", 0644)
+		localFixtureGit(t, dir, "add", "-A", name)
+		localFixtureGit(t, dir, "commit", "-qm", "join "+name)
+	}
+	e, err := OpenEditorCheckout(cfg, rt, spec, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	g, err := e.Stop(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer g.Close()
+	work := e.Workspace()
+	join(work, "parts")
+	join(host, "docs")
+	if err := g.PublishSession(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{host, work} {
+		assertSource(t, dir, "parts", "joined")
+		assertSource(t, dir, "docs", "joined")
+		if got := localFixtureGit(t, dir, "log", "-2", "--format=%s"); got != "join parts\njoin docs" {
+			t.Fatalf("commits %q", got)
+		}
+		if got := localFixtureGit(t, dir, "status", "--porcelain", "--", "parts", "docs"); got != "" {
+			t.Fatalf("status %q", got)
+		}
+	}
+}
+
+// A file of the session in that folder holds the move before it removes any.
+func TestEditorHoldsAFolderWithItsOwnFile(t *testing.T) {
+	cfg, rt, spec := editorFixture(t)
+	ctx, host := t.Context(), spec.Repo
+	localFixtureGit(t, host, "reset", "-q", "--hard")
+	putHostFile(t, host, "parts/a", "a", 0644)
+	localFixtureGit(t, host, "add", "parts")
+	localFixtureGit(t, host, "commit", "-qm", "parts")
+	e, err := OpenEditorCheckout(cfg, rt, spec, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	g, err := e.Stop(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer g.Close()
+	work := e.Workspace()
+	putHostFile(t, work, "parts/mine", "mine", 0644)
+	if err := os.RemoveAll(filepath.Join(host, "parts")); err != nil {
+		t.Fatal(err)
+	}
+	putHostFile(t, host, "parts", "joined", 0644)
+	localFixtureGit(t, host, "add", "-A", "parts")
+	localFixtureGit(t, host, "commit", "-qm", "join")
+	var held *SessionFollowHeld
+	if err := g.PublishSession(ctx); !errors.As(err, &held) || held.Path != "parts" || !held.Rebase {
+		t.Fatalf("expected a hold on the folder, got %v", err)
+	}
+	assertSource(t, work, "parts/a", "a")
+	assertSource(t, work, "parts/mine", "mine")
+}
+
 func TestEditorLiveSaveBoundaries(t *testing.T) {
 	ctx := t.Context()
 	host, work, stage, git := sourcePair(t)

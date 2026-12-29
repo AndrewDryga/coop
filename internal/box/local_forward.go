@@ -307,7 +307,8 @@ func (e *sourceEdits) incomingPaths(ctx context.Context, tip string, staged map[
 	// The draft's index as a tree, and what it stages. Only a path that both sides changed needs them.
 	var index string
 	var drafted map[string]gitFile
-	var rows strings.Builder
+	var gone, rows strings.Builder // Git adds no file where the index still has a folder
+	removed := map[string]bool{}
 	hidden := shadowpath.NewDecider(host)
 	seen := map[string]bool{}
 	budget := sourceFileBudget
@@ -368,7 +369,12 @@ func (e *sourceEdits) incomingPaths(ctx context.Context, tip string, staged map[
 				return err
 			}
 		}
-		rows.WriteString(after.row(name, len(tip)))
+		if after.ID == "" {
+			gone.WriteString(after.row(name, len(tip)))
+		} else {
+			rows.WriteString(after.row(name, len(tip)))
+		}
+		removed[name] = item.After.Sum == ""
 		p.Paths = append(p.Paths, item)
 		return nil
 	})
@@ -377,11 +383,19 @@ func (e *sourceEdits) incomingPaths(ctx context.Context, tip string, staged map[
 	}
 	if index != "" {
 		// The update starts from what the draft staged, not from its commit.
-		tree, err := forkspace.ReplaceTreeEntries(ctx, work, index, []byte(rows.String()))
+		tree, err := forkspace.ReplaceTreeEntries(ctx, work, index, []byte(gone.String()+rows.String()))
 		if err != nil {
 			return p, err
 		}
 		p.Staging = &forkspace.ReviewedIndexUpdate{Before: index, After: tree}
+	}
+	slices.SortStableFunc(p.Paths, func(a, b localPath) int { return removalsFirst(a.After, b.After) })
+	for _, item := range p.Paths {
+		if item.After.Sum != "" && item.Before.Sum == "" && holdsFolder(e.roots[1], item.Name) {
+			if _, err := e.emptyFolders(e.roots[1], item.Name, removed); err != nil {
+				return p, fmt.Errorf("cannot advance the parked task over the folder %q", item.Name)
+			}
+		}
 	}
 	return p, p.update().Check(ctx, work)
 }
@@ -646,5 +660,10 @@ func (e *sourceEdits) installIncoming(ctx context.Context, tip string, item loca
 		return fmt.Errorf("the recorded version of %q changed", item.Name)
 	}
 	return replaceFileAt(root, e.stage, nil, item.Name, data.Bytes(), item.After.Mode,
-		hostFileInstall{create: !dst.exists, expected: dst.sha256, expectedMode: dst.mode})
+		hostFileInstall{create: !dst.exists, expected: dst.sha256, expectedMode: dst.mode, step: func(step string, _ *os.File, _ string) error {
+			if step != "staged" || dst.exists {
+				return nil
+			}
+			return e.clearFolder(root, item.Name)
+		}})
 }

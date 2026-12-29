@@ -835,6 +835,92 @@ func TestLocalReplay(t *testing.T) {
 	}
 }
 
+// A parked task takes a project commit that replaced a folder with a file. A
+// file of its own in that folder sets it aside before anything moves.
+func TestParkedWorkerFollowsAFolderThatBecameAFile(t *testing.T) {
+	for _, kind := range []string{"plain", "staged", "stopped", "own file"} {
+		t.Run(kind, func(t *testing.T) {
+			spec, _, server := localCheckoutFixture(t)
+			host := spec.Repo
+			putHostFile(t, host, "parts/a", "a", 0644)
+			putHostFile(t, host, "parts/deep/b", "b", 0644)
+			putHostFile(t, host, "both", "one\ntwo\nthree\n", 0644)
+			localFixtureGit(t, host, "add", "parts", "both")
+			localFixtureGit(t, host, "commit", "-qm", "parts", "--only", "parts", "both")
+			head := localFixtureGit(t, host, "rev-parse", "HEAD")
+			cfg := &config.Config{ConfigDir: t.TempDir()}
+			open := func(base string) (*GateCheckout, error) {
+				g, _, err := OpenLocalWorker(cfg, runtime.Runtime{}, spec, base, server.root)
+				return g, err
+			}
+			g, err := open(head)
+			if err != nil {
+				t.Fatal(err)
+			}
+			work := g.Dir()
+			if kind == "staged" {
+				putHostFile(t, work, "both", "one\ntwo\nTHREE\n", 0644)
+				localFixtureGit(t, work, "add", "both")
+			}
+			if kind == "own file" {
+				putHostFile(t, work, "parts/deep/mine", "mine", 0644)
+			}
+			if err := os.RemoveAll(filepath.Join(host, "parts")); err != nil {
+				t.Fatal(err)
+			}
+			putHostFile(t, host, "parts", "joined", 0644)
+			putHostFile(t, host, "both", "ONE\ntwo\nthree\n", 0644)
+			localFixtureGit(t, host, "add", "-A", "parts", "both")
+			localFixtureGit(t, host, "commit", "-qm", "join parts", "--only", "parts", "both")
+			tip := localFixtureGit(t, host, "rev-parse", "HEAD")
+			if kind == "stopped" { // the project moves again after a run stopped
+				localFixtureGit(t, work, "fetch", "--no-write-fetch-head", host, tip)
+				e := g.draft.edits
+				p, err := e.incomingPaths(t.Context(), tip, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				e.Incoming = &p
+				if err := e.save(); err != nil {
+					t.Fatal(err)
+				}
+				putHostFile(t, host, "parts", "joined again", 0644)
+				localFixtureGit(t, host, "commit", "-qm", "again", "--only", "parts")
+				tip = localFixtureGit(t, host, "rev-parse", "HEAD")
+			}
+			if err := g.ParkWorker(); err != nil {
+				t.Fatal(err)
+			}
+			g, err = open(tip)
+			if kind == "own file" {
+				parked := new(ParkedWork)
+				if !errors.As(err, &parked) || localFixtureGit(t, work, "rev-parse", "HEAD") != head {
+					t.Fatalf("advanced over the task's own file: %v", err)
+				}
+				assertSource(t, work, "parts/a", "a")
+				assertSource(t, work, "parts/deep/mine", "mine")
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer g.Close()
+			want, both := "joined", "ONE\ntwo\nthree\n"
+			switch kind {
+			case "staged":
+				both = "ONE\ntwo\nTHREE\n"
+			case "stopped":
+				want = "joined again"
+			}
+			assertSource(t, work, "parts", want)
+			assertSource(t, work, "both", both)
+			if got := localFixtureGit(t, work, "diff", "HEAD", "--name-only", "--", "parts", "both"); (got == "both") != (kind == "staged") || kind != "staged" && got != "" {
+				t.Fatalf("the draft differs from the project at %q", got)
+			}
+		})
+	}
+}
+
 // Ctrl-C while a parked draft follows the project fails whatever Git call was running. That says
 // nothing about the draft, so it is not reported as parked work.
 func TestAStoppedAdvanceIsNotParkedWork(t *testing.T) {

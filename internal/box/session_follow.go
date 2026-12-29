@@ -10,6 +10,7 @@ import (
 	"maps"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -192,6 +193,18 @@ func (g *GateCheckout) planFollow(ctx context.Context, now localGitBase) error {
 	})
 	if err != nil {
 		return err
+	}
+	slices.SortStableFunc(f.Paths, func(a, b followPath) int { return removalsFirst(a.After, b.After) })
+	removed := map[string]bool{}
+	for _, item := range f.Paths {
+		removed[item.Name] = item.Plain && item.After.Sum == ""
+	}
+	for _, item := range f.Paths {
+		if item.Plain && item.After.Sum != "" && item.Before.Sum == "" && holdsFolder(e.roots[1], item.Name) {
+			if _, err := e.emptyFolders(e.roots[1], item.Name, removed); err != nil {
+				return rebase(item.Name, "is a folder with other files here and became a file in the project")
+			}
+		}
 	}
 	hidden := shadowpath.NewDecider(host)
 	session := map[string]bool{} // what the session's commits change

@@ -293,6 +293,7 @@ func (e *sourceEdits) prepareSession(ctx context.Context, initial, declined stri
 		}
 		p.Paths = append(p.Paths, localPath{Name: name, Review: review, Before: common, After: sourceVersion{src.sha256, src.mode}})
 	}
+	slices.SortStableFunc(p.Paths, func(a, b localPath) int { return removalsFirst(a.After, b.After) })
 	imported := map[string]bool{p.Base.Head: true}
 	for _, oid := range []string{p.Tip, initial, index} {
 		if !imported[oid] {

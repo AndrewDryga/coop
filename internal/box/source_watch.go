@@ -154,6 +154,9 @@ func hasNestedStore(root *os.File, name string) bool {
 			continue
 		}
 		if err != nil {
+			if belowFile(root, name) {
+				continue
+			}
 			return true
 		}
 		_, err = safefile.LstatMode(dir, ".git")
@@ -444,6 +447,7 @@ func (w *sourceWatch) exchange(ctx context.Context) error {
 		if w.edits.service != nil && !w.edits.service.covers(name) || !w.edits.authority.allows(name) {
 			w.edits.holdName(name, files[name])
 			delete(w.pending, name)
+			w.retryFolders(name)
 			continue
 		}
 		names = append(names, name)
@@ -468,11 +472,13 @@ func (w *sourceWatch) exchange(ctx context.Context) error {
 			w.edits.conflicts[name] = true
 		}
 	}
-	// A settled file can be what kept the files of a folder with its name.
+	// A settled file can be what kept the files of a folder with its name,
+	// or the file that takes the place of its folder.
 	for _, name := range names {
 		if slices.Contains(result.Conflicts, name) {
 			continue
 		}
+		w.retryFolders(name)
 		for held := range w.edits.conflicts {
 			if strings.HasPrefix(held, name+"/") {
 				w.pending[held] = true
@@ -510,6 +516,18 @@ func (w *sourceWatch) exchange(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// retryFolders compares a held file again after a change below its name.
+func (w *sourceWatch) retryFolders(name string) {
+	if len(w.edits.conflicts) == 0 {
+		return
+	}
+	for dir := path.Dir(name); dir != "." && dir != "/"; dir = path.Dir(dir) {
+		if w.edits.conflicts[dir] {
+			w.pending[dir] = true
+		}
+	}
 }
 
 // A formatter or the other editor can reply in place without a directory

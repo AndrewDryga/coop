@@ -638,7 +638,7 @@ func copySourceInto(root *os.File, name string, out io.Writer) (hostFileState, e
 func copySourceLimited(root *os.File, name string, out io.Writer, limit int64) (hostFileState, error) {
 	var st unix.Stat_t
 	dir, leaf, err := openParentAt(root, name, false)
-	if errors.Is(err, os.ErrNotExist) {
+	if errors.Is(err, os.ErrNotExist) || err != nil && belowFile(root, name) {
 		return hostFileState{}, nil
 	}
 	if err != nil {
@@ -739,7 +739,10 @@ func (e *sourceEdits) reconcileAt(ctx context.Context, names []string, observed 
 			spellings[shared], names[i] = append(spellings[shared], name), shared
 		}
 	}
-	for _, name := range slices.Compact(slices.Sorted(slices.Values(names))) {
+	names = slices.Compact(slices.Sorted(slices.Values(names)))
+	last := len(names)
+	for i := 0; i < len(names); i++ {
+		name := names[i]
 		if err := ctx.Err(); err != nil {
 			return result, err
 		}
@@ -749,12 +752,7 @@ func (e *sourceEdits) reconcileAt(ctx context.Context, names []string, observed 
 			continue
 		}
 		if hasNestedStore(e.roots[0], name) || hasNestedStore(e.roots[1], name) {
-			if belowFile(e.roots[0], name) || belowFile(e.roots[1], name) {
-				// One side still has a file where the other has a folder.
-				result.Conflicts = append(result.Conflicts, name)
-			} else {
-				result.Private = append(result.Private, name)
-			}
+			result.Private = append(result.Private, name)
 			continue
 		}
 		// A service's mounted single file keeps the name its mount has.
@@ -792,6 +790,11 @@ func (e *sourceEdits) reconcileAt(ctx context.Context, names []string, observed 
 			dst, from, to = 1, a, b
 		default:
 			result.Conflicts = append(result.Conflicts, name)
+			continue
+		}
+		if i < last && from.exists && !to.exists && holdsFolder(e.roots[dst], name) {
+			// The files of the folder it replaces leave first.
+			names = append(names, name)
 			continue
 		}
 		err := e.transfer(ctx, dst, name, from, to, nil, func(ctx context.Context) bool { return e.matchesGit(ctx, observed) })
@@ -941,10 +944,13 @@ func (e *sourceEdits) transfer(ctx context.Context, dst int, name string, from, 
 	}
 	install := hostFileInstall{create: !to.exists, expected: to.sha256, expectedMode: to.mode,
 		step: func(step string, _ *os.File, _ string) error {
-			if step == "staged" {
-				return check()
+			if step != "staged" {
+				return nil
 			}
-			return nil
+			if err := check(); err != nil || to.exists {
+				return err
+			}
+			return e.clearFolder(root, name)
 		}}
 	if e.service != nil || from.stamp.size > maxHostFileBytes {
 		install.sourceHash = from.sha256
@@ -960,4 +966,75 @@ func (e *sourceEdits) transfer(ctx context.Context, dst int, name string, from, 
 		}
 	}
 	return replaceFileAt(root, temporary, stage, name, from.data, from.mode, install)
+}
+
+func holdsFolder(root *os.File, name string) bool {
+	st, found, err := lstatSource(root, name)
+	return err == nil && found && st.Mode&unix.S_IFMT == unix.S_IFDIR
+}
+
+// emptyFolders lists a folder and those in it, or fails when one holds a
+// file not in gone, or a name the box may not see.
+func (e *sourceEdits) emptyFolders(root *os.File, name string, gone map[string]bool) (folders []string, err error) {
+	var list func(string) error
+	list = func(at string) error {
+		if gone[at] {
+			return nil
+		}
+		if len(folders) == 256 || !e.authority.allows(at) {
+			return ErrHostFilesChanged
+		}
+		folders = append(folders, at)
+		dir, err := safefile.OpenDir(root, at)
+		if err != nil {
+			return ErrHostFilesChanged
+		}
+		defer dir.Close()
+		entries, err := dir.Readdirnames(-1)
+		if err != nil {
+			return ErrHostFilesChanged
+		}
+		for _, leaf := range entries {
+			if err := list(path.Join(at, leaf)); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	return folders, list(name)
+}
+
+// clearFolder removes the empty folder a new file takes the place of.
+func (e *sourceEdits) clearFolder(root *os.File, name string) error {
+	if !holdsFolder(root, name) {
+		return nil
+	}
+	folders, err := e.emptyFolders(root, name, nil)
+	if err != nil {
+		return err
+	}
+	for _, at := range slices.Backward(folders) {
+		dir, leaf, err := openParentAt(root, at, false)
+		if err != nil {
+			return ErrHostFilesChanged
+		}
+		err = unix.Unlinkat(int(dir.Fd()), leaf, unix.AT_REMOVEDIR)
+		dir.Close()
+		if err != nil {
+			return ErrHostFilesChanged
+		}
+	}
+	return nil
+}
+
+// removalsFirst orders a set of changes so that a folder's files are gone
+// before a file takes its name, and a file before a folder does.
+func removalsFirst(a, b sourceVersion) int {
+	switch {
+	case (a.Sum == "") == (b.Sum == ""):
+		return 0
+	case a.Sum == "":
+		return -1
+	}
+	return 1
 }

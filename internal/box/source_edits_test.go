@@ -1052,6 +1052,96 @@ func TestSourceWatchFileBecomesFolder(t *testing.T) {
 	}
 }
 
+func TestSourceWatchFolderBecomesFile(t *testing.T) {
+	for _, direction := range []string{"to host", "to work"} {
+		t.Run(direction, func(t *testing.T) {
+			host, work, stage, _ := sourcePair(t)
+			for _, dir := range []string{"plain", "edited", "kept", "nested/deep"} {
+				putHostFile(t, host, dir+"/a", "part a", 0644)
+				putHostFile(t, host, dir+"/sub/b", "part b", 0644)
+			}
+			e := seedSourcePair(t, host, work, stage)
+			e.editor, e.conflicts = true, map[string]bool{}
+			w := sourceWatch{edits: e, last: e.first, pending: map[string]bool{}}
+			from, to := work, host
+			if direction == "to work" {
+				from, to = host, work
+			}
+			become := func(name string) {
+				t.Helper()
+				if err := os.RemoveAll(filepath.Join(from, name)); err != nil {
+					t.Fatal(err)
+				}
+				putHostFile(t, from, name, "one file", 0644)
+			}
+			scan := func(times int) {
+				t.Helper()
+				for range times {
+					if err := w.scan(t.Context()); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			// An empty folder left beside the files goes with them.
+			if err := os.MkdirAll(filepath.Join(to, "plain/empty/below"), 0755); err != nil {
+				t.Fatal(err)
+			}
+			become("plain")
+			become("nested/deep")
+			scan(1)
+			assertSource(t, to, "plain", "one file")
+			assertSource(t, to, "nested/deep", "one file")
+			if len(e.conflicts) != 0 || e.Common["plain/a"].Sum != "" || e.Common["plain"].Sum == "" {
+				t.Fatal("kept the replaced folder", e.conflicts)
+			}
+			// An edit in the other folder keeps it, and says so.
+			putHostFile(t, to, "edited/a", "edited", 0644)
+			become("edited")
+			scan(2)
+			assertSource(t, to, "edited/a", "edited")
+			if !e.conflicts["edited"] || !e.conflicts["edited/a"] || len(e.conflicts) != 2 {
+				t.Fatalf("held: %v", e.conflicts)
+			}
+			if err := os.Remove(filepath.Join(to, "edited/a")); err != nil {
+				t.Fatal(err)
+			}
+			scan(2)
+			assertSource(t, to, "edited", "one file")
+			if len(e.conflicts) != 0 {
+				t.Fatalf("a settled folder stayed held: %v", e.conflicts)
+			}
+			// A file the box may not see keeps its folder until it is gone.
+			putHostFile(t, to, "kept/.env", "secret", 0600)
+			become("kept")
+			scan(2)
+			assertSource(t, to, "kept/.env", "secret")
+			if !e.conflicts["kept"] || len(e.conflicts) != 1 {
+				t.Fatalf("held: %v", e.conflicts)
+			}
+			if err := os.Remove(filepath.Join(to, "kept/.env")); err != nil {
+				t.Fatal(err)
+			}
+			scan(2)
+			assertSource(t, to, "kept", "one file")
+			if len(e.conflicts) != 0 {
+				t.Fatalf("an emptied folder stayed held: %v", e.conflicts)
+			}
+			// A link in the folder is neither followed nor removed.
+			other := t.TempDir()
+			putHostFile(t, other, "a", "outside", 0644)
+			if err := os.Symlink(other, filepath.Join(to, "src/link")); err != nil {
+				t.Fatal(err)
+			}
+			become("src")
+			scan(1)
+			assertSource(t, other, "a", "outside")
+			if _, err := os.Readlink(filepath.Join(to, "src/link")); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
 // One redirected path must not become a write to its target or stop
 // ordinary saves beside it, whichever checkout is receiving an edit.
 func TestSourceWatchKeepsLinksPrivate(t *testing.T) {

@@ -103,6 +103,9 @@ preceded the session.
 - A session commit that changes a `.gitattributes` holds when the project's
   files changed too. Newer Git reads merge rules from the merged trees, so
   a `merge=union` there would hide a conflict. Git 2.39 does not.
+- A project commit can turn a folder into a file. The removals run first
+  (`removalsFirst`), and `transfer` then removes the emptied folder. A file
+  of the session's own in it holds the plan before anything moves.
 - `Outside` records that a file's content came from the project folder,
   not which version. So a file both sides committed is released when the
   folder's copy is exactly the merged commit, also when the person
@@ -130,6 +133,7 @@ preceded the session.
 
 ## Changelog
 
+- 2026-12-28 — A folder the project replaced with a file follows too.
 - 2026-12-28 — `advanceLocal` now merges files that both sides changed.
 - 2026-12-28 — The loop's `advanceLocal` now moves a draft with its own commits too.
 - 2026-12-28 — Review fixes: uncommitted private edits hold, a plan is given up instead of locking, `.gitattributes` in session commits holds.
