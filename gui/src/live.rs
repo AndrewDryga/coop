@@ -3205,24 +3205,45 @@ fn gone_upstream(out: &str) -> Option<(String, String)> {
     (remote == "origin" && !branch.is_empty() && sha).then(|| (format!("origin/{branch}"), tip.to_string()))
 }
 
-fn read_worktree(live: &Live, path: &str) {
-    if worktree_of(path).is_empty() {
-        return;
+/// The main branch of `repo`, and whether origin's copy of it is the one to compare a worktree
+/// with. The local branch is where the person lands work, and it holds commits that are not
+/// pushed yet, so it wins. Origin's copy stands in when there is no local branch, or when it has
+/// all the local one has and more: a main that was fetched and not pulled.
+fn worktree_base(repo: &str) -> (String, bool) {
+    let base = main_branch(repo).unwrap_or_else(|| "main".into());
+    let (local, origin) = (format!("refs/heads/{base}"), format!("refs/remotes/origin/{base}"));
+    let refs = crate::git::read(repo, &["for-each-ref", "--format=%(refname) %(objectname)", &local, &origin]).unwrap_or_default();
+    let tip = |name: &str| refs.lines().find_map(|line| line.strip_prefix(name)?.strip_prefix(' '));
+    let on_origin = match (tip(&local), tip(&origin)) {
+        (Some(a), Some(b)) => a != b && crate::git::read(repo, &["merge-base", "--is-ancestor", a, b]).is_some(),
+        (local, _) => local.is_none(),
+    };
+    (base, on_origin)
+}
+
+/// What a linked worktree has that its base branch lacks. None for a folder that is no worktree.
+fn worktree_state(path: &str) -> Option<Worktree> {
+    let repo = worktree_of(path);
+    if repo.is_empty() {
+        return None;
     }
-    let main = crate::git::read(path, &["rev-parse", "--abbrev-ref", "origin/HEAD"])
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "origin/main".into());
-    let missing = worktree_changes(path, &main);
+    let (base, on_origin) = worktree_base(&repo);
+    let compared = if on_origin { format!("refs/remotes/origin/{base}") } else { format!("refs/heads/{base}") };
+    let missing = worktree_changes(path, &compared);
     let dirty = crate::git::read(path, &["status", "--porcelain"]).map(|s| !s.trim().is_empty());
-    let read = Worktree {
+    Some(Worktree {
         upstream: worktree_upstream(path),
         own: worktree_own(path),
-        base: main.strip_prefix("origin/").unwrap_or(&main).to_owned(),
+        base,
+        on_origin,
         unknown: missing.is_none() || dirty.is_none(),
         missing: missing.unwrap_or_default(),
         dirty: dirty.unwrap_or(false),
-    };
+    })
+}
+
+fn read_worktree(live: &Live, path: &str) {
+    let Some(read) = worktree_state(path) else { return };
     // Read on every pass over the history and nearly always the same: only a change is published.
     let parts = live.parts.lock().unwrap_or_else(|e| e.into_inner());
     let same = parts.projects.iter().any(|p| p.project.path == path && p.project.worktree.as_ref() == Some(&read));
@@ -8854,6 +8875,68 @@ mod tests {
         assert_eq!(p.worktree_tip(), None);
         p.worktree.as_mut().unwrap().upstream = Some(("other/test/branch".into(), published));
         assert_eq!(p.worktree_tip(), None);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_worktree_counts_what_local_main_lacks_and_names_the_ref_it_was_compared_with() {
+        let (dir, git) = scratch_repo("worktree-base");
+        let tree = dir.join("tree");
+        let path = tree.to_str().unwrap();
+        let write = |name: &str| {
+            std::fs::write(tree.join(name), name).unwrap();
+            git(&["-C", "tree", "add", name]);
+            git(&["-C", "tree", "commit", "-q", "-m", name]);
+            git(&["-C", "tree", "rev-parse", "HEAD"])
+        };
+        // (the ref the label names, the subjects of the commits it lacks)
+        let state = || {
+            let w = worktree_state(path).unwrap();
+            assert!(!w.unknown);
+            (w.compared(), w.missing.into_iter().map(|c| c.subject).collect::<Vec<_>>())
+        };
+        git(&["commit", "-q", "--allow-empty", "-m", "Published"]);
+        git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+        git(&["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"]);
+        git(&["commit", "-q", "--allow-empty", "-m", "On main, not pushed"]);
+        git(&["worktree", "add", "-q", "--detach", "tree"]);
+        // The unpushed commits of main below the worktree are not the worktree's own.
+        assert_eq!(state(), ("main".into(), vec![]));
+        // One commit landed on main as itself, one as a cherry-pick with another sha.
+        let first = write("first");
+        git(&["merge", "-q", "--ff-only", &first]);
+        let second = write("second");
+        git(&["commit", "-q", "--allow-empty", "-m", "Between"]);
+        git(&["cherry-pick", &second]);
+        assert_eq!(state(), ("main".into(), vec![]));
+        write("third");
+        assert_eq!(state(), ("main".into(), vec!["third".into()]));
+        // origin/HEAD is unset in a repository that was not cloned: main is still the base.
+        git(&["symbolic-ref", "--delete", "refs/remotes/origin/HEAD"]);
+        assert_eq!(state(), ("main".into(), vec!["third".into()]));
+
+        // The work was merged on the remote and fetched, and main was not pulled: origin's main
+        // has all that main has and more.
+        let third = git(&["-C", "tree", "rev-parse", "HEAD"]);
+        git(&["checkout", "-q", "--detach"]);
+        git(&["cherry-pick", &third]);
+        git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+        write("fourth");
+        assert_eq!(state(), ("origin/main".into(), vec!["fourth".into()]));
+
+        // No local main at all, with and without origin/HEAD.
+        git(&["branch", "-q", "-D", "main"]);
+        assert_eq!(state(), ("origin/main".into(), vec!["fourth".into()]));
+        git(&["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"]);
+        assert_eq!(state(), ("origin/main".into(), vec!["fourth".into()]));
+        // A pull request still targets the branch by its own name.
+        assert_eq!(worktree_state(path).unwrap().base, "main");
+
+        // Nothing to compare with is not "all merged", and a plain checkout is no worktree.
+        git(&["symbolic-ref", "--delete", "refs/remotes/origin/HEAD"]);
+        git(&["update-ref", "-d", "refs/remotes/origin/main"]);
+        assert!(worktree_state(path).unwrap().unknown);
+        assert!(worktree_state(dir.to_str().unwrap()).is_none());
         std::fs::remove_dir_all(dir).unwrap();
     }
 

@@ -4690,17 +4690,17 @@ fn worktree_standing(p: &Project, b: &Branch, pr: Option<&Incoming>) -> Div {
 fn worktree_commits(w: Option<&Worktree>, b: &Branch) -> String {
     match w {
         _ if !b.ahead.is_empty() => "Not pushed".into(),
-        Some(w) if !w.unknown => format!("Not merged into {}", w.base),
+        Some(w) if !w.unknown => format!("Not merged into {}", w.compared()),
         _ => "Commits".into(),
     }
 }
 
 fn worktree_line(w: &Worktree, b: &Branch) -> String {
-    let n = w.missing.len();
+    let (n, base) = (w.missing.len(), w.compared());
     let changes = match n {
-        0 => format!("All committed changes are in {}.", w.base),
-        1 => format!("1 commit has not been merged into {}.", w.base),
-        _ => format!("{n} commits have not been merged into {}.", w.base),
+        0 => format!("All committed changes are in {base}."),
+        1 => format!("1 commit has not been merged into {base}."),
+        _ => format!("{n} commits have not been merged into {base}."),
     };
     if b.name == "HEAD" || b.upstream.is_empty() {
         format!("{changes} {}.", worktree_push(b).0)
@@ -9371,6 +9371,10 @@ mod shipped_tests {
         };
         assert_eq!(worktree_push(&branch).0, "Pushed");
         assert_eq!(worktree_commits(Some(&tree), &branch), "Not merged into trunk");
+        tree.on_origin = true;
+        assert_eq!(worktree_commits(Some(&tree), &branch), "Not merged into origin/trunk");
+        assert_eq!(worktree_line(&tree, &branch), "1 commit has not been merged into origin/trunk. Pushed to origin/patch.");
+        tree.on_origin = false;
         assert_eq!(worktree_line(&tree, &branch), "1 commit has not been merged into trunk. Pushed to origin/patch.");
 
         tree.missing.clear();

@@ -761,10 +761,13 @@ pub struct Ahead {
     pub at: SystemTime,
 }
 
-/// Where a git worktree stands against the remote's default branch.
+/// Where a git worktree stands against its repository's main branch.
 #[derive(Clone, Default, PartialEq)]
 pub struct Worktree {
+    /// The main branch by its own name: also the target of a pull request.
     pub base: String,
+    /// `missing` was compared with origin's copy of the base, not with the local branch.
+    pub on_origin: bool,
     /// Remote-tracking ref and its exact commit, independent of the patch comparison.
     pub upstream: Option<(String, String)>,
     /// The commit of origin's branch with this checkout's own branch name, when origin has one and
@@ -776,6 +779,13 @@ pub struct Worktree {
     pub missing: Vec<Ahead>,
     /// It holds changes that are not committed.
     pub dirty: bool,
+}
+
+impl Worktree {
+    /// The ref `missing` was compared with, as the person writes it.
+    pub fn compared(&self) -> String {
+        if self.on_origin { format!("origin/{}", self.base) } else { self.base.clone() }
+    }
 }
 
 /// Whether the person signs their commits, from their global Git config only, as coop reads it.
