@@ -11,19 +11,20 @@ ENV PATH="/opt/coop/bin:/home/node/.asdf/shims:${PATH}"@TOOLCHAIN_ENV@
 # Install the tool versions declared by the project.
 # Installation failures stop the build. A "system" or "path:" version names a tool on your computer,
 # which asdf refuses to install, so the box leaves it out and uses its own copy when it has one.
-# mise's names "go" and "node" are the asdf plugins golang and nodejs. "latest" and "latest:3" become
-# the newest release when the box is built, and a link keeps the name your .tool-versions uses.
+# asdf's plugin names are lowercase, and mise's names "go" and "node" are its plugins golang and nodejs.
+# "latest" and "latest:3" become the newest release when the box is built, and a link keeps the name
+# your .tool-versions uses.
 COPY --chown=node:node .tool-versions /home/node/.tool-versions
 RUN cd /home/node && set -f \
- && awk '{sub(/#.*/, ""); gsub(/\r/, ""); line=$1; if ($1 == "go") line="golang"; if ($1 == "node") line="nodejs"; n=0; for (i=2; i<=NF; i++) if ($i != "system" && $i !~ /^path:/) {line=line " " $i; n++} if (n) print line}' .tool-versions > .tool-versions.box \
- && awk '{print $1}' .tool-versions.box | while read -r tool; do asdf plugin add "$tool" || exit 1; done \
+ && awk '{sub(/#.*/, ""); gsub(/\r/, ""); line=tolower($1); if (line == "go") line="golang"; if (line == "node") line="nodejs"; n=0; for (i=2; i<=NF; i++) if ($i != "system" && $i !~ /^path:/) {line=line " " $i; n++} if (n) print line}' .tool-versions > .tool-versions.box \
+ && awk '{print $1}' .tool-versions.box | while read -r tool; do asdf plugin add "$tool" </dev/null || exit 1; done \
  && : > .tool-versions && : > .tool-versions.latest \
  && while read -r tool versions; do line=$tool; for v in $versions; do case $v in \
-      latest|latest:*) want=${v#latest}; new=$(asdf latest "$tool" ${want:+"${want#:}"}) && [ -n "$new" ] || { echo "no release for \"$tool $v\" in .tool-versions" >&2; exit 1; }; printf '%s\n' "$tool $v $new" >> .tool-versions.latest; v=$new ;; \
+      latest|latest:*) want=${v#latest}; want=${want#:}; new=$(asdf latest "$tool" ${want:+"$want"} </dev/null) && [ -n "$new" ] || { echo "no release for \"$tool $v\" in .tool-versions" >&2; exit 1; }; printf '%s\n' "$tool $v $new" >> .tool-versions.latest; v=$new ;; \
     esac; line="$line $v"; done; printf '%s\n' "$line" >> .tool-versions; done < .tool-versions.box@TOOLCHAIN_PREINSTALL@ \
  && MAKEFLAGS="-j$(nproc)" asdf install \
  && asdf reshim \
- && while read -r tool name version; do ln -sfn "$version" ".asdf/installs/$tool/$name" && asdf reshim "$tool" "$name" || exit 1; done < .tool-versions.latest \
+ && while read -r tool name version; do ln -sfn "$version" ".asdf/installs/$tool/$name" && asdf reshim "$tool" "$name" </dev/null || exit 1; done < .tool-versions.latest \
  && rm -f .tool-versions.box .tool-versions.latest@TOOLCHAIN_SEED@
 
 # Login shells reset PATH, so restore the same order after /etc/profile runs (this drop-in sorts

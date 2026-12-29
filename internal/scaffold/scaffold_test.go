@@ -185,6 +185,8 @@ func TestAsdfDockerfileInstallsOnlyWhatAsdfCanInstall(t *testing.T) {
 		"nothing pinned":     {"# nothing yet\n", "", "", false},
 		"mise names":         {"go 1.26.5\nnode 24.1.0\ngo-jsonnet 0.21.0\n", "golang nodejs go-jsonnet", "golang 1.26.5\nnodejs 24.1.0\ngo-jsonnet 0.21.0\n", false},
 		"the newest release": {"go latest\nkubectl latest:1.30 1.29.0\n", "golang kubectl", "golang 9.9.9\nkubectl 1.30.9 1.29.0\n", false},
+		"capital letters":    {"Go 1.26.5\nNode 24.1.0\nPython 3.12.4\n", "golang nodejs python", "golang 1.26.5\nnodejs 24.1.0\npython 3.12.4\n", true},
+		"no release line":    {"golang latest:\nkubectl 1.30.0\n", "golang kubectl", "golang 9.9.9\nkubectl 1.30.0\n", false},
 		"shell syntax":       {"kubectl $(touch${IFS}ran) `touch${IFS}ran` ;touch${IFS}ran *\n", "kubectl", "kubectl $(touch${IFS}ran) `touch${IFS}ran` ;touch${IFS}ran *\n", false},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -212,7 +214,7 @@ func TestAsdfDockerfileInstallsOnlyWhatAsdfCanInstall(t *testing.T) {
 			// The project's own file still says "latest", so its shim looks for a release of that name.
 			for name, version := range map[string]string{"golang/latest": "9.9.9", "kubectl/latest:1.30": "1.30.9"} {
 				got, err := os.Readlink(filepath.Join(home, ".asdf/installs", name))
-				if wanted := strings.Contains(tc.toolVersions, "latest"); wanted && got != version || !wanted && err == nil {
+				if wanted := strings.Contains(tc.toolVersions, "latest:1.30"); wanted && got != version || !wanted && err == nil {
 					t.Errorf("%s links to %q (%v), want %q only for a file that names it", name, got, err, version)
 				}
 			}
@@ -246,8 +248,10 @@ func runAsdfInstall(t *testing.T, toolVersions string) (out, home string, err er
 }
 
 // fakeAsdf records the plugins it adds, knows one newest release and one for 1.30, and makes the
-// folders asdf install makes.
-const fakeAsdf = `case "$1 $2" in
+// folders asdf install makes. It reads its input to the end, as a plugin may, and takes no empty argument.
+const fakeAsdf = `cat > /dev/null
+for arg; do [ -n "$arg" ] || exit 1; done
+case "$1 $2" in
 "plugin add") printf '%s\n' "$3" >> plugins; mkdir -p ".asdf/plugins/$3/bin" ;;
 latest*) case "$3" in "") echo 9.9.9 ;; 1.30) echo 1.30.9 ;; *) echo "No compatible versions available" >&2; exit 1 ;; esac ;;
 install*) while read -r tool version; do mkdir -p ".asdf/installs/$tool"; for v in $version; do mkdir -p ".asdf/installs/$tool/$v"; done; done < .tool-versions ;;
