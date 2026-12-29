@@ -106,6 +106,13 @@ pub(crate) fn output_text(bytes: Vec<u8>) -> String {
     String::from_utf8(bytes).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())
 }
 
+/// The lines a command prints, as they come. A byte that is not UTF-8, such as one in a package
+/// installer's output, is replaced: ending there would close the pipe, and the command dies of its
+/// next line.
+pub(crate) fn printed_lines(pipe: impl std::io::Read) -> impl Iterator<Item = String> {
+    BufReader::new(pipe).split(b'\n').map_while(Result::ok).map(output_text)
+}
+
 /// How long a status read or a container listing may take, and any other background read, which
 /// can wait on a provider or go through years of records. Each reader is one loop: a command that
 /// never ended (a container runtime that hung as the Mac woke) stopped its page's updates until
@@ -3822,7 +3829,7 @@ fn watch(live: Arc<Live>, id: String, project: String, path: String) {
         .spawn();
     if let Ok(mut child) = child {
         if let Some(out) = child.stdout.take() {
-            for line in BufReader::new(out).lines().map_while(Result::ok) {
+            for line in printed_lines(out) {
                 let Ok(v) = serde_json::from_str::<Value>(&line) else { continue };
                 let Some(mut record) = parse_record(&v, &project).filter(|r| r.id == id) else { continue };
                 live.update_aux(|parts| {
@@ -5318,8 +5325,8 @@ pub fn follow_log(mut command: Command, tail: &LogTail, limit: usize) {
     FOLLOWERS.lock().unwrap_or_else(|e| e.into_inner()).push(pid);
     std::thread::scope(|scope| {
         scope.spawn(move || {
-            for bytes in BufReader::new(read).split(b'\n').map_while(Result::ok) {
-                let line = plain_line(&String::from_utf8_lossy(&bytes));
+            for line in printed_lines(read) {
+                let line = plain_line(&line);
                 let mut lines = tail.lines.lock().unwrap_or_else(|e| e.into_inner());
                 lines.push(line);
                 tail.completed.fetch_add(1, Ordering::Relaxed);
@@ -6223,7 +6230,6 @@ fn signal_loop_with(coop: &Path, dir: &str, signal: i32) -> Option<bool> {
 /// each line is one project's state, printed when that project changed. The projects it names
 /// are the window's list.
 fn follow_all(live: Arc<Live>) {
-    use std::io::BufRead;
     let list = PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".cache/coop-gui/status/projects.txt");
     loop {
         let child = Command::new(find("coop"))
@@ -6240,7 +6246,7 @@ fn follow_all(live: Arc<Live>) {
             // The first lines are every project, the one used last first; later ones join.
             let (mut seen, started) = (Vec::new(), Instant::now());
             if let Some(out) = child.stdout.take() {
-                for line in BufReader::new(out).lines().map_while(Result::ok) {
+                for line in printed_lines(out) {
                     let Ok(doc) = serde_json::from_str::<Value>(&line) else { continue };
                     let path = text(&doc, "project");
                     if !is_project(&path) || !apply_document(&live, &path, &line, doc, true) {
@@ -6537,7 +6543,6 @@ impl HistoryReader {
 
 /// Read the saved snapshot, then follow changes from coop status --json --watch.
 fn watch_project(live: Arc<Live>, path: String, active: Arc<AtomicBool>) {
-    use std::io::BufRead;
     restore_status(&live, std::slice::from_ref(&path));
     {
         let (live, path) = (live.clone(), path.clone());
@@ -6588,7 +6593,7 @@ fn watch_project(live: Arc<Live>, path: String, active: Arc<AtomicBool>) {
             .spawn();
         if let Ok(mut child) = child {
             if let Some(out) = child.stdout.take() {
-                for line in BufReader::new(out).lines().map_while(Result::ok) {
+                for line in printed_lines(out) {
                     apply_status(&live, &path, &line, true);
                 }
             }

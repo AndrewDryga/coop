@@ -3,7 +3,7 @@
 //! window uses it to hand a fork's agent a message and show what the agent does with it,
 //! without a terminal.
 
-use std::io::{BufRead, BufReader, Write};
+use std::io::Write;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -96,7 +96,7 @@ fn talk(chat: &Arc<Chat>, dir: &str, argv: &[String], root: &str, prompt: &str) 
     if let Some(err) = child.stderr.take() {
         let said = said.clone();
         std::thread::spawn(move || {
-            for line in BufReader::new(err).lines().map_while(Result::ok) {
+            for line in live::printed_lines(err) {
                 let mut said = said.lock().unwrap_or_else(|e| e.into_inner());
                 said.push(line);
                 if said.len() > 40 {
@@ -115,7 +115,7 @@ fn talk(chat: &Arc<Chat>, dir: &str, argv: &[String], root: &str, prompt: &str) 
     let mut fresh = true;
     let mut tools = std::collections::HashMap::<String, usize>::new();
     let mut finished = false;
-    for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+    for line in live::printed_lines(stdout) {
         let Ok(v) = serde_json::from_str::<Value>(&line) else { continue };
         let id = v.get("id").and_then(Value::as_i64);
         let method = v.get("method").and_then(Value::as_str);
@@ -2600,7 +2600,7 @@ impl Thread {
             let said = said.clone();
             let me = self.clone();
             std::thread::spawn(move || {
-                for line in BufReader::new(err).lines().map_while(Result::ok) {
+                for line in live::printed_lines(err) {
                     if let Some(step) = line.strip_prefix("coop-desktop-start ") {
                         if let Some(phase) = step.strip_prefix("hold-") {
                             me.box_step(phase, started);
@@ -2625,8 +2625,10 @@ impl Thread {
                     }
                     if !line.trim().is_empty() {
                         let mut step = locked(&me.startup);
+                        // A process that was let go still cleans up: its output is read to the
+                        // end, since it would die of a closed pipe before it is done.
                         if step.transport != started {
-                            break;
+                            continue;
                         }
                         if let Some(wait) = step.held.as_mut().filter(|w| w.label == "Building the box") {
                             wait.progress = crate::setup::build_step(std::slice::from_ref(&line), wait.progress);
@@ -2689,7 +2691,7 @@ impl Thread {
         let mut loading = false;
         let mut message_id: Option<String> = None;
         let mut tools = std::collections::HashMap::<String, usize>::new();
-        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+        for line in live::printed_lines(stdout) {
             let Ok(v) = serde_json::from_str::<Value>(&line) else { continue };
             let id = v.get("id").and_then(Value::as_i64);
             let method = v.get("method").and_then(Value::as_str);
@@ -3434,6 +3436,40 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         assert!(!t.busy());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn output_that_is_not_utf8_does_not_end_the_agent() {
+        // A package installer's Latin-1 text while the box is built, then in the agent's own lines.
+        let script = r#"
+            printf 'Paramètres \351t\351\n' >&2
+            sleep 0.3
+            echo 'still building' >&2 || exit 5
+            read -r line || exit 1
+            echo '{"jsonrpc":"2.0","id":1,"result":{}}'
+            printf 'caf\351\n'
+            read -r line || exit 1
+            echo '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"s1"}}'
+            read -r line
+            exit 0
+        "#;
+        let dir = std::env::temp_dir().join(format!("coop-gui-not-utf8-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("agent"), script).unwrap();
+        let t = Thread::open(Spec {
+            dir: dir.to_string_lossy().into_owned(),
+            argv: vec!["/bin/sh".into(), "agent".into()],
+            ..Default::default()
+        });
+        t.prepare();
+        let until = Instant::now() + Duration::from_secs(8);
+        while t.state() != State::Waiting && !matches!(t.state(), State::Failed(_)) && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(t.state() == State::Waiting, "the agent is ready");
+        assert!(locked(&t.startup_output).lines.iter().any(|l| l.ends_with("still building")), "what came after is shown");
+        t.close();
         std::fs::remove_dir_all(dir).unwrap();
     }
 
