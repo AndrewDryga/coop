@@ -754,7 +754,7 @@ func TestStatusClosingLogContinuesFromTheLastHead(t *testing.T) {
 
 	// Only the read log knows this name, so a search of the older commits would lose it.
 	statusGitCache.Lock()
-	statusGitCache.closing[repo].records[3].commit.Subject = "from the last read"
+	statusGitCache.closing[repo].records[3].Commit.Subject = "from the last read"
 	statusGitCache.Unlock()
 	commit(6, "fourth")
 	if got := statusClosingLog(repo).byTask["first"]; len(got) != 1 || got[0].Subject != "from the last read" {
@@ -765,6 +765,127 @@ func TestStatusClosingLogContinuesFromTheLastHead(t *testing.T) {
 	commit(7, "fifth")
 	if got, want := statusClosingLog(repo), whole(); !slices.Equal(got.order, []string{"fifth", "second", "side", "first"}) || !reflect.DeepEqual(got, want) {
 		t.Errorf("after a reset = %+v, the whole history = %+v", got, want)
+	}
+}
+
+// A slow search of the history is kept on disk, so the next process reads only the commits since.
+// A log git can no longer place in the history, or of a shallow clone, is not used.
+func TestStatusClosingLogContinuesInTheNextProcess(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	slow := closingLogSlow
+	t.Cleanup(func() { closingLogSlow = slow })
+	repo := initRepo(t)
+	commit := func(repo, id string) {
+		t.Helper()
+		git(t, repo, "commit", "-q", "--allow-empty", "-m", "Close "+id+"\n\nCoop-Task: "+id)
+	}
+	nextProcess := func(repo string) {
+		statusGitCache.Lock()
+		delete(statusGitCache.closing, repo)
+		delete(statusGitCache.saved, repo)
+		statusGitCache.Unlock()
+	}
+	saved := func(repo string) string {
+		dir, err := closingLogDir()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return box.KnownProjectFile(dir, repo)
+	}
+	commit(repo, "first")
+	closingLogSlow = time.Hour
+	if statusClosingLog(repo); fileExists(saved(repo)) {
+		t.Fatal("a quick search was kept on disk")
+	}
+	closingLogSlow = 0
+	nextProcess(repo)
+	statusClosingLog(repo)
+	// Only the file knows this name, so a search of the older commits would lose it.
+	data, err := os.ReadFile(saved(repo))
+	if err != nil || !strings.Contains(string(data), "Close first") {
+		t.Fatalf("a slow search was not kept: %v\n%s", err, data)
+	}
+	if err := os.WriteFile(saved(repo), []byte(strings.Replace(string(data), "Close first", "from the last process", 1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	closingLogSlow = time.Hour
+	nextProcess(repo)
+	if got := statusClosingLog(repo).byTask["first"]; len(got) != 1 || got[0].Subject != "from the last process" {
+		t.Errorf("at the same head = %+v", got)
+	}
+	nextProcess(repo)
+	commit(repo, "second")
+	if got := statusClosingLog(repo); !slices.Equal(got.order, []string{"second", "first"}) || got.byTask["first"][0].Subject != "from the last process" {
+		t.Errorf("after a new commit = %+v", got)
+	}
+	// Both this process's first new HEAD and a later one refresh the file, however quick the read.
+	for _, id := range []string{"second", "third"} {
+		if id == "third" {
+			commit(repo, id)
+			statusClosingLog(repo)
+		}
+		if data, _ := os.ReadFile(saved(repo)); !strings.Contains(string(data), "Close "+id) || !strings.Contains(string(data), forkspace.GitOut(repo, "rev-parse", "HEAD")) {
+			t.Errorf("the file was not refreshed at %s:\n%s", id, data)
+		}
+	}
+	// Records become git arguments, so a file with anything but full commit ids is not used.
+	kept, err := os.ReadFile(saved(repo))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var file savedClosingLog
+	if err := json.Unmarshal(kept, &file); err != nil {
+		t.Fatal(err)
+	}
+	if loadClosingLog(repo).head == "" {
+		t.Fatal("the untouched file was refused")
+	}
+	many := slices.Repeat(file.Records[:1], closingCommitScan+1)
+	for name, change := range map[string]func(*savedClosingLog){
+		"an option":        func(f *savedClosingLog) { f.Records[0].Commit.SHA = "--output=/tmp/x" },
+		"a short id":       func(f *savedClosingLog) { f.Records[0].Commit.SHA = f.Head[:12] },
+		"upper case":       func(f *savedClosingLog) { f.Records[0].Commit.SHA = strings.Repeat("A", len(f.Head)) },
+		"no id":            func(f *savedClosingLog) { f.Records[0].Commit.SHA = "" },
+		"too many records": func(f *savedClosingLog) { f.Records = many },
+		"a bad head":       func(f *savedClosingLog) { f.Head = "--output=/tmp/x" + strings.Repeat("0", 40) },
+	} {
+		bad := file
+		bad.Records = slices.Clone(file.Records)
+		change(&bad)
+		data, err := json.Marshal(bad)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(saved(repo), data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if got := loadClosingLog(repo); got.head != "" || len(got.records) != 0 {
+			t.Errorf("%s: the file was used: %+v", name, got)
+		}
+	}
+	if err := os.WriteFile(saved(repo), kept, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	huge := newClosingLog(file.Head, []closingRecord{{Commit: tasks.ClosingCommit{SHA: file.Head, Subject: strings.Repeat("x", maxSavedClosing)}}})
+	if saveClosingLog(repo, huge) {
+		t.Error("a log too large to load was written")
+	}
+	if data, _ := os.ReadFile(saved(repo)); string(data) != string(kept) {
+		t.Error("the too large log replaced the file")
+	}
+	nextProcess(repo)
+	git(t, repo, "commit", "-q", "--amend", "--allow-empty", "-m", "Rewritten\n\nCoop-Task: other")
+	git(t, repo, "checkout", "-q", "--orphan", "fresh")
+	commit(repo, "alone")
+	if got := statusClosingLog(repo); !slices.Equal(got.order, []string{"alone"}) {
+		t.Errorf("a history the kept log is not part of = %v", got.order)
+	}
+
+	closingLogSlow = 0
+	shallow := filepath.Join(t.TempDir(), "shallow")
+	git(t, repo, "clone", "-q", "--depth", "1", "--branch", "main", "file://"+repo, shallow)
+	if got := statusClosingLog(shallow); len(got.order) != 1 || fileExists(saved(shallow)) {
+		t.Errorf("a shallow clone lists %v, kept %v; want one task and no file", got.order, fileExists(saved(shallow)))
 	}
 }
 

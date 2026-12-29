@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"encoding/json"
 	"maps"
 	"os"
 	"path/filepath"
@@ -10,6 +11,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/AndrewDryga/coop/internal/box"
+	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/tasks"
 )
@@ -45,7 +48,8 @@ var statusGitCache = struct {
 	closing  map[string]closingAt // by repo
 	unpushed map[string]unpushedAt
 	stats    map[string][2]int // by commit: lines added, removed
-}{closing: map[string]closingAt{}, unpushed: map[string]unpushedAt{}, stats: map[string][2]int{}}
+	saved    map[string]bool   // by repo: its closing log has a file (saveClosingLog)
+}{closing: map[string]closingAt{}, saved: map[string]bool{}, unpushed: map[string]unpushedAt{}, stats: map[string][2]int{}}
 
 // closingAt is the trailer commits git log listed at one HEAD: each task id's commits, newest
 // first, without line counts, and the task ids in the order their newest commit came.
@@ -62,10 +66,29 @@ type closingAt struct {
 // closingRecord is one trailer commit as git log listed it. committed orders the commits a new HEAD
 // adds among those already read: a merge can bring in commits older than some of them.
 type closingRecord struct {
-	commit             tasks.ClosingCommit
-	ids                []string
-	written, committed time.Time
+	Commit    tasks.ClosingCommit `json:"commit"`
+	IDs       []string            `json:"ids"`
+	Written   time.Time           `json:"written"`
+	Committed time.Time           `json:"committed"`
 }
+
+// savedClosingLog is a closing log kept on disk between processes. A repository with few closing
+// commits is searched to its first one, over a second at 300,000 commits, so the next process
+// starts from the last search and reads only the commits since.
+type savedClosingLog struct {
+	Version int             `json:"version"`
+	Repo    string          `json:"repo"`
+	Head    string          `json:"head"`
+	Records []closingRecord `json:"records"`
+}
+
+const (
+	savedClosingVersion = 1
+	maxSavedClosing     = 4 << 20
+)
+
+// closingLogSlow is how long a search takes before its result is worth a file.
+var closingLogSlow = 200 * time.Millisecond
 
 type unpushedAt struct {
 	head, base string
@@ -84,16 +107,27 @@ func statusClosingLog(repo string) closingAt {
 	}
 	statusGitCache.Lock()
 	cached, ok := statusGitCache.closing[repo]
+	saved := statusGitCache.saved[repo]
 	statusGitCache.Unlock()
-	if !ok || cached.head != head {
+	if !ok {
+		cached = loadClosingLog(repo)
+		saved = cached.head != ""
+	}
+	if cached.head != head {
+		started := time.Now()
 		var err error
 		if cached, err = readClosingLog(repo, head, cached); err != nil {
 			return closingAt{} // not kept, so the next read asks git again
 		}
-		statusGitCache.Lock()
-		statusGitCache.closing[repo] = cached
-		statusGitCache.Unlock()
+		// A log with a file is written again at each new HEAD: it stays short to continue from, and a
+		// project in use keeps its file.
+		if saved || time.Since(started) >= closingLogSlow {
+			saved = saveClosingLog(repo, cached)
+		}
 	}
+	statusGitCache.Lock()
+	statusGitCache.closing[repo], statusGitCache.saved[repo] = cached, saved
+	statusGitCache.Unlock()
 	countClosingLines(repo, cached, cached.order[:min(closingTasks, len(cached.order))])
 	return cached
 }
@@ -213,22 +247,84 @@ func readClosingLog(repo, head string, known closingAt) (closingAt, error) {
 	records := parseClosingLog(out)
 	if len(known.records) != 0 {
 		records = append(records, known.records...)
-		slices.SortStableFunc(records, func(a, b closingRecord) int { return b.committed.Compare(a.committed) })
+		slices.SortStableFunc(records, func(a, b closingRecord) int { return b.Committed.Compare(a.Committed) })
 		records = records[:min(closingCommitScan, len(records))]
 	}
+	return newClosingLog(head, records), nil
+}
+
+// newClosingLog groups records, newest first, by the task ids their trailers name.
+func newClosingLog(head string, records []closingRecord) closingAt {
 	log := closingAt{head: head, byTask: map[string][]tasks.ClosingCommit{}, written: map[string]time.Time{}, records: records}
 	for _, record := range records {
-		if !record.written.IsZero() {
-			log.written[record.commit.SHA] = record.written
+		if !record.Written.IsZero() {
+			log.written[record.Commit.SHA] = record.Written
 		}
-		for _, id := range record.ids {
+		for _, id := range record.IDs {
 			if _, seen := log.byTask[id]; !seen {
 				log.order = append(log.order, id)
 			}
-			log.byTask[id] = append(log.byTask[id], record.commit)
+			log.byTask[id] = append(log.byTask[id], record.Commit)
 		}
 	}
-	return log, nil
+	return log
+}
+
+func closingLogDir() (string, error) {
+	state, err := config.StateHome()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(state, "coop", "status-history"), nil
+}
+
+// loadClosingLog is the log saveClosingLog kept for repo, or an empty one. readClosingLog checks
+// that its head is still an ancestor before it uses the rest.
+func loadClosingLog(repo string) closingAt {
+	dir, err := closingLogDir()
+	if err != nil {
+		return closingAt{}
+	}
+	file := box.KnownProjectFile(dir, repo)
+	if info, err := os.Lstat(file); err != nil || !info.Mode().IsRegular() || info.Size() > maxSavedClosing {
+		return closingAt{}
+	}
+	data, err := os.ReadFile(file)
+	var saved savedClosingLog
+	if err != nil || json.Unmarshal(data, &saved) != nil || saved.Version != savedClosingVersion || saved.Repo != repo ||
+		len(saved.Head) < 40 || !lowerHex(saved.Head) || len(saved.Records) > closingCommitScan {
+		return closingAt{}
+	}
+	for _, record := range saved.Records { // these become git arguments
+		if len(record.Commit.SHA) != len(saved.Head) || !lowerHex(record.Commit.SHA) {
+			return closingAt{}
+		}
+	}
+	return newClosingLog(saved.Head, saved.Records)
+}
+
+func lowerHex(s string) bool { return strings.Trim(s, "0123456789abcdef") == "" }
+
+// saveClosingLog keeps log for the next process and reports whether it did. Best effort: without it
+// the history is searched again. A shallow clone's log is not kept, since git fetch can add older commits below its head.
+func saveClosingLog(repo string, log closingAt) bool {
+	dir, err := closingLogDir()
+	if err != nil || forkspace.GitOut(repo, "rev-parse", "--is-shallow-repository") != "false" {
+		return false
+	}
+	data, err := json.Marshal(savedClosingLog{Version: savedClosingVersion, Repo: repo, Head: log.head, Records: log.records})
+	if err != nil || len(data) > maxSavedClosing || os.MkdirAll(dir, 0o700) != nil ||
+		config.WriteFileAtomic(box.KnownProjectFile(dir, repo), data) != nil {
+		return false
+	}
+	// A project that is gone leaves its file. One still in use is searched and written again.
+	entries, _ := os.ReadDir(dir)
+	for _, entry := range entries {
+		if info, err := entry.Info(); err == nil && time.Since(info.ModTime()) > box.KnownProjectKept {
+			_ = os.Remove(filepath.Join(dir, entry.Name()))
+		}
+	}
+	return true
 }
 
 // parseClosingLog reads readClosingLog's format: commit, subject, task ids, author and commit time.
@@ -239,16 +335,16 @@ func parseClosingLog(out string) []closingRecord {
 		if len(fields) != 5 {
 			continue
 		}
-		record := closingRecord{commit: tasks.ClosingCommit{SHA: fields[0], Subject: fields[1]}}
+		record := closingRecord{Commit: tasks.ClosingCommit{SHA: fields[0], Subject: fields[1]}}
 		if seconds, err := strconv.ParseInt(fields[3], 10, 64); err == nil {
-			record.written = time.Unix(seconds, 0)
+			record.Written = time.Unix(seconds, 0)
 		}
 		if seconds, err := strconv.ParseInt(fields[4], 10, 64); err == nil {
-			record.committed = time.Unix(seconds, 0)
+			record.Committed = time.Unix(seconds, 0)
 		}
 		for id := range strings.SplitSeq(fields[2], "\x1d") {
 			if id = strings.TrimSpace(id); id != "" {
-				record.ids = append(record.ids, id)
+				record.IDs = append(record.IDs, id)
 			}
 		}
 		records = append(records, record)
