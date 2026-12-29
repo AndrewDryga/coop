@@ -1,6 +1,9 @@
 package box
 
 import (
+	"errors"
+	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -97,6 +100,67 @@ func TestSessionStorage(t *testing.T) {
 			ScanSessionStorage(t.Context(), []string{repo}, true)
 			_, err = os.Stat(dir)
 			if (unused || mode == "empty") != os.IsNotExist(err) {
+				t.Fatalf("unexpected cleanup %v", err)
+			}
+		})
+	}
+}
+
+// A stop at any point of the first launch leaves a copy that is reclaimed
+// later, and one that is opened again is never taken for abandoned.
+func TestSessionStorageStopAfterFirstRecord(t *testing.T) {
+	for _, reopen := range []bool{false, true} {
+		t.Run(fmt.Sprintf("reopened=%v", reopen), func(t *testing.T) {
+			cfg, rt, spec := editorFixture(t)
+			stopped := errors.New("stopped")
+			hostFilePublishStep = func(step string, _ *os.File, _ string) error {
+				if step == "session-record" {
+					return stopped
+				}
+				return nil
+			}
+			defer func() { hostFilePublishStep = nil }()
+			if _, err := OpenEditorCheckout(cfg, rt, spec, ""); !errors.Is(err, stopped) {
+				t.Fatal(err)
+			}
+			hostFilePublishStep = nil
+			sessions, err := forkspace.OpenStateRoot(spec.Repo, "local-sessions", false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer sessions.Close()
+			keys, err := fs.ReadDir(sessions.FS(), ".")
+			if err != nil || len(keys) != 1 {
+				t.Fatal(keys, err)
+			}
+			dir := filepath.Join(sessions.Name(), keys[0].Name())
+			names, err := filepath.Glob(filepath.Join(dir, ".preparing-*"))
+			if err != nil || len(names) != 1 {
+				t.Fatalf("a stop after the record left no marker: %v %v", names, err)
+			}
+			putHostFile(t, dir, workerRecordTemp+"123", "partial", 0600)
+			if reopen {
+				e, err := OpenEditorCheckout(cfg, rt, spec, keys[0].Name())
+				if err != nil {
+					t.Fatal(err)
+				}
+				g, err := e.Stop(t.Context(), nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := g.Close(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			old := time.Now().Add(-48 * time.Hour)
+			if err := os.Chtimes(dir, old, old); err != nil {
+				t.Fatal(err)
+			}
+			if report := ScanSessionStorage(t.Context(), []string{spec.Repo}, false); (report.Reclaimable > 0) == reopen {
+				t.Fatalf("storage %+v", report)
+			}
+			ScanSessionStorage(t.Context(), []string{spec.Repo}, true)
+			if _, err := os.Stat(dir); os.IsNotExist(err) == reopen {
 				t.Fatalf("unexpected cleanup %v", err)
 			}
 		})

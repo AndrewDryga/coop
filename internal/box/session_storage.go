@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -14,7 +15,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// The marker is removed before the first durable session record and writer.
+// The marker is removed after the first durable session record and before the
+// first writer. Reopening a record removes a marker that a stop left behind.
 // Bind it to the actual work directory, not just the randomized checkout name.
 func preparingMarker(name string, id [2]uint64) string {
 	return fmt.Sprintf(".preparing-%s-%x-%x", name, id[0], id[1])
@@ -113,8 +115,18 @@ func (total *SessionStorage) inspect(repo, key string, scan *forkspace.UsageScan
 	}
 	var baselines []string
 	abandoned := old && marker == preparingMarker(work, id)
+	var records []string
 	for _, e := range entries {
-		if !e.IsDir() || (e.Name() != work && e.Name() != marker && e.Name() != work+"-edits") {
+		switch {
+		case e.IsDir() && (e.Name() == work || e.Name() == marker || e.Name() == work+"-edits"):
+		case e.Type().IsRegular() && strings.HasPrefix(e.Name(), workerRecordTemp):
+			records = append(records, e.Name())
+		case e.Type().IsRegular() && e.Name() == workerDraftFile:
+			// The first record, written just before the stop.
+			r, err := readSessionRecord(state, repo, key)
+			abandoned = abandoned && err == nil && r.Name == work && r.Root == id && r.firstRecord()
+			records = append(records, e.Name())
+		default:
 			abandoned = false
 		}
 	}
@@ -149,7 +161,8 @@ func (total *SessionStorage) inspect(repo, key string, scan *forkspace.UsageScan
 		if err != nil || !gateDirectoryMatches(base, lock) || !gateDirectoryMatches(filepath.Join(base, work), dir) {
 			return
 		}
-		for _, name := range baselines {
+		// The marker goes last, so a stop here leaves the rest reclaimable.
+		for _, name := range slices.Concat(records, baselines) {
 			if err := state.Remove(name); err != nil && !errors.Is(err, fs.ErrNotExist) {
 				return
 			}

@@ -56,6 +56,13 @@ type workerDraftRecord struct {
 
 const workerDraftLimit = 8 << 20
 const workerDraftFile = "draft.json"
+const workerRecordTemp = ".record-"
+
+// firstRecord reports a record that no writer, publication or task has
+// changed since the copy was made.
+func (r workerDraftRecord) firstRecord() bool {
+	return r.Owner == [2]string{} && r.EditsID == "" && r.EditorHold == "" && r.Declined == "" && r.DeclinedProposal == "" && len(r.Completion) == 0 && r.ReplayParent == ""
+}
 
 func (r workerDraftRecord) editsName() string {
 	if r.EditsID == "" {
@@ -117,7 +124,7 @@ func (d *workerDraft) write() error {
 	if err != nil || len(data) > workerDraftLimit {
 		return errors.Join(errors.New("worker draft record exceeds limit"), err)
 	}
-	f, name, err := forkspace.CreateTempIn(d.state, ".record-")
+	f, name, err := forkspace.CreateTempIn(d.state, workerRecordTemp)
 	if err != nil {
 		return err
 	}
@@ -190,6 +197,13 @@ func (d *workerDraft) open(ctx context.Context, parent string, id forkspace.Iden
 		if worker.expected != "" && (r.Name != worker.expected || r.Base != head) || r.Version != 1 || r.Fork != id || r.Task != worker.task || !worker.session.validRevision(r.Base) || !slices.Equal(r.Private, private) ||
 			!validCheckoutName(r.Name) {
 			return nil, errors.New("the fork, assignment or private folders changed, keeping the previous worker draft")
+		}
+		if worker.session != nil {
+			// A stop right after the first record leaves the marker. From
+			// here on the copy is in use, so it must never look abandoned.
+			if err = d.state.Remove(preparingMarker(r.Name, r.Root)); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return nil, err
+			}
 		}
 		*withheld, shares.paths = r.Withheld, r.Shares
 	} else {
@@ -377,14 +391,18 @@ func (d *workerDraft) open(ctx context.Context, parent string, id forkspace.Iden
 		}
 		d.record.Root, d.record.Git = rootID, gitID
 		d.record.Withheld, d.record.Shares = *withheld, shares.paths
+		if err := d.write(); err != nil {
+			return nil, err
+		}
+		// The record comes first. A stop between the two leaves a complete
+		// copy that is still marked as never used, not one with neither.
+		if err := publishStep("session-record", nil, d.record.Name); err != nil {
+			return nil, err
+		}
 		if preparing != "" {
 			if err := d.state.Remove(preparing); err != nil {
 				return nil, err
 			}
-			preparing = ""
-		}
-		if err := d.write(); err != nil {
-			return nil, err
 		}
 	}
 	g.draft = d

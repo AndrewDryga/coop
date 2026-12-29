@@ -4,6 +4,7 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- **Reclaim every private copy a crash leaves behind.** If co:op stopped at one exact moment while it prepared an editor or `coop shell` session, the unused copy stayed on disk for good. It is now removed after a day like any other unused copy.
 - **Keep saves moving during a build.** A build that makes and removes folders could hold an editor agent’s saves back for up to five seconds. They now arrive in about a third of a second.
 - **See which files stopped syncing with an editor agent.** The thread now names a file that changed on both sides, or that co:op does not carry: a symbolic link, a file with another hard link, one larger than 128 MiB. It also says when co:op cannot read the project at all. You used to learn this only when the session’s work was published or closed.
 - **Replace a file with a folder of the same name.** When `parser` became `parser/main.go` in your project or in an editor agent’s box, neither the removal nor the new files reached the other side, and the commit stayed in the private checkout. Both now arrive.
