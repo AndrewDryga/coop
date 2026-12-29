@@ -96,6 +96,7 @@ func (a *app) watchEditor(ctx context.Context, ctrl *acpctl.Control, r *acpproxy
 		defer close(done)
 		var maintenance sync.WaitGroup
 		defer maintenance.Wait()
+		maintenance.Go(func() { s.watchHeldFiles(ctx, ctrl) })
 		packed := false
 		pack := func() {
 			if packed || a.cfg == nil {

@@ -1,0 +1,109 @@
+package cli
+
+import (
+	"context"
+	"fmt"
+	"time"
+
+	"github.com/AndrewDryga/coop/internal/acpctl"
+	"github.com/AndrewDryga/coop/internal/box"
+	"github.com/AndrewDryga/coop/internal/ui"
+)
+
+// maxHeldNames is how many files a sync notice names before it counts the rest.
+const maxHeldNames = 5
+
+// syncNotices decides what a thread hears about files that stopped syncing.
+type syncNotices struct {
+	seen    map[box.HeldFile]bool // held at the previous check
+	told    map[box.HeldFile]bool
+	stopped bool // told that sync as a whole stopped
+}
+
+// next returns the notice for one check, or "". A file must be held at two
+// checks in a row, so a save that settles by itself is never announced, and
+// it is announced once until it syncs again.
+func (n *syncNotices) next(held []box.HeldFile, stopped error, unignored func([]box.HeldFile) []box.HeldFile) string {
+	if stopped != nil {
+		if n.stopped {
+			return ""
+		}
+		n.stopped = true
+		return acpctl.ProblemText(acpctl.Problem{
+			Title:  "Files stopped syncing with this agent.",
+			Detail: "co:op cannot read the project and the agent's copy: " + ui.SafeInline(stopped.Error()) + ". It keeps trying.",
+		})
+	}
+	n.stopped = false
+	seen, told := map[box.HeldFile]bool{}, map[box.HeldFile]bool{}
+	var fresh []box.HeldFile
+	for _, file := range held {
+		seen[file] = true
+		switch {
+		case n.told[file]:
+			told[file] = true
+		case n.seen[file]:
+			fresh = append(fresh, file)
+			told[file] = true
+		}
+	}
+	n.seen, n.told = seen, told
+	if len(fresh) > 0 {
+		fresh = unignored(fresh)
+	}
+	return heldFilesNotice(fresh)
+}
+
+func heldFilesNotice(files []box.HeldFile) string {
+	if len(files) == 0 {
+		return ""
+	}
+	text := acpctl.ProblemText(acpctl.Problem{
+		Title:  "Some files stopped syncing.",
+		Detail: "The agent has a different version of these files than your project:",
+	}) + "\n"
+	conflict := false
+	for i, file := range files {
+		conflict = conflict || file.Conflict()
+		if i < maxHeldNames {
+			text += "\n- " + acpctl.MarkdownText(fmt.Sprintf("“%s” %s", ui.SafeInline(file.Path), file.Reason))
+		}
+	}
+	if more := len(files) - maxHeldNames; more > 0 {
+		text += fmt.Sprintf("\n- and %d more", more)
+	}
+	if conflict {
+		text += "\n\n" + acpctl.MarkdownText("co:op kept both versions of a file that changed on both sides. To keep the agent's, undo your change to it. To keep yours, ask the agent to undo its change.")
+	}
+	return text
+}
+
+func (s *editorSession) heldFiles(ctx context.Context, n *syncNotices) string {
+	s.mu.Lock()
+	owner := s.owner
+	s.mu.Unlock()
+	if owner == nil {
+		return "" // between checkouts: the next one compares every file again
+	}
+	held, stopped := owner.HeldFiles()
+	if held == nil && stopped != nil {
+		return ""
+	}
+	return n.next(held, stopped, func(files []box.HeldFile) []box.HeldFile { return owner.Unignored(ctx, files) })
+}
+
+// watchHeldFiles tells the thread which files stopped syncing. The watcher
+// records them in memory, so a check costs nothing while all is well.
+func (s *editorSession) watchHeldFiles(ctx context.Context, ctrl *acpctl.Control) {
+	var notices syncNotices
+	tick := time.NewTicker(5 * time.Second)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+			ctrl.Notify(s.heldFiles(ctx, &notices))
+		}
+	}
+}

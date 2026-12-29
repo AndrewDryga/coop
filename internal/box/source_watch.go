@@ -36,10 +36,13 @@ func stampOf(st *unix.Stat_t) sourceStamp {
 }
 
 func (e *sourceEdits) census(ctx context.Context) (sourceCensus, error) {
-	return e.watchedCensus(ctx, nil)
+	return e.watchedCensus(ctx, nil, nil)
 }
 
-func (e *sourceEdits) watchedCensus(ctx context.Context, subscribe func(*os.File)) (sourceCensus, error) {
+// linkCensus lists the symbolic links on each side. Sync never carries one.
+type linkCensus [2]map[string]sourceStamp
+
+func (e *sourceEdits) watchedCensus(ctx context.Context, subscribe func(*os.File), links *linkCensus) (sourceCensus, error) {
 	files := make(sourceCensus, len(e.Original))
 	for i, r := range e.roots {
 		// CloneDir may share the seek offset. Reopen for a fresh listing.
@@ -51,7 +54,7 @@ func (e *sourceEdits) watchedCensus(ctx context.Context, subscribe func(*os.File
 			dir.Close()
 			return nil, ErrHostFilesChanged
 		}
-		err = files.walk(ctx, dir, ".", i, 0, e, subscribe)
+		err = files.walk(ctx, dir, ".", i, 0, e, subscribe, links)
 		dir.Close()
 		if err != nil {
 			return nil, err
@@ -60,7 +63,7 @@ func (e *sourceEdits) watchedCensus(ctx context.Context, subscribe func(*os.File
 	return files, nil
 }
 
-func (files sourceCensus) walk(ctx context.Context, dir *os.File, base string, side, depth int, e *sourceEdits, subscribe func(*os.File)) error {
+func (files sourceCensus) walk(ctx context.Context, dir *os.File, base string, side, depth int, e *sourceEdits, subscribe func(*os.File), links *linkCensus) error {
 	if depth > 256 || len(files) > 1000000 {
 		return errors.New("working copy exceeds live source limits")
 	}
@@ -104,6 +107,10 @@ func (files sourceCensus) walk(ctx context.Context, dir *os.File, base string, s
 				}
 				stamps[side] = stampOf(&st)
 				files[name] = stamps
+			case unix.S_IFLNK:
+				if links != nil {
+					links[side][name] = stampOf(&st)
+				}
 			case unix.S_IFDIR:
 				// A private host tree cannot supply a save. Still inspect the
 				// draft side for nested Git stores with independent baselines.
@@ -130,7 +137,7 @@ func (files sourceCensus) walk(ctx context.Context, dir *os.File, base string, s
 					child.Close()
 					continue
 				}
-				err = files.walk(ctx, child, name, side, depth+1, e, subscribe)
+				err = files.walk(ctx, child, name, side, depth+1, e, subscribe, links)
 				child.Close()
 				if err != nil {
 					return err
@@ -326,6 +333,8 @@ type sourceWatch struct {
 	pollOnly    bool
 	recent      string
 	until       time.Time
+	links       linkCensus
+	compared    bool // the first scan of this watch has finished
 }
 
 func (w *sourceWatch) scan(ctx context.Context) error {
@@ -381,12 +390,19 @@ func (w *sourceWatch) exchange(ctx context.Context) error {
 			}
 		}
 	}
-	files, err := w.edits.watchedCensus(ctx, subscribe)
+	var links *linkCensus
+	if w.edits.editor {
+		links = &linkCensus{{}, {}}
+	}
+	files, err := w.edits.watchedCensus(ctx, subscribe, links)
 	// Descriptor pressure must never turn optional hints into a failed save.
 	if subscribe != nil && (errors.Is(err, unix.EMFILE) || errors.Is(err, unix.ENFILE)) {
 		w.disarm()
 		w.pollOnly = true
-		files, err = w.edits.census(ctx)
+		if links != nil {
+			links = &linkCensus{{}, {}}
+		}
+		files, err = w.edits.watchedCensus(ctx, nil, links)
 	}
 	w.walk = time.Since(start)
 	if err != nil {
@@ -411,15 +427,22 @@ func (w *sourceWatch) exchange(ctx context.Context) error {
 		}
 	}
 	w.last = files
+	first := !w.compared
+	if links != nil {
+		w.edits.holdLinks(w.links, *links)
+		w.links = *links
+	}
 	if w.pending[w.recent] {
 		w.until = time.Time{}
 	}
 	if len(w.pending) == 0 {
+		w.compared = true
 		return nil
 	}
 	var names []string
 	for name := range w.pending {
 		if w.edits.service != nil && !w.edits.service.covers(name) || !w.edits.authority.allows(name) {
+			w.edits.holdName(name, files[name])
 			delete(w.pending, name)
 			continue
 		}
@@ -459,6 +482,8 @@ func (w *sourceWatch) exchange(ctx context.Context) error {
 	for _, name := range result.Conflicts {
 		w.edits.conflicts[name] = true
 	}
+	w.edits.holdFiles(ctx, names, result, first)
+	w.compared = true
 	w.transferred = len(result.Sent)+len(result.Received) > 0
 	// Suppress only our own write. A fresh stat alone could hide a
 	// same-size editor save after the rename. Keep the original stamp
@@ -607,6 +632,7 @@ func (e *sourceEdits) watchChanges(ctx context.Context, ended chan struct{}, sub
 				}
 				start := time.Now()
 				err := w.scan(ctx)
+				e.held.scanned(err)
 				if err == nil || errors.Is(err, os.ErrNotExist) || errors.Is(err, ErrHostFilesChanged) {
 					failures = 0
 				} else {

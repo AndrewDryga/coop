@@ -264,6 +264,7 @@ type sourceEdits struct {
 	pending        map[string]bool
 	folded         map[string]string // sharedName's index of Common, built on demand
 	respelled      bool              // Respelled has a change to save
+	held           heldFiles
 	views, private []string
 }
 
@@ -643,7 +644,7 @@ func copySourceLimited(root *os.File, name string, out io.Writer, limit int64) (
 	return hostFileState{stamp: stamp, exists: true, data: data, mode: fs.FileMode(st.Mode).Perm(), sha256: hex.EncodeToString(sum[:])}, nil
 }
 
-type sourceChanges struct{ Sent, Received, Conflicts, Private []string }
+type sourceChanges struct{ Sent, Received, Conflicts, Private, Unsupported []string }
 
 // Reconcile a set of independent editor saves. A checkout or staging
 // transition is handled separately, as one operation. Names are hints,
@@ -708,11 +709,13 @@ func (e *sourceEdits) reconcileAt(ctx context.Context, names []string, observed 
 		a, ok := e.readEdit(e.roots[0], name)
 		if !ok {
 			result.Private = append(result.Private, name)
+			result.Unsupported = append(result.Unsupported, name)
 			continue
 		}
 		b, ok := e.readEdit(e.roots[1], name)
 		if !ok {
 			result.Private = append(result.Private, name)
+			result.Unsupported = append(result.Unsupported, name)
 			continue
 		}
 		base := e.Common[name]

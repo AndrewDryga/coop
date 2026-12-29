@@ -756,6 +756,31 @@ func reviewOperation(dir string) ([]byte, error) {
 	return sum.Sum(nil), nil
 }
 
+// IgnoredPaths returns the names that the repository's ignore rules cover.
+// A tracked file is never ignored.
+func IgnoredPaths(ctx context.Context, repo string, names []string) (map[string]bool, error) {
+	ignored := map[string]bool{}
+	if len(names) == 0 {
+		return ignored, nil
+	}
+	cmd, cleanup, err := observationGitCommand(ctx, repo, "check-ignore", "-z", "--stdin")
+	if err != nil {
+		return nil, err
+	}
+	defer cleanup()
+	// The prefix keeps a name such as ":(top)x" from being read as a pattern.
+	cmd.Stdin = strings.NewReader("./" + strings.Join(names, "\x00./") + "\x00")
+	out, err := cmd.Output()
+	var exit *exec.ExitError
+	if err != nil && !(errors.As(err, &exit) && exit.ExitCode() == 1) { // 1 means none is ignored
+		return nil, errors.Join(err, ctx.Err())
+	}
+	for name := range strings.SplitSeq(strings.TrimSuffix(string(out), "\x00"), "\x00") {
+		ignored[strings.TrimPrefix(name, "./")] = true
+	}
+	return ignored, nil
+}
+
 // IgnoreInputs uses a fresh, inert view for the index. Only names with a
 // hidden component can be exceptions to the checkout's hidden-file policy.
 // A trailing slash distinguishes a gitlink from a tracked file.

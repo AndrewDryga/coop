@@ -4,6 +4,7 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- **See which files stopped syncing with an editor agent.** The thread now names a file that changed on both sides, or that co:op does not carry: a symbolic link, a file with another hard link, one larger than 128 MiB. It also says when co:op cannot read the project at all. You used to learn this only when the session’s work was published or closed.
 - **Replace a file with a folder of the same name.** When `parser` became `parser/main.go` in your project or in an editor agent’s box, neither the removal nor the new files reached the other side, and the commit stayed in the private checkout. Both now arrive.
 - **Rename a file by letter case only.** On a Mac disk, renaming `readme.md` to `README.md` and editing it used to stop that file from syncing with an editor agent for the rest of the session. The new name and later saves now reach both sides.
 - **Read a large repository's status sooner.** `coop status --json` keeps a slow search of the history for the commits that closed done tasks, and the next command reads only the commits since. With 300,000 commits a repeated read takes 0.06 seconds instead of about 1.

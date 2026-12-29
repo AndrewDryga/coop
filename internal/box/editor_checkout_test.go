@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -227,6 +228,7 @@ func TestEditorLiveSaves(t *testing.T) {
 	cfg, rt, spec := editorFixture(t)
 	ctx, host := t.Context(), spec.Repo
 	putHostFile(t, host, ".private/first.log", "local", 0644)
+	putHostFile(t, host, ".git/info/exclude", "out/\n", 0644)
 	head := localFixtureGit(t, host, "rev-parse", "HEAD")
 	e, err := OpenEditorCheckout(cfg, rt, spec, "")
 	if err != nil {
@@ -248,6 +250,18 @@ func TestEditorLiveSaves(t *testing.T) {
 			return err == nil && string(b) == want
 		})
 	}
+	for name, target := range map[string]string{"alias": "source", "out/cache": "../source"} {
+		if err := os.MkdirAll(filepath.Join(work, filepath.Dir(name)), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(target, filepath.Join(work, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	wait.For(t, "the links only the agent has", func() bool {
+		held, err := e.HeldFiles()
+		return err == nil && len(held) == 2 && slices.Equal(e.Unignored(ctx, held), []HeldFile{{"alias", heldLink}})
+	})
 	putHostFile(t, host, "source", "my draft", 0644)
 	await(work, "my draft")
 	localFixtureGit(t, host, "add", "source")

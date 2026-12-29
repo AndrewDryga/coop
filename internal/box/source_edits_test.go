@@ -3,6 +3,7 @@ package box
 import (
 	"context"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -807,6 +808,173 @@ func TestSourceEditsStagingKeepsOtherSideSkipped(t *testing.T) {
 	ready, _ := e.independentSaves(t.Context(), []string{"source", "other", "fresh"})
 	if !slices.Equal(ready, []string{"fresh"}) {
 		t.Fatalf("ready %q", ready)
+	}
+}
+
+// Every file whose two versions stay different is on the list the thread
+// hears about, with its reason, and leaves it once it syncs again.
+func TestSourceWatchListsHeldFiles(t *testing.T) {
+	host, work, stage, _ := sourcePair(t)
+	if err := os.Symlink("draft", filepath.Join(host, "src/tool")); err != nil {
+		t.Fatal(err)
+	}
+	e := seedSourcePair(t, host, work, stage)
+	e.editor, e.conflicts = true, map[string]bool{}
+	w := sourceWatch{edits: e, last: e.first, pending: map[string]bool{}}
+	scan := func(want map[string]string) {
+		t.Helper()
+		if err := w.scan(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if got := e.held.files; !maps.Equal(got, want) {
+			t.Fatalf("held %v, want %v", got, want)
+		}
+	}
+	scan(nil)
+	outside := filepath.Join(t.TempDir(), "outside")
+	putHostFile(t, filepath.Dir(outside), "outside", "x", 0644)
+	putHostFile(t, host, "source", "mine", 0644)
+	putHostFile(t, work, "source", "agent's", 0644)
+	putHostFile(t, work, "big.bin", "", 0644)
+	if err := os.Truncate(filepath.Join(work, "big.bin"), sourceFileBudget+1); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(outside, filepath.Join(host, "linked")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("source", filepath.Join(work, "alias")); err != nil {
+		t.Fatal(err)
+	}
+	putHostFile(t, host, `back\slash`, "x", 0644)
+	putHostFile(t, work, ".private/new", "hidden", 0644) // private by a rule, not by accident
+	putHostFile(t, work, ".mcp.json", "{}", 0644)
+	putHostFile(t, work, `.private/a\b`, "hidden", 0644)
+	held := map[string]string{"source": heldConflict, "big.bin": heldLarge, "linked": heldHardLink, "alias": heldLink, `back\slash`: heldName}
+	scan(held)
+	scan(held) // an idle scan neither drops nor adds one
+	putHostFile(t, host, "source", "agent's", 0644)
+	if err := os.Truncate(filepath.Join(work, "big.bin"), 3); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(outside); err != nil {
+		t.Fatal(err)
+	}
+	putHostFile(t, host, "linked", "y", 0644)
+	if err := os.Symlink("source", filepath.Join(host, "alias")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(host, `back\slash`)); err != nil {
+		t.Fatal(err)
+	}
+	scan(nil)
+	e.held.scanned(errors.New("denied"))
+	e.held.scanned(errors.New("denied"))
+	e.held.since = time.Now().Add(-time.Minute)
+	if e.held.stopped() != nil {
+		t.Fatal("two failed scans are ordinary during a build")
+	}
+	e.held.scanned(errors.New("denied"))
+	if e.held.stopped() == nil {
+		t.Fatal("sync that never succeeds again is not reported")
+	}
+	e.held.scanned(nil)
+	if e.held.stopped() != nil {
+		t.Fatal("a scan succeeded")
+	}
+}
+
+func TestSourceWatchNeverReadsAnOversizedFile(t *testing.T) {
+	host, work, stage, _ := sourcePair(t)
+	e := seedSourcePair(t, host, work, stage)
+	e.editor, e.conflicts = true, map[string]bool{}
+	w := sourceWatch{edits: e, last: e.first, pending: map[string]bool{}}
+	put := func(root, last string, at int64) {
+		t.Helper()
+		name := filepath.Join(root, "app.db")
+		file, err := os.OpenFile(name, os.O_WRONLY|os.O_CREATE, 0644)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer file.Close()
+		if _, err := file.WriteAt([]byte(last), sourceFileBudget); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(name, time.Unix(at, 0), time.Unix(at, 0)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put(host, "a", 1000)
+	put(work, "a", 1000)
+	for _, step := range []struct {
+		last string
+		at   int64
+		want string
+	}{{"a", 1000, ""}, {"b", 1000, ""}, {"c", 2000, heldLarge}} {
+		put(work, step.last, step.at)
+		if err := w.scan(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		// Only reading the file could tell that "b" differs.
+		if got := e.held.files["app.db"]; got != step.want {
+			t.Fatalf("after %+v it is held as %q", step, got)
+		}
+	}
+}
+
+// Saves wait while a held file is compared, and it can be a database that
+// changes all day, so past the budget only its size and time count.
+func TestHeldFilesAreReadWithinABudget(t *testing.T) {
+	host, work, stage, _ := sourcePair(t)
+	e := seedSourcePair(t, host, work, stage)
+	put := func(name, last string, size int64) {
+		t.Helper()
+		for i, root := range []string{host, work} {
+			file, err := os.Create(filepath.Join(root, name))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := file.WriteAt([]byte{last[i]}, size-1); err != nil {
+				t.Fatal(err)
+			}
+			file.Close()
+		}
+	}
+	stamp := func(name, root string, at int64) {
+		t.Helper()
+		if err := os.Chtimes(filepath.Join(root, name), time.Unix(at, 0), time.Unix(at, 0)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put("big", "ab", sourceFileBudget+1)
+	put("small", "ab", 9)
+	put("half", "aa", 6)
+	for _, name := range []string{"big", "small", "half"} {
+		stamp(name, host, 1000)
+		stamp(name, work, 1000)
+	}
+	same := func(ctx context.Context, name string, budget int64) bool {
+		return e.sameUnsupported(ctx, name, false, &budget)
+	}
+	// Only their contents tell these pairs apart.
+	if same(t.Context(), "small", 9) || !same(t.Context(), "small", 8) {
+		t.Fatal("a file is read exactly when the budget holds it")
+	}
+	if !same(t.Context(), "big", sourceFileBudget) {
+		t.Fatal("read a file over the limit")
+	}
+	stamp("big", work, 2000)
+	if same(t.Context(), "big", sourceFileBudget) {
+		t.Fatal("a changed file over the limit counts as equal")
+	}
+	stamp("half", work, 2000)
+	budget := int64(9)
+	if !e.sameUnsupported(t.Context(), "half", false, &budget) || budget != 3 || e.sameUnsupported(t.Context(), "half", false, &budget) {
+		t.Fatal("the files of one exchange do not share its budget")
+	}
+	stopped, stop := context.WithCancel(t.Context())
+	stop()
+	if same(stopped, "half", 9) {
+		t.Fatal("read on after the session ended")
 	}
 }
 
