@@ -679,6 +679,11 @@ after relay selection and before launching the workload, with diagnostics on std
   `git lfs checkout <path>` takes a pattern that matches in every folder, so a printed one starts with `/`
   and escapes `*?[]` (`lfsCheckoutRow`). A new fork reads the record again after its clone and starts over
   when a land wrote it meanwhile.
+- 2026-12-29 — `TestProjectLFSStoresAreReadInOnePlace` counts the reads of each function and sees `git lfs`
+  itself. `TestGitWritesNoLFSFilesByItself` finds each Git command that writes files and wants
+  `CheckoutEnv`, `IndependentGitEnv` or an environment without the person's config: Git LFS runs inside
+  such a command and copies from the person's `lfs.storage`. Both read source text, so neither sees a
+  command or path built from variables.
 - 2026-12-29 — A text review without a terminal keeps a different sparse record and warns.
 - 2026-12-28 — Sparse merges: the record is per fork generation, and only a person accepts a changed selection.
 - 2026-12-28 — A merge honors the project's sparse checkout, as reviewed. It used to write every changed file.

@@ -30,7 +30,8 @@ func checkoutStagedWritable(ctx context.Context, source, workspace, branch, comm
 		return err
 	}
 	command := func(args ...string) *exec.Cmd {
-		cmd, err := GitCommand(ctx, workspace, args...)
+		// The caller writes the Git LFS files from the stage. The person's lfs.storage holds other projects'.
+		cmd, err := GitCommandWithEnv(ctx, workspace, CheckoutEnv(), args...)
 		if err != nil {
 			return &exec.Cmd{Err: err}
 		}

@@ -448,7 +448,7 @@ func ensureSessionWorkspaceForJobContext(ctx context.Context, guard forkAllocati
 				return sessionWorkspace{}, removeCreatedSessionWorkspace(ws, errors.New("immutable primary pin changed"))
 			}
 			if _, _, resetErr := runSessionWorkspaceGitWithEnvContext(
-				ctx, ws, sessionWorkspaceGitOutputLimit, nil, "reset", "--hard", base,
+				ctx, ws, sessionWorkspaceGitOutputLimit, forkspace.CheckoutEnv(), "reset", "--hard", base,
 			); resetErr != nil {
 				return sessionWorkspace{}, removeCreatedSessionWorkspace(ws, fmt.Errorf("reset new session workspace to persisted base: %w", resetErr))
 			}

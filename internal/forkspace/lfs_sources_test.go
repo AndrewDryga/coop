@@ -17,37 +17,52 @@ import (
 
 // lfsStoreReaders is every function that reaches a Git LFS store by itself. A payload that goes from a
 // project's store toward a box must come through LFSSource, which asks which commit names it and whether it
-// is withheld. Before you add a function here, make sure that it cannot be such a copy.
-var lfsStoreReaders = map[string]string{
-	"lfs_sources.go:each":                "The gate itself.",
-	"lfs_storage.go:openLFSStores":       "Opens the project's stores for the gate and for DehydrateLFSFiles.",
-	"lfs_storage.go:openDefaultLFSStore": "Opens the project's default store for the gate.",
-	"lfs_storage.go:openLandedLFS":       "Opens the project's store to write what a fork brings.",
-	"lfs_storage.go:object":              "The path of one payload in an opened store.",
-	"lfs.go:lfsMetadataObjectPath":       "The path of one payload in the default store.",
+// is withheld. Before you add a function here or raise its number of reads, make sure that the new one cannot
+// be such a copy. The scan knows the functions that open a store and the literal names of its folder and of
+// Git LFS's program. It cannot see a name put together from pieces, or a store passed on in a variable.
+var lfsStoreReaders = map[string]struct {
+	reads int
+	why   string
+}{
+	"lfs_sources.go:each":                {3, "The gate itself."},
+	"lfs_storage.go:openLFSStores":       {2, "Opens the project's stores for the gate and for DehydrateLFSFiles."},
+	"lfs_storage.go:openDefaultLFSStore": {2, "Opens the project's default store for the gate."},
+	"lfs_storage.go:openLandedLFS":       {3, "Opens the project's store to write what a fork brings."},
+	"lfs_storage.go:object":              {1, "The path of one payload in an opened store."},
+	"lfs.go:lfsMetadataObjectPath":       {2, "The path of one payload in the default store."},
 
-	"lfs.go:CopyLandedLFS":                  "Reads the fork's store and writes the project's.",
-	"lfs.go:WithholdAbsentLFS":              "Only asks what the box's own copy holds.",
-	"lfs.go:fillNewFork":                    "Writes the fork's store. The project's payloads come from the gate.",
-	"lfs.go:DehydrateLFSFiles":              "Writes the project's store.",
-	"lfs.go:DehydrateForkLFSFiles":          "Writes the fork's store.",
-	"lfs.go:CopyRebaseTargetLFS":            "Opens the destination's store. The payloads come from the gate.",
-	"lfs.go:CopyLFSObjects":                 "Opens the destination's store. The payloads come from the gate.",
-	"lfs.go:PublishChangedLFS":              "Opens the destination's store. The payloads come from the gate.",
-	"lfs.go:hydrateLFS":                     "Opens the destination's store. The payloads come from the gate.",
-	"lfs.go:ensureLFSObject":                "Writes the destination's store. The payloads come from the gate.",
-	"lfs.go:VerifyLFS":                      "Compares a checkout with its own store.",
-	"lfs.go:DropViewLFSPayloads":            "Empties the store of co:op's own Git view.",
-	"internal/forkctl/merge.go:fastForward": "Names the store in a message.",
-	"internal/sessionsvc/checkpoint_repository.go:checkpointLFSPath": "The path of one payload in a session's own copy.",
-	"internal/sessionsvc/review_scan.go:scanReviewLFS":               "Scans a payload in the review's own copy.",
-	"check_copy.go:seedWorkingStore": "Copies what the checkout's own commit names into a private copy, " +
-		"and asks the record itself: the store it reads can be a module's.",
+	"lfs.go:CopyLandedLFS":                  {2, "Reads the fork's store and writes the project's."},
+	"lfs.go:WithholdAbsentLFS":              {1, "Only asks what the box's own copy holds."},
+	"lfs.go:fillNewFork":                    {1, "Writes the fork's store. The project's payloads come from the gate."},
+	"lfs.go:DehydrateLFSFiles":              {1, "Writes the project's store."},
+	"lfs.go:DehydrateForkLFSFiles":          {1, "Writes the fork's store."},
+	"lfs.go:CopyRebaseTargetLFS":            {1, "Opens the destination's store. The payloads come from the gate."},
+	"lfs.go:CopyLFSObjects":                 {1, "Opens the destination's store. The payloads come from the gate."},
+	"lfs.go:PublishChangedLFS":              {1, "Opens the destination's store. The payloads come from the gate."},
+	"lfs.go:hydrateLFS":                     {2, "Opens the destination's store. The payloads come from the gate."},
+	"lfs.go:ensureLFSObject":                {1, "Writes the destination's store. The payloads come from the gate."},
+	"lfs.go:VerifyLFS":                      {2, "Compares a checkout with its own store."},
+	"lfs.go:DropViewLFSPayloads":            {1, "Empties the store of co:op's own Git view."},
+	"internal/forkctl/merge.go:fastForward": {1, "Names the store in a message."},
+	"internal/sessionsvc/checkpoint_repository.go:checkpointLFSPath":        {1, "The path of one payload in a session's own copy."},
+	"internal/sessionsvc/review_scan.go:scanReviewLFS":                      {1, "Scans a payload in the review's own copy."},
+	"check_copy.go:seedWorkingStore":                                        {3, "Copies what the checkout's own commit names into a private copy, and asks the record itself: the store it reads can be a module's."},
+	"internal/sessionsvc/companion_snapshot.go:sharedCompanionFile":         {1, "Tells a store's paths from others."},
+	"internal/workerconnector/publication.go:pushLFS":                       {1, "Runs git lfs push in a worker's own copy of the repository."},
+	"internal/workerconnector/job_sources.go:fetchLFS":                      {2, "Runs git lfs fetch in a worker's own copy of the repository."},
+	"internal/box/gitsettings.go:package-level":                             {1, "The folder names of a Git folder."},
+	"internal/workerconnector/job_source_reuse.go:stagedImmutablePayload":   {1, "Tells a store's paths from others."},
+	"lfs_storage.go:openForkLFSStores":                                      {2, "Opens the stores inside a fork's own Git folder."},
+	"lfs.go:looksLikeLFSPointer":                                            {1, "A word in a pointer."},
+	"gitcommand.go:nonRecursiveGitArgs":                                     {1, "The name of a Git command."},
+	"internal/sessionsvc/checkpoint_repository.go:writePortableRepository":  {2, "Names members of a saved session. It reads the session's own copy, or the project's store for what the person sends to a worker, and refuses what the record withholds."},
+	"internal/sessionsvc/checkpoint_repository.go:readCheckpointRepository": {1, "The name of a member of a saved session."},
+	"lfs.go:visitSelectedLFSPointers":                                       {1, "The value of an attribute."},
 }
 
 func TestProjectLFSStoresAreReadInOnePlace(t *testing.T) {
 	names := []string{"openLFSStores", "openDefaultLFSStore", "openLFSMetadata", "openLandedLFS", "openForkLFSStores", "lfsStoredObject", "lfsMetadataObjectPath"}
-	found := map[string]bool{}
+	found := map[string]int{}
 	err := walkGitSources(filepath.Join("..", ".."), func(path string, data []byte) error {
 		file, err := parser.ParseFile(token.NewFileSet(), path, data, 0)
 		if err != nil {
@@ -65,18 +80,12 @@ func TestProjectLFSStoresAreReadInOnePlace(t *testing.T) {
 					if called, ok := node.Fun.(*ast.Ident); ok {
 						reads = slices.Contains(names, called.Name)
 					}
-					if called, ok := node.Fun.(*ast.SelectorExpr); ok && called.Sel.Name == "Join" {
-						reads = slices.ContainsFunc(node.Args, func(arg ast.Expr) bool {
-							text, ok := arg.(*ast.BasicLit)
-							return ok && text.Value == `"lfs"`
-						})
-					}
 				case *ast.BasicLit:
 					text, _ := strconv.Unquote(node.Value)
-					reads = node.Kind == token.STRING && strings.Contains(text, "lfs/objects")
+					reads = node.Kind == token.STRING && (text == "lfs" || text == "git-lfs" || strings.HasPrefix(text, "lfs/") || strings.Contains(text, "/lfs/"))
 				}
 				if reads {
-					found[strings.TrimPrefix(filepath.ToSlash(path), "internal/forkspace/")+":"+name] = true
+					found[strings.TrimPrefix(filepath.ToSlash(path), "internal/forkspace/")+":"+name]++
 				}
 				return true
 			})
@@ -86,14 +95,14 @@ func TestProjectLFSStoresAreReadInOnePlace(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for site := range found {
-		if lfsStoreReaders[site] == "" {
-			t.Errorf("%s reads a Git LFS store: take the payloads from an LFSSource", site)
+	for site, reads := range found {
+		if reads > lfsStoreReaders[site].reads {
+			t.Errorf("%s names a Git LFS store %d times, not %d: take the payloads from an LFSSource", site, reads, lfsStoreReaders[site].reads)
 		}
 	}
-	for site := range lfsStoreReaders {
-		if !found[site] {
-			t.Errorf("%s no longer reads a Git LFS store: remove its entry", site)
+	for site, reader := range lfsStoreReaders {
+		if found[site] < reader.reads || reader.reads == 0 {
+			t.Errorf("%s names a Git LFS store %d times, not %d: correct its entry", site, found[site], reader.reads)
 		}
 	}
 }
