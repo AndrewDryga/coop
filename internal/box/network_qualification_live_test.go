@@ -290,7 +290,7 @@ else:
 		}
 		defer evidence.Close()
 		found := false
-		_, err = evidence.VisitExecutions(func(r networkstate.Execution) {
+		_, err = evidence.VisitExecutions(nil, func(r networkstate.Execution) {
 			if r.ID != reports[0].RunID {
 				return
 			}
@@ -329,7 +329,7 @@ else:
 	}
 	defer e.Close()
 	seen := 0
-	_, err = e.VisitExecutions(func(r networkstate.Execution) {
+	_, err = e.VisitExecutions(nil, func(r networkstate.Execution) {
 		if r.Project != repo || r.Snapshot.PolicyFingerprint != policy.Fingerprint {
 			return
 		}

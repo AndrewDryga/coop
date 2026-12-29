@@ -134,7 +134,7 @@ func checkAppleInterruption(t *testing.T, rt runtime.Runtime, store *networkstat
 	}
 	defer evidence.Close()
 	var run networkstate.Execution
-	_, err = evidence.VisitExecutions(func(r networkstate.Execution) {
+	_, err = evidence.VisitExecutions(nil, func(r networkstate.Execution) {
 		if r.Project == repo {
 			run = r
 		}

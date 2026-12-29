@@ -653,8 +653,8 @@ container figures, the list of network records, the accounts' sign-in state). `S
 activation observer, because a window behind another app may draw no frame for minutes. Before
 adding a timed poll of `coop`, look for a file time or a change in what is already read that says
 the answer changed: `coop net runs --all-projects` every ten seconds was 9% of a core.
-The last day's runs cost two seconds of CPU a read with thousands of records, so `day_due` reads
-them again only after a run started, ended or went on. `RouteChanges` hears routing changes from
+The last day's reader leaves records unopened that were last written before that day
+(`VisitExecutions`' `skip`), and still looks at every file's time, so `day_due` reads them again only after a run started, ended or went on. `RouteChanges` hears routing changes from
 macOS in place of a `/sbin/route` every two seconds. Measure before changing any of this:
 `COOP_GUI_PERF=<frames>` with `--shot` prints the cost of one frame of that page, and
 `COOP_GUI_FPS=<seconds>` opens a real window behind the others and prints how many times it built

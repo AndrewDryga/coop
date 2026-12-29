@@ -134,6 +134,10 @@ func (h *history) add(record networkstate.Execution, log sshagent.RunLogFile) {
 	}
 }
 
+// clockSlack is how far a record's own times may be ahead of its file's: the filter takes them from
+// its container's clock, and a Mac's virtual machine can drift from the Mac.
+const clockSlack = time.Hour
+
 func read(since time.Time) (history, error) {
 	h := history{Runs: []run{}, Reasons: map[string]string{}, since: since}
 	dir, err := box.SSHRunLogDir()
@@ -159,7 +163,15 @@ func read(since time.Time) (history, error) {
 	}
 	if err == nil {
 		defer e.Close()
-		skipped, err := e.VisitExecutions(func(record networkstate.Execution) {
+		var skip func(string, time.Time) bool
+		if !since.IsZero() {
+			skip = func(id string, written time.Time) bool {
+				// A run with an SSH log is read, so its log never lists as a run of its own.
+				_, logged := ssh[id]
+				return !logged && written.Before(since.Add(-clockSlack))
+			}
+		}
+		skipped, err := e.VisitExecutions(skip, func(record networkstate.Execution) {
 			h.add(record, ssh[record.ID])
 			delete(ssh, record.ID)
 		})

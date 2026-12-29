@@ -673,13 +673,21 @@ func (e *Evidence) ExecutionIDs() ([]string, error) {
 
 // VisitExecutions reads retained records one at a time for local history.
 // Return the number of unreadable records, including malformed file names.
-func (e *Evidence) VisitExecutions(visit func(Execution)) (int, error) {
+//
+// skip leaves a record unread by when its file was last written, which spares a reader of recent
+// runs the whole history; nil reads them all. Every change of a record writes its file again.
+func (e *Evidence) VisitExecutions(skip func(id string, written time.Time) bool, visit func(Execution)) (int, error) {
 	ids, invalid, err := e.executionNames()
 	if err != nil {
 		return 0, err
 	}
 	unreadable := len(invalid)
 	for _, id := range ids {
+		if skip != nil {
+			if info, err := e.files.root.Lstat("execution-" + id + ".json"); err == nil && skip(id, info.ModTime()) {
+				continue
+			}
+		}
 		record, err := e.Execution(id)
 		if err == nil {
 			visit(record)

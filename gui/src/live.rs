@@ -3736,9 +3736,8 @@ fn runs_seen(runs: &NetRuns) -> (usize, String) {
     (runs.rows.len(), ids.join(" "))
 }
 
-/// Whether the last day's runs are read again, `age` after the last read. The reader goes through
-/// every record coop keeps, two seconds of CPU with a few thousand, and only a live run, a start
-/// or an end adds to them; the long wait is for what neither says.
+/// Whether the last day's runs are read again, `age` after the last read. The reader looks at every
+/// record coop keeps and opens the last day's, and only a live run, a start or an end adds to them; the long wait is for what neither says.
 fn day_due(age: Option<Duration>, moved: bool, live: bool, front: bool) -> bool {
     age.is_none_or(|age| {
         age > Duration::from_secs(match (moved, live, front) {

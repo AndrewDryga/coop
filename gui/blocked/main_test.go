@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/AndrewDryga/coop/internal/box"
 	"github.com/AndrewDryga/coop/internal/networkstate"
 	"github.com/AndrewDryga/coop/internal/networkview"
 	"github.com/AndrewDryga/coop/internal/sshagent"
@@ -143,5 +144,44 @@ func TestRunLiveNeedsARunningSupervisor(t *testing.T) {
 	final.Receipt = &networkview.Receipt{Finality: "final"}
 	if runLive(final) {
 		t.Error("a run with a final receipt is not live")
+	}
+}
+
+// The last day's read leaves older records unopened, except one whose SSH log would otherwise be
+// listed as a run of its own.
+func TestRecentHistoryLeavesOldRecordsUnread(t *testing.T) {
+	root, err := box.NetworkStatePath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	logs, err := box.SSHRunLogDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{root, logs} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	}
+	now := time.Now()
+	old, logged, recent := strings.Repeat("a", 32), strings.Repeat("b", 32), strings.Repeat("c", 32)
+	// None is a record, so each one that is opened counts as unreadable.
+	for id, age := range map[string]time.Duration{old: 72 * time.Hour, logged: 72 * time.Hour, recent: 0} {
+		file := filepath.Join(root, "execution-"+id+".json")
+		if err := os.WriteFile(file, []byte("{}"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(file, now.Add(-age), now.Add(-age)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(logs, logged+".jsonl"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for since, want := range map[time.Time]int{{}: 3, now.Add(-24 * time.Hour): 2} {
+		if h, err := read(since); err != nil || h.Unreadable != want {
+			t.Errorf("read(%v) opened %d records, %v; want %d", since, h.Unreadable, err, want)
+		}
 	}
 }

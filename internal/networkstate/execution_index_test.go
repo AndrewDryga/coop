@@ -416,3 +416,28 @@ func BenchmarkRunListing(b *testing.B) {
 		}
 	})
 }
+
+// A reader of recent runs opens no record that was last written before them.
+func TestVisitExecutionsLeavesOlderRecordsUnread(t *testing.T) {
+	s, base := executionFixture(t)
+	now := time.Now()
+	recent := writeRun(t, s, base, "/projects/a", now)
+	for range 20 {
+		old := filepath.Join(s.Path(), "execution-"+writeRun(t, s, base, "/projects/a", now.Add(-72*time.Hour))+".json")
+		if err := os.Chtimes(old, now.Add(-48*time.Hour), now.Add(-48*time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	evidence, reads := countingEvidence(t, s)
+	visited := map[string]bool{}
+	visit := func(record Execution) { visited[record.ID] = true }
+	older := func(_ string, written time.Time) bool { return written.Before(now.Add(-24 * time.Hour)) }
+	// The fixture's own run is recent too.
+	if unreadable, err := evidence.VisitExecutions(older, visit); err != nil || unreadable != 0 || reads.Load() != 2 || len(visited) != 2 || !visited[recent] {
+		t.Fatalf("visited %d runs with %d reads, %d unreadable, %v; want the 2 recent ones alone", len(visited), reads.Load(), unreadable, err)
+	}
+	reads.Store(0)
+	if _, err := evidence.VisitExecutions(nil, visit); err != nil || reads.Load() != 22 || len(visited) != 22 {
+		t.Fatalf("with no limit visited %d runs with %d reads, %v; want all 22", len(visited), reads.Load(), err)
+	}
+}
