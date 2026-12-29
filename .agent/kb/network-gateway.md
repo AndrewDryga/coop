@@ -292,7 +292,8 @@ Facts the code cannot say twice, all still true:
   So do `_http._tcp.deb.debian.org` and, for a Compose service `db`, `_postgres._tcp.db`: those three
   types drop leading underscore labels before the name check (`admitsServiceName`). A and AAAA questions for such a name stay REFUSED.
   A refused service lookup is recorded under the host without those labels, as `unapproved_name` when
-  that host is a domain, since approving it would answer the lookup.
+  that host is a domain, since approving it would answer the lookup. For a single label, which a
+  `service:` rule would answer, it is `service_not_approved`.
   An admitted A question whose upstream answer is NXDOMAIN or empty passes that answer on; every
   other failure is SERVFAIL. All of them record `dns_no_address` or their own reason.
 - A CNAME target may hold an underscore, as some CDN names do (`chainName` in resolver.go). The

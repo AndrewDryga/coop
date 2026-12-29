@@ -708,6 +708,8 @@ func refusalReasonText(reason string) string {
 		return "encrypted ClientHello is not supported"
 	case "tls_name_missing", "tls_name_invalid":
 		return "the connection carried no usable name"
+	case "service_not_approved":
+		return "no rule allows a project service with that name"
 	case "dns_type_unsupported":
 		return "a lookup for something other than an address"
 	case "dns_query_invalid":

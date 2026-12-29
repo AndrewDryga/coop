@@ -757,6 +757,24 @@ func TestBlockedExplainsALookupNoRuleCanAllow(t *testing.T) {
 	}
 }
 
+// A service lookup such as _postgres._tcp.cache is answered once the run may reach the project's
+// service cache, so its explanation must not say that no rule can allow it.
+func TestBlockedExplainsALookupOfAServiceNobodyApproved(t *testing.T) {
+	store := netHostFixture(t)
+	project := netFixtureProject(t)
+	record := netSealRun(t, store, netRecordRun(t, store, project),
+		netDenial(netTestEventID, 1, "dns_denied", "service_not_approved", "cache", time.Date(2026, 9, 10, 16, 3, 0, 0, time.UTC)))
+	a := &app{cfg: &config.Config{RepoOverride: project}}
+	got := captureStdout(t, func() {
+		if code, err := a.netDiagnostic("blocked", []string{netTestEventID, "--run", record.ID}); code != 0 || err != nil {
+			t.Fatalf("coop net blocked <id> = (%d, %v)", code, err)
+		}
+	})
+	if want := "\nThis run had no approved rule for a project service with this name.\n"; !strings.Contains(got, want) || strings.Contains(got, "cannot") {
+		t.Errorf("want %q and no \"cannot\" in:\n%s", want, got)
+	}
+}
+
 // A refusal ID its run does not have fails as a command: it says what happened in words and names
 // the one command that lists what the run kept. The machine code stays out of the person's view.
 func TestBlockedByAnIDTheRunDoesNotHaveSaysSoInWords(t *testing.T) {

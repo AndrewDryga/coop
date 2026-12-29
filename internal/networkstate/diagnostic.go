@@ -325,6 +325,9 @@ func validateDiagnosticDenial(d networkview.Denial, fingerprint string) error {
 	}
 	if d.Name != "" {
 		name, err := egress.NormalizeDomain(d.Name, false)
+		if err != nil && d.Kind == "dns_denied" {
+			name, err = egress.NormalizeLabel(d.Name) // the gateway records a refused service's name too
+		}
 		if err != nil || name != d.Name {
 			return bad
 		}
@@ -360,6 +363,7 @@ var diagnosticReasons = map[string]string{
 	"open":                                    "This run allowed unrestricted network access.",
 	"rule_allowed":                            "Allowed by a rule this run started with.",
 	"unapproved_name":                         "This run had no approved rule for this destination.",
+	"service_not_approved":                    "This run had no approved rule for a project service with this name.",
 	"apple_direct_secret_route_unsupported":   "Direct secret listeners require Docker. Apple Container cannot run them.",
 	"apple_provider_relay_unsupported":        "Remote model relays require Docker. Apple Container cannot run them.",
 	"apple_local_inference_unsupported":       "This run has no link to the inference server on this computer.",

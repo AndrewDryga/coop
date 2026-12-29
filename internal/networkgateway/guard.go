@@ -620,7 +620,8 @@ func (g *Guard) dnsAnswer(ctx context.Context, query []byte, source int) []byte 
 			}
 		}
 		kind := "admission_failed"
-		if reason == "unapproved_name" || reason == "dns_type_unsupported" || reason == "dns_name_invalid" || reason == "dns_query_invalid" {
+		switch reason {
+		case "unapproved_name", "service_not_approved", "dns_type_unsupported", "dns_name_invalid", "dns_query_invalid":
 			kind = "dns_denied"
 		}
 		event := GuardEvent{Kind: kind, Name: name, Reason: reason}

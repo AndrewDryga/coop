@@ -541,9 +541,13 @@ func (r *Resolver) Answer(ctx context.Context, wire []byte) ([]byte, string) {
 		} else if err != nil {
 			if !r.admitsServiceName(question.Name.String()) {
 				response.RCode, reason = dnsmessage.RCodeRefused, "dns_type_unsupported"
-				// Approving this host would answer the lookup, so it is refused for its name.
-				if _, err := egress.NormalizeDomain(serviceHost(question.Name.String()), false); err == nil {
+				// Approving this host, or the Compose service a single label names, would answer the
+				// lookup, so it is refused for its name.
+				host := serviceHost(question.Name.String())
+				if _, err := egress.NormalizeDomain(host, false); err == nil {
 					reason = "unapproved_name"
+				} else if _, err := egress.NormalizeLabel(host); err == nil {
+					reason = "service_not_approved"
 				}
 			}
 		} else if !r.policy.AdmitsName(name) {
