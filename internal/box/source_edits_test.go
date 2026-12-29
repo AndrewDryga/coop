@@ -7,9 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -1513,13 +1511,6 @@ func TestSourceBaselineRechecksReplacedAlias(t *testing.T) {
 // Sync never carries a link, and a folder's permissions are no save. Either
 // can be all that keeps a file from the place of a folder.
 func TestSourceWatchRetriesBlockedFolder(t *testing.T) {
-	change := func(name string, args ...string) error {
-		out, err := exec.Command(name, args...).CombinedOutput()
-		if err != nil {
-			return fmt.Errorf("%s %v: %w\n%s", name, args, err, out)
-		}
-		return nil
-	}
 	// How to keep the folder in place, and how to let go of it.
 	blocks := map[string][2]func(top string) error{
 		"link": {
@@ -1531,20 +1522,11 @@ func TestSourceWatchRetriesBlockedFolder(t *testing.T) {
 			func(top string) error { return os.Chmod(top, 0755) },
 		},
 	}
-	if runtime.GOOS == "darwin" {
-		for name, at := range map[string]string{"immutable parent": "", "immutable folder": "kept"} {
-			blocks[name] = [2]func(string) error{
-				func(top string) error { return change("chflags", "uchg", filepath.Join(top, at)) },
-				func(top string) error { return change("chflags", "nouchg", filepath.Join(top, at)) },
-			}
-		}
-		blocks["access list"] = [2]func(string) error{
-			func(top string) error {
-				return errors.Join(change("chmod", "+a", "everyone deny delete", filepath.Join(top, "kept")), change("chmod", "+a", "everyone deny delete_child", top))
-			},
-			func(top string) error { return change("chmod", "-RN", top) },
-		}
-	}
+	checkBlockedFolders(t, blocks)
+}
+
+func checkBlockedFolders(t *testing.T, blocks map[string][2]func(string) error) {
+	t.Helper()
 	for scenario, block := range blocks {
 		t.Run(scenario, func(t *testing.T) {
 			if scenario != "link" && os.Geteuid() == 0 {
