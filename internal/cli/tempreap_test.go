@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/AndrewDryga/coop/internal/acpctl"
 	"github.com/AndrewDryga/coop/internal/box"
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/forkspace"
@@ -576,5 +577,32 @@ func TestDoctorListsTheDataVolumesOfRemovedProjects(t *testing.T) {
 	}
 	if out := render(nil, errors.New("daemon down")); !strings.Contains(out, "Could not check for data volumes of removed projects") {
 		t.Errorf("doctor hides a failed check:\n%s", out)
+	}
+}
+
+type nothingMounted struct{}
+
+func (nothingMounted) ComposeBinding() (endpoint, daemonID string) { return "", "" }
+func (nothingMounted) MountSourcesByLabel(context.Context, string, string) (map[string]containerruntime.MountHolder, error) {
+	return nil, nil
+}
+
+// An editor session hands its state to the process that replaces it in a file, which stays when that
+// process never starts. It holds the session, so the sweep takes it once it is old.
+func TestTempReapRemovesAnAbandonedSessionHandoff(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("TMPDIR", dir)
+	path, err := acpctl.WriteResumeState(acpctl.ResumeState{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, err := box.ReapOrphanTempEntries(t.Context(), nothingMounted{}, dir, time.Now()); err != nil || n != 0 {
+		t.Fatalf("a fresh handoff: reap = %d, %v", n, err)
+	}
+	if n, err := box.ReapOrphanTempEntries(t.Context(), nothingMounted{}, dir, time.Now().Add(2*time.Hour)); err != nil || n != 1 {
+		t.Fatalf("an old handoff: reap = %d, %v, want it removed", n, err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Errorf("the handoff survived: %v", err)
 	}
 }

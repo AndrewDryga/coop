@@ -27,7 +27,7 @@ import (
 // outlive any threshold. Together they are safe — old AND unmounted.
 const reapMinimumAge = time.Hour
 
-// tempPrefixes are the temp entries this sweep may remove: kinds no box mounts. It is not every
+// tempPrefixes are the temp entries this sweep may remove: kinds no box mounts, or whose owner decides. It is not every
 // name coop creates in the temp directory: a staged build context (coop-buildctx-) and a fork
 // review or gate clone are removed only by their own deferred cleanup, so a killed coop leaves them
 // until the OS clears temp. Anything not listed is never touched. That includes a run folder there: it does not say which daemon its box ran on, so no
@@ -51,14 +51,28 @@ var tempPrefixes = []string{
 	"coop-service-filesystem-",
 	"coop-controller-services-",
 	"coop-toolchain-",
-	// Host network setup's empty project, the one kind here a box mounts; its owner decides
+	// Host network setup's empty project, which its smoke box mounts; its owner decides
 	// (ownedFolderPrefixes).
 	networkSetupDirPrefix,
 	// An Apple project image exported to check its layers, and the filesystem helper's build log. Each
 	// lives for that one check or build.
 	"coop-image-check-",
 	"coop-fs-build-",
+	// An editor session's handoff to the process that replaces it, read and removed as that starts.
+	"coop-acp-resume-",
+	// One image build's own files, kept for longer (buildFilePrefixes), and a commit draft's private
+	// settings and workspace, which its box mounts; its owner decides (ownedFolderPrefixes).
+	projectBuildIDPrefix,
+	baseBuildDirPrefix,
+	commitDraftDirPrefix,
 }
+
+// commitDraftDirPrefix names the folder of one commit message draft.
+const commitDraftDirPrefix = "coop-commit-draft-"
+
+// NewCommitDraftDir makes a commit draft's folder, which names this process as its owner: the agent
+// writing the draft may take longer than reapMinimumAge.
+func NewCommitDraftDir() (string, error) { return newOwnedTempDir("", commitDraftDirPrefix) }
 
 // runDirPrefix names the folder in the runfiles root where an ordinary run keeps every file its
 // box mounts. Two things can still use one: the coop process that made it, and a container that
@@ -116,22 +130,27 @@ const rebootMargin = 24 * time.Hour
 // one for a build, and an empty one for a whole run. It mounts neither, so old and unmounted does not mean unused there. Removing a live one
 // costs the run nothing, since Docker reads a missing one as empty, and in that owner-only folder no
 // one else can recreate it. A build's holds its result too, so it is kept for longer
-// (dockerBuildDirPrefix). In a shared /tmp anyone could, with a Docker config of their own, so a
+// (buildFileAge). In a shared /tmp anyone could, with a Docker config of their own, so a
 // temp directory sweep never looks for these.
 var runfilesPrefixes = slices.Concat(tempPrefixes, []string{"coop-docker-client-", dockerBuildDirPrefix}, ownedFolderPrefixes)
 
-// dockerBuildDirPrefix names the working folder of one image build, where Docker writes the image ID
-// the build ends with (runtime.Docker.BuildImage). A build can outlive reapMinimumAge, and losing the
-// folder fails it at the end, so it goes only after dockerBuildDirAge, longer than any build runs.
+// buildFilePrefixes are what one image build reads or writes while it runs: the working folder where
+// Docker writes the image ID the build ends with (runtime.Docker.BuildImage), the file a project
+// build's ID goes to, and the shared base's build context. A build can outlive reapMinimumAge, and
+// losing one fails it, so they go only after buildFileAge, longer than any build runs.
+var buildFilePrefixes = []string{dockerBuildDirPrefix, projectBuildIDPrefix, baseBuildDirPrefix}
+
 const (
 	dockerBuildDirPrefix = "coop-docker-build-"
-	dockerBuildDirAge    = 24 * time.Hour
+	projectBuildIDPrefix = "coop-build-id-"
+	baseBuildDirPrefix   = "coop-base-"
+	buildFileAge         = 24 * time.Hour
 )
 
 // ownedFolderPrefixes are the folders that name the process that made them (recordRunOwner): a live
 // editor session keeps its folders for days, so old and unmounted do not make one unused;
 // runFolderUnused judges them.
-var ownedFolderPrefixes = []string{runDirPrefix, mcpHandoffDirPrefix, sessionChildDirPrefix, networkSetupDirPrefix}
+var ownedFolderPrefixes = []string{runDirPrefix, mcpHandoffDirPrefix, sessionChildDirPrefix, networkSetupDirPrefix, commitDraftDirPrefix}
 
 // mountLister is the part of the runtime reaping needs, named here so this can
 // be tested without a container runtime.
@@ -398,8 +417,8 @@ func reapOrphanEntries(dir string, prefixes []string, judge runJudge, mounted ma
 			continue
 		}
 		minimumAge := reapMinimumAge
-		if strings.HasPrefix(name, dockerBuildDirPrefix) {
-			minimumAge = dockerBuildDirAge
+		if slices.ContainsFunc(buildFilePrefixes, func(prefix string) bool { return strings.HasPrefix(name, prefix) }) {
+			minimumAge = buildFileAge
 		}
 		if now.Sub(info.ModTime()) < minimumAge {
 			continue

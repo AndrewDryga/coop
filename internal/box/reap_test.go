@@ -615,6 +615,39 @@ func TestReapTempRemovesKilledCommandInputs(t *testing.T) {
 	}
 }
 
+// A base image build can take hours, and losing its context or its image ID file fails it. So the
+// sweep keeps both for a day.
+func TestReapTempKeepsARunningBuildsFiles(t *testing.T) {
+	dir := t.TempDir()
+	for _, prefix := range []string{"coop-build-id-", "coop-base-"} {
+		killed := writeDirEntry(t, dir, prefix+"1", 25*time.Hour)
+		building := writeDirEntry(t, dir, prefix+"2", 3*time.Hour)
+		removed, err := ReapOrphanTempEntries(context.Background(), fakeMounts{sources: map[string]runtime.MountHolder{}}, dir, time.Now())
+		if err != nil || removed != 1 || exists(killed) || !exists(building) {
+			t.Errorf("%s: reap = %d, %v (killed build's left: %v, running build's left: %v)", prefix, removed, err, exists(killed), exists(building))
+		}
+	}
+}
+
+// A commit draft's agent may write for longer than an hour, so its owner decides as well.
+func TestReapTempJudgesACommitDraftByItsOwner(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("TMPDIR", dir)
+	live, err := NewCommitDraftDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	when := time.Now().Add(-72 * time.Hour)
+	if err := os.Chtimes(live, when, when); err != nil {
+		t.Fatal(err)
+	}
+	killed := runFolderBy(t, dir, "coop-commit-draft-2", goneSupervisorLabel(t, dir), false, "", 3*time.Hour)
+	removed, err := ReapOrphanTempEntries(context.Background(), fakeMounts{sources: map[string]runtime.MountHolder{}}, dir, time.Now())
+	if err != nil || removed != 1 || exists(killed) || !exists(live) {
+		t.Fatalf("reap = %d, %v (killed left: %v, live left: %v)", removed, err, exists(killed), exists(live))
+	}
+}
+
 // A network setup can wait for hours, on image builds or another setup, before its box mounts the
 // folder it made. So its owner decides: a live setup's stays, however old, and a killed one's goes.
 func TestReapTempJudgesANetworkSetupFolderByItsOwner(t *testing.T) {

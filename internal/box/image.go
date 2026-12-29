@@ -572,7 +572,7 @@ func buildStagedProjectOnBase(ctx context.Context, rt runtime.Runtime, dir strin
 	if err := validateProjectBuildFiles(dir, entries, dfRel); err != nil {
 		return "", &StageError{Err: err}
 	}
-	idFile, err := os.CreateTemp("", "coop-build-id-")
+	idFile, err := os.CreateTemp("", projectBuildIDPrefix)
 	if err != nil {
 		return "", err
 	}
@@ -651,7 +651,7 @@ func buildBaseImage(ctx context.Context, rt runtime.Runtime, cfg *config.Config,
 	if err != nil {
 		return err
 	}
-	dir, err := os.MkdirTemp("", "coop-base-")
+	dir, err := os.MkdirTemp("", baseBuildDirPrefix)
 	if err != nil {
 		return err
 	}

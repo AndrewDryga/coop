@@ -6,6 +6,7 @@
 
 - **List every matching task past one that cannot be read.** `coop tasks ls` with a search, a label or `--all` now prints the finished tasks after a damaged one too, then names the damaged one.
 - **See why a task command cannot start its bookkeeping.** When co:op cannot open its folder of task leases, the error now names that folder. It used to be only `mkdir …: permission denied`.
+- **Leave no session data behind after a crash.** An editor session that ended while it restarted left its handoff file in the temp folder. The daily cleanup now removes that file, and what a killed image build or commit message draft left.
 - **Socket folders do not pile up with Apple’s container tool.** A killed co:op left its `coop-socket-*`, `coop-ports-*`, `coop-tls-*` and `coop-ssh-mount-*` folders behind. The next launch now removes them once they are an hour old.
 - **Stop waiting an hour on a host you lost.** After sleep or a network change, a filtered box's connection to an approved host now ends within about six minutes when nothing answers. HTTP/1 requests had no such check.
 - **See fewer false denials from `apt` in network reports.** In a filtered box, a service lookup such as `_http._tcp.deb.debian.org` now gets an empty answer when the host itself is approved. co:op used to refuse it and list it as a denial.

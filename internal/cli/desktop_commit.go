@@ -136,7 +136,7 @@ func (a *app) desktopCommitMessage(in io.Reader, out io.Writer) (int, error) {
 	if err := a.ensureRuntimeContext(ctx); err != nil {
 		return 1, err
 	}
-	dir, err := os.MkdirTemp("", "coop-commit-draft-")
+	dir, err := box.NewCommitDraftDir()
 	if err != nil {
 		return 1, err
 	}

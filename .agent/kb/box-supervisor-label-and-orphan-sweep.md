@@ -210,11 +210,12 @@ back. Only the frozen daemon's listing can prove a box gone, so with no pinned d
 goes only on its owner and boot evidence, though the rest is still swept: `bindDocker` binds only a
 local unix socket, so Docker over TCP or SSH never pins, and a `COOP_RUNTIME` co:op does not
 recognize names no daemon.
-Apple's container sweeps nothing at all: `FreezeCompose` returns it unchanged, its
+On Apple's container the pass sweeps only its own tags and socket folders (above): `FreezeCompose` returns it unchanged, its
 `MountSourcesByLabel` fails, and the TMPDIR pass stops on `ErrMountsUnknown` before it removes or
 stamps anything. The ID, not the endpoint: `default` and `orbstack` reach one daemon on the
 developer's Mac, and Docker Desktop and OrbStack take turns behind /var/run/docker.sock. The
-TMPDIR pass sweeps only kinds no box mounts, and a host network setup's folder by its owner record (audit snapshots, test leases, earlier versions' broker
+TMPDIR pass sweeps only kinds no box mounts, and two a box does mount by their owner record: a host network
+setup's folder and a commit draft's (audit snapshots, test leases, earlier versions' broker
 and Compose client folders); the box files earlier versions left there name no daemon, so the
 sweep leaves them.
 
@@ -330,6 +331,8 @@ Traps:
 
 ## Changelog
 
+- 2026-12-28 — the TMPDIR sweep takes `coop-acp-resume-*` after an hour, `coop-build-id-*` and `coop-base-*`
+  after a day (`buildFilePrefixes`), and `coop-commit-draft-*` by its owner.
 - 2026-12-28 — Apple Container's socket folders name their owner and are swept (`ReapAppleFolders`).
 - 2026-12-28 — an editor child's container ID and refusal folders moved from TMPDIR to the runfiles root,
   with an owner record. The sweep also takes a killed command's `coop-net-setup-*` (by its owner), `coop-image-check-*`,
