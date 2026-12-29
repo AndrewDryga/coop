@@ -177,7 +177,11 @@ every identity it cannot find: a box can `chmod` a folder for one launch
 and back for the next. A service's private view stays strict, since only a
 service can have made a folder unreadable there. More than 1,000 folders
 and links refuse a mount plan (`folderGap.covered`), because each needs a
-mount. An unreadable folder with agent settings refuses every launch, session and
+mount. `coop approve --share-file` and the review of a session's own update
+in the project follow the same rule (`inventoryAround`, `reviewGitUpdate`).
+A fork's review refuses every unreadable folder: its box can close the
+folder that holds the settings which make a changed program need approval.
+An unreadable folder with agent settings refuses every launch, session and
 service (`closedSettings`): the host opens them by name, and they name the
 programs to protect.
 A folder can refuse a listing and still open what is in it by name

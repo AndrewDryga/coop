@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/AndrewDryga/coop/internal/config"
+	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/fsfilter"
 )
 
@@ -977,5 +978,88 @@ func TestEditorNamesTheHardLinkThatKeepsAChange(t *testing.T) {
 			assertSource(t, host, "src/twice", "one file")
 			assertSource(t, work, "twice", "from the box")
 		})
+	}
+}
+
+// Sharing one hidden file asks nothing of a folder co:op cannot read, except
+// whether the file may have its other name in there.
+func TestIgnoredShareBesideUnreadableFolder(t *testing.T) {
+	repo, _ := unreadableProject(t)
+	t.Setenv(ServiceStateRootEnv, t.TempDir())
+	putHostFile(t, repo, ".git/info/exclude", ".settings\n.linked\n", 0644)
+	putHostFile(t, repo, ".settings", "mine", 0600)
+	putHostFile(t, repo, ".linked", "whose", 0600)
+	if err := os.Link(filepath.Join(repo, ".linked"), filepath.Join(t.TempDir(), "other")); err != nil {
+		t.Fatal(err)
+	}
+	share := func(name string) error {
+		return ReviewIgnoredFileShare(t.Context(), repo, name, true, func() bool { return true })
+	}
+	if err := share(".settings"); err != nil {
+		t.Fatalf("an unreadable ignored folder stopped the approval: %v", err)
+	}
+	if err := share(".linked"); err == nil || !strings.Contains(err.Error(), "hard link") {
+		t.Errorf("shared a file that may be a hidden one: %v", err)
+	}
+	if err := share(".cache/x"); err == nil {
+		t.Error("shared a file in a folder co:op cannot read")
+	}
+	if got := SharedHiddenFiles(repo); !slices.Equal(got, []string{".settings"}) {
+		t.Errorf("shared %q", got)
+	}
+	putHostFile(t, repo, ".gitignore", "redis/\n.cache/\n", 0644)
+	putHostFile(t, repo, ".git/info/exclude", ".settings\n.linked\n.more\n", 0644)
+	putHostFile(t, repo, ".more", "mine", 0600)
+	if err := share(".more"); !errors.Is(err, os.ErrPermission) {
+		t.Errorf("a folder that can hold project files: %v", err)
+	}
+}
+
+func TestGitUpdateReviewBesideUnreadableFolder(t *testing.T) {
+	pinHome(t)
+	spec, before := rebaseFixture(t)
+	id := forkspace.Identity{Name: spec.ForkName, Generation: forkspace.Generation(spec.ForkGeneration)}
+	ws := spec.Repo
+	commit := func(names ...string) string {
+		t.Helper()
+		localFixtureGit(t, ws, append([]string{"add", "-f", "--"}, names...)...)
+		localFixtureGit(t, ws, "commit", "-qm", "candidate")
+		head := localFixtureGit(t, ws, "rev-parse", "HEAD")
+		localFixtureGit(t, ws, "checkout", "-q", "--detach", before)
+		return head
+	}
+	putHostFile(t, ws, "run.sh", "changed", 0755)
+	program := commit("run.sh")
+	putHostFile(t, ws, "app/new", "tracked", 0644)
+	inside := commit("app/new")
+	putHostFile(t, ws, ".git/info/exclude", "app/\n", 0644)
+	putHostFile(t, ws, "app/.claude/settings.json", `{"hooks":{"PreToolUse":[{"hooks":[{"type":"command","command":"../run.sh"}]}]}}`, 0644)
+	fork := func() (HostFilesReview, error) {
+		return ReviewForkUpdate(t.Context(), spec.ActivityRepo, id, before, program, "first", "", "")
+	}
+	if review, err := fork(); err != nil || !review.Pending() {
+		t.Fatalf("a program that an ignored settings file runs: %+v %v", review.Changes, err)
+	}
+	unlock := lockFolder(t, ws, "app", 0)
+	// The fork's box can close a folder, and with it the settings above.
+	if review, err := fork(); err == nil || !strings.Contains(err.Error(), filepath.Join(ws, "app")) || !strings.Contains(err.Error(), "make it readable for your user") {
+		t.Fatalf("the box hid what runs the program: %+v %v", review.Changes, err)
+	}
+	// In the project itself the owner's rule for such folders decides.
+	project := func(after, name string) error {
+		_, err := reviewGitUpdate(t.Context(), ws, ws, forkspace.Identity{}, before, after, "first", "", "", map[string]bool{name: true})
+		return err
+	}
+	if err := project(program, "run.sh"); err != nil {
+		t.Errorf("an unreadable ignored folder stopped the review: %v", err)
+	}
+	if err := project(inside, "app/new"); err == nil || !strings.Contains(err.Error(), "cannot read the folder") {
+		t.Errorf("reviewed a file in a folder co:op cannot read: %v", err)
+	}
+	unlock()
+	putHostFile(t, ws, ".git/info/exclude", "", 0644)
+	lockFolder(t, ws, "app", 0)
+	if err := project(program, "run.sh"); !errors.Is(err, os.ErrPermission) {
+		t.Errorf("a folder that can hold project files: %v", err)
 	}
 }

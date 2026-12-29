@@ -73,6 +73,16 @@ func closedSettings(root string, folders []string) string {
 	return ""
 }
 
+// inventoryAround lists a project and the unreadable folders it goes without.
+func inventoryAround(root string) (*filesystemInventory, []string, error) {
+	inventory, err := inventoryCheckout(root, nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	folders, err := skippedFolders(root, inventory.unreadable)
+	return inventory, folders, err
+}
+
 // unaccountedLinks returns the visible files with more hard links than the
 // walk found names. The other name may be a hidden file in a folder it could
 // not read, and that would make this file hidden too.

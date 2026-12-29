@@ -344,7 +344,10 @@ own copy. With <a href="secrets.html#how-hiding-works">mount protection</a>, a l
 files to cover are more than 1,000.</p>
 <p>An unreadable folder that Git does not ignore stops the launch, because it can hold project files.
 So does an unreadable folder with agent settings, such as <code>.claude</code> or <code>.codex</code>. The settings can name
-programs that a box must not change, and co:op cannot read which.</p>
+programs that a box must not change, and co:op cannot read which.
+In a <a href="forks.html">fork</a>, any unreadable folder stops the review of the fork&#39;s commits. Its box can
+close a folder and so hide which programs the commits change. Remove the folder from the fork or make
+it readable for your user.</p>
 </section><section class="doc-section reference-section" id="local-editor-settings"><h2>Local editor settings</h2>
 <p>In a Git checkout, co:op hides ignored dotfiles and ignored files inside dot folders.
 For example, if you track <code>.vscode/settings.json</code> and ignore <code>.vscode/tasks.json</code>,

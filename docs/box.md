@@ -219,6 +219,9 @@ files to cover are more than 1,000.
 An unreadable folder that Git does not ignore stops the launch, because it can hold project files.
 So does an unreadable folder with agent settings, such as `.claude` or `.codex`. The settings can name
 programs that a box must not change, and co:op cannot read which.
+In a [fork](forks.md), any unreadable folder stops the review of the fork's commits. Its box can
+close a folder and so hide which programs the commits change. Remove the folder from the fork or make
+it readable for your user.
 
 ## Local editor settings
 

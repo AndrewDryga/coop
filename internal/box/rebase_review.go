@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -81,7 +82,19 @@ func ReviewForkUpdate(ctx context.Context, parent string, id forkspace.Identity,
 
 func reviewGitUpdate(ctx context.Context, ws, parent string, id forkspace.Identity, before, after, request, digest, worker string, local map[string]bool) (HostFilesReview, error) {
 	var empty HostFilesReview
-	inventory, err := filesystemObjects(ws)
+	inventory, err := inventoryCheckout(ws, nil)
+	if err != nil {
+		return empty, err
+	}
+	var skipped []string
+	if local != nil {
+		skipped, err = skippedFolders(ws, inventory.unreadable)
+	} else if folders := slices.Sorted(maps.Keys(inventory.unreadable)); len(folders) != 0 {
+		// The fork's box can close any folder it owns, and with it the settings
+		// that name the programs this review has to show. Git's answer is no
+		// help: the box can write the ignore rules too.
+		err = fmt.Errorf("co:op cannot read the folder %q, so it cannot check which programs these commits change. Remove it or make it readable for your user, then try again: %w", filepath.Join(ws, folders[0]), os.ErrPermission)
+	}
 	if err != nil {
 		return empty, err
 	}
@@ -115,6 +128,11 @@ func reviewGitUpdate(ctx context.Context, ws, parent string, id forkspace.Identi
 		fields := strings.Fields(header)
 		if len(fields) != 5 || !filepath.IsLocal(name) || filepath.Clean(name) != name || !utf8.ValidString(name) || len(delta) >= 100000 {
 			return errors.New("cannot check the complete rebase delta")
+		}
+		if slices.ContainsFunc(skipped, func(folder string) bool {
+			return covers([]string{hostsurface.Key(folder)}, hostsurface.Key(name))
+		}) {
+			return fmt.Errorf("co:op cannot read the folder of %q", name)
 		}
 		p := rebasePath{path: name, oldMode: fields[0], newMode: fields[1], from: fields[2], to: fields[3]}
 		for rel := hostsurface.Key(name); rel != "." && rel != "/"; rel = path.Dir(rel) {

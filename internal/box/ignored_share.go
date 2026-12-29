@@ -113,7 +113,7 @@ func regularIgnoredFiles(repo string, paths []string) []string {
 }
 
 func checkIgnoredShare(repo, name string) error {
-	inventory, err := filesystemObjects(repo)
+	inventory, unreadable, err := inventoryAround(repo)
 	if err != nil {
 		return err
 	}
@@ -139,6 +139,15 @@ func checkIgnoredShare(repo, name string) error {
 	}
 	if !ignored.private(name, false, profile) {
 		return errors.New("choose a Git-ignored hidden file in this checkout")
+	}
+	if len(unreadable) != 0 {
+		unlinked, err := unaccountedLinks(repo, inventory, nil)
+		if err != nil {
+			return err
+		}
+		if slices.Contains(unlinked, name) {
+			return fmt.Errorf("%q has another hard link, which may be a hidden file in %q. co:op cannot read that folder", name, unreadable[0])
+		}
 	}
 	return nil
 }
