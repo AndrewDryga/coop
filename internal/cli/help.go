@@ -190,7 +190,6 @@ func renderMenu(p ui.Palette, cfg *config.Config, ref bool) string {
 	group("SECURITY & ISOLATION", "control access, check isolation, and protect secrets")
 	row("coop doctor", "check that the box's isolation works")
 	row("coop approve", "review and approve requested project access")
-	row("coop lfs", "review Git LFS files kept out of the box")
 	row("coop net", "manage this project's network access")
 	row("coop secrets", "let boxes use API secrets they never see")
 	row("coop secrets find", "check project files for exposed secrets")
