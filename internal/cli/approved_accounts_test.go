@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -333,6 +334,30 @@ func TestApprovedAccountRemoval(t *testing.T) {
 			t.Error("the account survived --yes")
 		}
 	})
+}
+
+// A folder made by hand can have a name every command reads as an option. No command accepts it as an
+// account, so none is printed for it and no run counts on it.
+func TestCredentialsSkipANameThatReadsAsAnOption(t *testing.T) {
+	cfg := freshConfig(t)
+	writeAccount(t, cfg, "codex", "personal", codexReadyCredential)
+	setDefault(t, cfg, "codex", "personal")
+	for _, folder := range []string{"profiles", "credentials"} {
+		if err := os.MkdirAll(filepath.Join(cfg.ConfigDir, "codex", folder, "--yes"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out := captureStdout(t, func() {
+		if code, err := (&app{cfg: cfg}).cmdCredentials([]string{"codex"}); code != 0 || err != nil {
+			t.Fatalf("cmdCredentials = (%d, %v)", code, err)
+		}
+	})
+	if strings.Contains(out, "--yes") || !strings.Contains(out, "personal") {
+		t.Errorf("offered a command for a name it cannot use:\n%s", out)
+	}
+	if got, err := box.EffectiveProfiles(cfg, "codex"); err != nil || !slices.Equal(got, []string{"personal"}) {
+		t.Errorf("accounts = %q, %v", got, err)
+	}
 }
 
 // A piped removal cannot be confirmed: it refuses with the shared block and deletes nothing.

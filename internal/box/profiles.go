@@ -17,6 +17,8 @@ import (
 // EffectiveProfiles returns stored profile directories plus one synthetic env-backed default when
 // needed. Consumers that mutate credential directories must continue to use Config.Profiles. A
 // listing error other than a missing directory comes back with the accounts that could be listed.
+// A folder made by hand can have a name no sign-in, run or removal accepts, such as --yes. It is no
+// account: a command printed for it would read the name as an option.
 func EffectiveProfiles(cfg *config.Config, agent string) ([]string, error) {
 	profiles, err := cfg.Profiles(agent)
 	entries, listErr := os.ReadDir(filepath.Join(cfg.ConfigDir, agent, "credentials"))
@@ -32,6 +34,7 @@ func EffectiveProfiles(cfg *config.Config, agent string) ([]string, error) {
 	if !slices.Contains(profiles, def) && ProfileAuthed(cfg, agent, def) {
 		profiles = append(profiles, def)
 	}
+	profiles = slices.DeleteFunc(profiles, func(account string) bool { return !accountNameValid(account) })
 	if ag, ok := agents.Get(agent); ok {
 		profiles = slices.DeleteFunc(profiles, func(account string) bool {
 			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
