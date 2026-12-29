@@ -35,11 +35,13 @@ const (
 	// leftoverTimeout bounds the removal of what a build no longer needs, which runs even after the
 	// build itself was interrupted.
 	leftoverTimeout = time.Minute
-	// interruptedLeftoverTimeout is what is left of that once the build is interrupted: enough for a
-	// daemon that answers, while one that does not cannot hold the command after Ctrl-C.
-	interruptedLeftoverTimeout = 15 * time.Second
-	imageUseDirName            = "image-use"
+	imageUseDirName = "image-use"
 )
+
+// interruptedLeftoverTimeout is what is left of leftoverTimeout once the build is interrupted: enough
+// for a daemon that answers, while one that does not cannot hold the command after Ctrl-C. A variable
+// so a test need not wait it out.
+var interruptedLeftoverTimeout = 15 * time.Second
 
 // reclaimFamilies are the image repositories Coop builds and may therefore remove. An operator's
 // own COOP_BASE_IMAGE is never one of them, whatever it is tagged.
@@ -236,10 +238,11 @@ func leftoverContext(build context.Context) (context.Context, context.CancelFunc
 // from, read only where Coop's ownership of that tag is proven, and one a failed project build never
 // named. No tag-based reclaim will ever weigh either. Each goes once it really has no tag left (a cache
 // hit keeps the tag on it, and anyone who tagged it since wants it) and no container, running or
-// stopped, was created from it. An interrupted build removes its image too, since nothing finds that
-// image later. It is best-effort and silent: the image had no name the user could
-// see, and one that stays is no worse off than before.
-func removeReplacedImages(ctx context.Context, rt runtime.Runtime, ids ...string) {
+// stopped, was created from it. An interrupted build removes its image too. It is best-effort: left
+// holds the images that may still be there without a name, and timedOut says the runtime did not
+// answer in time. Nothing finds those later, so the caller names them where they are news
+// (imageLeftBehind).
+func removeReplacedImages(ctx context.Context, rt runtime.Runtime, ids ...string) (left []string, timedOut bool) {
 	ctx, cancel := leftoverContext(ctx)
 	defer cancel()
 	for _, id := range ids {
@@ -247,13 +250,24 @@ func removeReplacedImages(ctx context.Context, rt runtime.Runtime, ids ...string
 			continue
 		}
 		if untagged, err := rt.ImageUntagged(ctx, id); err != nil || !untagged {
+			if ctx.Err() != nil {
+				left = append(left, id)
+			}
 			continue
 		}
-		if used, err := rt.ImageInUse(ctx, id); err != nil || used {
-			continue
+		if used, err := rt.ImageInUse(ctx, id); err != nil || used || rt.RemoveImage(ctx, id) != nil {
+			left = append(left, id)
 		}
-		_ = rt.RemoveImage(ctx, id)
 	}
+	return left, ctx.Err() != nil
+}
+
+// imageLeftBehind tells the person about an image removeReplacedImages left. That call may not have
+// learned whether a tag names the image, and removing a tagged one by its ID takes the tag too, so the
+// line has the person look first.
+func imageLeftBehind(rt runtime.Runtime, id string) string {
+	cli := filepath.Base(rt.Name)
+	return fmt.Sprintf("co:op could not finish removing an image it no longer needs: %s. If \"%s image ls --all\" lists it without a name, remove it with: %s image rm %s", id, cli, cli, id)
 }
 
 // ReclaimFilesystemImages is the reclaim for the filesystem protection helper's images. A launch
@@ -312,23 +326,29 @@ func DropImageRecordsWithoutImages(ctx context.Context, rt runtime.Runtime, cfg 
 
 // reclaimAfterBuild is the reclaim a successful build runs, with its own bounded deadline. previous
 // is the image keep named before the build, when Coop built that one under it ("" otherwise), and
-// goes as removeReplacedImages says. It speaks only when it actually reclaimed a tagged image: the
-// image just built is good either way, a runtime that could not answer has simply left the disk as
-// it was, and the next build asks again. A build is not the place to report Coop's own housekeeping.
+// goes as removeReplacedImages says. It speaks only when it actually reclaimed a tagged image, or when
+// the runtime did not answer in time about previous, which no later build asks about again. A build is
+// not the place to report the rest of Coop's own housekeeping.
 func reclaimAfterBuild(ctx context.Context, rt runtime.Runtime, cfg *config.Config, keep, previous string, out io.Writer, say func(string)) {
 	ctx, cancel := context.WithTimeout(ctx, reclaimTimeout)
 	defer cancel()
-	removeReplacedImages(ctx, rt, previous)
+	tell := func(line string) {
+		switch {
+		case say != nil:
+			say(line)
+		case out != nil:
+			fmt.Fprintln(out, line)
+		}
+	}
+	if left, timedOut := removeReplacedImages(ctx, rt, previous); timedOut {
+		for _, id := range left {
+			tell(imageLeftBehind(rt, id))
+		}
+	}
 	removed, _ := reclaimSupersededImages(ctx, rt, cfg, keep)
 	if len(removed) == 0 {
 		return
 	}
-	line := fmt.Sprintf("Reclaimed %s no run has used in %d days: %s",
-		ui.Count(len(removed), "superseded image"), int(reclaimAfter.Hours()/24), strings.Join(removed, ", "))
-	switch {
-	case say != nil:
-		say(line)
-	case out != nil:
-		fmt.Fprintln(out, line)
-	}
+	tell(fmt.Sprintf("Reclaimed %s no run has used in %d days: %s",
+		ui.Count(len(removed), "superseded image"), int(reclaimAfter.Hours()/24), strings.Join(removed, ", ")))
 }

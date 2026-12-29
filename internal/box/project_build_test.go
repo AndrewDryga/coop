@@ -506,6 +506,40 @@ func TestInterruptedProjectBuildRemovesItsImage(t *testing.T) {
 	}
 }
 
+// An image the interrupted build could not remove has no name, and nothing finds it later, so the build
+// says its ID: when the daemon does not answer, and when a container still holds the image.
+func TestInterruptedProjectBuildNamesTheImageItLeft(t *testing.T) {
+	for name, answers := range map[string]string{
+		"a stuck daemon":        "*'image inspect'*) exec sleep 60 ;;\n",
+		"a container left over": "*'image inspect'*) echo 0 ;;\n*'ps '*) echo leftover-proof ;;\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			pinHome(t)
+			saved := interruptedLeftoverTimeout
+			interruptedLeftoverTimeout = 2 * time.Second
+			t.Cleanup(func() { interruptedLeftoverTimeout = saved })
+			f, d, repo, _ := projectPreparationFixture(t)
+			dir := t.TempDir()
+			script := filepath.Join(dir, "docker")
+			body := "#!/bin/sh\ncase \"$*\" in\n" +
+				"*--iidfile*) while [ $# -gt 0 ]; do if [ \"$1\" = --iidfile ]; then echo '" + fixtureBuiltImage + "' > \"$2\"; fi; shift; done ;;\n" +
+				answers + "esac\n"
+			if err := os.WriteFile(script, []byte(body), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			var said strings.Builder
+			if _, err := buildFilteredProject(ctx, frozenProjectRuntime(t, script), &config.Config{BoxHome: dir}, interruptedCheckDocker{d, cancel}, f.store, repo, fixtureCandidate(), &said); err == nil || ctx.Err() == nil {
+				t.Fatalf("the build was not interrupted during its check: %v", err)
+			}
+			if want := "co:op could not finish removing an image it no longer needs: " + fixtureBuiltImage + ". If \"docker image ls --all\" lists it without a name, remove it with: docker image rm " + fixtureBuiltImage + "\n"; !strings.HasSuffix(said.String(), want) {
+				t.Errorf("the build said:\n%s\nwant at its end:\n%s", said.String(), want)
+			}
+		})
+	}
+}
+
 // stuckDocker is a daemon that never answers a removal.
 type stuckDocker struct{ filteredDocker }
 

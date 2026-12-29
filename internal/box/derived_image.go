@@ -303,7 +303,12 @@ func buildPreparedFilteredProject(ctx context.Context, rt runtime.Runtime, cfg *
 	named := false
 	defer func() {
 		if !named {
-			removeReplacedImages(ctx, rt, built)
+			// Whatever keeps it, such as a proof container that could not be removed either, no later
+			// pass finds this image.
+			left, _ := removeReplacedImages(ctx, rt, built)
+			for _, id := range left {
+				fmt.Fprintln(errOut, imageLeftBehind(rt, id))
+			}
 		}
 	}()
 	if id, _, err := docker.Image(ctx, built); err != nil || id != built {

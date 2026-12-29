@@ -537,7 +537,11 @@ func BuildPlanned(ctx context.Context, rt runtime.Runtime, cfg *config.Config, r
 	err = runBuild(ctx, rt, stdin, stdout, os.Stderr, args...)
 	if err == nil {
 		StampImageInputs(cfg, repo, plan.Image) // record inputs so a later run can flag drift
-		removeReplacedImages(ctx, rt, previous)
+		if left, timedOut := removeReplacedImages(ctx, rt, previous); timedOut {
+			for _, id := range left {
+				fmt.Fprintln(os.Stderr, imageLeftBehind(rt, id))
+			}
+		}
 	} else if ctx.Err() == nil {
 		err = withMissingCopy(err, repo, dir, plan.Dockerfile)
 		err = withMissingBase(ctx, err, rt, plan.Dockerfile, args, false)

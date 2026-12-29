@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -491,7 +492,9 @@ func TestReplacedImageGoesOnlyWhenUntaggedAndUnused(t *testing.T) {
 		tagCount(free): "0", tagCount(used): "0", tagCount(tagged): "1", tagCount(unreadable): "!fail",
 		"ps -q -a --filter ancestor=" + used: "leftover-proof",
 	})
-	removeReplacedImages(context.Background(), rt, "", free, used, tagged, unreadable)
+	if left, timedOut := removeReplacedImages(context.Background(), rt, "", free, used, tagged, unreadable); !slices.Equal(left, []string{used}) || timedOut {
+		t.Errorf("left = %q, timed out %v, want only the used image", left, timedOut)
+	}
 	want := strings.Join([]string{
 		tagCount(free), "ps -q -a --filter ancestor=" + free, "image rm " + free,
 		tagCount(used), "ps -q -a --filter ancestor=" + used,
