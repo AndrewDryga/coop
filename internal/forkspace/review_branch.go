@@ -7,6 +7,8 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/AndrewDryga/coop/internal/safefile"
@@ -78,10 +80,20 @@ func ReviewBranchInUse(ctx context.Context, repo, ref string) (bool, error) {
 // work co:op did not put there: a person made the branch, or committed on it. Everything co:op
 // points it at came out of the fork at ws, which keeps its rewritten commits too, so a commit that
 // neither the fork nor the checked out branch has exists only on that branch. ws is "" before the
-// fork is made, when nothing on the branch can be co:op's.
+// fork is made, when nothing on the branch can be co:op's. A fork that borrows objects the project does
+// not borrow is no witness either: its box can point it at the project's own, which hold every commit.
 func ReviewBranchHasOwnCommits(ctx context.Context, repo, ws, tip string) (bool, error) {
 	if !ValidObjectID(tip) {
 		return false, errors.New("invalid review branch commit")
+	}
+	if ws != "" {
+		borrows, err := borrowsOtherObjects(repo, ws)
+		if err != nil {
+			return false, fmt.Errorf("check where the fork's objects are: %w", err)
+		}
+		if borrows {
+			ws = ""
+		}
 	}
 	for _, read := range []struct {
 		dir  string
@@ -103,6 +115,56 @@ func ReviewBranchHasOwnCommits(ctx context.Context, repo, ws, tip string) (bool,
 		}
 	}
 	return true, nil
+}
+
+// borrowsOtherObjects reports whether the fork at ws reads objects from a store that repo does not. Git
+// copies the project's own list into a clone of it, so a fork of a project made with clone --shared
+// or --reference has one honestly.
+func borrowsOtherObjects(repo, ws string) (bool, error) {
+	forks, err := alternateStores(ws)
+	if err != nil || len(forks) == 0 {
+		return false, err
+	}
+	projects, err := alternateStores(repo)
+	if err != nil {
+		return false, err
+	}
+	return slices.ContainsFunc(forks, func(store string) bool { return !slices.Contains(projects, store) }), nil
+}
+
+// alternateStores lists the object folders repo's alternates file names.
+func alternateStores(repo string) ([]string, error) {
+	_, common, err := gitDirsOf(repo)
+	if err != nil {
+		return nil, err
+	}
+	dir, err := safefile.OpenRoot(common)
+	if err != nil {
+		return nil, err
+	}
+	defer dir.Close()
+	data, err := safefile.ReadRegular(dir, "objects/info/alternates", 1<<20)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var stores []string
+	for line := range strings.Lines(string(data)) {
+		line = strings.TrimSuffix(line, "\n")
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		if !filepath.IsAbs(line) {
+			line = filepath.Join(common, "objects", line)
+		}
+		if real, err := filepath.EvalSymlinks(line); err == nil {
+			line = real
+		}
+		stores = append(stores, filepath.Clean(line))
+	}
+	return stores, nil
 }
 
 func operationUsesBranch(tree *os.File, ref string) (bool, error) {

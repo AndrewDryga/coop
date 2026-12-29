@@ -83,3 +83,52 @@ func TestForkFetchNamesTheBranchInItsWay(t *testing.T) {
 		}
 	}
 }
+
+// A fork's alternates file, which its box can write, lends it the project's objects, so every commit
+// of the project looks like one the fork made. It must not let co:op move a person's branch.
+func TestForkThatBorrowsObjectsNeverTakesAPersonsReviewBranch(t *testing.T) {
+	commit := func(t *testing.T, dir, file string) string {
+		t.Helper()
+		writeFile(t, filepath.Join(dir, file), file+"\n")
+		git(t, dir, "add", file)
+		git(t, dir, "commit", "-qm", file)
+		return forkspace.GitOut(dir, "rev-parse", "HEAD")
+	}
+	repo := initRepo(t)
+	ws, err := forkspace.Setup(repo, "api")
+	if err != nil {
+		t.Fatal(err)
+	}
+	commit(t, ws, "one.txt")
+	git(t, repo, "checkout", "-qb", "review/api")
+	mine := commit(t, repo, "mine.txt")
+	git(t, repo, "checkout", "-q", "main")
+	writeFile(t, filepath.Join(ws, ".git", "objects", "info", "alternates"), filepath.Join(repo, ".git", "objects")+"\n")
+
+	if err := gitFetchInto(repo, ws, "api"); err == nil || !strings.Contains(err.Error(), "has commits of its own") {
+		t.Fatalf("fetch over a person's branch = %v", err)
+	}
+	if now := forkspace.GitOut(repo, "rev-parse", "refs/heads/review/api"); now != mine {
+		t.Fatalf("the person's branch moved to %s", now)
+	}
+}
+
+// A project cloned with --shared has an alternates file of its own, and Git gives a clone of it the
+// same one. Its forks are reviewed again after they rewrite a commit, as any fork is.
+func TestForkOfASharedCloneIsReviewedAgain(t *testing.T) {
+	source, repo := initRepo(t), filepath.Join(t.TempDir(), "shared")
+	git(t, source, "clone", "-q", "--shared", source, repo)
+	ws, err := forkspace.Setup(repo, "api")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !pathExists(filepath.Join(ws, ".git", "objects", "info", "alternates")) {
+		t.Skip("this Git gives the fork a store of its own")
+	}
+	for range 2 {
+		git(t, ws, "commit", "-q", "--allow-empty", "--amend", "-m", "again "+t.TempDir())
+		if err := gitFetchInto(repo, ws, "api"); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
