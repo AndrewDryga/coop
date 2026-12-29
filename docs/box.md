@@ -90,6 +90,36 @@ docker volume ls --filter name=coop-cache-
 docker volume rm <volume>
 ```
 
+## Scratch databases and /dev/shm
+
+Put temporary files that a program syncs to disk often in `/dev/shm`, for example the SQLite databases
+of a test run or Airflow's `AIRFLOW_HOME`. `/dev/shm` is memory, and everything in it is gone when the box stops.
+Keep data you need later in the project or in a [service](#project-services).
+
+```bash
+export AIRFLOW_HOME=/dev/shm/airflow
+```
+
+`/tmp`, `~/.cache` and the project folder are on disk, so each SQLite commit there waits for the disk.
+These are the median times of 60 single-row commits, measured on 2026-12-29 with Docker on macOS (OrbStack)
+while the Mac was mostly idle:
+
+| Folder | co:op box | Plain container, same image |
+| --- | --- | --- |
+| Project folder | 1.6 ms | 1.2 ms |
+| `/tmp` | 3.7 ms | 3.3 ms |
+| `~/.cache` | 4.0 ms | 3.6 ms |
+| `/dev/shm` | 0.02 to 0.04 ms | 0.02 ms |
+
+A commit in the co:op box took at most 0.5 ms longer than in the plain container.
+
+Disk commits take much longer when the computer is busy: on a heavily loaded Mac, one took about 195 ms in `/tmp`
+and 415 ms in `~/.cache`. Programs that commit many times as they start can then time out.
+
+In a Docker box `/dev/shm` holds up to 1 GiB, or less on a small machine. To change that, set the box's memory
+limit with [`COOP_MEMORY`](configuration.md#box-and-runtime) or `box.memory`: `/dev/shm` then gets a
+quarter of the limit, between 64 MiB and 4 GiB. Files there count toward the limit.
+
 ## Private folders: box.private
 
 Folders such as `node_modules` hold files built for one system. When the box installs Linux

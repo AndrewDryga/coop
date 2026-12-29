@@ -36,7 +36,9 @@ the applicable checks and smoke tests below, go straight to recording evidence.
   that must stay separate from host files. Each fork gets its own private volumes.
   Use named Compose volumes for service data. Development data can persist across
   runs. Loop and editor stacks have their own lifetimes. Never depend on seeded
-  host data or reset a shared database.
+  host data or reset a shared database. If a program starts slowly or times out
+  because it commits to disk often, see
+  https://coop.dryga.com/box.html#scratch-databases-and-devshm.
 - **Layout.** List independently managed members under top-level `subprojects`
   when they have their own `.agent/tasks/` queues. They share the root box,
   configuration and skills. Keep cross-component work in the root queue.

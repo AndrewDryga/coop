@@ -108,6 +108,7 @@
         <nav aria-label="On this page"><ul role="list"><li><a href="#overview">Overview</a></li>
 <li><a href="#what-the-box-protects">What the box protects</a></li>
 <li><a href="#the-projects-cache-volume">The project&#39;s cache volume</a></li>
+<li><a href="#scratch-databases-and-devshm">Scratch databases and /dev/shm</a></li>
 <li><a href="#private-folders-boxprivate">Private folders: box.private</a></li>
 <li><a href="#piped-input-and-terminals">Piped input and terminals</a></li>
 <li><a href="#hiding-secrets">Hiding secrets</a></li>
@@ -243,6 +244,52 @@ until you remove it.</p>
 <div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="The project&#39;s cache volume code example" tabindex="0"><code class="language-bash">docker volume ls --filter name=coop-cache-
 docker volume rm &lt;volume&gt;
 </code></pre></div>
+</section><section class="doc-section reference-section" id="scratch-databases-and-devshm"><h2>Scratch databases and /dev/shm</h2>
+<p>Put temporary files that a program syncs to disk often in <code>/dev/shm</code>, for example the SQLite databases
+of a test run or Airflow&#39;s <code>AIRFLOW_HOME</code>. <code>/dev/shm</code> is memory, and everything in it is gone when the box stops.
+Keep data you need later in the project or in a <a href="#project-services">service</a>.</p>
+<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Scratch databases and /dev/shm code example" tabindex="0"><code class="language-bash">export AIRFLOW_HOME=/dev/shm/airflow
+</code></pre></div>
+<p><code>/tmp</code>, <code>~/.cache</code> and the project folder are on disk, so each SQLite commit there waits for the disk.
+These are the median times of 60 single-row commits, measured on 2026-12-29 with Docker on macOS (OrbStack)
+while the Mac was mostly idle:</p>
+<div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="Scratch databases and /dev/shm table"><table class="ref ref-wide">
+<thead>
+<tr>
+<th scope="col">Folder</th>
+<th scope="col">co:op box</th>
+<th scope="col">Plain container, same image</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Project folder</td>
+<td>1.6 ms</td>
+<td>1.2 ms</td>
+</tr>
+<tr>
+<td><code>/tmp</code></td>
+<td>3.7 ms</td>
+<td>3.3 ms</td>
+</tr>
+<tr>
+<td><code>~/.cache</code></td>
+<td>4.0 ms</td>
+<td>3.6 ms</td>
+</tr>
+<tr>
+<td><code>/dev/shm</code></td>
+<td>0.02 to 0.04 ms</td>
+<td>0.02 ms</td>
+</tr>
+</tbody>
+</table></div></div>
+<p>A commit in the co:op box took at most 0.5 ms longer than in the plain container.</p>
+<p>Disk commits take much longer when the computer is busy: on a heavily loaded Mac, one took about 195 ms in <code>/tmp</code>
+and 415 ms in <code>~/.cache</code>. Programs that commit many times as they start can then time out.</p>
+<p>In a Docker box <code>/dev/shm</code> holds up to 1 GiB, or less on a small machine. To change that, set the box&#39;s memory
+limit with <a href="configuration.html#box-and-runtime"><code>COOP_MEMORY</code></a> or <code>box.memory</code>: <code>/dev/shm</code> then gets a
+quarter of the limit, between 64 MiB and 4 GiB. Files there count toward the limit.</p>
 </section><section class="doc-section reference-section" id="private-folders-boxprivate"><h2>Private folders: box.private</h2>
 <p>Folders such as <code>node_modules</code> hold files built for one system. When the box installs Linux
 packages into your checkout&#39;s <code>node_modules</code>, your Mac&#39;s tools can&#39;t use them, and the box can&#39;t
