@@ -83,10 +83,10 @@ func (u appleUse) socket(ctx context.Context) (string, error) {
 	label := rows[0].Configuration.Labels
 	dir, _, _ := strings.Cut(label[u.key], ":")
 	_, invalid := hex.DecodeString(label[appleLaunchLabel])
-	if !strings.HasPrefix(dir, "coop-ports-") || filepath.Base(dir) != dir || invalid != nil || len(label[appleLaunchLabel]) != 32 {
+	if !strings.HasPrefix(dir, applePortsDirPrefix) || filepath.Base(dir) != dir || invalid != nil || len(label[appleLaunchLabel]) != 32 {
 		return "", errors.New("development server has no matching grant")
 	}
-	path := filepath.Join("/private/tmp", dir, strconv.Itoa(u.guest)+".sock")
+	path := filepath.Join(appleSocketRoot, dir, strconv.Itoa(u.guest)+".sock")
 	identity, err := publisherIdentity(filepath.Dir(path))
 	if err != nil || identity != label[u.key] {
 		return "", errors.New("development endpoint directory changed")

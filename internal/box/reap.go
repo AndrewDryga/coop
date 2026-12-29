@@ -229,6 +229,23 @@ func recordRunOwner(runDir, owner string) {
 	}
 }
 
+// newOwnedTempDir makes a folder in root, or in the temp folder for "", that names this process as its
+// owner, for a sweep to judge by.
+func newOwnedTempDir(root, prefix string) (string, error) {
+	dir, err := os.MkdirTemp(root, prefix)
+	if err != nil {
+		return "", err
+	}
+	recordRunOwner(dir, tempDirOwner(dir, os.Getpid()))
+	return dir, nil
+}
+
+// tempDirOwner is the owner record for pid's folder dir. Such a folder belongs to no workspace, so it
+// is its own scope.
+func tempDirOwner(dir string, pid int) string {
+	return supervisorLabelValue(workspaceScope(dir), pid)
+}
+
 // recordRunDaemon names, inside a run's folder, the daemon its box is about to start on; "" says
 // the box may start on a daemon nobody could name, which no sweep can judge. Once written the record
 // stays: a folder without one says its run never started a container, which lets a sweep remove it

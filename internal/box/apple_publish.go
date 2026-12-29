@@ -44,7 +44,7 @@ func (a *appleAdmission) publisher(mappings []applePort) (*applePublisher, error
 	if a == nil {
 		return nil, errors.New("published ports require VM admission")
 	}
-	dir, err := os.MkdirTemp("/private/tmp", "coop-ports-")
+	dir, err := newOwnedTempDir(appleSocketRoot, applePortsDirPrefix)
 	if err != nil {
 		return nil, err
 	}
@@ -144,6 +144,10 @@ func (p *applePublisher) detach() error {
 		return err
 	}
 	p.detached = true
+	// The sockets are the publisher's from here. A record of this command, which ends soon, would let
+	// a sweep remove them under a running service; with none, only a reboot does.
+	_ = os.Remove(filepath.Join(p.dir, runOwnerFile))
+	recordRunOwner(p.dir, tempDirOwner(p.dir, cmd.Process.Pid))
 	go func() { _ = cmd.Wait() }()
 	return nil
 }
@@ -156,7 +160,7 @@ func RunApplePublisher(args []string) int {
 	var identities []os.FileInfo
 	for i, socket := range args {
 		dir := filepath.Dir(socket)
-		if !strings.HasPrefix(dir, "/private/tmp/coop-ports-") || filepath.Dir(dir) != "/private/tmp" || p.dir != "" && p.dir != dir {
+		if !strings.HasPrefix(filepath.Base(dir), applePortsDirPrefix) || filepath.Dir(dir) != appleSocketRoot || p.dir != "" && p.dir != dir {
 			return 1
 		}
 		p.dir = dir
@@ -192,7 +196,11 @@ func RunApplePublisher(args []string) int {
 		}
 	}()
 	p.serve(ctx)
-	_ = os.Remove(p.dir)
+	// Apple's tool may still be removing the other sockets. The folder then goes with a later sweep,
+	// by the record that names this process.
+	if left, err := os.ReadDir(p.dir); err == nil && !slices.ContainsFunc(left, func(e os.DirEntry) bool { return e.Name() != runOwnerFile }) {
+		_ = os.RemoveAll(p.dir)
+	}
 	return 0
 }
 

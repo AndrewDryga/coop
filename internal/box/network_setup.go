@@ -80,11 +80,10 @@ const networkSetupDirPrefix = "coop-net-setup-"
 // newNetworkSetupDir makes a setup's folder and the project inside it. Image builds and another
 // setup's lock can hold a setup for long, so the folder names its owner for the daily sweep.
 func newNetworkSetupDir() (scratch, project string, err error) {
-	scratch, err = os.MkdirTemp("", networkSetupDirPrefix)
+	scratch, err = newOwnedTempDir("", networkSetupDirPrefix)
 	if err != nil {
 		return "", "", err
 	}
-	recordRunOwner(scratch, supervisorLabelValue(supervisorScope(RunSpec{Repo: scratch}), os.Getpid()))
 	project, err = filepath.EvalSymlinks(scratch)
 	if err == nil {
 		project = filepath.Join(project, "project")

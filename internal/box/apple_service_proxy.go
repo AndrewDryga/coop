@@ -67,7 +67,7 @@ func removeAppleStack(ctx context.Context, rt runtime.Runtime, project, launch s
 
 func (scope *appleServiceScope) attach(ctx context.Context, name string, guard *appleAdmission, env []string, peers []string) ([]string, error) {
 	guard.policy.ProxyPort = 41443
-	dir, err := os.MkdirTemp("/private/tmp", "coop-tls-")
+	dir, err := newOwnedTempDir(appleSocketRoot, appleTLSDirPrefix)
 	if err != nil {
 		return nil, err
 	}

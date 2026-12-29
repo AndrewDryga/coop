@@ -253,16 +253,14 @@ done
 exec "$@"`
 
 func startAppleBridge(ctx context.Context, spec *RunSpec, policy *egress.Snapshot, open *openBroker, parent string) (string, func(), error) {
-	// macOS Unix socket names have a 104-byte limit. The usual per-user
-	// temporary directory plus the launch ID is already longer than that.
-	dir, err := os.MkdirTemp("/private/tmp", "coop-socket-")
+	dir, err := newOwnedTempDir(appleSocketRoot, appleBridgeDirPrefix)
 	if err != nil {
 		return "", nil, err
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	socket := filepath.Join(dir, "run.sock")
 	b := &appleBridge{ctx: ctx, cancel: cancel, addr: &net.UnixAddr{Name: socket, Net: "unix"}, tasks: spec.TaskTools, slots: make(chan struct{}, 32), proxySlots: make(chan struct{}, 128)}
-	var private, usage, task, port string
+	var private, usage, task, port, sshDir string
 	b.routes = make(map[byte]func(net.Conn))
 	routes := map[string]any{}
 	b.useRoutes(routes, spec.appleUses)
@@ -280,10 +278,15 @@ func startAppleBridge(ctx context.Context, spec *RunSpec, policy *egress.Snapsho
 			_ = os.RemoveAll(dir)
 			return "", nil, errors.New("missing SSH agent proxy")
 		}
-		spec.ssh.appleSocketDir, err = os.MkdirTemp("", "coop-ssh-mount-")
+		sshDir, err = newOwnedTempDir("", appleSSHDirPrefix)
+		if err == nil {
+			// A folder of its own inside, since the box sees what it holds.
+			spec.ssh.appleSocketDir = filepath.Join(sshDir, "mount")
+			err = os.Mkdir(spec.ssh.appleSocketDir, 0o700)
+		}
 		if err != nil {
 			cancel()
-			os.RemoveAll(dir)
+			_, _ = os.RemoveAll(dir), os.RemoveAll(sshDir)
 			return "", nil, err
 		}
 		path := filepath.Join(dir, "ssh.sock")
@@ -311,7 +314,7 @@ func startAppleBridge(ctx context.Context, spec *RunSpec, policy *egress.Snapsho
 	}
 	if err := b.mcpListeners(routes, open, spec.appleMeter, parent); err != nil {
 		if spec.ssh.active() {
-			_ = os.Remove(spec.ssh.appleSocketDir)
+			_ = os.RemoveAll(sshDir)
 		}
 		cancel()
 		b.workers.Wait()
@@ -356,7 +359,7 @@ func startAppleBridge(ctx context.Context, spec *RunSpec, policy *egress.Snapsho
 		b.workers.Wait()
 		_ = open.closeUsage()
 		if spec.ssh.active() {
-			_ = os.Remove(spec.ssh.appleSocketDir)
+			_ = os.RemoveAll(sshDir)
 		}
 		_ = os.RemoveAll(dir)
 	}
