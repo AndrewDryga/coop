@@ -103,6 +103,7 @@ downloads of the tools that need such locks (`lockedDownloads`; evidence in shar
 beside the cache folder for the whole run. A run that cannot get it mounts empty folders of its own there
 (`cachePrivate`). The lock ends with co:op, but a killed co:op can leave its VM writing, so the holder's
 box carries `coop.apple.downloads=<cache>` and a running box with that label counts as the holder.
+Every other box carries the label empty, so a label its image bakes in cannot make it look like one.
 One run has one box that mounts the cache: services, brokers and the host bridge do not. A parked
 editor box is a run of its own, so it takes or misses the lease when it starts, not when it is used.
 Go makes module folders read-only: `removeReadOnlyTree` removes them. A lease that cannot be judged (no lock, no listing) gives the run its

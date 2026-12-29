@@ -381,6 +381,7 @@ type RunSpec struct {
 	// empty stand-in; Run creates them.
 	cachePrivate  map[string]string
 	ownDownloads  string // why this box does not get the project's shared lockedDownloads; "" when it does (leaseAppleDownloads)
+	leasedCache   string // the cache whose shared lockedDownloads this box has, by name; "" for none
 	cacheVolume   string // the project's ~/.cache volume (projectCacheVolume); Run sets it
 	cacheOwner    string // the checkout the cache volume belongs to, its label's value
 	isolatedSlots string // host directory with two read-only locks, shared only for scheduling
@@ -2567,9 +2568,10 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		return -1, err
 	}
 	if rt.AppleReady() {
-		daemon = appleInstallation(context.Background(), rt)
+		daemon = appleInstallation(nativeCtx, rt)
 	}
-	// Recorded before any service, broker or box of this run can start, and again as the box starts.
+	// Recorded before any service, broker or box of this run can start, and on Docker again as the box
+	// starts.
 	if err := recordRunDaemon(artifacts.runDir, daemon); err != nil {
 		return -1, err
 	}
@@ -3313,7 +3315,7 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 			}
 			spec.ExtraArgs = append(spec.ExtraArgs, "--label", LabelPrivateCheckout+"="+applePrivateName(owner))
 		}
-		spec.ExtraArgs = append(spec.ExtraArgs, "--label", appleLaunchLabel+"="+appleLaunch, "--progress", "none")
+		spec.ExtraArgs = append(spec.ExtraArgs, appleRunArgs(spec, appleLaunch)...)
 	}
 	if rt.IsApple() && (spec.appleGateCache != "" || len(spec.appleUses) > 0 || spec.native != nil || spec.TaskTools != nil || spec.ssh.active() || open != nil || appleNetwork != nil) {
 		var cleanup func()

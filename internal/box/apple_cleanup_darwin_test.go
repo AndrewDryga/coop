@@ -1,6 +1,7 @@
 package box
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -211,6 +212,7 @@ func TestAppleBoxesDoNotShareDownloadsAtOnce(t *testing.T) {
 		if spec.cachePrivate, err = makeCachePrivate(t.TempDir(), cachePrivateDirs(cfg, spec)); err != nil {
 			t.Fatal(err)
 		}
+		spec.ExtraArgs = append(spec.ExtraArgs, appleRunArgs(spec, "launch")...)
 		args = assembleArgs(cfg, true, spec, nil, "/d", "/dd", "/workspace", ttyNone, false, nil, nil, nil, nil, nil, "", "")
 		for i, arg := range args {
 			if source, target, ok := strings.Cut(arg, ":"); ok && args[i-1] == "-v" && strings.HasPrefix(target, "/home/node/.cache") {
@@ -241,8 +243,8 @@ func TestAppleBoxesDoNotShareDownloadsAtOnce(t *testing.T) {
 	}
 	second, args, _ := launch(cache)
 	check("a second box", second, own)
-	if strings.Contains(strings.Join(args, " "), appleDownloadsLabel) {
-		t.Errorf("a box with its own downloads carries the lease: %q", args)
+	if !containsSeq(args, []string{"--label", appleDownloadsLabel + "="}) {
+		t.Errorf("a box with its own downloads can keep a lease label of its image: %q", args)
 	}
 	other, _, _ := launch(cache + "-other")
 	check("another project's box", other, shared)
@@ -454,14 +456,9 @@ func TestReapGoneAppleCaches(t *testing.T) {
 func TestAppleSweepRemovesAKilledRunsFolder(t *testing.T) {
 	cfg, root := newRunfiles(t)
 	rt, list := appleListing(t)
-	started := t.TempDir()
-	if _, err := recordDaemonAtStart(t.Context(), rt, started); err != nil {
-		t.Fatal(err)
-	}
-	record, err := os.ReadFile(filepath.Join(started, runDaemonFile))
-	installation := strings.TrimSpace(string(record))
-	if err != nil || installation == "" {
-		t.Fatalf("a run on Apple Container does not name its installation: %q %v", record, err)
+	installation := appleInstallation(t.Context(), rt)
+	if installation == "" {
+		t.Fatal("a run on Apple Container cannot name its installation")
 	}
 	gone := goneSupervisorLabel(t, t.TempDir())
 	live := supervisorLabelValue(workspaceScope(t.TempDir()), os.Getpid())
@@ -536,5 +533,35 @@ func TestAppleSweepRemovesAKilledRunsFolder(t *testing.T) {
 	}
 	if !exists(filepath.Join(outside, "keep")) {
 		t.Error("the pass followed a link out of the run folder")
+	}
+}
+
+// A launch asks Apple Container which installation runs once, and an interrupt ends the question.
+func TestAppleInstallationIsAskedOnceAndCanBeInterrupted(t *testing.T) {
+	rt, _ := appleListing(t)
+	dir := t.TempDir()
+	if err := recordRunDaemon(dir, appleInstallation(t.Context(), rt)); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(filepath.Join(dir, runDaemonFile))
+	if err != nil || len(before) == 0 {
+		t.Fatalf("the launch recorded %q, %v", before, err)
+	}
+	calls := filepath.Join(t.TempDir(), "calls")
+	hung := fmt.Sprintf("#!/bin/sh\necho \"$@\" >> '%s'\nexec sleep 60\n", calls)
+	if err := os.WriteFile(rt.Name, []byte(hung), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := recordDaemonAtStart(t.Context(), rt, dir); err != nil || exists(calls) {
+		t.Errorf("the start of the box asked again (%v)", err)
+	}
+	if after, err := os.ReadFile(filepath.Join(dir, runDaemonFile)); err != nil || string(after) != string(before) {
+		t.Errorf("the start of the box changed the record: %q to %q, %v", before, after, err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	time.AfterFunc(300*time.Millisecond, cancel)
+	start := time.Now()
+	if id := appleInstallation(ctx, rt); id != "" || time.Since(start) > 4*time.Second {
+		t.Errorf("an interrupted question answered %q after %v", id, time.Since(start))
 	}
 }

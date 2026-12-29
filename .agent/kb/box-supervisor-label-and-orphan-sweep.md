@@ -155,7 +155,7 @@ and another daemon's boxes are simply missing from it, so after `docker context 
 folders looked unused. Each run's folder (`coop-run-*`, the only kind current code makes that a box
 mounts) therefore names its daemon in a `daemon` file. The launch writes the ID its own probe
 returned (`runtime.DaemonID`, `info --format {{.ID}}`, in run.go) before it starts any service,
-broker or box, and writes it again just before the box starts (`recordDaemonAtStart`): the CLI
+broker or box, and, except on Apple Container, whose tool has no contexts, writes it again just before the box starts (`recordDaemonAtStart`): the CLI
 starts the box on whichever daemon the context selects by then, and a switch while services or
 brokers start would otherwise leave the folder naming a daemon that never sees the box. A
 start-time probe that names no daemon writes an empty record. A native-credential run records its

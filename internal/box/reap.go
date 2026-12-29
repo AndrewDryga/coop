@@ -332,6 +332,9 @@ func recordRunDaemon(runDir, daemon string) error {
 // changed or not; dropping a changed record instead would keep a killed run's credentials forever.
 // A probe that names no daemon records none, so the folder is kept.
 func recordDaemonAtStart(ctx context.Context, rt runtime.Runtime, runDir string) (runtime.Machine, error) {
+	if rt.AppleReady() {
+		return runtime.Machine{}, nil // it has no contexts to switch, so the launch's record stands
+	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -339,15 +342,14 @@ func recordDaemonAtStart(ctx context.Context, rt runtime.Runtime, runDir string)
 	if err != nil {
 		machine = runtime.Machine{}
 	}
-	if rt.AppleReady() {
-		return machine, recordRunDaemon(runDir, appleInstallation(ctx, rt))
-	}
 	return machine, recordRunDaemon(runDir, machine.ID)
 }
 
 // appleInstallation is what an Apple Container run's folder names in place of a daemon
-// (ReapAppleRunFolders); "" when the tool cannot say, which keeps the folder.
+// (ReapAppleRunFolders); "" when the tool cannot say, or not in time, which keeps the folder.
 func appleInstallation(ctx context.Context, rt runtime.Runtime) string {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
 	id, _, err := rt.AppleIdentity(ctx)
 	if err != nil {
 		return ""

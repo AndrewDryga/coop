@@ -142,7 +142,7 @@ func (spec *RunSpec) leaseAppleDownloads(ctx context.Context, rt runtime.Runtime
 			break
 		}
 		if !slices.ContainsFunc(boxes, func(box runtime.ListedContainer) bool { return box.Labels[appleDownloadsLabel] == name }) {
-			spec.ExtraArgs = append(slices.Clone(spec.ExtraArgs), "--label", appleDownloadsLabel+"="+name)
+			spec.leasedCache = name
 			return func() { lease.Close() }
 		}
 		if time.Now().After(deadline) || ctx.Err() != nil {
@@ -153,6 +153,13 @@ func (spec *RunSpec) leaseAppleDownloads(ctx context.Context, rt runtime.Runtime
 	}
 	lease.Close()
 	return func() {}
+}
+
+// appleRunArgs are the labels and options of every box on Apple Container. The downloads label is set
+// even when the box has none: an agent can write .agent/Dockerfile, and one its image bakes in must not
+// make each box look like the holder.
+func appleRunArgs(spec RunSpec, launch string) []string {
+	return []string{"--label", appleDownloadsLabel + "=" + spec.leasedCache, "--label", appleLaunchLabel + "=" + launch, "--progress", "none"}
 }
 
 // usedDownloads names the lockedDownloads the project's shared cache already holds, which is how a
