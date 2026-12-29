@@ -2207,12 +2207,9 @@ fn lfs_section(shell: &Shell, lfs: &crate::approve::lfs::LfsFiles, cx: &mut Cont
     const FOLD: &str = "git lfs files";
     const EFFECT: &str = "Gives new boxes the contents. You cannot take them back.";
     let open = shell.approval_folds.contains(FOLD);
-    let most = if open { usize::MAX } else { HIDDEN_ROWS };
-    let rest = lfs.files.len().saturating_sub(HIDDEN_ROWS) + lfs.files.iter().take(HIDDEN_ROWS).map(|f| f.paths.len().saturating_sub(HIDDEN_ROWS)).sum::<usize>();
-    let rows: Vec<_> = lfs
-        .files
+    let (files, rest) = lfs.drawn(open, HIDDEN_ROWS);
+    let rows: Vec<_> = files
         .iter()
-        .take(most)
         .enumerate()
         .map(|(i, file)| {
             let (id, name) = (("lfs-release", i), file.paths.first().unwrap_or(&file.hash));
@@ -2248,7 +2245,10 @@ fn lfs_section(shell: &Shell, lfs: &crate::approve::lfs::LfsFiles, cx: &mut Cont
                         .min_w_0()
                         .flex()
                         .flex_col()
-                        .children(file.paths.iter().take(most).map(|path| crate::pieces::mono(path.clone()).type_base().text_color(theme::text()).whole()))
+                        .children(file.paths.iter().map(|path| {
+                            let key = format!("lfs-path {path}");
+                            crate::controls::probe(div().child(crate::pieces::mono(path.clone()).type_base().text_color(theme::text()).whole()), move || key)
+                        }))
                         .when(file.paths.is_empty(), |d| d.child(div().type_base().text_color(theme::muted()).child(gpui::text!(id = ("lfs-gone", i), "Not in the current commit"))))
                         .child(
                             div().flex().child(

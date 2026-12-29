@@ -30,6 +30,13 @@ pub struct LfsFiles {
 }
 
 impl LfsFiles {
+    /// The files the panel draws, and how many it folds. A file that is drawn can be released, so its row
+    /// shows every path.
+    pub fn drawn(&self, open: bool, most: usize) -> (&[LfsFile], usize) {
+        let short = self.files.len().min(most);
+        (if open { &self.files } else { &self.files[..short] }, self.files.len() - short)
+    }
+
     /// Whether the panel has nothing to say about Git LFS.
     pub fn is_empty(&self) -> bool {
         self.files.is_empty() && self.unread.is_none() && self.waiting.is_none() && self.failed.is_none()
@@ -188,6 +195,18 @@ esac
         assert!(!lfs.is_empty());
         lfs.take(Ok(json!({"withheld": []})));
         assert!(lfs.is_empty());
+    }
+
+    /// Only whole files fold: the paths of one that can be released are never left out.
+    #[test]
+    fn a_fold_leaves_out_files_and_never_paths() {
+        let file = |hash: String, paths: usize| LfsFile { hash, paths: (0..paths).map(|i| format!("{i}.bin")).collect(), digest: "d".into() };
+        let many = LfsFiles { files: vec![file("aa".into(), 9)], ..Default::default() };
+        let (files, folded) = many.drawn(false, 6);
+        assert_eq!((files.len(), files[0].paths.len(), folded), (1, 9, 0));
+        let long = LfsFiles { files: (0..8).map(|i| file(i.to_string(), 9)).collect(), ..Default::default() };
+        let count = |open: bool| (long.drawn(open, 6).0.len(), long.drawn(open, 6).1);
+        assert_eq!((count(false), count(true)), ((6, 2), (8, 2)));
     }
 
     #[test]

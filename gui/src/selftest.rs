@@ -3020,6 +3020,16 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         "Release takes two presses, and gives boxes that Git LFS file alone",
         first && second && after.files.len() == 1 && after.files[0].hash != hash && after.args == ["lfs", "release", hash, "--digest", digest, "--yes"],
     );
+    // A row that can be released shows every path, however many there are.
+    let paths: Vec<String> = (1..=9).map(|i| format!("assets/many/{i}.psd")).collect();
+    let _ = window.update(cx, |shell, _, cx| {
+        if let Some(session) = &shell.approve {
+            session.simulate_lfs(&serde_json::json!({"withheld": [{"sha256": "aa", "digest": "d", "paths": paths, "paths_display": paths}]}));
+        }
+        cx.notify();
+    });
+    let all = drawn_box(window.into(), cx, "lfs-release aa").await.is_some() && drawn_box(window.into(), cx, "lfs-path assets/many/9.psd").await.is_some();
+    check("a Git LFS file that can be released shows all of its paths", all);
     let _ = window.update(cx, |shell, _, cx| {
         if let Some(session) = &shell.approve {
             session.simulate_lfs(&demo::lfs_json("ledger"));

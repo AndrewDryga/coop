@@ -115,7 +115,7 @@ ask it to find out why a CSV export failed, write up a task and delegate the fix
 Start with Overview to see which agents are running and what needs your attention.
 These screenshots show the Mac app with sample projects. Click any image to see it full size.
 
-[![Overview showing a network approval, a sign-in request, task questions and a fork ready to merge alongside running agents and account limits](.github/assets/overview-79ec5f09316a.png)](.github/assets/overview-79ec5f09316a.png)
+[![Overview showing a network approval, a sign-in request, task questions and a fork ready to merge alongside running agents and account limits](.github/assets/overview-3ec9c3558682.png)](.github/assets/overview-3ec9c3558682.png)
 
 | [![Task board with the search indexing task open beside its progress, fork and agent conversation](.github/assets/tasks-86ac1b0cc925.png)](.github/assets/tasks-86ac1b0cc925.png) | [![Needs you with an approval, a sign-in request, questions, fork reviews and unsigned commits](.github/assets/needs-you-c86fbe63e49f.png)](.github/assets/needs-you-c86fbe63e49f.png) |
 | --- | --- |
@@ -126,7 +126,7 @@ These screenshots show the Mac app with sample projects. Click any image to see 
 | **Review** · Read the agent's summary and check the changes before merging. | **Git** · See which commits are still local, sign them and push when you're ready. |
 | [![A preset with a lead agent, three helpers and a fallback model](.github/assets/loadout-1061b2f5514e.png)](.github/assets/loadout-1061b2f5514e.png) | [![Claude and Codex accounts with usage limits and reset times](.github/assets/accounts-fae5bd992f45.png)](.github/assets/accounts-fae5bd992f45.png) |
 | **Loadout** · Choose the presets, skills, MCP servers, secrets and SSH keys your agents can use. | **Accounts** · Compare usage limits and reset times for each account. |
-| [![Agent boxes, a running dev server and database services grouped by project](.github/assets/boxes-d15b8bf0f1d6.png)](.github/assets/boxes-d15b8bf0f1d6.png) | [![Network map of allowed and blocked connections beside the connection log](.github/assets/network-55fd14f1c799.png)](.github/assets/network-55fd14f1c799.png) |
+| [![Agent boxes, a running dev server and database services grouped by project](.github/assets/boxes-d15b8bf0f1d6.png)](.github/assets/boxes-d15b8bf0f1d6.png) | [![Network map of allowed and blocked connections beside the connection log](.github/assets/network-d38b9789d342.png)](.github/assets/network-d38b9789d342.png) |
 | **Boxes** · See how much CPU and memory your agents, Postgres and Redis are using. | **Network** · See which sites each box reached and which the filter blocked. |
 
 To try a change in a running app, open [a development preview](#your-projects-tools-and-services).
