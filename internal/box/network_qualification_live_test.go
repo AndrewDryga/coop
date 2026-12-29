@@ -241,7 +241,7 @@ func checkAppleTraffic(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	store, err := appleStore(cfg, repo)
+	store, err := imageStore(cfg, repo)
 	if err != nil {
 		t.Fatal(err)
 	}

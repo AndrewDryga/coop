@@ -38,7 +38,7 @@ func TestDocsNameWhatTheBaseImageContains(t *testing.T) {
 		"the user":              {"\nUSER node\n", "| User | `node`, with home `/home/node`"},
 		"the user's ID":         {"\nARG COOP_BOX_UID=1000\n", "otherwise 1000 |"},
 		"asdf's data folder":    {"ASDF_DATA_DIR=/home/node/.asdf ", "data in `/home/node/.asdf` |"},
-		"PATH":                  {"PATH=\"" + shims + ":${PATH}\"", "| `PATH`, open and offline | `" + shims + "`, then"},
+		"PATH":                  {ordinaryPath, "| `PATH`, open and offline | `" + shims + "`, then"},
 		"python":                {" python-is-python3 ", "Debian's Python 3, as `python` and `python3` |"},
 	} {
 		if !strings.Contains(recipe, tc.image) || !strings.Contains(section, tc.docs) {

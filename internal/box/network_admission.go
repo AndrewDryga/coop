@@ -886,6 +886,18 @@ func currentQualification(ctx context.Context, docker *runtime.Docker, store *ne
 	if err != nil {
 		return nil, err
 	}
+	// A fresh managed build can move the shared tag without changing the
+	// recipe. New launches must qualify its new ID. Existing captures still
+	// hold the exact pair they started with, independently of the tag.
+	if imageOverride == "" {
+		definition := baseDefHash()
+		tag := clientImageTag(definition)
+		if built := store.ApprovedProjectBuild("docker-stock-"+tag, definition); built != "" {
+			if tagged, _, err := docker.Image(ctx, tag); err == nil && tagged == built {
+				imageOverride = built
+			}
+		}
+	}
 	binding := networkRuntimeBinding(docker.Info(), docker.Endpoint())
 	for _, qualification := range qualifications { // newest first
 		if qualification.RequireLaunch(policy) != nil || verifyNetworkCandidate(qualification.Candidate, binding, imageOverride) != nil {

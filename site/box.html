@@ -1573,14 +1573,16 @@ USER root
 RUN &lt;install your toolchain&gt;
 USER node
 </code></pre></div>
-<p>Each box definition gets its own base-image tag, <code>coop-box:&lt;definition&gt;</code>, which <code>coop build</code>
+<p>Open, filtered and offline runs share one base image. Changing network mode reuses it.
+The first filtered run also prepares the gateway and checks filtered access.
+Each box definition gets its own base-image tag, <code>coop-box:&lt;definition&gt;</code>, which <code>coop build</code>
 prints. After an upgrade, the next launch builds the new base if needed. A plain <code>docker build</code> of
 this file needs that tag passed in: <code>--build-arg COOP_BASE_IMAGE=coop-box:&lt;definition&gt;</code>.
 <code>docker image ls coop-box</code> lists the tags.</p>
 <p>A build also removes old images that co:op built, once no run has used them for 14 days and no
 container references them:</p>
 <ul>
-<li>its definition-tagged <code>coop-box</code>, <code>coop-clients</code>, <code>coop-network</code> and <code>coop-toolchain</code> images</li>
+<li>its definition-tagged <code>coop-box</code>, <code>coop-network</code> and <code>coop-toolchain</code> images, plus older <code>coop-clients</code> tags</li>
 <li><code>&lt;project&gt;-filtered</code> images, when you build the project&#39;s box</li>
 </ul>
 <p>A rebuild of a project&#39;s <code>coop-&lt;folder&gt;</code> image removes the image it replaced, when co:op built
@@ -2660,8 +2662,7 @@ image, then exits 1. <code>coop update --self-only</code> stops at the error.</l
 <h3 id="a-newer-coop-repairs-its-own-box">A newer co:op repairs its own box</h3>
 <p>After <code>coop update --self-only</code> or <code>go install</code>, the installed co:op can use a different box
 definition from the one the shared image was built with. The next interactive launch rebuilds that
-image before it starts the agent. Filtered runs use co:op&#39;s client image, so they need no
-rebuild.</p>
+image before it starts the agent. A filtered run also checks the new base with the gateway.</p>
 <ul>
 <li>co:op never rebuilds an image for its age alone. Once the image is 30 days old, an open or
 offline launch prints a note to run <code>coop update</code>.</li>
@@ -2691,8 +2692,8 @@ offline launch prints a note to run <code>coop update</code>.</li>
 </tr>
 <tr>
 <td><code>coop update</code>, open or offline project (fresh)</td>
-<td>uses the current <code>node:26-trixie-slim</code> image and rebuilds with <code>--pull --no-cache</code></td>
-<td>updates the OS packages and runtime to the newest available versions</td>
+<td>rebuilds with <code>--pull --no-cache</code></td>
+<td>refreshes OS packages. The shared Docker base keeps the Node digest fixed for filtered runs. Other builds use the current <code>node:26-trixie-slim</code> image</td>
 </tr>
 </tbody>
 </table></div></div>

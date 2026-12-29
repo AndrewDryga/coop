@@ -19,6 +19,7 @@ import (
 	"testing"
 
 	agents "github.com/AndrewDryga/coop/internal/agent"
+	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/runtime"
 )
 
@@ -101,27 +102,20 @@ func TestLockedImageBuildContextIsPinnedDeterministicAndEmbeddedOnly(t *testing.
 			t.Fatal("missing locked-image requirement", want)
 		}
 	}
-	for _, bad := range []string{"AGENT_PACKAGES", "npm install -g", "npx -y", "asdf plugin add", "asdf install >", "if ! node --version", "COOP_NO_ASDF", "/home/node/.asdf/shims", "%!"} {
+	for _, bad := range []string{"AGENT_PACKAGES", "npm install -g", "npx -y", "asdf plugin add", "asdf install >", "if ! node --version", "COOP_NO_ASDF", "%!"} {
 		if strings.Contains(df, bad) {
 			t.Fatal("mutable launcher/provisioning in locked image", bad)
 		}
 	}
-	// The supervisor after optional provisioning must be byte-for-byte shared.
-	start := "# Sidecar forwarders:"
-	end := "\nENTRY\n"
-	supervisor := func(s string) string {
-		_, body, ok := strings.Cut(s, start)
-		if !ok {
-			t.Fatal("missing supervisor")
-		}
-		body, _, ok = strings.Cut(body, end)
-		if !ok {
-			t.Fatal("missing entrypoint end")
-		}
-		return body
+	base, err := baseImageDefinition(p)
+	if err != nil || !reflect.DeepEqual(files, base) || spec.Tag != managedBaseImage(baseDefHash()) {
+		t.Fatal("network modes must use the same context and tag", spec.Tag, err)
 	}
-	if supervisor(df) != supervisor(baseDockerfile(t)) {
-		t.Fatal("locked image forked process supervision")
+	install := strings.ReplaceAll(df, "\\\n", "")
+	_, install, _ = strings.Cut(install, "RUN /usr/local/bin/npm ci ")
+	install, _, _ = strings.Cut(install, "\n")
+	if !strings.Contains(install, "chmod -R a-w /opt/coop/clients") || strings.Contains(df, "RUN chmod -R a-w") {
+		t.Fatal("the install layer must seal the client tree itself")
 	}
 	for _, client := range closure.Clients {
 		if !strings.Contains(df, "test -x "+client.Exec[0]) || !bytes.Contains(files["launchers/"+client.Binary], []byte("exec '"+client.Exec[0]+"'")) {
@@ -243,5 +237,40 @@ func TestLockedNativeTarMemberIsVerifiedThenExtractedAlone(t *testing.T) {
 	}
 	if _, err := os.Stat(destination); !os.IsNotExist(err) {
 		t.Fatalf("a tampered archive installed a binary: %v", err)
+	}
+}
+
+func TestSharedBasePathsAtLaunchAndLogin(t *testing.T) {
+	df := baseDockerfile(t)
+	_, profile, _ := strings.Cut(df, "/etc/profile.d/coop-path.sh\n")
+	profile, _, _ = strings.Cut(profile, "\nPROFILE")
+	_, entry, _ := strings.Cut(df, "\nif [ \"${COOP_FILTERED_PATH:-}\" != 1 ]; then")
+	entry, _, _ = strings.Cut(entry, "\n[ \"$COOP_SUPERVISE_DESCENDANTS")
+	entry = "if [ \"${COOP_FILTERED_PATH:-}\" != 1 ]; then" + entry
+	for _, mode := range []string{"open", "offline", "filtered"} {
+		spec := RunSpec{Repo: "/project", Image: "base"}
+		want := ordinaryPath
+		if mode == "filtered" {
+			spec.CapturedEgress = &CapturedEgress{}
+			want = lockedPath
+		}
+		args := assembleArgs(&config.Config{Egress: mode, HomeInBox: "/home/node"}, true, spec, nil, "", "", "/workspace", 0, false, nil, nil, nil, nil, nil, "", "")
+		for _, test := range []struct{ script, initial, expected string }{
+			{entry + "\nPATH=$COOP_BOX_PATH", lockedPath, want},
+			{entry, "/my/bin:" + lockedPath + ":/other", "/my/bin:" + want + ":/other"},
+			{entry, ordinaryPath, ordinaryPath},
+			{profile, systemPath, want},
+		} {
+			cmd := exec.Command("sh", "-ec", test.script+"\nprintf '%s' \"$PATH\"")
+			cmd.Env = []string{"PATH=" + test.initial}
+			for _, arg := range args {
+				if strings.HasPrefix(arg, "COOP_FILTERED_PATH=") {
+					cmd.Env = append(cmd.Env, arg)
+				}
+			}
+			if got, err := cmd.CombinedOutput(); err != nil || string(got) != test.expected {
+				t.Fatalf("%s: %q %v, want %q", mode, got, err, test.expected)
+			}
+		}
 	}
 }

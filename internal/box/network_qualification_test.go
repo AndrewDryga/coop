@@ -89,13 +89,13 @@ func TestSetupClientCandidateRequiresOnlyTheGatewayToHaveChanged(t *testing.T) {
 	old := current
 	old.GatewaySource = strings.Repeat("f", 64)
 	choose := func(candidate networkstate.CandidateSpec) string {
-		return setupClientCandidate([]networkstate.Qualification{{Candidate: candidate}}, current.Runtime, spec, current.ClientImage).ClientImage
+		return setupClientCandidate([]networkstate.Qualification{{Candidate: candidate}}, current.Runtime, spec, current.ClientImage, networkstate.CandidateSpec{}).ClientImage
 	}
 	if choose(old) != current.ClientImage || choose(current) != "" {
 		t.Fatal("reuse is limited to a gateway change")
 	}
 	records := []networkstate.Qualification{{Candidate: current}, {Candidate: old}}
-	if setupClientCandidate(records, current.Runtime, spec, current.ClientImage).ClientImage != "" {
+	if setupClientCandidate(records, current.Runtime, spec, current.ClientImage, current).ClientImage != "" {
 		t.Fatal("an older gateway overrode the latest successful setup")
 	}
 	for name, change := range map[string]func(*networkstate.CandidateSpec){
@@ -252,6 +252,18 @@ func TestProjectBuildRequiresQualifiedTaggedClient(t *testing.T) {
 	newer.ClientImage = "sha256:" + strings.Repeat("c", 64)
 	writeQualificationImageFixture(t, images, newer.ClientImage, newer.ClientImage)
 	writeQualificationImageFixture(t, images, tag, newer.ClientImage)
+	if err := store.ApproveProjectBuild("docker-stock-"+tag, base.ClientDefinition, newer.ClientImage); err != nil {
+		t.Fatal(err)
+	}
+	stock := func() (*networkstate.Qualification, error) {
+		return currentQualification(t.Context(), docker, store, egress.Snapshot{Mode: egress.Filtered}, "")
+	}
+	if got, err := stock(); err != nil || got != nil {
+		t.Fatal("a new stock launch used the superseded client", got, err)
+	}
+	if _, err := store.HoldQualification(t.Context(), first.ID); err != nil {
+		t.Fatal("an existing capture lost its proof", err)
+	}
 	setups := 0
 	got, err := ensureNetworkQualification(t.Context(), current, func(context.Context) error {
 		setups++
@@ -260,6 +272,9 @@ func TestProjectBuildRequiresQualifiedTaggedClient(t *testing.T) {
 	})
 	if err != nil || setups != 1 || got == nil || got.Candidate.ClientImage != newer.ClientImage {
 		t.Fatal("stale pair despite setup", got, err, setups)
+	}
+	if got, err := stock(); err != nil || got == nil || got.Candidate.ClientImage != newer.ClientImage {
+		t.Fatal("new proof unavailable", got, err)
 	}
 	writeQualificationImageFixture(t, images, tag, base.ClientImage)
 	if got, err := current(); err != nil || got == nil || got.ID != first.ID {
@@ -513,5 +528,37 @@ func TestSetupPrunesSupersededRecordsButSparesHeldAndRunning(t *testing.T) {
 		if _, err := store.Qualification(id); err != nil {
 			t.Fatalf("the %s record was pruned: %v", name, err)
 		}
+	}
+}
+
+func TestStockClientReuseRequiresRecordedPinnedBuild(t *testing.T) {
+	_, _, current, _ := qualificationInventoryFixture(t)
+	spec, _, _, err := lockedImageDefinition(agents.ClientPlatform{OS: current.Runtime.OS, Architecture: current.Runtime.Architecture, Libc: "glibc"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := networkstate.Open(filepath.Join(t.TempDir(), "network"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	choose := func(id string) networkstate.CandidateSpec {
+		return stockClientCandidate(store, current.Runtime, spec, id)
+	}
+	if choose(current.ClientImage).ClientImage != "" {
+		t.Fatal("unrecorded tag accepted")
+	}
+	if err := store.ApproveProjectBuild("docker-stock-"+spec.Tag, baseDefHash(), current.ClientImage); err != nil {
+		t.Fatal(err)
+	}
+	if got := choose(current.ClientImage); got.ClientImage != current.ClientImage || got.ClientClosure != current.ClientClosure || got.GatewayImage != "" {
+		t.Fatal("build proof must provide only the pinned client", got)
+	}
+	if choose(current.GatewayImage).ClientImage != "" {
+		t.Fatal("a retagged image inherited the proof")
+	}
+	spec.Labels["coop.clients.definition"] = strings.Repeat("0", 64)
+	if choose(current.ClientImage).ClientImage != "" {
+		t.Fatal("a changed definition inherited the proof")
 	}
 }

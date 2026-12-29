@@ -62,7 +62,11 @@ func (a *app) ensureManagedBase() error {
 
 // updatingNarration says which Coop built the image being replaced and which one it is updated for.
 func updatingNarration(builtBy string) [2]string {
-	return [2]string{"Current image was built by co:op " + builtBy, "Updating it for co:op " + resolveVersion() + "…"}
+	current := "The box image needs an update."
+	if builtBy != "" {
+		current = "Current image was built by co:op " + builtBy
+	}
+	return [2]string{current, "Updating it for co:op " + resolveVersion() + "…"}
 }
 
 // updateCoopBox is the one `Checking the Coop box` section a launch opens to bring Coop's own

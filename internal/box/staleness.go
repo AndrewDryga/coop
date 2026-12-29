@@ -140,12 +140,14 @@ const ImageAgeNudge = 30 * 24 * time.Hour
 // or reports a skew on a guess.
 var baseDefHash = sync.OnceValue(func() string {
 	sum := sha256.New()
-	fmt.Fprintf(sum, "agent=%s\x00", boxAgentIdentity().user())
+	fmt.Fprintf(sum, "node=%s\x00agent=%s\x00", pinnedNodeImage, boxAgentIdentity().user())
 	for _, arch := range []string{"amd64", "arm64"} {
-		files, err := baseImageDefinition(agents.ClientPlatform{OS: "linux", Architecture: arch, Libc: "glibc"})
+		closure, err := baseClientClosure(agents.ClientPlatform{OS: "linux", Architecture: arch, Libc: "glibc"})
 		if err != nil {
 			return ""
 		}
+		fmt.Fprintf(sum, "%s\x00%s\x00", arch, closure.Digest)
+		files := closure.Files
 		for _, name := range slices.Sorted(maps.Keys(files)) {
 			fmt.Fprintf(sum, "%s\x00%d\x00", name, len(files[name]))
 			sum.Write(files[name])

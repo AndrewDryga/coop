@@ -5383,6 +5383,9 @@ func assembleOptions(cfg *config.Config, initProcess bool, spec RunSpec, mounts 
 	args = append(args, "--label", LabelKey+"="+LabelBox)
 	args = append(args, ownerLabels(spec)...)
 	args = append(args, "-e", "COOP_BOX=1")
+	if spec.CapturedEgress != nil {
+		args = append(args, "-e", "COOP_FILTERED_PATH=1")
+	}
 	if spec.SuperviseDescendants {
 		// The provider cannot spoof these entrypoint-owned exits: coop-entry remaps a raw use
 		// of either code to an ordinary failure before it reaches the host classifier.

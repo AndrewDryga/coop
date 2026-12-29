@@ -3,7 +3,7 @@ name: box-base-image-tags
 description: co:op's shared base is tagged by its box definition so two co:op versions on one host keep their own; why there is no :latest alias, how an upgrade is repaired, and what stays shared
 subsystem: box
 sources: [internal/box/build-module-git.sh, internal/box/reclaim.go, internal/box/derived_image.go, internal/box/network_setup.go, internal/runtime/docker.go, internal/runtime/runtime.go, internal/box/project_preparation.go, internal/box/network_admission.go, internal/box/network_qualification.go, internal/box/filtered.go, internal/box/image.go, internal/box/staleness.go, internal/box/locked_image.go, internal/cli/launch_box.go, internal/cli/commands.go, internal/cli/loop_cmd.go, internal/cli/cli.go, internal/cli/build_cmd.go, internal/cli/project_build.go, internal/cli/selfupdate.go, internal/runtime/project_build.go, internal/cli/eval_cmd.go, internal/cli/session_cmd.go, internal/forkctl/host.go, internal/forkctl/merge.go, internal/sessionsvc/service.go, internal/cli/tempreap.go, internal/box/run.go, internal/box/gone_checkouts.go]
-updated: 2026-12-26
+updated: 2026-12-29
 ---
 
 `COOP_BASE_IMAGE` defaults to the bare repository `coop-box`, which `box.ResolveBaseImage` (run
@@ -15,8 +15,7 @@ ownership. macOS Docker Desktop retains UID/GID 1000. Native Linux cache volume 
 include non-default UID/GID. Toolchain images (`coop-toolchain:<digest>`) hash the base
 tag, so they inherit that separation. An ordinary project's built image
 gets the same per-user separation, while filtered project tags already hash the locked client image.
-The filtered client image was already tagged that way (`coop-clients:<definition>`,
-`locked_image.go`). Any other value — `coop-box:latest`, a registry image — is the operator's and
+Open, filtered and offline launches share this tag. Any other value — `coop-box:latest`, a registry image — is the operator's and
 stands as written; `IsManagedBase` tells the two apart.
 
 What moves the tag: `baseDefHash` hashes every rendered file for amd64 and arm64, so any pin the
@@ -24,14 +23,14 @@ shared template renders moves it — the client lock, Grok's digest, the verifie
 asdf's version/source commit/checksum, or the shared pinned Go builder (`image.go`). Both
 architectures compile the same verified asdf source; the supervisor and the module helper build script are embedded directly.
 The helper compiles in a separate stage from the same distro layer. The final stage verifies
-the installed Git binaries against the ones in the builder. The filtered client image renders the same template, so a template edit also gives
-`coop-clients` a new definition, and `verifyNetworkCandidate` stops accepting the old network setup
+the installed Git binaries against the ones in the builder. The pinned Node digest and both closure digests also move the tag.
+A changed definition invalidates the old network setup
 record: the next filtered launch sets the host up again, or, where a launch may not
 (`ExistingQualification`), asks for `coop net setup`. A filtered project image is keyed on the client
 image too (`filteredProjectTag`), so a project with its own box Dockerfile rebuilds on its next launch
-when its files still match what a person approved, and otherwise needs `coop build --egress filtered`. Both images compile static helpers in the
-shared pinned Go stage and copy them into the pinned Node runtime stage. co:op's Go gate analyzers
-are not in them, so bumping those independent analyzer pins moves neither tag.
+when its files still match what a person approved, and otherwise needs `coop build --egress filtered`. The shared base compiles static helpers in the
+shared pinned Go stage and copies them into the pinned Node runtime stage. co:op's Go gate analyzers
+are separate and do not move this tag.
 
 Why: with one shared `coop-box:latest`, two installed co:op versions (a checkout's and a deployment's)
 each saw the other's definition in the build record and rebuilt the tag on their next launch, running
@@ -50,9 +49,12 @@ with no record still gets "run 'coop build'": a first build stays the operator's
 because an ACP child and the session daemon reach it too.
 
 Where it runs: an ordinary interactive launch resolves with `resolveLaunchImage()`, which lets
-the missing base through, and builds it in `checkCoopBox` after network admission, so a filtered box
-(it runs `coop-clients:<definition>`, whose Dockerfile shares no expensive layer with the base: the
-PATH lines differ inside the big RUN) never pays for it. Fork and ACP launch callers also defer
+the missing base through, and builds it in `checkCoopBox` after network admission. A filtered launch uses the same image by immutable ID.
+On a compatible Docker engine, an ordinary managed build uses the bound setup builder and
+records its exact ID under `docker-stock-`. Setup verifies this record and the image before
+the normal smoke. A tag or label alone never qualifies an ordinary build. The install RUN
+seals the client tree before committing the layer. `COOP_FILTERED_PATH` chooses whether
+`coop-entry` and the login profile include the ordinary asdf shims. Fork and ACP launch callers also defer
 ordinary-image availability until admission or capture reconstruction. An ordinary merge
 or controller-job review gate builds it through `forkctl.Host.EnsureBaseImage` (the CLI's
 `ensureManagedBase`; the daemon's build output goes to the controller-readable review log).
@@ -89,7 +91,7 @@ its own Dockerfile never changes the trial image.
 Still shared across co:op versions for one user: a project image (`coop-<repo>`, from `.agent/Dockerfile`;
 on native Linux with a non-default UID/GID it has a user suffix) keeps one name per user, so two
 versions still take turns on it, and a project box built on an older base keeps those clients until
-`coop build` — `checkCoopBox` never replaces a project's image. A superseded base IS reclaimed now
+`coop build` — `checkCoopBox` never replaces a project's image. A superseded base, including a retired `coop-clients` tag, is reclaimed
 (`reclaim.go`), but only after 14 days with no recorded use and no container referencing it. A
 project's own derived image is reclaimed by the same rule, with one extra proof: that repository is
 the PROJECT's name, so only images carrying the `coop.derived=<project>` label the build applies are
@@ -103,14 +105,14 @@ again.
 **Same-tag rebuilds** leave the image they replaced untagged, out of the 14-day rule's sight:
 `coop update`'s fresh base, an edited project Dockerfile under its derived tag, a `coop net setup`
 after Docker pruned its build cache (a 3.46 GB untagged `coop-clients` image sat on one Mac for a
-week). So the base and derived builds first read the ID their tag names, only where co:op's
+week). So non-Docker base and derived builds first read the ID their tag names, only where co:op's
 ownership is proven: a managed base tag (`IsManagedBase`), a derived image carrying
 `coop.derived=<project>`, an open-mode `coop-<repo>` image carrying `coop.derived=coop-<repo>`
 (`ownedImageID`; open builds carry that label since 2026-12-14, so an earlier one is never weighed).
 After the build, `removeReplacedImages` removes that ID once the rebuild
 really untagged it (`ImageUntagged`: a cache hit keeps the tag, and an image someone tagged since
-is theirs) and no container, running or stopped, was created from it. Network setup never removes
-its predecessor pair: a capture made before the setup (a running loop, an ACP or remote session)
+is theirs) and no container, running or stopped, was created from it. Docker base builds and network setup never remove
+their predecessor IDs: a capture made before the setup (a running loop, an ACP or remote session)
 runs that pair BY ID for as long as it lives, so an untagged network image stays until
 `docker image prune`. An image still in use at build time is kept for good too: nothing records its
 ID afterwards.
@@ -155,6 +157,7 @@ still controls the displayed colors through `buildOutput`. Other programs
 can still replace the builder by changing its configuration.
 
 ## Changelog
+- 2026-12-29 — Verified shared base construction, profile selection, private proof and legacy tag cleanup.
 
 - 2026-12-26 — Keep the desktop and terminal on the same Apple builder settings.
 - 2026-12-24 — Include the module helper script in both managed image definitions.

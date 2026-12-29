@@ -2,10 +2,7 @@ package box
 
 import (
 	"context"
-	"crypto/sha256"
 	_ "embed"
-	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -20,9 +17,6 @@ import (
 
 //go:embed build-module-git.sh
 var moduleGitBuild []byte
-
-// lockedClientRepository holds the qualified client sets, one tag per definition.
-const lockedClientRepository = "coop-clients"
 
 // BuildNetworkCandidate is explicit host setup, never a fallback during launch.
 // It returns the actual image pair construction produced; only the qualification
@@ -80,21 +74,14 @@ func networkRuntimeBinding(info runtime.DockerInfo, endpoint string) networkstat
 		SecurityOptions: append([]string{}, info.SecurityOptions...)}
 }
 
-// lockedPath is the filtered image's PATH: the launchers first, and no asdf shims at all.
-const lockedPath = agents.LauncherDir + ":/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
-
 func lockedImageDefinition(platform agents.ClientPlatform) (runtime.DockerBuild, []byte, agents.ClientClosure, error) {
 	if !boxAgentIdentity().valid() {
 		return runtime.DockerBuild{}, nil, agents.ClientClosure{}, errors.New("unsupported box user ID")
 	}
-	closure, err := agents.LockedClientClosure(platform)
+	closure, err := baseClientClosure(platform)
 	if err != nil {
 		return runtime.DockerBuild{}, nil, agents.ClientClosure{}, err
 	}
-	parts := lockedClientParts(closure)
-	parts.loginPath = `printf 'export PATH="` + lockedPath + `"\n' > /etc/profile.d/coop-path.sh`
-	parts.pathEnv = lockedPath
-	closure.Files["Dockerfile"] = []byte(renderBaseDockerfile(parts))
 	contextBytes, err := imageContext(closure.Files)
 	if err != nil {
 		return runtime.DockerBuild{}, nil, agents.ClientClosure{}, err
@@ -103,25 +90,19 @@ func lockedImageDefinition(platform agents.ClientPlatform) (runtime.DockerBuild,
 	spec := runtime.DockerBuild{Platform: platform.OS + "/" + platform.Architecture, Args: map[string]string{
 		"NODE_IMAGE": pinnedNodeImage, "COOP_BOX_UID": fmt.Sprint(id.uid), "COOP_BOX_GID": fmt.Sprint(id.gid),
 	}}
-	identity, err := json.Marshal(struct {
-		Platform string
-		Args     map[string]string
-		Context  []byte
-	}{spec.Platform, spec.Args, contextBytes})
-	if err != nil {
-		return runtime.DockerBuild{}, nil, agents.ClientClosure{}, err
+	definition := baseDefHash()
+	if definition == "" {
+		return runtime.DockerBuild{}, nil, agents.ClientClosure{}, errors.New("incomplete base image definition")
 	}
-	digest := sha256.Sum256(identity)
-	definition := hex.EncodeToString(digest[:])
-	spec.Tag = lockedClientRepository + ":" + definition[:32]
+	spec.Tag = managedBaseImage(definition)
 	spec.Labels = map[string]string{"coop.clients.definition": definition, "coop.clients.closure": closure.Digest, "coop.clients.libc": platform.Libc}
 	return spec, contextBytes, closure, nil
 }
 
-// lockedClientParts renders the client installation both Coop images share from one closure: npm
+// lockedClientParts renders the client installation from one closure: npm
 // ci of the embedded lock (lifecycle scripts off), each native artifact checked against its digest
 // before it is unpacked or run, the launchers in agents.LauncherDir, and every adapter's update
-// controls. The images differ only in PATH and the base's startup provisioning.
+// controls.
 func lockedClientParts(closure agents.ClientClosure) baseImageParts {
 	install := "/usr/local/bin/npm ci --prefix /opt/coop/clients --ignore-scripts --include=optional --omit=dev --no-audit --no-fund --registry=https://registry.npmjs.org --userconfig=/dev/null --globalconfig=/opt/coop/clients/global.npmrc --cache=/tmp/coop-client-npm-cache \\\n && rm -rf /tmp/coop-client-npm-cache"
 	native := map[string]bool{}
@@ -165,7 +146,7 @@ func lockedClientParts(closure agents.ClientClosure) baseImageParts {
 			fmt.Fprintf(&installed, " \\\n && test -f %s && test -x %s", executable.Path, executable.Path)
 		}
 	}
-	checks.WriteString("\nRUN chmod -R a-w /opt/coop/clients\n")
+	checks.WriteByte('\n')
 	for _, name := range closure.FileNames() {
 		if strings.HasPrefix(name, "system/") {
 			checks.WriteString("COPY system/ /\n")

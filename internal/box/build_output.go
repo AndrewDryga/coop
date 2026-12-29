@@ -1,9 +1,11 @@
 package box
 
 import (
+	"context"
 	"io"
 	"os"
 
+	"github.com/AndrewDryga/coop/internal/runtime"
 	"github.com/AndrewDryga/coop/internal/ui"
 )
 
@@ -107,4 +109,43 @@ func keepUnlessFinal(out []byte, c byte) []byte {
 		return out
 	}
 	return append(out, c)
+}
+
+// Keep the bound builder on file descriptors, even for an in-memory
+// review log. A surviving helper must never keep a pipe open on cancellation.
+func stockBuildOutput(ctx context.Context, w io.Writer) (*os.File, func(), error) {
+	w = buildOutput(w)
+	if f, ok := w.(*os.File); ok || w == nil || w == io.Discard {
+		return f, func() {}, nil
+	}
+	f, err := os.CreateTemp("", "coop-build-log-*")
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := os.Remove(f.Name()); err != nil {
+		f.Close()
+		return nil, nil, err
+	}
+	return f, func() {
+		defer f.Close()
+		if info, err := f.Stat(); err == nil && ctx.Err() == nil {
+			_, _ = io.Copy(w, io.NewSectionReader(f, 0, info.Size()))
+		}
+	}, nil
+}
+func buildStockDocker(ctx context.Context, docker *runtime.Docker, spec runtime.DockerBuild, data []byte, stdout, stderr io.Writer) (runtime.DockerBuiltImage, error) {
+	out, finish, err := stockBuildOutput(ctx, stdout)
+	if err != nil {
+		return runtime.DockerBuiltImage{}, err
+	}
+	defer finish()
+	errOut := out
+	if stderr != stdout {
+		errOut, finish, err = stockBuildOutput(ctx, stderr)
+		if err != nil {
+			return runtime.DockerBuiltImage{}, err
+		}
+		defer finish()
+	}
+	return docker.BuildImage(ctx, spec, data, out, errOut)
 }

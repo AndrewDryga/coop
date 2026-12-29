@@ -35,7 +35,7 @@ func runAppleTrialChild(t *testing.T, raw string) {
 	rt := fixtureRuntime(t, cfg)
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	defer cancel()
-	store, err := appleStore(cfg, trial.Repo)
+	store, err := imageStore(cfg, trial.Repo)
 	if err != nil {
 		t.Fatal(err)
 	}

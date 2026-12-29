@@ -274,11 +274,11 @@ func TestBaseDockerfileInstallsTheQualifiedClients(t *testing.T) {
 		"ARG NODE_IMAGE=node:26-trixie-slim", "FROM ${NODE_IMAGE}",
 		"COPY package.json package-lock.json global.npmrc /opt/coop/clients/",
 		"/usr/local/bin/npm ci --prefix /opt/coop/clients --ignore-scripts",
-		"| sha256sum -c -", "COPY launchers/ /opt/coop/bin/", "RUN chmod -R a-w /opt/coop/clients",
+		"| sha256sum -c -", "COPY launchers/ /opt/coop/bin/", "&& chmod -R a-w /opt/coop/clients",
 		// Every client's updater is off in the image itself, homes mounted or not.
 		"COPY system/ /", "ENV DISABLE_UPDATES=1 GROK_DISABLE_AUTOUPDATER=1",
 		// The launchers lead PATH, so an asdf shim cannot shadow a qualified client.
-		`PATH="/opt/coop/bin:/home/node/.asdf/shims:${PATH}"`,
+		ordinaryPath,
 		// ~/.cache pre-created node-owned so each project's cache volume isn't root-owned.
 		"chown node:node /home/node/.asdf /home/node/.cache",
 		// agent search/inspect tools, with fd symlinked from Debian's fdfind; shellcheck is a
@@ -299,7 +299,7 @@ func TestBaseDockerfileInstallsTheQualifiedClients(t *testing.T) {
 		"/usr/local/bin/node /opt/coop/clients/node_modules/playwright/cli.js install-deps chromium",
 		// Login shells source /etc/profile (which resets PATH); a profile.d drop-in re-adds the
 		// launchers and asdf shims so go/ruby/… pinned in .tool-versions resolve there too.
-		`printf 'export PATH="/opt/coop/bin:/home/node/.asdf/shims:$PATH"\n' > /etc/profile.d/asdf.sh`,
+		`/etc/profile.d/coop-path.sh`, `export PATH="/opt/coop/bin:/home/node/.asdf/shims:$PATH"`,
 	} {
 		if !strings.Contains(df, want) {
 			t.Errorf("BaseDockerfile missing %q", want)

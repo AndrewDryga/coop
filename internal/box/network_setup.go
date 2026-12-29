@@ -230,16 +230,17 @@ func setupImages(ctx context.Context, cfg *config.Config, rt runtime.Runtime, st
 	clientPresent := lookupErr == nil && labels["coop.clients.definition"] == definition.Labels["coop.clients.definition"]
 	var candidate networkstate.CandidateSpec
 	// A previous failed smoke may already have built the new gateway.
-	if clientPresent && (gatewayPresent || errors.Is(gatewayErr, runtime.ErrDockerImageMissing)) {
-		// Unreadable evidence or a failed inspection falls back to construction.
-		records, _ := store.Qualifications(ctx)
-		candidate = setupClientCandidate(records, binding, definition, clientID)
+	if clientPresent {
+		// A failed inspection or unreadable evidence falls back to construction.
+		if records, err := store.Qualifications(ctx); err == nil {
+			candidate = setupClientCandidate(records, binding, definition, clientID, stockClientCandidate(store, binding, definition, clientID))
+		}
 		if candidate.ClientImage != "" {
 			if _, err := docker.VerifyBuiltImage(ctx, definition, candidate.ClientImage); err != nil {
 				candidate = networkstate.CandidateSpec{}
 			}
 		}
-		clientPresent = gatewayPresent || candidate.ClientImage != ""
+		clientPresent = candidate.ClientImage != ""
 	}
 	fmt.Fprintf(out, "Setting up filtered networking using Docker %s on %s/%s.\n", info.ServerVersion, binding.OS, binding.Architecture)
 	fmt.Fprintln(out, setupImageSentence(gatewayPresent, clientPresent))
@@ -260,6 +261,9 @@ func setupImages(ctx context.Context, cfg *config.Config, rt runtime.Runtime, st
 	if err != nil {
 		return networkstate.CandidateSpec{}, nil, err
 	}
+	if !clientPresent {
+		StampImageMeta(cfg, definition.Tag, "")
+	}
 	// Setup builds two images Coop tags by their definition, so it reclaims the ones it superseded
 	// — the same rule as the base build, and the same protection for a Coop still using one.
 	// It never removes the pair it rebuilt over: a filtered loop or editor session admitted earlier
@@ -279,10 +283,24 @@ func setupImages(ctx context.Context, cfg *config.Config, rt runtime.Runtime, st
 	return candidate, qualified, nil
 }
 
+// The private build record binds a pinned open/offline build to its immutable
+// result. A tag or labels alone prove nothing. VerifyBuiltImage and the full
+// setup smoke are still required on the current daemon.
+func stockClientCandidate(store *networkstate.Store, binding networkstate.RuntimeBinding, spec runtime.DockerBuild, id string) networkstate.CandidateSpec {
+	definition := spec.Labels["coop.clients.definition"]
+	if id == "" || store.ApprovedProjectBuild("docker-stock-"+spec.Tag, definition) != id {
+		return networkstate.CandidateSpec{}
+	}
+	return networkstate.CandidateSpec{
+		Runtime: binding, ClientImage: id, ClientDefinition: definition,
+		ClientClosure: spec.Labels["coop.clients.closure"], Libc: "glibc", NodeBase: pinnedNodeImage,
+	}
+}
+
 // Only the immutable client can carry over from an earlier gateway. Its tag
 // must still point to the same image, since project builds use that tag.
 // The resulting pair always undergoes a new smoke test.
-func setupClientCandidate(records []networkstate.Qualification, binding networkstate.RuntimeBinding, definition runtime.DockerBuild, taggedID string) networkstate.CandidateSpec {
+func setupClientCandidate(records []networkstate.Qualification, binding networkstate.RuntimeBinding, definition runtime.DockerBuild, taggedID string, stock networkstate.CandidateSpec) networkstate.CandidateSpec {
 	for _, record := range records { // newest first
 		c := record.Candidate
 		if c.ClientImage == taggedID &&
@@ -290,12 +308,12 @@ func setupClientCandidate(records []networkstate.Qualification, binding networks
 			c.ClientClosure == definition.Labels["coop.clients.closure"] && c.Libc == "glibc" &&
 			c.NodeBase == pinnedNodeImage && c.GoBase == gatewayimage.GoBase() {
 			if c.GatewaySource == gatewayimage.Fingerprint() {
-				break // explicit setup of an unchanged pair keeps its normal rebuild
+				return networkstate.CandidateSpec{} // explicit refresh of an unchanged pair
 			}
 			return c
 		}
 	}
-	return networkstate.CandidateSpec{}
+	return stock
 }
 
 // setupImageSentence says what happens to each image, honestly: "first setup"

@@ -1341,6 +1341,8 @@ RUN <install your toolchain>
 USER node
 ```
 
+Open, filtered and offline runs share one base image. Changing network mode reuses it.
+The first filtered run also prepares the gateway and checks filtered access.
 Each box definition gets its own base-image tag, `coop-box:<definition>`, which `coop build`
 prints. After an upgrade, the next launch builds the new base if needed. A plain `docker build` of
 this file needs that tag passed in: `--build-arg COOP_BASE_IMAGE=coop-box:<definition>`.
@@ -1349,7 +1351,7 @@ this file needs that tag passed in: `--build-arg COOP_BASE_IMAGE=coop-box:<defin
 A build also removes old images that co:op built, once no run has used them for 14 days and no
 container references them:
 
-- its definition-tagged `coop-box`, `coop-clients`, `coop-network` and `coop-toolchain` images
+- its definition-tagged `coop-box`, `coop-network` and `coop-toolchain` images, plus older `coop-clients` tags
 - `<project>-filtered` images, when you build the project's box
 
 A rebuild of a project's `coop-<folder>` image removes the image it replaced, when co:op built
@@ -2262,8 +2264,7 @@ When the binary is not replaced:
 
 After `coop update --self-only` or `go install`, the installed co:op can use a different box
 definition from the one the shared image was built with. The next interactive launch rebuilds that
-image before it starts the agent. Filtered runs use co:op's client image, so they need no
-rebuild.
+image before it starts the agent. A filtered run also checks the new base with the gateway.
 
 - co:op never rebuilds an image for its age alone. Once the image is 30 days old, an open or
   offline launch prints a note to run `coop update`.
@@ -2278,7 +2279,7 @@ The base image a rebuild starts from depends on the command:
 | --- | --- | --- |
 | `coop build` (stable) | fixed to a specific image digest | rebuilding uses the same OS and runtime |
 | `coop update`, filtered project | co:op's client image | the OS and runtime change only with a co:op release |
-| `coop update`, open or offline project (fresh) | uses the current `node:26-trixie-slim` image and rebuilds with `--pull --no-cache` | updates the OS packages and runtime to the newest available versions |
+| `coop update`, open or offline project (fresh) | rebuilds with `--pull --no-cache` | refreshes OS packages. The shared Docker base keeps the Node digest fixed for filtered runs. Other builds use the current `node:26-trixie-slim` image |
 
 ### Agent clients
 

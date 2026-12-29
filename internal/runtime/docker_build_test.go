@@ -91,6 +91,9 @@ func TestDockerBuildFixtureProcess(t *testing.T) {
 		}
 		os.Exit(94) // the identity is read from the socket, never through the CLI
 	case "build":
+		if slices.Contains(args, "--no-cache") != (mode == "fresh") || slices.Contains(args, "--pull") != (mode == "fresh") {
+			os.Exit(107)
+		}
 		if !slices.Equal(args[:7], []string{"build", "--builder", "default", "--platform", "linux/amd64", "--progress", "plain"}) || args[len(args)-1] != "-" {
 			os.Exit(93)
 		}
@@ -306,5 +309,14 @@ func TestDockerBindingDoesNotRequireBuildConfiguration(t *testing.T) {
 	}
 	if _, err := d.BuildImage(context.Background(), fixtureBuildSpec(), []byte("fixture tar"), nil, nil); err == nil || !strings.Contains(err.Error(), "plugin configuration path unavailable") {
 		t.Fatal("build did not refuse missing configuration", err)
+	}
+}
+
+func TestFreshDockerBuildKeepsItsPinnedArguments(t *testing.T) {
+	d, _ := buildFixture(t, "fresh")
+	spec := fixtureBuildSpec()
+	spec.Fresh = true
+	if _, err := d.BuildImage(t.Context(), spec, []byte("fixture tar"), nil, nil); err != nil {
+		t.Fatal(err)
 	}
 }

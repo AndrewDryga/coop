@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -45,7 +46,9 @@ var interruptedLeftoverTimeout = 15 * time.Second
 
 // reclaimFamilies are the image repositories Coop builds and may therefore remove. An operator's
 // own COOP_BASE_IMAGE is never one of them, whatever it is tagged.
-var reclaimFamilies = []string{ManagedBaseRepository, lockedClientRepository, gatewayimage.Repository, toolchainRepository, filesystemImageRepository}
+const retiredClientRepository = "coop-clients"
+
+var reclaimFamilies = []string{ManagedBaseRepository, retiredClientRepository, gatewayimage.Repository, toolchainRepository, filesystemImageRepository}
 
 // filesystemImageRepository is where the filesystem protection helper is built, tagged by its sources.
 var filesystemImageRepository, _, _ = strings.Cut(fsimage.Tag(), ":")
@@ -130,7 +133,17 @@ func reclaimCandidates(ctx context.Context, rt runtime.Runtime, keep string) ([]
 	if project := derivedImageProject(keep); project != "" {
 		return rt.ImageTagsLabeled(ctx, family, derivedImageLabel+"="+project)
 	}
-	return rt.ImageTags(ctx, family)
+	tags, err := rt.ImageTags(ctx, family)
+	if err == nil && family == ManagedBaseRepository && rt.IsDocker() {
+		// Older binaries still update use records for this retired family.
+		old, listErr := rt.ImageTags(ctx, retiredClientRepository)
+		if listErr == nil {
+			tags = append(tags, old...)
+			sort.Strings(tags)
+			tags = slices.Compact(tags)
+		}
+	}
+	return tags, err
 }
 
 // reclaimSupersededImages removes the images of keep's family that nothing has used for
@@ -155,7 +168,8 @@ func reclaimSupersededImages(ctx context.Context, rt runtime.Runtime, cfg *confi
 	for _, tag := range tags {
 		// A candidate is one of KEEP's own family. The queries above already narrow to it; this is
 		// the same rule stated where the removal happens, so a looser query can never widen it.
-		if tag == keep || !strings.HasPrefix(tag, family+":") || !reclaimable(tag) {
+		legacy := family == ManagedBaseRepository && strings.HasPrefix(tag, retiredClientRepository+":")
+		if tag == keep || tag == cfg.BaseImage || tag == cfg.ImageOverride || !legacy && !strings.HasPrefix(tag, family+":") || !reclaimable(tag) {
 			continue
 		}
 		info, err := os.Stat(imageUsePath(cfg, tag))
@@ -208,7 +222,7 @@ func markLaunchImages(cfg *config.Config, images ...string) {
 
 // clientImageTag and gatewayImageTag name the images a qualified filtered host was set up with,
 // from the definition hashes its candidate recorded.
-func clientImageTag(definition string) string { return familyTag(lockedClientRepository, definition) }
+func clientImageTag(definition string) string { return familyTag(ManagedBaseRepository, definition) }
 
 // gatewayImageTag is clientImageTag for the network helper.
 func gatewayImageTag(source string) string { return familyTag(gatewayimage.Repository, source) }

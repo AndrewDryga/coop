@@ -587,3 +587,21 @@ func TestDerivedRebuildRemovesOnlyCoopsReplacedImage(t *testing.T) {
 		})
 	}
 }
+
+func TestManagedBaseRetiresOnlyUnusedLegacyClients(t *testing.T) {
+	cfg := &config.Config{BoxHome: t.TempDir()}
+	current := managedBaseImage(baseDefHash())
+	old, recent, used := "coop-clients:"+strings.Repeat("a", 32), "coop-clients:"+strings.Repeat("b", 32), "coop-clients:"+strings.Repeat("c", 32)
+	markLaunchImages(cfg, old, recent, used)
+	stale := time.Now().Add(-30 * 24 * time.Hour)
+	for _, tag := range []string{old, used} {
+		if err := os.Chtimes(imageUsePath(cfg, tag), stale, stale); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rt, _ := reclaimRuntime(t, []string{old, recent, used, current}, map[string]bool{used: true})
+	got, err := reclaimSupersededImages(t.Context(), rt, cfg, current)
+	if err != nil || !slices.Equal(got, []string{old}) {
+		t.Fatalf("removed %v: %v", got, err)
+	}
+}

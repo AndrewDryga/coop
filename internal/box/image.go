@@ -26,21 +26,20 @@ import (
 	"github.com/AndrewDryga/coop/internal/ui"
 )
 
-// baseImageDefinition is the shared base image's build context for one platform: Node, the
-// qualified clients — the closure the filtered image installs, from the same embedded lock — and
-// asdf, which a project's toolchain image (toolchain_image.go) installs its .tool-versions with. It runs
-// as the non-root `node` user and builds from these embedded files alone, so the base never needs a
-// checkout. The launchers lead PATH, ahead of the asdf shims.
-func baseImageDefinition(platform agents.ClientPlatform) (map[string][]byte, error) {
+// Every mode builds these same embedded files. The platform-specific closure
+// also supplies the entry points and tree that a derived image must prove.
+func baseClientClosure(platform agents.ClientPlatform) (agents.ClientClosure, error) {
 	closure, err := agents.LockedClientClosure(platform)
 	if err != nil {
-		return nil, err
+		return agents.ClientClosure{}, err
 	}
-	parts := lockedClientParts(closure)
-	parts.loginPath = `printf 'export PATH="` + agents.LauncherDir + `:/home/node/.asdf/shims:$PATH"\n' > /etc/profile.d/asdf.sh`
-	parts.pathEnv = agents.LauncherDir + `:/home/node/.asdf/shims:${PATH}`
-	closure.Files["Dockerfile"] = []byte(renderBaseDockerfile(parts))
-	return closure.Files, nil
+	closure.Files["Dockerfile"] = []byte(renderBaseDockerfile(lockedClientParts(closure)))
+	return closure, nil
+}
+
+func baseImageDefinition(platform agents.ClientPlatform) (map[string][]byte, error) {
+	closure, err := baseClientClosure(platform)
+	return closure.Files, err
 }
 
 // BaseDockerfile is the shared base's Dockerfile as a build for linux/<arch> renders it — for code
@@ -53,10 +52,10 @@ func BaseDockerfile(arch string) (string, error) {
 	return string(files["Dockerfile"]), nil
 }
 
-type baseImageParts struct{ files, install, browserDeps, loginPath, pathEnv, scripts string }
+type baseImageParts struct{ files, install, browserDeps, scripts string }
 
 func renderBaseDockerfile(parts baseImageParts) string {
-	return fmt.Sprintf(baseDockerfileTemplate, gatewayimage.GoBase(), asdfBuild(), parts.files, parts.install, parts.browserDeps, parts.loginPath, npmInstall(), configPublicationShell, parts.pathEnv, parts.scripts)
+	return fmt.Sprintf(baseDockerfileTemplate, gatewayimage.GoBase(), asdfBuild(), parts.files, parts.install, parts.browserDeps, npmInstall(), configPublicationShell, parts.scripts)
 }
 
 // The upstream binaries for this release embed an older Go runtime. Build the
@@ -107,9 +106,12 @@ const (
 	floatingNodeImage = "node:26-trixie-slim"
 )
 
-// baseDockerfileTemplate is shared by the base and the filtered client image: OS tools, the
-// qualified clients and process supervision. Its slots carry the client installation and each
-// image's PATH.
+// Start with the restricted path so a project can explicitly add tools in its
+// Dockerfile. Restore the ordinary shims on entry and after /etc/profile resets PATH.
+const systemPath = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+const lockedPath = agents.LauncherDir + ":" + systemPath
+const ordinaryPath = agents.LauncherDir + ":/home/node/.asdf/shims:" + systemPath
+
 // Keep commentary out of the rendered recipe. Apple sends it in a bounded builder request.
 // Login shells reset PATH, so install a profile.d entry as well as setting ENV.
 // The node-owned cache mount points seed fresh Docker volumes with the right owner.
@@ -151,7 +153,15 @@ RUN %s \
  && git config --system --add safe.directory '*' \
  && git lfs install --system --skip-repo \
  && mkdir -p /home/node/.asdf /home/node/.cache && chown node:node /home/node/.asdf /home/node/.cache \
- && %s
+ && chmod -R a-w /opt/coop/clients
+
+COPY <<'PROFILE' /etc/profile.d/coop-path.sh
+if [ "${COOP_FILTERED_PATH:-}" = 1 ]; then
+  export PATH="` + lockedPath + `"
+else
+  export PATH="/opt/coop/bin:/home/node/.asdf/shims:$PATH"
+fi
+PROFILE
 
 RUN %s \
  && /usr/local/libexec/coop-module-git/git version \
@@ -159,10 +169,7 @@ RUN %s \
 
 COPY <<'ENTRY' /usr/local/bin/coop-entry
 #!/bin/sh
-%s# Sidecar forwarders: for each COOP_FORWARD entry "<hostport>:<service>:<containerport>", listen on
-# the box's own 127.0.0.1:<hostport> and forward raw TCP to <service>:<containerport> on the compose
-# network. Raw TCP passes TLS through untouched, so the app in the box reaches a sidecar at the SAME
-# localhost:<hostport> URL the host browser uses (OIDC issuer match).
+%s# Forward localhost ports to compose services without terminating TLS.
 proc_start_token() {
   IFS= read -r stat < "/proc/$1/stat" || return
   fields=${stat##*) }
@@ -204,9 +211,15 @@ if [ -n "$COOP_FORWARD" ] && command -v socat >/dev/null 2>&1; then
   done
 fi
 
-# The PATH the box started with, for coop-consult and coop-delegate to hand their arms: a lead's
-# client prepends its own tool directories to every command it runs (Codex its vendored rg), and an
-# arm is another client, not the lead's shell.
+if [ "${COOP_FILTERED_PATH:-}" != 1 ]; then
+  base_path="` + lockedPath + `"
+  case ":$PATH:" in
+    *:/home/node/.asdf/shims:*) ;;
+    *:"$base_path":*) export PATH="${PATH%%"$base_path"*}` + ordinaryPath + `${PATH#*"$base_path"}" ;;
+  esac
+fi
+
+# Preserve the original PATH for peers before the lead adds its tools.
 COOP_BOX_PATH=$PATH
 export COOP_BOX_PATH
 
@@ -240,7 +253,7 @@ SSHPROXY
 RUN chmod +x /usr/local/libexec/coop-ssh-proxy
 
 ENV ASDF_DATA_DIR=/home/node/.asdf \
-    PATH="%s" \
+    PATH="` + lockedPath + `" \
     LANG=en_US.UTF-8 LANGUAGE=en_US:en LC_ALL=en_US.UTF-8 \
     KERL_BUILD_DOCS=no \
     KERL_CONFIGURE_OPTIONS="--without-wx --without-observer --without-debugger --without-et --without-megaco --without-javac"
@@ -653,7 +666,51 @@ func buildBaseImage(ctx context.Context, rt runtime.Runtime, cfg *config.Config,
 		return fmt.Errorf("the box image's clients are built only for linux/amd64 and linux/arm64 — %s builds for %s", filepath.Base(rt.Name), platform)
 	}
 	system, arch, _ := strings.Cut(platform, "/")
-	files, err := baseImageDefinition(agents.ClientPlatform{OS: system, Architecture: arch, Libc: "glibc"})
+	target := agents.ClientPlatform{OS: system, Architecture: arch, Libc: "glibc"}
+	// A filtered capture can still need the previous immutable ID after
+	// the shared tag moves. Only reclaim superseded tags on Docker.
+	previous := ""
+	if IsManagedBase(cfg.BaseImage) && !(rt.IsDocker() && cfg.BaseImage == clientImageTag(baseDefHash())) {
+		previous = rt.ImageID(cfg.BaseImage)
+	}
+	if err := buildBase(ctx, rt, cfg, target, flags, fresh, stdout, stderr); err != nil {
+		return err
+	}
+	StampImageMeta(cfg, cfg.BaseImage, version) // record builder + definition so a later run can flag skew/age
+	// The image an older definition's build left is still tagged by ITS definition, so nothing else
+	// would ever remove it. Another Coop still using one keeps it, because its launches record that use.
+	reclaimAfterBuild(context.Background(), rt, cfg, cfg.BaseImage, previous, stdout, nil)
+	return nil
+}
+
+func buildBase(ctx context.Context, rt runtime.Runtime, cfg *config.Config, target agents.ClientPlatform, flags []string, fresh bool, stdout, stderr io.Writer) error {
+	// Only a pinned build made by the same bound builder as network setup
+	// can supply its client. Keep ordinary builds available on other engines.
+	if rt.IsDocker() && cfg.BaseImage == clientImageTag(baseDefHash()) {
+		endpoint, daemon := rt.ComposeBinding()
+		if docker, err := runtime.BindDockerForSetup(ctx, rt, endpoint, daemon); err == nil {
+			defer docker.Close()
+			spec, data, _, err := lockedImageDefinition(target)
+			if err != nil {
+				return err
+			}
+			store, err := imageStore(cfg, "")
+			if err != nil {
+				return err
+			}
+			defer store.Close()
+			spec.Fresh = fresh
+			image, err := buildStockDocker(ctx, docker, spec, data, stdout, stderr)
+			if err != nil {
+				return err
+			}
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			return store.ApproveProjectBuild("docker-stock-"+spec.Tag, baseDefHash(), image.ID)
+		}
+	}
+	files, err := baseImageDefinition(target)
 	if err != nil {
 		return err
 	}
@@ -665,12 +722,6 @@ func buildBaseImage(ctx context.Context, rt runtime.Runtime, cfg *config.Config,
 	if err := stageBaseImageFiles(dir, files); err != nil {
 		return err
 	}
-	// What the tag names now, which a rebuild of the same definition (`coop update`) untags. Only a
-	// base Coop tags by its definition is Coop's to remove; an operator's COOP_BASE_IMAGE never is.
-	previous := ""
-	if IsManagedBase(cfg.BaseImage) {
-		previous = rt.ImageID(cfg.BaseImage)
-	}
 	if err := runBuild(ctx, rt, nil, stdout, stderr, baseBuildArgs(cfg, fresh, flags, dir)...); err != nil {
 		return err
 	}
@@ -679,10 +730,6 @@ func buildBaseImage(ctx context.Context, rt runtime.Runtime, cfg *config.Config,
 			return err
 		}
 	}
-	StampImageMeta(cfg, cfg.BaseImage, version) // record builder + definition so a later run can flag skew/age
-	// The image an older definition's build left is still tagged by ITS definition, so nothing else
-	// would ever remove it. Another Coop still using one keeps it, because its launches record that use.
-	reclaimAfterBuild(context.Background(), rt, cfg, cfg.BaseImage, previous, stdout, nil)
 	return nil
 }
 

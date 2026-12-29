@@ -3,7 +3,7 @@ name: restricted-networking
 description: the layers between an --egress filtered flag and docker run, where network authority lives, the precedence ladder, and what a filtered run refuses
 subsystem: networking
 sources: [internal/runtime/docker_inspect.go, internal/boxlimit/limit.go, internal/networkstate/on_approval.go, internal/networkstate/worktree.go, internal/forkspace/linked_worktree.go, internal/cli/net_settings.go, internal/scaffold/network_settings.go, internal/cli/net_approve_json.go, internal/networkstate/approval_review.go, internal/cli/net_watch_all.go, internal/runtime/docker_build.go, internal/box/fork_approvals.go, internal/networkstate/fork_approvals.go, internal/box/build_context_ignore.go, internal/cli/fork_cmd.go, internal/cli/fork_cmd_test.go, internal/box/filtered_test.go, internal/runtime/docker_lifecycle.go, internal/runtime/docker_test.go, internal/egress/snapshot.go, internal/networkgateway/controller.go, internal/networkgateway/credential_broker.go, internal/networkgateway/events.go, internal/networkgateway/guard.go, internal/networkview/records.go, internal/networkreport/report.go, internal/networkstate/admission.go, internal/networkstate/authority.go, internal/networkstate/snapshot_retention.go, internal/networkstate/project_anchor.go, internal/networkstate/approval_forget.go, internal/networkstate/qualification.go, internal/networkstate/bundles.go, internal/box/network_admission.go, internal/box/network_bundles.go, internal/box/network_approval.go, internal/box/network_forget.go, internal/box/network_setup.go, internal/box/authority_mounts.go, internal/box/credential_broker.go, internal/box/filtered_mounts.go, internal/box/filtered_services.go, internal/box/composecheck.go, internal/box/derived_image.go, internal/box/project_build.go, internal/box/locked_image.go, internal/box/run.go, internal/networkstate/image_files.go, internal/networkstate/image_trees.go, internal/networkstate/project_builds.go, internal/agent/network_bundle.go, internal/agent/locked_clients.go, internal/agent/claude.go, internal/agent/codex.go, internal/agent/antigravity.go, internal/agent/antigravity_credentials.go, internal/agent/grok.go, internal/acpctl/network.go, internal/cli/acp_cmd.go, internal/cli/acp_network.go, internal/cli/net_cmd.go, internal/cli/modelscache.go, docs/networking.md, internal/sessionsvc/acp.go, internal/networkstate/approval_generation.go, internal/cli/acp_refresh.go, internal/acpproxy/restarter.go, internal/box/network_transports_live_test.go, Makefile, internal/egress/policy.go, internal/cli/network_flags.go, internal/sessionsvc/network.go, internal/config/config.go, internal/cli/doctor.go, internal/cli/eval_trial.go, internal/cli/eval_loop.go, internal/box/launch_sections.go, internal/networkstate/approval_withdrawal.go, internal/networkstate/execution.go, internal/box/native_open.go, internal/box/native_broker.go, internal/box/filtered.go, internal/networkgateway/service.go, internal/box/mcp_broker.go, internal/box/uses_network.go, internal/networkgateway/apple_direct.go, internal/box/apple_service_proxy.go, internal/applevm/init/main_linux.go, internal/box/apple_execution.go, internal/box/apple_services.go, internal/networkgateway/apple_meter.go, internal/box/apple.go, internal/box/apple_image.go, internal/box/apple_build.go, internal/networkgateway/apple.go, internal/runtime/apple.go, internal/networkgateway/collector.go]
-updated: 2026-12-24
+updated: 2026-12-29
 ---
 
 A broker chooses its own upstream. Both runtimes report these connections with source
@@ -319,10 +319,9 @@ shared npm shape; Grok uses the direct checksummed GCS object, and Antigravity o
 checksummed GCS `.tar.gz`. A floating installer, downloaded
 checksum, mismatched platform URL, or two conflicting declarations is not a locked client.
 
-The ordinary base image installs this same closure: `lockedClientParts` renders the client layer
-for both `baseImageDefinition` and `lockedImageDefinition`, so only PATH (the base puts the asdf
-shims on it) differs and every box runs the qualified set. The launchers live in
-`agents.LauncherDir` (`/opt/coop/bin`), first on PATH in both images, so an asdf shim cannot shadow
+Every mode uses the same base. `baseClientClosure` renders the install and read-only
+permissions together. A filtered launch sets `COOP_FILTERED_PATH` for entry and login.
+The launchers in `agents.LauncherDir` (`/opt/coop/bin`) come first so an asdf shim cannot shadow
 a client. Each adapter's `UpdateControls` ride in the closure too (environment in `ENV`, files under
 `/etc` via `COPY system/ /`), so the closure digest covers them: changing one re-qualifies every
 host's filtered setup on its next launch. The base build asks the runtime for its platform
@@ -555,6 +554,7 @@ digest and lists every covering rule in `covered_by` (all of them, so the file c
 rule in front of a wide one), since the approval takes the file whole.
 
 ## Changelog
+- 2026-12-29 — Checked the shared image, launch environment and qualified client ID against the Docker build path.
 
 - 2026-12-24 — Admit and verify an explicit Docker writable layer size on the workload.
 - 2026-12-20 — dropped the sentences about files older builds wrote; the store reads one name and

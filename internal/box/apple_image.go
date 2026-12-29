@@ -33,7 +33,7 @@ func appleBase() string {
 	return cfg.BaseImage
 }
 
-func appleStore(cfg *config.Config, repo string) (*networkstate.Store, error) {
+func imageStore(cfg *config.Config, repo string) (*networkstate.Store, error) {
 	root, err := NetworkStatePath()
 	if err != nil {
 		return nil, err
@@ -49,7 +49,7 @@ func recordAppleBase(ctx context.Context, rt runtime.Runtime, cfg *config.Config
 	if !rt.AppleReady() || cfg.BaseImage != appleBase() {
 		return nil
 	}
-	store, err := appleStore(cfg, "")
+	store, err := imageStore(cfg, "")
 	if err != nil {
 		return err
 	}
@@ -166,7 +166,7 @@ func (b *PreparedProjectBuild) buildApple(ctx context.Context, rt runtime.Runtim
 	if filteredProjectDockerfile(repo) != b.dockerfile {
 		return ImageChange{}, errors.New("the reviewed Dockerfile changed")
 	}
-	store, err := appleStore(cfg, repo)
+	store, err := imageStore(cfg, repo)
 	if err != nil {
 		return ImageChange{}, err
 	}

@@ -21,6 +21,7 @@ import (
 // There are no implicit environment-valued args, external contexts or exporters.
 type DockerBuild struct {
 	Tag, Platform string
+	Fresh         bool // refresh packages without changing the pinned base
 	Args, Labels  map[string]string
 }
 
@@ -110,6 +111,9 @@ func (d *Docker) BuildImage(ctx context.Context, spec DockerBuild, contextTar []
 	}
 	clientConfig := filepath.Join(scratch, "client")
 	args := []string{"--config", clientConfig, "--host", d.endpoint, "build", "--builder", "default", "--platform", spec.Platform, "--progress", "plain", "--iidfile", filepath.Join(scratch, "image.id"), "--tag", spec.Tag}
+	if spec.Fresh {
+		args = append(args, "--pull", "--no-cache")
+	}
 	for _, key := range slices.Sorted(maps.Keys(spec.Args)) {
 		args = append(args, "--build-arg", key+"="+spec.Args[key])
 	}

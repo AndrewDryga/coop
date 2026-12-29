@@ -115,3 +115,24 @@ func TestProjectBuildsShowDockerWarningsWithoutColor(t *testing.T) {
 		t.Errorf("filtered build output = %q, want %q", filtered.String(), plainDockerWarning)
 	}
 }
+
+func TestStockBuildOutputStripsRedirectedWarnings(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "out")
+	dest, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dest.Close()
+	out, finish, err := stockBuildOutput(t.Context(), dest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = out.WriteString(dockerWarning)
+	finish()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := string(mustReadFile(t, path)); got != plainDockerWarning {
+		t.Fatalf("build log %q", got)
+	}
+}

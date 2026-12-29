@@ -4,7 +4,7 @@ description: "a box toolchain goes on the login PATH too, not just the `ENV` PAT
 scope: box
 sources: [internal/box/image.go, internal/scaffold/templates/dockerfile/asdf]
 check: "go test ./internal/box -run 'TestBaseDockerfileInstallsTheQualifiedClients|TestToolchainImagePutsThePinsAndShimsOnEveryPath'"
-updated: 2026-11-08
+updated: 2026-12-29
 ---
 
 # A box toolchain must be on the login PATH, not just the ENV PATH
@@ -21,15 +21,15 @@ omits the shims dir. So every asdf tool vanishes there, while node/python/git
 through a profile-sourcing shell, so the gate reported `go: not found` even
 though go was installed and asdf marked it current — for weeks, silently.
 
-The base image now carries an `/etc/profile.d/asdf.sh` drop-in that re-prepends
-the client launchers (`/opt/coop/bin`) and the shims for login shells, in the `ENV`
-order. `image_test.go` locks it; the scaffolded asdf Dockerfile keeps the same order
-with its own drop-in (`TestAsdfDockerfileKeepsToolchainsOnLoginPath`).
+The shared base selects its PATH in `coop-entry` and `/etc/profile.d/coop-path.sh`.
+Open and offline launches put the launchers first and the shims second. Filtered
+launches omit the shims unless the project installs them. The generated asdf
+Dockerfile adds them to both ENV and its own later profile drop-in.
 
 **Why:** `/etc/profile` resets PATH; an `ENV PATH` alone never reaches a login shell.
 
-**How to apply:** any PATH a boxed tool relies on must be set in BOTH the image
-`ENV` (non-login) AND an `/etc/profile.d/*.sh` drop-in (login). Never depend on
+**How to apply:** any PATH a boxed tool relies on must be set at startup
+(non-login) and in an `/etc/profile.d/*.sh` drop-in (login). Never depend on
 `ENV PATH` alone for something an agent might invoke via a login shell.
 
 The same trap has a second axis: versions. asdf resolves a tool's version from the nearest
@@ -39,6 +39,7 @@ image, which copies its pins to `$HOME`, worked. Since 2026-11-08 every toolchai
 built from the asdf template (`scaffold.ToolchainDockerfile`), which copies the pins to `$HOME`.
 
 ## Changelog
+- 2026-12-29 — Verified the startup and profile paths in the shared base and the asdf scaffold.
 - 2026-11-08 — start-time provisioning retired; toolchain images copy the pins to `$HOME`.
 - 2026-06-20 — created
 - 2026-08-06 — card metadata added (format v1); body unchanged
