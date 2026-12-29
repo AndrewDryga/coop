@@ -77,6 +77,12 @@ type localPath struct {
 	Before, After         sourceVersion
 	Review                bool
 	Helpers               []hostHelper
+	// Set while a parked task follows the project: After joins the task's own
+	// change with this version, which is the project's. Literal says that
+	// Object holds the working bytes, not what Git stores.
+	Project *sourceVersion `json:",omitempty"`
+	Literal bool           `json:",omitempty"`
+	Marked  bool           `json:"-"` // After has conflict markers
 }
 
 type localPublication struct {

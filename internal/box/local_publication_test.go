@@ -6,6 +6,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -388,7 +390,42 @@ func TestParkedLocalWorker(t *testing.T) {
 				if got, moved := g.ReplayedCommit(); got != own || moved {
 					t.Fatalf("after a reopen the undone commit = (%s, %v), want %s from an earlier open", got, moved, own)
 				}
-			case "committed overlap", "committed then changed", "committed another branch": // moving it would lose work
+			case "overlap", "committed overlap": // both sides added the file: its agent gets both texts
+				if err != nil {
+					t.Fatal(err)
+				}
+				body, err := os.ReadFile(filepath.Join(work, "dependency"))
+				if err != nil || string(body) != mergeMarker+"\nready\n=======\nunfinished\n>>>>>>> this task\n" || !slices.Equal(marked(g), []string{"dependency"}) {
+					t.Fatalf("the conflict is not shown: %q %v", body, err)
+				}
+				for text, open := range map[string]bool{
+					"ready\n=======\nunfinished\n>>>>>>> this task\n": true, // only the first marker deleted
+					">>>>>>> this task\n":                             true,
+					"ready >>>>>>> this task\n":                       false,
+				} {
+					putHostFile(t, work, "dependency", text, 0644)
+					if left := marked(g); (len(left) == 1) != open {
+						t.Errorf("%q leaves %v, want it unresolved: %v", text, left, open)
+					}
+				}
+				path := filepath.Join(work, "dependency")
+				if err := errors.Join(os.Remove(path), os.Symlink("source", path)); err != nil {
+					t.Fatal(err)
+				}
+				if left, special := g.MarkedFiles()(); len(left) != 0 || !slices.Equal(special, []string{"dependency"}) {
+					t.Errorf("a link in place of the file = marked %v, special %v", left, special)
+				}
+				if err := os.Remove(path); err != nil {
+					t.Fatal(err)
+				}
+				if left, special := g.MarkedFiles()(); len(left)+len(special) != 0 {
+					t.Errorf("a deleted file = marked %v, special %v", left, special)
+				}
+				putHostFile(t, work, "dependency", "ready", 0644)
+				if left := marked(g); len(left) != 0 {
+					t.Fatalf("resolved files still count as unresolved: %v", left)
+				}
+			case "committed then changed", "committed another branch": // moving it would lose work
 				if !errors.As(err, &parked) || parked.Dir != work || parked.Base != head || parked.Uncommit() == "" ||
 					errors.Is(err, ErrOwnCommits) != (kind == "committed then changed") {
 					t.Fatalf("%s = %v (%+v), want ParkedWork", kind, err, parked)
@@ -408,7 +445,7 @@ func TestParkedLocalWorker(t *testing.T) {
 				}
 				return
 			}
-			if kind == "rollback" || kind == "overlap" || kind == "staged" {
+			if kind == "rollback" || kind == "staged" {
 				if err == nil || localFixtureGit(t, work, "rev-parse", "HEAD") != head {
 					t.Fatal("advanced over private work")
 				}
@@ -450,6 +487,125 @@ func TestParkedLocalWorker(t *testing.T) {
 			if kind == "committed" && localFixtureGit(t, host, "ls-tree", "HEAD", "unsaved") != "" {
 				t.Fatal("published the undone commit")
 			}
+		})
+	}
+}
+
+func marked(g *GateCheckout) []string {
+	names, _ := g.MarkedFiles()()
+	return names
+}
+
+// The person commits a file that the parked task changed too. Both changes stay, whether the task's
+// one is committed, staged or neither, and also when live saves had already shared part of it.
+func TestParkedWorkerJoinsAFileBothChanged(t *testing.T) {
+	const base = "top\na\nb\nc\nd\nbottom\n"
+	const mine, theirs = "TASK\na\nb\nc\nd\nbottom\n", "top\na\nb\nc\nd\nPERSON\n"
+	const both = "TASK\na\nb\nc\nd\nPERSON\n"
+	const name = "src/bö th"
+	fixture := "<<<<<<< " + strings.Repeat("a1", 20) + "\nours\n>>>>>>> " + strings.Repeat("b2", 20) + "\n"
+	for _, tc := range []struct {
+		kind                 string
+		draft, later, person string // later is the task's file after its commit or git add
+		index, file          string // after the project's commit was followed
+		held, marked         bool
+	}{
+		{kind: "committed", draft: mine, person: theirs, index: both, file: both},
+		{kind: "staged", draft: mine, person: theirs, index: both, file: both},
+		{kind: "edited", draft: mine, person: theirs, index: theirs, file: both},
+		{kind: "staged", draft: mine, later: "TASK\na\nb2\nc\nd\nbottom\n", person: theirs, index: both, file: "TASK\na\nb2\nc\nd\nPERSON\n"},
+		{kind: "edited", draft: base, person: theirs, index: theirs, file: theirs},
+		// A live save carried the person's edit over before they committed it.
+		{kind: "edited", draft: theirs, person: theirs, index: theirs, file: theirs},
+		{kind: "saved", draft: mine, person: "TASK, reworded\na\nb\nc\nd\nPERSON\n", index: "TASK, reworded\na\nb\nc\nd\nPERSON\n", file: "TASK, reworded\na\nb\nc\nd\nPERSON\n"},
+		{kind: "committed", draft: mine, person: "TOP\na\nb\nc\nd\nbottom\n", index: "TOP\na\nb\nc\nd\nbottom\n",
+			file: mergeMarker + "\nTOP\n=======\nTASK\n>>>>>>> this task\na\nb\nc\nd\nbottom\n", marked: true},
+		// The file holds the markers of another merge as text, like a test fixture. They stay as they are.
+		{kind: "committed", draft: fixture + "TASK\n", person: fixture + "PERSON\n", index: fixture + "PERSON\n",
+			file: fixture + mergeMarker + "\nPERSON\n=======\nTASK\n>>>>>>> this task\n", marked: true},
+		{kind: "committed", draft: "TASK\x00", person: "PERSON\x00", held: true},
+		{kind: "deleted", person: theirs, held: true},
+	} {
+		t.Run(tc.kind+" "+strconv.Quote(tc.person), func(t *testing.T) {
+			spec, _, server := localCheckoutFixture(t)
+			host, cfg := spec.Repo, &config.Config{ConfigDir: t.TempDir()}
+			putHostFile(t, host, name, base, 0600)
+			localFixtureGit(t, host, "add", name)
+			localFixtureGit(t, host, "commit", "-qm", "base", "--only", name)
+			head := localFixtureGit(t, host, "rev-parse", "HEAD")
+			open := func(base string) (*GateCheckout, error) {
+				g, _, err := OpenLocalWorker(cfg, runtime.Runtime{}, spec, base, server.root)
+				return g, err
+			}
+			g, err := open(head)
+			if err != nil {
+				t.Fatal(err)
+			}
+			work := g.Dir()
+			putHostFile(t, work, name, tc.draft, 0600)
+			switch tc.kind {
+			case "committed":
+				localFixtureGit(t, work, "commit", "-qm", "private", "--only", name)
+			case "staged":
+				localFixtureGit(t, work, "add", name)
+			case "saved":
+				if result, err := g.draft.edits.reconcile(t.Context(), []string{name}); err != nil || !slices.Equal(result.Sent, []string{name}) {
+					t.Fatal(result, err)
+				}
+			case "deleted":
+				if err := os.Remove(filepath.Join(work, name)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.later != "" {
+				putHostFile(t, work, name, tc.later, 0600)
+			}
+			putHostFile(t, host, name, tc.person, 0600)
+			if tc.draft == tc.person {
+				if _, err := g.draft.edits.reconcile(t.Context(), []string{name}); err != nil || !g.draft.edits.Outside[name] {
+					t.Fatal("the live save is not marked as the person's", err)
+				}
+			}
+			localFixtureGit(t, host, "commit", "-qm", "person", "--only", name)
+			tip := localFixtureGit(t, host, "rev-parse", "HEAD")
+			if err := g.ParkWorker(); err != nil {
+				t.Fatal(err)
+			}
+			before := localFixtureGit(t, work, "rev-parse", "HEAD")
+			g, err = open(tip)
+			if tc.held {
+				if parked := new(ParkedWork); !errors.As(err, &parked) || localFixtureGit(t, work, "rev-parse", "HEAD") != before {
+					t.Fatalf("moved a file that cannot be joined: %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer g.Close()
+			body, err := os.ReadFile(filepath.Join(work, name))
+			if err != nil || string(body) != tc.file {
+				t.Errorf("file = %q (%v), want %q", body, err, tc.file)
+			}
+			if got := localFixtureGit(t, work, "show", ":"+name) + "\n"; got != tc.index {
+				t.Errorf("staged = %q, want %q", got, tc.index)
+			}
+			if info, err := os.Stat(filepath.Join(work, name)); err != nil || info.Mode().Perm() != 0600 {
+				t.Error("permissions changed", err)
+			}
+			if localFixtureGit(t, work, "rev-parse", "HEAD") != tip || len(marked(g)) == 0 == tc.marked {
+				t.Fatal("the draft is not on the project's commit, or its conflicts are not known")
+			}
+			// The task's next commit is published on top of the person's.
+			putHostFile(t, work, name, both+"done\n", 0600)
+			localFixtureGit(t, work, "commit", "-qm", "task", "--only", name)
+			if err := g.PublishLocalWorker(t.Context(), localFixtureGit(t, work, "rev-parse", "HEAD")); err != nil {
+				t.Fatal(err)
+			}
+			if got := localFixtureGit(t, host, "show", "HEAD:"+name) + "\n"; got != both+"done\n" || localFixtureGit(t, host, "rev-parse", "HEAD^") != tip {
+				t.Fatalf("published %q", got)
+			}
+			assertSource(t, host, name, both+"done\n")
 		})
 	}
 }

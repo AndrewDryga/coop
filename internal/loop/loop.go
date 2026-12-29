@@ -1315,12 +1315,17 @@ reviewAgain:
 			// An explicit controller restart is a new operator inspection boundary.
 			baselineKey := filepath.Join(assigned.Root, assigned.Item.ID)
 			var replayed string // the task's own undone commit, until its changes are published
+			markedFiles := func() (marked, special []string) { return nil, nil }
 			if worker.localWorker() {
+				markedFiles = worker.gate.MarkedFiles()
 				var moved bool
 				if replayed, moved = worker.gate.ReplayedCommit(); moved {
 					// The checkout now starts from another commit, so earlier evidence describes neither side.
 					delete(noChangeBaselines, baselineKey)
 					noteReplay(assigned, replayed, worker.base)
+				}
+				if left, _ := markedFiles(); len(left) > 0 {
+					ui.Note("  Both the project and this task changed %s in the same place. The agent resolves it.", quotedPaths(left))
 				}
 			}
 			noChangeBase, captured := noChangeBaselines[baselineKey]
@@ -1401,6 +1406,9 @@ reviewAgain:
 			if replayed != "" && forkspace.GitOut(workRepo, "rev-parse", "HEAD") == worker.base {
 				iterWork = replayPrompt(replayed, worker.base) + "\n\n" + iterWork
 			}
+			if left, _ := markedFiles(); len(left) > 0 {
+				iterWork = conflictPrompt(left) + "\n\n" + iterWork
+			}
 			if err := worker.integrated(iterHead); err != nil {
 				iterWork = err.Error() + "\n\n" + iterWork
 			}
@@ -1439,6 +1447,9 @@ reviewAgain:
 				ValidateAssignedCompletion: func(claim taskmcp.CompletionClaim) error {
 					completionClaim.Store(nil)
 					refusedNoChange.Store(nil)
+					if err := unresolvedFiles(markedFiles()); err != nil {
+						return err
+					}
 					if worker != nil {
 						head, err := readHead()
 						if err != nil {

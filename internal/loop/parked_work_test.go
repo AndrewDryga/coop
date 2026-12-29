@@ -30,7 +30,8 @@ func TestPersonsCommitMovesTheTasksChanges(t *testing.T) {
 		{name: "during the task", calls: []string{"subject", "subject", "zeta"}, done: true},
 		{name: "stopped after the move", calls: []string{"subject", "subject", "subject", "zeta"}, done: true},
 		{name: "between runs", calls: []string{"subject", "subject", "zeta"}, done: true},
-		{name: "same file", calls: []string{"subject", "zeta"}},
+		{name: "same file", calls: []string{"subject", "subject", "zeta"}, done: true},
+		{name: "same file, deleted", calls: []string{"subject", "zeta"}},
 		{name: "changed after its commit", calls: []string{"subject", "zeta"}},
 		{name: "keeps moving", calls: []string{"subject", "subject", "subject", "subject", "zeta"}},
 	} {
@@ -50,8 +51,12 @@ func TestPersonsCommitMovesTheTasksChanges(t *testing.T) {
 				if tc.name == "same file" {
 					name = "subject.txt"
 				}
-				writeTaskFile(t, filepath.Join(repo, name), "mine\n")
-				git("add", name)
+				if tc.name == "same file, deleted" {
+					git("rm", "-q", "work.txt")
+				} else {
+					writeTaskFile(t, filepath.Join(repo, name), "mine\n")
+					git("add", name)
+				}
 				git("commit", "-qm", "person")
 			}
 			work := func(s box.RunSpec) (int, error) {
@@ -64,9 +69,37 @@ func TestPersonsCommitMovesTheTasksChanges(t *testing.T) {
 					return 1, &box.LaunchRefused{Err: errors.New("too many attempts")}
 				}
 				name := id + ".txt"
+				if tc.name == "same file, deleted" && id == "subject" {
+					name = "work.txt"
+				}
 				if id == "subject" && len(own) > 0 {
 					last := own[len(own)-1]
-					if forkspace.GitOut(s.Repo, "rev-parse", "HEAD") != forkspace.GitOut(repo, "rev-parse", "HEAD") || forkspace.GitOut(s.Repo, "show", ":"+name) != "subject" {
+					if tc.name == "same file" {
+						body, err := os.ReadFile(filepath.Join(s.Repo, name))
+						if err != nil || !strings.HasSuffix(string(body), "\nmine\n=======\nsubject\n>>>>>>> this task\n") {
+							t.Errorf("the agent does not see both versions: %q %v", body, err)
+						}
+						if prompt := strings.Join(s.Cmd, " "); !strings.Contains(prompt, `changed the same lines of "subject.txt"`) {
+							t.Errorf("the prompt does not name the conflict\n%s", prompt)
+						}
+						runWorkerGit(git, s.Repo, "commit", "-qm", "work\n\nCoop-Task: "+id, "--only", "--", name)
+						if refused, text := callTaskTool(t, s.TaskTools, "tasks_complete", map[string]any{"id": id, "unrun_checks": []string{}}); !refused || !strings.Contains(text, "resolve the conflict markers") {
+							t.Errorf("closed with conflict markers: %s", text)
+						}
+						runWorkerGit(git, s.Repo, "reset", "-q", "--soft", "HEAD^")
+						path := filepath.Join(s.Repo, name)
+						if err := errors.Join(os.Remove(path), os.Symlink("work.txt", path)); err != nil {
+							t.Error(err)
+						}
+						if refused, text := callTaskTool(t, s.TaskTools, "tasks_complete", map[string]any{"id": id, "unrun_checks": []string{}}); !refused || !strings.Contains(text, `make "subject.txt" an ordinary file again, or delete it`) {
+							t.Errorf("closed with a link in place of the file, or the agent is not told what to do: %s", text)
+						}
+						if err := os.Remove(path); err != nil {
+							t.Error(err)
+						}
+						writeTaskFile(t, path, "subject\n")
+					}
+					if forkspace.GitOut(s.Repo, "rev-parse", "HEAD") != forkspace.GitOut(repo, "rev-parse", "HEAD") || tc.name != "same file" && forkspace.GitOut(s.Repo, "show", ":"+name) != "subject" {
 						t.Error("the task's changes are not staged on the project's commit")
 					}
 					if tc.name != "changed after its commit" {
@@ -154,7 +187,7 @@ func TestPersonsCommitMovesTheTasksChanges(t *testing.T) {
 				}
 			}
 			if tc.done {
-				if forkspace.GitOut(repo, "show", "HEAD:subject.txt") != "subject" || forkspace.GitOut(repo, "show", "HEAD:person1.txt") != "mine" {
+				if forkspace.GitOut(repo, "show", "HEAD:subject.txt") != "subject" || tc.name != "same file" && forkspace.GitOut(repo, "show", "HEAD:person1.txt") != "mine" {
 					t.Error("the project lost the task's change or the person's commit")
 				}
 				return

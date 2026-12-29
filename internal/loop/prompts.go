@@ -29,6 +29,37 @@ func replayPrompt(own, base string) string {
 		"`git show " + own + "` shows the earlier commit and its message."
 }
 
+// conflictPrompt names the files a task's agent must resolve after the project changed the same lines.
+func conflictPrompt(files []string) string {
+	return "The project's new commit and this task changed the same lines of " + quotedPaths(files) +
+		". Conflict markers there show both versions. Resolve each file first: keep what the project changed and make this task's change fit it. " +
+		"co:op does not accept the task while a marker is left."
+}
+
+// unresolvedFiles refuses to close a task over what conflictPrompt asked its agent to resolve. A
+// special file has no text to check, and the project could not take it.
+func unresolvedFiles(marked, special []string) error {
+	if len(marked) > 0 {
+		return fmt.Errorf("resolve the conflict markers in %s, run the checks again and commit the result first", quotedPaths(marked))
+	}
+	if len(special) > 0 {
+		return fmt.Errorf("make %s an ordinary file again, or delete it, then run the checks again and commit the result: co:op cannot bring a link, a folder or a special file to the project in its place", quotedPaths(special))
+	}
+	return nil
+}
+
+func quotedPaths(paths []string) string {
+	quoted := make([]string, min(len(paths), 20))
+	for i := range quoted {
+		quoted[i] = strconv.Quote(paths[i])
+	}
+	list := strings.Join(quoted, ", ")
+	if rest := len(paths) - len(quoted); rest > 0 {
+		list += fmt.Sprintf(" and %d more", rest)
+	}
+	return list
+}
+
 // LoopWorkPrompt and loopSignoffPrompt name the queue dir(s) the iteration works as ABSOLUTE
 // in-box paths (the box's working dir is repo, bind-mounted at its real path). A relative
 // ".agent/tasks" resolves fine for claude/codex (cwd-relative), but agy's read_file takes only an

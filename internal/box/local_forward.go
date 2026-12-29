@@ -1,17 +1,25 @@
 package box
 
 import (
+	"bytes"
+	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/hostsurface"
+	"github.com/AndrewDryga/coop/internal/safefile"
+	"github.com/AndrewDryga/coop/internal/shadowpath"
 )
 
 // ErrUnfinishedDraft is a parked checkout whose agent stopped in the middle of a Git operation.
@@ -141,6 +149,11 @@ func (e *sourceEdits) advanceLocal(ctx context.Context, before, tip string) erro
 		if e.Git[1] != privateBase {
 			e.Git[1] = ""
 		}
+		for _, item := range p.Paths {
+			if item.Marked && !slices.Contains(e.Marked, item.Name) {
+				e.Marked = append(e.Marked, item.Name)
+			}
+		}
 		e.Incoming = &p
 		if err := e.save(); err != nil {
 			return err
@@ -160,16 +173,23 @@ func (e *sourceEdits) advanceLocal(ctx context.Context, before, tip string) erro
 	for _, item := range p.Paths {
 		src, found := readWorkingSource(e.roots[0], item.Name, false)
 		dst, ok := readWorkingSource(e.roots[1], item.Name, false)
-		if !ok || !found || !src.matches(item.After.Sum, item.After.Mode) || staged[hostsurface.Key(item.Name)] {
+		project := item.project()
+		if !ok || !found || !src.matches(project.Sum, project.Mode) || staged[hostsurface.Key(item.Name)] {
 			return ErrHostFilesChanged
 		}
-		if !dst.matches(item.After.Sum, item.After.Mode) {
-			if installed || !dst.matches(item.Before.Sum, item.Before.Mode) {
-				return fmt.Errorf("preserved pending work at %q", item.Name)
-			}
-			if err := e.transfer(ctx, 1, item.Name, src, dst, nil, valid); err != nil {
-				return err
-			}
+		if dst.matches(item.After.Sum, item.After.Mode) {
+			continue
+		}
+		if installed || !dst.matches(item.Before.Sum, item.Before.Mode) {
+			return fmt.Errorf("preserved pending work at %q", item.Name)
+		}
+		if item.Project == nil {
+			err = e.transfer(ctx, 1, item.Name, src, dst, nil, valid)
+		} else {
+			err = e.installMerged(ctx, item, dst)
+		}
+		if err != nil {
+			return err
 		}
 	}
 	if !valid(ctx) {
@@ -207,13 +227,30 @@ func (e *sourceEdits) advanceLocal(ctx context.Context, before, tip string) erro
 		return errors.Join(err, ErrHostFilesChanged)
 	}
 	for _, item := range p.Paths {
-		e.Original[item.Name], e.Common[item.Name] = item.After, item.After
+		// The project's file is exactly its new commit. Nothing in it is an
+		// edit the person has yet to commit.
+		e.Original[item.Name], e.Common[item.Name] = item.project(), item.project()
+		delete(e.Outside, item.Name)
+		delete(e.Outside, hostsurface.Key(item.Name))
 	}
 	maps.Copy(e.Outside, staged)
 	e.Host, e.Incoming = want, nil
 	return e.save()
 }
 
+// gitFile is one file as Git stores it. The zero value is no file.
+type gitFile struct{ Mode, ID string }
+
+func (f gitFile) row(name string, width int) string {
+	if f.ID == "" {
+		return "0 " + strings.Repeat("0", width) + "\t" + name + "\x00"
+	}
+	return f.Mode + " " + f.ID + "\t" + name + "\x00"
+}
+
+// incomingPaths plans how the parked draft takes every file the project changed between its old
+// commit and tip. A file only the project changed is brought over. One that the task changed too is
+// merged, and where both changed the same lines it gets conflict markers for the task's agent.
 func (e *sourceEdits) incomingPaths(ctx context.Context, tip string, staged map[string]bool) (localPublication, error) {
 	host, work := e.roots[0].Name(), e.roots[1].Name()
 	var own string
@@ -239,6 +276,11 @@ func (e *sourceEdits) incomingPaths(ctx context.Context, tip string, staged map[
 	if err != nil {
 		return p, err
 	}
+	// The draft's index as a tree, and what it stages. Only a path that both sides changed needs them.
+	var index string
+	var drafted map[string]gitFile
+	var rows strings.Builder
+	hidden := shadowpath.NewDecider(host)
 	seen := map[string]bool{}
 	budget := sourceFileBudget
 	err = forkspace.VisitTreeDelta(ctx, host, base.Head, tip, func(header, name string) error {
@@ -247,8 +289,11 @@ func (e *sourceEdits) incomingPaths(ctx context.Context, tip string, staged map[
 			return errors.New("invalid incoming paths")
 		}
 		seen[key] = true
-		if staged[key] || private[key] || e.Outside[key] || e.Outside[name] || !e.authority.allows(name) || hasNestedStore(e.roots[0], name) || hasNestedStore(e.roots[1], name) {
+		if staged[key] || !e.authority.allows(name) || hasNestedStore(e.roots[0], name) || hasNestedStore(e.roots[1], name) {
 			return fmt.Errorf("cannot advance the parked task over %q", name)
+		}
+		if skip, err := hidden(name); skip || err != nil {
+			return errors.Join(fmt.Errorf("cannot advance the parked task over %q", name), err)
 		}
 		old, err := checkoutVersion(ctx, work, fields[2], name, strings.TrimPrefix(fields[0], ":"), &budget, false)
 		if err != nil {
@@ -260,18 +305,311 @@ func (e *sourceEdits) incomingPaths(ctx context.Context, tip string, staged map[
 		}
 		src, found := readWorkingSource(e.roots[0], name, false)
 		dst, ok := readWorkingSource(e.roots[1], name, false)
-		common := e.Common[name]
-		if !ok || !found || !dst.matches(common.Sum, common.Mode) || !common.matchesGit(old) || !e.Original[name].matchesGit(old) || !(sourceVersion{src.sha256, src.mode}).matchesGit(next) {
+		if !ok || !found || !workingVersion(src).matchesGit(next) {
 			return fmt.Errorf("preserving changes at %q while resuming the parked task", name)
 		}
 		next.Mode = src.mode
-		p.Paths = append(p.Paths, localPath{Name: name, Before: common, After: next})
+		before, after := treeFile(strings.TrimPrefix(fields[0], ":"), fields[2]), treeFile(fields[1], fields[3])
+		entry := before
+		if private[key] {
+			if drafted == nil {
+				if index, err = forkspace.PrivateIndexTree(ctx, work); err != nil {
+					return err
+				}
+				drafted = map[string]gitFile{}
+				if err := forkspace.VisitTreeDelta(ctx, work, base.Head, index, func(header, name string) error {
+					if fields := strings.Fields(header); len(fields) == 5 {
+						drafted[name] = treeFile(fields[1], fields[3])
+					}
+					return nil
+				}); err != nil {
+					return err
+				}
+			}
+			if entry, ok = drafted[name]; !ok {
+				return fmt.Errorf("cannot advance the parked task over %q", name)
+			}
+		}
+		item := localPath{Name: name, Before: workingVersion(dst), After: next}
+		mine, common := item.Before, e.Common[name]
+		// The draft has the project's version when both are the same file, or when it still has the
+		// version both folders last shared: the project's commit was then made on top of it.
+		if !mine.matchesGit(next) && (mine != common || entry != before && common.matchesGit(old)) {
+			item.Project = &next
+			if after, err = e.mergeIncoming(ctx, &item, dst, before, after, entry, &budget); err != nil {
+				return err
+			}
+		}
+		rows.WriteString(after.row(name, len(tip)))
+		p.Paths = append(p.Paths, item)
 		return nil
 	})
 	if err != nil {
 		return p, err
 	}
+	if index != "" {
+		// The update starts from what the draft staged, not from its commit.
+		tree, err := forkspace.ReplaceTreeEntries(ctx, work, index, []byte(rows.String()))
+		if err != nil {
+			return p, err
+		}
+		p.Staging = &forkspace.ReviewedIndexUpdate{Before: index, After: tree}
+	}
 	return p, p.update().Check(ctx, work)
+}
+
+func treeFile(mode, id string) gitFile {
+	if mode == "000000" {
+		return gitFile{}
+	}
+	return gitFile{mode, id}
+}
+
+// mergeIncoming fills item with the draft's own change to a file on top of the project's, and returns
+// the file's new index entry. The staged and the working version differ when the agent staged part of
+// its work, so each is merged for itself.
+func (e *sourceEdits) mergeIncoming(ctx context.Context, item *localPath, dst hostFileState, before, after, entry gitFile, budget *int) (gitFile, error) {
+	host, work := e.roots[0].Name(), e.roots[1].Name()
+	kept := fmt.Errorf("both the project and the task changed %q", item.Name)
+	if dst.exists && dst.data == nil {
+		return after, kept // too large to join in memory
+	}
+	staged, marked := after, false
+	if entry != before {
+		version, err := checkoutVersion(ctx, work, entry.ID, item.Name, cmp.Or(entry.Mode, "000000"), budget, false)
+		if err != nil {
+			return after, err
+		}
+		if staged, marked, err = mergeFile(ctx, work, before, after, entry); err != nil {
+			return after, err
+		}
+		same := item.Before.matchesGit(version)
+		if marked && !same {
+			return after, kept
+		}
+		if same {
+			if marked && staged.ID == "" {
+				return after, kept
+			}
+			if item.After, err = checkoutVersion(ctx, work, staged.ID, item.Name, cmp.Or(staged.Mode, "000000"), budget, false); err != nil {
+				return after, err
+			}
+			item.Object = staged.ID
+			keepMode(item, dst)
+			if marked {
+				// An unresolved file is never staged.
+				item.Marked, staged = true, after
+			}
+			return staged, nil
+		}
+	}
+	// The working file is merged as the bytes a person sees. Turning them back into what Git stores
+	// is left to the agent's own Git.
+	var files [3]gitFile
+	for i, side := range []struct {
+		repo string
+		file gitFile
+	}{{work, before}, {host, after}} {
+		if side.file.ID == "" {
+			continue
+		}
+		var data bytes.Buffer
+		if err := forkspace.ObserveCheckoutBlob(ctx, side.repo, side.file.ID, item.Name, &data); err != nil {
+			return after, err
+		}
+		id, err := writeObject(ctx, work, "blob", data.Bytes())
+		if err != nil {
+			return after, err
+		}
+		files[i] = gitFile{side.file.Mode, id}
+	}
+	if dst.exists {
+		id, err := writeObject(ctx, work, "blob", dst.data)
+		if err != nil {
+			return after, err
+		}
+		files[2] = gitFile{"100644", id}
+		if dst.mode&0100 != 0 {
+			files[2].Mode = "100755"
+		}
+	}
+	merged, marked, err := mergeFile(ctx, work, files[0], files[1], files[2])
+	if err != nil {
+		return after, err
+	}
+	item.Object, item.Literal, item.Marked = merged.ID, true, marked
+	item.After = sourceVersion{}
+	if merged.ID != "" {
+		var data bytes.Buffer
+		if err := forkspace.ObserveBlob(ctx, work, merged.ID, &data); err != nil {
+			return after, err
+		}
+		sum := sha256.Sum256(data.Bytes())
+		item.After = sourceVersion{hex.EncodeToString(sum[:]), 0644}
+		if merged.Mode == "100755" {
+			item.After.Mode = 0755
+		}
+	}
+	keepMode(item, dst)
+	return staged, nil
+}
+
+// keepMode leaves the permissions of the draft's file alone when only its bytes changed.
+func keepMode(item *localPath, dst hostFileState) {
+	if dst.exists && item.After.Sum != "" && dst.mode&0100 == item.After.Mode&0100 {
+		item.After.Mode = dst.mode
+	}
+}
+
+// These lines start and end every conflict that mergeFile leaves in a file.
+const (
+	mergeMarker    = "<<<<<<< the project's new commit"
+	mergeMarkerEnd = ">>>>>>> this task"
+)
+
+// mergeFile joins two versions of one file. Lines that both changed are left between conflict
+// markers, and marked is set. It fails when markers cannot show the conflict, as in a binary file or
+// one that only one side deleted.
+func mergeFile(ctx context.Context, repo string, before, ours, theirs gitFile) (_ gitFile, marked bool, err error) {
+	switch {
+	case theirs == before || theirs == ours:
+		return ours, false, nil
+	case ours == before:
+		return theirs, false, nil
+	}
+	// The trees hold one file under a neutral name, so no attributes apply to the merge.
+	var trees [3]string
+	for i, file := range []gitFile{before, ours, theirs} {
+		var tree []byte
+		if file.ID != "" {
+			id, err := hex.DecodeString(file.ID)
+			if err != nil {
+				return gitFile{}, false, err
+			}
+			tree = append([]byte(file.Mode+" file\x00"), id...)
+		}
+		if trees[i], err = writeObject(ctx, repo, "tree", tree); err != nil {
+			return gitFile{}, false, err
+		}
+	}
+	commits, err := mergeCommits(ctx, repo, trees)
+	if err != nil {
+		return gitFile{}, false, err
+	}
+	tree, conflict, err := forkspace.MergeTrees(ctx, repo, commits[1], commits[2])
+	if err != nil {
+		return gitFile{}, false, err
+	}
+	out, err := forkspace.ObserveGit(ctx, repo, "ls-tree", "-z", tree)
+	if err != nil {
+		return gitFile{}, false, err
+	}
+	var merged gitFile
+	for row := range strings.SplitSeq(string(out), "\x00") {
+		header, name, _ := strings.Cut(row, "\t")
+		if fields := strings.Fields(header); name == "file" && len(fields) == 3 {
+			merged = gitFile{fields[0], fields[2]}
+		}
+	}
+	if conflict == "" {
+		return merged, false, nil
+	}
+	unmarked := errors.New("the project and the task changed one file in ways co:op cannot join")
+	if merged.ID == "" {
+		return gitFile{}, false, unmarked
+	}
+	var data bytes.Buffer
+	if err := forkspace.ObserveBlob(ctx, repo, merged.ID, &data); err != nil {
+		return gitFile{}, false, err
+	}
+	// Git labels the two sides with the commits made above. The file's own text can hold markers
+	// from another merge, as a test fixture does, and those stay as they are.
+	label := regexp.MustCompile(`(?m)^(?:<<<<<<< ` + commits[1] + `|>>>>>>> ` + commits[2] + `)`)
+	text := label.ReplaceAllFunc(data.Bytes(), func(label []byte) []byte {
+		if label[0] == '<' {
+			return []byte(mergeMarker)
+		}
+		return []byte(mergeMarkerEnd)
+	})
+	if !hasMergeMarker(text) {
+		return gitFile{}, false, unmarked
+	}
+	merged.ID, err = writeObject(ctx, repo, "blob", text)
+	return merged, true, err
+}
+
+func hasMergeMarker(text []byte) bool {
+	return slices.ContainsFunc([]string{mergeMarker, mergeMarkerEnd}, func(marker string) bool {
+		return bytes.HasPrefix(text, []byte(marker)) || bytes.Contains(text, []byte("\n"+marker))
+	})
+}
+
+// MarkedFiles returns a check that names the files where following the project left conflict markers
+// that nobody has resolved yet. It names a file that became a link, a folder or another special file
+// separately: that is no conflict, but co:op cannot bring it to the project. The check may run while
+// a box uses the checkout.
+func (g *GateCheckout) MarkedFiles() func() (marked, special []string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.draft == nil || g.draft.edits == nil {
+		return func() ([]string, []string) { return nil, nil }
+	}
+	dir, names := g.dir, slices.Clone(g.draft.edits.Marked)
+	return func() (marked, special []string) {
+		if len(names) == 0 {
+			return nil, nil
+		}
+		root, err := safefile.OpenRoot(dir)
+		if err != nil {
+			return names, nil
+		}
+		defer root.Close()
+		for _, name := range names {
+			var text bytes.Buffer
+			if _, err := copySourceLimited(root, name, &text, sourceFileBudget); err != nil {
+				special = append(special, name)
+			} else if hasMergeMarker(text.Bytes()) {
+				marked = append(marked, name)
+			}
+		}
+		return marked, special
+	}
+}
+
+// project is the project's version of an incoming file.
+func (item localPath) project() sourceVersion {
+	if item.Project != nil {
+		return *item.Project
+	}
+	return item.After
+}
+
+// installMerged writes a file that holds both the project's change and the task's.
+func (e *sourceEdits) installMerged(ctx context.Context, item localPath, dst hostFileState) error {
+	root := e.roots[1]
+	if item.After.Sum == "" {
+		dir, _, err := openParentAt(root, item.Name, false)
+		if err != nil {
+			return err
+		}
+		defer dir.Close()
+		return removeReviewed(e.stage, dir, item.Name, dst.sha256, dst.mode)
+	}
+	var data bytes.Buffer
+	var err error
+	if item.Literal {
+		err = forkspace.ObserveBlob(ctx, root.Name(), item.Object, &data)
+	} else {
+		err = forkspace.ObserveCheckoutBlob(ctx, root.Name(), item.Object, item.Name, &data)
+	}
+	if err != nil {
+		return err
+	}
+	if sum := sha256.Sum256(data.Bytes()); hex.EncodeToString(sum[:]) != item.After.Sum {
+		return fmt.Errorf("the merged version of %q changed", item.Name)
+	}
+	return replaceFileAt(root, e.stage, nil, item.Name, data.Bytes(), item.After.Mode,
+		hostFileInstall{create: !dst.exists, expected: dst.sha256, expectedMode: dst.mode})
 }
 
 // checkOwnCommits refuses to undo the draft's commits when that would lose part of them: they must

@@ -123,12 +123,14 @@ preceded the session.
   only for one without. `advanceLocal` follows along a descendant, undoes the
   task's own commits and stages them for the agent to check and commit
   again (`Replayed`), since a loop never lands work checked only on the old
-  base. It moves whole files, no merge. `replayLocal` goes only over
+  base. It merges a file both sides changed by itself and leaves conflict
+  markers for its agent, where a session holds. `replayLocal` goes only over
   receipted loop tasks. Queued as
   `2026-12-28-the-loop-sets-a-task-aside-when-a-person-or-an-e`.
 
 ## Changelog
 
+- 2026-12-28 — `advanceLocal` now merges files that both sides changed.
 - 2026-12-28 — The loop's `advanceLocal` now moves a draft with its own commits too.
 - 2026-12-28 — Review fixes: uncommitted private edits hold, a plan is given up instead of locking, `.gitattributes` in session commits holds.
 - 2026-12-28 — Reopening after a published update follows too (owner report: a message to a task's agent was not sent).

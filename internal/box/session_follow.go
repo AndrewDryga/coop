@@ -592,7 +592,7 @@ func replayOnto(ctx context.Context, repo, onto, parent, original string) (strin
 	}
 	// The original is unsigned. Keep both identities and the whole
 	// message, including a task binding. Host signing follows publication.
-	return writeCommit(ctx, repo, fmt.Appendf(nil, "tree %s\nparent %s\n%s\n%s\n\n%s", tree, onto, lines[2], lines[3], body))
+	return writeObject(ctx, repo, "commit", fmt.Appendf(nil, "tree %s\nparent %s\n%s\n%s\n\n%s", tree, onto, lines[2], lines[3], body))
 }
 
 func treeOf(ctx context.Context, repo, id string) (string, error) {
@@ -604,8 +604,8 @@ func treeOf(ctx context.Context, repo, id string) (string, error) {
 	return tree, nil
 }
 
-func writeCommit(ctx context.Context, repo string, object []byte) (string, error) {
-	cmd := forkspace.GitRefCommand(ctx, repo, "hash-object", "-w", "-t", "commit", "--stdin")
+func writeObject(ctx context.Context, repo, kind string, object []byte) (string, error) {
+	cmd := forkspace.GitRefCommand(ctx, repo, "hash-object", "-w", "-t", kind, "--stdin")
 	cmd.Stdin = bytes.NewReader(object)
 	out, err := cmd.Output()
 	id := strings.TrimSpace(string(out))
@@ -616,8 +616,8 @@ func writeCommit(ctx context.Context, repo string, object []byte) (string, error
 }
 
 // mergeTrees is a three-way merge of trees with base as the exact common
-// ancestor. It names one conflicting path instead of a tree when both
-// sides changed the same lines.
+// ancestor. When both sides changed the same lines it also names one
+// conflicting path: see forkspace.MergeTrees.
 func mergeTrees(ctx context.Context, repo, base, ours, theirs string) (tree, conflict string, err error) {
 	var ids [3]string
 	for i, id := range []string{base, ours, theirs} {
@@ -631,22 +631,29 @@ func mergeTrees(ctx context.Context, repo, base, ours, theirs string) (tree, con
 	case ids[0] == ids[1]:
 		return ids[2], "", nil
 	}
-	// Git picks the merge base from history. Give it three commits whose
-	// only history is the base we mean: the real ones mislead it when the
-	// project branch was reset or signed again.
+	commits, err := mergeCommits(ctx, repo, ids)
+	if err != nil {
+		return "", "", err
+	}
+	return forkspace.MergeTrees(ctx, repo, commits[1], commits[2])
+}
+
+// mergeCommits wraps the trees of a merge, its base first, in commits. Git
+// picks the merge base from history, so these have only the base we mean: the
+// real ones mislead it when the project branch was reset or signed again.
+func mergeCommits(ctx context.Context, repo string, trees [3]string) (commits [3]string, err error) {
 	const who = "co:op <checkout@localhost> 0 +0000"
-	var commits [3]string
-	for i, id := range ids {
+	for i, id := range trees {
 		parent := ""
 		if i > 0 {
 			parent = "parent " + commits[0] + "\n"
 		}
-		commits[i], err = writeCommit(ctx, repo, fmt.Appendf(nil, "tree %s\n%sauthor %s\ncommitter %s\n\nfollow\n", id, parent, who, who))
+		commits[i], err = writeObject(ctx, repo, "commit", fmt.Appendf(nil, "tree %s\n%sauthor %s\ncommitter %s\n\nfollow\n", id, parent, who, who))
 		if err != nil {
-			return "", "", err
+			return commits, err
 		}
 	}
-	return forkspace.MergeTrees(ctx, repo, commits[1], commits[2])
+	return commits, nil
 }
 
 // holdFollow suppresses automatic retries of a follow that cannot finish

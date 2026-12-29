@@ -236,7 +236,8 @@ type saveRecord struct {
 	// advance the last shared version.
 	Original map[string]sourceVersion
 	Outside  map[string]bool
-	Replayed string `json:",omitempty"` // see GateCheckout.ReplayedCommit
+	Replayed string   `json:",omitempty"` // see GateCheckout.ReplayedCommit
+	Marked   []string `json:",omitempty"` // see GateCheckout.MarkedFiles
 	// The last name both folders list for a file whose spelling is no
 	// longer its key in Common. See sharedName.
 	Respelled map[string]string `json:",omitempty"`
