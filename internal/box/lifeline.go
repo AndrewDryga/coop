@@ -31,7 +31,7 @@ func EnableLifeline() { lifelineExecutable = os.Executable }
 // lifelineWaits bounds what a lifeline does once its coop is gone, so it never outlives the run by
 // more than seconds.
 type lifelineWaits struct {
-	owner time.Duration // for the kernel to show the owner gone: an unreaped coop still looks alive
+	owner time.Duration // for the kernel to show the owner gone: its pipe closes before it has exited
 	late  time.Duration // before the second removal, which takes a box a runtime client still created
 	total time.Duration // for all of the removal
 }

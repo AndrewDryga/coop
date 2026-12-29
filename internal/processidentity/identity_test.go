@@ -2,12 +2,15 @@ package processidentity
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/AndrewDryga/coop/internal/testutil/wait"
 )
 
 // Every process starts after its host boots, this test's included. A boot time that read as now or
@@ -53,7 +56,8 @@ func TestInspectEveryInputClass(t *testing.T) {
 		answers []error // what kill(pid, 0) returns, call by call
 		current string  // the start token the kernel reads for pid now
 		want    State
-		asked   int // kill(pid, 0) calls Inspect makes
+		exited  bool // the kernel shows the pid as a zombie
+		asked   int  // kill(pid, 0) calls Inspect makes
 	}{
 		{name: "pid 1", pid: 1, token: native, answers: []error{nil}, current: native, want: Unknown},
 		{name: "pid 0", pid: 0, token: native, answers: []error{nil}, current: native, want: Unknown},
@@ -73,6 +77,8 @@ func TestInspectEveryInputClass(t *testing.T) {
 		{name: "start token unreadable, then kill refused", pid: 4242, token: native, answers: []error{nil, refused}, want: Unknown, asked: 2},
 		{name: "pid reused", pid: 4242, token: native, answers: []error{nil}, current: native + "0", want: Mismatch, asked: 1},
 		{name: "same process", pid: 4242, token: native, answers: []error{nil}, current: native, want: Match, asked: 1},
+		{name: "same process, an unreaped zombie", pid: 4242, token: native, answers: []error{nil}, current: native, exited: true, want: Gone, asked: 1},
+		{name: "pid reused by a process that is now a zombie", pid: 4242, token: native, answers: []error{nil}, current: native + "0", exited: true, want: Mismatch, asked: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			asked := 0
@@ -91,11 +97,34 @@ func TestInspectEveryInputClass(t *testing.T) {
 					return tc.current
 				},
 				Namespace: func() (string, bool) { return "pid:[7]", true }, // the one native names on Linux
+				Exited:    func(int) bool { return tc.exited },
 			}
 			if got := kernel.Inspect(tc.pid, tc.token); got != tc.want || asked != tc.asked {
 				t.Fatalf("Inspect(%d, %q) = %v after %d kill calls, want %v after %d", tc.pid, tc.token, got, asked, tc.want, tc.asked)
 			}
 		})
+	}
+}
+
+// A killed process stays a zombie until its parent reaps it, and a parent that never does would keep
+// every record that names it for good.
+func TestAKilledProcessNobodyReapedIsGone(t *testing.T) {
+	cmd := exec.Command("sleep", "60")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+	pid := cmd.Process.Pid
+	token := StartToken(pid)
+	if got := Inspect(pid, token); got != Match {
+		t.Fatalf("a running child reads as %v, want match", got)
+	}
+	if err := cmd.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	wait.For(t, "the killed child reading as gone", func() bool { return Inspect(pid, token) == Gone })
+	if StartToken(pid) != token {
+		t.Fatal("the child was reaped, so this proved nothing about a zombie")
 	}
 }
 

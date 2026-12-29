@@ -2,9 +2,11 @@ package forkspace
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -12,6 +14,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/AndrewDryga/coop/internal/testutil/wait"
 )
 
 func TestServiceLaunchWaitsForSandboxMountWindow(t *testing.T) {
@@ -132,6 +136,45 @@ func TestExecutionRegistryTracksAllBoundIdentityAndExactCleanup(t *testing.T) {
 	if got, problems := Executions(repo); len(got) != 0 || len(problems) != 0 {
 		t.Fatalf("after cleanup = %#v, problems=%v", got, problems)
 	}
+}
+
+// A client killed by a parent that never reaps it (an agent's command timeout) keeps its pid as a
+// zombie. Its run must not stay listed as running.
+func TestARunWhoseKilledClientNobodyReapedIsNotRunning(t *testing.T) {
+	t.Setenv(TestExecutionRegistryRootEnv, t.TempDir())
+	repo := t.TempDir()
+	record, err := BeginExecution(repo, ExecutionSpec{Kind: ExecutionInteractive, Role: ExecutionRoleSandbox, Workspace: repo, SourceID: "run-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := exec.Command("sleep", "60")
+	if err := client.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = client.Process.Kill(); _ = client.Wait() })
+	record.PID, record.Token = client.Process.Pid, ReadProcStartToken(client.Process.Pid)
+	data, err := json.Marshal(record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(executionDir(repo), record.ID+".json"), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	running := func() bool {
+		t.Helper()
+		got, problems := Executions(repo)
+		if len(problems) != 0 || len(got) != 1 {
+			t.Fatalf("executions = %+v, problems = %v", got, problems)
+		}
+		return got[0].Running
+	}
+	if !running() {
+		t.Fatal("a live client's run reads as not running")
+	}
+	if err := client.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	wait.For(t, "the killed client's run reading as not running", func() bool { return !running() })
 }
 
 func TestForkExecutionReservationSerializesMutationAndWarmDoesNotCountActive(t *testing.T) {

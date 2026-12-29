@@ -133,6 +133,9 @@ type Kernel struct {
 	StartToken func(pid int) string
 	// Namespace is PIDNamespace when nil.
 	Namespace func() (string, bool)
+	// Exited reports a pid that is only a zombie: the process ended and nothing has reaped it. The
+	// platform's own answer when nil; false whenever the kernel cannot say.
+	Exited func(pid int) bool
 }
 
 // Inspect answers as the package's Inspect does, asking k. A pid of 1 or below names no process a
@@ -178,6 +181,15 @@ func (k Kernel) Inspect(pid int, token string) State {
 	}
 	if identity, _ := kernelIdentity(current); identity != recorded {
 		return Mismatch
+	}
+	// A killed process whose parent never reaps it keeps its pid and start token for as long as that
+	// parent lives, but it runs nothing and holds no files. It is as gone as a reaped one.
+	exited := k.Exited
+	if exited == nil {
+		exited = platformExited
+	}
+	if exited(pid) {
+		return Gone
 	}
 	return Match
 }

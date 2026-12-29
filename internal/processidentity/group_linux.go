@@ -35,15 +35,32 @@ func platformGroupRuns(pgid int) bool {
 			continue
 		}
 		seen = true
-		if state != 'Z' && state != 'X' {
-			return true
-		}
-		// A leader whose main thread exited reads Z while its other threads still run.
-		if tasks, err := os.ReadDir(filepath.Join(dir, "task")); err == nil && len(tasks) > 1 {
+		if !exitedState(state, dir) {
 			return true
 		}
 	}
 	return !seen
+}
+
+// platformExited reports a zombie. What /proc cannot answer counts as running.
+func platformExited(pid int) bool {
+	dir := filepath.Join("/proc", strconv.Itoa(pid))
+	stat, err := os.ReadFile(filepath.Join(dir, "stat"))
+	if err != nil {
+		return false
+	}
+	state, _, ok := procStatStateAndGroup(stat)
+	return ok && exitedState(state, dir)
+}
+
+// exitedState reports whether the process of the /proc folder dir, in state, has no thread left. A
+// leader whose main thread exited reads Z while its other threads still run.
+func exitedState(state byte, dir string) bool {
+	if state != 'Z' && state != 'X' {
+		return false
+	}
+	tasks, err := os.ReadDir(filepath.Join(dir, "task"))
+	return err != nil || len(tasks) <= 1
 }
 
 // procStatStateAndGroup reads the state (field 3) and process group (field 5) of /proc/<pid>/stat.

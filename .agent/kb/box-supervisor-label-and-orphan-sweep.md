@@ -22,8 +22,8 @@ this box" with the label below, by the same proof and the same exact-label remov
   (deferred, runs after every teardown) writes `quit`; a filtered launch writes `network <run id>`
   as soon as `CreateExecution` returns, before the gateway pair exists. EOF without `quit` = the
   coop died. It then polls
-  up to 5 s for `supervisorProvablyDead` on the box label (an unreaped zombie still looks alive:
-  it fails closed and exits), removes `coop=box`/`coop=broker` with that exact label twice, 2 s apart
+  up to 5 s for `supervisorProvablyDead` on the box label (the pipe closes before the
+  coop has exited; an unreaped zombie counts as gone, since `processidentity.Inspect` reads one as `Gone`), removes `coop=box`/`coop=broker` with that exact label twice, 2 s apart
   (the orphaned `docker run` client can still create the box after coop died), reaps services
   narrowed to the services' own label (`reapOrphanServices(..., only)`: an ACP child's services name
   its supervisor, which may live), and `RecoverNetworkRuns(runID)` for the gateway pair. Last, when
@@ -332,6 +332,8 @@ Traps:
   point at a fresh temp root.
 
 ## Changelog
+- 2026-12-28 — a zombie supervisor is provably dead: a client killed by a parent that never reaps it kept
+  its run listed as running and its boxes unswept for as long as that parent lived.
 - 2026-12-28 — `coop-filtered-services-*` names its owner: a filtered launch reads it long after it
   wrote it. One without a record, from an older coop, still goes by age (reapOrphanEntries).
 

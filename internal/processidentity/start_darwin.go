@@ -22,6 +22,13 @@ func platformStartToken(pid int) string {
 	return fmt.Sprintf("%s%d:%d", platformTokenPrefix, start.Sec, start.Usec)
 }
 
+// platformExited reports a zombie: sys/proc.h's SZOMB, which unix does not name.
+func platformExited(pid int) bool {
+	const zombie = 5
+	kp, err := unix.SysctlKinfoProc("kern.proc.pid", pid)
+	return err == nil && int(kp.Proc.P_pid) == pid && kp.Proc.P_stat == zombie
+}
+
 // macOS has no PID namespaces: every process on the host sees the same pids.
 func platformPIDNamespace() (string, bool) { return "", true }
 

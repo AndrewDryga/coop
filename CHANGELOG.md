@@ -4,6 +4,7 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- **Drop a killed run from `coop status`.** When a program killed a `coop` client and never collected its exit, `coop status` kept listing the run until `coop stop`. Such a run now leaves the list by itself, and its boxes and services are cleaned up.
 - **Keep the dev server's link.** In a project with a `serve.command`, only the box of `coop up --serve` takes the project's stable host ports. A `coop run` or `coop claude` box that started first used to take them, and the dev server then had no link. Such a box now publishes on free ports of its own and prints those links.
 - **Find the dev server's address from a program.** `coop status --json` says which `serve_ports` a running box publishes. `coop help up` shows how to read them.
 - **Choose the box's timezone.** A `TZ` under `box.env` in `.agent/project.yaml`, or in `agents/env`, now wins over the timezone of your computer. co:op reads a usage limit's reset time in the same timezone. Without a `TZ`, a box still uses your computer's timezone.
