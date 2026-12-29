@@ -100,8 +100,10 @@ func interruptedPointersRefusal(repo, name string, move forkspace.MergeCheckout)
 	return refusal
 }
 
-// removeUntrackedRow is the command that removes files, which are paths in repo, from any folder. For too
-// many to name it lists what the merge adds, which can include files that hold something else by now.
+// removeUntrackedRow is the command that removes files, which are paths in repo, from any folder. It is
+// Git's, since a box can turn a folder on the way into a link by the time the person runs it: rm would
+// follow that out of the project. For too many to name it lists what the merge adds, which can include
+// files that hold something else by now.
 func removeUntrackedRow(repo string, move forkspace.MergeCheckout, files []string) [2]string {
 	root, ok := ui.ShellWord(repo)
 	list := [2]string{"Remove the untracked ones of these files in " + ui.SafeInline(repo) + ":",
@@ -109,12 +111,7 @@ func removeUntrackedRow(repo string, move forkspace.MergeCheckout, files []strin
 	if !ok {
 		return list
 	}
-	const command = "rm --"
-	row := filesRow("Remove those untracked files:", command, files, list)
-	if strings.HasPrefix(row[1], command) {
-		row[1] = "(cd " + root + " && " + row[1] + ")"
-	}
-	return row
+	return filesRow("Remove those untracked files:", "git -C "+root+" --literal-pathspecs clean -f --", files, list)
 }
 
 // interruptedFiles are the files of a project that finishing an interrupted move would write over.

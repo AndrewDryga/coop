@@ -119,7 +119,7 @@ func TestInterruptedMergeOfAReplacedCommitPutsTheFilesBack(t *testing.T) {
 	head := forkspace.GitOut(ws, "rev-parse", "HEAD")
 	writeTaskFile(t, filepath.Join(repo, "mine.txt"), "my edit\n")
 	text := refuse()
-	for _, want := range []string{`since replaced: "a.txt".`, `files back replaces them: "mine.txt".`, "git reset --hard HEAD", "rm -- perf.txt", "coop fork merge perf"} {
+	for _, want := range []string{`since replaced: "a.txt".`, `files back replaces them: "mine.txt".`, "git reset --hard HEAD", "clean -f -- perf.txt", "coop fork merge perf"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("the refusal lacks %q: %s", want, text)
 		}
@@ -134,7 +134,7 @@ func TestInterruptedMergeOfAReplacedCommitPutsTheFilesBack(t *testing.T) {
 	// The printed commands do the same from a subfolder that has a file of the same name.
 	sub := filepath.Join(repo, "sub")
 	writeTaskFile(t, filepath.Join(sub, "perf.txt"), "mine\n")
-	for _, command := range refusedCommands(t, c, "rm --", "git reset") {
+	for _, command := range refusedCommands(t, c, " clean ", "git reset") {
 		shell := exec.Command("sh", "-c", command)
 		shell.Dir = sub
 		if out, err := shell.CombinedOutput(); err != nil {
@@ -142,7 +142,7 @@ func TestInterruptedMergeOfAReplacedCommitPutsTheFilesBack(t *testing.T) {
 		}
 	}
 	if pathExists(filepath.Join(repo, "perf.txt")) || !pathExists(filepath.Join(sub, "perf.txt")) {
-		t.Fatal("the printed rm did not remove the merge's file, and only it")
+		t.Fatal("the printed command did not remove the merge's file, and only it")
 	}
 	if err := os.RemoveAll(sub); err != nil {
 		t.Fatal(err)
@@ -168,6 +168,49 @@ func refusedCommands(t *testing.T, c *Control, words ...string) (commands []stri
 		t.Fatalf("commands with %q = %q", words, commands)
 	}
 	return commands
+}
+
+// A box can put a link in place of a folder after the refusal printed its command, which then deletes
+// nothing behind that link. Names with wildcards mean themselves.
+func TestInterruptedMergeCleanupStaysInTheProject(t *testing.T) {
+	repo := initRepo(t)
+	writeTaskFile(t, filepath.Join(repo, "a.txt"), "old\n")
+	git(t, repo, "add", "-A")
+	git(t, repo, "commit", "-qm", "files")
+	ws := setupMergeFork(t, repo, "perf")
+	for _, dir := range []string{ws, repo} {
+		writeTaskFile(t, filepath.Join(dir, "new/key.txt"), "new\n")
+		writeTaskFile(t, filepath.Join(dir, "names/a*.txt"), "new\n")
+	}
+	mine := filepath.Join(repo, "names/ab.txt")
+	writeTaskFile(t, mine, "mine\n")
+	writeTaskFile(t, filepath.Join(ws, "a.txt"), "first version\n")
+	git(t, ws, "add", "-A")
+	git(t, ws, "commit", "-qm", "change")
+	from, to := forkspace.GitOut(repo, "rev-parse", "HEAD"), forkspace.GitOut(ws, "rev-parse", "HEAD")
+	git(t, repo, "fetch", "-q", ws, "refs/heads/perf:refs/heads/review/perf")
+	if err := forkspace.WriteMergeCheckout(repo, "perf", forkspace.MergeCheckout{From: from, To: to}); err != nil {
+		t.Fatal(err)
+	}
+	writeTaskFile(t, filepath.Join(repo, "a.txt"), "first version\n")
+	git(t, ws, "commit", "-q", "--amend", "-m", "another")
+	command := refusedCommands(t, &Control{cfg: &config.Config{RepoOverride: repo, ConfigDir: t.TempDir()}}, "new/key.txt")[0]
+
+	outside := t.TempDir()
+	writeTaskFile(t, filepath.Join(outside, "key.txt"), "outside\n")
+	if err := os.RemoveAll(filepath.Join(repo, "new")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(repo, "new")); err != nil {
+		t.Fatal(err)
+	}
+	out, _ := exec.Command("sh", "-c", command).CombinedOutput()
+	if !pathExists(filepath.Join(outside, "key.txt")) || !pathExists(mine) {
+		t.Fatalf("%s deleted a file that is not the merge's: %s", command, out)
+	}
+	if pathExists(filepath.Join(repo, "names/a*.txt")) {
+		t.Fatalf("%s left the merge's file: %s", command, out)
+	}
 }
 
 // With too many added files for one command, the refusal gives the command that lists them.
