@@ -84,6 +84,16 @@ func sessionJobSpec(bound session.Session) (workerproto.JobSpec, error) {
 	return job, nil
 }
 
+// sessionBoxNow is the present time in the zone the session's box runs in, where its agent states a
+// usage limit's reset.
+func sessionBoxNow(bound session.Session) time.Time {
+	job, err := sessionJobSpec(bound)
+	if err != nil {
+		return time.Now() // no box starts for such a session
+	}
+	return time.Now().In(box.JobTimezone(job.Environment, job.Runtime))
+}
+
 // sessionHasProjectRuntime is a custody check, not admission: historical documents keep their
 // cleanup path without being decoded through a newer execution contract.
 func sessionHasProjectRuntime(bound session.Session) bool {

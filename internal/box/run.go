@@ -38,6 +38,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/sshagent"
 	"github.com/AndrewDryga/coop/internal/taskchannel"
 	"github.com/AndrewDryga/coop/internal/ui"
+	"github.com/AndrewDryga/coop/internal/workerproto"
 	"golang.org/x/sys/unix"
 )
 
@@ -5517,6 +5518,23 @@ func Timezone(cfg *config.Config, repo string) *time.Location {
 	if !chosen {
 		return time.Local
 	}
+	return namedZone(name)
+}
+
+// JobTimezone is Timezone for a controller job's box, which gets neither agents/env nor box.env: the TZ
+// in the job's own environment, else in its project runtime's, else the host's.
+func JobTimezone(environment map[string]string, runtime *workerproto.JobRuntime) *time.Location {
+	name, chosen := environment["TZ"]
+	if !chosen && runtime != nil {
+		name, chosen = runtime.Environment["TZ"]
+	}
+	if !chosen {
+		return time.Local
+	}
+	return namedZone(name)
+}
+
+func namedZone(name string) *time.Location {
 	zone, err := time.LoadLocation(name)
 	if err != nil {
 		return time.UTC

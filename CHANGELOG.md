@@ -4,6 +4,7 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- **Wait for the right reset time in remote sessions.** When a job sets `TZ`, co:op reads a usage limit's reset time in that timezone. It used your computer's, so the wait could end hours off.
 - **Build every crate that has its own `target` folder.** A crate with its own `[workspace]` table, as `cargo fuzz` writes, or below a `Cargo.toml` that has none, builds into its own `target`. `coop init` and `coop doctor` now list that folder as private too, so `cargo build` there works in a box.
 - **List a tool on several lines of `.tool-versions`.** The box installed only the versions on the first line, also when the lines spelled the tool differently, such as `Node` and `node`. It now installs them all.
 - **See why a box could not restart.** When co:op cannot save or reopen a session's private checkout, the conversation names the cause, such as a project on another branch, a busy fork, an unfinished Git operation or a full disk. In the Mac app, **Try again** starts the box again, and **Show details** lists what co:op printed when it does not know the cause.

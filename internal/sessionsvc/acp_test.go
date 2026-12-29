@@ -294,7 +294,7 @@ func TestMalformedTypedProviderFailureFailsClosed(t *testing.T) {
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			err := sessionACPTerminalFailureError(tc.version, &tc.failure)
+			err := sessionACPTerminalFailureError(tc.version, &tc.failure, time.Now())
 			var failure *sessionACPFailure
 			if !errors.As(err, &failure) || failure.code != sessionACPProtocolError ||
 				failure.detail != "ACP typed provider failure was malformed" {
@@ -306,10 +306,10 @@ func TestMalformedTypedProviderFailureFailsClosed(t *testing.T) {
 	// is ignored and the stop reason stays authoritative, so the answer beside it is kept.
 	warning := valid
 	warning.Severity, warning.Actions = "warning", nil
-	if err := sessionACPTerminalFailureError(sessionACPAirVersion, &warning); err != nil {
+	if err := sessionACPTerminalFailureError(sessionACPAirVersion, &warning, time.Now()); err != nil {
 		t.Fatalf("warning-severity typed failure = %v; want it ignored", err)
 	}
-	if err := sessionACPTerminalFailureError(sessionACPAirVersion, nil); err != nil {
+	if err := sessionACPTerminalFailureError(sessionACPAirVersion, nil, time.Now()); err != nil {
 		t.Fatalf("absent typed failure = %v", err)
 	}
 }

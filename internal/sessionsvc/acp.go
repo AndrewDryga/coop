@@ -2644,8 +2644,9 @@ func sessionACPExitStatus(process *sessionACPProcess, exited bool) string {
 // sessionACPRejection classifies the error an adapter answered a request with. A rate limit is the
 // one rejection a target ladder can act on, so it is not flattened into the generic rejection.
 // Output exhaustion is excluded: the same rung can continue that turn.
-func sessionACPRejection(provider string, raw json.RawMessage) *sessionACPFailure {
-	if hint := ladder.ACPErrorLimitHint(raw, time.Now(), ladder.ACPRateSignals(provider)); hint.Limited && !hint.OutputLimited {
+// A reset time that names no zone is read in now's, the box's.
+func sessionACPRejection(provider string, raw json.RawMessage, now time.Time) *sessionACPFailure {
+	if hint := ladder.ACPErrorLimitHint(raw, now, ladder.ACPRateSignals(provider)); hint.Limited && !hint.OutputLimited {
 		return &sessionACPFailure{
 			code:    sessionACPRateLimited,
 			detail:  "provider rate limited the turn",
@@ -3124,7 +3125,7 @@ func (r *sessionTurnRunner) runACP(
 						return nil, acpFailure(sessionACPProtocolError, "malformed ACP response")
 					}
 					if len(envelope.Error) != 0 && string(envelope.Error) != "null" {
-						return nil, sessionACPRejection(limitProvider, envelope.Error)
+						return nil, sessionACPRejection(limitProvider, envelope.Error, sessionBoxNow(bound))
 					}
 					return json.RawMessage(result), nil
 				}
@@ -3315,6 +3316,7 @@ func (r *sessionTurnRunner) runACP(
 		if failure := sessionACPTerminalFailureError(
 			promptResult.Meta.JetBrains.Air.Version,
 			promptResult.Meta.JetBrains.Air.SessionFailure,
+			sessionBoxNow(bound),
 		); failure != nil {
 			return "", nil, session.Usage{}, "", failure
 		}
@@ -3327,7 +3329,7 @@ func (r *sessionTurnRunner) runACP(
 			if err != nil {
 				return "", nil, session.Usage{}, "", err
 			}
-			return "", nil, session.Usage{}, "", sessionACPRejection(limitProvider, raw)
+			return "", nil, session.Usage{}, "", sessionACPRejection(limitProvider, raw, sessionBoxNow(bound))
 		}
 	case "cancelled":
 		return "", nil, session.Usage{}, "", acpFailure(sessionACPCancelledError, "ACP prompt was cancelled")
@@ -3389,7 +3391,7 @@ type sessionACPTerminalFailure struct {
 	Actions  []string `json:"actions"`
 }
 
-func sessionACPTerminalFailureError(version int, failure *sessionACPTerminalFailure) error {
+func sessionACPTerminalFailureError(version int, failure *sessionACPTerminalFailure, now time.Time) error {
 	if failure == nil {
 		return nil
 	}
@@ -3411,7 +3413,7 @@ func sessionACPTerminalFailureError(version int, failure *sessionACPTerminalFail
 		// Subscription exhaustion can offer account settings instead of retry.
 		// Its typed provider diagnostic still permits the configured fallback;
 		// output exhaustion belongs to the current turn and must never rotate.
-		hint := ladder.DetectLimit(failure.Title, time.Now())
+		hint := ladder.DetectLimit(failure.Title, now)
 		if !hint.OutputLimited && (sessionACPFailureHasAction(failure, "retry") || hint.Limited) {
 			return &sessionACPFailure{
 				code:    sessionACPRateLimited,
