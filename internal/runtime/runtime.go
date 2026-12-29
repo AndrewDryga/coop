@@ -38,11 +38,16 @@ type Runtime struct {
 	appleRefusal                   string // why the status command of an Apple Container failed without a status
 	appleUnsupported               string // why a running Apple Container cannot do what needs a supported one (AppleUnsupported)
 	Name                           string
-	composeEndpoint, composeDaemon string  // frozen local Docker target for one service operation
-	composeVersion                 string  // that daemon's engine version, as it reported it
-	approvedBuild                  bool    // ForApprovedBuild: a project build no person started
-	helperDocker                   *Docker // a helper and its volume on the admitted daemon
+	composeEndpoint, composeDaemon string    // frozen local Docker target for one service operation
+	composeVersion                 string    // that daemon's engine version, as it reported it
+	approvedBuild                  bool      // ForApprovedBuild: a project build no person started
+	helperDocker                   *Docker   // a helper and its volume on the admitted daemon
+	answered                       time.Time // when DetectContext's own probe found the daemon up
 }
+
+// answeredFor is how long the daemon that answered detection counts as up without a second probe:
+// long enough for the command's first check, which follows at once, and no later one.
+const answeredFor = 2 * time.Second
 
 type runtimeKind int
 
@@ -126,6 +131,7 @@ func DetectContext(ctx context.Context, override string) (Runtime, error) {
 		err := docker.EnsureDaemonContext(probe)
 		cancel()
 		if err == nil {
+			docker.answered = time.Now()
 			return docker, nil
 		}
 	}
@@ -219,7 +225,7 @@ func (r Runtime) EnsureDaemonContext(ctx context.Context) error {
 	if r.appleStopped {
 		return errors.New("start Apple Container with 'container system start'")
 	}
-	if r.kind() != runtimeDocker {
+	if r.kind() != runtimeDocker || !r.answered.IsZero() && time.Since(r.answered) < answeredFor {
 		return nil
 	}
 	probeCtx, cancel := context.WithTimeout(ctx, daemonProbeTimeout)

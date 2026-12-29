@@ -1563,6 +1563,47 @@ func TestDetectLeavesTimeForAppleWhileDockerStarts(t *testing.T) {
 	}
 }
 
+// With both runtimes installed, detection asks Docker whether it is up. The command's own check right
+// after does not ask again; one made later does, and says when Docker has stopped since.
+func TestDetectionAnswersTheFirstDaemonCheck(t *testing.T) {
+	dir := t.TempDir()
+	log, down := filepath.Join(dir, "runs.log"), filepath.Join(dir, "down")
+	for name, script := range map[string]string{
+		"docker":    fmt.Sprintf("echo \"$1\" >> %q\n[ ! -e %q ]", log, down),
+		"container": "exit 1",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"+script+"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", dir)
+	rt, err := Detect("")
+	if err != nil || rt.Name != "docker" {
+		t.Fatal(rt, err)
+	}
+	if err := rt.EnsureDaemon(); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(log); err != nil || string(data) != "info\n" {
+		t.Fatalf("docker ran %q, %v; want one info", data, err)
+	}
+	if err := os.WriteFile(down, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rt.answered = rt.answered.Add(-answeredFor)
+	if err := rt.EnsureDaemon(); !errors.Is(err, ErrDaemonUnavailable) {
+		t.Fatalf("a later check of a stopped Docker = %v", err)
+	}
+	// A runtime the person named is not probed by detection, so its first check asks.
+	named, err := Detect("docker")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := named.EnsureDaemon(); !errors.Is(err, ErrDaemonUnavailable) {
+		t.Fatalf("a named, stopped Docker = %v", err)
+	}
+}
+
 func TestLaunchMachine(t *testing.T) {
 	for _, tc := range []struct {
 		line string
