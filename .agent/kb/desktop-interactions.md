@@ -658,7 +658,9 @@ The last day's reader leaves records unopened that were last written before that
 reads them again only after a run started, ended or went on. `RouteChanges` hears routing changes
 from macOS in place of a `/sbin/route` every two seconds. A press or a form runs coop
 through `live::pressed` (`run_coop` for most), never a bare `output()`: it stops a command that hangs at
-`press_limit` and answers like a failed command, so each caller's own error line shows the reason. Measure before changing any of this:
+`press_limit` and answers like a failed command, so each caller's own error line shows the reason. Git has the same: `git::Run::output` for a
+command of the person's (it also keeps the view until git has ended), `live::local_git` for a step
+of a commit, discard or undo, and `git::read` for a read. Measure before changing any of this:
 `COOP_GUI_PERF=<frames>` with `--shot` prints the cost of one frame of that page, and
 `COOP_GUI_FPS=<seconds>` opens a real window behind the others and prints how many times it built
 its page each second (`COOP_GUI_FPS_FRONT=1` makes it the active window). A command that follows
@@ -1566,3 +1568,4 @@ live together in the options menu for leads and Codex helpers.
 - 2026-12-29 — idle polling: the day's runs follow the run list (`day_due`), the route follows `PF_ROUTE` notices, accounts slow down behind another app.
 - 2026-12-29 — `live::pressed` limits the commands of presses and forms; `VisitExecutions` can skip old records.
 - 2026-12-29 — the desktop status watch beats, and a silent one is started again.
+- 2026-12-29 — git commands of presses have limits too: `Run::output`, `live::local_git`.

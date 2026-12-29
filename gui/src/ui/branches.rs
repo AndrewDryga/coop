@@ -48,6 +48,29 @@ pub fn failed_words(op: &BranchOp, output: &str) -> String {
     format!("{tried}: {}.", crate::model::branch_failure(output).trim_end_matches('.'))
 }
 
+/// Runs one branch command in `dir`, and all git printed when it failed. Blocking.
+fn run_op(dir: &str, op: &BranchOp) -> Result<(), String> {
+    let mut run = crate::git::branch_op(dir, op).map_err(|e| e.to_string())?;
+    // git's messages are read for the reason, so they are in English.
+    run.command.env("LC_ALL", "C");
+    let out = run.output().map_err(|e| format!("could not run git: {e}"))?;
+    let all = format!("{}\n{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    if !out.status.success() {
+        return Err(all);
+    }
+    match op {
+        BranchOp::Delete(name) | BranchOp::Destroy(name) => crate::git::forget_reflog(dir, name),
+        // HEAD is carried back only if nothing else moved it meanwhile: say so when it was not.
+        BranchOp::Switch(name) | BranchOp::Create(name) => {
+            let on = crate::git::read(dir, &["symbolic-ref", "--short", "HEAD"]).unwrap_or_default();
+            if on.trim() != name {
+                return Err(crate::git::HEAD_MOVED.to_string());
+            }
+        }
+    }
+    Ok(())
+}
+
 impl Shell {
     /// Opens or closes a project's branch menu, and reads its branches as it opens.
     pub fn toggle_branch_menu(&mut self, project: &str, cx: &mut Context<Self>) {
@@ -165,28 +188,7 @@ impl Shell {
             let (at, ran) = (dir.clone(), op.clone());
             let result = cx
                 .background_executor()
-                .spawn(async move {
-                    let mut run = crate::git::branch_op(&at, &ran).map_err(|e| e.to_string())?;
-                    // git's messages are read for the reason, so they are in English.
-                    let out = run.command.env("LC_ALL", "C").stdin(std::process::Stdio::null()).output().map_err(|e| format!("could not run git: {e}"))?;
-                    // The view carries HEAD back as it goes.
-                    drop(run);
-                    let all = format!("{}\n{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-                    if !out.status.success() {
-                        return Err(all);
-                    }
-                    match &ran {
-                        BranchOp::Delete(name) | BranchOp::Destroy(name) => crate::git::forget_reflog(&at, name),
-                        // HEAD is carried back only if nothing else moved it meanwhile: say so when it was not.
-                        BranchOp::Switch(name) | BranchOp::Create(name) => {
-                            let on = crate::git::read(&at, &["symbolic-ref", "--short", "HEAD"]).unwrap_or_default();
-                            if on.trim() != name {
-                                return Err(crate::git::HEAD_MOVED.to_string());
-                            }
-                        }
-                    }
-                    Ok(())
-                })
+                .spawn(async move { run_op(&at, &ran) })
                 .await;
             shared.poke.store(true, Ordering::Relaxed);
             let _ = this.update(cx, |this, cx| {
@@ -245,6 +247,49 @@ impl Shell {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A switch that waits for ever, here for a person's own ignore file that is a pipe no one
+    /// writes, ends with the reason, and the checkout stays on its branch with nothing locked.
+    #[test]
+    fn a_branch_command_that_hangs_is_stopped_and_says_so() {
+        let dir = std::env::temp_dir().join(format!("coop gui switch é {}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let git = |args: &[&str]| {
+            let out = std::process::Command::new("git")
+                .args(["-c", "user.name=T", "-c", "user.email=t@example.com"])
+                .args(args)
+                .current_dir(&dir)
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
+            String::from_utf8(out.stdout).unwrap().trim().to_string()
+        };
+        git(&["init", "-q", "-b", "main"]);
+        std::fs::write(dir.join("a.txt"), "one\n").unwrap();
+        git(&["add", "."]);
+        git(&["commit", "-q", "-m", "First"]);
+        git(&["switch", "-q", "-c", "topic"]);
+        std::fs::write(dir.join("b.txt"), "two\n").unwrap();
+        git(&["add", "."]);
+        git(&["commit", "-q", "-m", "Second"]);
+        git(&["switch", "-q", "main"]);
+        let pipe = dir.join(".git/ignore pipe");
+        let name = std::ffi::CString::new(pipe.to_string_lossy().as_bytes()).unwrap();
+        // SAFETY: mkfifo reads the path it is given and nothing else.
+        assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+        crate::git::tests::person_over_ssh("hung-switch", &format!("[core]\n\texcludesFile = \"{}\"\n", pipe.display()));
+        let asked = std::time::Instant::now();
+        let op = BranchOp::Switch("topic".into());
+        let why = failed_words(&op, &run_op(&dir.to_string_lossy(), &op).unwrap_err());
+        assert!(asked.elapsed().as_secs() < 25, "the menu waited for a git that hung");
+        assert!(why.starts_with("Could not switch to topic: Git did not finish in "), "{why}");
+        assert_eq!(git(&["symbolic-ref", "--short", "HEAD"]), "main");
+        assert!(!dir.join(".git/index.lock").exists());
+        git(&["switch", "-q", "topic"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn a_new_branch_name_is_checked_before_git_sees_it() {

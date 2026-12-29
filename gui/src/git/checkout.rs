@@ -232,8 +232,8 @@ pub fn simulated_read(paths: &[String]) -> Snapshot {
     snapshot
 }
 
-fn output(mut cmd: Command) -> Result<Vec<u8>> {
-    let out = cmd.stdin(Stdio::null()).output()?;
+fn output(cmd: Command) -> Result<Vec<u8>> {
+    let out = crate::live::local_git(cmd, None)?;
     ensure!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr).trim().chars().take(500).collect::<String>());
     Ok(out.stdout)
 }
@@ -780,11 +780,8 @@ fn rewind(view: &OpView, tip: &str, update: &str) -> Result<()> {
     let result = (|| -> Result<()> {
         writeln!(backup, "{tip}")?;
         drop(backup);
-        let mut child = local(view, &["update-ref", "--no-deref", "--stdin", "-z"]).stdin(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
-        let sent = child.stdin.take().unwrap().write_all(update.as_bytes());
-        let out = child.wait_with_output()?;
+        let out = crate::live::local_git(local(view, &["update-ref", "--no-deref", "--stdin", "-z"]), Some(update.as_bytes()))?;
         ensure!(out.status.success(), "Could not uncommit. The branch or its upstream changed or is busy.");
-        sent?;
         fs::rename(&lock, git.join("ORIG_HEAD"))
             .with_context(|| format!("Uncommitted, but Git could not save ORIG_HEAD. The previous tip was {tip}."))
     })();

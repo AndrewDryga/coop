@@ -1162,6 +1162,19 @@ fn local_changes_are_literal_selected_and_checked_again_before_writing() {
     assert_eq!(std::fs::read(repo.join(".git/index")).unwrap(), before);
     assert!(!repo.join(".git/index.lock").exists());
     assert_eq!(std::fs::read_to_string(repo.join("edit")).unwrap(), "working\n");
+    // A signing program that waits for ever, here for a key that is a pipe no one writes, is given up on.
+    let pipe = std::ffi::CString::new(key.to_string_lossy().as_bytes()).unwrap();
+    // SAFETY: mkfifo reads the path it is given and nothing else.
+    assert_eq!(unsafe { libc::mkfifo(pipe.as_ptr(), 0o600) }, 0);
+    let asked = std::time::Instant::now();
+    let error = commit().err().expect("a signing program that hangs must stop the commit");
+    assert!(format!("{error:#}").contains("Git did not finish in "), "{error:#}");
+    assert!(asked.elapsed().as_secs() < 45);
+    assert_eq!(s.ok(&repo, &["rev-parse", "HEAD"]), head);
+    assert!(!repo.join(".git/index.lock").exists());
+    // Lets the signing program itself end.
+    drop(std::fs::File::options().read(true).write(true).open(&key).unwrap());
+    std::fs::remove_file(&key).unwrap();
     std::fs::rename(&hidden, &key).unwrap();
     commit().unwrap();
     assert!(s.take().is_empty());

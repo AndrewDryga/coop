@@ -664,7 +664,7 @@ pub(crate) fn capped_output(mut cmd: Command, limit: Duration, max: u64) -> std:
             if started.elapsed() >= limit {
                 break;
             }
-            std::thread::sleep(Duration::from_millis(5));
+            std::thread::sleep(Duration::from_millis(1));
         }
     }
     let _ = child.kill();
@@ -965,7 +965,7 @@ pub fn reader(dir: &str, args: &[&str]) -> std::io::Result<Command> {
 
 /// What a reader prints, when it succeeds.
 pub fn read(dir: &str, args: &[&str]) -> Option<String> {
-    let out = reader(dir, args).ok()?.stderr(Stdio::null()).output().ok()?;
+    let out = output_within(reader(dir, args).ok()?, crate::live::LOCAL_GIT).ok()?;
     out.status.success().then(|| crate::live::output_text(out.stdout))
 }
 
@@ -1014,6 +1014,15 @@ impl Run {
     /// A command that is not git, which needs nothing kept.
     pub fn plain(command: Command) -> Run {
         Run { command, view: None }
+    }
+
+    /// Runs the command and waits for it, then ends its work in the repository, which carries HEAD
+    /// back. One that never ends is stopped, and fails with the reason on its stderr.
+    pub fn output(self) -> std::io::Result<std::process::Output> {
+        let Run { command, view } = self;
+        let out = crate::live::pressed_git(command);
+        drop(view);
+        out
     }
 
     /// A config value as this command sees it: the person's settings, the repository's data.

@@ -424,7 +424,7 @@ impl Incoming {
         let mut merge =
             view.command(&["-c", "merge.autoStash=false", "merge", "--ff-only", "--no-overwrite-ignore", "--no-edit", &self.remote]);
         merge.env("GIT_ALLOW_PROTOCOL", "none");
-        ensure!(merge.output()?.status.success(), "Git could not update the fork. A local file may block the update.");
+        ensure!(crate::live::local_git(merge, None)?.status.success(), "Git could not update the fork. A local file may block the update.");
         view.finish();
         ensure!(local(&view, &["rev-parse", "HEAD"])? == self.remote, stale);
         let mut updated = self.link.clone();

@@ -142,17 +142,33 @@ pub(crate) const TIMED_OUT: i32 = 124;
 /// any other: the reason is on its stderr and, for the forms, in the JSON it would have printed.
 /// The command gets a session of its own, so it has no terminal and its children stop with it.
 pub(crate) fn pressed(cmd: Command, args: &[impl AsRef<str>], input: Option<&[u8]>) -> std::io::Result<std::process::Output> {
-    pressed_within(cmd, input, press_limit(args))
+    let out = pressed_within(own_session(cmd), input, press_limit(args), "co:op", true)?;
+    Ok(if out.status.code() == Some(TIMED_OUT) {
+        std::process::Output { stdout: serde_json::json!({ "error": output_text(out.stderr.clone()) }).to_string().into_bytes(), ..out }
+    } else {
+        out
+    })
 }
 
-fn pressed_within(mut cmd: Command, input: Option<&[u8]>, limit: Duration) -> std::io::Result<std::process::Output> {
-    use std::io::{Read, Write};
-    use std::os::unix::process::{CommandExt, ExitStatusExt};
-    cmd.env("PATH", child_path())
-        .env("NO_COLOR", "1")
-        .stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() })
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+/// How long a git command a person started may take: one that moves data or files, such as a push
+/// of a large branch, and one that works on what is already here.
+const LONG_GIT: Duration = Duration::from_secs(if cfg!(test) { 10 } else { 60 * 60 });
+pub(crate) const LOCAL_GIT: Duration = Duration::from_secs(if cfg!(test) { 20 } else { 10 * 60 });
+
+/// Runs a git command a person started, as `pressed` runs coop: one that never ends is stopped
+/// with what it started, such as ssh, and fails with the reason on its stderr.
+pub(crate) fn pressed_git(cmd: Command) -> std::io::Result<std::process::Output> {
+    pressed_within(own_session(cmd), None, LONG_GIT, "Git", true)
+}
+
+/// One step of a commit, a discard or an undo, stopped after `LOCAL_GIT`. It stays in the app's
+/// session, where a signing program may ask for a passphrase.
+pub(crate) fn local_git(cmd: Command, input: Option<&[u8]>) -> std::io::Result<std::process::Output> {
+    pressed_within(cmd, input, LOCAL_GIT, "Git", false)
+}
+
+fn own_session(mut cmd: Command) -> Command {
+    use std::os::unix::process::CommandExt;
     // SAFETY: only setsid runs between fork and exec, and it is async-signal-safe.
     unsafe {
         cmd.pre_exec(|| {
@@ -160,6 +176,18 @@ fn pressed_within(mut cmd: Command, input: Option<&[u8]>, limit: Duration) -> st
             Ok(())
         });
     }
+    cmd
+}
+
+/// `group` says the command leads a session of its own, so what it started is stopped with it.
+fn pressed_within(mut cmd: Command, input: Option<&[u8]>, limit: Duration, name: &str, group: bool) -> std::io::Result<std::process::Output> {
+    use std::io::{Read, Write};
+    use std::os::unix::process::ExitStatusExt;
+    cmd.env("PATH", child_path())
+        .env("NO_COLOR", "1")
+        .stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
     let mut child = cmd.spawn()?;
     let started = Instant::now();
     // Each pipe on a thread of its own: a full one would stop the command. They are not joined,
@@ -193,24 +221,27 @@ fn pressed_within(mut cmd: Command, input: Option<&[u8]>, limit: Duration) -> st
                 if left().is_zero() {
                     break;
                 }
-                std::thread::sleep(Duration::from_millis(5));
+                std::thread::sleep(Duration::from_millis(1));
             }
         }
-        // Asked first, so coop removes what it made for this.
-        let group = -(child.id() as libc::pid_t);
-        // SAFETY: kill only sends a signal, to the group of a child not waited for yet.
-        unsafe { libc::kill(group, libc::SIGTERM) };
+        // Asked first, so coop removes what it made for this, and git its lock files.
+        let pid = child.id() as libc::pid_t;
+        let target = if group { -pid } else { pid };
+        // SAFETY: kill only sends a signal, to a child not waited for yet or the group it leads.
+        unsafe { libc::kill(target, libc::SIGTERM) };
         let asked = Instant::now();
         while asked.elapsed() < Duration::from_secs(3) && matches!(child.try_wait(), Ok(None)) {
             std::thread::sleep(Duration::from_millis(20));
         }
-        // SAFETY: as above. A group outlives its leader while a child of it runs.
-        unsafe { libc::kill(group, libc::SIGKILL) };
+        if group || matches!(child.try_wait(), Ok(None)) {
+            // SAFETY: as above. A group outlives its leader while a child of it runs.
+            unsafe { libc::kill(target, libc::SIGKILL) };
+        }
         let _ = child.wait();
-        let why = format!("co:op did not finish in {} minutes, so the app stopped it. Check the current state, then try again.", limit.as_secs().div_ceil(60));
+        let why = format!("{name} did not finish in {} minutes, so the app stopped it. Check the current state, then try again.", limit.as_secs().div_ceil(60));
         Ok(std::process::Output {
             status: std::process::ExitStatus::from_raw(TIMED_OUT << 8),
-            stdout: serde_json::json!({ "error": why }).to_string().into_bytes(),
+            stdout: Vec::new(),
             stderr: why.into_bytes(),
         })
     })
@@ -7525,7 +7556,7 @@ pub fn command_for(dir: &str, argv: &[String]) -> std::io::Result<crate::git::Ru
 /// starts, such as removing a worktree that holds changes, fails as git does, its reason on stderr.
 pub fn output_for(dir: &str, argv: &[String]) -> std::io::Result<std::process::Output> {
     use std::os::unix::process::ExitStatusExt;
-    let mut run = match command_for(dir, argv) {
+    let run = match command_for(dir, argv) {
         Ok(run) => run,
         Err(err) if argv.first().is_some_and(|p| p == "git") => {
             let stderr = format!("fatal: {err}\n").into_bytes();
@@ -7536,7 +7567,7 @@ pub fn output_for(dir: &str, argv: &[String]) -> std::io::Result<std::process::O
     if argv.first().is_some_and(|p| p == "coop") {
         return pressed(run.command, &argv[1..], None);
     }
-    run.command.env("PATH", child_path()).env("NO_COLOR", "1").stdin(Stdio::null()).output()
+    run.output()
 }
 
 // Only this process holds the writer. All service launches see EOF together on quit,
@@ -7679,7 +7710,7 @@ pub fn commit_show(dir: &str, sha: &str) -> (String, String) {
     let show = ["show", "--format=%b%x00", "--no-color", "--patch", "-M", "--full-index", "--diff-merges=first-parent"];
     // What follows the mark is a revision, whatever it looks like.
     let show = [&show[..], &["--no-textconv", "--no-ext-diff", "--end-of-options", sha]].concat();
-    let out = crate::git::reader(dir, &show).and_then(|mut cmd| cmd.stderr(Stdio::null()).output());
+    let out = crate::git::reader(dir, &show).and_then(|cmd| crate::git::output_within(cmd, LOCAL_GIT));
     let failed = !out.as_ref().is_ok_and(|o| o.status.success());
     let out = out.map(|o| o.stdout).unwrap_or_default();
     commit_parts(&out, failed, failed && crate::git::partial_clone(dir))
@@ -9256,6 +9287,13 @@ mod tests {
         assert_eq!(why, "git did not finish in 1 seconds and was stopped");
         assert!(started.elapsed() < Duration::from_secs(20), "{:?}", started.elapsed());
 
+        // So is a push a person started: its receive-pack waits for the same pipe.
+        let started = Instant::now();
+        let out = output_for(&work, &["git", "push", "origin", "HEAD:main"].map(String::from)).unwrap();
+        assert!(started.elapsed() < Duration::from_secs(25), "the page waited for a push that hung");
+        let why = crate::model::command_failure(&out.stdout, &out.stderr).unwrap();
+        assert!(why.starts_with("Git did not finish in "), "{why}");
+
         // The checkout's own hooks do not run: a fast-forward pull would run post-merge.
         let hook = dir.join("work/.git/hooks/post-merge");
         std::fs::write(&hook, format!("#!/bin/sh\ntouch '{}'\n", dir.join("hooked").display())).unwrap();
@@ -10318,28 +10356,27 @@ mod tests {
             cmd.args(["-c", text]);
             cmd
         };
+        let within = |cmd, input, secs| pressed_within(own_session(cmd), input, Duration::from_secs(secs), "co:op", true);
         let mark = std::env::temp_dir().join(format!("coop gui pressed é {}", std::process::id()));
         let mut hung = script("(sleep 4; touch \"$MARK\") & echo half; sleep 30");
         hung.env("MARK", &mark);
         let asked = Instant::now();
-        let out = pressed_within(hung, None, Duration::from_secs(1)).unwrap();
+        let out = within(hung, None, 1).unwrap();
         assert!(asked.elapsed() < Duration::from_secs(10), "the page waited for a command that hung");
         assert_eq!(out.status.code(), Some(TIMED_OUT));
-        // A form reads the JSON, everything else what a failed command says.
         let said = crate::model::command_failure(&out.stdout, &out.stderr).unwrap();
         assert!(said.contains("did not finish"), "{said}");
-        assert_eq!(serde_json::from_slice::<Value>(&out.stdout).unwrap()["error"], said);
         std::thread::sleep(Duration::from_secs(4).saturating_sub(asked.elapsed()) + Duration::from_millis(500));
         assert!(!mark.exists(), "a child of the stopped command went on");
 
         // More than a pipe holds in each direction, and both streams kept apart.
         let long = "x".repeat(300_000);
-        let out = pressed_within(script("cat; echo why >&2; exit 3"), Some(long.as_bytes()), Duration::from_secs(20)).unwrap();
+        let out = within(script("cat; echo why >&2; exit 3"), Some(long.as_bytes()), 20).unwrap();
         assert_eq!((out.status.code(), out.stdout.len(), out.stderr.as_slice()), (Some(3), long.len(), &b"why\n"[..]));
         // A form the command did not take whole is no success.
-        assert!(!pressed_within(script("exit 0"), Some(long.as_bytes()), Duration::from_secs(20)).unwrap().status.success());
+        assert!(!within(script("exit 0"), Some(long.as_bytes()), 20).unwrap().status.success());
         // It has no terminal: coop refuses some saves to anyone who could type them.
-        assert!(!pressed_within(script(": </dev/tty"), None, Duration::from_secs(20)).unwrap().status.success());
+        assert!(!within(script(": </dev/tty"), None, 20).unwrap().status.success());
     }
 
     #[test]
