@@ -54,9 +54,12 @@ func (e *sourceEdits) preserveGit(name string, reason error) error {
 // A session has three independent results: its commits, its staging
 // area and the actual files. Check each commit, not just the final diff.
 // A later revert must not hide a change to an automatic startup input.
-func (e *sourceEdits) sessionChanges(ctx context.Context, tip string, update forkspace.ReviewedIndexUpdate) (map[string]string, error) {
+// Each changed file maps to the names Git records for it: more than one
+// after a rename that changes only letter case, on a disk that folds it.
+func (e *sourceEdits) sessionChanges(ctx context.Context, tip string, update forkspace.ReviewedIndexUpdate) (map[string][]string, error) {
 	draft := e.roots[1].Name()
-	names := map[string]string{}
+	names := map[string]bool{} // and whether the project tracked it when the session began
+	unborn := map[string]error{}
 	budget := sourceFileBudget
 	payloads := map[string]map[string]bool{}
 	delta := func(before, after string) error {
@@ -74,22 +77,25 @@ func (e *sourceEdits) sessionChanges(ctx context.Context, tip string, update for
 					return fmt.Errorf("kept the type change to %q in the session", name)
 				}
 			}
-			key := hostsurface.Key(name)
-			if names[key] != "" && names[key] != name {
-				return fmt.Errorf("preserving an outside change to %q", name)
+			shared := e.sharedName(name)
+			if e.Outside[hostsurface.Key(name)] || e.Outside[name] || e.Outside[shared] {
+				return e.preserveGit(shared, fmt.Errorf("preserving an outside change to %q", name))
 			}
-			if e.Outside[key] || e.Outside[name] {
-				return e.preserveGit(name, fmt.Errorf("preserving an outside change to %q", name))
-			}
-			if names[key] == "" {
+			if _, seen := names[name]; !seen {
 				old, err := checkoutVersion(ctx, e.roots[0].Name(), fields[2], name, strings.TrimPrefix(fields[0], ":"), &budget, !e.authority.allows(name))
-				original := e.Original[name]
+				original := e.Original[shared]
 				if err != nil {
 					return fmt.Errorf("preserving work that preceded the session at %q: %w", name, err)
 				}
 				if !original.matchesGit(old) && (original.Mode&0100 != old.Mode&0100 || !forkspace.MatchesHydratedLFS(ctx, e.roots[0].Name(), e.Host.Head, name, original.Sum)) {
-					return e.preserveGit(name, fmt.Errorf("preserving work that preceded the session at %q", name))
+					reason := fmt.Errorf("preserving work that preceded the session at %q", name)
+					if old.Sum != "" {
+						return e.preserveGit(shared, reason)
+					}
+					// Git may record the file's earlier spelling as removed.
+					unborn[name] = reason
 				}
+				names[name] = old.Sum != ""
 			}
 			if !e.authority.allows(name) {
 				// Never use the final working bytes to approve a different
@@ -103,7 +109,6 @@ func (e *sourceEdits) sessionChanges(ctx context.Context, tip string, update for
 					return errors.Join(err, fmt.Errorf("kept different versions of %q in the session", name))
 				}
 			}
-			names[key] = name
 			if fields[1] != "000000" {
 				paths[name] = true
 			}
@@ -114,12 +119,58 @@ func (e *sourceEdits) sessionChanges(ctx context.Context, tip string, update for
 	if err := e.visitSessionTrees(ctx, tip, update, delta); err != nil {
 		return nil, err
 	}
+	files, err := e.sessionFiles(ctx, []string{tip, update.After}, names, unborn)
+	if err != nil {
+		return nil, err
+	}
 	for tree, paths := range payloads {
 		if err := forkspace.PublishChangedLFS(ctx, draft, e.roots[0].Name(), tree, paths); err != nil {
 			return nil, err
 		}
 	}
-	return names, nil
+	return files, nil
+}
+
+// sessionFiles joins the names of one file. A tree that ends with two names
+// a folding disk opens as one file could never be checked out there.
+func (e *sourceEdits) sessionFiles(ctx context.Context, trees []string, names map[string]bool, unborn map[string]error) (map[string][]string, error) {
+	groups := map[string][]string{}
+	for _, name := range slices.Sorted(maps.Keys(names)) {
+		key := hostsurface.Key(name)
+		groups[key] = append(groups[key], name)
+	}
+	files := make(map[string][]string, len(names))
+	for _, group := range groups {
+		for _, tree := range trees {
+			if len(group) == 1 || !forkspace.ValidObjectID(tree) {
+				continue
+			}
+			left, err := forkspace.ObserveGit(ctx, e.roots[1].Name(), append([]string{"ls-tree", "-z", "--name-only", tree, "--"}, group...)...)
+			if err != nil {
+				return nil, err
+			}
+			if strings.Count(string(left), "\x00") > 1 {
+				return nil, fmt.Errorf("preserving an outside change to %q", group[len(group)-1])
+			}
+		}
+		for _, name := range group {
+			shared := e.sharedName(name)
+			if reason := unborn[name]; reason != nil && !slices.ContainsFunc(group, func(old string) bool { return names[old] && e.sharedName(old) == shared }) {
+				return nil, e.preserveGit(shared, reason)
+			}
+			// Two new spellings of one file have no shared name yet.
+			if e.authority.profile.Fold || e.authority.profile.Normalize {
+				for _, other := range group {
+					if files[other] != nil && sameEntry(e.roots[0], other, shared) && sameEntry(e.roots[1], other, shared) {
+						shared = other
+						break
+					}
+				}
+			}
+			files[shared] = append(files[shared], name)
+		}
+	}
+	return files, nil
 }
 
 func (e *sourceEdits) visitSessionTrees(ctx context.Context, tip string, update forkspace.ReviewedIndexUpdate, delta func(string, string) error) error {
@@ -217,9 +268,13 @@ func (e *sourceEdits) prepareSession(ctx context.Context, initial, declined stri
 	if err != nil {
 		return p, err
 	}
-	for key := range skipped {
-		if name := names[key]; name != "" {
-			return p, fmt.Errorf("kept the change to sparse path %q in the session", name)
+	paths := map[string]string{}
+	for name, spelled := range names {
+		paths[hostsurface.Key(name)] = name
+		for _, at := range spelled {
+			if skipped[hostsurface.Key(at)] {
+				return p, fmt.Errorf("kept the change to sparse path %q in the session", at)
+			}
 		}
 	}
 	// The live watcher already handled ordinary saves. Revisit only
@@ -232,11 +287,11 @@ func (e *sourceEdits) prepareSession(ctx context.Context, initial, declined stri
 				continue
 			}
 			key := hostsurface.Key(name)
-			if names[key] != "" && names[key] != name {
-				return p, ErrHostFilesChanged
-			}
-			if names[key] != "" {
+			if names[name] != nil {
 				continue
+			}
+			if paths[key] != "" {
+				return p, ErrHostFilesChanged
 			}
 			src, ok := readWorkingSource(e.roots[1], name, review)
 			base := e.Common[name]
@@ -254,7 +309,7 @@ func (e *sourceEdits) prepareSession(ctx context.Context, initial, declined stri
 				continue
 			}
 			if !src.matches(base.Sum, base.Mode) {
-				names[key] = name
+				names[name], paths[key] = []string{name}, name
 			}
 		}
 	}
@@ -277,7 +332,7 @@ func (e *sourceEdits) prepareSession(ctx context.Context, initial, declined stri
 	if err != nil {
 		return p, err
 	}
-	for _, name := range slices.Sorted(maps.Values(names)) {
+	for _, name := range slices.Sorted(maps.Keys(names)) {
 		review := !e.authority.allows(name) || !now.allows(name)
 		if !e.authority.eligible(name, review) || !now.eligible(name, review) || hasNestedStore(e.roots[0], name) || hasNestedStore(e.roots[1], name) {
 			return p, fmt.Errorf("kept %q for session review", name)
@@ -291,7 +346,11 @@ func (e *sourceEdits) prepareSession(ctx context.Context, initial, declined stri
 		if !ok || !found || !live.matches(common.Sum, common.Mode) {
 			return p, fmt.Errorf("%w at %q", ErrHostFilesChanged, name)
 		}
-		p.Paths = append(p.Paths, localPath{Name: name, Review: review, Before: common, After: sourceVersion{src.sha256, src.mode}})
+		item := localPath{Name: name, Review: review, Before: common, After: sourceVersion{src.sha256, src.mode}}
+		if spelled := names[name]; len(spelled) != 1 || spelled[0] != name {
+			item.Git = spelled
+		}
+		p.Paths = append(p.Paths, item)
 	}
 	slices.SortStableFunc(p.Paths, func(a, b localPath) int { return removalsFirst(a.After, b.After) })
 	imported := map[string]bool{p.Base.Head: true}

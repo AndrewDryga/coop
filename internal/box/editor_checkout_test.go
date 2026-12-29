@@ -432,6 +432,97 @@ func TestEditorHoldsAFolderWithItsOwnFile(t *testing.T) {
 	assertSource(t, work, "parts/mine", "mine")
 }
 
+// Git records a rename that changes only letter case as a removal and a new
+// file. On a disk that folds case both names open the one file.
+func TestEditorCommitsCaseOnlyRename(t *testing.T) {
+	for _, live := range []bool{true, false} {
+		t.Run(fmt.Sprintf("live %t", live), func(t *testing.T) {
+			cfg, rt, spec := editorFixture(t)
+			ctx, host := t.Context(), spec.Repo
+			localFixtureGit(t, host, "reset", "-q", "--hard")
+			putHostFile(t, host, "docs/readme", "readme", 0644)
+			localFixtureGit(t, host, "add", "docs")
+			localFixtureGit(t, host, "commit", "-qm", "docs")
+			e, err := OpenEditorCheckout(cfg, rt, spec, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			work := e.Workspace()
+			var g *GateCheckout
+			stop := func() {
+				t.Helper()
+				if g, err = e.Stop(ctx, nil); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if !live { // the watcher ends before it can carry the rename
+				stop()
+			}
+			localFixtureGit(t, work, "mv", "source", "Source")
+			localFixtureGit(t, work, "commit", "-qm", "rename source")
+			putHostFile(t, work, "docs/readme", "edited", 0644)
+			localFixtureGit(t, work, "mv", "docs/readme", "docs/Readme")
+			localFixtureGit(t, work, "commit", "-qam", "rename and edit")
+			localFixtureGit(t, work, "mv", "docs/Readme", "docs/README")
+			putHostFile(t, work, "new", "new", 0644)
+			localFixtureGit(t, work, "add", "new")
+			localFixtureGit(t, work, "commit", "-qm", "rename again")
+			localFixtureGit(t, work, "mv", "new", "New")
+			localFixtureGit(t, work, "commit", "-qm", "rename a new file")
+			tip := localFixtureGit(t, work, "rev-parse", "HEAD")
+			if live {
+				stop()
+			}
+			defer func() { g.Close() }()
+			if err := g.PublishSession(ctx); err != nil {
+				t.Fatal(err)
+			}
+			for name, want := range map[string]string{"Source": "start", "docs/README": "edited", "New": "new"} {
+				assertSource(t, host, name, want)
+				if got := spelledIn(t, host, name); got != filepath.Base(name) {
+					t.Fatalf("the project spells %s %q", name, got)
+				}
+			}
+			if got := localFixtureGit(t, host, "rev-parse", "HEAD"); got != tip {
+				t.Fatalf("the project is at %s, not the session's commit", got)
+			}
+			for _, fold := range []string{"true", "false"} {
+				if got := localFixtureGit(t, host, "-c", "core.ignorecase="+fold, "status", "--porcelain"); got != "" {
+					t.Fatalf("status with ignorecase=%s: %q", fold, got)
+				}
+			}
+		})
+	}
+}
+
+// Two files whose names differ only in case cannot both reach a disk that
+// folds it, and one a person made in the project is not the session's.
+func TestSessionKeepsNamesOneDiskCannotHold(t *testing.T) {
+	host, work, stage, _ := sourcePair(t)
+	e := seedSourcePair(t, host, work, stage)
+	e.editor, e.conflicts = true, map[string]bool{}
+	base := localFixtureGit(t, work, "rev-parse", "HEAD")
+	blob := localFixtureGit(t, work, "rev-parse", "HEAD:source")
+	commit := func(rows ...string) string {
+		t.Helper()
+		localFixtureGit(t, work, "read-tree", base)
+		for _, row := range rows {
+			localFixtureGit(t, work, "update-index", "--add", "--cacheinfo", row)
+		}
+		tree := localFixtureGit(t, work, "write-tree")
+		return localFixtureGit(t, work, "commit-tree", tree, "-p", base, "-m", "names")
+	}
+	both := commit("100644,"+blob+",twin", "100644,"+blob+",Twin")
+	if _, err := e.sessionChanges(t.Context(), both, forkspace.ReviewedIndexUpdate{}); err == nil || !strings.Contains(err.Error(), "preserving an outside change") {
+		t.Fatalf("accepted two spellings: %v", err)
+	}
+	e.Original["mine"] = sourceVersion{"untracked", 0644}
+	e.Common["mine"] = e.Original["mine"]
+	if _, err := e.sessionChanges(t.Context(), commit("100644,"+blob+",mine"), forkspace.ReviewedIndexUpdate{}); err == nil || !strings.Contains(err.Error(), "preceded the session") {
+		t.Fatalf("claimed an untracked file: %v", err)
+	}
+}
+
 func TestEditorLiveSaveBoundaries(t *testing.T) {
 	ctx := t.Context()
 	host, work, stage, git := sourcePair(t)

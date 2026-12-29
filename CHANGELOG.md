@@ -4,6 +4,7 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- **Commit a rename that changes only letter case.** On a Mac disk, an editor agent’s commit that renamed `readme.md` to `README.md` waited in the private checkout. It now reaches your branch, and the file gets the new name.
 - **Replace a folder with a file of the same name.** When `parser/main.go` became `parser` in your project or in an editor agent’s box, both versions stayed and the commit waited in the private checkout. The change now arrives. A folder that still holds an edited or hidden file stays, and the thread names it.
 - **Keep the pause between polls.** A worker keeps its normal pause between polls when a controller sends commands again that it already answered. Each one used to start the next poll at once.
 - **Keep seeing activity after a refused result.** A result that a controller refuses for good no longer stops the activity of every session on that worker. New results still go out before activity.

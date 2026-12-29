@@ -77,6 +77,7 @@ type localPath struct {
 	Before, After         sourceVersion
 	Review                bool
 	Helpers               []hostHelper
+	Git                   []string `json:",omitempty"` // its names in Git, when Name is not the only one
 	// Set while a parked task follows the project: After joins the task's own
 	// change with this version, which is the project's. Literal says that
 	// Object holds the working bytes, not what Git stores.
@@ -206,9 +207,13 @@ func (p localPublication) verifyFiles(e *sourceEdits, finished bool) error {
 }
 
 func (p localPublication) names() []string {
-	names := make([]string, len(p.Paths))
-	for i, f := range p.Paths {
-		names[i] = f.Name
+	names := make([]string, 0, len(p.Paths))
+	for _, f := range p.Paths {
+		if f.Git != nil {
+			names = append(names, f.Git...)
+		} else {
+			names = append(names, f.Name)
+		}
 	}
 	return names
 }
@@ -500,6 +505,12 @@ func (p localPublication) finish(ctx context.Context, e *sourceEdits) error {
 			}
 			if err := publishStep("local-file", nil, item.Name); err != nil {
 				return err
+			}
+		}
+		for _, item := range p.Paths {
+			if item.Git != nil {
+				allowed := func(name string) bool { return e.authority.allows(name) && current.allows(name) }
+				e.mirrorSpelling(item.Name, allowed, func() bool { return p.checked(ctx, e) == nil })
 			}
 		}
 		if err := p.verifyFiles(e, true); err != nil {
