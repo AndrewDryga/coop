@@ -38,20 +38,38 @@ a time has their shared folders. Add a tool only with its evidence here. All sou
   used by multiple Gradle processes concurrently", and "This concurrent access is only supported if the
   different Gradle processes can communicate together. This is usually not the case for containerized
   builds" (dependency_caching.adoc, "Cache locking", in https://github.com/gradle/gradle). So two Docker
-  boxes do not fully meet its terms either.
+  boxes do not fully meet its terms either, and this is left as it is. The documented way to share is a read-only
+  cache (`GRADLE_RO_DEP_CACHE`, "an incubating feature"), a separate copy that no build writes: "You shouldn't
+  use an existing Gradle installation cache as the read-only cache, because this directory may contain locks and
+  may be modified by the seeding build" (same page). The shared home is such a cache, so it cannot be that copy,
+  and a home per box without one downloads everything again in each box.
 - **Maven** (`maven`): the resolver's records in the local repository are read and written under
   `FileChannel.lock` (`DefaultTrackingFileManager.fileLock`,
   https://github.com/apache/maven-resolver/blob/maven-resolver-1.9.22/maven-resolver-impl/src/main/java/org/eclipse/aether/internal/impl/DefaultTrackingFileManager.java).
-  Its artifact locks default to `rwlock-local`, inside one JVM
-  (https://github.com/apache/maven-resolver/blob/maven-resolver-1.9.22/src/site/markdown/configuration.md), so they
-  protect no two boxes on any runtime.
+  Maven 3's artifact locks default to `rwlock-local`, inside one JVM
+  (https://github.com/apache/maven-resolver/blob/maven-resolver-1.9.22/src/site/markdown/configuration.md). So
+  `toolchainEnv` sets `file-lock` with the `file-gav` mapper in `MAVEN_ARGS`: "concurrently running Maven processes
+  set up to use file-lock implementation can safely share one local repository", and "the file-* name mapper MUST
+  be used with file-lock"
+  (https://maven.apache.org/resolver-archives/resolver-LATEST-1.x/maven-resolver-named-locks/index.html). Both are
+  the defaults of Maven 4's resolver 2.0.9 (`NamedLockFactoryAdapterFactoryImpl`). The wait is 900 s, the default
+  since 1.9.27 (https://maven.apache.org/resolver-archives/resolver-LATEST-1.x/configuration.html); it was 30 s in
+  1.9.4 to 1.9.24, too short for another box's large download. Maven reads `MAVEN_ARGS` since 3.9.0
+  (https://maven.apache.org/configure.html). An older one ignores all of it and keeps its repository in the box's
+  own `~/.m2`, which no box shares.
 - **NuGet** (`nuget`): `ExecuteWithFileLockedAsync` around each unpack, "to prevent the race condition when
   multiple processes are extracting to the same destination simultaneously"
   (https://github.com/NuGet/NuGet.Client/blob/dev/src/NuGet.Core/NuGet.Packaging/PackageExtractor.cs). It opens a
   file with `FileShare.None` (ConcurrencyUtilities.cs in NuGet.Common), which .NET turns into `flock`
   `LOCK_EX` (https://github.com/dotnet/runtime/blob/main/src/libraries/System.Private.CoreLib/src/Microsoft/Win32/SafeHandles/SafeFileHandle.Unix.cs).
-  The lock files are in NuGet's home or temp folder (`GetLockDirectoryPath`), not in the package folder. A box
-  shares neither, so Docker boxes do not see these locks either.
+  The lock files are in `lock` under NuGet's scratch folder, by default `/tmp/NuGetScratch<username>`, which boxes
+  do not share. So `toolchainEnv` moves it into the shared cache with `NUGET_SCRATCH`: "including the lock files
+  used to synchronize concurrent NuGet processes", from NuGet 6.2
+  (https://github.com/NuGet/docs.microsoft.com-nuget/blob/main/docs/reference/cli-reference/cli-ref-environment-variables.md).
+  An older NuGet ignores it.
+
+The settings for Maven and NuGet are in the Dockerfile `coop init` writes; a project's own Dockerfile has only what
+it sets. No build with either was run here.
 
 ## Do not: shared by every box
 
@@ -75,4 +93,5 @@ a time has their shared folders. Add a tool only with its evidence here. All sou
   hard links" (https://github.com/elixir-lang/elixir/blob/main/lib/mix/lib/mix/sync/lock.ex).
 
 ## Changelog
+- 2026-12-29 — Maven's and NuGet's locks work between Docker boxes; why Gradle's do not.
 - 2026-12-29 — created with the lease on Apple Container.

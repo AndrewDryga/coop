@@ -103,9 +103,10 @@ func TestAsdfDockerfileFitsThePinnedToolchain(t *testing.T) {
 		want:    []string{"build-essential", "libyaml-dev", "libffi-dev", "BUNDLE_PATH=/home/node/.cache/bundle"},
 		notWant: []string{"re2c", "KERL_"},
 	}, {
-		name:    "java builds run with Gradle and Maven",
-		tools:   []string{"java"},
-		want:    []string{"GRADLE_USER_HOME=/home/node/.cache/gradle", "org.gradle.projectcachedir=/tmp/", "maven.repo.local=/home/node/.cache/maven"},
+		name:  "java builds run with Gradle and Maven",
+		tools: []string{"java"},
+		want: []string{"GRADLE_USER_HOME=/home/node/.cache/gradle", "org.gradle.projectcachedir=/tmp/", "maven.repo.local=/home/node/.cache/maven",
+			"-Daether.syncContext.named.factory=file-lock -Daether.syncContext.named.nameMapper=file-gav -Daether.syncContext.named.time=900\""},
 		notWant: []string{"build-essential", "KERL_"},
 	}, {
 		name:    "pnpm keeps its store out of the checkout and its binary in the image",
@@ -115,7 +116,7 @@ func TestAsdfDockerfileFitsThePinnedToolchain(t *testing.T) {
 	}, {
 		name:    "dotnet downloads a runtime that loads ICU",
 		tools:   []string{"dotnet"},
-		want:    []string{"libicu-dev", "NUGET_PACKAGES=/home/node/.cache/nuget"},
+		want:    []string{"libicu-dev", "NUGET_PACKAGES=/home/node/.cache/nuget ", "NUGET_SCRATCH=/home/node/.cache/nuget-scratch"},
 		notWant: []string{"build-essential"},
 	}, {
 		name:    "yarn verifies its download",

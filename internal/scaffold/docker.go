@@ -69,15 +69,21 @@ var toolchainEnv = map[string][]string{
 	"java": {
 		`GRADLE_USER_HOME=/home/node/.cache/gradle`,
 		`GRADLE_OPTS=-Dorg.gradle.projectcachedir=/tmp/gradle-project`,
-		`MAVEN_ARGS=-Dmaven.repo.local=/home/node/.cache/maven`,
+		// Boxes of a project share the repository, and Maven 3's own locks hold inside one process only.
+		// These are Maven 4's defaults: a lock file per artifact, in the repository's .locks folder.
+		`MAVEN_ARGS="-Dmaven.repo.local=/home/node/.cache/maven -Daether.syncContext.named.factory=file-lock -Daether.syncContext.named.nameMapper=file-gav -Daether.syncContext.named.time=900"`,
 	},
-	"dotnet":      {`NUGET_PACKAGES=/home/node/.cache/nuget`},
-	"dotnet-core": {`NUGET_PACKAGES=/home/node/.cache/nuget`},
+	"dotnet":      nugetEnv,
+	"dotnet-core": nugetEnv,
 	"erlang": {
 		`KERL_BUILD_DOCS=no`,
 		`KERL_CONFIGURE_OPTIONS="--without-wx --without-observer --without-debugger --without-et --without-megaco --without-javac"`,
 	},
 }
+
+// nugetEnv puts the packages in the shared cache, and with them the lock files that keep two restores
+// apart, which NuGet otherwise keeps in the box's own /tmp.
+var nugetEnv = []string{`NUGET_PACKAGES=/home/node/.cache/nuget`, `NUGET_SCRATCH=/home/node/.cache/nuget-scratch`}
 
 // toolchainPreinstall is a step that runs after the plugins are added and before asdf installs.
 var toolchainPreinstall = map[string]string{

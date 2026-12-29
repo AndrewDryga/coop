@@ -4,6 +4,7 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- **Restore Maven and NuGet packages in two boxes at once.** Boxes of a project share these downloads, but the locks that keep two installs apart did not work between boxes. The Dockerfile `coop init` writes for Java and .NET now sets them up in the shared cache, for Maven 3.9 and NuGet 6.2 or later.
 - **Get disk space back from killed runs on Apple Container.** When co:op was killed, the files it had made for that box stayed in co:op's state folder. The daily cleanup now removes them once the box is gone too. It keeps your unsaved personal agent files, as it does with Docker.
 - **Get disk space back from deleted projects on Apple Container.** Their download caches and private folders stayed in co:op's state folder for good. co:op now removes them once the project has been missing for 30 days, as it does with Docker volumes. A folder that no box has used since an earlier version stays until you remove it.
 - **Download packages in two Apple Container boxes at once.** Boxes there do not see each other's file locks, so two boxes of a project could damage the Cargo registry they shared, or delete a Go module the other was unpacking. Now one box at a time uses the project's shared downloads of Bundler, Cargo, Go modules, Gradle, Maven, NuGet, pnpm and uv. A box that starts meanwhile downloads its own, says so in its launch output, and removes them when it ends. An offline one has only what the project itself holds. Docker boxes still share them all.
