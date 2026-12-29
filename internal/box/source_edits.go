@@ -282,14 +282,67 @@ func (e *sourceEdits) close() {
 
 func (e *sourceEdits) save() error {
 	e.folded = nil // every change to Common ends here
-	body, err := json.Marshal(e.saveRecord)
+	stored := storedSaves{saveRecord: e.saveRecord, Original: map[string]sourceVersion{}, Compact: true}
+	for name, original := range e.Original {
+		if common, found := e.Common[name]; !found || common != original {
+			stored.Original[name] = original
+		}
+	}
+	for name := range e.Common {
+		if _, found := e.Original[name]; !found {
+			stored.Added = append(stored.Added, name)
+		}
+	}
+	slices.Sort(stored.Added)
+	body, err := json.Marshal(stored)
 	if err != nil {
 		return err
+	}
+	if len(body) > sourceRecordLimit {
+		// Never write a record that a later resume would refuse.
+		return fmt.Errorf("the project's file list is over %d MiB, too large for a private checkout; list generated folders under box.private in .agent/project.yaml", sourceRecordLimit>>20)
 	}
 	if err := config.WriteFileAtomicMode(filepath.Join(e.stage.Name(), "common.json"), body, 0600); err != nil {
 		return err
 	}
 	return e.stage.Sync()
+}
+
+var errSharingChanged = errors.New("the project or sharing rules changed, keeping both working copies")
+
+// sourceRecordLimit holds a record of the million files one inventory may
+// list, with room for long paths. Only the host writes this file.
+const sourceRecordLimit = 512 << 20
+
+// storedSaves is common.json. Nearly every file keeps the content its session
+// began with, so Original lists only the files that differ from Common.
+// Records from before Compact list them all.
+type storedSaves struct {
+	saveRecord
+	Original map[string]sourceVersion
+	Compact  bool
+	Added    []string `json:",omitempty"` // in Common, with no original
+}
+
+func readSaveRecord(stage string) (saveRecord, error) {
+	var stored storedSaves
+	body, err := forkspace.ReadRecord(filepath.Join(stage, "common.json"), "shared source history", sourceRecordLimit)
+	if err != nil {
+		return stored.saveRecord, err
+	}
+	if json.Unmarshal(body, &stored) != nil {
+		return stored.saveRecord, errSharingChanged
+	}
+	saved := stored.saveRecord
+	saved.Original = stored.Original
+	if stored.Compact {
+		saved.Original = maps.Clone(saved.Common)
+		for _, name := range stored.Added {
+			delete(saved.Original, name)
+		}
+		maps.Copy(saved.Original, stored.Original)
+	}
+	return saved, nil
 }
 
 type sourceDigestFormat int
@@ -383,12 +436,13 @@ func openSourceBaseline(ctx context.Context, host, work, stage string, views, pr
 			draft, err = filesystemObjects(work)
 			return err
 		}
-		body, err := forkspace.ReadRecord(filepath.Join(stage, "common.json"), "shared source history", 128<<20)
+		var err error
+		saved, err = readSaveRecord(stage)
 		if err != nil {
 			return err
 		}
-		if err := json.Unmarshal(body, &saved); err != nil || saved.Roots != e.Roots || saved.Common == nil {
-			return errors.New("the project or sharing rules changed, keeping both working copies")
+		if saved.Roots != e.Roots || saved.Common == nil {
+			return errSharingChanged
 		}
 		if saved.Host.Folder != folder || saved.Original == nil || saved.Outside == nil || saved.Host.Checkout == "" {
 			return errors.New("worker draft has no publication baseline")
@@ -412,7 +466,7 @@ func openSourceBaseline(ctx context.Context, host, work, stage string, views, pr
 			// It must finish before the checkout can run another command.
 			p, err := e.readPublication()
 			if err != nil || !p.Authorized || p.Attempted == 0 || p.Policy != saved.Policy || p.OriginalBase != saved.Host.Head || p.Base.Checkout != saved.Host.Checkout || p.Base.Branch != saved.Host.Branch || p.verifyFiles(e, false) != nil || !p.sameInputs(e.authority) {
-				return nil, errors.New("the project or sharing rules changed, keeping both working copies")
+				return nil, errSharingChanged
 			}
 		}
 		e.saveRecord = saved
