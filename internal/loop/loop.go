@@ -1096,6 +1096,7 @@ func (c *Control) Run(spec RunSpec) (exit int, result error) {
 	verificationFailed := false
 	reviewRan := false              // a final review or verification returned a verdict this run
 	reviewingReservedQueue := false // finish this batch without adopting another controller's work
+	leftWaiting := ""               // says which tasks in that queue wait for another task or the host
 	reuseWorkServices := make(map[string]bool)
 	// A review part's receipt reopens tasks on the host, so before anything can return: enroll the
 	// completions the part observed, mark the tasks it reopened in their pending reviews, and add them
@@ -1198,9 +1199,12 @@ reviewAgain:
 				}
 				printBusyQueue(assignment.Busy)
 				if onlyID != "" || len(custom) > 0 || len(completedThisRun) == 0 ||
-					assignment.Busy.Owned+assignment.Busy.Busy+assignment.Busy.Stalled == 0 ||
-					assignment.Busy.Waiting+assignment.Busy.Host > 0 {
+					assignment.Busy.Owned+assignment.Busy.Busy+assignment.Busy.Stalled == 0 {
 					return 1, nil
+				}
+				// A wait for a start time passes by itself, so it is not work left over.
+				if busy := assignment.Busy; busy.Waiting-busy.NotYet+busy.Host > 0 {
+					leftWaiting = waitingTasksLine(time.Now(), busy)
 				}
 				// The queue is not drained, but this run still owes its completed work a review.
 				// From here only review reopens are eligible, even if a foreign reservation ends.
@@ -3304,7 +3308,12 @@ reviewAgain:
 		cleanupServices()
 		// Every task this run completed was a review subject or its rework: it took no other work.
 		own := func(id string) bool { return completedThisRun[id] || health.wasReopened(id) }
-		return c.closeReviewOnly(hosts, scopes, owed, own, verificationFailed, reviewRan, continueCmd)
+		code, err := c.closeReviewOnly(hosts, scopes, owed, own, verificationFailed, reviewRan, continueCmd)
+		if leftWaiting != "" && err == nil {
+			ui.Note("  %s", leftWaiting)
+			code = 1
+		}
+		return code, err
 	}
 	actionable, blocked, err := queueTaskLines(hosts, scopes, early, c.forkOwner != "")
 	if err != nil {

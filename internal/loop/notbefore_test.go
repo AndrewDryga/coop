@@ -115,6 +115,59 @@ func TestLoopLeavesAWaitBesideATaskThatCannotStartYetUnfinished(t *testing.T) {
 	}
 }
 
+// A run that stops because another agent holds a task still gives the work it finished the final
+// review when a third task waits for the held one, needs a host session or cannot start yet. That
+// third task is left unfinished, so the run exits 1 unless only its start time holds it back.
+func TestLoopReviewsItsWorkBesideHeldAndWaitingTasks(t *testing.T) {
+	for front, exit := range map[string]int{"waits_on: held-docs": 1, "needs_host: check the live editor": 1, "not_before: 2999-06-15T12:00:00Z": 0} {
+		t.Run(front, func(t *testing.T) {
+			repo, git, queue, c := waitLoopFixture(t)
+			writeTaskFile(t, filepath.Join(queue, stateTodo, "alpha-docs", "task.md"), "---\n"+front+"\n---\n# alpha-docs\n")
+			writeTaskFile(t, filepath.Join(queue, stateInProgress, "held-docs", "task.md"), "# held-docs\n")
+			item, ok, err := tasks.CurrentTask(queue, "held-docs")
+			if err != nil || !ok {
+				t.Fatal(ok, err)
+			}
+			lease, _, err := tasks.TryTaskLease(queue, item, tasks.TaskLeaseOwner{RunID: "other", PID: os.Getpid(), Provider: "codex"})
+			if err != nil || lease == nil {
+				t.Fatal(lease, err)
+			}
+			t.Cleanup(func() { _ = lease.Release() })
+			var worked []string
+			c.boxRun = func(s box.RunSpec) (int, error) {
+				if s.TaskTools == nil {
+					worked = append(worked, "review")
+					_, err := io.WriteString(s.Stdout, notBeforeReview)
+					return 0, err
+				}
+				worked = append(worked, s.AssignedTask)
+				writeTaskFile(t, filepath.Join(s.Repo, "work.txt"), "implemented\n")
+				runWorkerGit(git, s.Repo, "add", "work.txt")
+				runWorkerGit(git, s.Repo, "commit", "-m", "Implement\n\nCoop-Task: "+s.AssignedTask)
+				callWaitTestTaskTool(t, s, "tasks_complete", map[string]any{"id": s.AssignedTask, "unrun_checks": []string{}})
+				_, err := io.WriteString(s.Stdout, waitTestResult)
+				return 0, err
+			}
+			var code int
+			output := captureStderr(t, func() {
+				code, err = c.Run(RunSpec{Repo: repo, Image: "fixture", Agent: "claude", Queues: []string{tasksRoot}, Sink: io.Discard,
+					Rotation: ladder.NewRotation([]agents.Target{target("claude", "test")})})
+			})
+			if code != exit || err != nil || strings.Join(worked, " ") != "zeta-bridge review" {
+				t.Fatalf("loop = %d, %v, started %v\n%s", code, err, worked, output)
+			}
+			if ending := "✓ Final review passed\n  1 task "; strings.Contains(output, ending) != (exit == 1) || exit == 1 && !strings.HasSuffix(output, ": coop tasks ls\n") {
+				t.Errorf("the run's last line does not say what waits\n%s", output)
+			}
+			for _, left := range []string{"alpha-docs", "held-docs"} {
+				if _, rest, _ := strings.Cut(output, "Tasks still in the queue:"); !strings.Contains(rest, left) {
+					t.Errorf("the run does not say that it left %s\n%s", left, output)
+				}
+			}
+		})
+	}
+}
+
 // A queue whose only todo work cannot start yet gives the run nothing to do: like an empty queue it
 // needs no image, starts no configured preflight agent and claims no review, with or without
 // --max-tasks. It says when the next task can start and exits 0.
