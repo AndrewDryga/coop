@@ -197,7 +197,8 @@ func removeGoneServiceApproval(path string, now time.Time) (bool, error) {
 // SweepGoneNetworkRecords removes the network store's build records of projects that no longer exist,
 // its refused builds, its records of earlier Apple images, and its build records and memos of images
 // rt no longer has, all once networkstate.ExecutionRetention has passed. A runtime that cannot list
-// its images keeps every image's memo and a live project's build records.
+// its images, or whose daemon changed meanwhile, keeps every image's memo and a live project's
+// build records.
 func SweepGoneNetworkRecords(ctx context.Context, rt runtime.Runtime, now time.Time) (int, error) {
 	root, err := NetworkStatePath()
 	if err != nil {
@@ -224,6 +225,11 @@ func SweepGoneNetworkRecords(ctx context.Context, rt runtime.Runtime, now time.T
 	}
 	ids, err := rt.LocalImageIDs(ctx)
 	if err != nil {
+		return removed, errors.Join(buildErr, err)
+	}
+	// The two answers above follow the current Docker context, so a switch between them would judge one
+	// daemon's records by another's images. The next day's pass asks again.
+	if after, err := rt.DaemonID(ctx); err != nil || after != daemon {
 		return removed, errors.Join(buildErr, err)
 	}
 	present := make(map[string]bool, len(ids))

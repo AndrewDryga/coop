@@ -198,6 +198,41 @@ func TestNetworkBuildRecordsGoWithTheirImageOrProject(t *testing.T) {
 	}
 }
 
+// The daemon's name and its images are two questions, and `docker context use` can come between them:
+// the images listed are then another daemon's, and say nothing of the first one's.
+func TestNetworkRecordsStayWhenTheDaemonChangesDuringTheListing(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	root, err := NetworkStatePath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := networkstate.Open(root, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	image, inputs := "sha256:"+strings.Repeat("1", 64), strings.Repeat("a", 64)
+	const tag = "coop-app-filtered:0123456789abcdef"
+	if err := store.ApproveBuildOf(networkstate.BuildOwner{Project: t.TempDir(), Daemon: "daemon-a"}, tag, inputs, image); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	docker, switched := filepath.Join(dir, "docker"), filepath.Join(dir, "switched")
+	writeRepoFile(t, docker, `#!/bin/sh
+case "$1" in
+info) if [ -e "`+switched+`" ]; then echo daemon-b; else echo daemon-a; fi ;;
+image) : > "`+switched+`"; echo sha256:`+strings.Repeat("2", 64)+` ;;
+esac
+`)
+	if err := os.Chmod(docker, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	removed, err := SweepGoneNetworkRecords(t.Context(), runtime.Runtime{Name: docker}, time.Now().Add(networkstate.ExecutionRetention+time.Hour))
+	if err != nil || removed != 0 || store.ApprovedProjectBuild(tag, inputs) != image {
+		t.Fatalf("SweepGoneNetworkRecords = %d, %v, want daemon-a's build record kept", removed, err)
+	}
+}
+
 // Docker and Podman print sha256: before an id with --no-trunc. A listing spelled any other way
 // matches no record, so it must not read as "every image is gone".
 func TestNetworkRecordsStayWhenImageIDsAreSpelledAnotherWay(t *testing.T) {
