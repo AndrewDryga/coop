@@ -1136,6 +1136,8 @@ pub struct Shell {
     saved_drafts: String,
     /// The project the last window was narrowed to, until coop lists it: (name, when asked).
     restore_project: Option<(String, f64)>,
+    /// The project the window is narrowed to, once it was listed, and since when it is not.
+    scope_listed: Option<(String, Option<f64>)>,
     /// Selected project waiting to warm, and whether we already requested its presets.
     warm_project: Option<(String, bool)>,
     window_at: Cell<(f32, f32, f32, f32)>,
@@ -1912,6 +1914,36 @@ pub struct Shell {
     pub ticks: u64,
 }
 
+/// The project in view that was listed before and has not been for five seconds, so a list that is
+/// read again changes nothing. `seen` keeps the one last listed, and since when it is missing.
+fn left_the_list(seen: &mut Option<(String, Option<f64>)>, project: Option<&str>, listed: bool, at: f64) -> Option<String> {
+    let Some(project) = project else {
+        *seen = None;
+        return None;
+    };
+    if listed {
+        *seen = Some((project.to_string(), None));
+        return None;
+    }
+    let (_, since) = seen.as_mut().filter(|(name, _)| name == project)?;
+    (at - *since.get_or_insert(at) > 5.).then(|| project.to_string())
+}
+
+#[test]
+fn a_project_leaves_the_window_only_after_it_was_listed_and_stays_gone() {
+    let mut seen = None;
+    assert_eq!(left_the_list(&mut seen, Some("api"), false, 0.), None);
+    assert_eq!(left_the_list(&mut seen, Some("api"), false, 60.), None, "not listed yet");
+    left_the_list(&mut seen, Some("api"), true, 61.);
+    assert_eq!(left_the_list(&mut seen, Some("api"), false, 62.), None);
+    left_the_list(&mut seen, Some("api"), true, 66.);
+    assert_eq!(left_the_list(&mut seen, Some("api"), false, 68.), None, "it came back in between");
+    assert_eq!(left_the_list(&mut seen, Some("web"), false, 90.), None, "another project was chosen");
+    left_the_list(&mut seen, Some("api"), true, 91.);
+    left_the_list(&mut seen, Some("api"), false, 92.);
+    assert_eq!(left_the_list(&mut seen, Some("api"), false, 98.).as_deref(), Some("api"));
+}
+
 /// Stop was pressed and coop did not answer whether a loop runs.
 const LOOP_UNKNOWN: &str = "co:op did not answer, so the loop was not stopped. Try again.";
 
@@ -2031,6 +2063,7 @@ impl Shell {
                     this.ticks += 1;
                     if std::time::Instant::now() >= next_sync {
                         next_sync = std::time::Instant::now() + Duration::from_secs(1);
+                        this.leave_gone_project(cx);
                         this.keep_state(cx);
                         this.reconcile_session(cx);
                         this.watch_commands();
@@ -2687,6 +2720,7 @@ impl Shell {
             drafts: HashMap::new(),
             saved_drafts: String::new(),
             restore_project: None,
+            scope_listed: None,
             warm_project: None,
             window_at: Cell::new((0., 0., 0., 0.)),
             stack_preview: None,
@@ -4523,6 +4557,23 @@ impl Shell {
             } else if now() - asked > 20.0 {
                 self.restore_project = None;
             }
+        }
+    }
+
+    /// Shows all projects when the one in view was moved or deleted while the window was open. Its
+    /// pages would say there is no project yet, beside a list of the others.
+    fn leave_gone_project(&mut self, cx: &mut Context<Self>) {
+        if self.mode != Mode::Live || self.setup.is_some() {
+            return;
+        }
+        let gone = {
+            let world = self.live.world.lock().unwrap_or_else(|e| e.into_inner());
+            let project = self.scope.project.as_deref();
+            left_the_list(&mut self.scope_listed, project, project.is_some_and(|p| world.project(p).is_some()), now())
+        };
+        if let Some(project) = gone {
+            self.leave_project(&project, None, cx);
+            self.warn(format!("{project} is no longer listed. Its folder was moved or deleted."), cx);
         }
     }
 
