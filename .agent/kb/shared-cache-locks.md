@@ -71,6 +71,14 @@ a time has their shared folders. Add a tool only with its evidence here. All sou
 The settings for Maven and NuGet are in the Dockerfile `coop init` writes; a project's own Dockerfile has only what
 it sets. No build with either was run here.
 
+## Links into a box's own downloads
+
+A box without the lease has its own downloads, and they go when it ends. A tool set to link into its cache leaves
+links in the checkout that then point nowhere: pnpm's global virtual store ("Each project's node_modules contains
+only symlinks pointing into this shared location", https://pnpm.io/global-virtual-store) and uv's
+`link-mode = "symlink"` (https://docs.astral.sh/uv/reference/settings/#link-mode). Neither is a default: pnpm keeps
+its virtual store in `node_modules`, and uv clones or copies. docs/box.md says so.
+
 ## Do not: shared by every box
 
 - **pip** (`pip`): "Common file writing logic with proper permissions and atomic replacement", a temporary file
@@ -93,5 +101,6 @@ it sets. No build with either was run here.
   hard links" (https://github.com/elixir-lang/elixir/blob/main/lib/mix/lib/mix/sync/lock.ex).
 
 ## Changelog
-- 2026-12-29 — Maven's and NuGet's locks work between Docker boxes; why Gradle's do not.
+- 2026-12-29 — Maven's and NuGet's locks work between Docker boxes; why Gradle's do not; links into a box's own
+  downloads.
 - 2026-12-29 — created with the lease on Apple Container.

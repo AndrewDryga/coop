@@ -219,7 +219,10 @@ Bundler, Cargo, Go modules, Gradle, Maven, NuGet, pnpm and uv in this cache. Eac
 virtual machine and does not see another&#39;s file locks, which these tools rely on, so two that download at
 once could damage the shared copy. A box that starts while another has them downloads its own, and co:op
 removes those when the box ends. The launch output says so. That box needs access to the registries. If it
-is offline, it has only the packages that the project itself holds, such as a <code>vendor</code> folder.</p>
+is offline, it has only the packages that the project itself holds, such as a <code>vendor</code> folder.
+If you set pnpm&#39;s global virtual store or uv&#39;s <code>link-mode = &#34;symlink&#34;</code>, <code>node_modules</code> or <code>.venv</code> links into those
+downloads, and the links break when the box ends. Install again to repair them. By default neither tool
+makes such links.</p>
 <p>Claude&#39;s MCP logs in <code>~/.cache/claude-cli-nodejs</code>
 are not in the volume: each run starts with an empty log folder.</p>
 <p>co:op labels each cache volume with its project&#39;s folder. Once a day, co:op checks those folders.
@@ -229,6 +232,9 @@ When one has been missing for 30 days, co:op removes the project&#39;s cache vol
 boxes used to reach dev servers, unless a box is on them. It never removes the volumes of
 the project&#39;s <a href="#project-services">services</a>, which hold its databases: <code>coop doctor</code> lists them
 with the <code>docker volume rm</code> command that removes them.</p>
+<p>A project on an external disk or network share counts as missing while that is not connected. After 30 days
+co:op removes its cache and private folders too, with Docker and with Apple Container. The project&#39;s own
+files stay as they are, and the next box starts with an empty cache.</p>
 <p>On Apple Container, co:op removes the project&#39;s cache and private folders under <code>apple-cache</code> after the
 same 30 days, unless a box has them. A folder that no box has used since an earlier co:op version stays
 until you remove it.</p>

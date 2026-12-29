@@ -60,6 +60,9 @@ virtual machine and does not see another's file locks, which these tools rely on
 once could damage the shared copy. A box that starts while another has them downloads its own, and co:op
 removes those when the box ends. The launch output says so. That box needs access to the registries. If it
 is offline, it has only the packages that the project itself holds, such as a `vendor` folder.
+If you set pnpm's global virtual store or uv's `link-mode = "symlink"`, `node_modules` or `.venv` links into those
+downloads, and the links break when the box ends. Install again to repair them. By default neither tool
+makes such links.
 
 Claude's MCP logs in `~/.cache/claude-cli-nodejs`
 are not in the volume: each run starts with an empty log folder.
@@ -71,6 +74,10 @@ When one has been missing for 30 days, co:op removes the project's cache volume,
 boxes used to reach dev servers, unless a box is on them. It never removes the volumes of
 the project's [services](#project-services), which hold its databases: `coop doctor` lists them
 with the `docker volume rm` command that removes them.
+
+A project on an external disk or network share counts as missing while that is not connected. After 30 days
+co:op removes its cache and private folders too, with Docker and with Apple Container. The project's own
+files stay as they are, and the next box starts with an empty cache.
 
 On Apple Container, co:op removes the project's cache and private folders under `apple-cache` after the
 same 30 days, unless a box has them. A folder that no box has used since an earlier co:op version stays
