@@ -4,6 +4,7 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- **Close a finished task that was busy.** When another process held a task, or the disk was full, just as an editor or shell session's commit reached your project, the task stayed open for good. co:op now tries again when the session publishes or ends, and when the next editor or loop starts. If you amended or removed that commit first, the session can now go on, and the task stays open with that reason.
 - **Restore Maven and NuGet packages in two boxes at once.** Boxes of a project share these downloads, but the locks that keep two installs apart did not work between boxes. The Dockerfile `coop init` writes for Java and .NET now sets them up in the shared cache, for Maven 3.9 and NuGet 6.2 or later.
 - **Get disk space back from killed runs on Apple Container.** When co:op was killed, the files it had made for that box stayed in co:op's state folder. The daily cleanup now removes them once the box is gone too. It keeps your unsaved personal agent files, as it does with Docker.
 - **Get disk space back from deleted projects on Apple Container.** Their download caches and private folders stayed in co:op's state folder for good. co:op now removes them once the project has been missing for 30 days, as it does with Docker volumes. A folder that no box has used since an earlier version stays until you remove it.

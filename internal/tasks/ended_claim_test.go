@@ -85,7 +85,7 @@ func TestPreflightForgetsAnEndedClaim(t *testing.T) {
 	if ids := ReleaseEndedClaims(t.Context(), repo, []string{root}); len(ids) != 1 {
 		t.Fatalf("released %v", ids)
 	}
-	if _, err := ReleaseGoneOwners([]string{root}); err != nil {
+	if _, err := ReleaseGoneOwners(t.Context(), repo, []string{root}); err != nil {
 		t.Fatal(err)
 	}
 	if ids, _, err := AdoptSessionClaims(root, []string{root}, old, selfActor(t, "codex")); err != nil || len(ids) != 0 {

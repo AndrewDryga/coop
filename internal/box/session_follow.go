@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"os/exec"
 	"path"
 	"path/filepath"
 	"slices"
@@ -168,6 +169,13 @@ func (g *GateCheckout) planFollow(ctx context.Context, now localGitBase) error {
 	}
 	if conflict != "" {
 		return hold(conflict, "was staged when the session started")
+	}
+	// The person can have replaced the session's last commit, and Git then
+	// removed it. The comparison reads the project's own store, so put it back.
+	if _, err := forkspace.ObserveGit(ctx, host, "cat-file", "-e", before+"^{commit}"); errors.As(err, new(*exec.ExitError)) && ctx.Err() == nil {
+		if err := forkspace.GitFetchPinnedContext(ctx, work, host, before); err != nil {
+			return err
+		}
 	}
 	budget := sourceFileBudget
 	changes, clash, err := e.treeChanges(ctx, host, before, target)

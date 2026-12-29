@@ -244,9 +244,13 @@ func unfinishedTaskNotice(task box.UnfinishedTask) string {
 	if ref := unfinishedTaskRef(task); ref != "" {
 		id = "“" + ui.SafeInline(ref) + "”"
 	}
+	next := "Ask the agent to check the task and complete it again."
+	if task.Retries != 0 {
+		next = "co:op tries again after the agent's next update and when this session ends."
+	}
 	return acpctl.ProblemText(acpctl.Problem{
 		Title:  "A finished task stayed open.",
-		Detail: id + " could not be closed: " + ui.SafeInline(task.Reason) + ". Its commit is in the project. Ask the agent to check the task and complete it again.",
+		Detail: id + " could not be closed: " + ui.SafeInline(task.Reason) + ". co:op had added its commit to the project. " + next,
 	})
 }
 

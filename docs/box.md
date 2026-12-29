@@ -320,8 +320,10 @@ In an ACP editor session, you can stage a draft and keep editing it with
 the agent. Each save appears in the project folder while your staged copy
 stays intact. Use `git diff` to see the edits since staging. If both sides
 edit the same file before a save reaches the other side, co:op keeps both
-versions. If an agent commit includes your staged work, the commit stays
-in the session. Review the working file before committing it yourself.
+versions. An agent commit of a file you staged or edited reaches your branch
+once both sides hold the same file. Your staged copy is kept as it was, so
+`git diff --cached` then shows the session's lines as removed until you stage
+the file again. Do that before you commit it yourself.
 
 When the command ends, co:op checks the branch, staged files and working files
 before bringing your changes back. If the update includes startup settings,

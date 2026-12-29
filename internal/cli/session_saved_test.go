@@ -1,13 +1,16 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -295,11 +298,141 @@ func TestSavedWorkOfAFreedTaskWaitsForThePerson(t *testing.T) {
 	if s.note(t) != "base\n" || len(s.saved(t)) != 1 {
 		t.Fatalf("published superseded work: %q", s.note(t))
 	}
+	// A loop that took the task again holds only its lease.
+	todo, taken := filepath.Join(s.root, tasks.StateTodo, "one"), filepath.Join(s.root, tasks.StateInProgress, "one")
+	if err := os.Rename(todo, taken); err != nil {
+		t.Fatal(err)
+	}
+	lease, _, err := tasks.TryTaskLease(s.root, s.task(t), tasks.TaskLeaseOwner{RunID: "loop"})
+	if err != nil || lease == nil {
+		t.Fatalf("lease: %v", err)
+	}
+	s.a.retrySavedSessions(t.Context(), s.repo, nil)
+	if s.note(t) != "base\n" || len(s.saved(t)) != 1 {
+		t.Fatalf("published over a running loop's task: %q", s.note(t))
+	}
+	if err := errors.Join(lease.Release(), os.Rename(taken, todo)); err != nil {
+		t.Fatal(err)
+	}
 	patch, err := box.SavedSessionPatch(t.Context(), s.repo, s.key)
 	if err != nil || !strings.Contains(string(patch), "+session") || !strings.Contains(string(patch), "Coop-Task: one") {
 		t.Fatalf("patch: %v\n%s", err, patch)
 	}
 	if code, err := s.a.publishCheckout([]string{s.key}); code != 0 || err != nil || s.note(t) != "session\n" || s.task(t).State != tasks.StateTodo {
 		t.Fatalf("explicit: %d %v, note %q", code, err, s.note(t))
+	}
+}
+
+// Another process can hold the task's lease while its commit lands. The close
+// is tried again once that process is done, and the claim waits for it.
+func TestSavedSessionClosesATaskThatWasBusy(t *testing.T) {
+	s := newSavedSession(t, "note.txt", "session\n")
+	lease, _, err := tasks.TryTaskLease(s.root, s.task(t), tasks.TaskLeaseOwner{RunID: "other"})
+	if err != nil || lease == nil {
+		t.Fatalf("lease: %v", err)
+	}
+	if _, err := s.a.publishStoppedSession(t.Context(), s.repo, s.g); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.g.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := lease.Release(); err != nil {
+		t.Fatal(err)
+	}
+	s.end()
+	s.a.readStatus(s.repo, []string{s.root}, nil)
+	if rows := s.saved(t); s.note(t) != "session\n" || s.task(t).State != tasks.StateInProgress || len(rows) != 1 || !rows[0].Landed || !strings.Contains(rows[0].Reason, "leased") {
+		t.Fatalf("after the busy close: %s %+v", s.task(t).State, rows)
+	}
+	if _, owned, err := tasks.ReadTaskOwnerRecord(s.root, "one"); err != nil || !owned {
+		t.Fatalf("freed a task that co:op still closes: %v", err)
+	}
+	s.a.retrySavedSessions(t.Context(), s.repo, nil)
+	if rows := s.saved(t); s.task(t).State != tasks.StateDone || len(rows) != 0 {
+		t.Fatalf("not closed: %s %+v", s.task(t).State, rows)
+	}
+}
+
+func TestPassingCloseFailures(t *testing.T) {
+	for err, want := range map[error]bool{
+		tasks.ErrTaskLeased: true,
+		&os.PathError{Op: "write", Path: "task.md", Err: syscall.ENOSPC}: true,
+		fmt.Errorf("%w: disk", tasks.ErrCompletionWindowSetup):           true,
+		&tasks.ExtraBindingsError{Running: true}:                         true,
+		&tasks.ExtraBindingsError{Why: "a review"}:                       false,
+		tasks.ErrSessionClaimChanged:                                     false,
+		&tasks.IncompleteChecklistError{}:                                false,
+	} {
+		if passingFailure(fmt.Errorf("close: %w", err)) != want {
+			t.Errorf("%v: want %t", err, want)
+		}
+	}
+}
+
+// Pre-flight leaves a task alone while its ended session's commits still wait.
+func TestPreflightKeepsAClaimWithSavedWork(t *testing.T) {
+	s := newSavedSession(t, "note.txt", "session\n")
+	writeHostFileFixture(t, filepath.Join(s.repo, "note.txt"), "person\n")
+	if _, err := s.a.publishStoppedSession(t.Context(), s.repo, s.g); err == nil {
+		t.Fatal("published over the person's edit")
+	}
+	if err := s.g.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s.end()
+	if ids, err := tasks.ReleaseGoneOwners(t.Context(), s.repo, []string{s.root}); err != nil || len(ids) != 0 {
+		t.Fatalf("released %v, %v", ids, err)
+	}
+	s.git("checkout", "--", "note.txt")
+	lease, _, err := tasks.TryTaskLease(s.root, s.task(t), tasks.TaskLeaseOwner{RunID: "loop"})
+	if err != nil || lease == nil {
+		t.Fatalf("lease: %v", err)
+	}
+	s.a.retrySavedSessions(t.Context(), s.repo, nil)
+	if s.note(t) != "base\n" {
+		t.Fatal("published while somebody works on the task")
+	}
+	if err := lease.Release(); err != nil {
+		t.Fatal(err)
+	}
+	s.a.retrySavedSessions(t.Context(), s.repo, nil)
+	if s.note(t) != "session\n" || s.task(t).State != tasks.StateDone {
+		t.Fatalf("not finished: %q %s", s.note(t), s.task(t).State)
+	}
+}
+
+// The retry before a loop has a time limit. A task that another process holds
+// must not use more of it, nor count as an attempt.
+func TestStoppedRetryEndsAtABusyTask(t *testing.T) {
+	s := newSavedSession(t, "note.txt", "session\n")
+	lease, _, err := tasks.TryTaskLease(s.root, s.task(t), tasks.TaskLeaseOwner{RunID: "other"})
+	if err != nil || lease == nil {
+		t.Fatalf("lease: %v", err)
+	}
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	go func() {
+		for ctx.Err() == nil {
+			if body, _ := os.ReadFile(filepath.Join(s.repo, "note.txt")); string(body) == "session\n" {
+				time.Sleep(time.Second) // into the wait for the lease
+				stop()
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}()
+	_, err = s.a.publishStoppedSession(ctx, s.repo, s.g)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("error = %v", err)
+	}
+	if left, err := s.g.UnfinishedTasks(); err != nil || len(left) != 0 {
+		t.Fatalf("counted a stopped attempt: %+v %v", left, err)
+	}
+	if err := errors.Join(lease.Release(), s.g.Close()); err != nil {
+		t.Fatal(err)
+	}
+	s.a.retrySavedSessions(t.Context(), s.repo, nil)
+	if s.task(t).State != tasks.StateDone {
+		t.Fatalf("not closed: %s %+v", s.task(t).State, s.saved(t))
 	}
 }

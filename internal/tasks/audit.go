@@ -31,6 +31,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/AndrewDryga/coop/internal/box"
 	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/hostsurface"
 	"github.com/AndrewDryga/coop/internal/prose"
@@ -5372,9 +5373,13 @@ func UnblockResolved(hosts []string) ([]string, error) {
 // process is provably gone (a dead pid, or a reused pid with a different start token) is released
 // so the loop can resume the task from its state.md. A claim with no process identity — a person
 // at a keyboard — is never touched, and an identity that cannot be inspected counts as alive.
+// Work of the ended session that co:op can still publish or close keeps the claim, as in
+// ReleaseEndedClaims: the loop would do the same task a second time.
 // Returns the released ids in ReadTaskTree order.
-func ReleaseGoneOwners(hosts []string) ([]string, error) {
+func ReleaseGoneOwners(ctx context.Context, repo string, hosts []string) ([]string, error) {
 	var ids []string
+	var saved []box.SavedWork
+	looked := false
 	for _, host := range hosts {
 		items, err := ReadOpenTaskTree(host)
 		if err != nil {
@@ -5397,6 +5402,16 @@ func ReleaseGoneOwners(hosts []string) ([]string, error) {
 				continue
 			}
 			if record.Kind != TaskOwnerHuman || record.ActorPID == 0 || ownerProcessLive(record) {
+				continue
+			}
+			if !looked {
+				if saved, err = box.SavedWorks(ctx, repo); err != nil {
+					ui.Warn("pre-flight: could not read the saved work of ended sessions: %v — their claims left in place", err)
+					return ids, nil
+				}
+				looked = true
+			}
+			if savedWorkNames(saved, host, t.ID) {
 				continue
 			}
 			released, err := releaseGoneOwner(host, t.ID, record)

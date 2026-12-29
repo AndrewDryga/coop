@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/AndrewDryga/coop/internal/box"
@@ -215,7 +216,7 @@ func (a *app) publishStoppedSession(ctx context.Context, repo string, g *box.Gat
 		return box.SessionCommits{}, err
 	}
 	defer release()
-	if err := g.PublishSession(box.WithSessionCompletions(ctx, a.finishSessionTask)); err != nil {
+	if err := g.PublishSession(a.withTaskCloses(ctx)); err != nil {
 		return box.SessionCommits{}, err
 	}
 	return g.PublishedSession()
@@ -258,15 +259,28 @@ func bindSessionTasks(g *box.GateCheckout, run box.RunSpec) error {
 	return nil
 }
 
+// withTaskCloses lets a publication under ctx close the tasks it finished.
+func (a *app) withTaskCloses(ctx context.Context) context.Context {
+	return box.WithSessionCompletions(ctx, func(repo, tip string, queues []string, request json.RawMessage) error {
+		return a.finishSessionTask(ctx, repo, tip, queues, request)
+	})
+}
+
 // finishSessionTask closes a task whose commit landed. A refusal is printed
 // and returned: the checkout keeps the request and its reason.
-func (a *app) finishSessionTask(repo, tip string, queues []string, request json.RawMessage) error {
+func (a *app) finishSessionTask(ctx context.Context, repo, tip string, queues []string, request json.RawMessage) error {
 	var intent tasks.SessionCompletion
 	if err := json.Unmarshal(request, &intent); err != nil {
 		return err
 	}
-	earlier, err := a.closeSessionTask(repo, tip, queues, intent)
+	earlier, err := a.closeSessionTask(ctx, repo, tip, queues, intent)
 	if err != nil {
+		if ctx.Err() != nil {
+			return err // stopped, not refused
+		}
+		if passingFailure(err) {
+			err = box.PassingFailure{Err: err}
+		}
 		ui.Warning(ui.SafeInline(intent.Instance.Ref.ID)+" stayed open", ui.SafeInline(err.Error()), "Its commit is in the project. Review the task in coop tasks.")
 		return err
 	}
@@ -276,9 +290,17 @@ func (a *app) finishSessionTask(repo, tip string, queues []string, request json.
 	return nil
 }
 
+// passingFailure reports a close that did not judge the task: another process
+// or loop is at work there, or this computer failed, as with a full disk.
+func passingFailure(err error) bool {
+	extra := new(tasks.ExtraBindingsError)
+	return errors.Is(err, tasks.ErrTaskLeased) || errors.Is(err, tasks.ErrCompletionWindowSetup) || errors.As(err, new(syscall.Errno)) ||
+		errors.As(err, &extra) && (extra.Running || extra.Transient)
+}
+
 // Reopen only a queue both captured at launch and still owned by the
 // project. An old approval cannot grant authority over a moved queue.
-func (a *app) closeSessionTask(repo, tip string, queues []string, intent tasks.SessionCompletion) (string, error) {
+func (a *app) closeSessionTask(ctx context.Context, repo, tip string, queues []string, intent tasks.SessionCompletion) (string, error) {
 	roots, _, err := sessionQueueRoots(a.cfg, repo)
 	if err != nil {
 		return "", err
@@ -291,7 +313,11 @@ func (a *app) closeSessionTask(repo, tip string, queues []string, intent tasks.S
 		return "", err
 	}
 	defer release()
+	// A close that began runs to its end. A stop only ends the waits around it.
 	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(200 * time.Millisecond) {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
 		earlier, err := tasks.FinishSessionCompletion(repo, intent, tip)
 		if !errors.Is(err, tasks.ErrTaskLeased) || time.Now().After(deadline) {
 			return earlier, err

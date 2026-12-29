@@ -334,7 +334,7 @@ impl SavedWork {
         if self.landed {
             return match why {
                 "" => "Its work is in your project. The task is still open.".into(),
-                _ => format!("Its work is in your project, but co:op could not close the task: {why}."),
+                _ => format!("co:op added its work to your project, but could not close the task: {why}."),
             };
         }
         let place = "Its work is in a private checkout, not in your project yet";

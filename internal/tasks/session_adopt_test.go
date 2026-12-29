@@ -103,7 +103,7 @@ func TestAdoptSessionClaimsMovesAGonePredecessorsClaims(t *testing.T) {
 	if _, err := ClaimSessionTask(root, mustTask(t, root, "keep"), other); !errors.Is(err, errTaskClaimedByOther) {
 		t.Fatalf("another session's claim = %v; want the live-claim refusal", err)
 	}
-	if released, err := ReleaseGoneOwners([]string{root}); err != nil || len(released) != 0 {
+	if released, err := ReleaseGoneOwners(t.Context(), t.TempDir(), []string{root}); err != nil || len(released) != 0 {
 		t.Fatalf("pre-flight after the adoption released %v, %v; want nothing", released, err)
 	}
 	if label, err := SessionClaimLabel(root, "keep", me); err != nil || label != "yours" {

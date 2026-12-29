@@ -508,7 +508,7 @@ func TestReleaseGoneOwnersReleasesOnlyDeadProcessBoundClaims(t *testing.T) {
 		}
 	}
 	stop()
-	ids, err := ReleaseGoneOwners([]string{root})
+	ids, err := ReleaseGoneOwners(t.Context(), t.TempDir(), []string{root})
 	if err != nil || len(ids) != 1 || ids[0] != "dead" {
 		t.Fatalf("ReleaseGoneOwners = %v, %v; want only the dead owner's task", ids, err)
 	}
@@ -524,7 +524,7 @@ func TestReleaseGoneOwnersReleasesOnlyDeadProcessBoundClaims(t *testing.T) {
 	if err != nil || !strings.Contains(string(log), "preflight: released the claim") {
 		t.Fatalf("release must be journaled in the task log, got %q, %v", log, err)
 	}
-	if ids, err := ReleaseGoneOwners([]string{root}); err != nil || len(ids) != 0 {
+	if ids, err := ReleaseGoneOwners(t.Context(), t.TempDir(), []string{root}); err != nil || len(ids) != 0 {
 		t.Fatalf("second pass = %v, %v; want nothing left to release", ids, err)
 	}
 }
@@ -539,7 +539,7 @@ func TestAClaimFromAnotherSystemIsKept(t *testing.T) {
 	if code, err := tasksFolderMoveWith(root, []string{"far"}, StateInProgress, "claim", claimOptions{actor: far}); code != 0 || err != nil {
 		t.Fatalf("claim = %d, %v", code, err)
 	}
-	if ids, err := ReleaseGoneOwners([]string{root}); err != nil || len(ids) != 0 {
+	if ids, err := ReleaseGoneOwners(t.Context(), t.TempDir(), []string{root}); err != nil || len(ids) != 0 {
 		t.Fatalf("ReleaseGoneOwners = %v, %v; want another system's claim kept", ids, err)
 	}
 	want := fmt.Sprintf("claimed by codex (PID 2147483646 on %s)", processidentity.System(far.StartToken))

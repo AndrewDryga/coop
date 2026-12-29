@@ -301,7 +301,7 @@ func (g *GateCheckout) PublishSession(ctx context.Context) error {
 	if err := g.validateLocked(); err != nil {
 		return err
 	}
-	published := errors.Join(g.publishSession(ctx), g.settleSharing())
+	published := errors.Join(g.draft.retryTasks(ctx), g.publishSession(ctx), g.settleSharing())
 	if err := g.draft.noteHeld(ctx, g.dir, published); err != nil {
 		return errors.Join(published, err)
 	}

@@ -186,7 +186,7 @@ func TestPublishSessionTasks(t *testing.T) {
 			if mode == "interrupted" {
 				ctx, stop := context.WithCancel(t.Context())
 				fail := func(repo, tip string, queues []string, request json.RawMessage) error {
-					if err := a.finishSessionTask(repo, tip, queues, request); err != nil {
+					if err := a.finishSessionTask(t.Context(), repo, tip, queues, request); err != nil {
 						return err
 					}
 					if item("two").State == tasks.StateDone {

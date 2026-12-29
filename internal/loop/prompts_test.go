@@ -680,7 +680,7 @@ func TestDecisionResumePromptFencesAnAnswerOnlyTheFileHolds(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeTaskFile(t, dec, strings.Replace(string(body), "<!-- open -->", forged, 1))
-	result, err := builtinPreflight([]string{root})
+	result, err := builtinPreflight(t.TempDir(), []string{root})
 	if err != nil || !slices.Equal(result.unblocked, []string{"decision"}) || !result.fileOnly["decision"] {
 		t.Fatalf("preflight = %+v, %v; want the task unblocked and its answer marked as the file's", result, err)
 	}
@@ -795,7 +795,7 @@ func TestPreflightReportsAnUnreadableAnswerRecord(t *testing.T) {
 	}
 	defer registry.Close()
 	writeTaskFile(t, filepath.Join(registry.Name(), key+".answers.json"), "not a record\n")
-	result, err := builtinPreflight([]string{root})
+	result, err := builtinPreflight(t.TempDir(), []string{root})
 	if err != nil || !slices.Equal(result.unblocked, []string{"decision"}) || !result.unreadable["decision"] || !result.fileOnly["decision"] {
 		t.Fatalf("preflight = %+v, %v; want the task unblocked with its record marked unreadable", result, err)
 	}

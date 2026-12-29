@@ -41,8 +41,8 @@ type SavedWork struct {
 	Reason   string            // empty before the first attempt
 	Approval bool              // waits for the person's coop approve
 	Offered  bool              // the project's Git already has a copy for the person, see OfferCommits
-	Landed   bool              // the commits are in the project, only tasks are open
-	Refused  bool              // co:op tried to close the task and could not, so only a person can
+	Landed   bool              // the commits were added to the project, only tasks are open
+	Refused  bool              // co:op no longer tries to close the task, so only a person can
 	Tasks    []string          // named by the commits
 	Requests []json.RawMessage // completions the session asked for
 }
@@ -133,9 +133,11 @@ func savedWork(ctx context.Context, repo, key string) []SavedWork {
 		out = append(out, SavedWork{Key: key, Updated: info.ModTime(), Reason: reason, Landed: landed, Requests: requests})
 		return &out[len(out)-1]
 	}
-	refused := func(reason string, request json.RawMessage) { row(true, reason, request).Refused = true }
+	open := func(retries int, reason string, request json.RawMessage) {
+		row(true, reason, request).Refused = retries == 0
+	}
 	for _, task := range r.Unfinished {
-		refused(task.Reason, task.Request)
+		open(task.Retries, task.Reason, task.Request)
 	}
 	reason := ""
 	if r.Held != nil {
@@ -155,7 +157,11 @@ func savedWork(ctx context.Context, repo, key string) []SavedWork {
 			case i >= len(p.TaskResults) || !p.TaskResults[i]:
 				row(true, reason, request)
 			case i < len(p.TaskReasons) && p.TaskReasons[i] != "":
-				refused(p.TaskReasons[i], request)
+				retries := 0
+				if i < len(p.TaskRetries) {
+					retries = p.TaskRetries[i]
+				}
+				open(retries, p.TaskReasons[i], request)
 			}
 		}
 		return out

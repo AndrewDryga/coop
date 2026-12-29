@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 
@@ -105,26 +107,108 @@ func WithSessionCompletions(ctx context.Context, finish SessionCompletionHandler
 	return context.WithValue(ctx, sessionCompletionKey{}, finish)
 }
 
+// taskCloseRetries bounds how often co:op itself tries again to close a task
+// after a failure that can pass, such as another process holding its lease.
+const taskCloseRetries = 20
+
+// PassingFailure is a failed task close that can succeed later unchanged.
+type PassingFailure struct{ Err error }
+
+func (f PassingFailure) Error() string { return f.Err.Error() }
+func (f PassingFailure) Unwrap() error { return f.Err }
+
 // UnfinishedTask is a completion request whose commit landed while its task
 // could not be closed. Saving it lets the session go on and say why.
 type UnfinishedTask struct {
 	Request json.RawMessage
 	Reason  string
+	Retries int `json:",omitempty"` // attempts left for co:op itself, none after a refusal
+	// Where the commit landed, for the next attempt.
+	Base localGitBase `json:",omitzero"`
+	Tips []string     `json:",omitempty"`
+}
+
+// close tries again. It never closes a task whose commit is not in the
+// project's branch, and waits while another branch is checked out.
+func (t *UnfinishedTask) close(ctx context.Context, e *sourceEdits, finish SessionCompletionHandler) (closed bool, err error) {
+	host := e.roots[0].Name()
+	there, gone := landing(ctx, host, t.Base, t.Tips)
+	if gone {
+		t.Reason, t.Retries = goneCommit(t.Tips), 0
+	}
+	if !there {
+		return false, nil
+	}
+	if err := finish(host, t.Tips[0], slices.Clone(e.views), t.Request); err != nil {
+		if ctx.Err() != nil {
+			return false, err
+		}
+		t.Reason, t.Retries = err.Error(), retriesAfter(err, t.Retries)
+		return false, nil
+	}
+	return true, nil
+}
+
+func retriesAfter(err error, left int) int {
+	if !errors.As(err, new(PassingFailure)) {
+		return 0
+	}
+	return max(left-1, 0)
+}
+
+// retryTasks tries again to close what earlier updates of this session left
+// open for a reason that can pass.
+func (d *workerDraft) retryTasks(ctx context.Context) error {
+	finish, ok := ctx.Value(sessionCompletionKey{}).(SessionCompletionHandler)
+	if !ok || finish == nil {
+		return nil
+	}
+	for i := 0; i < len(d.record.Unfinished); {
+		task := d.record.Unfinished[i]
+		if task.Retries == 0 {
+			i++
+			continue
+		}
+		before := task
+		closed, err := task.close(ctx, d.edits, finish)
+		if err != nil {
+			return err
+		}
+		left := slices.Clone(d.record.Unfinished)
+		if closed {
+			left = slices.Delete(left, i, i+1)
+		} else {
+			left[i] = task
+			i++
+		}
+		if closed || task.Reason != before.Reason || task.Retries != before.Retries {
+			d.record.Unfinished = left
+			if err := d.write(); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func (p localPublication) tasksFinished() bool {
 	return len(p.TaskResults) == len(p.TaskRequests) && !slices.Contains(p.TaskResults, false)
 }
 
-// unfinished lists the requests this update kept with a reason.
-func (p localPublication) unfinished() []UnfinishedTask {
+// unfinished lists the requests this update kept with a reason. tips are the
+// names of its commit.
+func (p localPublication) unfinished(tips []string) []UnfinishedTask {
 	var out []UnfinishedTask
 	if len(p.TaskReasons) != len(p.TaskRequests) {
 		return nil
 	}
 	for i, reason := range p.TaskReasons {
 		if reason != "" {
-			out = append(out, UnfinishedTask{p.TaskRequests[i], reason})
+			task := UnfinishedTask{Request: p.TaskRequests[i], Reason: reason, Base: p.Base, Tips: tips}
+			if i < len(p.TaskRetries) {
+				task.Retries = p.TaskRetries[i]
+			}
+			out = append(out, task)
 		}
 	}
 	return out
@@ -138,38 +222,72 @@ func (g *GateCheckout) UnfinishedTasks() ([]UnfinishedTask, error) {
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
-	return p.unfinished(), err
+	return p.unfinished(p.tips(g.draft.edits)), err
 }
 
-// landed reports an installed update that is still in the project's branch.
-// Others commit on top of it at any time, and signing replaces its tip.
-func (p localPublication) landed(ctx context.Context, e *sourceEdits) bool {
-	host := e.roots[0].Name()
-	if p.Base.Folder || p.installed(ctx, host) {
-		return p.installed(ctx, host)
-	}
-	base, err := observeLocalBase(ctx, host)
-	if err != nil || base.Checkout != p.Base.Checkout || base.Branch != p.Base.Branch || base.Unborn || !forkspace.ValidObjectID(p.Tip) {
-		return false
-	}
+// tips are the names the published commit can have in the project: its own,
+// and that of its signed copy.
+func (p localPublication) tips(e *sourceEdits) []string {
 	tips := []string{p.Tip}
 	if signed, err := forkspace.ReadRecord(filepath.Join(e.stage.Name(), "signed-"+p.Tip), "session signing", 64); err == nil {
 		tips = append(tips, string(signed))
 	}
-	return slices.ContainsFunc(tips, func(tip string) bool {
+	return tips
+}
+
+func goneCommit(tips []string) string {
+	return fmt.Sprintf("its commit %.12s is no longer in your branch, as after an amend or a reset", tips[0])
+}
+
+// landing looks for a published commit in the project's branch. Others commit
+// on top of it at any time, and signing replaces it. gone means that the
+// person took it out of that branch. Neither is true when that cannot be told
+// now, as with another branch checked out.
+func landing(ctx context.Context, host string, base localGitBase, tips []string) (there, gone bool) {
+	if len(tips) == 0 {
+		return false, false
+	}
+	if base.Folder {
+		return tips[0] == "" && base.sameFolder(host), false
+	}
+	now, err := observeLocalBase(ctx, host)
+	if err != nil || now.Checkout != base.Checkout || now.Branch != base.Branch {
+		return false, false
+	}
+	if now.Unborn && base.Unborn && tips[0] == base.Head {
+		return true, false // nothing was committed on either side
+	}
+	exit := new(exec.ExitError)
+	for _, tip := range tips {
 		if !forkspace.ValidObjectID(tip) {
-			return false
+			continue
 		}
-		_, err := forkspace.ObserveGit(ctx, host, "merge-base", "--is-ancestor", tip, base.Head)
-		return err == nil
-	})
+		if _, err := forkspace.ObserveGit(ctx, host, "merge-base", "--is-ancestor", tip, now.Head); err == nil {
+			return true, false
+		} else if ctx.Err() != nil || !errors.As(err, &exit) {
+			return false, false
+		} else if exit.ExitCode() != 1 {
+			// Git can have removed a commit that nothing names any more.
+			if _, err := forkspace.ObserveGit(ctx, host, "cat-file", "-e", tip+"^{commit}"); err == nil || ctx.Err() != nil || !errors.As(err, &exit) {
+				return false, false
+			}
+		}
+	}
+	return false, true
 }
 
 func (p localPublication) finishSession(ctx context.Context, e *sourceEdits) error {
-	open := !p.tasksFinished() || len(p.unfinished()) != 0
+	open := !p.tasksFinished() || len(p.unfinished(nil)) != 0
+	there, gone := false, false
+	if p.Phase == "installed" {
+		there, gone = landing(ctx, e.roots[0].Name(), p.Base, p.tips(e))
+	}
+	if gone {
+		return p.commitGone(e)
+	}
 	// Only the ref move itself needs the exact tip. Once the update is in,
 	// its files and index are the person's again, and only its tasks remain.
-	if p.Phase != "installed" || p.Base.Folder || !open || !p.landed(ctx, e) {
+	if p.Base.Folder || !there {
 		if err := p.finish(ctx, e); err != nil {
 			return err
 		}
@@ -185,30 +303,30 @@ func (p localPublication) finishSession(ctx context.Context, e *sourceEdits) err
 	if err != nil || installed.Phase != "installed" || installed.Tip != p.Tip {
 		return errors.Join(err, ErrHostFilesChanged)
 	}
-	if len(installed.TaskResults) == 0 {
-		installed.TaskResults = make([]bool, len(installed.TaskRequests))
-	}
-	if len(installed.TaskReasons) == 0 {
-		installed.TaskReasons = make([]string, len(installed.TaskRequests))
-	}
-	if len(installed.TaskResults) != len(installed.TaskRequests) || len(installed.TaskReasons) != len(installed.TaskRequests) {
-		return ErrHostFilesChanged
+	if err := installed.countTasks(); err != nil {
+		return err
 	}
 	for i, request := range installed.TaskRequests {
 		if installed.TaskResults[i] && installed.TaskReasons[i] == "" {
 			continue
 		}
-		if !installed.landed(ctx, e) {
+		if there, gone := landing(ctx, e.roots[0].Name(), installed.Base, installed.tips(e)); gone {
+			return installed.commitGone(e)
+		} else if !there {
 			return ErrHostFilesChanged
 		}
-		installed.TaskReasons[i] = ""
+		left := installed.TaskRetries[i]
+		if !installed.TaskResults[i] {
+			left = taskCloseRetries + 1
+		}
+		installed.TaskReasons[i], installed.TaskRetries[i] = "", 0
 		if err := finish(e.roots[0].Name(), installed.Tip, slices.Clone(e.views), request); err != nil {
 			if ctx.Err() != nil {
 				return err
 			}
 			// The commit is in the project. A task that cannot close must
 			// not lock the session with it: keep the request and say why.
-			installed.TaskReasons[i] = err.Error()
+			installed.TaskReasons[i], installed.TaskRetries[i] = err.Error(), retriesAfter(err, left)
 		}
 		installed.TaskResults[i] = true
 		if err := installed.save(e); err != nil {
@@ -216,4 +334,41 @@ func (p localPublication) finishSession(ctx context.Context, e *sourceEdits) err
 		}
 	}
 	return nil
+}
+
+// countTasks gives every request a result, a reason and its retries.
+func (p *localPublication) countTasks() error {
+	n := len(p.TaskRequests)
+	if len(p.TaskResults) == 0 {
+		p.TaskResults = make([]bool, n)
+	}
+	if len(p.TaskReasons) == 0 {
+		p.TaskReasons = make([]string, n)
+	}
+	if len(p.TaskRetries) == 0 {
+		p.TaskRetries = make([]int, n)
+	}
+	if len(p.TaskResults) != n || len(p.TaskReasons) != n || len(p.TaskRetries) != n {
+		return ErrHostFilesChanged
+	}
+	return nil
+}
+
+// commitGone settles an update whose commit the person took out of the
+// branch, so that the session goes on. Its open tasks stay open.
+func (p localPublication) commitGone(e *sourceEdits) error {
+	if err := p.countTasks(); err != nil {
+		return err
+	}
+	changed, reason := false, goneCommit(p.tips(e))
+	for i := range p.TaskRequests {
+		if p.TaskResults[i] && (p.TaskReasons[i] == "" || p.TaskReasons[i] == reason) {
+			continue
+		}
+		p.TaskResults[i], p.TaskReasons[i], p.TaskRetries[i], changed = true, reason, 0, true
+	}
+	if !changed {
+		return nil
+	}
+	return p.save(e)
 }

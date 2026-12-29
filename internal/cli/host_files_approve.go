@@ -337,7 +337,7 @@ func (a *app) answerHostFiles(ctx context.Context, repo, digest string, yes bool
 
 func (a *app) publishHostFiles(ctx context.Context, review box.HostFilesReview) (int, error) {
 	ctx = box.WithSessionSigning(ctx, a.signSession)
-	result, err := review.Publish(box.WithSessionCompletions(ctx, a.finishSessionTask))
+	result, err := review.Publish(a.withTaskCloses(ctx))
 	if review.Setup() && err == nil {
 		ui.OK("Setup hooks enabled")
 		result.Published = nil

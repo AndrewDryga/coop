@@ -340,7 +340,7 @@ func TestAReopenedThreadBringsItsTaskClaimsToTheNewSupervisor(t *testing.T) {
 	store, claims = newSupervisor(t.Context(), cfg)
 	reload(store, "while-dropped")
 	movedHere("free")
-	if released, err := tasks.ReleaseGoneOwners([]string{root}); err != nil || !slices.Equal(released, []string{"dropped"}) {
+	if released, err := tasks.ReleaseGoneOwners(t.Context(), t.TempDir(), []string{root}); err != nil || !slices.Equal(released, []string{"dropped"}) {
 		t.Fatalf("pre-flight released %v, %v; want [dropped]", released, err)
 	}
 	if err := lease.Release(); err != nil {

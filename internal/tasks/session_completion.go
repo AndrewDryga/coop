@@ -97,21 +97,22 @@ func (c SessionCompletion) check(root string, current Item) error {
 }
 
 // Current reports whether the task still waits for this completion: nobody
-// closed, freed or took it since.
+// closed, freed or took it since, and nobody works on it under a lease now.
 func (c SessionCompletion) Current() bool {
 	task, ok, err := CurrentTask(c.Root, c.Instance.Ref.ID)
-	return err == nil && ok && c.check(c.Root, task) == nil
+	return err == nil && ok && c.check(c.Root, task) == nil && observeTaskLease(task, time.Now()).State == leaseUnleased
 }
 
 // TaskAbandoned reports whether id is a task that is in progress with nobody
-// on it. found is false when root has no such task.
+// on it. A loop holds its task by the lease alone. found is false when root has no such task.
 func TaskAbandoned(root, id string) (abandoned, found bool) {
 	task, ok, err := CurrentTask(root, id)
 	if err != nil || !ok {
 		return false, false
 	}
 	owner, owned, err := ReadTaskClaim(root, id)
-	return task.State == StateInProgress && err == nil && (!owned || owner.Kind == TaskOwnerHuman && !ownerProcessLive(owner)), true
+	return task.State == StateInProgress && err == nil && (!owned || owner.Kind == TaskOwnerHuman && !ownerProcessLive(owner)) &&
+		observeTaskLease(task, time.Now()).State == leaseUnleased, true
 }
 
 // FinishSessionCompletion runs under the publisher's ref lock. The

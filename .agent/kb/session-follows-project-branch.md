@@ -3,7 +3,7 @@ name: session-follows-project-branch
 description: how an editor or shell session's private checkout moves to a new project commit before it publishes, and the traps in that move
 subsystem: box
 sources: [internal/box/session_follow.go, internal/forkspace/mergetrees.go, internal/box/session_checkout.go, internal/box/session_continuation.go, internal/box/session_sharing.go, internal/box/editor_checkout.go, internal/box/worker_draft.go, internal/box/local_forward.go, internal/box/local_replay.go, internal/box/session_saved.go, internal/cli/session_saved.go]
-updated: 2026-12-28
+updated: 2026-12-29
 ---
 
 # A session follows the project branch
@@ -123,10 +123,18 @@ points to the offered commit. Nothing else removes a record with offers:
   request and the task stays open. A request at a commit the agent
   itself rewrote follows to the new tip.
 - After the update is installed, its tasks close as long as the published
-  tip or its signed copy is still in the branch (`landed`). The files and the
+  tip or its signed copy is still in the branch (`landing`). The files and the
   index are the person's again and are not checked. Only the ref move needs
   the exact tip. A task that cannot close is kept with its reason in the
   journal, then in the checkpoint's `Unfinished`, and never locks the session.
+  Each later publication of the session tries it again (`retryTasks`), at
+  most 20 times, when the reason was a `PassingFailure`: another process
+  holds the lease, or this computer failed. Any other reason is final.
+- When the person amended or reset the published commit away, its open
+  requests get that as their reason and the session goes on (`commitGone`).
+  Nothing closes such a task. With another branch checked out nobody can
+  tell, so everything waits. Git can also have removed the old commit from
+  the project's store; `planFollow` puts it back to compare with it.
 - A journal can never lock a checkout. While the private branch has not
   moved, `dropFollow` gives the plan up: a file that cannot be brought over
   or an index update that fails holds with rebase advice, and a project
@@ -228,6 +236,7 @@ session waits up to three seconds (`lockSession`).
 
 ## Changelog
 
+- 2026-12-29 — A task close that failed for a passing reason is tried again, and a session goes on after its landed commit was amended away. A retry leaves work alone while anyone holds the task's lease.
 - 2026-12-28 — The draft record names the offered commits, and discarding the checkout removes their refs.
 - 2026-12-28 — Commits that a sharing change leaves behind are offered to the person.
 - 2026-12-28 — Saved checkouts are published again without a person.

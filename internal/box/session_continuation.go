@@ -98,6 +98,7 @@ func (g *GateCheckout) ContinueSession(ctx context.Context) error {
 	e := d.edits
 	moved := false
 	p, err := e.readPublication()
+	left := p.unfinished(p.tips(e)) // before p follows its signed copy
 	if d.record.Retired && (errors.Is(err, os.ErrNotExist) || p.Phase == "declined" || p.Phase == "installed" && p.tasksFinished()) {
 		return errSharingChanged // it can hold files the project stopped sharing
 	}
@@ -164,7 +165,7 @@ func (g *GateCheckout) ContinueSession(ctx context.Context) error {
 	next := d.record
 	next.EditorHold = ""
 	next.Declined, next.DeclinedProposal = "", ""
-	next.Unfinished = append(slices.Clone(next.Unfinished), p.unfinished()...)
+	next.Unfinished = append(slices.Clone(next.Unfinished), left...)
 	if n := len(next.Unfinished); n > 100 {
 		next.Unfinished = next.Unfinished[n-100:]
 	}

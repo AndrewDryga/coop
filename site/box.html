@@ -448,8 +448,10 @@ checkout. A folder without Git also supports ordinary saves.</p>
 the agent. Each save appears in the project folder while your staged copy
 stays intact. Use <code>git diff</code> to see the edits since staging. If both sides
 edit the same file before a save reaches the other side, co:op keeps both
-versions. If an agent commit includes your staged work, the commit stays
-in the session. Review the working file before committing it yourself.</p>
+versions. An agent commit of a file you staged or edited reaches your branch
+once both sides hold the same file. Your staged copy is kept as it was, so
+<code>git diff --cached</code> then shows the session&#39;s lines as removed until you stage
+the file again. Do that before you commit it yourself.</p>
 <p>When the command ends, co:op checks the branch, staged files and working files
 before bringing your changes back. If the update includes startup settings,
 review it in <code>coop approve</code>. The host keeps its own Git configuration.</p>

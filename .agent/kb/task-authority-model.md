@@ -3,7 +3,7 @@ name: task-authority-model
 description: four separate authorities decide who may act on a task/checkout — durable owner, iteration lease, checkout lock, and ref window — never merge them
 subsystem: tasks
 sources: [internal/tasks/lease_cmd.go, internal/tasks/discard.go, internal/forkctl/rm.go, internal/tasks/claimactor.go, internal/tasks/lease.go, internal/tasks/refauthority.go, internal/tasks/audit.go, internal/tasks/cmd.go, internal/tasks/owner.go, internal/tasks/identity.go, internal/tasks/assignment.go, internal/tasks/candidate.go, internal/tasks/queue.go, internal/forkctl/land.go, internal/loop/lock.go, internal/loop/loop.go, internal/tasks/completion.go, internal/tasks/session_claim.go, internal/tasks/ended_claim.go, internal/cli/commands.go, internal/config/private.go, internal/cli/session_tasks.go, internal/acpctl/bindings.go]
-updated: 2026-12-28
+updated: 2026-12-29
 ---
 co:op has FOUR separate authorities over a task and its checkout. Each answers a different question,
 each is held a different length of time, and each fails differently — conflating any two of them is
@@ -78,7 +78,7 @@ instant a claim begins, not from whenever its folder move happens to land. The r
 `done` (`CompleteTrustedTask` for interactive completion; `FinalizeForkCandidateTask` for an exact
 reviewed fork candidate), `block` (`tasksFolderBlock`), `unblock`
 (`moveBlockedAuditUnblock`), the explicit `coop tasks release <id>` (`ReleaseTrustedTask`),
-`coop loop --preflight` finding the bound process gone (`ReleaseGoneOwners`), and `coop tasks rm`
+`coop loop --preflight` finding the bound process gone and no saved work left (`ReleaseGoneOwners`), and `coop tasks rm`
 removing the task with its records (`removeTaskFolderAndRecords`). Release is not a bare record deletion: it takes the SAME authority flock + owner lock
 `BlockTrustedTask` takes, re-resolves the exact instance, refuses a fork-owned task / a foreign live
 lease / a claim another live process holds, returns the folder to `00_todo/` while the claim is
@@ -221,6 +221,7 @@ host command.
 
 ## Changelog
 
+- 2026-12-29 — pre-flight keeps an ended session's claim while co:op can still publish or close its saved work.
 - 2026-12-28 — a queue read frees the claim of an ended session (`ReleaseEndedClaims`).
 - 2026-12-28 — the read-only lease probe is `observeTaskLease`.
 - 2026-12-25 — Verified the assignment and interrupted completion entry points after private checkout migration.

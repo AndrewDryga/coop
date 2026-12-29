@@ -30,6 +30,10 @@ func TestEditorCheckpointNotice(t *testing.T) {
 		t.Fatal(moved)
 	}
 	left := unfinishedTaskNotice(box.UnfinishedTask{Request: []byte(`{"Instance":{"task_ref":{"id":"2026-01-01-fix"}}}`), Reason: "session task claim changed"})
+	again := unfinishedTaskNotice(box.UnfinishedTask{Request: []byte(`{"Instance":{"task_ref":{"id":"2026-01-01-fix"}}}`), Reason: "task is leased", Retries: 2})
+	if strings.Contains(again, "Ask the agent") || !strings.Contains(again, "co:op tries again") || !strings.Contains(left, "Ask the agent") {
+		t.Errorf("notices:\n%s\n%s", left, again)
+	}
 	threadtext.Check(t, left)
 	if !strings.Contains(left, "2026-01-01-fix") || !strings.Contains(left, "claim changed") || !strings.Contains(left, "stayed open") {
 		t.Fatal(left)

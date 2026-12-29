@@ -456,7 +456,7 @@ func (c *Control) Run(spec RunSpec) (exit int, result error) {
 	preflightBuiltinRan := false
 	var builtinResult preflightResult
 	if preflight && len(custom) == 0 && !resumingCohort {
-		builtinResult, err = builtinPreflight(hosts)
+		builtinResult, err = builtinPreflight(repo, hosts)
 		if err != nil {
 			return 1, err
 		}
@@ -816,7 +816,7 @@ func (c *Control) Run(spec RunSpec) (exit int, result error) {
 		}
 		preflightRan = true
 		if !preflightBuiltinRan {
-			builtinResult, err = builtinPreflight(hosts)
+			builtinResult, err = builtinPreflight(repo, hosts)
 			if err != nil {
 				return err
 			}
@@ -3555,7 +3555,7 @@ type preflightResult struct {
 	released   []string
 }
 
-func builtinPreflight(hosts []string) (preflightResult, error) {
+func builtinPreflight(repo string, hosts []string) (preflightResult, error) {
 	var result preflightResult
 	ids, err := tasks.UnblockResolved(hosts)
 	if err != nil {
@@ -3580,7 +3580,7 @@ func builtinPreflight(hosts []string) (preflightResult, error) {
 			result.fileOnly[id] = true
 		}
 	}
-	released, err := tasks.ReleaseGoneOwners(hosts)
+	released, err := tasks.ReleaseGoneOwners(context.Background(), repo, hosts)
 	if err != nil {
 		return result, err
 	}

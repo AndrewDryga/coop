@@ -206,7 +206,7 @@ func TestReleaseRemovalAndPreflightClearAClaimOnAnEarlierFolder(t *testing.T) {
 	if ok, err := removeTaskFolderAndRecords(root, removed); !ok || err != nil || held("removed") {
 		t.Fatalf("rm = %v, %v, still held %v", ok, err, held("removed"))
 	}
-	ids, err := ReleaseGoneOwners([]string{root})
+	ids, err := ReleaseGoneOwners(t.Context(), t.TempDir(), []string{root})
 	if err != nil || len(ids) != 1 || ids[0] != "dead" || held("dead") || !held("alive") {
 		t.Fatalf("pre-flight = %v, %v; want only the stopped claim released", ids, err)
 	}

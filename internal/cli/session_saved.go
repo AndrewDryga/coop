@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/AndrewDryga/coop/internal/box"
+	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/tasks"
 	"github.com/AndrewDryga/coop/internal/ui"
 )
@@ -49,7 +50,7 @@ func (a *app) retrySavedSessions(ctx context.Context, repo string, skip func(key
 			continue
 		}
 		tried[work.Key] = true
-		if commits, err := a.publishSavedSession(ctx, repo, work.Key); err == nil && commits.Base != commits.Tip {
+		if commits, err := a.publishSavedSession(ctx, repo, work.Key); err == nil && !work.Landed && commits.Base != commits.Tip {
 			ui.Note("Published the saved commits of session checkout %s", work.Key)
 		}
 	}
@@ -99,7 +100,10 @@ func (a *app) publishSavedSession(ctx context.Context, repo, key string) (commit
 	if commits, err = a.publishStoppedSession(ctx, repo, g); err != nil {
 		return commits, err
 	}
-	a.signSession(repo, commits)
+	// Only its tasks were left when the branch has moved on since.
+	if forkspace.GitOut(repo, "rev-parse", "--verify", "HEAD^{commit}") == commits.Tip {
+		a.signSession(repo, commits)
+	}
 	return commits, nil
 }
 
@@ -131,7 +135,7 @@ func (a *app) publishCheckout(args []string) (int, error) {
 	}
 	for _, work := range left {
 		if work.Checkout == args[0] && work.Landed && work.Reason != "" {
-			return 1, fmt.Errorf("the commits are in the project, but %s stayed open: %s", ui.SafeInline(work.Tasks[0].ID), work.Reason)
+			return 1, fmt.Errorf("the commits were added to the project, but %s stayed open: %s", ui.SafeInline(work.Tasks[0].ID), work.Reason)
 		}
 	}
 	if commits.Base == commits.Tip {

@@ -101,7 +101,7 @@ func TestQueueReadersOpenNoArchivedTask(t *testing.T) {
 		"snapshot":    func() error { _, err := QueueSnapshot(hosts); return err },
 		"duplicates":  func() error { _, err := NonArchivedDuplicateTaskIDs(hosts); return err },
 		"unblock":     func() error { _, err := UnblockResolved(hosts); return err },
-		"release":     func() error { _, err := ReleaseGoneOwners(hosts); return err },
+		"release":     func() error { _, err := ReleaseGoneOwners(t.Context(), repo, hosts); return err },
 		"decisions": func() error {
 			_, err := tasksDecisionsAll(repo, []string{TasksRoot, "b/.agent/tasks"}, nil)
 			return err
