@@ -636,8 +636,10 @@ func statusStampForBuild(repo string, roots []string, gitDir string, desktop boo
 	b.WriteString(tasks.QueueStamps(roots))
 	b.WriteString(tasks.OpenTaskStamps(roots))
 	stamp := func(path string) {
-		if info, err := os.Stat(path); err == nil {
-			fmt.Fprintf(&b, "%s %d %d\n", path, info.ModTime().UnixNano(), info.Size())
+		// A sync can replace a file while retaining its size and mtime.
+		var st unix.Stat_t
+		if unix.Stat(path, &st) == nil {
+			fmt.Fprintf(&b, "%s %d %d %d %d %d\n", path, st.Dev, st.Ino, st.Size, st.Mtim.Nano(), st.Ctim.Nano())
 		}
 	}
 	state := forkspace.StateDir(repo)

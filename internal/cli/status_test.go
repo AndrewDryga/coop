@@ -1097,6 +1097,39 @@ func TestStatusWatchPrintsOnApproval(t *testing.T) {
 	}
 }
 
+func TestStatusStampSeesPreservedTimes(t *testing.T) {
+	repo := t.TempDir()
+	stamp := func() string { return statusStampForBuild(repo, nil, "", true, "images/custom.Dockerfile") }
+	for _, name := range []string{".agent/project.yaml", "images/custom.Dockerfile"} {
+		path := filepath.Join(repo, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+			t.Fatal(err)
+		}
+		save := func(data string) {
+			next := path + ".next"
+			if err := os.WriteFile(next, []byte(data), 0644); err != nil {
+				t.Fatal(err)
+			}
+			when := time.Unix(1234567890, 0)
+			if err := os.Chtimes(next, when, when); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Rename(next, path); err != nil {
+				t.Fatal(err)
+			}
+		}
+		save("before")
+		first := stamp()
+		if stamp() != first {
+			t.Fatal("unchanged status kept waking")
+		}
+		save("second")
+		if stamp() == first {
+			t.Errorf("missed a replacement of %s", name)
+		}
+	}
+}
+
 // A failed lookup must not send every subsequent tick back through Git on the
 // dispatching goroutine. The next full read will try again.
 func TestStatusStampUsesOnlyTheReadersGitDir(t *testing.T) {
