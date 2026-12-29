@@ -562,6 +562,25 @@ func BenchmarkExchangeNewFile(b *testing.B) {
 	}
 }
 
+// Many settled files next to many held ones, as after switching a branch.
+func BenchmarkRetryHeld(b *testing.B) {
+	const files = 5000
+	e := &sourceEdits{conflicts: map[string]bool{}}
+	var names []string
+	for i := range files {
+		e.conflicts[fmt.Sprintf("packages/held%d/src/index.ts", i)] = true
+		names = append(names, fmt.Sprintf("packages/saved%d/src/index.ts", i))
+	}
+	names = append(names, "packages/held7")
+	conflicts := slices.Clone(names[:files/2])
+	for b.Loop() {
+		w := sourceWatch{edits: e, pending: map[string]bool{}}
+		if w.retryHeld(names, conflicts); len(w.pending) != 1 {
+			b.Fatal(w.pending)
+		}
+	}
+}
+
 func TestEditorLiveSaveCadence(t *testing.T) {
 	// Each side can answer the other as soon as a write lands. A slow
 	// policy check in one direction must not delay the next reply.

@@ -8,7 +8,6 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -472,19 +471,7 @@ func (w *sourceWatch) exchange(ctx context.Context) error {
 			w.edits.conflicts[name] = true
 		}
 	}
-	// A settled file can be what kept the files of a folder with its name,
-	// or the file that takes the place of its folder.
-	for _, name := range names {
-		if slices.Contains(result.Conflicts, name) {
-			continue
-		}
-		w.retryFolders(name)
-		for held := range w.edits.conflicts {
-			if strings.HasPrefix(held, name+"/") {
-				w.pending[held] = true
-			}
-		}
-	}
+	w.retryHeld(names, result.Conflicts)
 	for _, name := range result.Conflicts {
 		w.edits.conflicts[name] = true
 	}
@@ -516,6 +503,33 @@ func (w *sourceWatch) exchange(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// retryHeld compares held files again after names were settled. A settled
+// file can be what kept the files of a folder with its name, or the file
+// that takes the place of its folder.
+func (w *sourceWatch) retryHeld(names, conflicts []string) {
+	if len(w.edits.conflicts) == 0 {
+		return
+	}
+	settled := make(map[string]bool, len(names))
+	for _, name := range names {
+		settled[name] = true
+	}
+	for _, name := range conflicts {
+		delete(settled, name)
+	}
+	for name := range settled {
+		w.retryFolders(name)
+	}
+	for held := range w.edits.conflicts {
+		for dir := path.Dir(held); dir != "." && dir != "/"; dir = path.Dir(dir) {
+			if settled[dir] {
+				w.pending[held] = true
+				break
+			}
+		}
+	}
 }
 
 // retryFolders compares a held file again after a change below its name.
