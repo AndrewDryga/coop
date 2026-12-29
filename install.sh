@@ -106,6 +106,12 @@ fetch() {
       echo "This wget does not check HTTPS certificates, so the download cannot be trusted. Install curl, then try again." >&2
       exit 1
     fi
+    # Without them a stalled server would hold the install for hours. The usage text it prints instead
+    # does not name the problem.
+    if [ "$fe_status" != 0 ] && grep -Eq '^(wget: ([Ii]nvalid|[Uu]nrecognized|[Uu]nknown) option|Usage: wget )' "$tmp/fetch.err"; then
+      echo "This wget does not accept -T and -t, which stop a stalled download. Install curl, then try again." >&2
+      exit 1
+    fi
     return "$fe_status"
   fi
 }

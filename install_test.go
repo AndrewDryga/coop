@@ -301,6 +301,39 @@ func TestInstallRefusesAWgetThatChecksNoCertificates(t *testing.T) {
 	}
 }
 
+// A wget without the time limits prints its usage, whose last line says nothing about the problem.
+func TestInstallNamesAWgetWithoutTimeLimits(t *testing.T) {
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("sh not available")
+	}
+	for name, message := range map[string]string{
+		"GNU":     "wget: invalid option -- 'T'\nUsage: wget [OPTION]... [URL]...\n\nTry `wget --help' for more options.",
+		"BusyBox": "wget: unrecognized option: T\nBusyBox v1.37.0 (2026-01-01) multi-call binary.\n\nUsage: wget [-cqS] [-O FILE] URL...\n\n\t-O FILE\tSave to FILE ('-' for stdout)",
+		"Toybox":  "wget: Unknown option 'T' (see \"wget --help\")",
+	} {
+		for _, version := range []string{"", "v9.9.9"} {
+			root := t.TempDir()
+			bin := installerFixture(t, root)
+			if err := os.Remove(filepath.Join(bin, "curl")); err != nil {
+				t.Fatal(err)
+			}
+			writeFixture(t, filepath.Join(bin, "wget"), "#!/bin/sh\ncat >&2 <<'EOF'\n"+message+"\nEOF\nexit 1\n", 0o755)
+			bindir := filepath.Join(root, "installed")
+			cmd := exec.Command(sh, "./install.sh")
+			cmd.Env = []string{"PATH=" + bin, "HOME=" + root, "TMPDIR=" + root, "SHELL=/bin/sh",
+				"COOP_VERSION=" + version, "COOP_NO_BUILD=1", "COOP_BIN_DIR=" + bindir, "TEST_ROOT=" + root}
+			var stderr strings.Builder
+			cmd.Stderr = &stderr
+			err := cmd.Run()
+			const want = "This wget does not accept -T and -t, which stop a stalled download. Install curl, then try again.\n"
+			if _, statErr := os.Stat(bindir); err == nil || !os.IsNotExist(statErr) || stderr.String() != want {
+				t.Errorf("%s, COOP_VERSION=%q: exit %v, install folder %v, errors %q; want %q", name, version, err, statErr, stderr.String(), want)
+			}
+		}
+	}
+}
+
 // Only wget's own note is that refusal. A server picks its redirect addresses, and wget prints those.
 func TestInstallIgnoresTheCertificateNoteInAnAddress(t *testing.T) {
 	sh, err := exec.LookPath("sh")
