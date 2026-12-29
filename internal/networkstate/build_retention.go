@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/AndrewDryga/coop/internal/forkspace"
+	"github.com/AndrewDryga/coop/internal/randid"
 )
 
 // RemoveGoneImageRecords removes what this host remembered of an image's files and folders
@@ -264,20 +265,22 @@ func (e *Evidence) RemoveOldAppleRecords(ctx context.Context, base string, now t
 	removed := 0
 	var failures []error
 	for _, name := range names {
-		if err := ctx.Err(); err != nil {
-			return removed, err
-		}
 		if !s.recordExpired(name, now) {
 			continue
 		}
 		if recorded, ok := s.appleRecordBase(name); !ok || recorded == base {
 			continue
 		}
-		if err := s.root.Remove(name); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			failures = append(failures, err)
-			continue
+		if err := ctx.Err(); err != nil {
+			return removed, err
 		}
-		removed++
+		gone, err := s.removeExpired(name, now)
+		if err != nil {
+			failures = append(failures, err)
+		}
+		if gone {
+			removed++
+		}
 	}
 	return removed, errors.Join(failures...)
 }
@@ -348,6 +351,26 @@ func (s *Store) projectBuildFiles(names []string, imageOf func(project string) s
 func (s *Store) recordExpired(name string, now time.Time) bool {
 	info, err := s.root.Lstat(name)
 	return err == nil && privateInfo(info, false) == nil && now.Sub(info.ModTime()) > ExecutionRetention
+}
+
+// removeExpired removes a record only while recordExpired holds for the very file it takes away, and
+// reports whether it did. A co:op may replace the record at any moment and takes no lock for it, so
+// the file is renamed first and judged under that name. A recent one goes back, unless a newer one
+// already has the name.
+func (s *Store) removeExpired(name string, now time.Time) (bool, error) {
+	aside := ".publish-" + randid.Hex(16) // what UnretainedFiles calls a leftover, if this stops halfway
+	if err := s.root.Rename(name, aside); errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	} else if err != nil {
+		return false, err
+	}
+	expired := s.recordExpired(aside, now)
+	if !expired {
+		if err := s.root.Link(aside, name); err != nil && !errors.Is(err, fs.ErrExist) {
+			return false, err
+		}
+	}
+	return expired, s.root.Remove(aside)
 }
 
 func (s *Store) recordNames() ([]string, error) {

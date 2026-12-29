@@ -1,8 +1,10 @@
 package networkstate
 
 import (
+	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -353,6 +355,39 @@ func TestOldAppleImageRecordsOfAnEarlierDefinitionGo(t *testing.T) {
 		if kept := s.ApprovedProjectBuild(record.tag, inputs) != ""; kept != record.kept {
 			t.Errorf("%s: kept = %v, want %v", record.tag, kept, record.kept)
 		}
+	}
+}
+
+// midSweep runs act at each point where a sweep asks whether to go on.
+type midSweep struct {
+	context.Context
+	act func()
+}
+
+func (c midSweep) Err() error { c.act(); return nil }
+
+// An earlier co:op takes no lock when it writes its Apple record again, so one it writes after the
+// sweep judged the old one must stay.
+func TestAnAppleRecordWrittenDuringTheSweepStays(t *testing.T) {
+	s := openStore(t)
+	evidence := retentionEvidence(t, s)
+	const tag = "apple-stock-coop-box:before"
+	before, after := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	approve := func(inputs string) {
+		t.Helper()
+		if err := s.ApproveProjectBuild(tag, inputs, "sha256:"+inputs); err != nil {
+			t.Fatal(err)
+		}
+	}
+	approve(before)
+	id, _ := s.projectBuildID(tag)
+	ageRecord(t, s, projectBuildRecordName(id))
+	n, err := evidence.RemoveOldAppleRecords(midSweep{t.Context(), func() { approve(after) }}, "coop-box:now", time.Now())
+	if err != nil || n != 0 || s.ApprovedProjectBuild(tag, after) == "" {
+		t.Errorf("RemoveOldAppleRecords = %d, %v; the record written meanwhile is left: %v", n, err, s.ApprovedProjectBuild(tag, after) != "")
+	}
+	if names, err := s.recordNames(); err != nil || slices.ContainsFunc(names, func(name string) bool { return strings.HasPrefix(name, ".publish-") }) {
+		t.Errorf("the sweep left its own file: %q, %v", names, err)
 	}
 }
 
