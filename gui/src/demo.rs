@@ -3172,6 +3172,18 @@ pub fn hidden_files_json(changed: bool) -> serde_json::Value {
     ])
 }
 
+/// What `coop lfs --json` prints: only orbit-web has files that boxes get as pointers, one of them no
+/// longer in the current commit.
+pub fn lfs_json(project: &str) -> serde_json::Value {
+    let files = serde_json::json!([
+        {"sha256": "2f7e1d0b9a8c7f6e5d6b1f3c0c2c8f0b6f6a2b1f6f4c0d6a7d5b8f1d3b9e6a4c", "paths": ["assets/launch/hero.psd", "assets/launch/hero-dark.psd"],
+         "paths_display": ["assets/launch/hero.psd", "assets/launch/hero-dark.psd"], "digest": "5a8c1d4e7f0a0f4e8a1c9d2b7e6f5a3c8b1d4e7f0a2c6d9b3e5f8a1c4d7e0b2f"},
+        {"sha256": "8b1d4e7f0a2c6d9b3e5f8a1c4d7e0b2f5a8c1d4e7f0a0f4e8a1c9d2b7e6f5a3c", "paths": [], "paths_display": [],
+         "digest": "d9b3e5f8a1c4d7e0b2f5a8c1d4e7f0a0f4e8a1c9d2b7e6f5a3c8b1d4e7f0a2c6"},
+    ]);
+    serde_json::json!({"version": 1, "withheld": if project == "orbit-web" { files } else { serde_json::json!([]) }})
+}
+
 /// The same project while coop's record of the approvals is damaged. The files are the ones the list
 /// has after a reset: none is approved.
 pub fn hidden_files_damaged_json() -> serde_json::Value {

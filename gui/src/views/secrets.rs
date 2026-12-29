@@ -864,7 +864,7 @@ fn hidden_files_card(p: &Project, cx: &mut Context<Shell>) -> Div {
                 .when(waits, |d| d.child(chip("1 needs you", theme::attention())))
                 .child(
                     crate::controls::probe(open, || "hidden files")
-                        .tipped("Opens the tracked files that boxes do not see because of their names.")
+                        .tipped("Opens the files that boxes do not see because of their names, and the Git LFS files they get only as pointers.")
                         .on_click(cx.listener(move |this, _, _, cx| this.open_hidden_files(&project, cx))),
                 ),
         ),
@@ -2701,6 +2701,7 @@ impl Shell {
             "hidden-reset" => self.press_hidden_reset(cx),
             // One press of the row's own button.
             "hidden-show" => self.press_hidden_file(value, true, cx),
+            "lfs-release" => self.press_lfs_release(value, cx),
             "approve" => self.answer_approval(true, cx),
             "decline" => self.answer_approval(false, cx),
             _ => eprintln!("coop-gui: COOP_GUI_SECRETS has no step named {name:?}"),

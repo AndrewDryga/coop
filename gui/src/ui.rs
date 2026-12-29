@@ -11485,6 +11485,12 @@ impl Shell {
                 None => return,
             },
         });
+        if self.approval_hidden && let Some(session) = &self.approve {
+            match self.mode {
+                Mode::Demo => session.simulate_lfs(&demo::lfs_json(&project)),
+                Mode::Live => session.read_lfs(),
+            }
+        }
         cx.notify();
     }
 

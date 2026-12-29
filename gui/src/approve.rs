@@ -38,6 +38,7 @@ use serde_json::Value;
 
 use crate::live::{self, list, text};
 
+pub mod lfs;
 mod settings;
 pub use settings::Settings;
 
@@ -102,6 +103,7 @@ struct State {
     hidden_answered: bool,
     /// The arguments of the last one, for the self-test.
     hidden_args: Vec<String>,
+    lfs: lfs::LfsFiles,
 }
 
 /// A box.ssh question a terminal asks after the yes.
@@ -241,6 +243,8 @@ impl HiddenFiles {
 #[derive(Clone, Default)]
 pub struct Review {
     pub hidden_files: HiddenFiles,
+    /// The Git LFS files boxes get as pointers, once the hidden files panel asked for them.
+    pub lfs: lfs::LfsFiles,
     /// The files boxes propose to change, while any wait or an answer to them is shown.
     pub host_files: Option<HostFiles>,
     pub settings: Option<Settings>,
@@ -834,6 +838,7 @@ impl Session {
             unread: state.doc.as_ref().and_then(|doc| doc["hidden_files_error"].as_str()).filter(|why| !why.is_empty()).map(String::from),
             damaged: state.doc.as_ref().is_some_and(hidden_record_damaged),
         };
+        review.lfs = state.lfs.clone();
         // A review of its own: shown whatever the access review beside it is doing.
         let changes = state.doc.as_ref().map(host_files_changes).unwrap_or_default();
         if !changes.is_empty() || !state.files_after.is_empty() || state.files_answer.is_some() {

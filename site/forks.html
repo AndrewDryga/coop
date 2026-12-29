@@ -864,8 +864,9 @@ wrote it, for example after you merge that branch</li>
 </ul>
 <p>For a fork&#39;s commits that you pulled, only commits that your project had when co:op made the fork count.</p>
 <p><code>coop lfs</code> lists the files that boxes get as pointers. To give boxes the contents of one, run
-<code>coop lfs release &lt;file&gt;</code> in a terminal and confirm it. The release stays when an agent names the same
-contents again.</p>
+<code>coop lfs release &lt;file&gt;</code> in a terminal and confirm it. In the desktop app, select the project, open
+<strong>Loadout → Secrets</strong>, press <strong>Review</strong> next to <strong>Hidden files</strong>, then press <strong>Release</strong> twice next to the
+file under <strong>Git LFS files</strong>. The release stays when an agent names the same contents again.</p>
 <p>When Git cannot read a fork, for example because its agent damaged the fork&#39;s <code>.git</code> folder, co:op cannot
 tell which files that fork named. Sessions still open and sync, and you can still make, rebase and merge
 other forks. Until co:op can read the fork again, boxes get every Git LFS file of your project that they

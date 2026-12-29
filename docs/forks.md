@@ -784,8 +784,9 @@ co:op gives boxes the contents when:
 For a fork's commits that you pulled, only commits that your project had when co:op made the fork count.
 
 `coop lfs` lists the files that boxes get as pointers. To give boxes the contents of one, run
-`coop lfs release <file>` in a terminal and confirm it. The release stays when an agent names the same
-contents again.
+`coop lfs release <file>` in a terminal and confirm it. In the desktop app, select the project, open
+**Loadout → Secrets**, press **Review** next to **Hidden files**, then press **Release** twice next to the
+file under **Git LFS files**. The release stays when an agent names the same contents again.
 
 When Git cannot read a fork, for example because its agent damaged the fork's `.git` folder, co:op cannot
 tell which files that fork named. Sessions still open and sync, and you can still make, rebase and merge

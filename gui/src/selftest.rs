@@ -3004,6 +3004,30 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         );
     }
     snap(cx, "hidden-files-answered");
+    // A Git LFS file that boxes get as a pointer is released by its own hash and digest, on the second
+    // press. The others stay, and a project with none shows no section.
+    let lfs = |cx: &mut gpui::AsyncApp| window.update(cx, |shell, _, _| shell.approve.as_ref().map(|s| s.review().lfs)).ok().flatten().unwrap_or_default();
+    let entry = demo::lfs_json("orbit-web")["withheld"][0].clone();
+    let (hash, digest) = (entry["sha256"].as_str().unwrap_or_default(), entry["digest"].as_str().unwrap_or_default());
+    let release = format!("lfs-release {hash}");
+    let first = lfs(cx).files.len() == 2 && press_drawn(cx, &release).await && lfs(cx).files.len() == 2 && lfs(cx).args.is_empty();
+    cx.background_executor().timer(Duration::from_millis(300)).await;
+    snap(cx, "lfs-armed");
+    let second = press_drawn(cx, &release).await;
+    cx.background_executor().timer(Duration::from_millis(300)).await;
+    let after = lfs(cx);
+    check(
+        "Release takes two presses, and gives boxes that Git LFS file alone",
+        first && second && after.files.len() == 1 && after.files[0].hash != hash && after.args == ["lfs", "release", hash, "--digest", digest, "--yes"],
+    );
+    let _ = window.update(cx, |shell, _, cx| {
+        if let Some(session) = &shell.approve {
+            session.simulate_lfs(&demo::lfs_json("ledger"));
+        }
+        cx.notify();
+    });
+    let left = format!("lfs-release {}", after.files.first().map(|f| f.hash.as_str()).unwrap_or_default());
+    check("a project with no withheld Git LFS file shows none", lfs(cx).is_empty() && drawn_box(window.into(), cx, &left).await.is_none());
     // A damaged record of the approvals is reset in the panel, on the second press. Another failure
     // offers no reset.
     let other = window

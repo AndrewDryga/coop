@@ -782,7 +782,7 @@ func (a *app) dispatch(argv []string) (int, error) {
 		return a.cmdDown(rest)
 	case "uses":
 		return a.cmdUses(rest)
-	case "lfs": // host-local: a release is answered at a terminal only
+	case "lfs": // host-local: a release is answered at a terminal or by --digest --yes
 		return a.cmdLFS(rest)
 	case "init":
 		return a.cmdInit(rest)

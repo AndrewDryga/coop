@@ -709,7 +709,8 @@ after relay selection and before launching the workload, with diagnostics on std
   never looked up again. These prove nothing either: remote-tracking branches and `review/*` (a box's
   commits get there without a land), the commits of the land itself, a path outside Git LFS, a pointer form that
   co:op cannot parse, and a branch that is not merged. After a squash merge of another branch the hash stays on
-  record. An entry leaves it when a box brings the payload, or a person runs `coop lfs release` at a terminal.
+  record. An entry leaves it when a box brings the payload, or a person runs `coop lfs release` at a terminal
+  or presses Release in the desktop app (`--digest --yes`).
   A record that cannot be read holds back only the Git LFS files of a running sync. Every new copy refuses.
 - 2026-12-29 — The project's own file can hold a withheld payload: the person's `git lfs checkout` or `git lfs
   pull` fills it. `WithheldLFS.Pointer` finds such a file by its content hash and by the pointer that HEAD or

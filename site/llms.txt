@@ -2053,6 +2053,7 @@ coop lfs: list the Git LFS files whose contents boxes do not get
 Usage:
   coop lfs [--json]
   coop lfs release <file|sha256>
+  coop lfs release <sha256> --digest <digest> --yes
 
   An agent can write a Git LFS pointer to contents it never had, such as a
   file of another branch. co:op gives boxes only the pointer, until a box
@@ -2060,10 +2061,16 @@ Usage:
 
 COMMANDS
   release <file|sha256>  give new boxes the contents. co:op asks you to
-                         confirm in a terminal, and no option skips that
+                         confirm in a terminal
 
 OPTIONS
-  --json                 print the hashes with their files for scripts
+  --json                 print each hash with its files and a digest
+  --digest <digest>      with --yes, release the hash only while --json
+                         prints this digest for it
+  --yes                  answer yes without a terminal; needs --digest
+
+  The desktop app shows this list and answers with --digest and --yes.
+  Neither form works in a box.
 
 EXAMPLES
   coop lfs

@@ -2037,7 +2037,8 @@ fn host_files_section(shell: &Shell, files: &crate::approve::HostFiles, answered
 /// Hidden files past this many are folded, unless a person showed them to boxes before.
 const HIDDEN_ROWS: usize = 6;
 
-/// The project's tracked files that boxes do not see because of their names, in a panel of their own.
+/// The project's tracked files that boxes do not see because of their names, and the Git LFS files whose
+/// contents they do not get, in a panel of their own.
 fn hidden_files_panel(shell: &Shell, w: &World, name: String, review: &crate::approve::Review, cx: &mut Context<Shell>) -> Option<Div> {
     w.project(&name)?;
     let hidden = &review.hidden_files;
@@ -2057,9 +2058,13 @@ fn hidden_files_panel(shell: &Shell, w: &World, name: String, review: &crate::ap
         .map(|d| match hidden {
             _ if review.unread => d.child(blank(Glyph::File, "Could not read the files")),
             _ if !review.loaded => d,
-            h if h.files.is_empty() && h.unread.is_none() && h.failed.is_none() => d.child(blank(Glyph::File, "No tracked file has a name like a secret’s")),
+            h if h.files.is_empty() && h.unread.is_none() && h.failed.is_none() => {
+                d.when(review.lfs.read && review.lfs.is_empty(), |d| d.child(blank(Glyph::File, "No tracked file has a name like a secret’s")))
+            }
             h => d.child(hidden_files_section(shell, h, false, cx)),
         })
+        // One failure to read the project is said once.
+        .when(!review.lfs.files.is_empty() || !review.unread && !review.lfs.is_empty(), |d| d.child(lfs_section(shell, &review.lfs, cx)))
         .scrolled(&shell.scroll("approval-body"));
     let close = icon_button("close-approval", Glyph::Close, "Closes the panel.").on_click(cx.listener(|this, _, _, cx| this.close_approval(cx)));
     Some(review_frame(status, name, None, close, crate::model::HIDDEN_FILES.into(), body, None))
@@ -2195,6 +2200,97 @@ fn hidden_files_section(shell: &Shell, hidden: &crate::approve::HiddenFiles, tit
         .children(more.map(|more| div().mt(px(theme::SPACE_8)).flex().child(more)))
         .when(hidden.more > 0, |d| d.child(div().mt(px(theme::SPACE_8)).type_sm().text_color(theme::muted()).child(gpui::text!(format!("{} more are not listed", hidden.more)))))
         .children(hidden.failed.clone().map(|why| review_notice(Tone::Fail, "Nothing was saved", why).mt(px(theme::SPACE_12))))
+}
+
+/// The Git LFS files whose contents boxes do not get, each released on its own.
+fn lfs_section(shell: &Shell, lfs: &crate::approve::lfs::LfsFiles, cx: &mut Context<Shell>) -> gpui::Stateful<Div> {
+    const FOLD: &str = "git lfs files";
+    const EFFECT: &str = "Gives new boxes the contents. You cannot take them back.";
+    let open = shell.approval_folds.contains(FOLD);
+    let most = if open { usize::MAX } else { HIDDEN_ROWS };
+    let rest = lfs.files.len().saturating_sub(HIDDEN_ROWS) + lfs.files.iter().take(HIDDEN_ROWS).map(|f| f.paths.len().saturating_sub(HIDDEN_ROWS)).sum::<usize>();
+    let rows: Vec<_> = lfs
+        .files
+        .iter()
+        .take(most)
+        .enumerate()
+        .map(|(i, file)| {
+            let (id, name) = (("lfs-release", i), file.paths.first().unwrap_or(&file.hash));
+            let button = if lfs.busy.as_ref() == Some(&file.hash) {
+                ButtonSize::SMALL.busy(id, "Releasing…").role(gpui::Role::Label).aria_value("Releasing")
+            } else if lfs.busy.is_some() {
+                ButtonSize::SMALL.idle(id, "Release", "co:op is releasing another file").role(gpui::Role::Label).aria_value(format!("Release {name}, unavailable"))
+            } else {
+                // A box may send on what it reads, so a release takes a second press.
+                let (key, hash) = (lfs_release_key(&file.hash), file.hash.clone());
+                let (at, armed) = (key.clone(), shell.delete_waits(&key));
+                let button = if armed { ButtonSize::SMALL.danger(id, "Release") } else { ButtonSize::SMALL.button(id, "Release", false) };
+                let button = button.role(gpui::Role::Button).aria_label(format!("Release {name}")).aria_description(EFFECT);
+                let button = crate::ui::tipped_twice(button, armed, move |s| s.delete_waits(&at), EFFECT, "Press again to give new boxes the contents", cx);
+                crate::controls::probe(crate::controls::grants(button, key.clone()), move || key).on_click(cx.listener(move |this, e: &gpui::ClickEvent, _, cx| {
+                    if e.click_count() == 1 {
+                        this.press_lfs_release(&hash, cx);
+                    }
+                }))
+            };
+            let short: String = file.hash.chars().take(12).collect();
+            div()
+                .id(("lfs-file", i))
+                .px(px(theme::SPACE_12))
+                .py(px(theme::SPACE_8))
+                .when(i > 0, |d| d.border_t_1().border_color(theme::rule()))
+                .flex()
+                .items_center()
+                .gap(px(theme::SPACE_8))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .children(file.paths.iter().take(most).map(|path| crate::pieces::mono(path.clone()).type_base().text_color(theme::text()).whole()))
+                        .when(file.paths.is_empty(), |d| d.child(div().type_base().text_color(theme::muted()).child(gpui::text!(id = ("lfs-gone", i), "Not in the current commit"))))
+                        .child(
+                            div().flex().child(
+                                div()
+                                    .id(("lfs-hash", i))
+                                    .type_sm()
+                                    .text_color(theme::muted())
+                                    .tipped(file.hash.clone())
+                                    .child(gpui::text!(id = ("lfs-hash-text", i), format!("sha256 {short}"))),
+                            ),
+                        ),
+                )
+                .child(button)
+        })
+        .collect();
+    let more = (rest > 0).then(|| {
+        let label = if open { "Show fewer".to_string() } else { format!("Show {rest} more") };
+        ButtonSize::SMALL.button("lfs-more", label.clone(), false).role(gpui::Role::Button).aria_label(label).aria_expanded(open).on_click(cx.listener(|this, _, _, cx| {
+            if !this.approval_folds.remove(FOLD) {
+                this.approval_folds.insert(FOLD.into());
+            }
+            cx.notify();
+        }))
+    });
+    div()
+        .id("lfs-files")
+        .mt(px(theme::SPACE_24))
+        .child(div().type_md().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(gpui::text!("Git LFS files")))
+        .children(lfs.unread.clone().map(|why| review_notice(Tone::Fail, "Could not list the Git LFS files", why).mt(px(theme::SPACE_8))))
+        .children(lfs.waiting.clone().map(|why| review_notice(Tone::Warn, "Git LFS files wait", why).mt(px(theme::SPACE_8))))
+        .when(!rows.is_empty(), |d| {
+            const WHY: &str = "An agent committed or saved pointers to these contents without having them. Boxes get only the pointers.";
+            d.child(div().mt(px(if lfs.waiting.is_some() { theme::SPACE_12 } else { theme::SPACE_4 })).type_base().text_color(theme::muted()).child(gpui::text!(WHY)))
+                .child(panel().mt(px(theme::SPACE_8)).bg(theme::bg()).flex().flex_col().children(rows))
+        })
+        .children(more.map(|more| div().mt(px(theme::SPACE_8)).flex().child(more)))
+        .children(lfs.failed.clone().map(|why| review_notice(Tone::Fail, "Nothing was released", why).mt(px(theme::SPACE_12))))
+}
+
+/// Names the button that releases a Git LFS file: for a test, and for the first of its two presses.
+fn lfs_release_key(hash: &str) -> String {
+    format!("lfs-release {hash}")
 }
 
 /// Names the button that resets a damaged record, for a test and for the first of its two presses.
@@ -3813,6 +3909,19 @@ impl Shell {
             session.answer_hidden_file(path, show);
         }
         self.watch_approval(cx); // a simulated answer is settled at once
+        cx.notify();
+    }
+
+    /// A press of a Git LFS file's Release: the second one gives new boxes its contents.
+    pub fn press_lfs_release(&mut self, hash: &str, cx: &mut Context<Self>) {
+        let key = lfs_release_key(hash);
+        if !self.delete_waits(&key) {
+            return self.arm(key, cx);
+        }
+        self.delete_armed = None;
+        if let Some(session) = &self.approve {
+            session.release_lfs(hash);
+        }
         cx.notify();
     }
 

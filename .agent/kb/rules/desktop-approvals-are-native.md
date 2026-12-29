@@ -2,9 +2,9 @@
 name: desktop-approvals-are-native
 description: the desktop app answers every approval in its own panel from coop's JSON review and digest, never by running coop in its console for a person to type y
 scope: architecture
-sources: [internal/cli/net_settings.go, gui/src/approve/settings.rs, gui/src/approve.rs, gui/src/start.rs, gui/src/views/network.rs, gui/src/ui.rs, internal/cli/net_approve_json.go, internal/cli/net_approve.go, internal/cli/up_review_json.go, internal/cli/services_cmd.go, internal/cli/up_serve.go, internal/cli/uses_start.go, gui/src/ui/box_review.rs, internal/box/build_review.go, internal/cli/build_review.go, internal/networkstate/project_builds.go]
+sources: [internal/cli/net_settings.go, gui/src/approve/settings.rs, gui/src/approve.rs, gui/src/approve/lfs.rs, internal/cli/lfs_cmd.go, gui/src/start.rs, gui/src/views/network.rs, gui/src/ui.rs, internal/cli/net_approve_json.go, internal/cli/net_approve.go, internal/cli/up_review_json.go, internal/cli/services_cmd.go, internal/cli/up_serve.go, internal/cli/uses_start.go, gui/src/ui/box_review.rs, internal/box/build_review.go, internal/cli/build_review.go, internal/networkstate/project_builds.go]
 check: make desktop-test
-updated: 2026-12-28
+updated: 2026-12-29
 ---
 
 # Answer approvals in the desktop app's own panel, not in a terminal
@@ -133,3 +133,5 @@ for its first snapshot. Report a failed read only after the reader fails.
   Setup retains its combined review. An already approved rebuild stays automatic.
 - 2026-12-28 — Tracked files hidden by name are shown or hidden in their own panel under Loadout → Secrets, each row by its
   own path and digest (`coop approve --share-file <path> --digest <digest> --yes`).
+- 2026-12-29 — `coop lfs release` had only the terminal form. `coop lfs --json` now prints a digest of the project, hash
+  and files, and the hidden files panel releases one entry with `--digest <digest> --yes`. It refuses in a box.

@@ -1884,6 +1884,7 @@ Approve: coop approve
 Guide:   https://coop.dryga.com/box.html#using-another-projects-dev-server</code></pre></div></section><section class="doc-section reference-section" id="coop-lfs-list-the-git-lfs-files-whose-contents-boxes-do-not-get"><h2>coop lfs: list the Git LFS files whose contents boxes do not get</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop lfs: list the Git LFS files whose contents boxes do not get code example" tabindex="0"><code>Usage:
   coop lfs [--json]
   coop lfs release &lt;file|sha256&gt;
+  coop lfs release &lt;sha256&gt; --digest &lt;digest&gt; --yes
 
   An agent can write a Git LFS pointer to contents it never had, such as a
   file of another branch. co:op gives boxes only the pointer, until a box
@@ -1891,10 +1892,16 @@ Guide:   https://coop.dryga.com/box.html#using-another-projects-dev-server</code
 
 COMMANDS
   release &lt;file|sha256&gt;  give new boxes the contents. co:op asks you to
-                         confirm in a terminal, and no option skips that
+                         confirm in a terminal
 
 OPTIONS
-  --json                 print the hashes with their files for scripts
+  --json                 print each hash with its files and a digest
+  --digest &lt;digest&gt;      with --yes, release the hash only while --json
+                         prints this digest for it
+  --yes                  answer yes without a terminal; needs --digest
+
+  The desktop app shows this list and answers with --digest and --yes.
+  Neither form works in a box.
 
 EXAMPLES
   coop lfs
