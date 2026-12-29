@@ -2,17 +2,16 @@ package box
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
 	"maps"
 	"path"
 	"path/filepath"
 	"slices"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/forkspace"
@@ -46,6 +45,7 @@ const SessionProjectRef = "refs/coop/project"
 
 type followPath struct {
 	Name string
+	Git  []string `json:",omitempty"` // its names in Git, when Name is not the only one
 	// The project's committed versions at the old and the new base.
 	Before, After sourceVersion
 	// Plain files can be compared and brought over. Everything else only
@@ -170,29 +170,35 @@ func (g *GateCheckout) planFollow(ctx context.Context, now localGitBase) error {
 		return hold(conflict, "was staged when the session started")
 	}
 	budget := sourceFileBudget
-	seen := map[string]bool{}
-	err = forkspace.VisitTreeDelta(ctx, host, before, target, func(header, name string) error {
-		fields, key := strings.Fields(header), hostsurface.Key(name)
-		if len(fields) != 5 || !utf8.ValidString(name) || !fs.ValidPath(name) || name == "." || seen[key] || len(seen) >= 100000 {
-			return ErrHostFilesChanged
-		}
-		seen[key] = true
+	changes, clash, err := e.treeChanges(ctx, host, before, target)
+	if errors.Is(err, errInvalidPaths) {
+		return errors.Join(ErrHostFilesChanged, err)
+	}
+	if err != nil {
+		return err
+	}
+	if clash != "" {
+		return errors.Join(ErrHostFilesChanged, twoSpellings(clash))
+	}
+	for _, change := range changes {
+		name := change.Name
 		if hasNestedStore(e.roots[0], name) || hasNestedStore(e.roots[1], name) {
 			return hold(name, "is inside another repository")
 		}
-		item := followPath{Name: name, Review: !e.authority.allows(name)}
-		if !item.Review || e.authority.eligible(name, true) {
-			old, oldErr := checkoutVersion(ctx, host, fields[2], name, strings.TrimPrefix(fields[0], ":"), &budget, item.Review)
-			next, nextErr := checkoutVersion(ctx, host, fields[3], name, fields[1], &budget, item.Review)
+		item := followPath{Name: name, Git: change.names()}
+		eligible := true
+		for _, at := range change.Git {
+			item.Review = item.Review || !e.authority.allows(at)
+			eligible = eligible && (e.authority.allows(at) || e.authority.eligible(at, true))
+		}
+		if eligible {
+			old, oldErr := checkoutVersion(ctx, host, change.Old.ID, change.was(), cmp.Or(change.Old.Mode, "000000"), &budget, item.Review)
+			next, nextErr := checkoutVersion(ctx, host, change.New.ID, change.now(), cmp.Or(change.New.Mode, "000000"), &budget, item.Review)
 			if oldErr == nil && nextErr == nil {
 				item.Before, item.After, item.Plain = old, next, true
 			}
 		}
 		f.Paths = append(f.Paths, item)
-		return nil
-	})
-	if err != nil {
-		return err
 	}
 	slices.SortStableFunc(f.Paths, func(a, b followPath) int { return removalsFirst(a.After, b.After) })
 	removed := map[string]bool{}
@@ -218,24 +224,32 @@ func (g *GateCheckout) planFollow(ctx context.Context, now localGitBase) error {
 		if side == tip {
 			continue
 		}
-		err = forkspace.VisitTreeDelta(ctx, work, side, tip, func(header, name string) error {
-			fields := strings.Fields(header)
-			if len(fields) != 5 || !utf8.ValidString(name) || !fs.ValidPath(name) || name == "." || len(f.Names) >= 100000 {
-				return ErrHostFilesChanged
-			}
-			review := !e.authority.allows(name)
-			old, oldErr := checkoutVersion(ctx, work, fields[2], name, strings.TrimPrefix(fields[0], ":"), &budget, review)
-			next, nextErr := checkoutVersion(ctx, work, fields[3], name, fields[1], &budget, review)
+		// Two names left in the session's own tree stay two files here.
+		// Publication then refuses them.
+		changes, _, err := e.treeChanges(ctx, work, side, tip)
+		if errors.Is(err, errInvalidPaths) {
+			return errors.Join(ErrHostFilesChanged, err)
+		}
+		if err != nil {
+			return err
+		}
+		for _, change := range changes {
+			name := change.Name
+			review := slices.ContainsFunc(change.Git, func(at string) bool { return !e.authority.allows(at) })
+			old, oldErr := checkoutVersion(ctx, work, change.Old.ID, change.was(), cmp.Or(change.Old.Mode, "000000"), &budget, review)
+			next, nextErr := checkoutVersion(ctx, work, change.New.ID, change.now(), cmp.Or(change.New.Mode, "000000"), &budget, review)
 			if side == from {
 				// Only the index entry moves here. A link or a module
 				// would stay behind in the session's files and look like
 				// its own change. Its agent's Git can move those.
-				for _, mode := range []string{strings.TrimPrefix(fields[0], ":"), fields[1]} {
-					if mode != "000000" && mode != "100644" && mode != "100755" {
+				for _, file := range []gitFile{change.Old, change.New} {
+					if file.ID != "" && file.Mode != "100644" && file.Mode != "100755" {
 						return rebase(name, "is a link or a module that changed in the project")
 					}
 				}
-				f.Names = append(f.Names, name)
+				if f.Names = append(f.Names, change.Git...); len(f.Names) > 100000 {
+					return ErrHostFilesChanged
+				}
 				// The index entry moves without the file. A file with an edit
 				// the session has not committed would then show the project's
 				// change as its own removal, and the next commit would undo it.
@@ -252,7 +266,7 @@ func (g *GateCheckout) planFollow(ctx context.Context, now localGitBase) error {
 						return rebase(name, followDirty)
 					}
 				}
-			} else if session[hostsurface.Key(name)] = true; path.Base(name) == ".gitattributes" && len(f.Paths) != 0 {
+			} else if session[hostsurface.Key(name)] = true; len(f.Paths) != 0 && slices.ContainsFunc(change.Git, func(at string) bool { return path.Base(at) == ".gitattributes" }) {
 				// Git reads merge rules from the trees it merges. The
 				// session's own rules must not decide how its commits meet
 				// the project's.
@@ -260,21 +274,17 @@ func (g *GateCheckout) planFollow(ctx context.Context, now localGitBase) error {
 			}
 			i, found := index[name]
 			if !found || !f.Paths[i].Plain {
-				return nil
+				continue
 			}
 			item := &f.Paths[i]
 			switch {
 			case oldErr != nil || nextErr != nil:
 				item.Plain = false
 			case side == target:
-				item.Session, item.Mine, item.Tip, item.Object = true, next, next, fields[3]
+				item.Session, item.Mine, item.Tip, item.Object = true, next, next, change.New.ID
 			case item.Session:
 				item.Mine = old
 			}
-			return nil
-		})
-		if err != nil {
-			return err
 		}
 	}
 	if len(f.Names) != 0 {
@@ -377,6 +387,12 @@ func (g *GateCheckout) finishFollow(ctx context.Context) error {
 				return e.dropFollow(errFollowAgain)
 			}
 			return e.dropFollow(&SessionFollowHeld{Path: item.Name, Reason: "changed in the project and could not be brought into the session", Rebase: true})
+		}
+	}
+	folders := map[string]bool{}
+	for _, item := range f.Paths {
+		if item.Git != nil && item.Plain && !item.Review {
+			e.respellAll(item.Name, folders, e.authority.allows, func() bool { return current(ctx) })
 		}
 	}
 	if err := ctx.Err(); err != nil {

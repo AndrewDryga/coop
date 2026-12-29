@@ -43,13 +43,15 @@ withheld the agent's next save because the index had changed.
 
 ## Changelog
 
+- 2026-12-28 — `treeChanges` joins the two names for a loop task's commit (`prepareLocal`) and for a project commit that a session (`planFollow`) or a parked task (`incomingPaths`) follows. Every reader of a tree delta that looks up `Common` must use it.
+
 - 2026-12-28 — A folder renamed by letter case only gets the new name on the other side too, in the watcher and in publication.
 
-- 2026-12-28 — A committed case-only rename now publishes: `sessionFiles` joins Git's two names into the one file and `localPath.Git` keeps both for the index. Two names left in one tree still hold. A loop task's commit (`prepareLocal`) and a project commit a session follows (`planFollow`) still refuse such a rename (reported).
+- 2026-12-28 — A committed case-only rename now publishes: `sessionFiles` joins Git's two names into the one file and `localPath.Git` keeps both for the index. Two names left in one tree still hold.
 
 - 2026-12-28 — Conflicts and files sync never carries were known only at publication. Swept every `result.Private` and dropped pending name in the watcher: files held while Git's index or branch changes are still silent, since they cross later by themselves.
 
-- 2026-12-28 — A case-only rename with an edit was a lasting conflict. Fixed for files; a renamed folder keeps syncing its files, and its own spelling stays per side. Swept every `Common` lookup: the Git publication ones still hold a committed case-only rename (reported).
+- 2026-12-28 — A case-only rename with an edit was a lasting conflict. Fixed for files; a renamed folder keeps syncing its files. Swept every `Common` lookup.
 
 - 2026-12-28 — A moved branch no longer holds a completion. The session follows the project at its next checkpoint, so the held-task notice is gone.
 

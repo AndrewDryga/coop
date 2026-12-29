@@ -11,11 +11,9 @@ import (
 	"maps"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/hostsurface"
@@ -243,6 +241,12 @@ func (e *sourceEdits) applyIncoming(ctx context.Context, before string, staged m
 			return err
 		}
 	}
+	folders := map[string]bool{}
+	for _, item := range p.Paths {
+		if item.Git != nil {
+			e.respellAll(item.Name, folders, e.authority.allows, func() bool { return valid(ctx) })
+		}
+	}
 	if !valid(ctx) {
 		return ErrHostFilesChanged
 	}
@@ -347,25 +351,30 @@ func (e *sourceEdits) incomingPaths(ctx context.Context, tip string) (localPubli
 	var gone, rows strings.Builder // Git adds no file where the index still has a folder
 	removed := map[string]bool{}
 	hidden := shadowpath.NewDecider(host)
-	seen := map[string]bool{}
 	budget := sourceFileBudget
-	err = forkspace.VisitTreeDelta(ctx, host, base.Head, tip, func(header, name string) error {
-		fields, key := strings.Fields(header), hostsurface.Key(name)
-		if len(fields) != 5 || !utf8.ValidString(name) || !filepath.IsLocal(name) || filepath.Clean(name) != name || seen[key] || len(seen) >= 100000 {
-			return errors.New("invalid incoming paths")
+	changes, clash, err := e.treeChanges(ctx, host, base.Head, tip)
+	if err != nil {
+		return p, err
+	}
+	if clash != "" {
+		return p, twoSpellings(clash)
+	}
+	take := func(change treeChange) error {
+		name, key := change.Name, hostsurface.Key(change.now())
+		for _, at := range change.Git {
+			if !e.authority.allows(at) || hasNestedStore(e.roots[0], at) || hasNestedStore(e.roots[1], at) {
+				return fmt.Errorf("cannot advance the parked task over %q", at)
+			}
+			if skip, err := hidden(at); skip || err != nil {
+				return errors.Join(fmt.Errorf("cannot advance the parked task over %q", at), err)
+			}
 		}
-		seen[key] = true
-		if !e.authority.allows(name) || hasNestedStore(e.roots[0], name) || hasNestedStore(e.roots[1], name) {
-			return fmt.Errorf("cannot advance the parked task over %q", name)
-		}
-		if skip, err := hidden(name); skip || err != nil {
-			return errors.Join(fmt.Errorf("cannot advance the parked task over %q", name), err)
-		}
-		old, err := checkoutVersion(ctx, work, fields[2], name, strings.TrimPrefix(fields[0], ":"), &budget, false)
+		before, after := change.Old, change.New
+		old, err := checkoutVersion(ctx, work, before.ID, change.was(), cmp.Or(before.Mode, "000000"), &budget, false)
 		if err != nil {
 			return err
 		}
-		next, err := checkoutVersion(ctx, host, fields[3], name, fields[1], &budget, false)
+		next, err := checkoutVersion(ctx, host, after.ID, change.now(), cmp.Or(after.Mode, "000000"), &budget, false)
 		if err != nil {
 			return err
 		}
@@ -378,7 +387,6 @@ func (e *sourceEdits) incomingPaths(ctx context.Context, tip string) (localPubli
 		if src.exists && next.Sum != "" && src.mode&0100 == next.Mode&0100 {
 			next.Mode = src.mode
 		}
-		before, after := treeFile(strings.TrimPrefix(fields[0], ":"), fields[2]), treeFile(fields[1], fields[3])
 		entry := before
 		if private[key] {
 			if drafted == nil {
@@ -395,11 +403,12 @@ func (e *sourceEdits) incomingPaths(ctx context.Context, tip string) (localPubli
 					return err
 				}
 			}
-			if entry, ok = drafted[name]; !ok {
+			_, respelled := drafted[change.now()]
+			if entry, ok = drafted[change.was()]; !ok || respelled && len(change.Git) > 1 {
 				return fmt.Errorf("cannot advance the parked task over %q", name)
 			}
 		}
-		item := localPath{Name: name, Before: workingVersion(dst), After: next, Open: open}
+		item := localPath{Name: name, Git: change.names(), Before: workingVersion(dst), After: next, Open: open}
 		mine, common := item.Before, e.Common[name]
 		// The draft has the project's version when both are the same file, or when it still has the
 		// version both folders last shared: the project's commit was then made on top of it.
@@ -430,17 +439,20 @@ func (e *sourceEdits) incomingPaths(ctx context.Context, tip string) (localPubli
 		// An edit from before the task started is the person's, also after they committed part of it.
 		original := e.Original[name]
 		item.Preceded = open && item.Project != nil && !original.matchesGit(old) && !original.matchesGit(next)
-		if after.ID == "" {
-			gone.WriteString(after.row(name, len(tip)))
-		} else {
-			rows.WriteString(after.row(name, len(tip)))
+		if after.ID == "" || len(change.Git) > 1 {
+			gone.WriteString(gitFile{}.row(change.was(), len(tip)))
+		}
+		if after.ID != "" {
+			rows.WriteString(after.row(change.now(), len(tip)))
 		}
 		removed[name] = item.After.Sum == ""
 		p.Paths = append(p.Paths, item)
 		return nil
-	})
-	if err != nil {
-		return p, err
+	}
+	for _, change := range changes {
+		if err := take(change); err != nil {
+			return p, err
+		}
 	}
 	if index != "" {
 		// The update starts from what the draft staged, not from its commit.
@@ -702,7 +714,7 @@ func (e *sourceEdits) installIncoming(ctx context.Context, tip string, item loca
 	}
 	object := item.Object
 	if item.Project == nil {
-		out, err := forkspace.ObserveGit(ctx, root.Name(), "rev-parse", "--verify", "--end-of-options", tip+":"+item.Name)
+		out, err := forkspace.ObserveGit(ctx, root.Name(), "rev-parse", "--verify", "--end-of-options", tip+":"+item.gitName())
 		if err != nil {
 			return err
 		}
@@ -713,7 +725,7 @@ func (e *sourceEdits) installIncoming(ctx context.Context, tip string, item loca
 	if item.Literal {
 		err = forkspace.ObserveBlob(ctx, root.Name(), object, &data)
 	} else {
-		err = forkspace.ObserveCheckoutBlob(ctx, root.Name(), object, item.Name, &data)
+		err = forkspace.ObserveCheckoutBlob(ctx, root.Name(), object, item.gitName(), &data)
 	}
 	if err != nil {
 		return err

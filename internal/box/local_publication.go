@@ -1,6 +1,7 @@
 package box
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -12,7 +13,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/forkspace"
@@ -87,6 +87,14 @@ type localPath struct {
 	// Open is set when the project's folder held an edit on top of that version.
 	Open     bool `json:",omitempty"`
 	Preceded bool `json:"-"` // that edit is older than the task
+}
+
+// gitName is the file's present name in Git.
+func (f localPath) gitName() string {
+	if len(f.Git) != 0 {
+		return f.Git[len(f.Git)-1]
+	}
+	return f.Name
 }
 
 type localPublication struct {
@@ -287,35 +295,43 @@ func (g *GateCheckout) prepareLocal(ctx context.Context, tip string, kind localU
 		return p, err
 	}
 	budget := sourceFileBudget
-	seen := map[string]bool{}
-	err = forkspace.VisitTreeDelta(ctx, g.dir, e.Host.Head, tip, func(header, name string) error {
-		fields := strings.Fields(header)
-		key := hostsurface.Key(name)
-		if len(fields) != 5 || !utf8.ValidString(name) || !filepath.IsLocal(name) || filepath.Clean(name) != name || seen[key] || len(seen) >= 100000 {
-			return errors.New("invalid worker paths")
+	changes, clash, err := e.treeChanges(ctx, g.dir, e.Host.Head, tip)
+	if err != nil {
+		return p, err
+	}
+	if clash != "" {
+		return p, twoSpellings(clash)
+	}
+	for _, change := range changes {
+		name := change.Name
+		for _, at := range append(change.Git, name) {
+			if key := hostsurface.Key(at); staged[key] || e.Outside[key] || e.Outside[at] {
+				return p, &PersonsEdit{at, "preserving outside staging or edits"}
+			}
 		}
-		seen[key] = true
-		if staged[key] || e.Outside[key] || e.Outside[name] {
-			return &PersonsEdit{name, "preserving outside staging or edits"}
+		review := false
+		for _, at := range change.Git {
+			review = review || !now.allows(at) || !e.authority.allows(at)
 		}
-		review := !now.allows(name) || !e.authority.allows(name)
-		if (review && (!now.eligible(name, true) || !e.authority.eligible(name, true))) || hasNestedStore(e.roots[0], name) || hasNestedStore(e.roots[1], name) {
-			return fmt.Errorf("kept %q for protected file review", name)
+		if hasNestedStore(e.roots[0], name) || hasNestedStore(e.roots[1], name) || review && slices.ContainsFunc(change.Git, func(at string) bool {
+			return !now.eligible(at, true) || !e.authority.eligible(at, true)
+		}) {
+			return p, fmt.Errorf("kept %q for protected file review", name)
 		}
-		old, err := checkoutVersion(ctx, host, fields[2], name, strings.TrimPrefix(fields[0], ":"), &budget, review)
+		old, err := checkoutVersion(ctx, host, change.Old.ID, change.was(), cmp.Or(change.Old.Mode, "000000"), &budget, review)
 		if err != nil {
-			return err
+			return p, err
 		}
-		next, err := checkoutVersion(ctx, g.dir, fields[3], name, fields[1], &budget, review)
+		next, err := checkoutVersion(ctx, g.dir, change.New.ID, change.now(), cmp.Or(change.New.Mode, "000000"), &budget, review)
 		if err != nil {
-			return err
+			return p, err
 		}
 		if original := e.Original[name]; !original.matchesGit(old) {
-			return &PersonsEdit{name, "preserving changes that preceded this task"}
+			return p, &PersonsEdit{name, "preserving changes that preceded this task"}
 		}
 		draft, ok := readWorkingSource(e.roots[1], name, review)
 		if !ok || !(sourceVersion{draft.sha256, draft.mode}).matchesGit(next) {
-			return fmt.Errorf("worker still has uncommitted changes at %q", name)
+			return p, fmt.Errorf("worker still has uncommitted changes at %q", name)
 		}
 		next.Mode = draft.mode
 		// An ordinary save may have reached the owner before the commit.
@@ -323,13 +339,9 @@ func (g *GateCheckout) prepareLocal(ctx context.Context, tip string, kind localU
 		common := e.Common[name]
 		live, ok := readWorkingSource(e.roots[0], name, review)
 		if !ok || !live.matches(common.Sum, common.Mode) {
-			return &PersonsEdit{name, "host file changed"}
+			return p, &PersonsEdit{name, "host file changed"}
 		}
-		p.Paths = append(p.Paths, localPath{Name: name, Object: fields[3], GitMode: fields[1], Before: common, After: next, Review: review})
-		return nil
-	})
-	if err != nil {
-		return p, err
+		p.Paths = append(p.Paths, localPath{Name: name, Git: change.names(), Object: change.New.ID, GitMode: cmp.Or(change.New.Mode, "000000"), Before: common, After: next, Review: review})
 	}
 	slices.SortStableFunc(p.Paths, func(a, b localPath) int { return removalsFirst(a.After, b.After) })
 	if err := forkspace.WithholdAbsentLFS(ctx, g.dir, host, e.Host.Head, tip); err != nil {
@@ -469,7 +481,7 @@ func (p localPublication) finish(ctx context.Context, e *sourceEdits) error {
 				return ErrHostFilesChanged
 			}
 			if p.Staging == nil {
-				want, err := checkoutVersion(ctx, host, item.Object, item.Name, item.GitMode, &budget, item.Review)
+				want, err := checkoutVersion(ctx, host, item.Object, item.gitName(), item.GitMode, &budget, item.Review)
 				if err != nil || !item.After.matchesGit(want) {
 					return errors.Join(err, fmt.Errorf("checkout conversion differs at %q", item.Name))
 				}

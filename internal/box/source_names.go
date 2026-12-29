@@ -1,12 +1,19 @@
 package box
 
 import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
 	"maps"
 	"os"
 	"path"
 	"strings"
+	"unicode/utf8"
 
+	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/fsfilter"
+	"github.com/AndrewDryga/coop/internal/hostsurface"
 	"github.com/AndrewDryga/coop/internal/safefile"
 	"golang.org/x/sys/unix"
 )
@@ -50,6 +57,99 @@ func (e *sourceEdits) fold(name string) {
 		e.foldedTwice = true
 	}
 	e.folded[key] = name
+}
+
+// treeChange is one file that differs between two trees. Git records a
+// rename that changes only letter case as two names, and a disk that folds
+// case has one file under both.
+type treeChange struct {
+	Name     string   // the file's name in Common, see sharedName
+	Git      []string // its names in the trees, the present one last
+	Old, New gitFile
+}
+
+func (c treeChange) was() string { return c.Git[0] }
+func (c treeChange) now() string { return c.Git[len(c.Git)-1] }
+
+// names is what a localPath or a followPath keeps: nothing when Name is the
+// only one.
+func (c treeChange) names() []string {
+	if len(c.Git) == 1 && c.Git[0] == c.Name {
+		return nil
+	}
+	return c.Git
+}
+
+var errInvalidPaths = errors.New("a changed path has an unusable name")
+
+// twoSpellings refuses a change that a folding disk could not hold.
+func twoSpellings(name string) error {
+	return fmt.Errorf("%q exists under two names that differ only in letter case", name)
+}
+
+// treeChanges lists the files that differ between two trees. clash is a name
+// that shares its folded spelling with another changed one and is not simply
+// that file renamed. Both then stay in the list.
+func (e *sourceEdits) treeChanges(ctx context.Context, repo, before, after string) (changes []treeChange, clash string, err error) {
+	at := map[string][]int{}
+	var shared []string
+	err = forkspace.VisitTreeDelta(ctx, repo, before, after, func(header, name string) error {
+		fields := strings.Fields(header)
+		if len(fields) != 5 || !utf8.ValidString(name) || !fs.ValidPath(name) || name == "." || len(changes) >= 100000 {
+			return errInvalidPaths
+		}
+		key := hostsurface.Key(name)
+		if at[key] = append(at[key], len(changes)); len(at[key]) == 2 {
+			shared = append(shared, key)
+		}
+		changes = append(changes, treeChange{Name: e.sharedName(name), Git: []string{name},
+			Old: treeFile(strings.TrimPrefix(fields[0], ":"), fields[2]), New: treeFile(fields[1], fields[3])})
+		return nil
+	})
+	if err != nil {
+		return nil, "", err
+	}
+	folds := e.authority.profile.Fold || e.authority.profile.Normalize
+	joined := map[int]bool{}
+	for _, key := range shared {
+		var gone, left []int
+		for _, i := range at[key] {
+			if changes[i].New.ID == "" {
+				gone = append(gone, i)
+			} else {
+				left = append(left, i)
+			}
+		}
+		if len(left) < 2 && !folds {
+			continue // two files, one of them deleted
+		}
+		if len(gone) == 1 && len(left) == 1 && changes[left[0]].Old.ID == "" {
+			a, b := &changes[gone[0]], changes[left[0]]
+			if a.Name == b.Name || sameEntry(e.roots[0], a.Name, b.now()) && sameEntry(e.roots[1], a.Name, b.now()) {
+				a.Git, a.New = append(a.Git, b.now()), b.New
+				joined[left[0]] = true
+				continue
+			}
+		}
+		clash = changes[at[key][1]].now()
+	}
+	if len(joined) == 0 {
+		return changes, clash, nil
+	}
+	kept := changes[:0]
+	for i, change := range changes {
+		if !joined[i] {
+			kept = append(kept, change)
+		}
+	}
+	return kept, clash, nil
+}
+
+// respellAll gives the side that still has the old name of a file renamed by
+// letter case, or of a folder above it, the new one.
+func (e *sourceEdits) respellAll(name string, folders map[string]bool, allowed func(string) bool, valid func() bool) {
+	e.mirrorFolders(name, folders, allowed, valid)
+	e.respell(name, e.mirrorSpelling(name, allowed, valid))
 }
 
 // refold keeps the index of a large project after a save instead of
