@@ -1,8 +1,11 @@
 package box
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/AndrewDryga/coop/internal/config"
@@ -30,9 +33,9 @@ func TestSavedCheckouts(t *testing.T) {
 	defer g.Close()
 	stage := g.draft.edits.stage.Name()
 	putHostFile(t, run.Repo, "proof", "retained", 0644)
-	never := func() error { t.Fatal("offered to discard an unavailable checkout"); return nil }
+	never := func(bool) error { t.Fatal("offered to discard an unavailable checkout"); return nil }
 	for _, key := range []string{record.Key, "../", ""} {
-		if err := DiscardSavedCheckout(host, key, never); err == nil {
+		if _, err := DiscardSavedCheckout(host, key, never); err == nil {
 			t.Fatal("discard accepted an active or invalid key")
 		}
 	}
@@ -55,14 +58,14 @@ func TestSavedCheckouts(t *testing.T) {
 		if err := os.WriteFile(file, []byte(pending.text), 0600); err != nil {
 			t.Fatal(err)
 		}
-		if err := DiscardSavedCheckout(host, record.Key, never); err == nil {
+		if _, err := DiscardSavedCheckout(host, record.Key, never); err == nil {
 			t.Fatal("discarded pending changes")
 		}
 		if err := os.Remove(file); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := DiscardSavedCheckout(host, record.Key, func() error { return os.ErrPermission }); err == nil {
+	if _, err := DiscardSavedCheckout(host, record.Key, func(bool) error { return os.ErrPermission }); err == nil {
 		t.Fatal("cancellation reported success")
 	}
 	assertSource(t, row.Directory, "proof", "retained")
@@ -73,7 +76,7 @@ func TestSavedCheckouts(t *testing.T) {
 		t.Fatal(err)
 	}
 	list(0)
-	if err := DiscardSavedCheckout(host, record.Key, never); err == nil {
+	if _, err := DiscardSavedCheckout(host, record.Key, never); err == nil {
 		t.Fatal("accepted a replaced root")
 	}
 	if err := os.Remove(run.Repo); err != nil {
@@ -83,7 +86,7 @@ func TestSavedCheckouts(t *testing.T) {
 		t.Fatal(err)
 	}
 	list(0)
-	if err := DiscardSavedCheckout(host, record.Key, never); err == nil {
+	if _, err := DiscardSavedCheckout(host, record.Key, never); err == nil {
 		t.Fatal("accepted a replaced root")
 	}
 	if err := os.Remove(run.Repo); err != nil {
@@ -93,7 +96,7 @@ func TestSavedCheckouts(t *testing.T) {
 		t.Fatal(err)
 	}
 	list(1)
-	if err := DiscardSavedCheckout(host, record.Key, func() error { return nil }); err != nil {
+	if _, err := DiscardSavedCheckout(host, record.Key, func(bool) error { return nil }); err != nil {
 		t.Fatal(err)
 	}
 	list(0)
@@ -122,7 +125,7 @@ func TestSavedCheckoutsAfterInterruption(t *testing.T) {
 	if err := g.Close(); err == nil {
 		t.Fatal("expected an unconfirmed shutdown")
 	}
-	if err := DiscardSavedCheckout(host, record.Key, func() error { return nil }); err == nil {
+	if _, err := DiscardSavedCheckout(host, record.Key, func(bool) error { return nil }); err == nil {
 		t.Fatal("discarded a checkout with an unconfirmed writer")
 	}
 	for range 2 {
@@ -131,4 +134,75 @@ func TestSavedCheckoutsAfterInterruption(t *testing.T) {
 			t.Fatalf("unconfirmed writer: %+v, %v", rows, err)
 		}
 	}
+}
+
+// A record is host state, but a damaged one must never reach the commands a
+// person copies, also when Git cannot tell which commits still wait.
+func TestSavedCheckoutsListOnlyValidOffers(t *testing.T) {
+	host, _, _, _ := sourcePair(t)
+	head := localFixtureGit(t, host, "rev-parse", "HEAD")
+	good := SharedCommits{Base: head, Tip: head, Merges: true}
+	saveOffers(t, host, good, SharedCommits{Base: head, Tip: "--exec=touch", Merges: true}, SharedCommits{Base: "$(id)", Tip: head})
+	localFixtureGit(t, host, "symbolic-ref", "HEAD", "refs/heads/unborn")
+	rows, err := SavedCheckouts(host)
+	if err != nil || len(rows) != 1 || !reflect.DeepEqual(rows[0].Offers, []SharedCommits{good}) {
+		t.Fatalf("listed %+v %v", rows, err)
+	}
+}
+
+// The confirmation is asked about exactly the refs that go. A ref a person
+// moved, before or while the question waits, stays and is named.
+func TestDiscardSavedCheckoutNamesTheCommitsItDeletes(t *testing.T) {
+	for scenario, tc := range map[string]struct{ asked, moved bool }{
+		"kept": {true, false}, "removed": {false, false}, "moved": {false, true}, "moved meanwhile": {true, true},
+	} {
+		t.Run(scenario, func(t *testing.T) {
+			host, _, _, _ := sourcePair(t)
+			other := localFixtureGit(t, host, "rev-parse", "HEAD")
+			tip := localFixtureGit(t, host, "commit-tree", "-m", "offered", "-p", other, "HEAD^{tree}")
+			key, ref := saveOffers(t, host, SharedCommits{Base: other, Tip: tip}), shareableRefs+tip
+			switch scenario {
+			case "kept", "moved meanwhile":
+				localFixtureGit(t, host, "update-ref", ref, tip)
+			case "moved":
+				localFixtureGit(t, host, "update-ref", ref, other)
+			}
+			moved, err := DiscardSavedCheckout(host, key, func(offered bool) error {
+				if offered != tc.asked {
+					t.Errorf("confirmation says %v", offered)
+				}
+				if scenario == "moved meanwhile" {
+					localFixtureGit(t, host, "update-ref", ref, other)
+				}
+				return nil
+			})
+			var want []string
+			left := ""
+			if tc.moved {
+				want, left = []string{ref}, other
+			}
+			if err != nil || !slices.Equal(moved, want) || localFixtureGit(t, host, "for-each-ref", "--format=%(objectname)", shareableRefs) != left {
+				t.Errorf("discarded with %v %v", moved, err)
+			}
+			if rows, err := SavedCheckouts(host); err != nil || len(rows) != 0 {
+				t.Errorf("still saved: %+v %v", rows, err)
+			}
+		})
+	}
+}
+
+// saveOffers closes a session whose record names offers, and returns its key.
+func saveOffers(t *testing.T, host string, offers ...SharedCommits) string {
+	t.Helper()
+	cfg := &config.Config{ConfigDir: t.TempDir(), LocalDir: t.TempDir()}
+	spec := RunSpec{Repo: host, ActivityRepo: host, ActivityKind: forkspace.ExecutionInteractive, Ctx: t.Context()}
+	g, _, record, err := OpenSessionCheckout(cfg, runtime.Runtime{}, spec, SessionCheckpoint{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	g.draft.record.Offers = offers
+	if err := errors.Join(g.draft.write(), g.Close()); err != nil {
+		t.Fatal(err)
+	}
+	return record.Key
 }

@@ -187,7 +187,7 @@ func (g *GateCheckout) CloseIdleCommand(ctx context.Context) error {
 	defer g.mu.Unlock()
 	d := g.draft
 	if d == nil || d.initial == nil || d.resumed || d.borrowed || d.record.Owner != [2]string{} || d.record.EditsID != "" ||
-		d.record.ReplayParent != "" || len(d.record.Completion) != 0 || g.stopServices != nil || g.checkRoots() != nil {
+		d.record.ReplayParent != "" || len(d.record.Completion) != 0 || len(d.record.Offers) != 0 || g.stopServices != nil || g.checkRoots() != nil {
 		return nil
 	}
 	e := d.edits

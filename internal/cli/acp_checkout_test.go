@@ -238,6 +238,62 @@ func TestRotatedEditorOffersConflictingCommits(t *testing.T) {
 	if data, err := os.ReadFile(filepath.Join(repo, "source")); err != nil || !strings.Contains(string(data), "mine") || !strings.Contains(string(data), "theirs") {
 		t.Fatalf("both versions are not there to settle: %s %v", data, err)
 	}
+
+	// The same commands stay in the list, and discarding the checkout says
+	// that it takes the commits too.
+	if err := g.Close(); err != nil {
+		t.Fatal(err)
+	}
+	out := captureStdout(t, func() {
+		if code, err := a.dispatch([]string{"shell", "--list-checkouts"}); code != 0 || err != nil {
+			t.Errorf("list: %d %v", code, err)
+		}
+	})
+	for _, command := range []string{blocks[1], blocks[3]} {
+		if command = strings.TrimSpace(command); command == "" || !strings.Contains(out, "  "+command+"\n") {
+			t.Errorf("the list misses %q:\n%s", command, out)
+		}
+	}
+	rows, err := box.SavedCheckouts(repo)
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("saved: %+v %v", rows, err)
+	}
+	// The branch has the commits now, so the list is done with them. Their ref
+	// still goes with the checkout, and the prompt says so.
+	tip, ref := result.Offer.Tip, "refs/coop/shareable/"+result.Offer.Tip
+	base := forkspace.GitOut(repo, "rev-parse", "HEAD")
+	git("-C", repo, "update-ref", "HEAD", tip)
+	out = captureStderr(t, func() {
+		if code, err := a.dispatch([]string{"shell", "--discard-checkout", rows[0].Key}); code == 0 || err == nil {
+			t.Errorf("discarded without a confirmation: %d %v", code, err)
+		}
+	})
+	if !strings.Contains(out, "It also deletes the commits") || forkspace.GitOut(repo, "rev-parse", ref) != tip {
+		t.Errorf("the prompt does not name the commits: %s", out)
+	}
+	// A ref the person moved is theirs. The checkout goes, and they get the
+	// command for the ref.
+	git("-C", repo, "update-ref", ref, base)
+	out = captureStderr(t, func() {
+		if code, err := a.dispatch([]string{"shell", "--discard-checkout", rows[0].Key, "--yes"}); code != 0 || err != nil {
+			t.Errorf("discard: %d %v", code, err)
+		}
+	})
+	if rows, err := box.SavedCheckouts(repo); err != nil || len(rows) != 0 {
+		t.Errorf("still saved: %+v %v", rows, err)
+	}
+	command := "git update-ref -d " + ref
+	if !strings.Contains(out, command) || strings.Contains(out, "It also deletes the commits") || forkspace.GitOut(repo, "rev-parse", ref) != base {
+		t.Errorf("a moved ref: %s", out)
+	}
+	cmd := exec.Command("sh", "-ec", command)
+	cmd.Dir = repo
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Errorf("%s: %v %s", command, err, out)
+	}
+	if refs := forkspace.GitOut(repo, "for-each-ref", "refs/coop"); refs != "" {
+		t.Errorf("the project still keeps %s", refs)
+	}
 }
 
 func TestSharingChangedNotice(t *testing.T) {

@@ -254,10 +254,15 @@ after resolving conflicts, run `coop run --resume-checkout <key> -- git rebase -
 If co:op stopped before printing the key, use `coop shell --list-checkouts`
 in the same project or fork. The list shows available keys, newest first.
 
+When file sharing changes while a session's commits conflict with your
+project, co:op saves them in your project's Git without the files you no
+longer share. The list then also shows the commands that read and apply them.
+
 After recovering your work, run `coop shell --discard-checkout <key>`
 to delete that saved checkout. Confirm only if you can lose its unpublished
-files, commits and stashes. co:op keeps active checkouts and asks you to
-resume one first if its previous runtime might still be using it.
+files, commits and stashes, and the commits it saved in your project's Git.
+co:op keeps active checkouts and asks you to resume one first if its
+previous runtime might still be using it.
 
 New editor sessions leave wholly Git-ignored build folders named
 `target`, `build`, `_build`, `dist`, `coverage` and `.next` on the host.

@@ -1,6 +1,7 @@
 package box
 
 import (
+	"errors"
 	"maps"
 	"os"
 	"path/filepath"
@@ -12,7 +13,7 @@ import (
 )
 
 func TestSessionIdleCommand(t *testing.T) {
-	for _, scenario := range []string{"unchanged", "editor", "editor save", "plain folder", "replace refs", "ignored", "unreachable", "same size", "displaced", "late write", "unconfirmed", "agent", "resume"} {
+	for _, scenario := range []string{"unchanged", "editor", "editor save", "plain folder", "replace refs", "ignored", "unreachable", "same size", "displaced", "late write", "unconfirmed", "agent", "resume", "offered"} {
 		t.Run(scenario, func(t *testing.T) {
 			host, _, _, _ := sourcePair(t)
 			if scenario == "replace refs" {
@@ -66,6 +67,8 @@ func TestSessionIdleCommand(t *testing.T) {
 				}
 			case "displaced":
 				putHostFile(t, g.draft.edits.stage.Name(), "displaced", "editor save", 0600)
+			case "offered":
+				g.draft.record.Offers = []SharedCommits{{Base: checkpoint.Base, Tip: checkpoint.Base}}
 			case "resume":
 				if err := g.Close(); err != nil {
 					t.Fatal(err)
@@ -108,6 +111,15 @@ func TestSessionIdleCommand(t *testing.T) {
 				t.Fatalf("lost work: %v %v %v", err, rows, listErr)
 			}
 		})
+	}
+}
+
+// Any other checkout goes when it closes, and its record with it.
+func TestOnlyASessionOffersCommits(t *testing.T) {
+	g := &GateCheckout{worker: &workerAssignment{}, draft: &workerDraft{edits: &sourceEdits{}}, sharing: &sharingChange{}}
+	g.draft.edits.Host.Folder = true
+	if err := g.OfferCommits(t.Context()); !errors.Is(err, errNoSavedSession) {
+		t.Fatalf("offered commits of a task worker: %v", err)
 	}
 }
 

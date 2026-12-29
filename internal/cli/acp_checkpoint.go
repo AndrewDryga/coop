@@ -386,18 +386,15 @@ func sharingChangedNotice(key, dir string, r box.SharingResult, notes []string, 
 		text += fmt.Sprintf("\n\nSignatures removed from rewritten commits: %d. A signature does not cover the new content.", r.Unsigned)
 	}
 	if o := r.Offer; o != nil {
-		commits := o.Base + ".." + o.Tip
+		read, apply := o.Commands()
 		text += "\n\nThe session's commits are saved in your project's Git, but not on a branch"
 		if left {
 			text += ". They leave out the files your project does not share"
 		}
-		text += ". To read them, run this command in your project:\n\n" + acpctl.CodeBlock("git log -p "+commits)
+		text += ". To read them, run this command in your project:\n\n" + acpctl.CodeBlock(read)
 		list("Read the changes to these files first. Tools in your project run them or read them as settings:", quoted(o.Review))
-		apply := "git cherry-pick " + commits
-		if o.Merges {
-			apply = "git merge " + o.Tip
-		}
-		text += "\n\nTo apply them, commit or stash your own changes and run this command. Git stops at a conflict so you can resolve it:\n\n" + acpctl.CodeBlock(apply)
+		text += "\n\nTo apply them, commit or stash your own changes and run this command. Git stops at a conflict so you can resolve it:\n\n" + acpctl.CodeBlock(apply) +
+			"\n\nco:op keeps these commits until you discard the private checkout " + key + "."
 	}
 	if r.Refused != "" {
 		text += "\n\nco:op does not offer the session's commits for your project: " + acpctl.MarkdownText(ui.SafeInline(r.Refused)) + "."

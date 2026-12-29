@@ -36,6 +36,7 @@ type workerDraft struct {
 type workerDraftRecord struct {
 	EditorHold                string                    `json:",omitempty"`
 	Retired                   bool                      `json:",omitempty"` // see GateCheckout.ChangeSharing
+	Offers                    []SharedCommits           `json:",omitempty"` // see GateCheckout.OfferCommits
 	DeclinedProposal          string                    `json:",omitempty"`
 	Declined                  string                    `json:",omitempty"`
 	Session                   *sessionBinding           `json:",omitempty"`
@@ -62,7 +63,7 @@ const workerRecordTemp = ".record-"
 // firstRecord reports a record that no writer, publication or task has
 // changed since the copy was made.
 func (r workerDraftRecord) firstRecord() bool {
-	return r.Owner == [2]string{} && r.EditsID == "" && r.EditorHold == "" && r.Declined == "" && r.DeclinedProposal == "" && len(r.Completion) == 0 && r.ReplayParent == ""
+	return r.Owner == [2]string{} && r.EditsID == "" && r.EditorHold == "" && r.Declined == "" && r.DeclinedProposal == "" && len(r.Completion) == 0 && r.ReplayParent == "" && len(r.Offers) == 0
 }
 
 func (r workerDraftRecord) editsName() string {

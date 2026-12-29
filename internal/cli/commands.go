@@ -428,6 +428,15 @@ func (a *app) listCheckouts() (int, error) {
 			location = "Resume to check the previous runtime"
 		}
 		fmt.Printf("%s  %s  %s\n", row.Updated.Local().Format("2006-01-02 15:04:05"), row.Key, location)
+		for _, offer := range row.Offers {
+			read, apply := offer.Commands()
+			fmt.Println("  Commits saved in your project's Git. In the project, run:")
+			fmt.Println("    Read them:   " + read)
+			fmt.Println("    Apply them:  " + apply)
+			if len(offer.Review) != 0 {
+				fmt.Println("    Read the changes to " + listOf(offer.Review, ui.SafeInline) + " first. Tools in your project run these files or read them as settings.")
+			}
+		}
 	}
 	return 0, nil
 }

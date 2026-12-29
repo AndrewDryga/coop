@@ -96,7 +96,13 @@ read and apply them by commit id, and names the files that would have needed
 a review. Git alone applies them, so `checkOffer` holds every commit to the
 publication's checks: a link, a module, a second spelling of one file or an
 oversized file refuses the whole offer, and the notice says why. Commits
-that were offered or refused never publish later.
+that were offered or refused never publish later. The draft record lists the
+offers (`Offers`), written before the ref, so `coop shell --list-checkouts`
+still shows them when the notice was lost. `--discard-checkout` removes the
+refs, which otherwise keep the commits from `git gc`. It decides which ones
+under the checkout's lock, before it asks, and leaves a ref that no longer
+points to the offered commit. Nothing else removes a record with offers:
+`CloseIdleCommand` keeps such a checkout.
 
 ## Records
 
@@ -177,6 +183,7 @@ that were offered or refused never publish later.
 
 ## Changelog
 
+- 2026-12-28 — The draft record names the offered commits, and discarding the checkout removes their refs.
 - 2026-12-28 — Commits that a sharing change leaves behind are offered to the person.
 - 2026-12-28 — `advanceLocal` follows a rewritten branch, an open edit and a waiting update.
 - 2026-12-28 — A sharing change publishes the session's work before its checkout is retired.

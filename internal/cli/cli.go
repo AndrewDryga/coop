@@ -620,14 +620,21 @@ func (a *app) dispatch(argv []string) (int, error) {
 		if err != nil {
 			return 1, err
 		}
-		if err := box.DiscardSavedCheckout(repo, rest[1], func() error {
+		moved, err := box.DiscardSavedCheckout(repo, rest[1], func(offered bool) error {
 			fmt.Fprintf(os.Stderr, "This permanently deletes checkout %s and all its unpublished files, commits and stashes.\n", rest[1])
+			if offered {
+				fmt.Fprintln(os.Stderr, "It also deletes the commits co:op saved from it in your project's Git. If your branch does not have them yet, apply them first: coop shell --list-checkouts shows how.")
+			}
 			return ui.DestroyGate("Continue", ui.HasYes(rest[2:]))
-		}); err != nil {
+		})
+		if err != nil {
 			if errors.Is(err, ui.ErrCancelled) {
 				return 1, errors.New("cancelled. The checkout was kept")
 			}
 			return ui.DeclineExit(err), err
+		}
+		for _, ref := range moved {
+			fmt.Fprintf(os.Stderr, "Kept %s in your project's Git: it points to other commits now. To remove it, run in the project: git update-ref -d %s\n", ref, ref)
 		}
 		return 0, nil
 	}

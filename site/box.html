@@ -371,10 +371,14 @@ prints in the same project to finish it. For example, to continue a rebase
 after resolving conflicts, run <code>coop run --resume-checkout &lt;key&gt; -- git rebase --continue</code>.
 If co:op stopped before printing the key, use <code>coop shell --list-checkouts</code>
 in the same project or fork. The list shows available keys, newest first.</p>
+<p>When file sharing changes while a session&#39;s commits conflict with your
+project, co:op saves them in your project&#39;s Git without the files you no
+longer share. The list then also shows the commands that read and apply them.</p>
 <p>After recovering your work, run <code>coop shell --discard-checkout &lt;key&gt;</code>
 to delete that saved checkout. Confirm only if you can lose its unpublished
-files, commits and stashes. co:op keeps active checkouts and asks you to
-resume one first if its previous runtime might still be using it.</p>
+files, commits and stashes, and the commits it saved in your project&#39;s Git.
+co:op keeps active checkouts and asks you to resume one first if its
+previous runtime might still be using it.</p>
 <p>New editor sessions leave wholly Git-ignored build folders named
 <code>target</code>, <code>build</code>, <code>_build</code>, <code>dist</code>, <code>coverage</code> and <code>.next</code> on the host.
 Tracked files and explicitly shared inputs stay available.</p>

@@ -51,6 +51,81 @@ type SharedCommits struct {
 	Review    []string // changed files that the project's own tools run or read as settings
 }
 
+// Commands are what a person runs in the project to read the commits and to
+// apply them.
+func (o SharedCommits) Commands() (read, apply string) {
+	commits := o.Base + ".." + o.Tip
+	if o.Merges {
+		return "git log -p " + commits, "git merge " + o.Tip
+	}
+	return "git log -p " + commits, "git cherry-pick " + commits
+}
+
+// waitingOffers leaves out the offers whose ref is gone and those the
+// project's own branch holds by now. When Git cannot tell, it returns the
+// error with every offer that names real commit ids.
+func waitingOffers(ctx context.Context, repo string, offers []SharedCommits) ([]SharedCommits, error) {
+	offers = slices.DeleteFunc(slices.Clone(offers), func(o SharedCommits) bool {
+		return !forkspace.ValidObjectID(o.Base) || !forkspace.ValidObjectID(o.Tip)
+	})
+	if len(offers) == 0 {
+		return nil, nil
+	}
+	kept, err := forkspace.ObserveGit(ctx, repo, "for-each-ref", "--format=%(refname)", "--no-merged=HEAD", shareableRefs)
+	if err != nil {
+		return offers, err
+	}
+	refs := strings.Fields(string(kept))
+	return slices.DeleteFunc(offers, func(o SharedCommits) bool { return !slices.Contains(refs, shareableRefs+o.Tip) }), nil
+}
+
+// offerRefs returns the refs that still keep an offered commit in the
+// project, by the commit, and those that point somewhere else by now.
+func offerRefs(ctx context.Context, repo string, offers []SharedCommits) (kept map[string]string, moved []string, err error) {
+	kept = map[string]string{}
+	for _, o := range offers {
+		if forkspace.ValidObjectID(o.Tip) {
+			kept[o.Tip] = shareableRefs + o.Tip
+		}
+	}
+	if len(kept) == 0 {
+		return kept, nil, nil
+	}
+	out, err := forkspace.ObserveGit(ctx, repo, "for-each-ref", "--format=%(refname) %(objectname)", shareableRefs)
+	if err != nil {
+		return nil, nil, err
+	}
+	now := map[string]string{}
+	for line := range strings.Lines(string(out)) {
+		ref, at, _ := strings.Cut(strings.TrimSpace(line), " ")
+		now[ref] = at
+	}
+	maps.DeleteFunc(kept, func(tip, ref string) bool {
+		if at := now[ref]; at != "" && at != tip {
+			moved = append(moved, ref)
+		}
+		return now[ref] != tip
+	})
+	return kept, moved, nil
+}
+
+// dropOffers removes the refs, each only while it is still at its commit. It
+// returns the ones the person moved in the meantime.
+func dropOffers(ctx context.Context, repo string, refs map[string]string) (moved []string, err error) {
+	for tip, ref := range refs {
+		remove := forkspace.GitRefCommand(ctx, repo, "update-ref", "--stdin")
+		remove.Stdin = strings.NewReader("delete " + ref + " " + tip + "\n")
+		if err := remove.Run(); err != nil {
+			left, elsewhere, readErr := offerRefs(ctx, repo, []SharedCommits{{Tip: tip}})
+			if readErr != nil || len(left) != 0 {
+				return moved, fmt.Errorf("remove %s: %w", ref, err)
+			}
+			moved = append(moved, elsewhere...)
+		}
+	}
+	return moved, nil
+}
+
 // SharingTask is a completion request whose commits lost files.
 type SharingTask struct {
 	Request  json.RawMessage
@@ -177,11 +252,13 @@ func (g *GateCheckout) withholdFiles(ctx context.Context) error {
 // checkout into the project's store as SharedCommits, for SharingResult. It
 // must run under the host ref authority window. The project's branch, staging
 // and files stay as they are, and so do the private branch, the completion
-// requests and the saved rules: the checkout still refuses to open.
+// requests and the saved rules: the checkout still refuses to open. Its record
+// names the commits until a person discards it.
 func (g *GateCheckout) OfferCommits(ctx context.Context) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if g.sharing == nil || g.sharing.settled || g.draft == nil || g.draft.edits == nil {
+	// Only a session's checkout stays until a person discards it.
+	if g.sharing == nil || g.sharing.settled || g.draft == nil || g.draft.edits == nil || g.worker == nil || g.worker.session == nil {
 		return errNoSavedSession
 	}
 	e, s, work := g.draft.edits, g.sharing, g.dir
@@ -244,6 +321,14 @@ func (g *GateCheckout) OfferCommits(ctx context.Context) error {
 	}
 	if err := forkspace.ImportIsolatedObjects(ctx, work, g.parent, tip); err != nil {
 		return err
+	}
+	// Name them first: a stop before the notice must not leave a ref that
+	// nothing lists or removes.
+	if r := &g.draft.record; !slices.ContainsFunc(r.Offers, func(o SharedCommits) bool { return o.Tip == tip }) {
+		r.Offers = append(slices.Clone(r.Offers), *offer)
+		if err := g.draft.write(); err != nil {
+			return err
+		}
 	}
 	if err := forkspace.GitRefCommand(ctx, g.parent, "update-ref", shareableRefs+tip, tip).Run(); err != nil {
 		return err

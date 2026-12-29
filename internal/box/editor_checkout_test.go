@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -1255,6 +1256,32 @@ func TestSharingChangeOffersConflictingCommits(t *testing.T) {
 	}
 	if _, err := OpenEditorCheckout(cfg, rt, spec, key); !errors.Is(err, errSharingChanged) {
 		t.Fatalf("the old checkout opened: %v", err)
+	}
+
+	// The thread's notice can be lost, so the checkout names them too, until
+	// the project has them or the person discards it.
+	listed := func(want ...SharedCommits) {
+		t.Helper()
+		rows, err := SavedCheckouts(host)
+		if err != nil || len(rows) != 1 || len(rows[0].Offers) != len(want) || len(want) != 0 && !reflect.DeepEqual(rows[0].Offers, want) {
+			t.Fatalf("saved checkouts: %+v %v", rows, err)
+		}
+	}
+	listed(*offer)
+	theirs := localFixtureGit(t, host, "rev-parse", "HEAD")
+	localFixtureGit(t, host, "update-ref", "HEAD", offer.Tip)
+	listed()
+	localFixtureGit(t, host, "update-ref", "HEAD", theirs)
+	listed(*offer)
+	if _, err := DiscardSavedCheckout(host, key, func(bool) error { return os.ErrPermission }); err == nil {
+		t.Fatal("discarded without a confirmation")
+	}
+	listed(*offer)
+	if _, err := DiscardSavedCheckout(host, key, func(bool) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if got := localFixtureGit(t, host, "for-each-ref", shareableRefs); got != "" {
+		t.Fatalf("the project still keeps %s", got)
 	}
 }
 
