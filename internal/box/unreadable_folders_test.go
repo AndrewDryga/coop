@@ -10,13 +10,17 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/AndrewDryga/coop/internal/config"
+	"github.com/AndrewDryga/coop/internal/egress"
 	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/fsfilter"
+	"github.com/AndrewDryga/coop/internal/networkstate"
 	"github.com/AndrewDryga/coop/internal/runtime"
+	"github.com/AndrewDryga/coop/internal/testutil/gitrepo"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -827,6 +831,91 @@ func TestServiceFolderApprovalIsForOneFolder(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The other name of each identity marker is co:op's own, in its state folder.
+func TestOwnMarkersAreNoUnaccountedLinks(t *testing.T) {
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_SYSTEM", os.DevNull)
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	t.Setenv(ServiceStateRootEnv, t.TempDir())
+	parent, git := gitrepo.New(t)
+	git("commit", "--allow-empty", "-qm", "base")
+	repo, _ := isolatedMountFixture(t, parent)
+	state, err := NetworkStatePath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := networkstate.Open(state, []string{repo})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	if _, err := store.ReviewApproval(repo, egress.None, nil, nil, nil, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := serviceApprovalAnchor(repo, true); err != nil {
+		t.Fatal(err)
+	}
+	putHostFile(t, repo, ".gitignore", "pgdata/\n", 0644)
+	putHostFile(t, repo, "pgdata/rows", "rows", 0600)
+	lockFolder(t, repo, "pgdata", 0)
+	check := func(when string, want ...string) {
+		t.Helper()
+		box := &mountAdmission{}
+		// A withheld name this long cannot be covered in every letter case.
+		cfg := &config.Config{AllowCaseExposedSecrets: len(want) != 0}
+		if _, _, err := box.prepare(cfg, repo, "/work", nil); err != nil {
+			t.Fatal(err)
+		}
+		plan := (&shadowPlans{}).lookup(repo, filepath.Join(repo, "compose.yml"), []byte("services: {app: {volumes: ['.:/app']}}"))
+		if plan.err != nil {
+			t.Fatal(plan.err)
+		}
+		kernel, err := (snapshotScope{}).capture(repo, ignoredProfile(repo), nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		session, err := captureSourceSnapshot(t.Context(), repo, ignoredProfile(repo))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for name, got := range map[string][]string{"box with mounts": box.unlinked, "service": plan.unlinked, "kernel rules": kernel.unlinked, "session": session.unlinked} {
+			if !slices.Equal(got, want) {
+				t.Errorf("%s: %s goes without %q, want %q", when, name, got, want)
+			}
+		}
+	}
+	for _, name := range []string{forkspace.GenerationMarkerName, networkstate.ProjectApprovalMarker, serviceApprovalMarker} {
+		info, err := os.Lstat(filepath.Join(repo, name))
+		if err != nil || info.Sys().(*syscall.Stat_t).Nlink != 2 {
+			t.Fatalf("%s is no real marker: %v", name, err)
+		}
+	}
+	check("real markers")
+
+	// A file under a marker's name proves nothing by its name or its text.
+	marker := filepath.Join(repo, serviceApprovalMarker)
+	body, err := os.ReadFile(marker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(marker); err != nil {
+		t.Fatal(err)
+	}
+	other := filepath.Join(t.TempDir(), "other")
+	if err := os.WriteFile(other, body, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(other, marker); err != nil {
+		t.Fatal(err)
+	}
+	check("a copy of a marker", serviceApprovalMarker)
+	// One more name of a real one can be in the folder.
+	if err := os.Link(filepath.Join(repo, networkstate.ProjectApprovalMarker), filepath.Join(filepath.Dir(other), "third")); err != nil {
+		t.Fatal(err)
+	}
+	check("a third name", networkstate.ProjectApprovalMarker, serviceApprovalMarker)
 }
 
 // A disk can give a new folder the inode number of a removed one.

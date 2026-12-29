@@ -17,7 +17,6 @@ import (
 
 	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/fsfilter"
-	"github.com/AndrewDryga/coop/internal/networkstate"
 	"github.com/AndrewDryga/coop/internal/safefile"
 )
 
@@ -212,7 +211,7 @@ func ignoredHidden(root string, inventory *filesystemInventory, profile fsfilter
 	}
 	// These public identity markers are deliberately in info/exclude.
 	// Their authority comes from separate host-owned bindings.
-	for _, name := range []string{serviceApprovalMarker, networkstate.ProjectApprovalMarker, forkspace.GenerationMarkerName} {
+	for _, name := range identityMarkers {
 		rules = append(rules, ignoreRule{expr: regexp.QuoteMeta(name), exception: true})
 	}
 	// A gitlink is itself tracked. Clear the directory match so the

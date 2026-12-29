@@ -161,7 +161,9 @@ folder, fails a strict walk. A launch goes without it when Git ignores it
 and tracks nothing in it, in any letter case (`inventoryCheckout`,
 `inventorySource`, the watcher's census, then `skippedFolders`). A visible file with more hard links than the walk found
 names is then withheld from the copy, because the missing name may be a
-hidden file (`unaccountedLinks`). Both lists stay out of the sharing digest.
+hidden file (`unaccountedLinks`). co:op's own identity markers have their
+second name in its private state, so one that proves this is no such file
+(`ownMarker`). Both lists stay out of the sharing digest.
 The editor thread names them once (`syncNotices.without`), with the ignored
 folders that hold most of the files (`linkHolders`). Ignore rules never
 share such a file; pnpm users list `node_modules` in `box.private` (owner

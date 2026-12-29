@@ -106,11 +106,21 @@ func unaccountedLinks(root string, inventory *filesystemInventory, flags map[str
 		if id, ok := identityOf(info); !ok || id != object.id {
 			return nil, errInventoryObjectChanged
 		}
-		if uint64(info.Sys().(*syscall.Stat_t).Nlink) > names[object.id] {
+		if uint64(info.Sys().(*syscall.Stat_t).Nlink) > names[object.id] && !ownMarker(root, rel, info) {
 			found = append(found, rel)
 		}
 	}
 	return found, nil
+}
+
+// ownMarker reports whether info is one of co:op's identity markers. Its other
+// name is in co:op's private state, and it has no third one.
+func ownMarker(root, rel string, info os.FileInfo) bool {
+	if !slices.Contains(identityMarkers, rel) {
+		return false
+	}
+	proved, err := identityMarkerInfo(root, rel, "")
+	return err == nil && os.SameFile(proved, info)
 }
 
 // folderGap is the full listing of a project with folders co:op cannot read.

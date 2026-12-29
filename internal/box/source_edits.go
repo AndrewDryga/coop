@@ -24,7 +24,6 @@ import (
 	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/fsfilter"
 	"github.com/AndrewDryga/coop/internal/hostsurface"
-	"github.com/AndrewDryga/coop/internal/networkstate"
 	"github.com/AndrewDryga/coop/internal/project"
 	"github.com/AndrewDryga/coop/internal/safefile"
 	"github.com/AndrewDryga/coop/internal/shadowpath"
@@ -147,7 +146,7 @@ func sourceRules(s *filesystemSnapshot, private []string) (sourcePolicy, error) 
 	for _, name := range slices.Concat(s.unreadable, s.unlinked) {
 		p.apart[fsfilter.NormalizeName(name, p.profile)] = true
 	}
-	excluded := slices.Concat(private, []string{forkspace.GenerationMarkerName, serviceApprovalMarker, networkstate.ProjectApprovalMarker})
+	excluded := slices.Concat(private, identityMarkers)
 	for _, name := range excluded {
 		p.private[fsfilter.NormalizeName(name, p.profile)] = true
 	}

@@ -146,61 +146,62 @@ func isolatedSharedMarkers(spec RunSpec, networkPath string) (map[string]os.File
 		return nil, err
 	}
 	markers := map[string]os.FileInfo{}
-	for _, name := range []string{forkspace.GenerationMarkerName, networkstate.ProjectApprovalMarker, serviceApprovalMarker} {
+	for _, name := range identityMarkers {
 		path := filepath.Join(workspace, name)
-		info, err := os.Lstat(path)
-		if errors.Is(err, os.ErrNotExist) {
+		if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
 			continue
+		} else if err != nil {
+			return nil, err
 		}
+		if markers[path], err = identityMarkerInfo(workspace, name, networkPath); err != nil {
+			return nil, err
+		}
+	}
+	return markers, nil
+}
+
+// identityMarkers are the files co:op itself links into a project. The other name of each is in
+// co:op's private state.
+var identityMarkers = []string{forkspace.GenerationMarkerName, networkstate.ProjectApprovalMarker, serviceApprovalMarker}
+
+// identityMarkerInfo proves one of identityMarkers against its private half and returns the file.
+// It fails for a copy, and for a file with a third name. An empty networkPath is the usual one.
+func identityMarkerInfo(workspace, name, networkPath string) (os.FileInfo, error) {
+	switch name {
+	case forkspace.GenerationMarkerName:
+		repo, identity, err := forkspace.ResolveProjectBinding(workspace)
+		if err != nil || identity == nil {
+			return nil, errors.Join(errors.New("isolated workspace marker has no generation binding"), err)
+		}
+		return forkspace.GenerationMarkerInfo(repo, *identity)
+	case networkstate.ProjectApprovalMarker:
+		if networkPath == "" {
+			var err error
+			if networkPath, err = NetworkStatePath(); err != nil {
+				return nil, err
+			}
+		}
+		store, err := networkstate.OpenExisting(networkPath, []string{workspace})
 		if err != nil {
 			return nil, err
 		}
-		switch name {
-		case forkspace.GenerationMarkerName:
-			repo, identity, err := forkspace.ResolveProjectBinding(workspace)
-			if err != nil || identity == nil {
-				return nil, errors.Join(errors.New("isolated workspace marker has no generation binding"), err)
-			}
-			info, err = forkspace.GenerationMarkerInfo(repo, *identity)
-			if err != nil {
-				return nil, err
-			}
-		case networkstate.ProjectApprovalMarker:
-			if networkPath == "" {
-				networkPath, err = NetworkStatePath()
-				if err != nil {
-					return nil, err
-				}
-			}
-			store, err := networkstate.OpenExisting(networkPath, []string{workspace})
-			if err != nil {
-				return nil, err
-			}
-			info, err = store.ProjectMarkerInfo(workspace)
-			err = errors.Join(err, store.Close())
-			if err != nil {
-				return nil, err
-			}
-		case serviceApprovalMarker:
-			anchor, err := serviceApprovalAnchor(workspace, false)
-			if err != nil {
-				return nil, err
-			}
-			path, err := serviceApprovalRoot()
-			if err != nil {
-				return nil, err
-			}
-			private, err := os.OpenRoot(path)
-			if err != nil {
-				return nil, err
-			}
-			info, err = fsidentity.MarkerInfo(serviceAnchorBinding(workspace, anchor, private))
-			err = errors.Join(err, private.Close())
-			if err != nil {
-				return nil, err
-			}
+		info, err := store.ProjectMarkerInfo(workspace)
+		return info, errors.Join(err, store.Close())
+	case serviceApprovalMarker:
+		anchor, err := serviceApprovalAnchor(workspace, false)
+		if err != nil {
+			return nil, err
 		}
-		markers[path] = info
+		path, err := serviceApprovalRoot()
+		if err != nil {
+			return nil, err
+		}
+		private, err := os.OpenRoot(path)
+		if err != nil {
+			return nil, err
+		}
+		info, err := fsidentity.MarkerInfo(serviceAnchorBinding(workspace, anchor, private))
+		return info, errors.Join(err, private.Close())
 	}
-	return markers, nil
+	return nil, fmt.Errorf("%q is no identity marker", name)
 }
