@@ -2,9 +2,11 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os/exec"
+	"strings"
 	"sync"
 	"time"
 
@@ -12,6 +14,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/acpproxy"
 	"github.com/AndrewDryga/coop/internal/box"
 	"github.com/AndrewDryga/coop/internal/forkspace"
+	"github.com/AndrewDryga/coop/internal/tasks"
 	"github.com/AndrewDryga/coop/internal/ui"
 )
 
@@ -192,15 +195,7 @@ func (a *app) checkpointEditor(pool *acpctl.WarmPool, ctrl *acpctl.Control, chan
 	}
 	defer func() { err = errors.Join(err, g.Close()) }()
 	if changed {
-		// Never lend files that the host has stopped sharing. Keep the
-		// old checkout for recovery, without applying its pending work.
-		s.mu.Lock()
-		s.key, s.lastWorkspace, s.initial, s.resumed = "", "", nil, false
-		s.mu.Unlock()
-		message := fmt.Sprintf("File sharing changed. The previous private checkout is saved as %s. New work uses the current file permissions.", key)
-		ctrl.Notify(message)
-		ui.Note("%s", message)
-		return nil
+		return a.rotateEditor(ctx, ctrl, g, key)
 	}
 	commits, err := a.publishStoppedSession(ctx, s.project, g)
 	if err != nil && !errors.Is(err, box.ErrSessionApproval) && g.SessionNeedsReplay() {
@@ -245,6 +240,143 @@ func restartFailure(stage, err error) error {
 		box.CheckoutBlockRuntime:      acpproxy.CauseRuntimeDown,
 		box.CheckoutBlockDisk:         acpproxy.CauseDiskFull,
 	}[box.CheckoutBlockOf(err)], err)
+}
+
+// rotateEditor publishes what the project still shares, then gives new work
+// a fresh checkout. Never lend the old one again: it can hold files that the
+// host has stopped sharing. Whatever could not be published stays in it.
+func (a *app) rotateEditor(ctx context.Context, ctrl *acpctl.Control, g *box.GateCheckout, key string) error {
+	s := a.editor
+	g.ChangeSharing()
+	commits, err := a.publishStoppedSession(ctx, s.project, g)
+	if err != nil && !errors.Is(err, box.ErrSessionApproval) && g.SessionNeedsReplay() {
+		commits, err = a.publishStoppedSession(ctx, s.project, g)
+	}
+	review := ""
+	if errors.Is(err, box.ErrSessionApproval) {
+		id, readErr := g.EditorReviewID()
+		if readErr != nil {
+			return readErr
+		}
+		review = id
+	}
+	s.mu.Lock()
+	s.key, s.lastWorkspace, s.initial, s.resumed, s.review = "", "", nil, false, review
+	s.mu.Unlock()
+	result := g.SharingResult()
+	message := sharingChangedNotice(key, g.Dir(), result, sharingTaskNotes(result, review != ""), err)
+	ctrl.Notify(message)
+	ui.Note("%s", message)
+	if review != "" {
+		return a.acpBoxWait.refresh(ctx)
+	}
+	if err == nil && s.fork == nil {
+		a.signSession(s.project, commits)
+		if commits.Tip == commits.Base && len(result.Hidden)+len(result.Added) == 0 {
+			return g.CloseIdleCommand(ctx)
+		}
+	}
+	return nil
+}
+
+// sharingTaskNotes names each task whose commits lost files, with its state
+// in the queue now: only that shows whether its completion was accepted.
+func sharingTaskNotes(r box.SharingResult, review bool) []string {
+	var notes []string
+	for _, t := range r.Tasks {
+		var intent tasks.SessionCompletion
+		if json.Unmarshal(t.Request, &intent) != nil {
+			continue
+		}
+		item, found, err := tasks.CurrentTask(intent.Root, intent.Instance.Ref.ID)
+		done := err == nil && found && item.State == tasks.StateDone
+		note := acpctl.MarkdownText(ui.SafeInline(intent.Instance.Ref.ID))
+		switch {
+		case t.Dropped && done:
+			continue
+		case t.Dropped:
+			note += " is still open. Its last commit changed only files that were not published."
+		case done:
+			note += " is done, without " + heldNames(t.Withheld) + "."
+		case review:
+			note += " waits for your review, without " + heldNames(t.Withheld) + "."
+		default:
+			note += " is still open. Its commits lost " + heldNames(t.Withheld) + "."
+		}
+		notes = append(notes, note)
+	}
+	return notes
+}
+
+func heldNames(names []string) string {
+	var shown []string
+	for i, name := range names {
+		if i == maxHeldNames {
+			shown = append(shown, fmt.Sprintf("%d more", len(names)-i))
+			break
+		}
+		shown = append(shown, acpctl.MarkdownText("“"+ui.SafeInline(name)+"”"))
+	}
+	if n := len(shown); n > 1 {
+		return strings.Join(shown[:n-1], ", ") + " and " + shown[n-1]
+	}
+	return strings.Join(shown, "")
+}
+
+func sharingChangedNotice(key, dir string, r box.SharingResult, notes []string, err error) string {
+	left := len(r.Hidden)+len(r.Added) != 0
+	text := "File sharing changed. New work uses the current file permissions."
+	switch {
+	case errors.Is(err, box.ErrSessionApproval):
+		text += " This session's earlier work waits for your review. If you decline it, it stays in the private checkout " + key + "."
+	case err != nil && r.Published:
+		text += " This session's earlier work is in your project, but a later step failed: " + acpctl.MarkdownText(ui.SafeInline(err.Error())) + "."
+	case err != nil:
+		text += " This session's earlier work could not be published and is saved in the private checkout " + key + ": " + acpctl.MarkdownText(ui.SafeInline(err.Error())) + "."
+	case r.Published && left:
+		text += " This session's other work is in your project."
+	case r.Published:
+		text += " This session's earlier work is in your project."
+	case left:
+		text += " None of this session's waiting commits or staged changes were published."
+	default:
+		text += " This session had nothing left to publish."
+	}
+	list := func(title string, lines []string) {
+		if len(lines) == 0 {
+			return
+		}
+		text += "\n\n" + title + "\n"
+		for i, line := range lines {
+			if i == maxHeldNames {
+				text += fmt.Sprintf("\n- and %d more", len(lines)-i)
+				break
+			}
+			text += "\n- " + line
+		}
+	}
+	quoted := func(names []string) (lines []string) {
+		for _, name := range names {
+			lines = append(lines, acpctl.MarkdownText("“"+ui.SafeInline(name)+"”"))
+		}
+		return lines
+	}
+	list("Your project does not share these files. The agent's changes to them were not published:", quoted(r.Hidden))
+	list("Your project shares these files now, but did not when this session started. The agent's changes to them were not published:", quoted(r.Added))
+	list("Tasks whose commits lost files:", notes)
+	if r.Unsigned != 0 {
+		text += fmt.Sprintf("\n\nSignatures removed from rewritten commits: %d. A signature does not cover the new content.", r.Unsigned)
+	}
+	if left {
+		text += "\n\nThe agent's versions of these files are in this folder:\n\n" + acpctl.CodeBlock(dir)
+	}
+	if r.Originals != "" {
+		// Fetching runs no program named by the box's own Git settings.
+		// Running git log in the private checkout could.
+		text += "\n\nThe original commits are saved there too. To read them, run this in your project:\n\n" +
+			acpctl.CodeBlock(shellWords([]string{"git", "fetch", dir, r.Originals})+"\ngit log -p FETCH_HEAD")
+	}
+	return text
 }
 
 func editorCheckpointNotice(key string, err error) string {

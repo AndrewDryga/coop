@@ -35,6 +35,7 @@ type workerDraft struct {
 
 type workerDraftRecord struct {
 	EditorHold                string                    `json:",omitempty"`
+	Retired                   bool                      `json:",omitempty"` // see GateCheckout.ChangeSharing
 	DeclinedProposal          string                    `json:",omitempty"`
 	Declined                  string                    `json:",omitempty"`
 	Session                   *sessionBinding           `json:",omitempty"`

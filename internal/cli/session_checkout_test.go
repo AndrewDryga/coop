@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -97,7 +98,7 @@ func TestSignSessionChecksPublishedRange(t *testing.T) {
 }
 
 func TestPublishSessionTasks(t *testing.T) {
-	for _, mode := range []string{"direct", "interrupted", "approve", "decline", "changed evidence"} {
+	for _, mode := range []string{"direct", "interrupted", "approve", "decline", "changed evidence", "changed sharing", "hidden file"} {
 		t.Run(mode, func(t *testing.T) {
 			a, _ := servicesProject(t, "", "")
 			t.Setenv(tasks.TestLeaseAuthorityRootEnv, t.TempDir())
@@ -112,6 +113,8 @@ func TestPublishSessionTasks(t *testing.T) {
 			const setting = ".claude/settings.json"
 			writeHostFileFixture(t, filepath.Join(repo, setting), "{}")
 			git("add", setting)
+			writeHostFileFixture(t, filepath.Join(repo, "plan"), "start")
+			git("add", "plan")
 			git("commit", "-qm", "settings")
 			base := forkspace.GitOut(repo, "rev-parse", "HEAD")
 			root := filepath.Join(repo, ".agent", "tasks")
@@ -145,13 +148,22 @@ func TestPublishSessionTasks(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			approval := mode != "direct" && mode != "interrupted"
+			approval := mode != "direct" && mode != "interrupted" && mode != "hidden file"
 			if approval {
 				writeHostFileFixture(t, filepath.Join(run.Repo, setting), `{"env":{"TEST":"on"}}`)
 			}
 			for _, id := range ids {
 				if _, err := tasks.ClaimSessionTask(root, item(id), actor); err != nil {
 					t.Fatal(err)
+				}
+				if mode == "hidden file" {
+					// The first task's commit also has a file that stays shared.
+					writeHostFileFixture(t, filepath.Join(run.Repo, "plan"), id)
+					git("-C", run.Repo, "add", "plan")
+					if id == "one" {
+						writeHostFileFixture(t, filepath.Join(run.Repo, "kept"), id)
+						git("-C", run.Repo, "add", "kept")
+					}
 				}
 				git("-C", run.Repo, "-c", "user.name=Session", "-c", "user.email=test@example.org", "commit", "--allow-empty", "-qm", id+"\n\nCoop-Task: "+id)
 				intent, err := tasks.PrepareSessionCompletion(root, item(id), actor, forkspace.GitOut(run.Repo, "rev-parse", "HEAD"))
@@ -187,9 +199,39 @@ func TestPublishSessionTasks(t *testing.T) {
 					t.Fatalf("rotation: %v", err)
 				}
 			}
+			if mode == "changed sharing" {
+				// The review must still be possible under the new rules.
+				writeHostFileFixture(t, filepath.Join(repo, ".coopignore"), "hidden\n")
+				writeHostFileFixture(t, filepath.Join(repo, "hidden"), "secret")
+				g.ChangeSharing()
+			}
+			if mode == "hidden file" {
+				writeHostFileFixture(t, filepath.Join(repo, ".coopignore"), "plan\n")
+				g.ChangeSharing()
+			}
 			_, err = a.publishStoppedSession(t.Context(), repo, g)
 			if !approval && err != nil || approval && !errors.Is(err, box.ErrSessionApproval) {
 				t.Fatalf("publish: %v", err)
+			}
+			if mode == "hidden file" {
+				result := g.SharingResult()
+				notes := sharingTaskNotes(result, false)
+				if len(notes) != 2 || notes[0] != "one is done, without “plan”." || !strings.HasPrefix(notes[1], "two is still open.") {
+					t.Fatalf("notes: %q", notes)
+				}
+				// The command in the notice shows the original commits.
+				command := shellWords([]string{"git", "fetch", g.Dir(), result.Originals}) + "\ngit log -p FETCH_HEAD"
+				if text := sharingChangedNotice("key", g.Dir(), result, notes, nil); !strings.Contains(text, command) {
+					t.Fatalf("no command to read the commits: %s", text)
+				}
+				cmd := exec.Command("sh", "-c", command)
+				cmd.Dir = repo
+				if out, err := cmd.CombinedOutput(); err != nil || !strings.Contains(string(out), "+two") {
+					t.Fatalf("read the original commits: %v %s", err, out)
+				}
+				if tip = forkspace.GitOut(repo, "rev-parse", "HEAD"); tip == base || forkspace.GitOut(repo, "show", "HEAD:plan") != "start" {
+					t.Fatal("wrong published commit")
+				}
 			}
 			if err := g.Close(); err != nil {
 				t.Fatal(err)
@@ -221,7 +263,7 @@ func TestPublishSessionTasks(t *testing.T) {
 				t.Fatal("wrong host tip")
 			}
 			for _, id := range ids {
-				want := mode != "decline" && !(mode == "changed evidence" && id == "one")
+				want := mode != "decline" && !(mode == "changed evidence" && id == "one") && !(mode == "hidden file" && id == "two")
 				task := item(id)
 				if (task.State == tasks.StateDone) != want || tasks.HasCompletionReceipt(root, task) != want {
 					t.Fatalf("%s: expected done=%v, got %v", id, want, task.State)

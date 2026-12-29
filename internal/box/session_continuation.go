@@ -98,6 +98,9 @@ func (g *GateCheckout) ContinueSession(ctx context.Context) error {
 	e := d.edits
 	moved := false
 	p, err := e.readPublication()
+	if d.record.Retired && (errors.Is(err, os.ErrNotExist) || p.Phase == "declined" || p.Phase == "installed" && p.tasksFinished()) {
+		return errSharingChanged // it can hold files the project stopped sharing
+	}
 	if errors.Is(err, os.ErrNotExist) {
 		return g.followContinued(ctx)
 	}

@@ -1,9 +1,12 @@
 package cli
 
 import (
+	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/AndrewDryga/coop/internal/acpctl"
@@ -12,6 +15,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/runtime"
 	"github.com/AndrewDryga/coop/internal/testutil/dockersock"
+	"github.com/AndrewDryga/coop/internal/testutil/threadtext"
 )
 
 // Exercise a real descriptor handoff and reload, including the case
@@ -71,7 +75,7 @@ func TestEditorLeaseProcess(t *testing.T) {
 	const docker = `#!/bin/sh
 case " $* " in
   *' ps '*|*' network ls '*|*' volume ls '*) exit 0;;
-  *' container ls --all --no-trunc --format {{.ID}} --filter label=coop.sup=second '*|*'label=coop.sup=unused ') exit 0;;
+  *' container ls --all --no-trunc --format {{.ID}} --filter label=coop.sup=second '*|*'label=coop.sup=sharing '*|*'label=coop.sup=unused ') exit 0;;
   *) exit 2;;
 esac
 `
@@ -86,7 +90,7 @@ esac
 	}
 	cfg.RepoOverride = repo
 	var key string
-	for _, id := range []string{"unused", "first", "second"} {
+	for _, id := range []string{"unused", "first", "second", "sharing"} {
 		a := &app{cfg: cfg, rt: rt}
 		if key != "" {
 			a.acpResume = &acpctl.ResumeState{Checkout: key}
@@ -105,7 +109,7 @@ esac
 		if err != nil {
 			t.Fatalf("child: %v: %s", err, out)
 		}
-		if got := forkspace.GitOut(repo, "ls-files", "source"); got != "" {
+		if got := forkspace.GitOut(repo, "ls-files", "source"); id != "sharing" && got != "" {
 			t.Fatal("published staging early")
 		}
 		if id == "second" {
@@ -131,6 +135,41 @@ esac
 				t.Fatal("repeated checkpoint")
 			}
 		}
+		if id == "sharing" {
+			// The person adds a hidden file while a commit waits.
+			work, old := a.editor.workspace(repo), a.editor.key
+			if err := os.WriteFile(filepath.Join(work, "waiting"), []byte("committed"), 0644); err != nil {
+				t.Fatal(err)
+			}
+			for _, args := range [][]string{{"add", "waiting"}, {"commit", "-qm", "waiting", "--only", "waiting"}} {
+				if out, err := exec.Command("git", append([]string{"-C", work}, args...)...).CombinedOutput(); err != nil {
+					t.Fatalf("%s: %v", out, err)
+				}
+			}
+			if err := os.WriteFile(filepath.Join(repo, ".env"), []byte("secret"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			changed, err := a.editor.policyChanged(t.Context())
+			if err != nil || !changed {
+				t.Fatalf("sharing: %t %v", changed, err)
+			}
+			if err := a.checkpointEditor(nil, &acpctl.Control{}, true); err != nil {
+				t.Fatal(err)
+			}
+			if got := forkspace.GitOut(repo, "show", "HEAD:waiting"); got != "committed" {
+				t.Fatalf("the commit stayed in the old checkout: %q", got)
+			}
+			cmd := exec.Command(os.Args[0])
+			ref, err := a.lendEditor(t.Context(), cmd, &cmd.Env, "codex", nil, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ref.Close()
+			if a.editor.key == old {
+				t.Fatal("lent the old checkout again")
+			}
+			key = "" // only this round ends with another checkout
+		}
 		next, err := a.finishEditor(nil, id == "first")
 		if err != nil || next == "" || key != "" && next != key {
 			t.Fatalf("finish: %q: %v", next, err)
@@ -147,5 +186,49 @@ esac
 	data, err := os.ReadFile(filepath.Join(repo, "source"))
 	if err != nil || string(data) != "working" || forkspace.GitOut(repo, "show", ":source") != "staged" {
 		t.Fatalf("final work: %s: %v", data, err)
+	}
+}
+
+func TestSharingChangedNotice(t *testing.T) {
+	var many []string
+	for i := range 9 {
+		many = append(many, fmt.Sprintf("src/*%d", i))
+	}
+	const inProject, hidden, added = "is in your project", "does not share these files", "shares these files now"
+	for name, tc := range map[string]struct {
+		err          error
+		result       box.SharingResult
+		notes        []string
+		want, absent []string
+	}{
+		"published": {result: box.SharingResult{Published: true}, want: []string{"earlier work " + inProject}, absent: []string{hidden, added, "git fetch"}},
+		"nothing":   {want: []string{"nothing left to publish"}, absent: []string{inProject}},
+		"hidden": {
+			result: box.SharingResult{Published: true, Hidden: many, Originals: "refs/coop/withheld/abc", Unsigned: 2},
+			notes:  []string{"two is done, without “plan”."},
+			want: []string{"other work " + inProject, hidden, `src/\*0`, "and 4 more", "- two is done", "rewritten commits: 2",
+				"git fetch '/saved dir/work' refs/coop/withheld/abc\ngit log -p FETCH_HEAD"},
+			absent: []string{added},
+		},
+		"all hidden":  {result: box.SharingResult{Hidden: many}, want: []string{"None of this session's waiting commits", hidden, "/saved dir/work"}, absent: []string{inProject, added, "git fetch"}},
+		"shared late": {result: box.SharingResult{Published: true, Added: many}, want: []string{"other work " + inProject, added}, absent: []string{hidden}},
+		"review":      {err: box.ErrSessionApproval, want: []string{"waits for your review", "saved-key"}, absent: []string{inProject}},
+		"failed":      {err: errors.New("disk full"), want: []string{"could not be published", "disk full", "saved-key"}, absent: []string{inProject}},
+		"task failed": {err: errors.New("disk full"), result: box.SharingResult{Published: true}, want: []string{inProject, "disk full"}, absent: []string{"could not be published"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			text := sharingChangedNotice("saved-key", "/saved dir/work", tc.result, tc.notes, tc.err)
+			threadtext.Check(t, text)
+			for _, want := range tc.want {
+				if !strings.Contains(text, want) {
+					t.Errorf("%q misses %q", text, want)
+				}
+			}
+			for _, absent := range tc.absent {
+				if strings.Contains(text, absent) {
+					t.Errorf("%q must not say %q", text, absent)
+				}
+			}
+		})
 	}
 }

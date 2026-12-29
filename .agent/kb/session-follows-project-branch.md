@@ -2,7 +2,7 @@
 name: session-follows-project-branch
 description: how an editor or shell session's private checkout moves to a new project commit before it publishes, and the traps in that move
 subsystem: box
-sources: [internal/box/session_follow.go, internal/forkspace/mergetrees.go, internal/box/session_checkout.go, internal/box/session_continuation.go, internal/box/editor_checkout.go, internal/box/worker_draft.go, internal/box/local_forward.go, internal/box/local_replay.go]
+sources: [internal/box/session_follow.go, internal/forkspace/mergetrees.go, internal/box/session_checkout.go, internal/box/session_continuation.go, internal/box/session_sharing.go, internal/box/editor_checkout.go, internal/box/worker_draft.go, internal/box/local_forward.go, internal/box/local_replay.go]
 updated: 2026-12-28
 ---
 
@@ -65,6 +65,26 @@ Per path that changed between the old and the new project commit:
 the start, or when its earlier uncommitted edit is exactly what the person
 committed. Without that, publication refuses the path as work that
 preceded the session.
+
+## When the project shares other files
+
+A new hidden file, a hook that names another script, or a changed
+`.coopignore` changes the sharing digest. The editor then retires the
+checkout: it can hold files the host stopped sharing. First it publishes
+once more (`ChangeSharing`, then `PublishSession`). After the follow,
+`adoptSharing` takes the project's present rules, so a review is bound to
+them, and rewrites the commits and staging without files that either set of
+rules refuses. The session's own commits stay at
+`refs/coop/withheld/<original tip>`, one ref for each change. A rewritten
+commit keeps its `encoding` and loses its signature; a `mergetag` or an
+unknown header stops the publication. A commit with nothing left is dropped,
+and a task completed there stays open. A task whose commits lost only some
+files completes. `SharingResult` tells the thread both, and the notice reads
+the commits with `git fetch`: `git log` inside the checkout would obey Git
+settings the box wrote.
+`Retired` in the draft record keeps the checkout from opening for commands
+while a review or an interrupted update still needs the new digest.
+Afterward the old digest goes back and refuses it, as before.
 
 ## Records
 
@@ -146,6 +166,7 @@ preceded the session.
 ## Changelog
 
 - 2026-12-28 — `advanceLocal` follows a rewritten branch, an open edit and a waiting update.
+- 2026-12-28 — A sharing change publishes the session's work before its checkout is retired.
 - 2026-12-28 — `Received` keeps the version that came from the person, so a partly committed edit stays theirs in a file both committed.
 - 2026-12-28 — A folder the project replaced with a file follows too.
 - 2026-12-28 — `advanceLocal` now merges files that both sides changed.

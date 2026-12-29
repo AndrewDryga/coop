@@ -36,6 +36,7 @@ type GateCheckout struct {
 	serviceBinding    [3]string
 	stack             *mergeStack
 	retain            bool
+	sharing           *sharingChange
 }
 
 // NewGateCheckout pins the fresh directory before populate builds the

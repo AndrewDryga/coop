@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -280,7 +281,7 @@ func (g *GateCheckout) SessionNeedsReplay() bool {
 
 // PublishSession must run under the host ref authority window. A stopped
 // generation can only resume its original publication, never replace it.
-func (g *GateCheckout) PublishSession(ctx context.Context) error {
+func (g *GateCheckout) PublishSession(ctx context.Context) (err error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.draft == nil || g.worker == nil || g.worker.session == nil || g.draft.edits == nil {
@@ -300,6 +301,7 @@ func (g *GateCheckout) PublishSession(ctx context.Context) error {
 	if err := g.validateLocked(); err != nil {
 		return err
 	}
+	defer func() { err = errors.Join(err, g.settleSharing()) }()
 	d := g.draft
 	e := d.edits
 	p, err := e.readPublication()
@@ -319,6 +321,11 @@ func (g *GateCheckout) PublishSession(ctx context.Context) error {
 		if err := g.followSession(ctx); err != nil {
 			return g.holdFollow(ctx, err)
 		}
+		if g.sharing != nil {
+			if err := g.adoptSharing(ctx); err != nil {
+				return err
+			}
+		}
 		// Restore the pending set after a crash, including files that
 		// disappeared while the last writer was still running.
 		files, err := e.census(ctx)
@@ -331,6 +338,9 @@ func (g *GateCheckout) PublishSession(ctx context.Context) error {
 		}
 		for name := range e.Common {
 			e.pending[name] = true
+		}
+		for _, set := range []map[string]bool{e.pending, e.conflicts} {
+			maps.DeleteFunc(set, func(name string, _ bool) bool { return !g.sharing.carries(e, name) })
 		}
 		if d.record.Declined != "" && !g.worker.session.recovery {
 			if version, _ := e.editorVersion(ctx); version == d.record.Declined {

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -946,6 +947,259 @@ func TestEditorSessionFollowsTheProjectBranch(t *testing.T) {
 			assertSource(t, work, "later", "more")
 			if err := g.Close(); err != nil {
 				t.Fatal(err)
+			}
+		})
+	}
+}
+
+// The person can change what the project shares while a session has work to
+// publish. All of it that both rules permit still arrives.
+func TestEditorSessionPublishesWhenSharingChanges(t *testing.T) {
+	for _, scenario := range []string{"unrelated", "withheld", "only withheld", "shared later", "folder"} {
+		t.Run(scenario, func(t *testing.T) {
+			cfg, rt, spec := editorFixture(t)
+			ctx, host := t.Context(), spec.Repo
+			folder := scenario == "folder"
+			putHostFile(t, host, "docs/plan", "start", 0644)
+			if scenario == "shared later" {
+				putHostFile(t, host, ".coopignore", "docs/late\n", 0644)
+			}
+			if folder {
+				if err := os.RemoveAll(filepath.Join(host, ".git")); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				localFixtureGit(t, host, "add", "docs/plan")
+				localFixtureGit(t, host, "commit", "-qm", "plan", "--only", "docs/plan")
+			}
+			e, err := OpenEditorCheckout(cfg, rt, spec, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			work, key := e.Workspace(), e.Key()
+			git := func(args ...string) string { return localFixtureGit(t, work, args...) }
+			rules, withheld := "unrelated\n", []string(nil)
+			var heads []string
+			commit := func(files ...string) {
+				t.Helper()
+				if folder {
+					return
+				}
+				git(append([]string{"add", "-f"}, files...)...)
+				git(append([]string{"commit", "-qm", "session " + files[0], "--only"}, files...)...)
+				heads = append(heads, git("rev-parse", "HEAD"))
+			}
+			if scenario != "only withheld" {
+				putHostFile(t, work, "source", "done", 0644)
+				putHostFile(t, work, "docs/plan", "shared before", 0644)
+				awaitSource(t, host, "source", "done")
+				awaitSource(t, host, "docs/plan", "shared before")
+				commit("source", "docs/plan")
+			}
+			switch scenario {
+			case "withheld", "only withheld":
+				putHostFile(t, work, "docs/plan", "later", 0644)
+				awaitSource(t, host, "docs/plan", "later")
+				commit("docs/plan")
+				putHostFile(t, work, "docs/plan", "staged", 0644)
+				awaitSource(t, host, "docs/plan", "staged")
+				git("add", "docs/plan")
+				rules, withheld = "docs/plan\n", []string{"docs/plan"}
+			case "shared later":
+				putHostFile(t, work, "docs/late", "from the box", 0644)
+				commit("docs/late")
+				rules, withheld = "src/check.sh\n", []string{"docs/late"}
+			}
+			var requests []string
+			for _, head := range heads {
+				requests = append(requests, fmt.Sprintf(`{"Head":%q,"Root":"queue"}`, head))
+			}
+			if !folder {
+				putHostFile(t, e.g.draft.edits.stage.Name(), sessionTasksFile, "["+strings.Join(requests, ",")+"]", 0600)
+			}
+			putHostFile(t, host, ".coopignore", rules, 0644)
+			if changed, err := e.PolicyChanged(ctx); err != nil || !changed {
+				t.Fatalf("the rules did not change: %t %v", changed, err)
+			}
+			var before string
+			if !folder {
+				before = localFixtureGit(t, host, "rev-parse", "HEAD")
+			}
+			g, err := e.Stop(ctx, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			g.ChangeSharing()
+			completed := 0
+			err = g.PublishSession(WithSessionCompletions(ctx, func(repo, tip string, _ []string, request json.RawMessage) error {
+				var task struct{ Head string }
+				if err := json.Unmarshal(request, &task); err != nil {
+					return err
+				}
+				cmd := exec.Command("git", "-C", repo, "merge-base", "--is-ancestor", task.Head, tip)
+				if cmd.Run() == nil {
+					completed++
+				}
+				return nil
+			}))
+			if err != nil {
+				t.Fatalf("the session's work did not arrive: %v", err)
+			}
+			result := g.SharingResult()
+			got, other := result.Hidden, result.Added
+			if scenario == "shared later" {
+				got, other = other, got
+			}
+			if !slices.Equal(got, withheld) || len(other) != 0 {
+				t.Fatalf("withheld %q and %q, want %q", got, other, withheld)
+			}
+			if want := scenario != "only withheld" && !folder; result.Published != want {
+				t.Fatalf("published %t, want %t", result.Published, want)
+			}
+			var lost []string
+			for _, task := range result.Tasks {
+				lost = append(lost, fmt.Sprint(task.Withheld, task.Dropped))
+			}
+			if want := map[string][]string{"withheld": {"[docs/plan] false", "[docs/plan] true"}, "only withheld": {"[docs/plan] true"}, "shared later": {"[docs/late] true"}}[scenario]; !slices.Equal(lost, want) {
+				t.Fatalf("tasks that lost files: %q, want %q", lost, want)
+			}
+			show := func(name string) string {
+				out, _ := exec.Command("git", "-C", host, "show", "HEAD:"+name).Output()
+				return string(out)
+			}
+			switch scenario {
+			case "unrelated":
+				if show("source") != "done" || show("docs/plan") != "shared before" || completed != 1 {
+					t.Fatalf("lost the commit: %q %q, %d tasks", show("source"), show("docs/plan"), completed)
+				}
+			case "withheld":
+				if show("source") != "done" || show("docs/plan") != "start" || completed != 1 {
+					t.Fatalf("got %q and %q, %d tasks", show("source"), show("docs/plan"), completed)
+				}
+				if got := localFixtureGit(t, host, "rev-list", "--count", before+"..HEAD"); got != "1" {
+					t.Fatalf("%s commits arrived", got)
+				}
+			case "only withheld":
+				if got := localFixtureGit(t, host, "rev-parse", "HEAD"); got != before || completed != 0 {
+					t.Fatalf("published %s, %d tasks", got, completed)
+				}
+			case "shared later":
+				if show("source") != "done" || show("docs/late") != "" || completed != 1 {
+					t.Fatalf("got %q and %q, %d tasks", show("source"), show("docs/late"), completed)
+				}
+				assertSource(t, host, "docs/late", "")
+			case "folder":
+				assertSource(t, host, "source", "done")
+			}
+			if len(withheld) != 0 {
+				if got := git("rev-parse", result.Originals); got != heads[len(heads)-1] {
+					t.Fatalf("the session's own commits are not kept: %s", got)
+				}
+				if withheld[0] == "docs/plan" {
+					if got := localFixtureGit(t, host, "show", ":docs/plan"); got != "start" {
+						t.Fatalf("staged %q in the project", got)
+					}
+					assertSource(t, work, "docs/plan", "staged")
+				} else {
+					assertSource(t, work, "docs/late", "from the box")
+				}
+			}
+			if err := g.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := OpenEditorCheckout(cfg, rt, spec, key); err == nil || !strings.Contains(err.Error(), "sharing rules changed") {
+				t.Fatalf("lent a checkout with files the project stopped sharing: %v", err)
+			}
+		})
+	}
+}
+
+// A rewritten commit keeps its text encoding and loses its signature. The
+// commits from an earlier sharing change stay reachable after a later one.
+func TestEditorSessionKeepsOriginalCommitsPerSharingChange(t *testing.T) {
+	cfg, rt, spec := editorFixture(t)
+	ctx, host := t.Context(), spec.Repo
+	putHostFile(t, host, "docs/plan", "start", 0644)
+	localFixtureGit(t, host, "add", "docs/plan")
+	localFixtureGit(t, host, "commit", "-qm", "plan", "--only", "docs/plan")
+	var originals, refs []string
+	key, work := "", ""
+	for i, body := range []string{"one", "two"} {
+		e, err := OpenEditorCheckout(cfg, rt, spec, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		key, work = e.Key(), e.Workspace()
+		git := func(args ...string) string { return localFixtureGit(t, work, args...) }
+		for _, name := range []string{"source", "docs/plan"} {
+			putHostFile(t, work, name, body, 0644)
+			awaitSource(t, host, name, body)
+		}
+		git("commit", "-qm", body, "--only", "source", "docs/plan")
+		object := git("cat-file", "commit", "HEAD")
+		header, message, _ := strings.Cut(object, "\n\n")
+		file := filepath.Join(t.TempDir(), "commit")
+		signed := header + "\nencoding ISO-8859-1\ngpgsig -----BEGIN SSH SIGNATURE-----\n U1NI\n -----END SSH SIGNATURE-----\n\n" + message + "\n"
+		if err := os.WriteFile(file, []byte(signed), 0600); err != nil {
+			t.Fatal(err)
+		}
+		tip := git("hash-object", "-w", "-t", "commit", file)
+		git("update-ref", "HEAD", tip)
+		originals = append(originals, tip)
+		putHostFile(t, host, ".coopignore", "docs/plan\n", 0644)
+		g, err := e.Stop(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		g.ChangeSharing()
+		if err := g.PublishSession(ctx); err != nil {
+			t.Fatalf("round %d: %v", i, err)
+		}
+		result := g.SharingResult()
+		refs = append(refs, result.Originals)
+		published := localFixtureGit(t, host, "cat-file", "commit", "HEAD")
+		if result.Unsigned != 1 || strings.Contains(published, "gpgsig") || !strings.Contains(published, "\nencoding ISO-8859-1\n\n"+body) {
+			t.Fatalf("%d signatures removed from\n%s", result.Unsigned, published)
+		}
+		if err := g.Close(); err != nil {
+			t.Fatal(err)
+		}
+		// Sharing the file again lets the same checkout open once more.
+		if err := os.Remove(filepath.Join(host, ".coopignore")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i, ref := range refs {
+		if got := localFixtureGit(t, work, "rev-parse", ref); got != originals[i] {
+			t.Fatalf("round %d: %s is %s, not %s", i, ref, got, originals[i])
+		}
+	}
+}
+
+func TestCarriedHeaders(t *testing.T) {
+	const people = "author a <a> 1 +0000\ncommitter c <c> 1 +0000"
+	for name, tc := range map[string]struct {
+		extra, want string
+		signed      bool
+	}{
+		"plain":             {"", people, false},
+		"encoding":          {"\nencoding KOI8-R", people + "\nencoding KOI8-R", false},
+		"signature first":   {"\ngpgsig A\n B\n \n C\nencoding KOI8-R", people + "\nencoding KOI8-R", true},
+		"sha256 signature":  {"\ngpgsig-sha256 A\n B", people, true},
+		"merged tag":        {"\nmergetag object abc\n type commit", "", false},
+		"tag and signature": {"\ngpgsig A\n B\nmergetag object abc", "", false},
+		"stray line":        {"\nencoding KOI8-R\n B", "", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			header, body, signed, err := carriedHeaders([]byte("tree t\nparent p\n"+people+tc.extra+"\n\nsubject\n\ntext\n"), 1)
+			if tc.want == "" {
+				if err == nil {
+					t.Fatalf("carried %q", header)
+				}
+				return
+			}
+			if err != nil || string(header) != tc.want || signed != tc.signed || string(body) != "subject\n\ntext\n" {
+				t.Fatalf("%q %q %t %v", header, body, signed, err)
 			}
 		})
 	}
