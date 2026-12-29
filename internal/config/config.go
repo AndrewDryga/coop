@@ -672,16 +672,22 @@ func WithLock(path string, fn func() error) error {
 // the old contents back. A new file is owner-only. The variants that write through a held directory
 // descriptor or compare before replacing stay with their callers.
 func WriteFileAtomic(path string, data []byte) error {
-	return writeFileAtomic(path, data, 0o600, false)
+	return writeFileAtomic(path, data, 0o600, false, true)
 }
 
 // WriteFileAtomicMode is WriteFileAtomic with an explicit mode for a newly created file. Replacing
 // an existing regular file preserves its mode; links and unsupported file types are never replaced.
 func WriteFileAtomicMode(path string, data []byte, perm os.FileMode) error {
-	return writeFileAtomic(path, data, perm, true)
+	return writeFileAtomic(path, data, perm, true, true)
 }
 
-func writeFileAtomic(path string, data []byte, perm os.FileMode, preserveMode bool) error {
+// WriteCacheFile is WriteFileAtomic for a record co:op can do without: it does not sync the folder,
+// so a power loss can bring the old contents back, never a partial file.
+func WriteCacheFile(path string, data []byte) error {
+	return writeFileAtomic(path, data, 0o600, false, false)
+}
+
+func writeFileAtomic(path string, data []byte, perm os.FileMode, preserveMode, durable bool) error {
 	if info, err := os.Lstat(path); err == nil {
 		if !info.Mode().IsRegular() {
 			return fmt.Errorf("replace %s: expected a regular file, found %s", path, info.Mode().Type())
@@ -717,6 +723,9 @@ func writeFileAtomic(path string, data []byte, perm os.FileMode, preserveMode bo
 	if err := os.Rename(name, path); err != nil {
 		os.Remove(name)
 		return err
+	}
+	if !durable {
+		return nil
 	}
 	if err := syncFolder(filepath.Dir(path)); err != nil && !folderSyncUnsupported(err) {
 		return fmt.Errorf("make the new %s durable: %w", path, err)

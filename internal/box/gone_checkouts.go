@@ -89,7 +89,7 @@ func checkoutMissingFor(dir, checkout string, now time.Time) time.Duration {
 	}
 	body, err := json.Marshal(goneCheckout{Version: goneCheckoutVersion, Path: checkout, MissingSince: now.UTC()})
 	if err == nil && os.MkdirAll(dir, 0o700) == nil {
-		_ = config.WriteFileAtomicMode(file, append(body, '\n'), 0o600)
+		_ = config.WriteCacheFile(file, append(body, '\n'))
 	}
 	return 0
 }

@@ -66,7 +66,7 @@ func touchUpdateCheck(path string) {
 // cacheLatest stores the fetched tag via temp+rename, so a process exiting mid-write
 // can't leave a torn tag for the next run to compare against, and so stamps the day gate.
 func cacheLatest(path, tag string) {
-	_ = config.WriteFileAtomic(path, []byte(tag+"\n"))
+	_ = config.WriteCacheFile(path, []byte(tag+"\n"))
 }
 
 func cachedLatest(path string) string {

@@ -79,7 +79,7 @@ func RememberProject(override string) {
 	if err != nil || os.MkdirAll(dir, 0o700) != nil {
 		return
 	}
-	_ = config.WriteFileAtomicMode(file, append(body, '\n'), 0o600)
+	_ = config.WriteCacheFile(file, append(body, '\n'))
 }
 
 // knownProjectFolder is whether a path is a project to list: the top of a Git repository, under

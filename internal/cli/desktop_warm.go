@@ -93,7 +93,7 @@ func (s *desktopSpare) track(child *acpproxy.Child) {
 // credential, model or project path is shared between supervisors.
 func (b *desktopBudget) remember(provider string) {
 	if _, ok := agents.Get(provider); ok {
-		_ = config.WriteFileAtomic(filepath.Join(b.dir, "desktop-used-"+provider), nil)
+		_ = config.WriteCacheFile(filepath.Join(b.dir, "desktop-used-"+provider), nil)
 	}
 }
 

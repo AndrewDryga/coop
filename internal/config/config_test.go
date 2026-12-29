@@ -1515,6 +1515,13 @@ func TestWriteFileAtomicSyncsTheFolderAfterTheRename(t *testing.T) {
 	if want := []string{filepath.Dir(path) + " new"}; !slices.Equal(synced, want) {
 		t.Errorf("synced = %q, want %q", synced, want)
 	}
+	synced = nil
+	if err := WriteCacheFile(path, []byte("cached")); err != nil {
+		t.Fatal(err)
+	}
+	if data, _ := os.ReadFile(path); string(data) != "cached" || len(synced) > 0 {
+		t.Errorf("a cache file holds %q and synced %q, want its folder left alone", data, synced)
+	}
 	fail = syscall.EIO
 	if err := WriteFileAtomicMode(path, []byte("newer"), 0o600); !errors.Is(err, syscall.EIO) {
 		t.Errorf("err = %v, want the folder's sync failure", err)
