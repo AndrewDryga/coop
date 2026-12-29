@@ -4,6 +4,7 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- **Stop a loop at any moment.** A `coop loop` run that stops while it brings a paused task to a new project commit no longer ends every later run with "the proposed host files changed" when the project got another commit in between.
 - **See that a provider is full.** `coop tasks watch` says "provider at capacity" while a loop waits for a provider that is full. It said "usage limit". In `--json` the reason is `at_capacity`.
 - **Lose one task, not the night.** When an agent ends without a commit and without closing its task, `coop loop` now sets that task aside, says why in its `log.md` and works on the others. It used to stop the whole run. Three such tasks in a row still stop it.
 - **Get a final review beside work that waits.** When another agent holds a task and one more waits for it or needs a host session, `coop loop` now still reviews what it finished before it stops. That review used to wait for the next run.

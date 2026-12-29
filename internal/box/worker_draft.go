@@ -363,6 +363,11 @@ func (d *workerDraft) open(ctx context.Context, parent string, id forkspace.Iden
 		}
 		if d.edits != nil {
 			if err := d.edits.advanceLocal(ctx, d.record.Base, head); err != nil {
+				// It may have finished an earlier advance first.
+				if at := d.edits.Host.Head; d.edits.Incoming == nil && at != d.record.Base {
+					d.record.Base = at
+					err = errors.Join(err, d.write())
+				}
 				return nil, parkedWork(ctx, dir, d.record.Base, err)
 			}
 		}

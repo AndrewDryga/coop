@@ -99,16 +99,35 @@ func (e *sourceEdits) advanceLocal(ctx context.Context, before, tip string) erro
 	if e.Host.Head == tip {
 		return nil // common.json was saved just before the draft record
 	}
-	if e.Host.Head != before {
-		return ErrHostFilesChanged
+	descends := func(tip, from string) bool {
+		_, err := forkspace.ObserveGit(ctx, host, "merge-base", "--is-ancestor", from, tip)
+		return err == nil
 	}
-	if _, err := forkspace.ObserveGit(ctx, host, "merge-base", "--is-ancestor", before, tip); err != nil {
+	if e.Host.Head != before {
+		if !descends(e.Host.Head, before) {
+			return ErrHostFilesChanged
+		}
+		before = e.Host.Head // an earlier advance ended just before the draft record
+	}
+	// A run stopped during an earlier advance, and the project has moved again since.
+	stale := e.Incoming != nil && e.Incoming.Tip != tip
+	reached := before
+	if stale {
+		reached = e.Incoming.Tip
+	}
+	if !descends(tip, reached) {
 		return errors.New("host history diverged from the parked task, kept its private checkout")
 	}
 	// An agent that died in the middle of a merge left the draft unable to follow. Nothing on the
 	// host changed, so this is the draft's own state, never ErrHostFilesChanged.
 	if err := forkspace.CheckGitPublication(work); err != nil {
 		return fmt.Errorf("%w: %w", ErrUnfinishedDraft, err)
+	}
+	if stale {
+		if err := e.applyIncoming(ctx, before, nil, nil); err != nil {
+			return err
+		}
+		before = reached
 	}
 	want := e.Host
 	want.Head = tip
@@ -159,8 +178,19 @@ func (e *sourceEdits) advanceLocal(ctx context.Context, before, tip string) erro
 			return err
 		}
 	}
-	p := e.Incoming
-	if p.Tip != tip || p.Base.Head != before || p.Base.Branch != want.Branch {
+	return e.applyIncoming(ctx, before, staged, valid)
+}
+
+// applyIncoming brings the private checkout to the recorded update, from wherever an earlier run
+// left it. A nil valid says the project has moved past that update: its files no longer hold the
+// recorded versions, so those come from the commit's own objects.
+func (e *sourceEdits) applyIncoming(ctx context.Context, before string, staged map[string]bool, valid func(context.Context) bool) error {
+	host, work := e.roots[0].Name(), e.roots[1].Name()
+	p, past := e.Incoming, valid == nil
+	if past {
+		valid = func(context.Context) bool { return forkspace.CheckGitPublication(work) == nil }
+	}
+	if p.Base.Head != before || p.Base.Branch != e.Host.Branch {
 		return ErrHostFilesChanged
 	}
 	installed := p.installed(ctx, work)
@@ -174,7 +204,7 @@ func (e *sourceEdits) advanceLocal(ctx context.Context, before, tip string) erro
 		src, found := readWorkingSource(e.roots[0], item.Name, false)
 		dst, ok := readWorkingSource(e.roots[1], item.Name, false)
 		project := item.project()
-		if !ok || !found || !src.matches(project.Sum, project.Mode) || staged[hostsurface.Key(item.Name)] {
+		if !ok || !past && (!found || !src.matches(project.Sum, project.Mode) || staged[hostsurface.Key(item.Name)]) {
 			return ErrHostFilesChanged
 		}
 		if dst.matches(item.After.Sum, item.After.Mode) {
@@ -183,10 +213,11 @@ func (e *sourceEdits) advanceLocal(ctx context.Context, before, tip string) erro
 		if installed || !dst.matches(item.Before.Sum, item.Before.Mode) {
 			return fmt.Errorf("preserved pending work at %q", item.Name)
 		}
-		if item.Project == nil {
+		var err error
+		if item.Project == nil && !past {
 			err = e.transfer(ctx, 1, item.Name, src, dst, nil, valid)
 		} else {
-			err = e.installMerged(ctx, item, dst)
+			err = e.installIncoming(ctx, p.Tip, item, dst)
 		}
 		if err != nil {
 			return err
@@ -196,7 +227,7 @@ func (e *sourceEdits) advanceLocal(ctx context.Context, before, tip string) erro
 		return ErrHostFilesChanged
 	}
 	if !installed {
-		move := forkspace.GitRefCommand(ctx, work, "update-ref", "--no-deref", p.Base.Branch, tip, before)
+		move := forkspace.GitRefCommand(ctx, work, "update-ref", "--no-deref", p.Base.Branch, p.Tip, before)
 		if err := move.Run(); err != nil {
 			return err
 		}
@@ -213,8 +244,9 @@ func (e *sourceEdits) advanceLocal(ctx context.Context, before, tip string) erro
 			}
 		}
 	}
+	var err error
 	for i, root := range e.roots {
-		if i == 1 && e.Git[i] == "" {
+		if i == 0 && past || i == 1 && e.Git[i] == "" {
 			continue
 		}
 		e.Git[i], e.Index[i], err = forkspace.ObserveSourceIndex(ctx, root.Name())
@@ -222,9 +254,14 @@ func (e *sourceEdits) advanceLocal(ctx context.Context, before, tip string) erro
 			return err
 		}
 	}
-	now, err := localStaged(ctx, host, tip)
-	if err != nil || !maps.Equal(now, staged) || !check() {
-		return errors.Join(err, ErrHostFilesChanged)
+	if !past {
+		now, err := localStaged(ctx, host, p.Tip)
+		if err != nil || !maps.Equal(now, staged) {
+			return errors.Join(err, ErrHostFilesChanged)
+		}
+	}
+	if !check() {
+		return ErrHostFilesChanged
 	}
 	for _, item := range p.Paths {
 		// The project's file is exactly its new commit. Nothing in it is an
@@ -234,7 +271,7 @@ func (e *sourceEdits) advanceLocal(ctx context.Context, before, tip string) erro
 		delete(e.Outside, hostsurface.Key(item.Name))
 	}
 	maps.Copy(e.Outside, staged)
-	e.Host, e.Incoming = want, nil
+	e.Host.Head, e.Incoming = p.Tip, nil
 	return e.save()
 }
 
@@ -584,8 +621,9 @@ func (item localPath) project() sourceVersion {
 	return item.After
 }
 
-// installMerged writes a file that holds both the project's change and the task's.
-func (e *sourceEdits) installMerged(ctx context.Context, item localPath, dst hostFileState) error {
+// installIncoming writes an incoming file from Git's objects: a file that joins the project's change
+// with the task's, or the plain version of tip.
+func (e *sourceEdits) installIncoming(ctx context.Context, tip string, item localPath, dst hostFileState) error {
 	root := e.roots[1]
 	if item.After.Sum == "" {
 		dir, _, err := openParentAt(root, item.Name, false)
@@ -595,18 +633,26 @@ func (e *sourceEdits) installMerged(ctx context.Context, item localPath, dst hos
 		defer dir.Close()
 		return removeReviewed(e.stage, dir, item.Name, dst.sha256, dst.mode)
 	}
+	object := item.Object
+	if item.Project == nil {
+		out, err := forkspace.ObserveGit(ctx, root.Name(), "rev-parse", "--verify", "--end-of-options", tip+":"+item.Name)
+		if err != nil {
+			return err
+		}
+		object = strings.TrimSpace(string(out))
+	}
 	var data bytes.Buffer
 	var err error
 	if item.Literal {
-		err = forkspace.ObserveBlob(ctx, root.Name(), item.Object, &data)
+		err = forkspace.ObserveBlob(ctx, root.Name(), object, &data)
 	} else {
-		err = forkspace.ObserveCheckoutBlob(ctx, root.Name(), item.Object, item.Name, &data)
+		err = forkspace.ObserveCheckoutBlob(ctx, root.Name(), object, item.Name, &data)
 	}
 	if err != nil {
 		return err
 	}
 	if sum := sha256.Sum256(data.Bytes()); hex.EncodeToString(sum[:]) != item.After.Sum {
-		return fmt.Errorf("the merged version of %q changed", item.Name)
+		return fmt.Errorf("the recorded version of %q changed", item.Name)
 	}
 	return replaceFileAt(root, e.stage, nil, item.Name, data.Bytes(), item.After.Mode,
 		hostFileInstall{create: !dst.exists, expected: dst.sha256, expectedMode: dst.mode})
