@@ -4,6 +4,7 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- **Keep the Mac app up to date after Docker or co:op hangs.** One `docker ps` or co:op read that never ended, as when a container runtime stalls while the Mac wakes, stopped updates on its page until you opened the app again. The app now ends such a read and tries again.
 - **Close a finished task that was busy.** When another process held a task, or the disk was full, just as an editor or shell session's commit reached your project, the task stayed open for good. co:op now tries again when the session publishes or ends, and when the next editor or loop starts. If you amended or removed that commit first, the session can now go on, and the task stays open with that reason.
 - **Keep a Git LFS file from boxes also when a fork's pointer to it arrives by `git pull`.** After you pushed a fork, merged its pull request and pulled, new boxes got contents that the fork's agent had only named. They now get the pointer. When Git cannot read a fork, only the project's Git LFS contents wait, and the message names the fork.
 - **Open and sync sessions beside a fork that is slow to read.** In a project with Git LFS files, one fork could hold up every session for up to 10 minutes at a time. co:op now stops after 10 seconds and gives boxes pointers until `coop lfs` or a later look has read the fork.

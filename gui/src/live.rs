@@ -106,14 +106,24 @@ pub(crate) fn output_text(bytes: Vec<u8>) -> String {
     String::from_utf8(bytes).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())
 }
 
+/// How long a status read or a container listing may take, and any other background read, which
+/// can wait on a provider or go through years of records. Each reader is one loop: a command that
+/// never ended (a container runtime that hung as the Mac woke) stopped its page's updates until
+/// the app was opened again, with nothing on the page to say so.
+const SHORT_READ: Duration = Duration::from_secs(if cfg!(test) { 3 } else { 30 });
+const LONG_READ: Duration = Duration::from_secs(180);
+
 fn run(program: &Path, args: &[&str], cwd: Option<&str>) -> Option<String> {
+    run_within(program, args, cwd, if args.first() == Some(&STATUS) { SHORT_READ } else { LONG_READ })
+}
+
+fn run_within(program: &Path, args: &[&str], cwd: Option<&str>, limit: Duration) -> Option<String> {
     let mut cmd = Command::new(program);
     cmd.args(args).stdin(Stdio::null()).stderr(Stdio::null()).env("NO_COLOR", "1").env("PATH", child_path());
     if let Some(dir) = cwd {
         cmd.current_dir(dir);
     }
-    // A stalled status process must release its slot for the next project.
-    let out = if args == [STATUS, "--json"] || args == [STATUS, "--storage"] { crate::git::output_within(cmd, Duration::from_secs(30)) } else { cmd.output() }.ok()?;
+    let out = crate::git::output_within(cmd, limit).ok()?;
     // Usage still prints the per-account errors when no quota could be read.
     let usage_error = args == ["usage", "--json"] && out.status.code() == Some(1);
     (out.status.success() || usage_error).then(|| output_text(out.stdout))
@@ -4587,7 +4597,7 @@ fn keep_boxes(parts: &mut Parts, running: HashMap<String, String>) {
 // commas in a label value must not turn into additional labels.
 fn apple_rows(cli: &Path, stats: bool) -> Option<Vec<Value>> {
     let args: &[&str] = if stats { &["stats", "--no-stream", "--format", "json"] } else { &["list", "--format", "json"] };
-    serde_json::from_str(&run(cli, args, None)?).ok()
+    serde_json::from_str(&run_within(cli, args, None, SHORT_READ)?).ok()
 }
 
 /// The labels read from a Docker container. Docker prints all of a container's labels as one
@@ -4627,7 +4637,7 @@ fn docker_rows(cli: &Path, stats: Option<&HashMap<String, Seen>>) -> Option<Vec<
     } else {
         vec!["ps", "--no-trunc", "--format", &format]
     };
-    let lines = run(cli, &args, None)?;
+    let lines = run_within(cli, &args, None, SHORT_READ)?;
     if stats.is_some() {
         return Some(lines.lines().filter_map(|s| serde_json::from_str(s).ok()).collect());
     }
@@ -4731,7 +4741,7 @@ pub fn runtime_selection(preview: Option<&str>) -> RuntimeSelection {
         if let Some(name) = preview {
             cmd.env("COOP_RUNTIME", name);
         }
-        let out = cmd.output().ok()?;
+        let out = crate::git::output_within(cmd, SHORT_READ).ok()?;
         if !out.status.success() {
             return None;
         }
@@ -9998,6 +10008,31 @@ mod tests {
         assert!(docker_inventory("{\"Names\":\"web\"}\tnot json").is_none());
         assert!(docker_inventory("not json").is_none());
         assert!(docker_inventory("{\"Names\":\"web\"}\ntruncated").is_none());
+    }
+
+    #[test]
+    fn a_container_runtime_that_hangs_does_not_stop_the_reader() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("coop gui hung é {}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::thread::scope(|scope| {
+            for name in ["docker", "container"] {
+                let program = dir.join(name);
+                // `exec`, so the stopped process is the one that sleeps.
+                std::fs::write(&program, "#!/bin/sh\nexec sleep 20\n").unwrap();
+                std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+                for measured in [false, true] {
+                    let program = program.clone();
+                    scope.spawn(move || {
+                        let known = HashMap::from([("coop-a".to_string(), Seen::default())]);
+                        let asked = Instant::now();
+                        assert!(engine_rows(&program.to_string_lossy(), measured.then_some(&known)).is_none(), "{name}");
+                        assert!(asked.elapsed() < Duration::from_secs(15), "{name} held the reader");
+                    });
+                }
+            }
+        });
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
