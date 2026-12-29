@@ -3,7 +3,7 @@ name: supply-chain-checks
 description: Lockfile auditing and final-image vulnerability coverage
 subsystem: development
 sources: [internal/box/image.go, internal/gatewayimage/Dockerfile, Makefile, .github/workflows/ci.yml, tools/imagevuln/main.go, tools/imagevuln/waivers.go, tools/installtrivy/main.go, tools/installtrivy/checksums.txt, tools/internal/releaseasset/releaseasset.go, internal/box/base_candidate.go, internal/fsimage/Dockerfile, .agent/project.yaml, agent_config_test.go, .agent/Dockerfile, internal/box/locked_image.go]
-updated: 2026-12-25
+updated: 2026-12-28
 ---
 
 `npm-audit` uses the embedded-client source lock without installation or lifecycle scripts. Its
@@ -61,6 +61,10 @@ a rebuilt golang digest.
 
 ## Changelog
 
+- 2026-12-28 — the owner extended the 21 npm tar waivers by four weeks, to 2027-01-28. npm 12.2.3 was
+  still the newest release and needs tar 7, whose newest version is the 7.5.24 the images carry; with
+  tar 8.2.3 in its place `npm pack` fails with `source.once is not a function`. Look for a fixed npm
+  before that date.
 - 2026-12-25 — Verified tar 7.5.24 against the registry integrity value. The refreshed scan
   dropped CVE-2026-140242. The other 21 exceptions retain the December 31 deadline.
   Keep explanatory comments outside the generated Dockerfile. The added integrity checks

@@ -13,7 +13,7 @@ type waiver struct {
 	Expires                            time.Time
 }
 
-var waivers = npmTar("2026-12-31",
+var waivers = npmTar("2027-01-28",
 	"CVE-2026-140118", "CVE-2026-140119",
 	"CVE-2026-140229", "CVE-2026-140230", "CVE-2026-140231",
 	"CVE-2026-140234", "CVE-2026-140235", "CVE-2026-140236", "CVE-2026-140238",
@@ -26,6 +26,8 @@ var waivers = npmTar("2026-12-31",
 // npmTar waives the remaining advisories after updating npm's tar to 7.5.24.
 // Their fixes require tar 8.x, which breaks npm 12.2.3. npm extracts packages inside the
 // box, where a package's install scripts already run with the same rights.
+// Extended by four weeks on 2026-12-28: npm 12.2.3 was still the newest release and tar 7.5.24
+// the newest tar 7. Look for a fixed npm again before extending further.
 func npmTar(expires string, advisories ...string) []waiver {
 	list := make([]waiver, len(advisories))
 	for i, advisory := range advisories {
