@@ -38,6 +38,7 @@ func pruneRuns(ctx context.Context, repo string, refs map[string]bool, keep int)
 		id   string
 		info os.FileInfo
 	}
+	now := time.Now()
 	var runs []ledger
 	for _, entry := range entries {
 		id, ok := strings.CutSuffix(entry.Name(), ".jsonl")
@@ -48,7 +49,10 @@ func pruneRuns(ctx context.Context, repo string, refs map[string]bool, keep int)
 		if err != nil {
 			return
 		}
-		runs = append(runs, ledger{id, info})
+		// Match the timeline, which ignores future timestamps.
+		if !info.ModTime().After(now) {
+			runs = append(runs, ledger{id, info})
+		}
 	}
 	if len(runs) <= keep {
 		return
@@ -57,13 +61,13 @@ func pruneRuns(ctx context.Context, repo string, refs map[string]bool, keep int)
 		if cmp := b.info.ModTime().Compare(a.info.ModTime()); cmp != 0 {
 			return cmp
 		}
-		return strings.Compare(a.id, b.id)
+		return strings.Compare(b.id, a.id)
 	})
 	for _, run := range runs[keep:] {
 		if ctx.Err() != nil {
 			return
 		}
-		if refs[run.id] || time.Since(run.info.ModTime()) < 24*time.Hour {
+		if refs[run.id] || now.Sub(run.info.ModTime()) < 24*time.Hour {
 			continue
 		}
 		stage, peer := run.id+".jsonl", run.id+".peers.jsonl"
@@ -72,7 +76,7 @@ func pruneRuns(ctx context.Context, repo string, refs map[string]bool, keep int)
 		}
 		peerInfo, err := root.Lstat(peer)
 		if err == nil {
-			if time.Since(peerInfo.ModTime()) < 24*time.Hour || !retiredLedger(root, peer, run.id, refs, true) {
+			if now.Sub(peerInfo.ModTime()) < 24*time.Hour || !retiredLedger(root, peer, run.id, refs, true) {
 				continue
 			}
 		} else if !errors.Is(err, os.ErrNotExist) {

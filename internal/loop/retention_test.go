@@ -26,8 +26,9 @@ func TestRunRetention(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	tie := time.Now().Add(-48 * time.Hour)
 	runs := map[string]string{}
-	for i, kind := range []string{"unused", "finished", "mentioned", "broken", "newest"} {
+	for i, kind := range []string{"unused", "finished", "mentioned", "broken", "newest", "future"} {
 		id := fmt.Sprintf("%016x", i+1)
 		runs[kind] = id
 		row := fmt.Sprintf(`{"run":%q,"stage":"work"`, id)
@@ -38,7 +39,17 @@ func TestRunRetention(t *testing.T) {
 			row = "{"
 		}
 		age := time.Duration(72-i) * time.Hour
-		write(filepath.Join(dir, id+".jsonl"), row+"}\n", age)
+		stage := filepath.Join(dir, id+".jsonl")
+		write(stage, row+"}\n", age)
+		if kind == "unused" || kind == "newest" || kind == "future" {
+			when := tie
+			if kind == "future" {
+				when = time.Now().Add(time.Hour)
+			}
+			if err := os.Chtimes(stage, when, when); err != nil {
+				t.Fatal(err)
+			}
+		}
 		write(filepath.Join(dir, id+".peers.jsonl"), fmt.Sprintf("{\"run\":%q,\"role\":\"review\"}\n", id), age)
 	}
 	task := filepath.Join(repo, ".agent", "tasks", tasks.StateDone, "task-a")
