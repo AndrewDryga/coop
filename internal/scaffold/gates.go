@@ -338,10 +338,10 @@ func toolchainsLacking(repo string, langs []string, toolVersions []byte) []Toolc
 				continue
 			}
 			v := ""
-			if !tc.Tool { // nodeTools has read the mise file with the others
+			if !tc.Tool { // nodeTools has read the mise files with the others
 				v = mise.release(tool)
 				if named, ok := mise.tools[tool]; ok {
-					tc.Named = append(tc.Named, NamedVersion{mise.name, tool, named})
+					tc.Named = append(tc.Named, named)
 				}
 			}
 			if v == "" && i == 0 && version != nil {
@@ -655,7 +655,7 @@ func DetectStacks(repo string) []string {
 	return out
 }
 
-// namedTools are the tools the project's .tool-versions and mise file name, lowercased. A
+// namedTools are the tools the project's .tool-versions and mise files name, lowercased. A
 // .tool-versions coop cannot read adds none here: CheckStack and Init read it too, and refuse it with
 // a message naming it.
 func namedTools(repo string) map[string]bool {

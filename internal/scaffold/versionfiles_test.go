@@ -33,14 +33,19 @@ func TestToolchainsReadOtherVersionFiles(t *testing.T) {
 		"an Elixir build":            {map[string]string{"mix.exs": "", "mise.toml": "[tools]\nelixir = \"1.19.4-otp-28\"\nerlang = \"28.1\"\n"}, []string{"Elixir: erlang <version>, elixir 1.19.4-otp-28 (mise.toml erlang 28.1) (mise.toml elixir 1.19.4-otp-28)"}},
 		"pnpm": {map[string]string{"package.json": `{"packageManager":"pnpm@9.15.0+sha512.76e2379760a4328ec4415815bcd6628dee727af3779aaa4c914e3944156c4299921a89f976381ee107d41f12cfa4b66681ca9c718f0668fa0831ed4c6d8ba56c"}`, "pnpm-lock.yaml": ""},
 			[]string{"pnpm: pnpm 9.15.0 (package.json pnpm 9.15.0)"}},
-		"Yarn":                         {map[string]string{"package.json": `{"packageManager":"yarn@4.5.3"}`}, []string{"Yarn: yarn 4.5.3 (package.json yarn 4.5.3)"}},
-		"a lock file alone":            {map[string]string{"package.json": "{}", "yarn.lock": ""}, []string{"Yarn: yarn <version>"}},
-		"Bun":                          {map[string]string{"package.json": `{"packageManager":"bun@1.3.2"}`, "bun.lock": ""}, []string{"Bun: bun 1.3.2 (package.json bun 1.3.2)"}},
-		"Bun's older lock file":        {map[string]string{"package.json": "{}", "bun.lockb": ""}, []string{"Bun: bun <version>"}},
-		"mise in its own folder":       {map[string]string{"mise/config.toml": "[tools]\nnode = \"20.11.1\"\n"}, []string{"Node.js 20.11.1: nodejs 20.11.1 (mise/config.toml nodejs 20.11.1)"}},
-		"mise in a hidden folder":      {map[string]string{".mise/config.toml": "[tools]\nnode = \"20.11.1\"\n"}, []string{"Node.js 20.11.1: nodejs 20.11.1 (.mise/config.toml nodejs 20.11.1)"}},
-		"mise in .config":              {map[string]string{"mise": "a script", ".config/mise.toml": "[tools]\nbun = \"1.3.2\"\n"}, []string{"Bun: bun 1.3.2 (.config/mise.toml bun 1.3.2)"}},
-		"the root mise file first":     {map[string]string{"mise.toml": "[tools]\n", ".config/mise/config.toml": "[tools]\nbun = \"1.3.2\"\n"}, nil},
+		"Yarn":                    {map[string]string{"package.json": `{"packageManager":"yarn@4.5.3"}`}, []string{"Yarn: yarn 4.5.3 (package.json yarn 4.5.3)"}},
+		"a lock file alone":       {map[string]string{"package.json": "{}", "yarn.lock": ""}, []string{"Yarn: yarn <version>"}},
+		"Bun":                     {map[string]string{"package.json": `{"packageManager":"bun@1.3.2"}`, "bun.lock": ""}, []string{"Bun: bun 1.3.2 (package.json bun 1.3.2)"}},
+		"Bun's older lock file":   {map[string]string{"package.json": "{}", "bun.lockb": ""}, []string{"Bun: bun <version>"}},
+		"mise in its own folder":  {map[string]string{"mise/config.toml": "[tools]\nnode = \"20.11.1\"\n"}, []string{"Node.js 20.11.1: nodejs 20.11.1 (mise/config.toml nodejs 20.11.1)"}},
+		"mise in a hidden folder": {map[string]string{".mise/config.toml": "[tools]\nnode = \"20.11.1\"\n"}, []string{"Node.js 20.11.1: nodejs 20.11.1 (.mise/config.toml nodejs 20.11.1)"}},
+		"mise in .config":         {map[string]string{"mise": "a script", ".config/mise.toml": "[tools]\nbun = \"1.3.2\"\n"}, []string{"Bun: bun 1.3.2 (.config/mise.toml bun 1.3.2)"}},
+		"mise files together": {map[string]string{"mise.toml": "[tools]\nnode = \"20.11.1\"\n", ".config/mise.toml": "[tools]\nnode = \"22.12.0\"\nbun = \"1.3.2\"\n", ".config/mise/config.toml": "[tools]\nbun = \"1.2.0\"\n"},
+			[]string{"Node.js 20.11.1: nodejs 20.11.1 (mise.toml nodejs 20.11.1)", "Bun: bun 1.3.2 (.config/mise.toml bun 1.3.2)"}},
+		"mise without tools at the root": {map[string]string{"mise.toml": "[env]\nA = \"b\"\n", ".config/mise/config.toml": "[tools]\nbun = \"1.3.2\"\n"}, []string{"Bun: bun 1.3.2 (.config/mise/config.toml bun 1.3.2)"}},
+		"the hidden mise file first":     {map[string]string{"mise.toml": "[tools]\nbun = \"1.2.0\"\n", ".mise.toml": "[tools]\nbun = \"1.3.2\"\n"}, []string{"Bun: bun 1.3.2 (.mise.toml bun 1.3.2)"}},
+		"a mise file that cannot be read": {map[string]string{"mise.toml": "[tools]\nnode = \"20.11.1\"\n", "mise/config.toml": "[tools\n", ".config/mise.toml": "[tools]\nbun = \"1.3.2\"\n"},
+			[]string{"Node.js 20.11.1: nodejs 20.11.1 (mise.toml nodejs 20.11.1)"}},
 		"npm":                          {map[string]string{"package.json": `{"packageManager":"npm@11.0.0"}`, "package-lock.json": ""}, nil},
 		"a package manager to pin":     {map[string]string{"package.json": `{"packageManager":"pnpm@9.15.0; touch x"}`}, nil},
 		"pnpm on the person's machine": {map[string]string{"pnpm-lock.yaml": "", ".tool-versions": "pnpm system\n"}, []string{"pnpm: pnpm <version> [pnpm system]"}},
@@ -77,15 +82,15 @@ func TestMiseLeftovers(t *testing.T) {
 	for name, tc := range map[string]struct {
 		mise, toolVersions string
 		tools              []string
-		unreadable         bool
+		unreadable         string
 	}{
 		"no file":        {},
 		"all offered":    {mise: "[tools]\ngo = \"1.26.5\"\nnode = \"20.11.1\"\n"},
 		"others":         {mise: "[tools]\ngo = \"1.26.5\"\n\"npm:prettier\" = \"3\"\nkubectl = \"1.30.0\"\njq = \"1.7\"\n", toolVersions: "kubectl 1.30.0\n", tools: []string{"jq", "npm:prettier"}},
 		"two nodes":      {mise: "[tools]\nnode = [\"20\", \"22\"]\n", tools: []string{"nodejs"}},
 		"no tools table": {mise: "[env]\nA = \"b\"\n"},
-		"not TOML":       {mise: "[tools\n", unreadable: true},
-		"another shape":  {mise: "tools = 3\n", unreadable: true},
+		"not TOML":       {mise: "[tools\n", unreadable: "mise.toml"},
+		"another shape":  {mise: "tools = 3\n", unreadable: "mise.toml"},
 	} {
 		dir := t.TempDir()
 		for file, body := range map[string]string{"mise.toml": tc.mise, ".tool-versions": tc.toolVersions} {
@@ -96,7 +101,7 @@ func TestMiseLeftovers(t *testing.T) {
 			}
 		}
 		if _, tools, unreadable := MiseLeftovers(dir, Toolchains(dir, DetectStacks(dir))); !slices.Equal(tools, tc.tools) || unreadable != tc.unreadable {
-			t.Errorf("%s: leftovers %q, unreadable %v, want %q, %v", name, tools, unreadable, tc.tools, tc.unreadable)
+			t.Errorf("%s: leftovers %q, unreadable %q, want %q, %q", name, tools, unreadable, tc.tools, tc.unreadable)
 		}
 	}
 }

@@ -34,22 +34,23 @@ var namedVersion = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+/-]{0,63}$`)
 // asdfRelease is an exact version of release's shape, or an Elixir build for one Erlang release.
 var asdfRelease = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+(-otp-[0-9]+)?$`)
 
-// miseFile is the tools table of the project's mise configuration.
-type miseFile struct {
-	name  string            // "mise.toml", or "" when the project has none
-	tools map[string]string // by asdf name, the version; "" where the entry is more than one version
-	bad   bool              // the file is there and its tools could not be read
+// miseTools is the tools table of the project's mise configuration.
+type miseTools struct {
+	tools map[string]NamedVersion // by asdf name; a Version is "" where the entry is more than one version
+	bad   string                  // the first file whose tools could not be read, or ""
 }
 
 // miseFiles are the places mise reads a project's configuration from, its own order of precedence.
-var miseFiles = []string{"mise.toml", ".mise.toml", "mise/config.toml", ".mise/config.toml", ".config/mise.toml", ".config/mise/config.toml"}
+var miseFiles = []string{".mise.toml", "mise.toml", "mise/config.toml", ".mise/config.toml", ".config/mise.toml", ".config/mise/mise.toml", ".config/mise/config.toml"}
 
-// readMise reads the tools table and nothing else of mise's configuration: its settings, templates
-// and tasks are mise's own.
-func readMise(repo string) miseFile {
+// readMise reads the tools tables and nothing else of mise's configuration: its settings, templates
+// and tasks are mise's own. As in mise, each tool is the first file's that names it. A file that cannot
+// be read could change what the ones after it say, so those are left out.
+func readMise(repo string) miseTools {
+	out := miseTools{tools: map[string]NamedVersion{}}
 	root, err := os.OpenRoot(repo)
 	if err != nil {
-		return miseFile{}
+		return out
 	}
 	defer root.Close()
 	for _, name := range miseFiles {
@@ -61,48 +62,54 @@ func readMise(repo string) miseFile {
 			Tools map[string]any `toml:"tools"`
 		}
 		if err != nil || toml.Unmarshal(data, &config) != nil {
-			return miseFile{name: name, bad: true}
+			out.bad = name
+			return out
 		}
-		out := miseFile{name: name, tools: map[string]string{}}
 		for tool, value := range config.Tools {
 			version, _ := value.(string)
 			if !namedVersion.MatchString(version) {
 				version = ""
 			}
-			out.tools[asdfPlugin(strings.TrimPrefix(strings.ToLower(tool), "core:"))] = version
+			tool = asdfPlugin(strings.TrimPrefix(strings.ToLower(tool), "core:"))
+			if _, named := out.tools[tool]; !named {
+				out.tools[tool] = NamedVersion{name, tool, version}
+			}
 		}
-		return out
 	}
-	return miseFile{}
+	return out
 }
 
 // release is the version of tool when the file names an exact one, which asdf installs as written.
-func (m miseFile) release(tool string) string {
-	if v := m.tools[tool]; asdfRelease.MatchString(v) {
+func (m miseTools) release(tool string) string {
+	if v := m.tools[tool].Version; asdfRelease.MatchString(v) {
 		return v
 	}
 	return ""
 }
 
-// MiseLeftovers are the tools in the project's mise file that .tool-versions lacks and no Toolchain
-// offers, sorted, with the file's name. unreadable is a file whose tools co:op could not read. A name
-// is mise's own and may be no asdf plugin, so setup lists it and offers no pin.
-func MiseLeftovers(repo string, offered []Toolchain) (file string, tools []string, unreadable bool) {
+// MiseLeftovers are the tools in the project's mise files that .tool-versions lacks and no Toolchain
+// offers, sorted, with the files that name them. unreadable is a file whose tools co:op could not read,
+// or "". A name is mise's own and may be no asdf plugin, so setup lists it and offers no pin.
+func MiseLeftovers(repo string, offered []Toolchain) (files, tools []string, unreadable string) {
 	mise := readMise(repo)
 	data, _ := readToolVersions(repo)
 	installed, idle := installedTools(data), idleTools(data)
-	for tool, version := range mise.tools {
+	for tool, named := range mise.tools {
 		pinned := func(tc Toolchain) bool {
 			return slices.ContainsFunc(tc.Pins, func(pin string) bool { return strings.HasPrefix(pin, tool+" ") })
 		}
 		// A Node.js version is offered, or is of the box's own line.
-		if tool == "nodejs" && version != "" || installed[tool] || idle[tool] != "" || slices.ContainsFunc(offered, pinned) {
+		if tool == "nodejs" && named.Version != "" || installed[tool] || idle[tool] != "" || slices.ContainsFunc(offered, pinned) {
 			continue
 		}
 		tools = append(tools, tool)
+		if !slices.Contains(files, named.File) {
+			files = append(files, named.File)
+		}
 	}
 	slices.Sort(tools)
-	return mise.name, tools, mise.bad
+	slices.Sort(files)
+	return files, tools, mise.bad
 }
 
 // NestedTools is a .tool-versions below the root with versions the box image lacks.
@@ -193,7 +200,7 @@ type nodeTool struct {
 }
 
 // nodeTools lists them. The box's npm comes with its Node.js; it has no pnpm, Yarn, Bun or corepack.
-func nodeTools(repo string, mise miseFile) []nodeTool {
+func nodeTools(repo string, mise miseTools) []nodeTool {
 	var out []nodeTool
 	if node := nodeVersion(repo, mise); node.Version != "" {
 		out = append(out, nodeTool{"Node.js " + node.Version, node})
@@ -208,7 +215,7 @@ func nodeTools(repo string, mise miseFile) []nodeTool {
 	} {
 		named := packageManager(repo, manager.tool)
 		if version, ok := mise.tools[manager.tool]; ok && named.Tool == "" {
-			named = NamedVersion{mise.name, manager.tool, version}
+			named = version
 		}
 		if named.Tool == "" && slices.ContainsFunc(manager.locks, func(lock string) bool { return regularFile(repo, lock) }) {
 			named = NamedVersion{Tool: manager.tool}
@@ -231,11 +238,11 @@ var (
 
 // nodeVersion is the Node.js version the project names when it is of another release line than the
 // box's. A project on the box's own line runs on the box's Node.js.
-func nodeVersion(repo string, mise miseFile) NamedVersion {
+func nodeVersion(repo string, mise miseTools) NamedVersion {
 	named := []NamedVersion{
 		{".nvmrc", "nodejs", versionLine(repo, ".nvmrc")},
 		{".node-version", "nodejs", versionLine(repo, ".node-version")},
-		{mise.name, "nodejs", mise.tools["nodejs"]},
+		mise.tools["nodejs"],
 	}
 	for _, v := range named {
 		if m := nodeRelease.FindStringSubmatch(v.Version); m != nil {

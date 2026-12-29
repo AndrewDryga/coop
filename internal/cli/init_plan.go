@@ -955,7 +955,7 @@ func versionsNamed(tc scaffold.Toolchain) string {
 
 // toolsBesideToolVersions are notices for tools the project names and the box does not install, where
 // setup offers no pin: versions the box build cannot install as written, the version files below the
-// root, a Node.js version co:op does not know, and the rest of the project's mise file. A box can
+// root, a Node.js version co:op does not know, and the rest of the project's mise files. A box can
 // write the files, so their names and contents are shown escaped.
 func toolsBesideToolVersions(repo string, folders scaffold.Folders, offered []scaffold.Toolchain) []initNoticeJSON {
 	var out []initNoticeJSON
@@ -971,12 +971,12 @@ func toolsBesideToolVersions(repo string, folders scaffold.Folders, offered []sc
 			Action:   "Write each version in full, or write " + codeList(latest) + " to install the newest release when the box is built.",
 		})
 	}
-	files := scaffold.NestedToolVersions(repo, folders.ToolVersions, offered)
+	nested := scaffold.NestedToolVersions(repo, folders.ToolVersions, offered)
 	reason := ""
-	for _, f := range files[:min(len(files), maxListed)] {
+	for _, f := range nested[:min(len(nested), maxListed)] {
 		reason += ui.SafeInline(f.File) + " names " + codeList(f.Versions) + ". "
 	}
-	if more := len(files) - maxListed; more > 0 {
+	if more := len(nested) - maxListed; more > 0 {
 		reason += fmt.Sprintf("%s more name others. ", ui.Count(more, "file"))
 	}
 	if reason != "" {
@@ -1004,18 +1004,24 @@ func toolsBesideToolVersions(repo string, folders scaffold.Folders, offered []sc
 			Action:   "If the project needs another version, add `nodejs <version>` to .tool-versions.",
 		})
 	}
-	file, tools, unreadable := scaffold.MiseLeftovers(repo, offered)
-	switch {
-	case unreadable:
-		reason = "co:op could not read the tools in " + file + "."
-	case len(tools) > 0:
-		reason = file + " names " + codeList(tools) + ", which .tool-versions does not."
-	default:
+	files, leftover, unreadable := scaffold.MiseLeftovers(repo, offered)
+	if len(leftover) == 0 && unreadable == "" {
 		return out
+	}
+	var reasons []string
+	if len(leftover) > 0 {
+		verb := " names "
+		if len(files) > 1 {
+			verb = " name "
+		}
+		reasons = append(reasons, ui.List(files, "and")+verb+codeList(leftover)+", which .tool-versions does not.")
+	}
+	if unreadable != "" {
+		reasons = append(reasons, "co:op could not read the tools in "+unreadable+".")
 	}
 	return append(out, initNoticeJSON{
 		Headline: "The box installs tools only from .tool-versions",
-		Reason:   reason,
+		Reason:   strings.Join(reasons, " "),
 		Action:   "Add a line to .tool-versions for each tool your agents need.",
 	})
 }
