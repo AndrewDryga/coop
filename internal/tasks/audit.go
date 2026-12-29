@@ -1111,6 +1111,8 @@ func boundTaskNote(project, id string) (fact, remedy string) {
 	}
 	// Almost no task taken up is bound, and the walk below reads every commit there is. A binding
 	// commit has the ID in its message, so when git finds none that does, there is nothing to walk for.
+	// Only for advice: --grep stops at a NUL byte in a message and the walk does not, so a caller that
+	// decides by a binding must walk.
 	if named, err := forkspace.GitOutErr(repo, "log", "-1", "--format=%H", "--fixed-strings", "--grep="+id, head); err == nil && named == "" {
 		return "", ""
 	}
