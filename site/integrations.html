@@ -303,6 +303,9 @@ adapter in the box and passes ACP messages between the adapter and the editor ov
 real host path, so Zed&#39;s absolute file paths resolve in the box. Ordinary saves sync both ways,
 even after you stage a file. Your staged copy stays intact. See
 <a href="box.html#your-checkout-and-git">your checkout and Git</a>.</p>
+<p>A folder that co:op cannot read, such as the data folder of a database container, stays out of the
+copy if Git ignores it. The thread names the folder, and any file left out because it may be a hard
+link to a hidden file in there. An unreadable folder that Git does not ignore stops the session.</p>
 <p>Tool calls don&#39;t ask for permission. co:op approves them in every editor session, whatever the
 provider&#39;s settings say, and ignores the editor&#39;s permission <code>mode</code> setting. The box limits what
 those calls can reach, and co:op refuses an agent&#39;s requests for

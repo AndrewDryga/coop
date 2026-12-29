@@ -198,6 +198,10 @@ type filesystemSnapshot struct {
 	// hookFolders are the hooks folders Git tracks nothing in. They are frozen here, and the box
 	// gets a copy of each mounted over it (hookfolder.go).
 	hookFolders []string
+	// unreadable are the Git-ignored folders a private checkout goes without
+	// because co:op cannot read them, and unlinked the visible files with a
+	// hard link that may be in one (unreadable_folders.go).
+	unreadable, unlinked []string
 }
 
 // Count a hidden directory once, as the mount backend does, while including
@@ -250,7 +254,7 @@ func (scope snapshotScope) capture(root string, profile fsfilter.Profile, grants
 			if scope.live {
 				return inventorySource(root, scope.listings)
 			}
-			return inventoryFilesystem(root, true, scope.listings)
+			return inventoryCheckout(root, scope.listings)
 		}
 	}
 	inventory, err := walk(root)
@@ -259,6 +263,9 @@ func (scope snapshotScope) capture(root string, profile fsfilter.Profile, grants
 	}
 	inventory.gateCheckout, inventory.shares = scope.gateCheckout, scope.shares
 	s.objects = inventory.objects
+	if s.unreadable, err = skippedFolders(root, inventory.unreadable); err != nil {
+		return nil, err
+	}
 	flags, err := filesystemNamedFlags(root, inventory, before, profile, taskViews...)
 	if err != nil {
 		return nil, err
@@ -284,6 +291,11 @@ func (scope snapshotScope) capture(root string, profile fsfilter.Profile, grants
 	for rel, object := range s.objects {
 		if f := s.protected[object.id]; f != 0 {
 			flags[rel] |= f
+		}
+	}
+	if len(s.unreadable) != 0 && !scope.live { // a live save moves no file with a second name
+		if s.unlinked, err = unaccountedLinks(root, inventory, flags); err != nil {
+			return nil, err
 		}
 	}
 	if err := s.hiddenLinksStayHidden(inventory, flags); err != nil {

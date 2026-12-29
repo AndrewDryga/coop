@@ -34,6 +34,7 @@ const (
 	heldLarge    = "is larger than 128 MiB"
 	heldSpecial  = "has permissions or a type that cannot be shared"
 	heldName     = "has a name that cannot be shared"
+	heldFolder   = "was renamed on one side and holds a hidden file, so nothing in it syncs"
 )
 
 // heldFiles tells the editor's supervisor what the watcher only records.

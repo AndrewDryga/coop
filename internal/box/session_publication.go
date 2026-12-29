@@ -287,7 +287,7 @@ func (e *sourceEdits) prepareSession(ctx context.Context, initial, declined stri
 				continue
 			}
 			key := hostsurface.Key(name)
-			if names[name] != nil {
+			if names[name] != nil || e.skipped.covers(name) || e.isStranded(name) {
 				continue
 			}
 			if paths[key] != "" {

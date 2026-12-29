@@ -300,6 +300,140 @@ func TestSourceFolderRenameChecksAgain(t *testing.T) {
 	}
 }
 
+// A hide rule with a wildcard matches by case. When the rename back fails, it
+// does not match the file's new path. Nothing in the folder may sync until that is over.
+func TestSourceFolderRenameBackFails(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root can rename in a read-only folder")
+	}
+	for _, scenario := range []string{"rename back works later", "hidden file goes"} {
+		t.Run(scenario, func(t *testing.T) {
+			host, work, stage, _ := sourcePair(t)
+			if !foldsCase(filepath.Join(host, "source")) {
+				t.Skip("requires a disk that folds letter case")
+			}
+			putHostFile(t, host, ".coopignore", "/top/docs/sec*\n", 0600)
+			putHostFile(t, host, "top/docs/a", "start", 0644)
+			e := seedSourcePair(t, host, work, stage)
+			e.editor, e.conflicts = true, map[string]bool{}
+			w := sourceWatch{edits: e, last: e.first, pending: map[string]bool{}}
+			if err := w.exchange(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Rename(filepath.Join(work, "top/docs"), filepath.Join(work, "top/Docs")); err != nil {
+				t.Fatal(err)
+			}
+			top := filepath.Join(host, "top")
+			t.Cleanup(func() { _ = os.Chmod(top, 0755) })
+			allowed := func(name string) bool {
+				if spelledIn(t, host, "top/docs") == "Docs" { // between the two renames
+					if err := os.Chmod(top, 0500); err != nil {
+						t.Fatal(err)
+					}
+				}
+				return e.authority.allows(name)
+			}
+			e.mirrorFolders("top/docs/a", map[string]bool{}, allowed, func() bool {
+				putHostFile(t, host, "top/docs/secret", "hidden", 0600)
+				for i := range 9 { // sync carries these, so they stop keeping the folder's name
+					putHostFile(t, host, fmt.Sprintf("top/docs/new%d", i), "new", 0644)
+				}
+				return true
+			})
+			if got := spelledIn(t, host, "top/docs"); got != "Docs" {
+				t.Fatalf("the rename back worked: %q", got)
+			}
+			putHostFile(t, work, "top/Docs/a", "agent", 0644)
+			for range 3 {
+				if err := w.exchange(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			assertSource(t, work, "top/Docs/secret", "")
+			assertSource(t, host, "top/Docs/a", "start")
+			if e.held.files["top/docs"] != heldFolder {
+				t.Fatalf("held: %v", e.held.files)
+			}
+			want := "docs"
+			if scenario == "hidden file goes" {
+				want = "Docs"
+				if err := os.Remove(filepath.Join(host, "top/Docs/secret")); err != nil {
+					t.Fatal(err)
+				}
+			} else if err := os.Chmod(top, 0755); err != nil {
+				t.Fatal(err)
+			}
+			for range 3 {
+				if err := w.exchange(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got := spelledIn(t, host, "top/docs"); got != want {
+				t.Fatalf("the folder is spelled %q", got)
+			}
+			assertSource(t, work, "top/Docs/secret", "")
+			assertSource(t, host, "top/docs/a", "agent")
+			assertSource(t, work, "top/docs/new0", "new")
+			if len(e.held.files) != 0 {
+				t.Fatalf("still held: %v", e.held.files)
+			}
+		})
+	}
+}
+
+// The hide rules know the folder's first name only. Neither a second failed
+// rename nor a name the person gives it may let go of the hidden file.
+func TestSourceStrandedFolderKeepsItsFirstName(t *testing.T) {
+	for _, scenario := range []string{"failed twice", "person renames it"} {
+		t.Run(scenario, func(t *testing.T) {
+			host, work, stage, _ := sourcePair(t)
+			if !foldsCase(filepath.Join(host, "source")) {
+				t.Skip("requires a disk that folds letter case")
+			}
+			putHostFile(t, host, ".coopignore", "/top/docs/sec*\n", 0600)
+			putHostFile(t, host, "top/docs/a", "start", 0644)
+			e := seedSourcePair(t, host, work, stage)
+			e.editor, e.conflicts = true, map[string]bool{}
+			w := sourceWatch{edits: e, last: e.first, pending: map[string]bool{}}
+			putHostFile(t, host, "top/docs/secret", "hidden", 0600)
+			if err := os.Rename(filepath.Join(host, "top/docs"), filepath.Join(host, "top/DOCS")); err != nil {
+				t.Fatal(err)
+			}
+			e.strand("top/docs", strandedEntry{e.roots[0], "docs", "Docs"})
+			want := "DOCS"
+			if scenario == "failed twice" {
+				e.strand("top/docs", strandedEntry{e.roots[0], "Docs", "DOCS"})
+				want = "docs"
+			}
+			scan := func() {
+				t.Helper()
+				for range 3 {
+					if err := w.exchange(t.Context()); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			scan()
+			assertSource(t, work, "top/DOCS/secret", "")
+			if got := spelledIn(t, host, "top/docs"); got != want {
+				t.Fatalf("the folder is spelled %q", got)
+			}
+			if held := e.held.files["top/docs"] == heldFolder; held != (want == "DOCS") {
+				t.Fatalf("held: %v", e.held.files)
+			}
+			if err := os.Remove(filepath.Join(host, "top/docs/secret")); err != nil {
+				t.Fatal(err)
+			}
+			putHostFile(t, host, "top/docs/a", "later", 0644)
+			scan()
+			assertSource(t, work, "top/docs/a", "later")
+			if len(e.held.files) != 0 {
+				t.Fatalf("still held: %v", e.held.files)
+			}
+		})
+	}
+}
+
 // A rename into a hidden name must not carry the file or the name.
 func TestSourceWatchCaseRenameIntoHiddenName(t *testing.T) {
 	host, work, stage, _ := sourcePair(t)

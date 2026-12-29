@@ -61,3 +61,27 @@ func TestSyncNotices(t *testing.T) {
 		t.Fatal("a recovered sync is announced once", text)
 	}
 }
+
+func TestSkippedFolderNotice(t *testing.T) {
+	var n syncNotices
+	tracked := func(files []box.HeldFile) []box.HeldFile {
+		return slices.DeleteFunc(slices.Clone(files), func(f box.HeldFile) bool { return strings.HasPrefix(f.Path, "out/") })
+	}
+	if text := n.without(nil, nil, tracked); text != "" {
+		t.Fatal(text)
+	}
+	files := []string{"out/1", "out/2", "out/3", "out/4", "out/5", "src/*notes*"}
+	text := n.without([]string{"pg_data"}, files, tracked)
+	threadtext.Check(t, text)
+	if !strings.Contains(text, `“pg\_data”`) || !strings.Contains(text, `“src/\*notes\*”`) || !strings.Contains(text, "and 1 more") {
+		t.Fatal(text)
+	}
+	if text = n.without([]string{"pg_data"}, files, tracked); text != "" {
+		t.Fatalf("told twice: %s", text)
+	}
+	text = n.without([]string{"late", "pg_data"}, files, tracked)
+	threadtext.Check(t, text)
+	if !strings.Contains(text, "“late”") || strings.Contains(text, "data") || strings.Contains(text, "src") {
+		t.Fatal(text)
+	}
+}

@@ -44,6 +44,9 @@ type sourcePolicy struct {
 	inputs          map[string][32]byte
 	excludes        func(string) (bool, error)
 	git             []hostGitPath
+	// apart holds the folders co:op cannot read and the files that may be
+	// linked into one. The digest leaves them out: neither changes a rule.
+	apart map[string]bool
 }
 
 func sourceHooks(tree *hostFileTree, named gitTargets) gitTargets {
@@ -139,6 +142,10 @@ func sourceRules(s *filesystemSnapshot, private []string) (sourcePolicy, error) 
 			p.flags[key] |= e.Flags
 		}
 	}
+	p.apart = map[string]bool{}
+	for _, name := range slices.Concat(s.unreadable, s.unlinked) {
+		p.apart[fsfilter.NormalizeName(name, p.profile)] = true
+	}
 	excluded := slices.Concat(private, []string{forkspace.GenerationMarkerName, serviceApprovalMarker, networkstate.ProjectApprovalMarker})
 	for _, name := range excluded {
 		p.private[fsfilter.NormalizeName(name, p.profile)] = true
@@ -199,7 +206,7 @@ func (p sourcePolicy) eligible(name string, review bool) bool {
 	}
 	for rel := normalized; rel != "."; rel = path.Dir(rel) {
 		flags := p.flags[rel]
-		if p.private[rel] || flags&fsfilter.Secret != 0 {
+		if p.private[rel] || p.apart[rel] || flags&fsfilter.Secret != 0 {
 			return false
 		}
 		input = input || p.review[rel]
@@ -271,6 +278,7 @@ type sourceEdits struct {
 	respelled      bool              // Respelled has a change to save
 	keptFolders    map[string]keptFolder
 	held           heldFiles
+	skipped        skippedSource
 	views, private []string
 }
 
@@ -466,12 +474,19 @@ func openSourceBaseline(ctx context.Context, host, work, stage string, views, pr
 	if err != nil {
 		return nil, err
 	}
+	if service != nil && len(s.unreadable) != 0 {
+		return nil, fmt.Errorf("a service needs the whole project, but co:op cannot read %q", s.unreadable[0])
+	}
 	e.authority, err = sourceRules(s, private)
 	if err != nil {
 		return nil, err
 	}
 	e.Policy = sourceAuthority(s, e.authority)
 	e.openPolicy = e.Policy
+	for _, folder := range s.unreadable {
+		e.skipped.add(folder)
+	}
+	e.skipped.unlinked = s.unlinked
 	if resume {
 		// Match old journals exactly until any pending approval is resolved.
 		if saved.Policy != e.Policy && saved.Policy != sourceDigest(s, e.authority, withHiddenChildren) &&
@@ -743,7 +758,7 @@ func (e *sourceEdits) reconcileAt(ctx context.Context, names []string, observed 
 	next := maps.Clone(e.Common)
 	outside, received := maps.Clone(e.Outside), cloneReceived(e.Received)
 	allowed := func(name string) bool {
-		return (e.service == nil || e.service.covers(name)) && e.authority.allows(name) && now.allows(name)
+		return (e.service == nil || e.service.covers(name)) && e.authority.allows(name) && now.allows(name) && !e.isStranded(name)
 	}
 	names = slices.Clone(names)
 	spellings, folders := map[string][]string{}, map[string]bool{}
@@ -1074,6 +1089,33 @@ func (e *sourceEdits) emptyFolders(root *os.File, name string, gone map[string]b
 func (e *sourceEdits) clearFolder(root *os.File, name string) error {
 	_, err := e.takeFolder(root, name)
 	return err
+}
+
+// folderState describes the folder that stands where a held file belongs, by
+// what decides whether takeFolder can remove it. Times and inodes stay out:
+// putBack changes both.
+func (e *sourceEdits) folderState(name string) string {
+	var state strings.Builder
+	for i, root := range e.roots {
+		if !holdsFolder(root, name) {
+			continue
+		}
+		folders, err := e.emptyFolders(root, name, nil)
+		if err != nil {
+			fmt.Fprintf(&state, "%d in use\n", i)
+			continue
+		}
+		if parent := path.Dir(name); parent != "." {
+			folders = append(folders, parent)
+		} else if st, err := root.Stat(); err == nil {
+			fmt.Fprintf(&state, "%d %v\n", i, st.Mode())
+		}
+		for _, at := range folders {
+			st, _, err := lstatSource(root, at)
+			fmt.Fprintf(&state, "%d %q %o %d %t\n", i, at, st.Mode, st.Uid, err == nil)
+		}
+	}
+	return state.String()
 }
 
 // takeFolder removes the empty folder at name with the empty ones in it, or

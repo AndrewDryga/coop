@@ -282,7 +282,7 @@ func (edits *sourceEdits) editorVersion(ctx context.Context) (string, bool) {
 	policy := edits.authority
 	policy.excludes = shadowpath.NewDecider(edits.roots[0].Name())
 	for name := range files {
-		if !policy.eligible(name, true) {
+		if !policy.eligible(name, true) || edits.skipped.covers(name) || edits.isStranded(name) {
 			continue
 		}
 		start := edits.Original[name]

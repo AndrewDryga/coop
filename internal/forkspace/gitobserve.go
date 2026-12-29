@@ -784,6 +784,25 @@ func IgnoredPaths(ctx context.Context, repo string, names []string) (map[string]
 	return ignored, nil
 }
 
+// IgnoredFolders returns the folders that the repository's ignore rules cover
+// and that hold no tracked file, not even one Git no longer finds on disk.
+func IgnoredFolders(ctx context.Context, repo string, names []string) (map[string]bool, error) {
+	ignored, err := IgnoredPaths(ctx, repo, names)
+	if err != nil {
+		return nil, err
+	}
+	for name := range ignored {
+		tracked, err := ObserveGit(ctx, repo, "ls-files", "--cached", "-z", "--", ":(literal,icase)"+name)
+		if err != nil {
+			return nil, err
+		}
+		if len(tracked) != 0 {
+			delete(ignored, name)
+		}
+	}
+	return ignored, nil
+}
+
 // IgnoreInputs uses a fresh, inert view for the index. Only names with a
 // hidden component can be exceptions to the checkout's hidden-file policy.
 // A trailing slash distinguishes a gitlink from a tracked file.

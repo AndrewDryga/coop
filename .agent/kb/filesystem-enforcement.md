@@ -154,7 +154,22 @@ behind each live editor save (`inventorySource`) instead reads the changed
 folder and its parent again after the workers finish, for at most 20
 rounds. It never skips an entry: each folder in the result comes from one
 complete listing, as if the walk had reached it later. Anything else, such
-as an unreadable folder or a mount, still fails.
+as a mount, still fails.
+
+A folder the owner may not read, such as a database container's data
+folder, fails every walk except those for a private checkout
+(`inventoryCheckout`, `inventorySource`, the watcher's census). They go
+without it when Git ignores it and tracks nothing in it, in any letter case
+(`skippedFolders`). A visible file with more hard links than the walk found
+names is then withheld from the copy, because the missing name may be a
+hidden file (`unaccountedLinks`). Both lists stay out of the sharing digest.
+The editor thread names them once (`syncNotices.without`). A service gets no
+such copy: its private view and its running relay still refuse.
+
+When undoing a folder rename fails, a wildcard hide rule may no longer
+match a file at its new path. `strand` then holds the whole folder until
+the rename back works or no hidden file is left in it. The hold lives in
+memory: a reopened session sees the folder's name on disk as the owner's.
 
 Only the exchange of a running session (`snapshotScope.live`) walks this
 way. It checks each file again before it moves, and the next exchange finds

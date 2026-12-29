@@ -4,6 +4,8 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- **Work next to a folder co:op cannot read.** A data folder of a database container no longer stops an editor session, when Git ignores the folder. The session goes on without it, and the thread names it. The thread also names a file the agent does not get because it may be a hard link to a hidden file in that folder.
+- **Sync a file once its folder is out of the way.** When one side replaced a folder with a file, and a link or a read-only folder kept the old folder in place, the file now syncs as soon as that is gone. It used to wait until you saved it again.
 - **Skip an account folder whose name starts with a dash.** A folder you made by hand, such as `--yes`, was listed with commands that read its name as an option. No co:op command can use such an account, so it is no longer listed or tried in runs.
 - **Wait for the right reset time in remote sessions.** When a job sets `TZ`, co:op reads a usage limit's reset time in that timezone. It used your computer's, so the wait could end hours off.
 - **Build every crate that has its own `target` folder.** A crate with its own `[workspace]` table, as `cargo fuzz` writes, or below a `Cargo.toml` that has none, builds into its own `target`. `coop init` and `coop doctor` now list that folder as private too, so `cargo build` there works in a box.

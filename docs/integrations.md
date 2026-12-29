@@ -156,6 +156,10 @@ real host path, so Zed's absolute file paths resolve in the box. Ordinary saves 
 even after you stage a file. Your staged copy stays intact. See
 [your checkout and Git](box.md#your-checkout-and-git).
 
+A folder that co:op cannot read, such as the data folder of a database container, stays out of the
+copy if Git ignores it. The thread names the folder, and any file left out because it may be a hard
+link to a hidden file in there. An unreadable folder that Git does not ignore stops the session.
+
 Tool calls don't ask for permission. co:op approves them in every editor session, whatever the
 provider's settings say, and ignores the editor's permission `mode` setting. The box limits what
 those calls can reach, and co:op refuses an agent's requests for

@@ -118,8 +118,10 @@ func (files sourceCensus) walk(ctx context.Context, dir *os.File, base string, s
 			case unix.S_IFDIR:
 				// A private host tree cannot supply a save. Still inspect the
 				// draft side for nested Git stores with independent baselines.
-				if side == 0 && e.authority.private[fsfilter.NormalizeName(name, e.authority.profile)] {
-					continue
+				if side == 0 {
+					if key := fsfilter.NormalizeName(name, e.authority.profile); e.authority.private[key] || e.authority.apart[key] {
+						continue
+					}
 				}
 				if leaf == "tasks" || leaf == "tmp" {
 					if path.Base(base) == ".agent" {
@@ -130,11 +132,29 @@ func (files sourceCensus) walk(ctx context.Context, dir *os.File, base string, s
 				if errors.Is(err, os.ErrNotExist) {
 					continue
 				}
+				if side == 0 && errors.Is(err, os.ErrPermission) {
+					if err := e.skipFolder(name, err); err != nil {
+						return err
+					}
+					continue
+				}
 				if err != nil {
 					return err
 				}
+				_, err = safefile.LstatMode(child, ".git")
+				if side == 0 {
+					// Some folders list their names but open none of them.
+					if errors.Is(err, os.ErrPermission) {
+						child.Close()
+						if err := e.skipFolder(name, err); err != nil {
+							return err
+						}
+						continue
+					}
+					e.skipped.readable(name)
+				}
 				// A nested store has its own Git baseline.
-				if _, err := safefile.LstatMode(child, ".git"); !errors.Is(err, os.ErrNotExist) {
+				if !errors.Is(err, os.ErrNotExist) {
 					if side == 1 {
 						e.nested.Store(true)
 					}
@@ -342,6 +362,9 @@ type sourceWatch struct {
 	until       time.Time
 	links       linkCensus
 	compared    bool // the first scan of this watch has finished
+	// blocked holds, by held file, the folder that stood in its place when
+	// co:op last tried to remove it.
+	blocked map[string]string
 }
 
 func (w *sourceWatch) scan(ctx context.Context) error {
@@ -437,6 +460,16 @@ func (w *sourceWatch) exchange(ctx context.Context) error {
 	for _, at := range w.edits.releasedFolders() {
 		w.respell(at)
 	}
+	for _, at := range w.edits.freeStranded() {
+		w.compareFolder(at)
+	}
+	for name, was := range w.blocked {
+		if !w.edits.conflicts[name] {
+			delete(w.blocked, name)
+		} else if w.edits.folderState(name) != was {
+			w.pending[name] = true
+		}
+	}
 	first := !w.compared
 	if links != nil {
 		w.edits.holdLinks(w.links, *links)
@@ -463,6 +496,14 @@ func (w *sourceWatch) exchange(ctx context.Context) error {
 	if len(names) == 0 {
 		return ctx.Err()
 	}
+	blocked := map[string]string{}
+	for _, name := range names {
+		if stamps := files[name]; stamps[0] == (sourceStamp{}) || stamps[1] == (sourceStamp{}) {
+			if state := w.edits.folderState(name); state != "" {
+				blocked[w.edits.sharedName(name)] = state
+			}
+		}
+	}
 	// A completed transfer on the next census is a no-op. A conflict
 	// waits for another change to either version, independently of others.
 	result, err := w.edits.reconcileAt(ctx, names, observed)
@@ -482,6 +523,12 @@ func (w *sourceWatch) exchange(ctx context.Context) error {
 	w.retryHeld(names, result.Conflicts)
 	for _, name := range result.Conflicts {
 		w.edits.conflicts[name] = true
+		if state := blocked[name]; state != "" {
+			if w.blocked == nil {
+				w.blocked = map[string]string{}
+			}
+			w.blocked[name] = state
+		}
 	}
 	w.edits.holdFiles(ctx, names, result, first)
 	w.compared = true
@@ -522,6 +569,23 @@ func (w *sourceWatch) respell(folder string) {
 		if (stamps[0] == sourceStamp{}) != (stamps[1] == sourceStamp{}) && strings.HasPrefix(fsfilter.NormalizeName(name, profile), below) {
 			w.pending[name] = true
 		}
+	}
+}
+
+// compareFolder compares every file below a folder again.
+func (w *sourceWatch) compareFolder(folder string) {
+	profile := w.edits.authority.profile
+	below := fsfilter.NormalizeName(folder, profile) + "/"
+	compare := func(name string) {
+		if strings.HasPrefix(fsfilter.NormalizeName(name, profile), below) {
+			w.pending[name] = true
+		}
+	}
+	for name := range w.last {
+		compare(name)
+	}
+	for name := range w.edits.Common { // a file both sides lost meanwhile
+		compare(name)
 	}
 }
 

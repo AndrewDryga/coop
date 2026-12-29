@@ -1506,3 +1506,65 @@ func TestSourceBaselineRechecksReplacedAlias(t *testing.T) {
 		t.Fatalf("expected a retry on replacement with a hidden alias, got %v", err)
 	}
 }
+
+// Sync never carries a link, and a folder's permissions are no save. Either
+// can be all that keeps a file from the place of a folder.
+func TestSourceWatchRetriesBlockedFolder(t *testing.T) {
+	for _, scenario := range []string{"link", "read-only parent"} {
+		t.Run(scenario, func(t *testing.T) {
+			if scenario != "link" && os.Geteuid() == 0 {
+				t.Skip("root can remove from a read-only folder")
+			}
+			host, work, stage, _ := sourcePair(t)
+			putHostFile(t, host, "top/kept/below/a", "start", 0644)
+			e := seedSourcePair(t, host, work, stage)
+			e.editor, e.conflicts = true, map[string]bool{}
+			w := sourceWatch{edits: e, last: e.first, pending: map[string]bool{}}
+			scan := func(times int) {
+				t.Helper()
+				for range times {
+					if err := w.scan(t.Context()); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			scan(1)
+			top, link := filepath.Join(host, "top"), filepath.Join(host, "top/kept/below/link")
+			t.Cleanup(func() { _ = os.Chmod(top, 0755) })
+			var err error
+			if scenario == "link" {
+				err = os.Symlink("nowhere", link)
+			} else {
+				err = os.Chmod(top, 0500)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.RemoveAll(filepath.Join(work, "top/kept")); err != nil {
+				t.Fatal(err)
+			}
+			putHostFile(t, work, "top/kept", "one file", 0644)
+			scan(3)
+			if !holdsFolder(e.roots[0], "top/kept") || !e.conflicts["top/kept"] {
+				t.Fatalf("held: %v", e.conflicts)
+			}
+			scan(1)
+			if len(w.pending) != 0 {
+				t.Fatalf("compares again while nothing changed: %v", w.pending)
+			}
+			if scenario == "link" {
+				err = os.Remove(link)
+			} else {
+				err = os.Chmod(top, 0755)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			scan(2)
+			assertSource(t, host, "top/kept", "one file")
+			if len(e.conflicts) != 0 || len(w.blocked) != 0 {
+				t.Fatalf("still held: %v %v", e.conflicts, w.blocked)
+			}
+		})
+	}
+}

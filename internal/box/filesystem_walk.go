@@ -31,6 +31,9 @@ type filesystemInventory struct {
 	ignored      ignoreMachine
 	shared       []string
 	names        *shadowpath.BuiltinNames
+	// unreadable holds the folders co:op may not read, with the error of each.
+	// Only a walk for a private checkout lists them. Every other one fails.
+	unreadable map[string]error
 }
 
 func filesystemObjects(root string) (*filesystemInventory, error) {
@@ -40,14 +43,20 @@ func filesystemObjects(root string) (*filesystemInventory, error) {
 // The APFS final check needs every name and every directory identity, but pinned
 // objects already protect new public aliases. Other backends use full metadata.
 func inventoryFilesystem(root string, fullMetadata bool, reuse *directoryListings) (*filesystemInventory, error) {
-	return walkInventory(root, fullMetadata, false, reuse)
+	return walkInventory(root, fullMetadata, false, false, reuse)
 }
 
 // inventorySource is the walk behind each live save. A build changes folders
 // while it runs, so a folder that changed under the walk is read again. Every
 // other caller refuses a tree that moves: see snapshotScope.live.
 func inventorySource(root string, reuse *directoryListings) (*filesystemInventory, error) {
-	return walkInventory(root, true, true, reuse)
+	return walkInventory(root, true, true, true, reuse)
+}
+
+// inventoryCheckout is the walk one copy, baseline or publication relies on.
+// Its caller decides about the folders it could not read.
+func inventoryCheckout(root string, reuse *directoryListings) (*filesystemInventory, error) {
+	return walkInventory(root, true, false, true, reuse)
 }
 
 var (
@@ -62,7 +71,7 @@ const maxInventoryRounds = 20
 
 const maxInventoryObjects = 1_000_000
 
-func walkInventory(root string, fullMetadata, relist bool, reuse *directoryListings) (*filesystemInventory, error) {
+func walkInventory(root string, fullMetadata, relist, skipUnreadable bool, reuse *directoryListings) (*filesystemInventory, error) {
 	var previous directoryListings
 	if reuse != nil {
 		if inventory := reuse.refresh(root); inventory != nil {
@@ -195,6 +204,14 @@ func walkInventory(root string, fullMetadata, relist bool, reuse *directoryListi
 	nameBytes := 0
 	cacheable := reuse != nil
 	changed := map[string]bool{}
+	unreadable := map[string]error{}
+	unread := func(dir string, err error) bool {
+		if !skipUnreadable || dir == "." || !errors.Is(err, os.ErrPermission) {
+			return false
+		}
+		unreadable[dir] = err
+		return true
+	}
 	rounds := 0
 	var moved error // the last failure that started a round
 	// forget drops a folder's contents, never the folder itself.
@@ -263,6 +280,9 @@ func walkInventory(root string, fullMetadata, relist bool, reuse *directoryListi
 					continue
 				}
 				if err := again(dir, queued); err != nil {
+					if unread(dir, err) {
+						continue
+					}
 					if !inventoryMoved(err) {
 						return nil, err
 					}
@@ -299,6 +319,9 @@ func walkInventory(root string, fullMetadata, relist bool, reuse *directoryListi
 				}
 			}
 			if r.err != nil && !retry {
+				if unread(r.dir, r.err) {
+					continue
+				}
 				return nil, r.err
 			}
 			for _, e := range r.entries {
@@ -317,6 +340,15 @@ func walkInventory(root string, fullMetadata, relist bool, reuse *directoryListi
 			}
 		}
 	}
+	// What was listed before the refusal is not a whole folder either.
+	for _, dir := range slices.Sorted(maps.Keys(unreadable)) {
+		if _, exists := objects[dir]; exists {
+			forget(dir)
+			cacheable = false
+		} else {
+			delete(unreadable, dir)
+		}
+	}
 	// Sort siblings, then visit subtrees, matching WalkDir without comparing
 	// long shared prefixes across the entire repository.
 	for _, entries := range children {
@@ -331,7 +363,7 @@ func walkInventory(root string, fullMetadata, relist bool, reuse *directoryListi
 		}
 	}
 	visit(".")
-	inventory := &filesystemInventory{objects: objects, paths: paths}
+	inventory := &filesystemInventory{objects: objects, paths: paths, unreadable: unreadable}
 	if cacheable {
 		inventory.sorted = slices.Clone(paths)
 		slices.Sort(inventory.sorted)

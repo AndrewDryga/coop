@@ -3,6 +3,8 @@ package cli
 import (
 	"context"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/AndrewDryga/coop/internal/acpctl"
@@ -18,6 +20,67 @@ type syncNotices struct {
 	seen    map[box.HeldFile]bool // held at the previous check
 	told    map[box.HeldFile]bool
 	stopped bool // told that sync as a whole stopped
+	skipped map[string]bool
+}
+
+// without names, once per thread, the folders and files the agent does not
+// get because co:op could not read a folder.
+func (n *syncNotices) without(folders, files []string, unignored func([]box.HeldFile) []box.HeldFile) string {
+	fresh := func(names []string) []string {
+		return slices.DeleteFunc(slices.Clone(names), func(name string) bool { return n.skipped[name] })
+	}
+	folders, files = fresh(folders), fresh(files)
+	if len(folders)+len(files) == 0 {
+		return ""
+	}
+	if n.skipped == nil {
+		n.skipped = map[string]bool{}
+	}
+	for _, name := range slices.Concat(folders, files) {
+		n.skipped[name] = true
+	}
+	list := func(names []string) string {
+		text := "\n"
+		for i, name := range names {
+			if i == maxHeldNames {
+				return text + fmt.Sprintf("\n- and %d more", len(names)-i)
+			}
+			text += "\n- " + acpctl.MarkdownText("“"+ui.SafeInline(name)+"”")
+		}
+		return text
+	}
+	var blocks []string
+	if len(folders) > 0 {
+		blocks = append(blocks, acpctl.ProblemText(acpctl.Problem{
+			Title:  "The agent works without some folders.",
+			Detail: "co:op cannot read these folders, and Git ignores them:",
+		})+list(folders))
+	}
+	if len(files) > 0 {
+		// Build output can fill the list, so files Git does not ignore go first.
+		held := make([]box.HeldFile, len(files))
+		for i, name := range files {
+			held[i].Path = name
+		}
+		first := map[string]bool{}
+		for _, file := range unignored(held) {
+			first[file.Path] = true
+		}
+		slices.SortStableFunc(files, func(a, b string) int {
+			switch {
+			case first[a] == first[b]:
+				return 0
+			case first[a]:
+				return -1
+			}
+			return 1
+		})
+		blocks = append(blocks, acpctl.ProblemText(acpctl.Problem{
+			Title:  "The agent did not get some files.",
+			Detail: "Each of these files has another hard link that co:op cannot find. It may be a hidden file in a folder co:op cannot read:",
+		})+list(files))
+	}
+	return strings.Join(blocks, "\n\n")
 }
 
 // next returns the notice for one check, or "". A file must be held at two
@@ -92,11 +155,16 @@ func (s *editorSession) heldFiles(ctx context.Context, n *syncNotices) string {
 	if owner == nil {
 		return "" // between checkouts: the next one compares every file again
 	}
+	folders, files := owner.SkippedFiles()
+	unignored := func(files []box.HeldFile) []box.HeldFile { return owner.Unignored(ctx, files) }
+	if text := n.without(folders, files, unignored); text != "" {
+		return text // the next check reports the rest
+	}
 	held, stopped := owner.HeldFiles()
 	if held == nil && stopped != nil {
 		return ""
 	}
-	return n.next(held, stopped, func(files []box.HeldFile) []box.HeldFile { return owner.Unignored(ctx, files) })
+	return n.next(held, stopped, unignored)
 }
 
 // watchHeldFiles tells the thread which files stopped syncing. The watcher

@@ -17,6 +17,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/networkstate"
 	"github.com/AndrewDryga/coop/internal/project"
 	"github.com/AndrewDryga/coop/internal/safefile"
+	"github.com/AndrewDryga/coop/internal/ui"
 )
 
 // NewMergeGateCheckout gives ordered merge checks the fork's exact files
@@ -201,6 +202,18 @@ func newWorkerCheckout(cfg *config.Config, spec RunSpec, head, onto string, work
 	g.fork, g.identity, g.preview = ws, id, !isolated
 	g.withheld, g.private, g.shares = withheld, private, shares
 	shares.dir = g.dir
+	if !editorKind(spec.ActivityKind) { // an editor's thread names them
+		for _, folder := range shares.unreadable {
+			ui.Warn("The box runs without %s. co:op cannot read this folder, and Git ignores it.", ui.SafeInline(folder))
+		}
+		for i, file := range shares.unlinked {
+			if i == 5 {
+				ui.Warn("The box runs without %d more such files.", len(shares.unlinked)-i)
+				break
+			}
+			ui.Warn("The box runs without %s. It has another hard link, which may be a hidden file in a folder co:op cannot read.", ui.SafeInline(file))
+		}
+	}
 	spec.PolicyRepo, spec.Repo, spec.Workdir = ws, g.dir, Workdir(cfg, ws)
 	if worker == nil || worker.reviewKey != "" {
 		for i, rel := range queues {
@@ -263,7 +276,7 @@ func copyAndVerifyCheckout(ctx context.Context, source, dst, head string, queues
 		return err
 	}
 	defer root.Close()
-	shares.paths = slices.Clone(snap.shared)
+	shares.paths, shares.unreadable, shares.unlinked = slices.Clone(snap.shared), snap.unreadable, snap.unlinked
 	key := func(name string) string { return fsfilter.NormalizeName(name, snap.policy.Profile) }
 	skip := map[string]bool{key(forkspace.GenerationMarkerName): true}
 	if modules != pinnedModules {
@@ -273,7 +286,7 @@ func copyAndVerifyCheckout(ctx context.Context, source, dst, head string, queues
 	for rel := range snap.secretPaths() {
 		skip[key(rel)] = true
 	}
-	for _, rel := range private {
+	for _, rel := range slices.Concat(private, snap.unreadable, snap.unlinked) {
 		skip[key(rel)] = true
 	}
 	queue := map[string]bool{}
@@ -554,6 +567,8 @@ func copyCheckLink(root *os.File, name, target string) error {
 type checkShares struct {
 	source, dir string
 	paths       []string
+	unreadable  []string // folders the copy went without
+	unlinked    []string // files it went without (unaccountedLinks)
 	settings    []forkspace.ModuleSetting
 }
 
