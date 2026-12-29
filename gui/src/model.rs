@@ -1206,6 +1206,14 @@ pub fn plain_line(raw: &str) -> String {
     out.trim_end().to_string()
 }
 
+/// `line` for a short view: its first `chars` characters, with an ellipsis when there were more.
+pub fn cut_line(line: String, chars: usize) -> String {
+    match line.char_indices().nth(chars) {
+        Some((at, _)) => format!("{}…", &line[..at]),
+        None => line,
+    }
+}
+
 /// Network and container samples republish the same board every few seconds.
 /// Share the snapshot until a task changes, including while editing simulated data.
 #[derive(Clone, Default)]

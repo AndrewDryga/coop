@@ -7498,6 +7498,14 @@ fn restart_failed(items: &[crate::acp::Item]) -> bool {
     items.iter().rev().take(2).any(|i| matches!(i, crate::acp::Item::Coop(text) if troubles_in(text).is_some_and(|t| t.iter().any(|t| t.next == TroubleNext::Restart))))
 }
 
+/// How much of one line that coop printed a conversation shows. A box writes some of those lines,
+/// at any length; "Copy details" on the notice above copies them whole.
+const PRINTED_CHARS: usize = 400;
+
+fn shown_line(raw: &str) -> String {
+    crate::model::cut_line(crate::model::without_codes(raw), PRINTED_CHARS)
+}
+
 /// The lines coop printed, as a block of code.
 fn printed_lines(lines: Vec<String>) -> Div {
     div()
@@ -7507,7 +7515,7 @@ fn printed_lines(lines: Vec<String>) -> Div {
         .bg(theme::inset())
         .text_color(theme::body())
         .children(lines.into_iter().map(|l| {
-            crate::pieces::mono(l)
+            crate::pieces::mono(shown_line(&l))
                 .type_xs()
                 .line_height(px(theme::LINE_SM)) // looser: code reads line by line
         }))
@@ -8399,7 +8407,7 @@ pub fn said(
                                     let agent = thread.clone();
                                     // A cause coop has no words for is in what it printed: one press shows it.
                                     let lines: Vec<String> = if restart_unexplained(text) {
-                                        thread.log_tail(40).iter().map(|l| crate::model::without_codes(l)).collect()
+                                        thread.log_tail(40)
                                     } else {
                                         Vec::new()
                                     };
@@ -8763,6 +8771,21 @@ fn already_filed(tasks: &[Task], about: &str) -> bool {
     about.len() <= TASK_TITLE_LIMIT
         && !about.contains('\n')
         && tasks.iter().filter(|t| t.more.queue == ".agent/tasks" && t.title == about).take(2).count() == 1
+}
+
+#[cfg(test)]
+mod printed_line_tests {
+    use super::*;
+
+    /// A box can print one line of any length, with terminal codes: a conversation shows its start.
+    #[test]
+    fn a_very_long_printed_line_is_cut() {
+        assert_eq!(shown_line("\u{1b}[31mno space left on device\u{1b}[0m"), "no space left on device");
+        let shown = shown_line(&format!("\u{1b}[1mé{}", "x".repeat(2_000_000)));
+        assert_eq!(shown.chars().count(), PRINTED_CHARS + 1);
+        assert!(shown.starts_with("éx") && shown.ends_with("x…"));
+        assert_eq!(shown_line(&"é".repeat(PRINTED_CHARS)).chars().count(), PRINTED_CHARS);
+    }
 }
 
 #[cfg(test)]

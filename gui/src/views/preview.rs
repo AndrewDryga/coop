@@ -128,10 +128,7 @@ fn last_lines(lines: &[String]) -> Vec<String> {
         .map(|l| plain_line(l).trim().to_string())
         .filter(|l| !l.is_empty())
         .take(OUTPUT_ROWS)
-        .map(|l| match l.char_indices().nth(OUTPUT_CHARS) {
-            Some((at, _)) => format!("{}…", &l[..at]),
-            None => l,
-        })
+        .map(|l| crate::model::cut_line(l, OUTPUT_CHARS))
         .collect();
     said.reverse();
     said
