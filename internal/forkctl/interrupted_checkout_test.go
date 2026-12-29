@@ -59,6 +59,17 @@ func TestInterruptedFastForwardIsNotThePersonsOwnEdit(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// The index alone can hold the person's only copy of a draft.
+	writeTaskFile(t, filepath.Join(repo, "mine.txt"), "staged only\n")
+	git(t, repo, "add", "mine.txt")
+	writeTaskFile(t, filepath.Join(repo, "mine.txt"), "old\n")
+	code, err = c.ForkMerge([]string{"perf", "--yes"})
+	text = requireBlock(t, code, err, ExitCheckoutChanged).Error()
+	if strings.Contains(text, "reset --hard") || !strings.Contains(text, "staged") || forkspace.GitOut(repo, "show", ":mine.txt") != "staged only" {
+		t.Fatalf("recovery would lose the staged draft: %s", text)
+	}
+	git(t, repo, "reset", "-q", "--", "mine.txt")
+
 	// An edit that is not the fork's, in a tracked file or at a path the fork adds, is named first.
 	writeTaskFile(t, filepath.Join(repo, "mine.txt"), "my edit\n")
 	writeTaskFile(t, filepath.Join(repo, "perf.txt"), "my notes\n")

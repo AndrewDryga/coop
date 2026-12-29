@@ -88,7 +88,14 @@ func interruptedCheckoutRefusal(repo string) *ui.UsageError {
 					[2]string{"If none does, remove the lock Git left:", ui.ShellLine([]string{"rm", lock})})
 			}
 		}
-		steps = append(steps, [2]string{"Then finish the merge:", "coop fork merge " + name})
+		// The working files tell us nothing about a draft held only
+		// in the index. Never advise discarding it on an uncertain read.
+		if forkspace.GitRun(repo, "diff", "--cached", "--quiet", "--no-ext-diff", move.From, "--") != nil {
+			cause += "\nThe index may hold staged work that appears in none of these files. Keep a copy of that work before continuing."
+			steps = [][2]string{{"Check the staged changes:", "git diff --cached"}}
+		} else {
+			steps = append(steps, [2]string{"Then finish the merge:", "coop fork merge " + name})
+		}
 		refusal := ui.CommandFailed("An interrupted merge left files in your project", cause, append(rows, steps...)...)
 		refusal.ExitCode = ExitCheckoutChanged
 		return refusal
