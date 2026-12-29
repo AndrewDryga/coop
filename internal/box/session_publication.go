@@ -313,7 +313,6 @@ func (e *sourceEdits) prepareSession(ctx context.Context, initial, declined stri
 				return p, ErrHostFilesChanged
 			}
 			src, ok := readWorkingSource(e.roots[1], name, review)
-			base := e.Common[name]
 			if !ok {
 				if !e.sameLargeSource(name) {
 					if hardLinked(e.roots[1], name) {
@@ -327,7 +326,7 @@ func (e *sourceEdits) prepareSession(ctx context.Context, initial, declined stri
 			if !src.exists && skipped[key] {
 				continue
 			}
-			if !src.matches(base.Sum, base.Mode) {
+			if !e.untouched(name, src) {
 				names[name], paths[key] = []string{name}, name
 			}
 		}

@@ -243,6 +243,9 @@ type saveRecord struct {
 	// Never infer ownership from Common. An edit from the host can also
 	// advance the last shared version.
 	Original map[string]sourceVersion
+	// The private copies of files that sync cannot read in the project, such
+	// as one with another hard link, as they were made. See untouched.
+	Unshared map[string]sourceVersion `json:",omitempty"`
 	Outside  map[string]bool
 	// The last version of a file received from the project folder, then the
 	// ones the session's own saves made of it there. See ownersPart.
@@ -299,6 +302,7 @@ func (e *sourceEdits) close() {
 
 func (e *sourceEdits) save() error {
 	e.folded = nil // every change to Common ends here
+	maps.DeleteFunc(e.Unshared, func(name string, _ sourceVersion) bool { return e.Common[name].Sum != "" })
 	e.skipped.mu.Lock()
 	e.Stranded = maps.Clone(e.skipped.stranded)
 	e.skipped.mu.Unlock()
@@ -609,6 +613,28 @@ func openSourceBaseline(ctx context.Context, host, work, stage string, views, pr
 		}
 		a, ok := read(e.roots[0], name)
 		if !ok {
+			var made sourceVersion
+			if previous == nil {
+				// The copy is as it was made only while it is still the project's file.
+				if b, ok := read(e.roots[1], name); ok && b.exists {
+					if was := linkedSource(e.roots[0], name); b.matches(was.Sum, was.Mode) {
+						made = was
+					}
+				}
+			} else if previous.Roots == e.Roots {
+				made = previous.Common[previous.sharedName(name)]
+				if made.Sum == "" {
+					made = previous.Unshared[name]
+				}
+			}
+			if made.Sum != "" {
+				mu.Lock()
+				defer mu.Unlock()
+				if e.Unshared == nil {
+					e.Unshared = map[string]sourceVersion{}
+				}
+				e.Unshared[name] = made
+			}
 			return nil
 		}
 		b, ok := read(e.roots[1], name)
@@ -632,6 +658,32 @@ func openSourceBaseline(ctx context.Context, host, work, stage string, views, pr
 		return nil, err
 	}
 	return e, nil
+}
+
+// untouched reports whether the session left its copy of a file as it was
+// last shared, or as it was made when sync cannot read the project's file.
+func (e *sourceEdits) untouched(name string, file hostFileState) bool {
+	common, made := e.Common[e.sharedName(name)], e.Unshared[name]
+	return file.matches(common.Sum, common.Mode) || common.Sum == "" && file.exists && file.matches(made.Sum, made.Mode)
+}
+
+// linkedSource is the version of a file that has more than one name, which
+// every other reader here refuses. It is for comparison only.
+func linkedSource(root *os.File, name string) sourceVersion {
+	file, err := safefile.OpenRegular(root, name)
+	if err != nil {
+		return sourceVersion{}
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil || info.Size() > sourceFileBudget {
+		return sourceVersion{}
+	}
+	hash := sha256.New()
+	if n, err := io.Copy(hash, io.LimitReader(file, info.Size()+1)); err != nil || n != info.Size() {
+		return sourceVersion{}
+	}
+	return sourceVersion{hex.EncodeToString(hash.Sum(nil)), info.Mode().Perm()}
 }
 
 // Approval reviews need the actual bytes. Never accept an oversized

@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -301,5 +302,86 @@ func TestEditorRefusesOtherUnreadableFolders(t *testing.T) {
 				t.Fatalf("opened without a folder that can hold project files: %v", err)
 			}
 		})
+	}
+}
+
+// Sync carries no file with two names, but its private copy is no change of
+// the session's and must not hold up the session's commits.
+func TestEditorPublishesBesideTwoNamesOfOneFile(t *testing.T) {
+	cfg, rt, spec := editorFixture(t)
+	ctx, host := t.Context(), spec.Repo
+	putHostFile(t, host, "src/twice", "one file", 0644)
+	linkFile(t, host, "src/twice", "twice")
+	key := ""
+	for round, body := range []string{"first", "second", "third"} {
+		e, err := OpenEditorCheckout(cfg, rt, spec, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		key = e.Key()
+		work := e.Workspace()
+		putHostFile(t, work, "source", body, 0644)
+		awaitSource(t, host, "source", body)
+		localFixtureGit(t, work, "commit", "-qm", body, "--only", "source")
+		if round == 1 { // the owner's own edit is no reason to hold the commit either
+			putHostFile(t, host, "twice", "edited", 0644)
+		}
+		g, err := e.Stop(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := g.PublishSession(ctx); err != nil {
+			t.Fatalf("round %d: %v", round, err)
+		}
+		if err := g.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if got := localFixtureGit(t, host, "show", "HEAD:source"); got != body {
+			t.Fatalf("round %d published %q", round, got)
+		}
+	}
+	assertSource(t, host, "src/twice", "edited")
+
+	// A change the agent made to its copy still has no way to the project.
+	e, err := OpenEditorCheckout(cfg, rt, spec, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	putHostFile(t, e.Workspace(), "twice", "from the box", 0644)
+	g, err := e.Stop(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := g.PublishSession(ctx); err == nil || !strings.Contains(err.Error(), "twice") {
+		t.Fatalf("published beside a change it cannot carry: %v", err)
+	}
+	if err := g.Close(); err != nil {
+		t.Fatal(err)
+	}
+	assertSource(t, host, "twice", "edited")
+}
+
+// The first record of such a copy is only good when the copy is still the
+// project's file. One a box already wrote must be reported as its change.
+func TestSourceBaselineRecordsOnlyAnUnchangedCopyOfALinkedFile(t *testing.T) {
+	for _, body := range []string{"one file", "from the box"} {
+		host, work, stage, _ := sourcePair(t)
+		putHostFile(t, host, "src/twice", "one file", 0644)
+		linkFile(t, host, "src/twice", "twice")
+		seedSourcePair(t, host, work, stage)
+		for _, name := range []string{"src/twice", "twice"} {
+			putHostFile(t, work, name, body, 0644)
+		}
+		e, err := openSourceEdits(t.Context(), host, work, hostFilesProject(t.TempDir()), nil, nil, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer e.close()
+		for _, name := range []string{"src/twice", "twice"} {
+			file, ok := readWorkingSource(e.roots[1], name, false)
+			if got := e.untouched(name, file); !ok || got != (body == "one file") {
+				t.Errorf("copy with %q of %s: untouched %v", body, name, got)
+			}
+		}
 	}
 }

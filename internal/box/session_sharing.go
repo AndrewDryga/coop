@@ -241,7 +241,7 @@ func (g *GateCheckout) withholdFiles(ctx context.Context) error {
 			continue
 		}
 		file, ok := readWorkingSource(e.roots[1], name, false)
-		if common := e.Common[e.sharedName(name)]; !ok || !file.matches(common.Sum, common.Mode) {
+		if !ok || !e.untouched(name, file) {
 			s.withheld[name] = true
 		}
 	}

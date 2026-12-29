@@ -112,6 +112,11 @@ points to the offered commit. Nothing else removes a record with offers:
   the person's commit must also hold the whole version it received (see
   Traps). A partly committed edit stays theirs.
   A security review found the first version dropped it for every path.
+- `Unshared` holds the private copy of a file sync cannot read in the
+  project, such as one with a second name, as it was made. The first record
+  needs the copy to equal the project's file. `Common` has no
+  entry for it, so without this record the copy would look like the
+  session's own new file and hold back every publication.
 - Pending completion requests name a private commit (`Head`). The journal
   maps each replaced commit to its replacement, and `retargetTasks`
   rewrites the requests. Without that `FinishSessionCompletion` calls the
