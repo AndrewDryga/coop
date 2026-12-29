@@ -39,6 +39,22 @@ func (e *sourceEdits) sharedName(name string) string {
 	return shared
 }
 
+// refold keeps the index of a large project after a save instead of
+// folding every name again for the next new file.
+func (e *sourceEdits) refold(names []string) {
+	if e.folded == nil {
+		return
+	}
+	for _, name := range names {
+		key := fsfilter.NormalizeName(name, e.authority.profile)
+		if e.Common[name].Sum != "" {
+			e.folded[key] = name
+		} else if e.folded[key] == name {
+			delete(e.folded, key)
+		}
+	}
+}
+
 // sameEntry reports whether both names open one entry, or neither does.
 func sameEntry(root *os.File, a, b string) bool {
 	return sameEntryType(root, a, b, unix.S_IFREG)

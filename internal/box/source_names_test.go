@@ -295,3 +295,29 @@ func TestSourceNamesNeedOneEntry(t *testing.T) {
 		t.Fatalf("joined two files: %q", got)
 	}
 }
+
+// The index kept across saves must equal one built from the saved names.
+func TestSourceNameIndexFollowsSaves(t *testing.T) {
+	host, work, stage, _ := sourcePair(t)
+	e := seedSourcePair(t, host, work, stage)
+	e.authority.profile.Fold = true
+	e.editor, e.conflicts = true, map[string]bool{}
+	w := sourceWatch{edits: e, last: e.first, pending: map[string]bool{}}
+	e.sharedName("unknown")
+	for _, step := range []func(){
+		func() { putHostFile(t, host, "Added/One", "1", 0644); putHostFile(t, work, "two", "2", 0644) },
+		func() { _ = os.Remove(filepath.Join(work, "source")); _ = os.Remove(filepath.Join(host, "two")) },
+		func() { putHostFile(t, work, "source", "again", 0644) },
+	} {
+		step()
+		if err := w.exchange(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		kept := e.folded
+		e.folded = nil
+		e.sharedName("unknown")
+		if len(kept) == 0 || !reflect.DeepEqual(kept, e.folded) {
+			t.Fatalf("kept index %v, want %v", kept, e.folded)
+		}
+	}
+}

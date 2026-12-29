@@ -814,7 +814,7 @@ func (e *sourceEdits) reconcileAt(ctx context.Context, names []string, observed 
 		if err != nil && err != errHostFileSuperseded {
 			// Keep the files this batch already moved. A later save to one
 			// of them would otherwise look like a change on both sides.
-			return result, errors.Join(err, e.saveVersions(next, outside))
+			return result, errors.Join(err, e.saveVersions(next, outside, names))
 		}
 		next[name] = sourceVersion{from.sha256, from.mode}
 		if !from.exists {
@@ -829,23 +829,26 @@ func (e *sourceEdits) reconcileAt(ctx context.Context, names []string, observed 
 		if err == errHostFileSuperseded {
 			// The endpoints already differ again. A later interruption
 			// cannot recover this base by looking for identical files.
-			if err := e.saveVersions(next, outside); err != nil {
+			if err := e.saveVersions(next, outside, names); err != nil {
 				return result, err
 			}
 			next, outside = maps.Clone(next), maps.Clone(outside)
 		}
 	}
-	return result, e.saveVersions(next, outside)
+	return result, e.saveVersions(next, outside, names)
 }
 
-func (e *sourceEdits) saveVersions(next map[string]sourceVersion, outside map[string]bool) error {
+// Common and next may differ only at names.
+func (e *sourceEdits) saveVersions(next map[string]sourceVersion, outside map[string]bool, names []string) error {
 	if e.respelled || !maps.Equal(next, e.Common) {
-		old, prior := e.Common, e.Outside
+		old, prior, folded := e.Common, e.Outside, e.folded
 		e.Common, e.Outside = next, outside
 		if err := e.save(); err != nil {
 			e.Common, e.Outside = old, prior
 			return err
 		}
+		e.folded = folded
+		e.refold(names)
 		e.respelled = false
 	}
 	return nil

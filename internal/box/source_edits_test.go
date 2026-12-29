@@ -3,6 +3,7 @@ package box
 import (
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -12,6 +13,8 @@ import (
 	"time"
 
 	"github.com/AndrewDryga/coop/internal/forkspace"
+	"github.com/AndrewDryga/coop/internal/fsfilter"
+	"github.com/AndrewDryga/coop/internal/safefile"
 	"github.com/AndrewDryga/coop/internal/testutil/gitrepo"
 )
 
@@ -519,6 +522,44 @@ func openSourceEdits(ctx context.Context, host, work, stage string, views, priva
 
 func (e *sourceEdits) reconcile(ctx context.Context, names []string) (sourceChanges, error) {
 	return e.reconcileAt(ctx, names, e.Git)
+}
+
+// A new file needs the spelling index of every shared name.
+func BenchmarkExchangeNewFile(b *testing.B) {
+	for _, files := range []int{20000, 200000} {
+		b.Run(fmt.Sprint(files), func(b *testing.B) {
+			e := &sourceEdits{authority: sourcePolicy{profile: fsfilter.Profile{Fold: true, Normalize: true}}}
+			var err error
+			if e.stage, err = safefile.OpenRoot(b.TempDir()); err != nil {
+				b.Fatal(err)
+			}
+			defer e.stage.Close()
+			e.Common = make(map[string]sourceVersion, files)
+			for i := range files {
+				e.Common[fmt.Sprintf("packages/Component%d/src/Index.tsx", i)] = sourceVersion{"sum", 0644}
+			}
+			e.Original = maps.Clone(e.Common)
+			var names, saves time.Duration
+			for i := 0; b.Loop(); i++ {
+				name := fmt.Sprintf("new%d", i)
+				start := time.Now()
+				e.sharedName(name) // reconcileAt
+				names += time.Since(start)
+				next := maps.Clone(e.Common)
+				next[name] = sourceVersion{"new", 0644}
+				start = time.Now()
+				if err := e.saveVersions(next, nil, []string{name}); err != nil {
+					b.Fatal(err)
+				}
+				saves += time.Since(start)
+				start = time.Now()
+				e.sharedName("Other" + name) // the exchange that recorded it
+				names += time.Since(start)
+			}
+			b.ReportMetric(float64(names.Milliseconds())/float64(b.N), "names-ms/op")
+			b.ReportMetric(float64(saves.Milliseconds())/float64(b.N), "save-ms/op")
+		})
+	}
 }
 
 func TestEditorLiveSaveCadence(t *testing.T) {
