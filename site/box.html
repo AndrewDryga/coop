@@ -214,12 +214,12 @@ Rechecking that tree reuses its downloads. These caches can grow until you remov
 The Dockerfile <code>coop init</code> writes keeps Go modules, NuGet packages, Cargo&#39;s crates, Gradle&#39;s and Maven&#39;s
 downloads and the gems <code>bundle install</code> adds in this volume. Without it they would go to a folder that each run
 starts without.</p>
-<p>On <a href="install.html#container-runtimes">Apple Container</a>, one box of a project at a time uses the Cargo crates
-and Go modules in this cache. Each box there is its own virtual machine and does not see another&#39;s file
-locks, so two that download at once could damage the shared copy. A box that starts while another has
-them downloads its own, and co:op removes those when the box ends. The launch output says so. That box needs
-access to the registries. If it is offline, it has only the crates and modules that the project itself
-holds, such as a <code>vendor</code> folder.</p>
+<p>On <a href="install.html#container-runtimes">Apple Container</a>, one box of a project at a time uses the downloads of
+Bundler, Cargo, Go modules, Gradle, Maven, NuGet, pnpm and uv in this cache. Each box there is its own
+virtual machine and does not see another&#39;s file locks, which these tools rely on, so two that download at
+once could damage the shared copy. A box that starts while another has them downloads its own, and co:op
+removes those when the box ends. The launch output says so. That box needs access to the registries. If it
+is offline, it has only the packages that the project itself holds, such as a <code>vendor</code> folder.</p>
 <p>Claude&#39;s MCP logs in <code>~/.cache/claude-cli-nodejs</code>
 are not in the volume: each run starts with an empty log folder.</p>
 <p>co:op labels each cache volume with its project&#39;s folder. Once a day, co:op checks those folders.

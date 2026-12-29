@@ -82,6 +82,7 @@ card is still TRUE; only reading it against its `sources` does that.
 - [box-home-nested-mounts](box-home-nested-mounts.md) — avoid bind targets that make Docker create missing application-owned home parents as root
 - [hidden-tracked-files-and-git](hidden-tracked-files-and-git.md) — a hidden file that Git tracks breaks worktree Git checks in the box (exit 128 under eBPF protection); every launch lists those paths in the agent's instructions with pathspec-scoped commands
 - [box-private-folders](box-private-folders.md) — box.private volumes are per checkout, chowned by a root helper, mounted after secret protection plans its mounts, and refused on hidden folders under both backends
+- [shared-cache-locks](shared-cache-locks.md) — which package tools keep two writers of a shared ~/.cache apart with file locks, which Apple Container boxes do not see across VMs, and which with atomic renames; evidence per tool for box.lockedDownloads
 - [claude-first-run-answers](claude-first-run-answers.md) — Claude drops the bypass acceptance from .claude.json on its first start and never knew a new fork's folder, so co:op refills both before every launch and into the project's settings fallback
 - [box-entrypoint-descendant-handoff](box-entrypoint-descendant-handoff.md) — supervised loop/review boxes authenticate forwarder exemptions and hand off live detached jobs
 - [box-orphans-survive-pdeathsig](box-orphans-survive-pdeathsig.md) — Pdeathsig is not inherited across fork, so a forking worker orphans into the box and holds it open for the whole drain

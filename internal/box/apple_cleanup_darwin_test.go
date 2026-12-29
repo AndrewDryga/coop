@@ -197,7 +197,7 @@ func appleListing(t *testing.T) (runtime.Runtime, string) {
 }
 
 // A lock one Apple Container box takes is not seen by another, so one box at a time has the project's
-// shared Cargo and Go downloads, and a second one gets its own. Docker's boxes always share them.
+// shared downloads of the tools that need one, and a second one gets its own. Docker's boxes always share them.
 func TestAppleBoxesDoNotShareDownloadsAtOnce(t *testing.T) {
 	cfg := &config.Config{ConfigDir: t.TempDir(), HomeInBox: "/home/node", Egress: "open"}
 	rt, list := appleListing(t)
@@ -222,7 +222,7 @@ func TestAppleBoxesDoNotShareDownloadsAtOnce(t *testing.T) {
 		}
 		return mounts, args, release
 	}
-	shared, own := []string{""}, []string{"", "/cargo", "/go-mod"}
+	shared, own := []string{""}, []string{"", "/bundle", "/cargo", "/go-mod", "/gradle", "/maven", "/nuget", "/pnpm", "/uv"}
 	check := func(when string, got, want []string) {
 		t.Helper()
 		if !reflect.DeepEqual(got, want) {

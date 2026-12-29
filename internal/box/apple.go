@@ -102,7 +102,17 @@ func projectCacheName(root string) string {
 // apart, with the name a launch shows for each. Docker's boxes share one kernel, so the locks work
 // there. Each Apple Container box is its own VM, where another box's lock is not seen: two downloads at
 // once could damage Cargo's registry, and Go deletes a module that another box is still unpacking.
-var lockedDownloads = []struct{ dir, name string }{{"cargo", "Cargo"}, {"go-mod", "Go"}}
+// .agent/kb/shared-cache-locks.md has the evidence for each, and for the tools left out.
+var lockedDownloads = []struct{ dir, name string }{
+	{"bundle", "Bundler"},
+	{"cargo", "Cargo"},
+	{"go-mod", "Go"},
+	{"gradle", "Gradle"},
+	{"maven", "Maven"},
+	{"nuget", "NuGet"},
+	{"pnpm", "pnpm"},
+	{"uv", "uv"},
+}
 
 // appleDownloadsLabel marks the box that has a cache's shared lockedDownloads; its value is the cache.
 const appleDownloadsLabel = "coop.apple.downloads"

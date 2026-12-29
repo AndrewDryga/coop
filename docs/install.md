@@ -63,7 +63,7 @@ coop codex
 
 The first setup builds co:op's Linux kernel and image, then checks filtered HTTPS access. Sign in to your
 agent as usual. Each run gets a private VM. The Mac keeps the credentials and handles task
-requests. Concurrent boxes share a project cache, except Cargo's crates and Go's modules, which
+requests. Concurrent boxes share a project cache, except the downloads of some tools, such as Cargo and Go, which
 [one box at a time uses](box.md#the-projects-cache-volume). Each checkout has its own
 private folders. Apple stores both under `apple-cache` in co:op's local state folder.
 See [Apple networking](networking.md#apple-container) for the supported rules.

@@ -99,7 +99,7 @@ private folder is shared again.
 
 **The shared cache on Apple.** `flock` does not cross Apple Container's VMs (tested on an M1, CLI 1.8.0),
 while Docker's boxes share one kernel and it works. So on Apple alone one box at a time has the project's
-`~/.cache/cargo` and `~/.cache/go-mod` (`lockedDownloads`). `leaseAppleDownloads` holds a host `flock`
+downloads of the tools that need such locks (`lockedDownloads`; evidence in shared-cache-locks.md). `leaseAppleDownloads` holds a host `flock`
 beside the cache folder for the whole run. A run that cannot get it mounts empty folders of its own there
 (`cachePrivate`). The lock ends with co:op, but a killed co:op can leave its VM writing, so the holder's
 box carries `coop.apple.downloads=<cache>` and a running box with that label counts as the holder.
@@ -107,9 +107,7 @@ One run has one box that mounts the cache: services, brokers and the host bridge
 editor box is a run of its own, so it takes or misses the lease when it starts, not when it is used.
 Go makes module folders read-only: `removeReadOnlyTree` removes them. A lease that cannot be judged (no lock, no listing) gives the run its
 own folders instead of stopping it. The launch names only tools whose folder in the shared cache holds
-something (`usedDownloads`): that needs no knowledge of the image. Before
-adding a tool's downloads to the shared cache, check how the tool keeps two writers apart. An `flock`
-one belongs in `lockedDownloads`.
+something (`usedDownloads`): that needs no knowledge of the image.
 
 On Apple those folders are not volumes, so nothing lists them by label. co:op writes the checkout beside
 each one (`.<folder>.checkout`, `recordAppleOwner`), where no box can reach it, and
