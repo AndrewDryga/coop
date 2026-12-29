@@ -27,23 +27,36 @@ func interruptedCheckoutRefusal(repo string) *ui.UsageError {
 			continue
 		}
 		files, err := interruptedCheckoutFiles(repo, move)
-		if err == nil && len(files.merged) == 0 {
+		// Git may have written only files the fork adds, which it does not track yet.
+		written := files.merged
+		if len(written) == 0 {
+			written = files.added
+		}
+		if err == nil && len(written) == 0 {
 			if refusal := interruptedPointersRefusal(repo, name, move); refusal != nil {
 				return refusal
 			}
 		}
-		if err != nil || len(files.merged) == 0 {
+		if err != nil || len(written) == 0 {
 			continue
 		}
-		cause := "co:op was interrupted while it merged fork " + name + ". These files already hold the fork's version: " + fileList(files.merged) +
+		cause := "co:op was interrupted while it merged fork " + name + ". These files already hold the fork's version: " + fileList(written) +
 			". Committing or stashing them would split the fork's work."
 		var untracked []string // files to remove
 		finishing, replaced := "finishing the merge", slices.Concat(files.other, files.untracked)
 		steps := [][2]string{{"Finish updating the files:", "git reset --hard " + move.To}}
 		if forkspace.GitRun(forkspace.Workspace(repo, name), "merge-base", "--is-ancestor", move.To, "refs/heads/"+name) != nil {
-			cause = "co:op was interrupted while it merged fork " + name + ". These files hold a version the fork has since replaced: " + fileList(files.merged) + "."
+			cause = "co:op was interrupted while it merged fork " + name + "."
+			if len(files.merged) > 0 {
+				cause += " These files hold a version the fork has since replaced: " + fileList(files.merged) + "."
+			} else {
+				cause += " The fork has since replaced what it merged."
+			}
 			finishing, replaced = "putting your branch's files back", files.other
-			steps[0] = [2]string{"Put your branch's files back:", "git reset --hard HEAD"}
+			steps = nil
+			if len(files.merged)+len(files.other) > 0 {
+				steps = [][2]string{{"Put your branch's files back:", "git reset --hard HEAD"}}
+			}
 			untracked = files.added
 			if len(untracked) > 0 {
 				// First, while .gitattributes is as it was when these files were compared.
@@ -147,7 +160,7 @@ func interruptedCheckoutFiles(repo string, move forkspace.MergeCheckout) (files 
 			files.other = append(files.other, path)
 		}
 	}
-	if err != nil || len(files.merged) == 0 {
+	if err != nil {
 		return interruptedFiles{}, err
 	}
 	added := untrackedCollisions(repo, move.To, true)

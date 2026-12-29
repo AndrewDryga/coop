@@ -11,6 +11,7 @@ import (
 
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/forkspace"
+	"github.com/AndrewDryga/coop/internal/ui"
 )
 
 // Git killed during a merge's fast-forward leaves some of the fork's files on the old commit. The next
@@ -287,6 +288,97 @@ func TestInterruptedMergeCleanupRemovesOnlyTheMergesFiles(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Git can be killed when it has written only files the fork adds. The next merge still says that co:op
+// wrote them, and its commands lead to a finished merge.
+func TestInterruptedMergeThatWroteOnlyNewFiles(t *testing.T) {
+	setup := func(t *testing.T) (repo, ws string, c *Control) {
+		t.Helper()
+		repo = initRepo(t)
+		writeTaskFile(t, filepath.Join(repo, "z.txt"), "old\n")
+		git(t, repo, "add", "-A")
+		git(t, repo, "commit", "-qm", "files")
+		ws = setupMergeFork(t, repo, "perf")
+		writeTaskFile(t, filepath.Join(ws, "new/a.txt"), "new\n")
+		writeTaskFile(t, filepath.Join(ws, "z.txt"), "first version\n")
+		git(t, ws, "add", "-A")
+		git(t, ws, "commit", "-qm", "change")
+		from, to := forkspace.GitOut(repo, "rev-parse", "HEAD"), forkspace.GitOut(ws, "rev-parse", "HEAD")
+		git(t, repo, "fetch", "-q", ws, "refs/heads/perf:refs/heads/review/perf")
+		if err := forkspace.WriteMergeCheckout(repo, "perf", forkspace.MergeCheckout{From: from, To: to}); err != nil {
+			t.Fatal(err)
+		}
+		writeTaskFile(t, filepath.Join(repo, "new/a.txt"), "new\n")
+		return repo, ws, &Control{cfg: &config.Config{RepoOverride: repo, ConfigDir: t.TempDir()}}
+	}
+	refuse := func(t *testing.T, c *Control) *ui.UsageError {
+		t.Helper()
+		code, err := c.ForkMerge([]string{"perf", "--yes"})
+		block := requireBlock(t, code, err, ExitCheckoutChanged)
+		if text := block.Error(); block.Headline != "An interrupted merge left files in your project" || !strings.Contains(text, `"new/a.txt"`) {
+			t.Fatalf("the refusal does not say that co:op wrote new/a.txt: %s", text)
+		}
+		return block
+	}
+	run := func(t *testing.T, repo, command string) {
+		t.Helper()
+		shell := exec.Command("sh", "-c", command)
+		shell.Dir = repo
+		if out, err := shell.CombinedOutput(); err != nil {
+			t.Fatalf("%s: %v: %s", command, err, out)
+		}
+	}
+	finish := func(t *testing.T, repo, ws string, c *Control) {
+		t.Helper()
+		head := forkspace.GitOut(ws, "rev-parse", "HEAD")
+		if code, err := c.ForkMerge([]string{"perf", "--yes"}); code != 0 || err != nil {
+			t.Fatalf("merge = (%d, %v)", code, err)
+		}
+		if forkspace.GitOut(repo, "rev-parse", "HEAD") != head || gitDirty(repo) {
+			t.Fatal("the merge did not leave the project on the fork's commit")
+		}
+	}
+
+	t.Run("the fork is unchanged", func(t *testing.T) {
+		repo, ws, c := setup(t)
+		refuse(t, c)
+		run(t, repo, refusedCommands(t, c, "git reset")[0])
+		finish(t, repo, ws, c)
+	})
+	t.Run("the fork replaced the commit", func(t *testing.T) {
+		repo, ws, c := setup(t)
+		git(t, ws, "reset", "-q", "--soft", "HEAD~1")
+		git(t, ws, "commit", "-qm", "another")
+		if text := refuse(t, c).Error(); strings.Contains(text, "git reset") {
+			t.Errorf("no tracked file changed, and the refusal resets them: %s", text)
+		}
+		command := refusedCommands(t, c, " apply ")[0]
+		run(t, repo, command)
+		finish(t, repo, ws, c)
+	})
+	t.Run("the person changed another file", func(t *testing.T) {
+		repo, ws, c := setup(t)
+		git(t, ws, "commit", "-q", "--amend", "-m", "another")
+		writeTaskFile(t, filepath.Join(repo, "z.txt"), "mine\n")
+		if text := refuse(t, c).Error(); !strings.Contains(text, `replaces them: "z.txt"`) || !strings.Contains(text, "Copy what you need") {
+			t.Errorf("the refusal does not name the person's file: %s", text)
+		}
+	})
+	t.Run("the file is the person's own", func(t *testing.T) {
+		repo, _, c := setup(t)
+		mine := filepath.Join(repo, "new/a.txt")
+		writeTaskFile(t, mine, "mine\n")
+		var code int
+		var err error
+		said := captureStderr(t, func() { code, err = c.ForkMerge([]string{"perf", "--yes"}) })
+		if err != nil {
+			said += err.Error()
+		}
+		if code == 0 || strings.Contains(said, "interrupted") || !strings.Contains(said, "already has as untracked files") || readLanded(t, mine) != "mine\n" {
+			t.Errorf("merge = (%d, %v): %s", code, err, said)
+		}
+	})
 }
 
 // With too many added files for one command, the refusal gives the command that lists them.
