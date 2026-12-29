@@ -966,7 +966,7 @@ fn args() -> Args {
 /// `every_step_the_code_reads_is_known` holds this list to the code that reads the steps.
 const TASK_STEPS: &[&str] = &[
     "group", "plan", "screens", "seen", "seen-half", "visit-seen", "screen", "send-note", "close-viewer",
-    "show-seen", "pick-screens", "feed-scroll", "rail-scroll", "accounts-scroll", "days", "done", "stacked", "down", "pan",
+    "show-seen", "pick-screens", "feed-scroll", "rail-scroll", "accounts-scroll", "days", "done", "stacked", "down", "pan", "rows", "unfold",
     "zoom", "backlog", "release", "releases", "picker", "consoles", "consoles-failed", "work", "work-list", "uncommitted", "console", "discard",
     "merge", "said-files", "dock", "start", "agent", "pick", "stack", "thread", "queue", "queue-stop", "queue-edit", "queue-now",
     "chat", "guide", "diagnostics", "users", "boxes-open", "record", "viewed", "fold", "span", "review", "problem",
@@ -1709,6 +1709,12 @@ fn main() {
                             ("group", "label") => shell.task_group = model::TaskGroup::Label,
                             ("group", "timeline") => shell.task_group = model::TaskGroup::Timeline,
                             ("group", "screens") => shell.task_group = model::TaskGroup::Screens,
+                            // "rows=label": how the Timeline groups its rows. "unfold=<name>": opens that group's row.
+                            ("rows", by) => {
+                                let found = model::TaskGroup::GROUPINGS.into_iter().find(|g| g.1.eq_ignore_ascii_case(by));
+                                shell.timeline_by = found.map_or(shell.timeline_by, |g| g.0)
+                            }
+                            ("unfold", name) => drop(shell.timeline_open.insert(name.to_string())),
                             // "screens=<dir>": each folder in it, with a title.txt and a screenshots/ folder,
                             // becomes the pictures of a finished task, newest task first.
                             ("screens", dir) => {

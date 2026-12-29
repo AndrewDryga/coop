@@ -47,6 +47,7 @@ enum Kind {
     Plan { order: usize, held: bool, led: bool },
 }
 
+#[derive(Clone, Copy)]
 struct Item<'a> {
     p: &'a Project,
     t: &'a Task,
@@ -67,6 +68,77 @@ enum Line<'a> {
     /// The rest of a project, by what they wait for.
     Group(&'static str, usize),
     Task(Item<'a>),
+    /// A state, a fork or a label, when the chart is grouped by one: all its tasks on one row.
+    Set(Set<'a>),
+}
+
+/// One group of a chart grouped by state, fork or label. Its row draws every task of the group
+/// on one lane; opened, the tasks follow as rows of their own.
+struct Set<'a> {
+    name: String,
+    open: bool,
+    /// Its tasks the chart draws: started, then queued, then waiting for a person, then done.
+    items: Vec<Item<'a>>,
+    /// How many of its tasks are done, and how many it has, whatever time the chart shows.
+    done: usize,
+    total: usize,
+}
+
+/// The width of the slot that stands for a group's queued tasks.
+const SET_SLOT: f32 = 68.;
+const NO_LABEL: &str = "No label";
+const NO_FORK: &str = "No fork";
+
+/// The groups a task is in under a grouping, each with its place among the groups: states in
+/// the board's order, labels and forks by name, and the tasks with neither last.
+fn set_names(by: TaskGroup, t: &Task) -> Vec<(usize, String)> {
+    match by {
+        TaskGroup::Label if t.more.labels.is_empty() => vec![(usize::MAX, NO_LABEL.into())],
+        TaskGroup::Label => t.more.labels.iter().map(|l| (0, l.clone())).collect(),
+        TaskGroup::Forks => vec![t.fork.as_ref().map_or((usize::MAX, NO_FORK.into()), |f| (0, format!("Fork {f}")))],
+        _ => vec![(t.state.index(), t.state.label().into())],
+    }
+}
+
+/// The rows of a chart grouped by state, fork or label: each group that has a task to draw, and
+/// under an open group its tasks, the done ones under their own heading. `pool` holds the tasks
+/// the chart draws and `shown` every task the filters leave, which a group's progress counts.
+fn sets<'a>(by: TaskGroup, pool: Vec<Item<'a>>, shown: &[(&Project, &Task)], open: &HashSet<String>) -> Vec<Line<'a>> {
+    let mut groups: std::collections::BTreeMap<(usize, String), Set> = std::collections::BTreeMap::new();
+    for it in pool {
+        for key in set_names(by, it.t) {
+            let name = key.1.clone();
+            groups.entry(key).or_insert_with(|| Set { open: open.contains(&name), name, items: Vec::new(), done: 0, total: 0 }).items.push(it);
+        }
+    }
+    for (_, t) in shown.iter().filter(|(_, t)| !t.more.backlog) {
+        for key in set_names(by, t) {
+            if let Some(set) = groups.get_mut(&key) {
+                set.total += 1;
+                set.done += usize::from(t.state == TaskState::Done);
+            }
+        }
+    }
+    let rank = |kind: Kind| match kind {
+        Kind::Open => 0,
+        Kind::Plan { .. } => 1,
+        Kind::Blocked => 2,
+        Kind::Done => 3,
+    };
+    let mut lines = Vec::new();
+    for (_, mut set) in groups {
+        // Each project's tasks came in the chart's order; the done ones of several projects mix by date.
+        set.items.sort_by(|a, b| rank(a.kind).cmp(&rank(b.kind)).then_with(|| if a.kind == Kind::Done { newest_done_first(a, b) } else { std::cmp::Ordering::Equal }));
+        let rows: Vec<Item> = if set.open { set.items.clone() } else { Vec::new() };
+        let (open, done): (Vec<Item>, Vec<Item>) = rows.into_iter().partition(|i| i.kind != Kind::Done);
+        lines.push(Line::Set(set));
+        // A group of done tasks alone needs no heading to say so.
+        let heading = (!open.is_empty() && !done.is_empty()).then(|| Line::Group(TaskState::Done.label(), done.len()));
+        lines.extend(open.into_iter().map(Line::Task));
+        lines.extend(heading);
+        lines.extend(done.into_iter().map(Line::Task));
+    }
+    lines
 }
 
 /// About how wide a release label is: the tag, and "+N" when it stands for N more.
@@ -418,6 +490,13 @@ impl Shell {
         self.run_quiet(dir, argv, done, cx);
     }
 
+    /// Opens a folded group's row of the grouped chart, or folds an open one.
+    pub(crate) fn timeline_fold(&mut self, name: &str) {
+        if !self.timeline_open.remove(name) {
+            self.timeline_open.insert(name.to_string());
+        }
+    }
+
     /// Option with Up or Down on a queued timeline row: the task goes just before the queued
     /// task above it, or just after the one below, as a drop on that row does. False when the
     /// arrows are on no queued timeline row.
@@ -449,7 +528,9 @@ impl Shell {
 
     /// Control-Return on a timeline row opens its menu. False when the arrows are on no row.
     pub(crate) fn timeline_row_menu(&mut self, cx: &mut Context<Self>) -> bool {
-        let on_row = self.steps.borrow().iter().any(|(step, list, _)| list == TIMELINE_LIST && Some(step) == self.board_cursor.as_ref());
+        // A group's row has no menu: only a task's row draws one.
+        let on_task = matches!(self.board_cursor, Some(ListStep::Task(..)));
+        let on_row = on_task && self.steps.borrow().iter().any(|(step, list, _)| list == TIMELINE_LIST && Some(step) == self.board_cursor.as_ref());
         if on_row {
             self.run_menu = Some(ROW_MENU);
             cx.notify();
@@ -664,6 +745,9 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
         by_task.entry((c.project.as_str(), c.task.as_str())).or_default().push(c);
     }
     let mut lines: Vec<Line> = Vec::new();
+    // Grouped by state, fork or label, the tasks of every project go to their groups.
+    let grouped = shell.timeline_by != TaskGroup::Project;
+    let mut pool: Vec<Item> = Vec::new();
     let mut queue_end: Option<f64> = None;
     let mut visible_projects: Vec<&Project> = Vec::new();
     for p in projects {
@@ -678,6 +762,10 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
             items.retain(shown);
             queue_end = worked_end(&items).into_iter().chain(queue_end).reduce(f64::max);
             if items.is_empty() {
+                continue;
+            }
+            if grouped {
+                pool.extend(items);
                 continue;
             }
             body.push(Line::Run(r, items.len()));
@@ -713,11 +801,21 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
         let [started, queued] = by_state(queued);
         for (name, mut items, more) in [started, queued, (TaskState::Blocked.label(), blocked, 0), (TaskState::Done.label(), done, 0)] {
             items.retain(shown);
+            if grouped {
+                pool.extend(items);
+                continue;
+            }
             if !items.is_empty() {
                 // A group counts its rows, a task that waits for its time included.
                 body.push(Line::Group(name, items.len() + more));
                 body.extend(items.into_iter().map(Line::Task));
             }
+        }
+        if grouped {
+            if pool.last().is_some_and(|i| std::ptr::eq(i.p, *p)) {
+                visible_projects.push(p);
+            }
+            continue;
         }
         if body.is_empty() {
             continue;
@@ -728,6 +826,9 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
         visible_projects.push(p);
         lines.push(Line::Head(p, open, live));
         lines.extend(body);
+    }
+    if grouped {
+        lines = sets(shell.timeline_by, pool, shown, &shell.timeline_open);
     }
     if lines.is_empty() {
         return page_state(empty_state(Glyph::Tasks, "Nothing in this time range", "No task ran or is planned in the time shown."));
@@ -787,10 +888,37 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
         );
 
     // Where each task's bar sits, to draw an arrow from a task to the one that waits on it.
+    // A task of a folded group has no row: it is at its group's row, a queued one at the slot
+    // that stands for all the group's queued tasks. A row of its own, in an open group, wins.
     let mut bars: HashMap<(&str, &str), (usize, f32, f32, Kind)> = HashMap::new();
+    // Every drawn task with the row it is on, to join each to what it waits on.
+    let mut spots: Vec<(usize, &Item, f32)> = Vec::new();
+    // The rows that repeat a task drawn above, as a task with two labels is under both.
+    let mut repeats: Vec<bool> = vec![false; lines.len()];
+    // The tasks each folded group's row stands for. A task with two labels is on two rows, and
+    // one that waits on it from either row is on its row.
+    let mut folded: HashSet<(usize, &str, &str)> = HashSet::new();
+    for (i, line) in lines.iter().enumerate() {
+        let Line::Set(set) = line else { continue };
+        let queued = || set.items.iter().filter(|it| matches!(it.kind, Kind::Plan { .. }));
+        let slot = queued().map(|it| x(it.begin)).reduce(f32::min).zip(queued().map(|it| x(it.end)).reduce(f32::max));
+        let slot = slot.map(|(from, to)| (from, to.max(from + SET_SLOT)));
+        for it in set.items.iter().filter(|_| !set.open) {
+            let (left, right) = slot.filter(|_| matches!(it.kind, Kind::Plan { .. })).unwrap_or((x(it.begin), x(it.end)));
+            bars.entry((it.p.name.as_str(), it.t.id.as_str())).or_insert((i, left, right, it.kind));
+            folded.insert((i, it.p.name.as_str(), it.t.id.as_str()));
+            spots.push((i, it, left));
+        }
+    }
+    let mut rowed: HashSet<(&str, &str)> = HashSet::new();
     for (i, line) in lines.iter().enumerate() {
         if let Line::Task(it) = line {
-            bars.insert((it.p.name.as_str(), it.t.id.as_str()), (i, x(it.begin), x(it.end), it.kind));
+            let key = (it.p.name.as_str(), it.t.id.as_str());
+            repeats[i] = !rowed.insert(key);
+            if !repeats[i] {
+                bars.insert(key, (i, x(it.begin), x(it.end), it.kind));
+            }
+            spots.push((i, it, x(it.begin)));
         }
     }
     *shell.timeline_starts.borrow_mut() = bars
@@ -816,14 +944,18 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
     }
     shell.timeline_anchor.replace(key.zip(at));
     let mut joins: Vec<charts::Join> = Vec::new();
-    for line in &lines {
-        let Line::Task(it) = line else { continue };
+    let mut joined: HashSet<(usize, usize, i32, i32)> = HashSet::new();
+    for &(row, it, left) in &spots {
         let Some(on) = it.t.more.waits_on.as_deref() else { continue };
-        let (Some(me), Some(other)) = (bars.get(&(it.p.name.as_str(), it.t.id.as_str())), bars.get(&(it.p.name.as_str(), on))) else {
+        let Some(other) = bars.get(&(it.p.name.as_str(), on)) else { continue };
+        let me = (row, left);
+        // A blocker that closed holds nothing back any more, and neither does one on the same
+        // row: a folded group's tasks that wait on each other.
+        if other.3 == Kind::Done || it.kind == Kind::Done || other.0 == row || folded.contains(&(row, it.p.name.as_str(), on)) {
             continue;
-        };
-        // A blocker that closed holds nothing back any more.
-        if other.3 == Kind::Done || it.kind == Kind::Done {
+        }
+        // Several tasks of a folded group that wait on one task share one arrow.
+        if !joined.insert((other.0, row, other.2 as i32, left as i32)) {
             continue;
         }
         let picked = selected.as_ref().is_some_and(|(project, id)| *project == it.p.name && (*id == it.t.id || id == on));
@@ -1195,6 +1327,284 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
             .pb(px(theme::SPACE_8))
             .pl(px(theme::SPACE_20))
             .child(section_label(name, Some(count.to_string()))),
+        Line::Set(set) => {
+            let cl = |d: f64| x(d).clamp(-12., width + 12.);
+            let kind = |want: fn(Kind) -> bool| -> Vec<&Item> { set.items.iter().filter(|it| want(it.kind)).collect() };
+            let (opens, blocked, dones) = (kind(|k| k == Kind::Open), kind(|k| k == Kind::Blocked), kind(|k| k == Kind::Done));
+            let plans = kind(|k| matches!(k, Kind::Plan { .. }));
+            let run_of = |it: &Item| it.t.run(&it.p.name, &w.runs);
+            let working: Vec<&Item> = opens.iter().copied().filter(|it| it.t.worker.is_some() || run_of(it).is_some()).collect();
+            let stages_of = |it: &Item| shell.histories.get(&it.p.name).and_then(|h| h.by_task.get(&it.t.id));
+            let cost_of = |it: &Item| it.t.more.cost.or_else(|| stages_of(it).map(|s| s.iter().map(|x| x.cost).sum::<f32>()).filter(|c| *c > 0.0));
+            let tokens_of = |it: &Item| it.t.more.tokens.or_else(|| stages_of(it).map(|s| s.iter().map(|x| x.tokens).sum::<u64>()).filter(|n| *n > 0));
+            // Where the lane's parts are: the tasks in progress as one bar to now, those that wait
+            // for the person as one, the queued ones as one slot over all their slots.
+            let now_x = cl(now);
+            let open_left = opens.iter().map(|it| cl(it.begin)).reduce(f32::min);
+            let wait_left = blocked.iter().map(|it| cl(waiting_since(it.t).unwrap_or(it.begin))).reduce(f32::min);
+            let slot = plans.iter().map(|it| (cl(it.begin), cl(it.end))).reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)));
+            // Wide enough to say how many it stands for, as a task's slot is to hold its number.
+            let slot = slot.map(|(from, to)| (from, to.max(from + SET_SLOT)));
+            let landed = || dones.iter().map(|it| cl(it.end));
+            let active = !opens.is_empty() || !blocked.is_empty();
+            let first = landed().chain(open_left).chain(wait_left).chain(plans.iter().map(|it| cl(it.filed))).reduce(f32::min);
+            let last = landed().chain(active.then_some(now_x)).chain(slot.map(|s| s.1)).reduce(f32::max);
+            // What the group adds up to: only what coop counted for the tasks drawn.
+            let spent: f32 = set.items.iter().filter_map(|it| cost_of(it)).sum();
+            let used: u64 = set.items.iter().filter_map(|it| tokens_of(it)).sum();
+            let (added, removed) = dones.iter().filter_map(|it| proof(w, &it.p.name, it.t)).fold((0u32, 0u32), |sum, c| (sum.0 + c.added, sum.1 + c.removed));
+            // A queued task held back with no date leaves the group with no expected end.
+            let due = plans.iter().map(|it| it.due).collect::<Option<Vec<f64>>>().and_then(|d| d.into_iter().reduce(f64::max));
+            // The other groups that hold what this group's queued tasks wait on.
+            let mut waits_for: Vec<String> = Vec::new();
+            for it in &plans {
+                let on = it.t.more.waits_on.as_deref().and_then(|on| it.p.tasks.iter().find(|t| t.id == on));
+                for (_, name) in on.into_iter().filter(|t| t.state != TaskState::Done).flat_map(|t| set_names(shell.timeline_by, t)) {
+                    if name != set.name && !waits_for.contains(&name) {
+                        waits_for.push(name);
+                    }
+                }
+            }
+            let agent_of = |it: &Item| {
+                run_of(it)
+                    .map(|r| r.agent.clone())
+                    .filter(|a| !a.is_empty())
+                    .or_else(|| it.t.worker.as_ref().map(|who| who.split(" · ").next().unwrap_or("").to_string()))
+                    .unwrap_or_default()
+            };
+            let mut agents: Vec<String> = working.iter().map(|it| agent_of(it)).filter(|a| !a.is_empty()).collect();
+            agents.sort();
+            agents.dedup();
+            let pair = |label: &str, value: String| Fact::Pair(label.into(), vec![FactText::Text(value)]);
+            let changes = |added: u32, removed: u32| Fact::Pair("Changes".into(), vec![FactText::Added(added), FactText::Removed(removed)]);
+            // A group of the tasks in one state has no share of them done.
+            let counted = shell.timeline_by != TaskGroup::State;
+            // The group's card: what its row draws, counted.
+            let mut facts: Vec<Fact> = Vec::new();
+            if counted {
+                facts.push(pair("Done", format!("{} of {}", set.done, set.total)));
+            }
+            if !opens.is_empty() {
+                let count = opens.len().to_string();
+                facts.push(pair("In progress", if working.is_empty() { count } else { format!("{count}, {} working", working.len()) }));
+            }
+            if !plans.is_empty() {
+                facts.push(pair("Queued", plans.len().to_string()));
+            }
+            if !blocked.is_empty() {
+                facts.push(pair("Waiting for you", blocked.len().to_string()));
+            }
+            if let Some(filed) = set.items.iter().map(|it| it.filed).reduce(f64::min) {
+                facts.push(pair("First filed", fmt_daynum(filed.floor() as i64).0));
+            }
+            if let Some(due) = due {
+                facts.push(pair("Expected done", format!("about {}", clock(due, now))));
+            }
+            if added + removed > 0 {
+                facts.push(changes(added, removed));
+            }
+            if spent > 0.0 {
+                facts.push(pair("Cost", format!("${spent:.2}")));
+            }
+            if used > 0 {
+                facts.push(pair("Tokens", fmt_tokens(used)));
+            }
+            let set_tip = || bar_tip(set.name.clone(), facts.clone(), Vec::new(), shell.span_card.clone());
+            // A task's own card, as its row gives it, under its title: the lane has no title beside it.
+            let task_tip = |it: &Item| {
+                let (says, _) = span_facts(it, now, None, run_of(it), stages_of(it).map(Vec::as_slice));
+                let mut rows = vec![pair("Task", it.t.title.clone())];
+                // The chosen project is not named again.
+                if super::review::shown_label(w, &shell.scope, it.p.name.clone()).is_some() {
+                    rows.push(pair("Project", it.p.name.clone()));
+                }
+                rows.extend(says.rows);
+                rows.extend(proof(w, &it.p.name, it.t).map(|c| changes(c.added, c.removed)));
+                rows.extend(cost_of(it).map(|cost| pair("Cost", format!("${cost:.2}"))));
+                rows.extend(tokens_of(it).map(|tokens| pair("Tokens", fmt_tokens(tokens))));
+                bar_tip(says.title.unwrap_or_default(), rows, Vec::new(), shell.span_card.clone())
+            };
+            // Each task of a merged part by its title, with what its own row would say of it.
+            let listed = |title: String, items: &[&Item], says: &dyn Fn(&Item) -> String| {
+                let mut rows: Vec<Fact> = items.iter().take(12).map(|it| Fact::Item(it.t.title.clone(), vec![vec![FactText::Quiet(says(it))]])).collect();
+                if items.len() > 12 {
+                    rows.push(Fact::Line(vec![FactText::Quiet(format!("and {} more", items.len() - 12))]));
+                }
+                bar_tip(title, rows, Vec::new(), shell.span_card.clone())
+            };
+            let queued_says = |it: &Item| match (super::tasks::waits_line(it.p, it.t), it.due) {
+                (Some(what), _) => what,
+                (None, Some(due)) => format!("Expected done about {}", clock(due, now)),
+                (None, None) => "Waits for another task".to_string(),
+            };
+            let waiting_says = |it: &Item| if it.t.needs_answer { "Needs your answer" } else { "Blocked" }.to_string();
+            let asks = blocked.iter().filter(|it| it.t.needs_answer).count();
+            let waiting_title = match (blocked.len(), asks == blocked.len()) {
+                (1, true) => "1 needs your answer".to_string(),
+                (n, true) => format!("{n} need your answer"),
+                (n, false) => format!("{n} blocked"),
+            };
+            let (cyan, todo) = (state_color(TaskState::InProgress), if due.is_some() { state_color(TaskState::Todo) } else { theme::muted() });
+            let says = div()
+                .flex()
+                .min_w_0()
+                .items_center()
+                .gap(px(theme::SPACE_6))
+                .type_xs()
+                .whitespace_nowrap()
+                .text_color(theme::muted())
+                .children(agents.iter().map(|a| agent_icon(a, RunKind::Loop, theme::ICON_SM, theme::text())))
+                .when(!working.is_empty(), |d| d.child(div().text_color(theme::success()).child(format!("{} working", working.len()))))
+                // Started and worked by nothing now, as such a task's own row says. With an agent at work the card counts both.
+                .when(working.is_empty() && !opens.is_empty(), |d| d.child(format!("{} in progress", opens.len())))
+                .when(!blocked.is_empty(), |d| {
+                    d.child(icon(if asks == blocked.len() { Glyph::Asks } else { Glyph::Blocked }, theme::ICON_SM, theme::attention()))
+                        .child(div().text_color(theme::attention()).child(waiting_title.clone()))
+                })
+                .when(!waits_for.is_empty(), |d| {
+                    d.child(icon(Glyph::Waits, theme::ICON_SM, theme::muted()))
+                        .child(div().min_w_0().max_w(px(220.)).clipped(format!("Waits for {}", waits_for.join(", "))))
+                })
+                .when_some(due, |d, due| d.child("expected").child(num(clock(due, now)).text_color(theme::body())))
+                .when(added + removed > 0, |d| {
+                    d.child(icon(Glyph::Commit, theme::ICON_SM, theme::muted()))
+                        .child(big_num("lines-added", "+", added.into()).text_color(theme::success()))
+                        .child(big_num("lines-removed", "−", removed.into()).text_color(theme::danger()))
+                })
+                .when(spent > 0.0, |d| d.child(num(format!("${spent:.2}"))));
+            let part = |id: (&'static str, usize), from: f32, to: f32| {
+                div().id(id).absolute().top(px(11.)).h(px(14.)).left(px(from)).w(px((to - from).max(5.))).rounded(px(theme::RADIUS_4))
+            };
+            let lane = div()
+                .relative()
+                .flex_1()
+                .h_full()
+                .overflow_hidden()
+                // One thin line from the group's first task to its last.
+                .when_some(first.zip(last), |d, (from, to)| {
+                    d.child(
+                        part(("set-lane", i), from, to)
+                            .tooltip(set_tip())
+                            .child(div().absolute().top(px(6.25)).h(px(1.5)).left_0().right_0().bg(alpha(theme::muted(), 0.3))),
+                    )
+                })
+                .when_some(open_left, |d, from| {
+                    d.child(part(("set-open", i), from, now_x).tooltip(set_tip()).bg(linear_gradient(
+                        90.,
+                        linear_color_stop(alpha(cyan, 0.14), 0.),
+                        linear_color_stop(alpha(cyan, 0.42), 1.),
+                    )))
+                })
+                .when_some(wait_left, |d, from| {
+                    d.child(
+                        part(("set-waits", i), from, now_x)
+                            .bg(alpha(theme::attention(), 0.55))
+                            .tooltip(listed(waiting_title.clone(), &blocked, &waiting_says)),
+                    )
+                })
+                .when_some(slot, |d, (from, to)| {
+                    let count = format!("{} queued", plans.len());
+                    d.child(
+                        part(("set-slot", i), from, to)
+                            .bg(alpha(todo, 0.10))
+                            .border_1()
+                            .border_dashed()
+                            .border_color(alpha(todo, 0.5))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .overflow_hidden()
+                            .child(
+                                num(count)
+                                    .type_xs()
+                                    .line_height(px(theme::LINE_MARK)) // tighter: the count fits inside a 14-point bar with its border
+                                    .text_color(alpha(todo, 0.9)),
+                            )
+                            .tooltip(listed(format!("{} queued", plans.len()), &plans, &queued_says)),
+                    )
+                })
+                // Each done task where it closed: the mark a commit that landed has on a task's row.
+                .children(dones.iter().enumerate().filter(|(_, it)| it.end >= start && it.end <= end).map(|(k, it)| {
+                    let (project, id) = (it.p.name.clone(), it.t.id.clone());
+                    crate::controls::mark(div().id(("set-done", i * 4096 + k)), &gpui::ElementId::from(("set-done", i * 4096 + k)), it.t.title.clone())
+                        .absolute()
+                        .top(px(13.))
+                        .left(px(cl(it.end) - 5.))
+                        .size(px(10.))
+                        .rounded_full()
+                        .border_2()
+                        .bg(theme::success())
+                        .border_color(theme::rail())
+                        .cursor_pointer()
+                        .tooltip(task_tip(it))
+                        // keys: a mark of the row's strip of marks; the open group lists the task as a row
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.open_task(&project, &id, cx)
+                        }))
+                }))
+                .when(!working.is_empty() && x(now) >= 0. && x(now) <= width, |d| {
+                    d.child(div().absolute().top(px(9.)).left(px(now_x - 9.)).child(charts::pulse(theme::working()).size(px(theme::ICON_LG))))
+                })
+                .child(
+                    div()
+                        .absolute()
+                        .top(px(9.))
+                        .left(px(if active || slot.is_some() { last.unwrap_or(now_x).max(pinned - 14.) + 12. } else { last.unwrap_or(now_x) + 12. }))
+                        .right(px(6.))
+                        .overflow_hidden()
+                        .h(px(18.))
+                        .flex()
+                        .items_center()
+                        .child(says),
+                );
+            let ring = shell.step_row(ListStep::Set(set.name.clone()), TIMELINE_LIST, i);
+            // Left and Right step over a task row's parts: a group's row has none.
+            if ring.ring {
+                (shell.timeline_part.set(None), shell.timeline_parts.set(0));
+                *shell.timeline_part_row.borrow_mut() = None;
+            }
+            let name = set.name.clone();
+            crate::controls::ring_row(action(("timeline-set", i)), &ring)
+                .h(px(ROW))
+                .flex_none()
+                .flex()
+                .items_center()
+                .rounded(px(theme::RADIUS_6))
+                .hover(|s| s.bg(theme::wash_hover()))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    // The end of a drag over the chart is not a click on the row under it.
+                    if std::mem::take(&mut this.timeline_moved) {
+                        return;
+                    }
+                    this.timeline_fold(&name);
+                    cx.notify();
+                }))
+                .child(
+                    div()
+                        .id(("timeline-set-title", i))
+                        .w(px(titles))
+                        .flex_none()
+                        .pl(px(theme::SPACE_4))
+                        .pr(px(theme::SPACE_12))
+                        .flex()
+                        .items_center()
+                        .gap(px(theme::SPACE_8))
+                        .child(icon(if set.open { Glyph::OpensBelow } else { Glyph::Right }, theme::ICON_SM, theme::muted()))
+                        .child(div().min_w_0().type_base().font_weight(FontWeight::MEDIUM).text_color(theme::text()).clipped(set.name.clone()))
+                        .map(|d| {
+                            if !counted {
+                                return d.child(num(set.total.to_string()).flex_none().type_xs().text_color(theme::muted()));
+                            }
+                            d.child(num(format!("{} open", set.total - set.done)).flex_none().type_sm().text_color(theme::muted()))
+                                .child(div().flex_1())
+                                // The share done, as a card of the board shows a task's subtasks.
+                                .when(!narrow, |d| d.child(meter(set.done as f32 / set.total.max(1) as f32, theme::white(0.5)).w(px(56.)).flex_none())) // wash: the neutral fill of the subtasks meter
+                                .child(num(format!("{}/{}", set.done, set.total)).flex_none().type_xs().text_color(theme::muted()))
+                        }),
+                )
+                .child(lane)
+        }
         Line::Task(it) => {
             let (p, t) = (it.p, it.t);
             let run = t.run(&p.name, &w.runs);
@@ -1310,8 +1720,10 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
             // A row is a step for the arrows, as a card of the board is: Return opens it, Space
             // picks it, Option with an arrow moves a queued one, Control-Return opens its menu.
             let step = ListStep::Task(p.name.clone(), t.id.clone());
-            let menu = (shell.run_menu == Some(ROW_MENU) && shell.board_cursor.as_ref() == Some(&step)).then(|| row_menu(p, t, i, matches!(it.kind, Kind::Plan { .. }), cx));
-            let ring = shell.step_row(step.clone(), TIMELINE_LIST, i);
+            // A task listed above is stepped to there: the arrows pass a row that repeats it.
+            let repeat = repeats[i];
+            let menu = (!repeat && shell.run_menu == Some(ROW_MENU) && shell.board_cursor.as_ref() == Some(&step)).then(|| row_menu(p, t, i, matches!(it.kind, Kind::Plan { .. }) && !grouped, cx));
+            let ring = if repeat { crate::controls::RowMark::new(false, false) } else { shell.step_row(step.clone(), TIMELINE_LIST, i) };
             // Left and Right on the row the arrows are on step over the parts drawn on its bar
             // (each state, wait and stage), and the part's card shows in place of the bar's.
             let on_row = ring.ring;
@@ -1335,7 +1747,10 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                 crate::controls::row_part_says(says, key.clone());
                 crate::controls::placed(el.shadow(crate::controls::focus_ring()), key)
             };
-            if matches!(it.kind, Kind::Plan { .. }) {
+            // A queue is one project's, in its order: grouped, the row above may be later in
+            // it or in another project's, so rows are moved in the chart grouped by project.
+            let moves = matches!(it.kind, Kind::Plan { .. }) && !grouped;
+            if moves && !repeat {
                 shell.timeline_queue.borrow_mut().push((p.name.clone(), t.id.clone(), t.title.clone(), i));
             }
             // The keyboard's card is the bar's: the task's state, its dates and its agent.
@@ -1362,7 +1777,7 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                     }
                 }))
                 // A queued task takes another dropped on it: the dropped one moves toward it.
-                .when(matches!(it.kind, Kind::Plan { .. }), |d| {
+                .when(moves, |d| {
                     let (owner, target) = (p.name.clone(), t.id.clone());
                     d.drag_over::<DragRow>(|s, _, _, _| s.bg(alpha(theme::cyan(), 0.10)))
                         .on_drop(cx.listener(move |this, dragged: &DragRow, _, cx| {
@@ -1384,7 +1799,7 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                         .gap(px(theme::SPACE_8))
                         // A queued task is picked up by its title: onto another to move it in the
                         // queue, or onto a fork in the project's first row.
-                        .when(matches!(it.kind, Kind::Plan { .. }), |d| {
+                        .when(moves, |d| {
                             let drag = DragRow { project: p.name.clone(), id: t.id.clone(), title: t.title.clone(), row: i };
                             d.on_drag(drag, |drag, _, _, cx| cx.new(|_| DragRowView(drag.title.clone())))
                         })
@@ -1886,6 +2301,43 @@ fn timeline_labels_clear_the_viewport_and_now_button() {
     assert!(!tick_fits(0., 240., 2., 48.));
     assert!(tick_fits(94., 240., 60., 36.));
     assert!(!tick_fits(196., 240., 60., 36.));
+}
+
+#[test]
+fn a_grouped_chart_has_one_row_a_group_and_lists_a_task_under_each_of_its_labels() {
+    let (tasks, _) = crate::live::tasks_from(&serde_json::json!({"tasks":[
+        {"id":"a","state":"in_progress","labels":["ui","api"]},{"id":"b","state":"todo","labels":["api"]},
+        {"id":"c","state":"done","labels":["api"]},{"id":"old","state":"done","labels":["api"]},{"id":"d","state":"blocked"}
+    ]}));
+    let p = Project { tasks: tasks.into(), ..Default::default() };
+    let now = day_frac(SystemTime::now());
+    let kind = |t: &Task| match t.state {
+        TaskState::Done => Kind::Done,
+        TaskState::Blocked => Kind::Blocked,
+        TaskState::Todo => Kind::Plan { order: 0, held: false, led: false },
+        TaskState::InProgress => Kind::Open,
+    };
+    // "old" closed before the time shown: the chart does not draw it, and the label still counts it.
+    let pool: Vec<Item> = (p.tasks.iter().filter(|t| t.id != "old")).map(|t| Item { p: &p, t, filed: now - 1., begin: now - 1., end: now, due: None, kind: kind(t) }).collect();
+    let shown: Vec<(&Project, &Task)> = p.tasks.iter().map(|t| (&p, t)).collect();
+    let says = |lines: Vec<Line>| -> Vec<String> {
+        lines
+            .iter()
+            .map(|line| match line {
+                Line::Set(set) => format!("{} {}/{}", set.name, set.done, set.total),
+                Line::Task(it) => format!("  {}", it.t.id),
+                Line::Group(name, count) => format!("  {name} {count}"),
+                _ => "?".into(),
+            })
+            .collect()
+    };
+    let open = HashSet::from(["api".to_string()]);
+    assert_eq!(says(sets(TaskGroup::Label, pool.clone(), &shown, &open)), ["api 2/4", "  a", "  b", "  Done 1", "  c", "ui 0/1", "No label 0/1"]);
+    // Folded, a group is its one row.
+    assert_eq!(says(sets(TaskGroup::Label, pool.clone(), &shown, &HashSet::new())), ["api 2/4", "ui 0/1", "No label 0/1"]);
+    // By state the groups come in the board's order, and a group of done tasks has no Done heading.
+    let open = HashSet::from(["Done".to_string()]);
+    assert_eq!(says(sets(TaskGroup::State, pool, &shown, &open)), ["Todo 0/1", "In progress 0/1", "Blocked 0/1", "Done 2/2", "  c"]);
 }
 
 #[test]

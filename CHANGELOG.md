@@ -4,6 +4,7 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- **Follow a label over time in the Mac app.** The Tasks page now has two controls: one picks Board, Timeline or Screens, the other how tasks are grouped. With Timeline and Label each label is one row: a mark where each task finished, a bar for work in progress, one slot for what is queued, then who works on it, when it is expected to finish, its changes and its cost. Click a row to list its tasks. An arrow runs from the label that holds a blocker to the label that waits for it. The Timeline also groups by state and by fork.
 - **Let an agent finish reading a very large message.** co:op could restart an editor agent that needed more than a minute to read one message, as if it had stopped reading. It now counts every megabyte the agent reads.
 - **See why co:op restarted an agent.** When co:op ends an editor agent that stopped reading messages, or that sent one message over 256 MiB, the open threads now say so. Before, the agent restarted with no reason given.
 - **Reopen a session in a very large project.** With more than about half a million files, a private checkout could be made but not opened again. It now reopens, up to the limit of one million files.

@@ -174,6 +174,8 @@ pub enum ListStep {
     Pair(String, String, String),
     /// A row of the Boxes table, by its element id.
     Box(String),
+    /// A group's row of the Timeline, by its name.
+    Set(String),
 }
 
 impl ListStep {
@@ -1257,6 +1259,13 @@ pub struct Shell {
     /// The New project form, open in the page's place.
     pub new_project: Option<crate::onboard::NewProject>,
     pub task_group: TaskGroup,
+    /// How the board was last grouped: what the Board button goes back to.
+    pub board_by: Cell<TaskGroup>,
+    /// How the Timeline groups its rows. By project it lists each project's runs and tasks; by
+    /// state, fork or label each group is one row that folds.
+    pub timeline_by: TaskGroup,
+    /// The Timeline's group rows that are open, by name.
+    pub timeline_open: HashSet<String>,
     /// The Tasks board is hidden and the open task has the page: its file in the middle, its
     /// panel beside it. As Review's hidden list, and the same button and keys set it.
     pub task_wide: bool,
@@ -2539,6 +2548,9 @@ impl Shell {
             open_idea: None,
             new_project: None,
             task_group: TaskGroup::State,
+            board_by: Cell::new(TaskGroup::State),
+            timeline_by: TaskGroup::Project,
+            timeline_open: HashSet::new(),
             task_wide: false,
             task_file: TaskFile::Task,
             fork_plans: Vec::new(),
@@ -3452,7 +3464,7 @@ impl Shell {
         match (&self.rail_cursor, step.list()) {
             (Some(cursor), list) if list != List::Main && cursor.list() == list => cursor == step,
             // On the board the arrows move a cursor of their own; the open task stays open.
-            _ if matches!(step, ListStep::Task(..)) && self.board_cursor.is_some() => self.board_cursor.as_ref() == Some(step),
+            _ if matches!(step, ListStep::Task(..) | ListStep::Set(..)) && self.board_cursor.is_some() => self.board_cursor.as_ref() == Some(step),
             _ => self.step_on(step),
         }
     }
@@ -4048,11 +4060,12 @@ impl Shell {
         // a folder's name would break the file's lines, so such a folder is not kept.
         let setup = self.setup.as_ref().filter(|s| !s.dir.contains(['\n', '\t'])).map(|s| s.dir.as_str()).unwrap_or("");
         format!(
-            "list={}\npage={:?}\nproject={project}\ngroup={:?}\nbacklog={}\ndays={}\nzoom={}\nneeds={needs}\nlabels={}\nhelpers={}\n\
+            "list={}\npage={:?}\nproject={project}\ngroup={:?}\nrows={:?}\nbacklog={}\ndays={}\nzoom={}\nneeds={needs}\nlabels={}\nhelpers={}\n\
              boxes={}\nwindow={x:.0},{y:.0},{w:.0},{h:.0}\ndock={:.0}\nsetup={setup}\nwrap={}\n",
             if self.wide_diff { "hidden" } else { "shown" },
             self.page,
             self.task_group,
+            self.timeline_by,
             self.show_backlog,
             self.timeline_days,
             self.timeline_scale,
@@ -4441,6 +4454,10 @@ impl Shell {
                         .into_iter()
                         .find(|g| format!("{g:?}") == value)
                         .unwrap_or(self.task_group)
+                }
+                "rows" => {
+                    self.timeline_by =
+                        TaskGroup::GROUPINGS.into_iter().map(|g| g.0).find(|g| format!("{g:?}") == value).unwrap_or(self.timeline_by)
                 }
                 "backlog" => self.show_backlog = value == "true",
                 "dock" => self.dock_h = value.parse::<f32>().ok().filter(|h| (160.0..2000.0).contains(h)).unwrap_or(CONSOLE_H),
@@ -12158,6 +12175,8 @@ impl Shell {
                     window.focus(&self.list_focus[List::Main.ix()].clone(), cx);
                 }
                 ListStep::Box(id) => self.box_cursor = Some(id),
+                // The arrows reach a group's row as the board's cursor, and Return folds it.
+                ListStep::Set(_) => {}
             }
             cx.notify();
         }
@@ -12174,7 +12193,8 @@ impl Shell {
             return false;
         }
         let steps = self.steps.borrow();
-        let cards: Vec<_> = steps.iter().filter(|(s, list, _)| matches!(s, ListStep::Task(..)) && list.starts_with("column-")).collect();
+        // A Timeline group's row is a step among its task rows.
+        let cards: Vec<_> = steps.iter().filter(|(s, list, _)| matches!(s, ListStep::Task(..) | ListStep::Set(..)) && list.starts_with("column-")).collect();
         if cards.is_empty() {
             return false;
         }
@@ -12407,6 +12427,7 @@ impl Shell {
             ListStep::Scope(project, run) => self.scope.project == *project && self.scope.run == *run,
             ListStep::Pair(project, id, what) => self.screens_pair.as_ref().is_some_and(|(p, t, w)| p == project && t == id && w == what),
             ListStep::Box(id) => self.box_cursor.as_ref() == Some(id),
+            ListStep::Set(_) => false,
         }
     }
 
@@ -12431,6 +12452,17 @@ impl Shell {
         }
         // On the board Return opens the card the arrows are on, and the keyboard goes into its panel.
         if !self.top_layer() && self.page == Page::Tasks && self.list_now(window, cx) == Some(List::Main) {
+            // On a Timeline group's row Return does what a click does: opens or folds it.
+            if let Some(ListStep::Set(name)) = self.board_cursor.clone() {
+                // Only a row the chart draws now: a cursor left from another grouping is dropped.
+                let drawn = self.steps.borrow().iter().any(|(step, ..)| Some(step) == self.board_cursor.as_ref());
+                if !drawn {
+                    self.board_cursor = None;
+                    return;
+                }
+                self.timeline_fold(&name);
+                return cx.notify();
+            }
             if let Some(ListStep::Task(project, id)) = self.board_cursor.take() {
                 self.open_task(&project, &id, cx);
                 window.focus(&self.panel_handle(Panel::Detail).clone(), cx);

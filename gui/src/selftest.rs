@@ -5968,6 +5968,56 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         asks == Some((Some((model::TaskState::Blocked, Some((2, vec![1, 3], Some(2))))), Some(model::TaskState::Todo))),
     );
     if asks != Some((Some((model::TaskState::Blocked, Some((2, vec![1, 3], Some(2))))), Some(model::TaskState::Todo))) { println!("      {asks:?}"); }
+    // The timeline grouped by label: one row a label, which the arrows reach and Return opens and folds.
+    let _ = window.update(cx, |shell, _, cx| {
+        shell.page = Page::Tasks;
+        shell.close_task(cx);
+        shell.scope = Default::default();
+        (shell.task_group, shell.timeline_by) = (model::TaskGroup::Timeline, model::TaskGroup::Label);
+        shell.timeline_open.clear();
+        shell.board_cursor = None;
+    });
+    send(cx, vec![]);
+    let rows = |cx: &mut gpui::AsyncApp| {
+        window
+            .update(cx, |shell, _, _| {
+                let steps = shell.steps.borrow();
+                let sets: Vec<String> = steps.iter().filter_map(|(s, ..)| if let ui::ListStep::Set(name) = s { Some(name.clone()) } else { None }).collect();
+                (sets, steps.iter().filter(|(s, ..)| matches!(s, ui::ListStep::Task(..))).count())
+            })
+            .unwrap_or_default()
+    };
+    let (folded, tasks_folded) = rows(cx);
+    check(
+        "The Timeline grouped by label lists each label once, No label last, with no task rows while folded",
+        folded.len() > 2 && folded.last().map(String::as_str) == Some("No label") && folded.contains(&"docs".to_string()) && tasks_folded == 0,
+    );
+    let _ = window.update(cx, |shell, window, cx| {
+        let list = shell.list_handle(crate::panels::List::Main).clone();
+        window.focus(&list, cx);
+        cx.notify();
+    });
+    send(cx, vec![]);
+    key(cx, "down");
+    send(cx, vec![]);
+    let on_first = window.update(cx, |shell, _, _| shell.board_cursor.clone()).ok().flatten();
+    key(cx, "enter");
+    send(cx, vec![]);
+    let (_, tasks_open) = rows(cx);
+    let opened = window.update(cx, |shell, _, _| shell.timeline_open.len()).unwrap_or(0);
+    key(cx, "enter");
+    send(cx, vec![]);
+    let (_, tasks_again) = rows(cx);
+    check(
+        "Down reaches a label's row and Return opens it, then folds it",
+        on_first == folded.first().map(|name| ui::ListStep::Set(name.clone())) && opened == 1 && tasks_open > 0 && tasks_again == 0,
+    );
+    if !(opened == 1 && tasks_open > 0 && tasks_again == 0) { println!("      {on_first_set:?} {opened} {tasks_open} {tasks_again}", on_first_set = folded.first()); }
+    // By project the chart is the one it was: no group rows.
+    let _ = window.update(cx, |shell, _, cx| (shell.timeline_by = model::TaskGroup::Project, shell.board_cursor = None, cx.notify()));
+    send(cx, vec![]);
+    check("The Timeline grouped by project has no group rows", rows(cx).0.is_empty() && rows(cx).1 > 0);
+    let _ = window.update(cx, |shell, _, _| shell.task_group = model::TaskGroup::State);
     // The timeline: a queued task dropped on one above it goes just before it in the queue.
     let moved = window.update(cx, |shell, _, cx| {
         shell.task_group = model::TaskGroup::Timeline;

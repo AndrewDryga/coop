@@ -2986,6 +2986,43 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
             },
         ))
     };
+    // The board's last grouping is what the Board button goes back to.
+    if shell.task_group.groups() {
+        shell.board_by.set(shell.task_group);
+    }
+    let narrow_bar = shell.toolbar_w.get()[0] < 480.;
+    let board = segment("Board", "Board", shell.task_group.groups())
+        .tipped("Board view\u{a0}\u{a0}⌃[ and ⌃]")
+        .when(narrow_bar, |d| d.px(px(theme::SPACE_6)))
+        .on_click(cx.listener(|this, _, _, cx| {
+            if !this.task_group.groups() {
+                this.task_group = this.board_by.get();
+                this.screens_pick = None;
+            }
+            cx.notify();
+        }));
+    // One grouping control for the board's columns and the Timeline's rows: each view keeps its own.
+    let by = match shell.task_group {
+        TaskGroup::Timeline => Some(shell.timeline_by),
+        TaskGroup::Screens => None,
+        g => Some(g),
+    };
+    let grouping = |cx: &mut Context<Shell>, g: TaskGroup, label: &'static str| {
+        let part = segment_if(("group-by", g as usize), label, by == Some(g), by.is_some(), "Screens lists the newest first")
+            .when(narrow_bar, |d| d.px(px(theme::SPACE_6)));
+        if by.is_none() {
+            return part;
+        }
+        part.tipped(format!("Group by {}", label.to_lowercase())).on_click(cx.listener(move |this, _, _, cx| {
+            if this.task_group == TaskGroup::Timeline {
+                // The arrows start again: the rows of the other grouping are gone.
+                (this.timeline_by, this.board_cursor) = (g, None);
+            } else {
+                this.task_group = g;
+            }
+            cx.notify();
+        }))
+    };
     // The Screens view: finished tasks with screenshots, newest first, and the keys of the
     // pictures not opened yet, for Mark all seen.
     let mut screens: Vec<Screen> = Vec::new();
@@ -3178,16 +3215,24 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
                         .max_w_full()
                         .flex_wrap()
                         .child(measure(1))
-                        .child(div().relative().flex_none().child(measure(2)).child(segmented([
-                            group(cx, TaskGroup::State, "State"),
-                            group(cx, TaskGroup::Project, "Project"),
-                            group(cx, TaskGroup::Forks, "Forks"),
-                            group(cx, TaskGroup::Label, "Label"),
-                            group(cx, TaskGroup::Timeline, "Timeline"),
-                            group(cx, TaskGroup::Screens, "Screens")
-                                .gap(px(theme::SPACE_6))
-                                .when(with_new > 0, |d| d.child(num(with_new.to_string()).text_color(theme::cyan()))),
-                        ])))
+                        .child(
+                            div()
+                                .relative()
+                                .flex_none()
+                                .flex()
+                                .items_center()
+                                .gap(px(theme::SPACE_8))
+                                .child(measure(2))
+                                // Which view, then how it is grouped.
+                                .child(segmented([
+                                    board,
+                                    group(cx, TaskGroup::Timeline, "Timeline"),
+                                    group(cx, TaskGroup::Screens, "Screens")
+                                        .gap(px(theme::SPACE_6))
+                                        .when(with_new > 0, |d| d.child(num(with_new.to_string()).text_color(theme::cyan()))),
+                                ]))
+                                .child(segmented(TaskGroup::GROUPINGS.map(|(g, label)| grouping(cx, g, label)))),
+                        )
                         .when(shell.task_group == TaskGroup::Screens && shell.screens_pick.is_some(), |d| {
                             let count = shell.screens_pick.as_ref().map(Vec::len);
                             d.child(

@@ -6917,6 +6917,13 @@ pub enum TaskGroup {
 
 impl TaskGroup {
     pub const ALL: [Self; 6] = [Self::State, Self::Project, Self::Forks, Self::Label, Self::Timeline, Self::Screens];
+    /// The ways to group tasks: the board's columns, and the Timeline's rows.
+    pub const GROUPINGS: [(Self, &'static str); 4] = [(Self::State, "State"), (Self::Project, "Project"), (Self::Forks, "Forks"), (Self::Label, "Label")];
+
+    /// Whether it groups tasks, which the Timeline and the Screens view do not.
+    pub fn groups(self) -> bool {
+        !matches!(self, Self::Timeline | Self::Screens)
+    }
 }
 
 #[test]
