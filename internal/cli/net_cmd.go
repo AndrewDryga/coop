@@ -1192,10 +1192,23 @@ func netResolveRun(page networkstate.ExecutionPage, ref, command string) (string
 // listing that would show a run from any project, since a run named from
 // elsewhere is the usual reason a project-scoped search finds nothing.
 func netUnknownRunErr(ref string) error {
-	return &ui.UsageError{
+	return netUnknownRun{&ui.UsageError{
 		Headline: fmt.Sprintf("No network run matches %q", ref),
 		Rows:     [][2]string{{"Runs:", "coop net runs --all-projects"}},
+	}}
+}
+
+type netUnknownRun struct{ *ui.UsageError }
+
+func (e netUnknownRun) Unwrap() error { return e.UsageError }
+
+// netRunExit is the exit code of an inspect or watch that found no run to show: 2 for a run ID nobody
+// recorded, as for any other unknown name, and 1 for the rest.
+func netRunExit(err error) int {
+	if errors.As(err, new(netUnknownRun)) {
+		return 2
 	}
+	return 1
 }
 
 // netIncompleteInventoryErr refuses to pick a run from a list that could not be
@@ -1340,11 +1353,12 @@ func (a *app) cmdNetRun(verb string, args []string) (int, error) {
 		}
 	}
 	if !recorded {
-		return 1, netNoRunRecordedErr(opts.id)
+		err := netNoRunRecordedErr(opts.id)
+		return netRunExit(err), err
 	}
 	id, err := a.netSelectRun(verb, page, opts.id)
 	if err != nil {
-		return 1, err
+		return netRunExit(err), err
 	}
 	if verb == "watch" {
 		return netWatch(evidence, id, opts.json)
@@ -1353,7 +1367,8 @@ func (a *app) cmdNetRun(verb string, args []string) (int, error) {
 	// destination names are not withheld from the person who ran the box.
 	inspection, err := evidence.Inspect(id, time.Now(), true)
 	if err != nil {
-		return 1, netRunErr(id, err)
+		err = netRunErr(id, err)
+		return netRunExit(err), err
 	}
 	log := netSSHLogFor(logs, id)
 	if opts.json {
@@ -1538,7 +1553,8 @@ type netWatchDeps struct {
 func runNetWatch(d netWatchDeps) (int, error) {
 	previous, err := d.read(d.now())
 	if err != nil {
-		return 1, netRunErr(d.id, err)
+		err = netRunErr(d.id, err)
+		return netRunExit(err), err
 	}
 	if err := netWatchEmit(d, nil, previous); err != nil {
 		return netWatchFailure(err)

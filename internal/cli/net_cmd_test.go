@@ -879,17 +879,45 @@ func TestNetResolveRunAcceptsUniquePrefixesAndNeverGuesses(t *testing.T) {
 func TestExplicitNetRunWithoutHistoryNamesTheRequestedRun(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	a := &app{cfg: &config.Config{}}
-	for name, run := range map[string]func() (int, error){
-		"inspect": func() (int, error) { return a.cmdNetRun("inspect", []string{"deadbeef"}) },
-		"watch":   func() (int, error) { return a.cmdNetRun("watch", []string{"deadbeef"}) },
-		"export":  func() (int, error) { return a.cmdNetExport([]string{"deadbeef"}) },
+	for name, test := range map[string]struct {
+		run  func() (int, error)
+		code int
+	}{
+		"inspect": {func() (int, error) { return a.cmdNetRun("inspect", []string{"deadbeef"}) }, 2},
+		"watch":   {func() (int, error) { return a.cmdNetRun("watch", []string{"deadbeef"}) }, 2},
+		"export":  {func() (int, error) { return a.cmdNetExport([]string{"deadbeef"}) }, 1},
 	} {
 		t.Run(name, func(t *testing.T) {
-			code, err := run()
-			if code != 1 || err == nil || !strings.Contains(err.Error(), `No network run matches "deadbeef"`) {
+			code, err := test.run()
+			if code != test.code || err == nil || !strings.Contains(err.Error(), `No network run matches "deadbeef"`) {
 				t.Fatalf("explicit missing run = (%d, %v)", code, err)
 			}
 		})
+	}
+}
+
+// A run ID nobody recorded is an unknown name, so inspect and watch exit 2 for it, short or full. Any
+// other reason to show no run still exits 1.
+func TestNetRunExitsTwoOnlyForAnUnknownRun(t *testing.T) {
+	store := netHostFixture(t)
+	project := netFixtureProject(t)
+	first, second := netRecordRun(t, store, project), netRecordRun(t, store, project)
+	netSealRun(t, store, first)
+	netSealRun(t, store, second)
+	unknown := strings.Repeat("0", 32)
+	if first.ID == unknown || second.ID == unknown {
+		t.Fatal("the fixture recorded the run this test calls unknown")
+	}
+	a := &app{cfg: &config.Config{RepoOverride: project}}
+	for _, verb := range []string{"inspect", "watch"} {
+		for _, ref := range []string{"not-hex", unknown} {
+			if code, err := a.cmdNetRun(verb, []string{ref}); code != 2 || err == nil || !strings.Contains(err.Error(), `No network run matches "`+ref+`"`) {
+				t.Errorf("%s %s = (%d, %v), want exit 2 and the unknown run named", verb, ref, code, err)
+			}
+		}
+	}
+	if code, err := a.cmdNetRun("watch", nil); code != 1 || err == nil {
+		t.Errorf("watch with nothing to follow = (%d, %v), want exit 1", code, err)
 	}
 }
 
