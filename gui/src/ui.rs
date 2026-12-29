@@ -721,7 +721,9 @@ pub(crate) type TalkPlace = Rc<Cell<(usize, f32, f32, f32)>>;
 type TalkHeights = HashMap<(usize, usize), (u64, f32, f32)>;
 type TimelineMark = (usize, Option<f32>, Option<f32>, bool);
 type SnippetFile = (String, Option<Vec<String>>);
-type AgentQuestion = ((usize, usize, usize), String, Vec<String>);
+/// A question of an agent's message: its place, its words, its choices, and which of them the agent
+/// recommends.
+pub type AgentQuestion = ((usize, usize, usize), String, Vec<String>, Vec<usize>);
 type Drafts = HashMap<String, (String, Vec<(String, String)>)>;
 type MentionTargets = HashMap<String, Rc<crate::markdown::LinkNames>>;
 type Readers = HashMap<(usize, usize, usize), (gpui::Entity<crate::input::TextInput>, usize)>;
@@ -10277,7 +10279,7 @@ impl Shell {
     pub fn ask_answers(&self, asked: &[AgentQuestion], cx: &gpui::App) -> Vec<crate::markdown::Answer> {
         asked
             .iter()
-            .filter_map(|(key, question, options)| {
+            .filter_map(|(key, question, options, _)| {
                 let picks: Vec<String> = self
                     .asks
                     .get(key)
@@ -10287,6 +10289,20 @@ impl Shell {
                 (!picks.is_empty() || !note.is_empty()).then(|| crate::markdown::Answer { question: question.clone(), picks, note })
             })
             .collect()
+    }
+
+    /// The questions Use recommendations would answer: the agent recommends a choice, and the
+    /// person has neither picked nor written anything.
+    pub fn recommendations_left<'a>(&self, asked: &'a [AgentQuestion], cx: &gpui::App) -> Vec<&'a AgentQuestion> {
+        asked.iter().filter(|q| !q.3.is_empty() && self.ask_answers(std::slice::from_ref(*q), cx).is_empty()).collect()
+    }
+
+    /// Picks the recommended choices of the questions the person left open. It sends nothing.
+    pub fn use_recommendations(&mut self, asked: &[AgentQuestion], cx: &mut Context<Self>) {
+        for (key, _, options, recommended) in self.recommendations_left(asked, cx) {
+            self.asks.insert(*key, (0..options.len()).map(|i| recommended.contains(&i)).collect());
+        }
+        cx.notify();
     }
 
     /// The questions of a conversation that can still be answered: those of the agent's reply
@@ -10314,8 +10330,8 @@ impl Shell {
             .iter()
             .enumerate()
             .filter_map(|(bi, b)| match b {
-                crate::markdown::Block::Ask { question, options, .. } => {
-                    Some(((key.0, key.1, bi * 1000), question.clone(), options.clone()))
+                crate::markdown::Block::Ask { question, options, recommended, .. } => {
+                    Some(((key.0, key.1, bi * 1000), question.clone(), options.clone(), recommended.clone()))
                 }
                 _ => None,
             })
@@ -10360,7 +10376,7 @@ impl Shell {
         if sent != 0 {
             self.note_drafts.retain(|d| d.0 != sent);
         }
-        for (key, _, _) in asked {
+        for (key, ..) in asked {
             self.asks.remove(key);
             self.ask_writes.remove(key);
             if let Some(field) = self.ask_inputs.borrow_mut().remove(key) {

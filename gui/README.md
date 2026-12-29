@@ -507,6 +507,11 @@ Escape, brings the board back with the task still open. With no task open the bu
 pressed and says why. `COOP_GUI_TASKS` step `task-page` (or `task-page=plan`) after `open=<title>`
 shows it for `--shot`.
 
+In a conversation an `ask` block is a card with each question's choices and one Send button. A choice
+that the agent ends with `(recommended)` has a **Recommended** mark at the end of its row.
+**Use recommendations** picks the marked choices of every question you left open; it changes no answer
+you gave and sends nothing.
+
 A blocked task's open question (the picked one when there are several) ends with its own answer
 field and **Send answer**, inside the question's card. With several questions the others stay as
 rows above and below the open one. The message box to the task's agent, with the agent row and

@@ -153,6 +153,9 @@ pub enum Block {
         question: String,
         multi: bool,
         options: Vec<String>,
+        /// The options the agent recommends, by their place: any number of a question that takes
+        /// several, at most one of the others.
+        recommended: Vec<usize>,
     },
     /// Things the agent offers to do, each done only when its button is pressed: `run` with a
     /// task id, or `task` with the title of a task to file.
@@ -371,6 +374,39 @@ pub struct Answer {
     pub question: String,
     pub picks: Vec<String>,
     pub note: String,
+}
+
+/// What an agent writes at the end of a choice it recommends. It marks the choice and is no part
+/// of its text, so an answer never repeats it.
+const RECOMMENDED: &str = "(recommended)";
+
+/// One question of an `ask` block, from its lines and its choices as written.
+fn ask_block(question: &[&str], multi: bool, choices: &[&str]) -> Block {
+    let mut recommended = Vec::new();
+    let options = choices
+        .iter()
+        .enumerate()
+        .map(|(i, choice)| {
+            let choice = choice.trim();
+            let mut text = choice;
+            // An agent can write the marker more than once.
+            while let Some(at) = text.len().checked_sub(RECOMMENDED.len())
+                && text.get(at..).is_some_and(|end| end.eq_ignore_ascii_case(RECOMMENDED))
+            {
+                text = text[..at].trim_end();
+            }
+            // A choice of the marker alone has no other text to show.
+            if text.is_empty() || text == choice {
+                return choice.to_string();
+            }
+            // Only one choice can be picked, so only the first marked one can be recommended.
+            if multi || recommended.is_empty() {
+                recommended.push(i);
+            }
+            text.to_string()
+        })
+        .collect();
+    Block::Ask { question: line_text(&question.join(" ")), multi, options, recommended }
 }
 
 /// The message that answers questions, as it is sent: each question quoted, its picks as a
@@ -715,7 +751,7 @@ fn parse_blocks(text: &str, base: Option<&Path>) -> Vec<Block> {
             if lang == "ask" {
                 // One block may hold several questions: a line that is not a choice starts the
                 // next one once the last has its choices, or after an empty line.
-                let (mut question, mut options, mut multi, mut gap): (Vec<&str>, Vec<String>, bool, bool) =
+                let (mut question, mut options, mut multi, mut gap): (Vec<&str>, Vec<&str>, bool, bool) =
                     (Vec::new(), Vec::new(), false, false);
                 let mut asked = Vec::new();
                 for line in body.lines().map(str::trim) {
@@ -723,16 +759,12 @@ fn parse_blocks(text: &str, base: Option<&Path>) -> Vec<Block> {
                         gap = true;
                     } else if let Some((_, option)) = check_item(line) {
                         multi = true;
-                        options.push(option.trim().to_string());
+                        options.push(option);
                     } else if let Some(option) = ["- ( ) ", "- () ", "- ", "* "].iter().find_map(|m| line.strip_prefix(m)) {
-                        options.push(option.trim().to_string());
+                        options.push(option);
                     } else {
                         if !question.is_empty() && (!options.is_empty() || gap) {
-                            asked.push(Block::Ask {
-                                question: line_text(&question.join(" ")),
-                                multi,
-                                options: std::mem::take(&mut options),
-                            });
+                            asked.push(ask_block(&question, multi, &std::mem::take(&mut options)));
                             question.clear();
                             multi = false;
                         }
@@ -743,7 +775,7 @@ fn parse_blocks(text: &str, base: Option<&Path>) -> Vec<Block> {
                     }
                 }
                 if !question.is_empty() {
-                    asked.push(Block::Ask { question: line_text(&question.join(" ")), multi, options });
+                    asked.push(ask_block(&question, multi, &options));
                 }
                 blocks.extend(asked);
                 continue;
@@ -1782,8 +1814,20 @@ pub fn selftest() -> Vec<String> {
     );
     expect(
         "questions in one block",
-        matches!(&b[..], [Block::Ask { multi: true, options: a, .. }, Block::Ask { multi: false, options: b2, question: q2 }, Block::Ask { options: c, question: q3, .. }, Block::Ask { question: q4, .. }] if a.len() == 2 && b2 == &["Yes", "No"] && q2 == "Run it now?" && c.is_empty() && q3 == "What should the title say?" && q4 == "And the subtitle?"),
+        matches!(&b[..], [Block::Ask { multi: true, options: a, .. }, Block::Ask { multi: false, options: b2, question: q2, .. }, Block::Ask { options: c, question: q3, .. }, Block::Ask { question: q4, .. }] if a.len() == 2 && b2 == &["Yes", "No"] && q2 == "Run it now?" && c.is_empty() && q3 == "What should the title say?" && q4 == "And the subtitle?"),
     );
+    // A choice can carry the agent's recommendation, which is no part of the choice's text.
+    let marked = |text: &str| -> Vec<(Vec<String>, Vec<usize>)> {
+        let ask = |b: Block| if let Block::Ask { options, recommended, .. } = b { Some((options, recommended)) } else { None };
+        parse(&format!("```ask\n{text}\n```"), None).into_iter().filter_map(ask).collect()
+    };
+    let of = |options: &[&str], recommended: &[usize]| (options.iter().map(|o| o.to_string()).collect::<Vec<_>>(), recommended.to_vec());
+    expect("a recommended choice", marked("Which?\n- A\n- B (recommended)") == [of(&["A", "B"], &[1])]);
+    expect("a marker in any letter case, with no space before it", marked("Which?\n- ( ) A(Recommended)  \n- é (RECOMMENDED)\n") == [of(&["A", "é"], &[0])]);
+    expect("a marker written more than once", marked("Which?\n- A (recommended) (recommended)\n- B\n- C (Recommended)(recommended)") == [of(&["A", "B", "C"], &[0])]);
+    expect("several recommended choices of a question that takes several", marked("Which?\n- [ ] A (recommended)\n- [ ] B\n- [x] C (recommended)") == [of(&["A", "B", "C"], &[0, 2])]);
+    expect("each question keeps its own marks", marked("One?\n- A\n- B (recommended)\nTwo?\n- C (recommended)\n- D\n\nWhy?") == [of(&["A", "B"], &[1]), of(&["C", "D"], &[0]), of(&[], &[])]);
+    expect("no marker, one inside the text and one alone mark nothing", marked("Which?\n- A\n- The (recommended) one\n- (recommended)\n- Not recommended") == [of(&["A", "The (recommended) one", "(recommended)", "Not recommended"], &[])]);
     // An answer is sent as text and read back as the same answer.
     let sent = vec![
         Answer { question: "Which store?".into(), picks: vec!["Postgres".into(), "Redis".into()], note: "Both, for now.".into() },

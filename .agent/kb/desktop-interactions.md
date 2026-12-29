@@ -1156,6 +1156,11 @@ resolve the checkout first, then match the files helper by its synthetic
 multiple services must stay detached even in All projects, where matching
 on that key alone would count one helper under each service.
 
+`markdown::ask_block` takes `(recommended)` off the end of a choice, in any letter case, and keeps
+the choice's place in `Block::Ask::recommended`; the text shown and sent never holds it. A question
+that takes one answer keeps the first marked choice only. `Shell::use_recommendations` fills only
+the questions of its card with no pick and nothing written (`recommendations_left`) and sends nothing.
+
 A console's tab and its command are apart. The tab's × (`close_console_tab`) hides the tab of a
 command that still runs (`hide_console`) and leaves it in `Shell::consoles`, so the background work
 list, the Boxes page and `active_console` still find it. `WorkMarks::put_away` marks such a
@@ -1298,6 +1303,7 @@ live together in the options menu for leads and Codex helpers.
 
 ## Changelog
 - 2026-12-28 — choosing a project warms its Super Agent too (`warm_selected_agent`); a handoff opens a preview card in the conversation; the bar tooltip is `span_facts`; auxiliary changes go through `Live::update_aux`, and the Screens group reads `Board::pictured`.
+- 2026-12-28 — an `ask` choice can carry `(recommended)`; one button per card picks them.
 - 2026-12-28 — a service row's state is its mark alone; a project's header lost its Stopped and Starting chips.
 - 2026-12-28 — closing a running command's tab hides the tab; Stop is in the console's header.
 - 2026-12-28 — Traced grouped needs from the sample projects to Overview and

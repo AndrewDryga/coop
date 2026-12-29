@@ -7148,11 +7148,11 @@ pub(super) fn rich_view(
             }
             Block::Ask { .. } => {
                 // The questions of the card: where each is in the message, and what it asks.
-                let run: Vec<(usize, &String, bool, &Vec<String>)> = blocks[bi..]
+                let run: Vec<(usize, &String, bool, &Vec<String>, &Vec<usize>)> = blocks[bi..]
                     .iter()
                     .enumerate()
                     .map_while(|(n, b)| match b {
-                        Block::Ask { question, multi, options } => Some(((bi + n) * 1000, question, *multi, options)),
+                        Block::Ask { question, multi, options, recommended } => Some(((bi + n) * 1000, question, *multi, options, recommended)),
                         _ => None,
                     })
                     .collect();
@@ -7167,7 +7167,7 @@ pub(super) fn rich_view(
                 };
                 // A question that waits for an answer is a stop for the conversation's arrows.
                 let stops = live.and_then(|th| shell.tops_of(th));
-                for (n, (qpart, question, multi, options)) in run.iter().enumerate() {
+                for (n, (qpart, question, multi, options, recommended)) in run.iter().enumerate() {
                     if let Some(tops) = stops.clone() {
                         card = card.child(
                             gpui::canvas(move |bounds, _, _| tops.borrow_mut().push(f32::from(bounds.top()) - 14.0), |_, _, _, _| {})
@@ -7215,6 +7215,13 @@ pub(super) fn rich_view(
                         };
                         first_line_mark(theme::LINE_READ, mark)
                     };
+                    // At the row's right end, after the choice's own words, the same on every row.
+                    let advised = |k: usize| {
+                        recommended.contains(&k).then(|| {
+                            let mark = chip_sized(PillSize::Small, theme::muted()).mt(px(theme::SPACE_1)).child("Recommended");
+                            crate::controls::probe(mark, || format!("ask recommended {qpart} {k}"))
+                        })
+                    };
                     match (live, answer) {
                         (Some(_), _) => {
                             let picked = shell.asks.get(&ask_key).cloned().unwrap_or_default();
@@ -7232,7 +7239,8 @@ pub(super) fn rich_view(
                                         .when(on, |d| d.bg(theme::wash_selected()))
                                         .on_click(cx.listener(move |this, _, _, cx| this.pick_ask(ask_key, k, of, multi, cx)))
                                         .child(box_of(on, true))
-                                        .child(div().flex_1().min_w_0().child(option.clone())),
+                                        .child(div().flex_1().min_w_0().child(option.clone()))
+                                        .children(advised(k)),
                                 );
                             }
                             // Choices answer most questions. The field shows when there are none, when
@@ -7305,7 +7313,9 @@ pub(super) fn rich_view(
                                         .flex_col()
                                         .gap(px(theme::SPACE_2))
                                         .text_color(theme::muted())
-                                        .children(options.iter().map(|o| div().child(format!("•  {o}"))))
+                                        .children(options.iter().enumerate().map(|(k, o)| {
+                                            div().flex().gap(px(theme::SPACE_8)).child(div().flex_1().min_w_0().child(format!("•  {o}"))).children(advised(k))
+                                        }))
                                 }))
                                 .children(
                                     answered
@@ -7327,7 +7337,22 @@ pub(super) fn rich_view(
                     } else {
                         ButtonSize::SMALL.idle(("ask-send", key.1), if run.len() > 1 { "Send answers" } else { "Send answer" }, "Choose or write an answer first.")
                     };
-                    card = card.child(div().mt(px(theme::SPACE_12)).flex().justify_end().child(send));
+                    // One button for the whole card: it fills what the person left open, and Send sends.
+                    let asked: Vec<crate::ui::AgentQuestion> = run
+                        .iter()
+                        .map(|(qpart, question, _, options, recommended)| ((key.0, key.1, *qpart), (*question).clone(), (*options).clone(), (*recommended).clone()))
+                        .collect();
+                    let advise = asked.iter().any(|q| !q.3.is_empty()).then(|| {
+                        if shell.recommendations_left(&asked, cx).is_empty() {
+                            return ButtonSize::SMALL.idle(("ask-recommended", key.1), "Use recommendations", "Every question with a recommendation has an answer.");
+                        }
+                        ButtonSize::SMALL
+                            .button(("ask-recommended", key.1), "Use recommendations", false)
+                            .tipped("Picks the recommended choices of the questions you have not answered. Sends nothing.")
+                            .on_click(cx.listener(move |this, _, _, cx| this.use_recommendations(&asked, cx)))
+                    });
+                    let advise = advise.map(|button| crate::controls::probe(button, || "ask recommendations"));
+                    card = card.child(div().mt(px(theme::SPACE_12)).flex().justify_end().gap(px(theme::SPACE_8)).children(advise).child(send));
                 }
                 card
             }

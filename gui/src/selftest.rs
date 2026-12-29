@@ -8056,6 +8056,46 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
             let filled = window.update(cx, |shell, _, cx| shell.answer_input.read(cx).text()).unwrap_or_default();
             check("an answer the agent offers still fills the answer field", filled == "Pick B.");
             let _ = window.update(cx, |shell, _, cx| shell.answer_input.update(cx, |i, cx| i.set_text("", cx)));
+            // Use recommendations picks the recommended choices of the questions left open, keeps
+            // what the person picked, and sends nothing.
+            let asks = "```ask\nWhich store?\n- Postgres (recommended)\n- Redis\nWhich checks?\n- [ ] Lint (Recommended)\n- [ ] Tests (recommended)\n- [ ] Load\nRun it now?\n- Yes (recommended)\n- No\nWhat should the title say?\n```";
+            let asking = acp::Thread::shown(vec![acp::Item::You("Plan it.".into()), acp::Item::Agent(asks.into())], acp::State::Waiting);
+            let answers = |cx: &mut gpui::AsyncApp| -> Vec<(String, Vec<String>)> {
+                window
+                    .update(cx, |shell, _, cx| shell.ask_answers(&shell.live_asks(&asking), cx).into_iter().map(|a| (a.question, a.picks)).collect())
+                    .unwrap_or_default()
+            };
+            let _ = crate::controls::take_places("ask recommended ");
+            let _ = window.update(cx, |shell, _, cx| {
+                shell.threads.insert(key.clone(), asking.clone());
+                cx.notify();
+            });
+            let shown = drawn_box(any, cx, "ask recommendations").await.is_some();
+            // Each by its question's place in the message and its own place in the question.
+            let mut marks: Vec<String> = crate::controls::take_places("ask recommended ").into_iter().map(|(at, _)| at).collect();
+            marks.sort();
+            check("the recommended choices have their mark, and the others have none", marks == ["0 0", "1000 0", "1000 1", "2000 0"]);
+            let none = answers(cx).is_empty();
+            // The person answers one question against the recommendation first.
+            let _ = window.update(cx, |shell, _, cx| shell.pick_ask((asking.key(), 1, 2000), 1, 2, false, cx));
+            let _ = window.update(cx, |shell, _, cx| {
+                shell.scroll("task-body").handle.scroll_to_bottom();
+                cx.notify();
+            });
+            press_drawn(cx, "ask recommendations").await;
+            let picked = |q: &str, picks: &[&str]| (q.to_string(), picks.iter().map(|p| p.to_string()).collect::<Vec<_>>());
+            let expected = [picked("Which store?", &["Postgres"]), picked("Which checks?", &["Lint", "Tests"]), picked("Run it now?", &["No"])];
+            let filled = answers(cx);
+            check("Use recommendations fills only the questions left open", shown && none && filled == expected);
+            if filled != expected {
+                println!("      shown {shown}, none before {none}, filled {filled:?}");
+            }
+            check("Use recommendations sends nothing", asking.items().len() == 2);
+            let left = window.update(cx, |shell, _, cx| shell.recommendations_left(&shell.live_asks(&asking), cx).len()).unwrap_or(9);
+            press_drawn(cx, "ask recommendations").await;
+            check("the button stays, and presses nothing once every recommended question has an answer", left == 0 && answers(cx) == expected);
+            let why = drawn_box(any, cx, "tip Every question with a recommendation has an answer.").await.is_some();
+            check("the button that presses nothing says why", why);
             let _ = window.update(cx, |shell, _, cx| {
                 _ = match was {
                     Some(thread) => shell.threads.insert(key.clone(), thread),
