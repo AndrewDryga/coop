@@ -34,7 +34,11 @@ func (n *syncNotices) next(held []box.HeldFile, stopped error, unignored func([]
 			Detail: "co:op cannot read the project and the agent's copy: " + ui.SafeInline(stopped.Error()) + ". It keeps trying.",
 		})
 	}
-	n.stopped = false
+	resumed := ""
+	if n.stopped {
+		n.stopped = false
+		resumed = "Files sync with this agent again."
+	}
 	seen, told := map[box.HeldFile]bool{}, map[box.HeldFile]bool{}
 	var fresh []box.HeldFile
 	for _, file := range held {
@@ -51,7 +55,10 @@ func (n *syncNotices) next(held []box.HeldFile, stopped error, unignored func([]
 	if len(fresh) > 0 {
 		fresh = unignored(fresh)
 	}
-	return heldFilesNotice(fresh)
+	if notice := heldFilesNotice(fresh); resumed == "" || notice != "" {
+		return notice // which files still differ says more than that sync works
+	}
+	return resumed
 }
 
 func heldFilesNotice(files []box.HeldFile) string {

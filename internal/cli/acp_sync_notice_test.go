@@ -55,4 +55,9 @@ func TestSyncNotices(t *testing.T) {
 	if !strings.Contains(text, "permission denied") || n.next(nil, failed, all) != "" {
 		t.Fatal("a stopped sync is announced once", text)
 	}
+	text = n.next(nil, nil, all)
+	threadtext.Check(t, text)
+	if !strings.Contains(text, "sync with this agent again") || n.next(nil, nil, all) != "" {
+		t.Fatal("a recovered sync is announced once", text)
+	}
 }
