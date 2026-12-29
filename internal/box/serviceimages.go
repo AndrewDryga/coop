@@ -134,13 +134,18 @@ func noteServiceDownload(ref, service string) {
 
 // pullServiceImage downloads the image a protected service's start lacks. Only coop up says so: a
 // box launch owns its terminal lines, which a loop repaints. A registry that did not
-// answer may answer the next attempt, so a failure is services that did not start, never a refusal.
+// answer may answer the next attempt, so a failed download is services that did not start. An image
+// that no download was tried for is a refusal, which a loop does not retry.
 func pullServiceImage(ctx context.Context, rt runtime.Runtime, service, ref string) error {
 	if !boxLaunchStart(ctx) {
 		noteServiceDownload(ref, service)
 	}
 	if err := rt.PullComposeImage(ctx, ref); err != nil {
-		return &ServicesNotStarted{Err: fmt.Errorf("download image %q for service %q: %w", ref, service, err)}
+		failure := fmt.Errorf("download image %q for service %q: %w", ref, service, err)
+		if errors.As(err, new(*runtime.ServiceImageRefused)) {
+			return failure
+		}
+		return &ServicesNotStarted{Err: failure}
 	}
 	return nil
 }

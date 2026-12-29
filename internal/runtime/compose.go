@@ -102,12 +102,23 @@ func (r Runtime) ComposeImageID(ctx context.Context, image string) (string, erro
 	return id, err
 }
 
+// ServiceImageRefused is a service image PullComposeImage never asked a registry for: the reference
+// cannot name an image, or the runtime is not the one this operation froze. The same operation can
+// never download it, unlike a registry or a runtime that did not answer.
+type ServiceImageRefused struct{ Err error }
+
+func (e *ServiceImageRefused) Error() string { return e.Err.Error() }
+func (e *ServiceImageRefused) Unwrap() error { return e.Err }
+
 // PullComposeImage fetches a service image a review or a start names that the
 // daemon lacks. The reference is an argument, never a Docker option or shell
-// fragment.
+// fragment. It returns a *ServiceImageRefused before any download.
 func (r Runtime) PullComposeImage(ctx context.Context, image string) error {
 	if r.AppleReady() && r.composeDaemon != "" && dockerToken(image, 512) && !strings.HasPrefix(image, "-") {
 		if err := r.checkAppleBinding(ctx); err != nil {
+			if errors.Is(err, errAppleChanged) {
+				return &ServiceImageRefused{Err: err}
+			}
 			return err
 		}
 		code, err := r.RunInterruptible(ctx, nil, io.Discard, io.Discard, "image", "pull", image)
@@ -117,7 +128,7 @@ func (r Runtime) PullComposeImage(ctx context.Context, image string) error {
 		return nil
 	}
 	if r.composeEndpoint == "" || r.composeDaemon == "" || !dockerToken(image, 512) || strings.HasPrefix(image, "-") {
-		return errors.New("invalid service image reference or unfrozen Docker daemon")
+		return &ServiceImageRefused{Err: errors.New("invalid service image reference or unfrozen Docker daemon")}
 	}
 	var stderr bytes.Buffer
 	code, err := r.RunComposeContext(ctx, nil, io.Discard, &stderr, "pull", image)

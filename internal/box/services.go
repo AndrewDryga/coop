@@ -246,6 +246,9 @@ func startServicesFileOnce(ctx context.Context, rt runtime.Runtime, workspace, f
 		return started, err
 	}
 	failed, err := upAndWait(ctx, rt, ComposeProjectFor(workspace, owner), services, upArgs, stdout, stderr)
+	if err != nil && len(failed) == 0 && composeConfigInvalid(ctx, rt, args) {
+		return started, err // Compose never got to the services, and a retry reads the same files
+	}
 	if err != nil {
 		observed, observeErr := observedServicePorts(ctx, rt, workspace, file, owner, network, ports)
 		started.ports = observed
@@ -264,6 +267,16 @@ func startServicesFileOnce(ctx context.Context, rt runtime.Runtime, workspace, f
 	}
 	started.ports = ports
 	return started, nil
+}
+
+// composeConfigInvalid reports whether Compose cannot read the files args name, after a `compose up`
+// failed: the validated file, or an override coop generated for it. Only Compose's own verdict
+// counts. A runtime that does not answer in time says nothing about the files.
+func composeConfigInvalid(ctx context.Context, rt runtime.Runtime, args []string) bool {
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	code, err := rt.RunComposeContext(ctx, nil, io.Discard, io.Discard, append(slices.Clone(args), "config", "--quiet")...)
+	return err == nil && code != 0
 }
 
 // serviceReadyLimit is how long a box launch waits for the services it starts to become ready.

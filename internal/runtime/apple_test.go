@@ -21,6 +21,29 @@ func TestAppleBindingReportsCancelledInventory(t *testing.T) {
 	}
 }
 
+// Another installation can never download the image this operation needs, so that is a refusal. One
+// that does not answer may be restarting, so the caller can try again.
+func TestAppleServiceImageRefusesOnlyAnotherInstallation(t *testing.T) {
+	for _, tc := range []struct {
+		name, status string
+		refused      bool
+	}{
+		{"another installation", `echo '{"paths":{"appRoot":"/data","installRoot":"/usr/local"},"server":{"version":"1.7.1","commit":"abc"}}'`, true},
+		{"stopped", "exit 1", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			exe := filepath.Join(t.TempDir(), "container")
+			if err := os.WriteFile(exe, []byte("#!/bin/sh\n"+tc.status+"\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			err := Runtime{Name: exe, appleReady: true, composeDaemon: "pinned"}.PullComposeImage(t.Context(), "postgres:17")
+			if err == nil || errors.As(err, new(*ServiceImageRefused)) != tc.refused || errors.Is(err, errAppleChanged) != tc.refused {
+				t.Fatalf("pull = %T %v, want refused: %v", err, err, tc.refused)
+			}
+		})
+	}
+}
+
 func TestAppleRuntimeRequiresSupportedPair(t *testing.T) {
 	const status = `{"status":"%s","host":{"architecture":"%s"},"client":{"version":"%s"},"server":{"version":"%s"}}`
 	for _, tc := range []struct {

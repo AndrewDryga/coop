@@ -4,6 +4,7 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- **Stop at once on services that can never start.** `coop loop` no longer retries a service image reference that cannot name an image, or service settings that Compose cannot read. It stops and says why. It still retries a registry that did not answer.
 - **Take your time at an approval.** A filtered box that waits more than an hour to start, such as at an approval prompt, no longer loses the file it starts its project services from.
 - **Amend or rebase while `coop loop` has a task in progress.** The task now follows your rewritten commit, also when co:op signed it again. It used to be set aside in every later run. A task also follows while its update waits for `coop approve`, and when you keep editing a file you just committed.
 - **Edit the same file as a loop task without ending the run.** When a finished task changes a file that you edited and did not commit, `coop loop` sets that task aside, names the file and works on the others. It used to stop.

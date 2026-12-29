@@ -56,3 +56,55 @@ func TestAFailedServiceImagePullIsRetryableAndNamesTheImage(t *testing.T) {
 		t.Fatalf("error = %q\nwant    %q", err, want)
 	}
 }
+
+// A reference that can never name an image is refused before any download, so it stops a loop at once
+// instead of being retried to the loop's failure limit, as a registry that did not answer is.
+func TestAServiceImageThatCannotBeDownloadedIsRefused(t *testing.T) {
+	repo := testComposeRepoWithServices(t, "db")
+	t.Setenv("DOCKER_CONTEXT", "")
+	t.Setenv("DOCKER_HOST", dockersock.ServeHandler(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(dockersock.Info{ID: "fixture-daemon", OSType: "linux", Architecture: "amd64", ServerVersion: "29.1", KernelVersion: "fixture", SecurityOptions: []string{}})
+	})))
+	shim := filepath.Join(t.TempDir(), "docker")
+	if err := os.WriteFile(shim, []byte("#!/bin/sh\ncase \"$*\" in *\"config --services\"*) echo db ;; esac\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	previous := serviceFilesystemPrepare
+	t.Cleanup(func() { serviceFilesystemPrepare = previous })
+	serviceFilesystemPrepare = func(ctx context.Context, rt runtime.Runtime, _, _ string, _ []byte, _, _ []string, _, _ bool) (*serviceFilesystemStart, error) {
+		return nil, pullServiceImage(ctx, rt, "db", "--all-tags")
+	}
+	_, err := startServicesFileContext(context.WithValue(t.Context(), boxLaunchStartKey{}, true), runtime.Runtime{Name: shim}, repo, ComposeFileAt(repo, filepath.Join(".agent", "compose.yml")), "", "", nil, io.Discard, io.Discard, false, true, nil, nil)
+	if errors.As(err, new(*ServicesNotStarted)) || !errors.As(err, new(*ComposeRefused)) || !strings.Contains(err.Error(), `image "--all-tags" for service "db": invalid service image reference`) {
+		t.Fatalf("an image that can never download = %T %v, want a refusal that names it", err, err)
+	}
+}
+
+// Compose reads the overrides coop generates for the first time in `compose up`. One it cannot read
+// fails every attempt alike, so it is not services that did not start, which a loop retries. The same
+// failed `compose up` over files Compose can read still is.
+func TestAComposeUpOverFilesComposeCannotReadIsNotRetried(t *testing.T) {
+	repo := testComposeRepoWithServices(t, "db")
+	for _, tc := range []struct {
+		name, config string
+		retried      bool
+	}{
+		{"override rejected", "1", false},
+		{"files accepted", "0", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			shim := filepath.Join(t.TempDir(), "runtime")
+			script := "#!/bin/sh\ncase \"$*\" in\n" +
+				"  *\"config --services\"*) echo db ;;\n" +
+				"  *\"config --quiet\"*) exit " + tc.config + " ;;\n" +
+				"  *\" up -d \"*) echo 'services.db.ports contains an invalid type' >&2; exit 1 ;;\nesac\n"
+			if err := os.WriteFile(shim, []byte(script), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			_, err := startServicesFileContext(t.Context(), runtime.Runtime{Name: shim}, repo, ComposeFileAt(repo, filepath.Join(".agent", "compose.yml")), "", "", nil, io.Discard, io.Discard, false, true, nil, nil)
+			if err == nil || errors.As(err, new(*ServicesNotStarted)) != tc.retried {
+				t.Fatalf("start = %T %v, want an error a loop retries: %v", err, err, tc.retried)
+			}
+		})
+	}
+}

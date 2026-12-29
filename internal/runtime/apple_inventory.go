@@ -132,6 +132,9 @@ func (rt Runtime) AppleIdentity(ctx context.Context) (string, string, error) {
 	return fmt.Sprintf("%x", sha256.Sum256(body)), root, nil
 }
 
+// errAppleChanged says another Apple Container installation answers than the one an operation froze.
+var errAppleChanged = errors.New("the Apple Container installation changed")
+
 func (r Runtime) checkAppleBinding(ctx context.Context) error {
 	if r.composeDaemon == "" {
 		return nil
@@ -144,7 +147,7 @@ func (r Runtime) checkAppleBinding(ctx context.Context) error {
 		return err
 	}
 	if id != r.composeDaemon {
-		return errors.New("the Apple Container installation changed")
+		return errAppleChanged
 	}
 	return nil
 }
