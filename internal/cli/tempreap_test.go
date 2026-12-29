@@ -289,10 +289,12 @@ func TestTempReapClearsTheTempFolderOnAppleContainer(t *testing.T) {
 	if err := os.Symlink(filepath.Join(tmp, "gone-repo", "objects"), filepath.Join(view, "objects")); err != nil {
 		t.Fatal(err)
 	}
-	launch := func() {
-		(&app{cfg: cfg, rt: containerruntime.Runtime{Name: container}, rtSet: true, tempReapPending: true}).startTempReap()
+	launch := func() bool {
+		return (&app{cfg: cfg, rt: containerruntime.Runtime{Name: container}, rtSet: true, tempReapPending: true}).startTempReap()
 	}
-	launch()
+	if !launch() {
+		t.Fatal("the first launch started no pass")
+	}
 	wait.ForFile(t, appleReapPath(cfg))
 	if pathExists(view) {
 		t.Error("the pass left the view of a repository that is gone")
@@ -310,16 +312,16 @@ func TestTempReapClearsTheTempFolderOnAppleContainer(t *testing.T) {
 		t.Error("a pass that could not list mounts used up the day of one that can")
 	}
 	later := oldDir(t, filepath.Join(tmp, "coop-acp-resume-3"))
-	launch()
-	time.Sleep(200 * time.Millisecond) // a second pass would run in the background
-	if !pathExists(later) {
-		t.Error("a second launch on the same day swept again")
+	if launch() {
+		t.Error("a second launch on the same day started another pass")
 	}
 	yesterday := time.Now().Add(-tempReapInterval)
 	if err := os.Chtimes(appleReapPath(cfg), yesterday, yesterday); err != nil {
 		t.Fatal(err)
 	}
-	launch()
+	if !launch() {
+		t.Fatal("a launch on the next day started no pass")
+	}
 	wait.For(t, "the next day's pass", func() bool { return !pathExists(later) })
 	wait.For(t, "the next day's stamp", func() bool { return !tempReapDue(appleReapPath(cfg), time.Now()) })
 }

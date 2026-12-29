@@ -85,18 +85,20 @@ func NewLayout(root string) (Layout, error) {
 			return Layout{}, fmt.Errorf("create process-test file %s: %w", path, err)
 		}
 	}
-	// Stamp the daily temp-reap marker fresh, exactly as COOP_NO_UPDATE_CHECK
+	// Stamp the daily temp-reap markers fresh (Apple's container tool has one of its own), exactly as COOP_NO_UPDATE_CHECK
 	// suppresses the other piece of daily housekeeping. A fresh layout would
 	// otherwise make the sweep due on every run, and its background goroutine
 	// (cli.startTempReap) would race a nondeterministic runtime `ps` into the
 	// process traces these tests pin. This uses the reaper's own once-a-day
-	// marker contract rather than a new knob; the marker lives in Coop's state folder.
-	reapMarker := filepath.Join(l.XDGState, "coop", "temp-reap")
-	if err := os.MkdirAll(filepath.Dir(reapMarker), 0o700); err != nil {
+	// marker contract rather than a new knob; the markers live in Coop's state folder.
+	state := filepath.Join(l.XDGState, "coop")
+	if err := os.MkdirAll(state, 0o700); err != nil {
 		return Layout{}, fmt.Errorf("create process-test state folder: %w", err)
 	}
-	if err := os.WriteFile(reapMarker, nil, 0o600); err != nil {
-		return Layout{}, fmt.Errorf("create process-test reap marker: %w", err)
+	for _, marker := range []string{"temp-reap", "temp-reap-apple"} {
+		if err := os.WriteFile(filepath.Join(state, marker), nil, 0o600); err != nil {
+			return Layout{}, fmt.Errorf("create process-test reap marker: %w", err)
+		}
 	}
 	return l, nil
 }

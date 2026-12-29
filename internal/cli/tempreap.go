@@ -69,10 +69,11 @@ func tempReapDue(path string, now time.Time) bool {
 //
 // Nothing waits on this and nothing is reported: a user running a command should
 // never see housekeeping in their output or their latency. Every runtime call and
-// removal happens in the goroutine; the launch pays for a few filesystem calls.
-func (a *app) startTempReap() {
+// removal happens in the goroutine; the launch pays for a few filesystem calls. It reports whether it
+// started a pass.
+func (a *app) startTempReap() bool {
 	if !a.tempReapPending {
-		return
+		return false
 	}
 	a.tempReapPending = false // once per process
 	stamp := tempReapPath(a.cfg)
@@ -80,9 +81,10 @@ func (a *app) startTempReap() {
 		stamp = appleReapPath(a.cfg)
 	}
 	if !tempReapDue(stamp, time.Now()) {
-		return
+		return false
 	}
 	go reapTemp(a.rt, a.cfg.Clone(), stamp) // the launch goes on changing a.cfg (a loop's applyTarget)
+	return true
 }
 
 // reapTemp is one pass over the system temp directory and Coop's private runfiles root. That root
