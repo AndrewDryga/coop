@@ -71,6 +71,9 @@ func (e *Evidence) UnretainedFiles(imageOf func(project string) string) ([]Unret
 		if retainedName.MatchString(name) || builds[name] {
 			continue
 		}
+		if _, ok := e.files.appleRecordBase(name); ok {
+			continue // RemoveOldAppleRecords
+		}
 		kind := hexRun.ReplaceAllString(name, "*")
 		if match := snapshotName.FindStringSubmatch(name); match != nil {
 			if present[admittedRecord(match[1])] || sessions[match[1]] {

@@ -321,6 +321,41 @@ func TestOldBuildRefusalsOfALiveProjectGo(t *testing.T) {
 	}
 }
 
+// The records of co:op's own Apple image carry its definition in their name, so each upgrade that
+// changes it leaves two that nothing reads.
+func TestOldAppleImageRecordsOfAnEarlierDefinitionGo(t *testing.T) {
+	s := openStore(t)
+	evidence := retentionEvidence(t, s)
+	inputs, image := strings.Repeat("a", 64), "sha256:"+strings.Repeat("1", 64)
+	records := []struct {
+		tag       string
+		old, kept bool
+	}{
+		{"apple-stock-coop-box:now", true, true},
+		{"apple-smoke-coop-box:now", true, true},
+		{"apple-stock-coop-box:before", true, false},
+		{"apple-smoke-coop-box:before", true, false},
+		{"apple-stock-coop-box:recent", false, true},
+		{"apple-coop-box-app", true, true}, // a project's own image
+	}
+	for _, record := range records {
+		if err := s.ApproveProjectBuild(record.tag, inputs, image); err != nil {
+			t.Fatal(err)
+		}
+		if id, _ := s.projectBuildID(record.tag); record.old {
+			ageRecord(t, s, projectBuildRecordName(id))
+		}
+	}
+	if n, err := evidence.RemoveOldAppleRecords(t.Context(), "coop-box:now", time.Now()); err != nil || n != 2 {
+		t.Errorf("RemoveOldAppleRecords = %d, %v, want the earlier definition's two", n, err)
+	}
+	for _, record := range records {
+		if kept := s.ApprovedProjectBuild(record.tag, inputs) != ""; kept != record.kept {
+			t.Errorf("%s: kept = %v, want %v", record.tag, kept, record.kept)
+		}
+	}
+}
+
 func TestImageMemosGoOnlyWithAGoneImageAfterRetention(t *testing.T) {
 	s := openStore(t)
 	evidence := retentionEvidence(t, s)

@@ -14,6 +14,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/box"
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/forkspace"
+	"github.com/AndrewDryga/coop/internal/networkstate"
 	containerruntime "github.com/AndrewDryga/coop/internal/runtime"
 	"github.com/AndrewDryga/coop/internal/testutil/dockersock"
 	"github.com/AndrewDryga/coop/internal/testutil/wait"
@@ -257,8 +258,32 @@ func TestTempReapClearsTheTempFolderOnAppleContainer(t *testing.T) {
 	if err := os.WriteFile(container, []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	root, err := box.NetworkStatePath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := networkstate.Open(root, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	inputs := strings.Repeat("a", 64)
+	if err := store.ApproveProjectBuild("apple-stock-coop-box:earlier", inputs, "sha256:"+inputs); err != nil {
+		t.Fatal(err)
+	}
+	records, err := filepath.Glob(filepath.Join(root, "projectbuild-*.json"))
+	if err != nil || len(records) != 1 {
+		t.Fatalf("build records = %q, %v, want one", records, err)
+	}
+	expired := time.Now().Add(-networkstate.ExecutionRetention - time.Hour)
+	if err := os.Chtimes(records[0], expired, expired); err != nil {
+		t.Fatal(err)
+	}
 	stamp := tempReapPath(cfg)
 	reapTemp(containerruntime.Runtime{Name: container}, cfg, stamp)
+	if pathExists(records[0]) {
+		t.Error("the pass kept the record of an earlier Apple image")
+	}
 	if pathExists(handoff) {
 		t.Error("the pass left an old editor handoff behind")
 	}

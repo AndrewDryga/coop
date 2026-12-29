@@ -231,6 +231,57 @@ func (e *Evidence) RemoveOldBuildRefusals(ctx context.Context, now time.Time) (i
 	return removed, errors.Join(failures...)
 }
 
+// appleRecordBase is the image name in the named record when co:op made it of its own image on
+// Apple's container tool: "apple-stock-" for the build, "apple-smoke-" for the network check.
+func (s *Store) appleRecordBase(name string) (base string, ok bool) {
+	if !strings.HasPrefix(name, "projectbuild-") || !strings.HasSuffix(name, ".json") {
+		return "", false
+	}
+	var record projectBuildRecord
+	data, err := s.read(name)
+	if err != nil || json.Unmarshal(data, &record) != nil || record.Project != "" {
+		return "", false
+	}
+	if id, err := s.projectBuildID(record.Tag); err != nil || name != projectBuildRecordName(id) {
+		return "", false
+	}
+	if base, ok := strings.CutPrefix(record.Tag, "apple-stock-"); ok {
+		return base, true
+	}
+	return strings.CutPrefix(record.Tag, "apple-smoke-")
+}
+
+// RemoveOldAppleRecords removes what co:op recorded of its own Apple image under any other name than
+// base, the one this co:op uses, once the record is older than ExecutionRetention. The name follows
+// the image's definition, so an upgrade that changes it leaves two records nothing reads. An earlier
+// co:op still in use after that checks its image again. It reports how many it removed.
+func (e *Evidence) RemoveOldAppleRecords(ctx context.Context, base string, now time.Time) (int, error) {
+	s := e.files
+	names, err := s.recordNames()
+	if err != nil {
+		return 0, err
+	}
+	removed := 0
+	var failures []error
+	for _, name := range names {
+		if err := ctx.Err(); err != nil {
+			return removed, err
+		}
+		if !s.recordExpired(name, now) {
+			continue
+		}
+		if recorded, ok := s.appleRecordBase(name); !ok || recorded == base {
+			continue
+		}
+		if err := s.root.Remove(name); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			failures = append(failures, err)
+			continue
+		}
+		removed++
+	}
+	return removed, errors.Join(failures...)
+}
+
 var refusalName = regexp.MustCompile(`^projectrefusal-[0-9a-f]{64}\.json$`)
 
 var projectLockName = regexp.MustCompile(`^projectbuild-lock-[0-9a-f]{32}$`)

@@ -35,7 +35,10 @@ func TestUnretainedFilesCountsOnlyWhatNoRuleRemoves(t *testing.T) {
 	if err := s.ApproveBuildOf(BuildOwner{Project: t.TempDir()}, "apple-coop-box-app", strings.Repeat("a", 64), image); err != nil {
 		t.Fatal(err)
 	}
-	// And a refused build, whichever project it names.
+	// And co:op's own Apple image, and a refused build, whichever project it names.
+	if err := s.ApproveProjectBuild("apple-stock-coop-box:1", strings.Repeat("a", 64), image); err != nil {
+		t.Fatal(err)
+	}
 	if err := s.RecordProjectBuildRefusal("", "coop-app-filtered:0123456789abcdef", strings.Repeat("a", 64), "refused"); err != nil {
 		t.Fatal(err)
 	}
