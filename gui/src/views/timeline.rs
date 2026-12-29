@@ -1410,19 +1410,36 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                 facts.push(pair("Tokens", fmt_tokens(used)));
             }
             let set_tip = || bar_tip(set.name.clone(), facts.clone(), Vec::new(), shell.span_card.clone());
-            // A task's own card, as its row gives it, under its title: the lane has no title beside it.
+            // Thousands of completed tasks can fit on one lane. Only the
+            // hovered mark needs a formatted history and a card.
             let task_tip = |it: &Item| {
-                let (says, _) = span_facts(it, now, None, run_of(it), stages_of(it).map(Vec::as_slice));
-                let mut rows = vec![pair("Task", it.t.title.clone())];
-                // The chosen project is not named again.
-                if super::review::shown_label(w, &shell.scope, it.p.name.clone()).is_some() {
-                    rows.push(pair("Project", it.p.name.clone()));
-                }
-                rows.extend(says.rows);
-                rows.extend(proof(w, &it.p.name, it.t).map(|c| changes(c.added, c.removed)));
-                rows.extend(cost_of(it).map(|cost| pair("Cost", format!("${cost:.2}"))));
-                rows.extend(tokens_of(it).map(|tokens| pair("Tokens", fmt_tokens(tokens))));
-                bar_tip(says.title.unwrap_or_default(), rows, Vec::new(), shell.span_card.clone())
+                let (project, path, id) = (it.p.name.clone(), it.t.path.clone(), it.t.id.clone());
+                let tasks = it.p.tasks.clone();
+                let (filed, end) = (it.filed, it.end);
+                let history = shell.histories.get(&project).cloned();
+                let show_project = super::review::shown_label(w, &shell.scope, project.clone()).is_some();
+                let (cost, tokens) = (cost_of(it), tokens_of(it));
+                let shared = shell.shared().clone();
+                let seen = shell.span_card.clone();
+                fact_tip(move || {
+                    let w = shared.world.lock().unwrap_or_else(|e| e.into_inner());
+                    let Some(p) = w.project(&project).filter(|p| p.tasks.same(&tasks)) else { return Facts::default() };
+                    let Some(t) = tasks.iter().find(|t| t.id == id && t.path == path) else { return Facts::default() };
+                    let item = Item { p, t, filed, begin: filed, end, due: None, kind: Kind::Done };
+                    let stages = history.as_ref().and_then(|h| h.by_task.get(&id)).map(Vec::as_slice);
+                    let (mut facts, _) = span_facts(&item, now, None, t.run(&project, &w.runs), stages);
+                    let mut rows = vec![pair("Task", t.title.clone())];
+                    if show_project {
+                        rows.push(pair("Project", project.clone()));
+                    }
+                    rows.append(&mut facts.rows);
+                    rows.extend(proof(&w, &project, t).map(|c| changes(c.added, c.removed)));
+                    rows.extend(cost.map(|cost| pair("Cost", format!("${cost:.2}"))));
+                    rows.extend(tokens.map(|tokens| pair("Tokens", fmt_tokens(tokens))));
+                    facts.rows = rows;
+                    *seen.borrow_mut() = Some(facts.lines());
+                    facts
+                })
             };
             // Each task of a merged part by its title, with what its own row would say of it.
             let listed = |title: String, items: &[&Item], says: &dyn Fn(&Item) -> String| {
