@@ -244,7 +244,10 @@ the draft. A clean index by itself proves nothing about private work.
 The daily pass also considers stopped, published copies after seven days,
 or after a day past a soft 1 GiB per project, newest first. It requires the
 original stage and an installed publication with no changes. A full inventory
-checks change times against the stage's creation. A refreshed Git object
+checks change times against the stage's creation. Fresh sessions prepare
+private mount directories before that point. A later change to a parent
+directory can mean a sibling was deleted, including at the root. Keep
+the checkout when the timestamps tie. A refreshed Git object
 must still match its name. Any new objects, private edits, references, pending
 requests, offers or uncertain runtime keep the copy. While holding the key and
 stage, rename the verified folder to `.retired-<key>` before recursive removal.
@@ -296,6 +299,8 @@ An exact legacy policy digest retains its identity through approval. Update
 it only after continuation, while the editor still owns the checkout alone.
 
 ## Changelog
+
+- 2026-12-29 — Reproduced lost root and nested deletions beside a private mount. Checked both and a clean mount against the session sweep.
 
 - 2026-12-29 — Documented the age and storage checks on parked sessions.
 

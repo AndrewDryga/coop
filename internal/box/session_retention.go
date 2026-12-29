@@ -82,7 +82,7 @@ func pruneSaved(ctx context.Context, repo string, refs map[string]bool, now time
 				return false
 			}
 			return p.OriginalBase == r.Base && p.Base.Head == r.Base && idlePublication(p, r.InitialIndex) &&
-				untouchedSession(ctx, work, stage, r.Private, row.Updated) && ctx.Err() == nil
+				untouchedSession(ctx, work, stage, row.Updated) && ctx.Err() == nil
 		}
 		if _, err := discardCheckout(repo, row.Key, nil, check); err != nil {
 			budget -= size
@@ -93,7 +93,7 @@ func pruneSaved(ctx context.Context, repo string, refs map[string]bool, now time
 // The original edit stage is created after the checkout copy and before
 // the first writer. Missing birth time, a later stage, or a change to even
 // an ignored file or private Git object means keep the checkout.
-func untouchedSession(ctx context.Context, work, stage *os.File, private []string, updated time.Time) bool {
+func untouchedSession(ctx context.Context, work, stage *os.File, updated time.Time) bool {
 	start := forkspace.Created(stage.Name())
 	if start.IsZero() || start.After(updated) {
 		return false
@@ -107,13 +107,6 @@ func untouchedSession(ctx context.Context, work, stage *os.File, private []strin
 			return false
 		}
 		if time.Unix(item.changed.Unix()).Before(start) {
-			continue
-		}
-		// Empty mount points for project-private volumes can appear after
-		// the copy. Files under them must still pass the same check.
-		if item.mode&unix.S_IFMT == unix.S_IFDIR && slices.ContainsFunc(private, func(dir string) bool {
-			return name == "." || dir == name || strings.HasPrefix(dir, name+"/")
-		}) {
 			continue
 		}
 		if !objectFile(name) || !unchangedObject(work, name, item) {

@@ -12,17 +12,39 @@ import (
 )
 
 func TestSavedCheckoutRetention(t *testing.T) {
-	for _, mode := range []string{"expired", "under budget", "size", "young", "held", "task", "unpublished", "ignored", "branch", "late", "displaced"} {
+	for _, mode := range []string{"expired", "under budget", "size", "young", "held", "task", "unpublished", "ignored", "branch", "late", "displaced", "mounts", "deleted sibling", "deleted root file"} {
 		t.Run(mode, func(t *testing.T) {
 			host, _, _, git := sourcePair(t)
 			git("restore", "--staged", "--worktree", "--", "src/draft")
 			cfg := &config.Config{ConfigDir: t.TempDir(), LocalDir: t.TempDir()}
 			spec := RunSpec{Repo: host, ActivityRepo: host, ActivityKind: forkspace.ExecutionInteractive, Ctx: t.Context()}
+			if mode == "mounts" || mode == "deleted sibling" || mode == "deleted root file" {
+				spec.Cache = true
+				putHostFile(t, host, ".agent/project.yaml", "box:\n  private: [src/node_modules]\n", 0600)
+			}
 			g, run, cp, err := OpenSessionCheckout(cfg, runtime.Runtime{}, spec, SessionCheckpoint{})
 			if err != nil {
 				t.Fatal(err)
 			}
 			defer g.Close()
+			start := forkspace.Created(g.draft.edits.stage.Name())
+			canDate := !start.IsZero()
+			if spec.Cache {
+				// On coarse clocks the mount and stage can have the same
+				// timestamp. Retain the checkout when their order is unknown.
+				files := inventoryCommand(t.Context(), g.root)
+				for _, dir := range []string{"src", "src/node_modules"} {
+					entry, ok := files[dir]
+					changed := time.Unix(entry.changed.Unix())
+					if !ok || !start.IsZero() && changed.After(start) {
+						t.Fatalf("%s was not prepared before the stage", dir)
+					}
+					canDate = canDate && changed.Before(start)
+				}
+				if _, err := privateFolderMounts(run, []string{"src/node_modules"}, "/workspace"); err != nil {
+					t.Fatal(err)
+				}
+			}
 			if mode == "ignored" {
 				putHostFile(t, run.Repo, ".private/secret", "keep", 0600)
 			}
@@ -36,6 +58,15 @@ func TestSavedCheckoutRetention(t *testing.T) {
 			}
 			if mode == "displaced" {
 				putHostFile(t, g.draft.edits.stage.Name(), "displaced", "save", 0600)
+			}
+			if mode == "deleted sibling" || mode == "deleted root file" {
+				name := "src/gone"
+				if mode == "deleted root file" {
+					name = "source"
+				}
+				if err := os.Remove(filepath.Join(run.Repo, name)); err != nil {
+					t.Fatal(err)
+				}
 			}
 			if mode == "late" {
 				putHostFile(t, run.Repo, ".git/info/late", "work", 0600)
@@ -57,7 +88,8 @@ func TestSavedCheckoutRetention(t *testing.T) {
 			}
 			pruneSaved(t.Context(), host, refs, now, budget)
 			_, err = os.Stat(filepath.Dir(run.Repo))
-			if os.IsNotExist(err) != (mode == "expired" || mode == "size") {
+			discard := canDate && (mode == "expired" || mode == "size" || mode == "mounts")
+			if os.IsNotExist(err) != discard || err != nil && !os.IsNotExist(err) {
 				t.Fatalf("checkout retention: %v", err)
 			}
 		})

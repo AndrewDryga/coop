@@ -322,6 +322,17 @@ func (d *workerDraft) open(ctx context.Context, parent string, id forkspace.Iden
 			return nil, ErrHostFilesChanged
 		}
 		if !d.resumed {
+			// Create empty session mount points before the stage dates the copy.
+			// A later directory change can be the only trace of a deleted sibling.
+			// The normal mount pass still reviews the policy before launch.
+			if worker.session != nil && len(private) > 0 {
+				hidden := NewShadowDecider(dir)
+				for _, folder := range private {
+					if err := preparePrivateFolder(dir, folder, hidden); err != nil {
+						return nil, err
+					}
+				}
+			}
 			if err := d.state.Mkdir(stage, 0700); err != nil {
 				return nil, err
 			}
