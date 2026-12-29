@@ -555,7 +555,7 @@ out of `50_blocked/`, so a task blocked before those lines existed has none. A
 task that is not done has `standing`, which
 is where `coop tasks` lists it: its `section` (`now`, `stopped`, `needs_you`, `up_next`, or `merge`
 for a task its fork's merge stands for), a `reason` such as `working`, `claim_ended`,
-`worker_gone`, `usage_limit` or `decision_pending`, the `agent` on it, `since` (when that began;
+`worker_gone`, `usage_limit`, `at_capacity` or `decision_pending`, the `agent` on it, `since` (when that began;
 for a stopped task, when its files last changed), `fix` (the commands that move a stopped task on,
 in order) and the `failure` a stopped fork loop reported. `coop tasks watch --json` has the same
 `standing`. A done task has `closing_commits`: the commits

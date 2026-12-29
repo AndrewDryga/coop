@@ -253,6 +253,8 @@ func TestTaskWatchEdgeCaseRows(t *testing.T) {
 			[]string{"  ‖ " + title, "    0/3 · codex · stopped by you", "    to resume, run: coop loop"}},
 		{"usage limit", mergedTask{Item: task, agent: "codex", limitUntil: back, since: ago(3 * time.Minute)}, "Now (1)",
 			[]string{"  ◳ " + title, "    0/3 · codex · usage limit, back in 12m"}},
+		{"provider at capacity", mergedTask{Item: task, agent: "codex", limitUntil: back, atCapacity: true, since: ago(3 * time.Minute)}, "Now (1)",
+			[]string{"  ◳ " + title, "    0/3 · codex · provider at capacity, back in 12m"}},
 		{"usage limit that has passed", mergedTask{Item: task, agent: "codex", limitUntil: ago(time.Minute), since: ago(25 * time.Minute)}, "Stopped (1)",
 			[]string{"  ✕ " + title, "    0/3 · codex · worker gone 25m ago", "    to resume, run: coop loop"}},
 		{"waiting on the service launch lock", mergedTask{Item: task, lease: busy, startingServices: true}, "Now (1)",

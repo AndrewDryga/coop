@@ -2666,7 +2666,7 @@ reviewAgain:
 					// from rot (applyTarget).
 					c.rotateOnLimit(rot, classification.limit, &waits, wake)
 				} else {
-					c.waitOutLimit(wait, resetAt, wake)
+					c.waitOutLimit(wait, resetAt, classification.limit.Capacity, wake)
 				}
 			case actRetryNow:
 				ui.Note("The model reached its response limit.")

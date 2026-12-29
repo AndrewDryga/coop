@@ -127,7 +127,7 @@ func (c *Control) runRebasePass(ctx context.Context, rebase RebaseSpec, p rebase
 			if p.rot.Rotates() {
 				c.rotateOnLimit(p.rot, classification.limit, &waits, p.wake)
 			} else {
-				c.waitOutLimit(wait, resetAt, p.wake)
+				c.waitOutLimit(wait, resetAt, classification.limit.Capacity, p.wake)
 			}
 		case actRetryNow:
 			ladder.SleepOrWake(wait, p.wake)

@@ -12,7 +12,7 @@ import (
 const loopNoteVersion = 1
 
 // loopNoteRecord is what a loop run says about itself on a queue it works, for coop tasks watch:
-// that a person stopped it, or that it waits out a usage limit and until when. It sits in the
+// that a person stopped it, or that it waits for its provider, why and until when. It sits in the
 // host-only lease registry beside the queue's leases and, like a holder record, is display
 // evidence only: no authority check reads it.
 type loopNoteRecord struct {
@@ -23,6 +23,7 @@ type loopNoteRecord struct {
 	Start      string    `json:"start"`
 	StoppedAt  time.Time `json:"stopped_at,omitzero"`
 	LimitUntil time.Time `json:"limit_until,omitzero"`
+	AtCapacity bool      `json:"at_capacity,omitempty"` // that wait is for the provider's capacity
 }
 
 // LoopNote is one loop run's note on every queue it works.
@@ -53,11 +54,11 @@ func (n *LoopNote) Stopped() {
 	})
 }
 
-// WaitingForLimit notes that the run waits out a usage limit until until, and returns the call that
-// notes the wait is over.
-func (n *LoopNote) WaitingForLimit(until time.Time) func() {
-	n.update(func(r *loopNoteRecord) { r.LimitUntil = until.UTC() })
-	return func() { n.update(func(r *loopNoteRecord) { r.LimitUntil = time.Time{} }) }
+// WaitingForLimit notes that the run waits until until, for a usage limit to reset or, with
+// atCapacity, for a provider that is out of capacity. It returns the call that notes the wait is over.
+func (n *LoopNote) WaitingForLimit(until time.Time, atCapacity bool) func() {
+	n.update(func(r *loopNoteRecord) { r.LimitUntil, r.AtCapacity = until.UTC(), atCapacity })
+	return func() { n.update(func(r *loopNoteRecord) { r.LimitUntil, r.AtCapacity = time.Time{}, false }) }
 }
 
 func (n *LoopNote) update(change func(*loopNoteRecord)) {
@@ -92,7 +93,8 @@ func loopNoteName(root string) (string, error) {
 // ProjectTaskLoop is what the loop run that last held a task says about it once nothing holds it.
 type ProjectTaskLoop struct {
 	StoppedAt       time.Time `json:"stopped_at,omitzero"`        // a person stopped that run
-	UsageLimitUntil time.Time `json:"usage_limit_until,omitzero"` // the run waits out a usage limit until then
+	UsageLimitUntil time.Time `json:"usage_limit_until,omitzero"` // the run waits for its provider until then
+	AtCapacity      bool      `json:"at_capacity,omitempty"`      // that wait is for the provider's capacity, not a usage limit
 }
 
 // taskLoopNote is what the run that last held task id of the queue at root says about it, or nil:
@@ -114,7 +116,7 @@ func taskLoopNote(root, id string, now time.Time) *ProjectTaskLoop {
 	case !note.StoppedAt.IsZero():
 		return &ProjectTaskLoop{StoppedAt: note.StoppedAt}
 	case note.LimitUntil.After(now) && processidentity.Inspect(note.PID, note.Start) == processidentity.Match:
-		return &ProjectTaskLoop{UsageLimitUntil: note.LimitUntil}
+		return &ProjectTaskLoop{UsageLimitUntil: note.LimitUntil, AtCapacity: note.AtCapacity}
 	}
 	return nil
 }

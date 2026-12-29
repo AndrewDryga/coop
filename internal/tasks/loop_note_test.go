@@ -39,11 +39,11 @@ func TestLoopNoteSaysAStopOrAWaitOnlyWhileItIsTrue(t *testing.T) {
 
 	note := NoteLoopRun([]string{root}, "run-a")
 	lease := hold("run-a")
-	note.WaitingForLimit(time.Now().Add(time.Hour))
+	note.WaitingForLimit(time.Now().Add(time.Hour), false)
 	if got := read(); got != nil {
 		t.Errorf("a held task: loop = %+v, want nothing", got)
 	}
-	note.WaitingForLimit(time.Time{})
+	note.WaitingForLimit(time.Time{}, false)
 	if err := lease.Release(); err != nil {
 		t.Fatal(err)
 	}
@@ -52,21 +52,26 @@ func TestLoopNoteSaysAStopOrAWaitOnlyWhileItIsTrue(t *testing.T) {
 	}
 
 	until := time.Now().Add(12 * time.Minute).Truncate(time.Second)
-	waitOver := note.WaitingForLimit(until)
+	waitOver := note.WaitingForLimit(until, false)
 	if got := read(); got == nil || !got.UsageLimitUntil.Equal(until) || !got.StoppedAt.IsZero() {
 		t.Errorf("waiting: loop = %+v, want the limit until %v", got, until)
+	}
+	// The provider being full is another cause than the account's limit, in the JSON and on the board.
+	note.WaitingForLimit(until, true)
+	if got := read(); got == nil || !got.UsageLimitUntil.Equal(until) || !got.AtCapacity {
+		t.Errorf("waiting for capacity: loop = %+v", got)
 	}
 	waitOver()
 	if got := read(); got != nil {
 		t.Errorf("after the wait: loop = %+v", got)
 	}
-	note.WaitingForLimit(time.Now().Add(-time.Minute))
+	note.WaitingForLimit(time.Now().Add(-time.Minute), false)
 	if got := read(); got != nil {
 		t.Errorf("a wait whose end has passed: loop = %+v", got)
 	}
 	start := note.record.Start
 	note.record.Start = starttoken.Stale() // the run died while it waited
-	note.WaitingForLimit(until)
+	note.WaitingForLimit(until, false)
 	if got := read(); got != nil {
 		t.Errorf("a gone run's wait: loop = %+v", got)
 	}
@@ -99,7 +104,7 @@ func TestLoopNoteSaysAStopOrAWaitOnlyWhileItIsTrue(t *testing.T) {
 		t.Errorf("a later run crashed holding the task: loop = %+v, want no stop", got)
 	}
 	// A run waits on a limit for its own task, not for one a crashed run left.
-	NoteLoopRun([]string{root}, "run-c").WaitingForLimit(until)
+	NoteLoopRun([]string{root}, "run-c").WaitingForLimit(until, false)
 	if got := read(); got != nil {
 		t.Errorf("another run's wait: loop = %+v", got)
 	}

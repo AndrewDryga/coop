@@ -56,17 +56,18 @@ func (c *Control) limitCause(target agents.Target, hint ladder.LimitHint) string
 	return "reached its usage limit"
 }
 
-// allLimited says why no agent of r can run now, from the last limit limitCause recorded for each.
-func (c *Control) allLimited(r *ladder.Rotation) string {
+// allLimited says why no agent of r can run now, from the last limit limitCause recorded for each,
+// and whether capacity alone is the reason.
+func (c *Control) allLimited(r *ladder.Rotation) (cause string, atCapacity bool) {
 	limited := slices.DeleteFunc(r.Members(), func(target string) bool { return r.LimitedUntil(target).IsZero() })
 	full := slices.DeleteFunc(slices.Clone(limited), func(target string) bool { return !c.atCapacity[target] })
 	switch len(full) {
 	case 0:
-		return "All configured agents have reached their usage limits."
+		return "All configured agents have reached their usage limits.", false
 	case len(limited):
-		return "All configured agents are at capacity."
+		return "All configured agents are at capacity.", true
 	}
-	return "Every configured agent is at capacity or has reached its usage limit."
+	return "Every configured agent is at capacity or has reached its usage limit.", false
 }
 
 // rotateOnLimit handles a rate limit with more than one target: advance, point cfg at the
@@ -78,8 +79,9 @@ func (c *Control) rotateOnLimit(r *ladder.Rotation, hint ladder.LimitHint, waits
 	sleep, until := r.OnLimit(hint.ResetAt, *waits, time.Now())
 	c.applyTarget(r)
 	if sleep > 0 {
-		ui.Note("%s", c.allLimited(r))
-		c.waitOutLimit(sleep, until, wake)
+		cause, atCapacity := c.allLimited(r)
+		ui.Note("%s", cause)
+		c.waitOutLimit(sleep, until, atCapacity, wake)
 		r.ClearExpired(time.Now())
 		return
 	}
@@ -90,9 +92,9 @@ func (c *Control) rotateOnLimit(r *ladder.Rotation, hint ladder.LimitHint, waits
 }
 
 // waitOutLimit is sleepForLimit while the run's note tells coop tasks watch that the task it let go
-// of waits out a usage limit, and until when.
-func (c *Control) waitOutLimit(wait time.Duration, resetAt time.Time, wake <-chan struct{}) {
-	defer c.loopNote.WaitingForLimit(time.Now().Add(wait))()
+// of waits for its provider, why and until when.
+func (c *Control) waitOutLimit(wait time.Duration, resetAt time.Time, atCapacity bool, wake <-chan struct{}) {
+	defer c.loopNote.WaitingForLimit(time.Now().Add(wait), atCapacity)()
 	sleepForLimit(wait, resetAt, wake)
 }
 

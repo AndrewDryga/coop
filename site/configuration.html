@@ -1161,7 +1161,7 @@ out of <code>50_blocked/</code>, so a task blocked before those lines existed ha
 task that is not done has <code>standing</code>, which
 is where <code>coop tasks</code> lists it: its <code>section</code> (<code>now</code>, <code>stopped</code>, <code>needs_you</code>, <code>up_next</code>, or <code>merge</code>
 for a task its fork&#39;s merge stands for), a <code>reason</code> such as <code>working</code>, <code>claim_ended</code>,
-<code>worker_gone</code>, <code>usage_limit</code> or <code>decision_pending</code>, the <code>agent</code> on it, <code>since</code> (when that began;
+<code>worker_gone</code>, <code>usage_limit</code>, <code>at_capacity</code> or <code>decision_pending</code>, the <code>agent</code> on it, <code>since</code> (when that began;
 for a stopped task, when its files last changed), <code>fix</code> (the commands that move a stopped task on,
 in order) and the <code>failure</code> a stopped fork loop reported. <code>coop tasks watch --json</code> has the same
 <code>standing</code>. A done task has <code>closing_commits</code>: the commits

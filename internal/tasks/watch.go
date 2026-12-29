@@ -58,9 +58,10 @@ type mergedTask struct {
 	// fork's checkout: a cd back to the project, then the restart.
 	resume string
 	// What the loop that let go of the task said (ProjectTaskLoop): a person stopped it, or it waits
-	// out a usage limit until limitUntil. startingServices: the task's box waits to start its services.
+	// for its provider until limitUntil, atCapacity or for a usage limit. startingServices: the task's box waits to start its services.
 	stoppedByYou     bool
 	limitUntil       time.Time
+	atCapacity       bool
 	startingServices bool
 	// doneToday: a done task finished today. The board's progress is today's, not the archive's.
 	doneToday bool
@@ -164,7 +165,7 @@ func mergeTasks(snapshot ProjectSnapshot, board []mergedTask) taskMerge {
 			m.queue = queueName(task.QueueLabel, project)
 		}
 		if task.Loop != nil {
-			m.stoppedByYou, m.limitUntil = !task.Loop.StoppedAt.IsZero(), task.Loop.UsageLimitUntil
+			m.stoppedByYou, m.limitUntil, m.atCapacity = !task.Loop.StoppedAt.IsZero(), task.Loop.UsageLimitUntil, task.Loop.AtCapacity
 		}
 		m.startingServices = executionsWaitingForServices(task.Executions)
 		if task.Fork != nil {
@@ -1009,7 +1010,7 @@ func classifyTask(m mergedTask) taskRow {
 		return taskRow{section: sectionStopped, state: state, tone: toneStopped, reason: "claim_ended",
 			fixVerb: "free", fix: []string{"coop tasks release " + m.ID}}
 	case m.limitUntil.After(time.Now()):
-		return usageLimitRow(m.limitUntil)
+		return limitRow(m.limitUntil, m.atCapacity)
 	case m.stoppedByYou:
 		return stoppedByYouRow("coop loop")
 	}
@@ -1024,9 +1025,13 @@ func classifyTask(m mergedTask) taskRow {
 // are starting services or hold the lock, and it goes on by itself once they let go.
 var startingServicesRow = taskRow{section: sectionNow, state: "waiting to start its services", tone: toneWaiting, reason: "starting_services"}
 
-// usageLimitRow is a task whose loop waits out a usage limit until until, then goes on by itself.
-func usageLimitRow(until time.Time) taskRow {
-	return taskRow{section: sectionNow, state: "usage limit, back in " + shortElapsed(time.Until(until)), tone: toneWaiting, reason: "usage_limit"}
+// limitRow is a task whose loop waits for its provider until until, then goes on by itself.
+func limitRow(until time.Time, atCapacity bool) taskRow {
+	cause, reason := "usage limit", "usage_limit"
+	if atCapacity {
+		cause, reason = "provider at capacity", "at_capacity"
+	}
+	return taskRow{section: sectionNow, state: cause + ", back in " + shortElapsed(time.Until(until)), tone: toneWaiting, reason: reason}
 }
 
 // stoppedByYouRow is a task a person stopped the loop on, and the command that starts it again.
@@ -1058,7 +1063,7 @@ func classifyForkTask(m mergedTask) taskRow {
 		case m.lease.State == leaseStalled:
 			return taskRow{section: sectionNow, state: "no heartbeat for " + shortElapsed(m.lease.Quiet), tone: toneWaiting, reason: "no_heartbeat"}
 		case m.limitUntil.After(time.Now()):
-			return usageLimitRow(m.limitUntil)
+			return limitRow(m.limitUntil, m.atCapacity)
 		case m.phase == ForkAssignmentWorking:
 			return taskRow{section: sectionNow, state: workingFor(sinceOrZero(m.since)), reason: "working"}
 		}

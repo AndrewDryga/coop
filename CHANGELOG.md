@@ -4,6 +4,7 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- **See that a provider is full.** `coop tasks watch` says "provider at capacity" while a loop waits for a provider that is full. It said "usage limit". In `--json` the reason is `at_capacity`.
 - **Lose one task, not the night.** When an agent ends without a commit and without closing its task, `coop loop` now sets that task aside, says why in its `log.md` and works on the others. It used to stop the whole run. Three such tasks in a row still stop it.
 - **Get a final review beside work that waits.** When another agent holds a task and one more waits for it or needs a host session, `coop loop` now still reviews what it finished before it stops. That review used to wait for the next run.
 - **Commit while `coop loop` works, also in the same file.** When you commit a file that the running task changed too, co:op now joins both changes in the task’s checkout and its agent checks the result. If you both changed the same lines, the agent sees both versions and resolves them. The task used to be set aside in every run.

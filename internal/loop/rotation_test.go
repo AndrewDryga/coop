@@ -39,9 +39,11 @@ func TestWaitOutLimitTellsTheBoardUntilWhen(t *testing.T) {
 	if err := lease.Release(); err != nil {
 		t.Fatal(err)
 	}
+	var atCapacity bool
 	limit := func() time.Time {
 		snapshot := tasks.ReadProjectSnapshot(repo, []string{root})
 		if len(snapshot.Tasks) == 1 && snapshot.Tasks[0].Loop != nil {
+			atCapacity = snapshot.Tasks[0].Loop.AtCapacity
 			return snapshot.Tasks[0].Loop.UsageLimitUntil
 		}
 		return time.Time{}
@@ -49,7 +51,7 @@ func TestWaitOutLimitTellsTheBoardUntilWhen(t *testing.T) {
 	wake, done := make(chan struct{}), make(chan struct{})
 	captureStderr(t, func() {
 		go func() {
-			c.waitOutLimit(time.Hour, time.Time{}, wake)
+			c.waitOutLimit(time.Hour, time.Time{}, true, wake)
 			close(done)
 		}()
 		for deadline := time.Now().Add(5 * time.Second); limit().IsZero() && time.Now().Before(deadline); {
@@ -57,6 +59,9 @@ func TestWaitOutLimitTellsTheBoardUntilWhen(t *testing.T) {
 		}
 		if until := limit(); until.Before(time.Now().Add(59 * time.Minute)) {
 			t.Errorf("waiting: the board reads the limit until %v, want about an hour from now", until)
+		}
+		if !atCapacity {
+			t.Error("waiting for capacity: the board reads a usage limit")
 		}
 		close(wake)
 		<-done
