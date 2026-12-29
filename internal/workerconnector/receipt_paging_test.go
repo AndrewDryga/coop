@@ -238,7 +238,7 @@ func TestReceiptPageFitsTheExactWireLimitWithMixedReceipts(t *testing.T) {
 		for i, n := range []int{padding / 2, padding - padding/2 + extra} {
 			entries[i+1].Result.Resource = json.RawMessage(`{"value":"` + strings.Repeat("x", n) + `"}`)
 		}
-		page, err := j.nextReceiptPage(base, entries)
+		page, err := j.nextReceiptPage(base, entries, nil)
 		if err != nil || page.issue != nil || len(page.poll.AcknowledgedCommandIDs) != want || page.cursor != entries[want-1].CommandID || !pollFits(page.poll) {
 			t.Fatalf("%d extra bytes: %d receipts, cursor %q, issue %v, err %v", extra, len(page.poll.AcknowledgedCommandIDs), page.cursor, page.issue, err)
 		}

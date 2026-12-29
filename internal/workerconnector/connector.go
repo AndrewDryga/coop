@@ -47,8 +47,13 @@ type Connector struct {
 	transport    Transport
 	workerID     string
 	acknowledged acknowledgedResults
-	untaken      map[string]bool // results an answered poll carried and the controller did not acknowledge
+	untaken      map[string]bool      // results an answered poll carried and the controller did not acknowledge
+	taken        map[string]time.Time // when the controller last acknowledged a result, for takenResultMemory
 }
+
+// takenResultMemory is how long an acknowledged result's command counts as answered: at least the
+// longest poll interval, so a controller that keeps sending the command again renews it on each poll.
+const takenResultMemory = 2 * time.Minute
 
 func NewConnector(config ConnectorConfig) (*Connector, error) {
 	if config.Executor == nil || config.Hello == nil || config.Now == nil || config.Transport == nil {
@@ -62,7 +67,7 @@ func NewConnector(config ConnectorConfig) (*Connector, error) {
 	return &Connector{
 		executor: config.Executor, hello: config.Hello, now: config.Now,
 		transport: config.Transport, workerID: hello.ID, acknowledged: make(acknowledgedResults),
-		untaken: map[string]bool{},
+		untaken: map[string]bool{}, taken: map[string]time.Time{},
 	}, nil
 }
 
@@ -100,8 +105,9 @@ func (c *Connector) pollOnce(ctx context.Context, dispatch func(workerproto.Comm
 	maps.DeleteFunc(c.untaken, func(id string, _ bool) bool {
 		return !slices.ContainsFunc(unsent, func(entry journalEntry) bool { return entry.CommandID == id })
 	})
+	maps.DeleteFunc(c.taken, func(_ string, at time.Time) bool { return c.now().Sub(at) > takenResultMemory })
 	settling := settlementPending(poll, unsent, c.untaken)
-	page, err := c.executor.journal.nextReceiptPage(poll, unsent)
+	page, err := c.executor.journal.nextReceiptPage(poll, unsent, c.untaken)
 	if err != nil {
 		return err
 	}
@@ -134,7 +140,9 @@ func (c *Connector) pollOnce(ctx context.Context, dispatch func(workerproto.Comm
 		return errors.New("worker response poll identity does not match")
 	}
 	for _, result := range poll.CommandResults {
-		if !slices.Contains(response.AcknowledgedResultCommandIDs, result.CommandID) {
+		if slices.Contains(response.AcknowledgedResultCommandIDs, result.CommandID) {
+			c.taken[result.CommandID] = c.now()
+		} else {
 			c.untaken[result.CommandID] = true
 		}
 	}
@@ -335,10 +343,13 @@ func (c *Connector) Run(ctx context.Context, interval time.Duration, onError fun
 	}
 }
 
-// unoffered reports that no answered poll has carried the result of the command yet.
+// unoffered reports that no answered poll has carried a result of the command lately. An acknowledged
+// receipt is gone, so a controller that sends its command again has it run again, but that second
+// result is not news the controller waits for.
 func (c *Connector) unoffered(id string) bool {
 	_, acknowledged := c.acknowledged[id]
-	return !acknowledged && !c.untaken[id]
+	_, taken := c.taken[id]
+	return !acknowledged && !taken && !c.untaken[id]
 }
 
 // controllerUnreachable marks a poll the controller never answered.

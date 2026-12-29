@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"reflect"
 	"slices"
 	"strings"
@@ -207,5 +208,58 @@ func TestARefusedResultYieldsToActivity(t *testing.T) {
 		if err := connector.PollOnce(t.Context()); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+// Several refused results near the inline limit fill a whole poll between them. They take turns
+// instead, so every poll keeps room for activity and each result is still offered.
+func TestLargeRefusedResultsLeaveRoomForActivity(t *testing.T) {
+	now := time.Date(2026, 9, 5, 18, 0, 0, 0, time.UTC)
+	api := &eventAPI{fakeAPI: fakeAPI{response: json.RawMessage(`{"value":"` + strings.Repeat("x", 255<<10) + `"}`)}}
+	api.events = []workerproto.SessionEvent{{ID: "evt-1", SessionID: "coop-session-1", Sequence: 1, Type: "session.created", Version: 1, OccurredAt: now}}
+	executor, err := NewExecutor(ExecutorConfig{API: api, JournalDir: t.TempDir(), Now: func() time.Time { return now }, WorkerID: "worker-a"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bindStreamUnderOrigin(t, executor, eventStream{SessionRef: "watched", PlacementGeneration: 1, CoopSessionID: "coop-session-1"})
+	const refused = 5
+	for i := range refused {
+		command := createCommand(now.Add(time.Minute))
+		command.CommandID, command.IdempotencyKey = fmt.Sprintf("refused-%d", i), fmt.Sprintf("key:%d", i)
+		command.Kind, command.Payload = "api_request", apiPayload("GET", "/v1/sessions/session-1", nil)
+		if result, err := executor.Execute(t.Context(), command); err != nil || result.State != "succeeded" {
+			t.Fatalf("execute: %v, %v", result, err)
+		}
+	}
+	polls, offers := 0, map[string]int{}
+	connector, err := NewConnector(ConnectorConfig{Executor: executor, Now: func() time.Time { return now },
+		Hello: func(_ context.Context, clock time.Time) workerproto.WorkerHello { return hello(clock) },
+		Transport: pollTransportFunc(func(_ context.Context, poll workerproto.Poll) (workerproto.Response, error) {
+			polls++
+			for _, result := range poll.CommandResults {
+				offers[result.CommandID]++
+			}
+			// The first two polls offer all five once, ahead of any activity.
+			if activity := polls > 2; (len(poll.EventBatches) == 1) != activity {
+				t.Errorf("poll %d with %d results carries %d event batches, want activity %v", polls, len(poll.CommandResults), len(poll.EventBatches), activity)
+			}
+			return workerproto.Response{Version: workerproto.Version, PollRef: poll.PollRef, ServerTime: now}, nil
+		})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	poll := func(count int) {
+		t.Helper()
+		for range count {
+			if err := connector.PollOnce(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	poll(2)
+	clear(offers)
+	poll(refused)
+	if len(offers) != refused {
+		t.Errorf("results offered in %d polls = %v, want every one", refused, offers)
 	}
 }

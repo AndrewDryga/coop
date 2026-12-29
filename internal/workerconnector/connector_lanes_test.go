@@ -244,6 +244,34 @@ func TestARedeliveredAnsweredCommandKeepsThePollInterval(t *testing.T) {
 	})
 }
 
+// A controller that acknowledges a result and sends the same command again gets it run again, but at
+// the poll interval: the receipt is gone, so each new answer used to start the next poll at once.
+func TestACommandSentAgainAfterItsAcknowledgementKeepsThePollInterval(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		valid, invalid := laneCommand(1, http.MethodPost), laneCommand(2, http.MethodPost)
+		invalid.Kind = "warm_cache"
+		commands := []workerproto.Command{valid, invalid}
+		polls := 0
+		open := make(chan struct{})
+		close(open)
+		api := &gatedCommandAPI{gates: map[string]chan struct{}{commandPath(valid): open}}
+		runCommandLanes(t, commands, api, func(poll workerproto.Poll, response *workerproto.Response) {
+			if polls++; polls <= 30 { // a worker that never waits would spin here for good
+				response.Commands = commands
+			}
+			for _, result := range poll.CommandResults {
+				response.AcknowledgedResultCommandIDs = append(response.AcknowledgedResultCommandIDs, result.CommandID)
+			}
+		})
+		time.Sleep(5*time.Minute + time.Second)
+		synctest.Wait()
+		// The first poll, one or two for the new results, then one a minute.
+		if polls < 6 || polls > 8 {
+			t.Errorf("%d polls in five minutes at an interval of one", polls)
+		}
+	})
+}
+
 func TestReadOnlyCommandRequiresAValidatedReadRequest(t *testing.T) {
 	for _, fixture := range []struct {
 		payload  string

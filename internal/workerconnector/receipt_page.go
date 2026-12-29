@@ -28,7 +28,11 @@ type receiptPage struct {
 	issue  error
 }
 
-func (j *journal) nextReceiptPage(base workerproto.Poll, entries []journalEntry) (receiptPage, error) {
+// maximumUntakenBytes is the part of a poll that results the controller was already offered and did
+// not take may use together, so several large ones leave room for activity. They take turns.
+const maximumUntakenBytes = workerproto.MaxDocumentBytes / 2
+
+func (j *journal) nextReceiptPage(base workerproto.Poll, entries []journalEntry, untaken map[string]bool) (receiptPage, error) {
 	page := receiptPage{poll: base}
 	if err := base.Validate(); err != nil {
 		return page, fmt.Errorf("validate outbound worker hello: %w", err)
@@ -47,6 +51,13 @@ func (j *journal) nextReceiptPage(base workerproto.Poll, entries []journalEntry)
 		return page, fmt.Errorf("read worker receipt scan cursor: %w", err)
 	}
 	remaining := workerproto.MaxDocumentBytes - len(hello)
+	untakenBytes, skipped := 0, false
+	// The next scan starts at the first result this page skipped, so each gets its turn.
+	advance := func(id string) {
+		if !skipped {
+			page.cursor = id
+		}
+	}
 	for index, entry := range entries {
 		if index == workerproto.MaxBatchItems {
 			break
@@ -58,7 +69,7 @@ func (j *journal) nextReceiptPage(base workerproto.Poll, entries []journalEntry)
 			if page.issue == nil {
 				page.issue = fmt.Errorf("worker receipt %q cannot be delivered (%d encoded bytes); custody retained", entry.CommandID, byteSize)
 			}
-			page.cursor = entry.CommandID
+			advance(entry.CommandID)
 			continue
 		}
 		// The wire poll starts with two empty arrays. Each receipt adds its
@@ -70,13 +81,21 @@ func (j *journal) nextReceiptPage(base workerproto.Poll, entries []journalEntry)
 		if entry.Result != nil && len(page.poll.CommandResults) > 0 {
 			extra++
 		}
+		if untaken[entry.CommandID] {
+			if untakenBytes > 0 && untakenBytes+extra > maximumUntakenBytes {
+				skipped = true
+				continue
+			}
+			untakenBytes += extra
+		}
 		if extra > remaining {
 			// This unit fits a fresh page. Let it lead the next scan rather than
 			// continually filling around a large result with smaller later receipts.
 			break
 		}
 		remaining -= extra
-		page.poll, page.cursor = appendReceipt(page.poll, entry), entry.CommandID
+		page.poll = appendReceipt(page.poll, entry)
+		advance(entry.CommandID)
 	}
 	return page, nil
 }

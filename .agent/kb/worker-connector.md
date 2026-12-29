@@ -246,8 +246,9 @@ The traps the code does not make obvious:
   the body, because a worker refuses a response field it does not know. The worker sends that report
   again on every poll and prints the reason. A result offered once and not taken (`Connector.untaken`)
   no longer holds activity back (`settlementPending`); a result nobody has offered yet still does.
-  Only such a new result starts the next poll at once (`unoffered`), so redelivered answered commands
-  keep the poll interval.
+  Such untaken results share half a poll and take turns (`maximumUntakenBytes`), so large ones leave
+  room for activity. Only a new result starts the next poll at once (`unoffered`), so a command sent
+  again after an answer, taken or not (`Connector.taken`), keeps the poll interval.
   `fleet serve` prints the reason too, once per worker and reason
   (`Controller.ReportRefused`), because an older worker ignores the header. Later batches of a session
   whose batch was refused in the same poll are skipped, so no acknowledgement passes the conflict.
