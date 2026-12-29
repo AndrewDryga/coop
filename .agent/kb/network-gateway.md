@@ -291,6 +291,8 @@ Facts the code cannot say twice, all still true:
   SVCB and SRV questions get the same (`answeredEmpty`), so an approved host is not listed as denied.
   So do `_http._tcp.deb.debian.org` and, for a Compose service `db`, `_postgres._tcp.db`: those three
   types drop leading underscore labels before the name check (`admitsServiceName`). A and AAAA questions for such a name stay REFUSED.
+  A refused service lookup is recorded under the host without those labels, as `unapproved_name` when
+  that host is a domain, since approving it would answer the lookup.
   An admitted A question whose upstream answer is NXDOMAIN or empty passes that answer on; every
   other failure is SERVFAIL. All of them record `dns_no_address` or their own reason.
 - A CNAME target may hold an underscore, as some CDN names do (`chainName` in resolver.go). The
@@ -558,6 +560,7 @@ and its separate liveness check.
 
 ## Changelog
 
+- 2026-12-28 — A refused service lookup names its host in the record; it had no name.
 - 2026-12-28 — A service lookup under the project's own Compose service gets the empty answer too
   (owner decision A).
 - 2026-12-28 — Envoy probes a quiet upstream connection, so a dead HTTP/1 path no longer waits an hour.

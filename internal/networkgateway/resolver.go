@@ -486,14 +486,20 @@ func answeredEmpty(kind dnsmessage.Type) bool {
 // under leading underscore labels, as a service lookup asks for it: apt wants
 // _http._tcp.deb.debian.org before deb.debian.org, a database client _postgres._tcp.db.
 func (r *Resolver) admitsServiceName(name string) bool {
-	for strings.HasPrefix(name, "_") {
-		_, name, _ = strings.Cut(name, ".")
-	}
+	name = serviceHost(name)
 	if _, ok := r.serviceAnswer(name); ok {
 		return true
 	}
 	host, err := egress.NormalizeDomain(name, false)
 	return err == nil && r.policy.AdmitsName(host)
+}
+
+// serviceHost is the host a service lookup is about: name without its leading underscore labels.
+func serviceHost(name string) string {
+	for strings.HasPrefix(name, "_") {
+		_, name, _ = strings.Cut(name, ".")
+	}
+	return name
 }
 
 // Answer resolves admitted A questions only. The empty answers of answeredEmpty
@@ -535,6 +541,10 @@ func (r *Resolver) Answer(ctx context.Context, wire []byte) ([]byte, string) {
 		} else if err != nil {
 			if !r.admitsServiceName(question.Name.String()) {
 				response.RCode, reason = dnsmessage.RCodeRefused, "dns_type_unsupported"
+				// Approving this host would answer the lookup, so it is refused for its name.
+				if _, err := egress.NormalizeDomain(serviceHost(question.Name.String()), false); err == nil {
+					reason = "unapproved_name"
+				}
 			}
 		} else if !r.policy.AdmitsName(name) {
 			response.RCode, reason = dnsmessage.RCodeRefused, "unapproved_name"

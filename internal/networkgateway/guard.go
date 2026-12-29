@@ -610,6 +610,11 @@ func (g *Guard) dnsAnswer(ctx context.Context, query []byte, source int) []byte 
 		name := ""
 		if message, err := parseQuery(query); err == nil {
 			question := message.Questions[0].Name.String()
+			// A service lookup is about the host under its underscore labels. An address lookup of
+			// such a name is refused for the whole name, which stays out of the record.
+			if reason != "dns_name_invalid" {
+				question = serviceHost(question)
+			}
 			if name, _ = egress.NormalizeDomain(question, false); name == "" {
 				name, _ = egress.NormalizeLabel(question)
 			}

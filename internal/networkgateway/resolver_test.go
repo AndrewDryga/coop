@@ -104,17 +104,17 @@ func TestResolverAnswersCompanionLookupsLocallyOnlyForAdmittedNames(t *testing.T
 			{"_8443._https.a.services.example.com", "", dnsmessage.ClassINET, ""},
 			{"_postgres._tcp.db", "", dnsmessage.ClassINET, ""},
 			{"_POSTGRES._tcp.DB", "", dnsmessage.ClassINET, ""},
-			{"_postgres._tcp.cache", "", dnsmessage.ClassINET, "dns_type_unsupported"},
-			{"_postgres._tcp.db.example.com", "", dnsmessage.ClassINET, "dns_type_unsupported"},
+			{"_postgres._tcp.cache", "cache", dnsmessage.ClassINET, "dns_type_unsupported"},
+			{"_postgres._tcp.db.example.com", "db.example.com", dnsmessage.ClassINET, "unapproved_name"},
 			{"data._tcp.db", "", dnsmessage.ClassINET, "dns_type_unsupported"},
-			{"_postgres._tcp.db", "", dnsmessage.ClassCHAOS, "dns_type_unsupported"},
-			{"_https._tcp.other.example.com", "", dnsmessage.ClassINET, "dns_type_unsupported"},
-			{"_https._tcp.services.example.com", "", dnsmessage.ClassINET, "dns_type_unsupported"},
-			{"_https._tcp.api.example.com.attacker.test", "", dnsmessage.ClassINET, "dns_type_unsupported"},
+			{"_postgres._tcp.db", "db", dnsmessage.ClassCHAOS, "dns_type_unsupported"},
+			{"_https._tcp.other.example.com", "other.example.com", dnsmessage.ClassINET, "unapproved_name"},
+			{"_https._tcp.services.example.com", "services.example.com", dnsmessage.ClassINET, "unapproved_name"},
+			{"_https._tcp.api.example.com.attacker.test", "api.example.com.attacker.test", dnsmessage.ClassINET, "unapproved_name"},
 			{"data._tcp.api.example.com", "", dnsmessage.ClassINET, "dns_type_unsupported"},
 			{"_a.b._tcp.api.example.com", "", dnsmessage.ClassINET, "dns_type_unsupported"},
 			{"_https._tcp", "", dnsmessage.ClassINET, "dns_type_unsupported"},
-			{"_https._tcp.api.example.com", "", dnsmessage.ClassCHAOS, "dns_type_unsupported"},
+			{"_https._tcp.api.example.com", "api.example.com", dnsmessage.ClassCHAOS, "dns_type_unsupported"},
 			{"api.example.com", "api.example.com", dnsmessage.ClassCHAOS, "dns_type_unsupported"},
 		} {
 			query, _ := makeQuery(tc.name)
@@ -154,6 +154,7 @@ func TestResolverRefusesAnAddressLookupOfAServiceName(t *testing.T) {
 		return nil, errors.New("must not query")
 	})
 	r.services["db"] = netip.MustParseAddr("172.20.0.5")
+	g := &Guard{resolver: r, events: NewGuardEvents(testBootClock())}
 	for _, name := range []string{"_https._tcp.api.example.com", "_postgres._tcp.db"} {
 		for _, kind := range []dnsmessage.Type{dnsmessage.TypeA, dnsmessage.TypeAAAA} {
 			query, _ := makeQuery(name)
@@ -163,6 +164,10 @@ func TestResolverRefusesAnAddressLookupOfAServiceName(t *testing.T) {
 			var answer dnsmessage.Message
 			if err := answer.Unpack(got); err != nil || reason != "dns_name_invalid" || answer.RCode != dnsmessage.RCodeRefused || len(answer.Answers) != 0 {
 				t.Errorf("%s %v = %v %q %+v, want refused", name, kind, err, reason, answer)
+			}
+			g.dnsAnswer(context.Background(), wire, 0)
+			if events, _ := g.events.Drain(MaxGuardEvents); len(events) != 1 || events[0].Name != "" {
+				t.Errorf("%s %v recorded %+v, want one denial with no name", name, kind, events)
 			}
 		}
 	}
