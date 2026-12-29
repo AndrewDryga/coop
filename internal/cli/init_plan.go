@@ -942,10 +942,10 @@ func versionsNamed(tc scaffold.Toolchain) string {
 	out := ""
 	for _, v := range tc.Named {
 		if v.Version == "" {
-			out += " " + v.File + " names the version of `" + v.Tool + "`."
+			out += " " + ui.SafeInline(v.File) + " names the version of `" + v.Tool + "`."
 			continue
 		}
-		out += " " + v.File + " names `" + v.Tool + " " + v.Version + "`."
+		out += " " + ui.SafeInline(v.File) + " names `" + v.Tool + " " + v.Version + "`."
 		if v.Tool == "nodejs" {
 			out += " The box has Node.js " + scaffold.BoxNodeMajor + "."
 		}
@@ -971,18 +971,21 @@ func toolsBesideToolVersions(repo string, folders scaffold.Folders, offered []sc
 			Action:   "Write each version in full, or write " + codeList(latest) + " to install the newest release when the box is built.",
 		})
 	}
-	nested := scaffold.NestedToolVersions(repo, folders.ToolVersions, offered)
-	reason := ""
-	for _, f := range nested[:min(len(nested), maxListed)] {
-		reason += ui.SafeInline(f.File) + " names " + codeList(f.Versions) + ". "
-	}
-	if more := len(nested) - maxListed; more > 0 {
-		reason += fmt.Sprintf("%s more name others. ", ui.Count(more, "file"))
-	}
-	if reason != "" {
+	nested, unread := scaffold.NestedToolVersions(repo, folders.ToolVersions, offered, maxListed)
+	if len(nested) > 0 || unread > 0 {
+		reason := ""
+		for _, f := range nested {
+			reason += ui.SafeInline(f.File) + " names " + codeList(f.Versions) + ". "
+		}
+		if unread > 0 {
+			reason += "co:op did not read " + ui.Count(unread, "more .tool-versions file") + ". "
+		}
+		if len(nested) > 0 {
+			reason += "The box does not install these versions, so the tools do not run in those folders."
+		}
 		out = append(out, initNoticeJSON{
 			Headline: "The box installs only the versions in the root .tool-versions",
-			Reason:   reason + "The box does not install these versions, so the tools do not run in those folders.",
+			Reason:   strings.TrimSpace(reason),
 			Action:   "Add each version to the root .tool-versions. A tool's line can list several, such as `golang 1.26.5 1.25.1`.",
 		})
 	}
@@ -1014,10 +1017,10 @@ func toolsBesideToolVersions(repo string, folders scaffold.Folders, offered []sc
 		if len(files) > 1 {
 			verb = " name "
 		}
-		reasons = append(reasons, ui.List(files, "and")+verb+codeList(leftover)+", which .tool-versions does not.")
+		reasons = append(reasons, listOf(files, ui.SafeInline)+verb+codeList(leftover)+", which .tool-versions does not.")
 	}
 	if unreadable != "" {
-		reasons = append(reasons, "co:op could not read the tools in "+unreadable+".")
+		reasons = append(reasons, "co:op could not read the tools in "+ui.SafeInline(unreadable)+".")
 	}
 	return append(out, initNoticeJSON{
 		Headline: "The box installs tools only from .tool-versions",
@@ -1034,10 +1037,13 @@ func codeSpan(text string) string {
 	return "`" + strings.ReplaceAll(ui.SafeInline(text), "`", "'") + "`"
 }
 
-func codeList(items []string) string {
+func codeList(items []string) string { return listOf(items, codeSpan) }
+
+// listOf is the first maxListed items, each as show gives it, and how many more there are.
+func listOf(items []string, show func(string) string) string {
 	var out []string
 	for _, item := range items[:min(len(items), maxListed)] {
-		out = append(out, codeSpan(item))
+		out = append(out, show(item))
 	}
 	if more := len(items) - maxListed; more > 0 {
 		out = append(out, fmt.Sprintf("%d more", more))

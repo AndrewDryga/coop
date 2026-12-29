@@ -3,6 +3,7 @@ package cli
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -1273,6 +1274,28 @@ func TestInitPlanListsNestedToolVersions(t *testing.T) {
 		if strings.HasSuffix(ch.Path, ".tool-versions") {
 			t.Errorf("the plan writes %s", ch.Path)
 		}
+	}
+}
+
+// Only the first files are read and named, and the notice says how many were not. A box can name a mise
+// file, so its name is shown escaped.
+func TestToolNoticesAreBounded(t *testing.T) {
+	repo := t.TempDir()
+	var folders scaffold.Folders
+	for i := range maxListed + 2 {
+		folders.ToolVersions = append(folders.ToolVersions, fmt.Sprintf("m%d/.tool-versions", i))
+		writeSetupFile(t, repo, folders.ToolVersions[i], "golang 1.25.1\n")
+	}
+	writeSetupFile(t, repo, "mise/conf.d/a\x1b[31m.toml", "[tools]\njq = \"1.7\"\n")
+	notices := toolsBesideToolVersions(repo, folders, nil)
+	if len(notices) != 2 {
+		t.Fatalf("notices = %+v", notices)
+	}
+	if got := notices[0].Reason; strings.Count(got, " names ") != maxListed || !strings.Contains(got, "co:op did not read 2 more .tool-versions files. ") {
+		t.Errorf("nested files: %q", got)
+	}
+	if got := notices[1].Reason; !strings.Contains(got, "names `jq`") || strings.Contains(got, "\x1b") {
+		t.Errorf("a mise fragment: %q", got)
 	}
 }
 

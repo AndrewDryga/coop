@@ -1,10 +1,12 @@
 package scaffold
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -46,6 +48,12 @@ func TestToolchainsReadOtherVersionFiles(t *testing.T) {
 		"the hidden mise file first":     {map[string]string{"mise.toml": "[tools]\nbun = \"1.2.0\"\n", ".mise.toml": "[tools]\nbun = \"1.3.2\"\n"}, []string{"Bun: bun 1.3.2 (.mise.toml bun 1.3.2)"}},
 		"a mise file that cannot be read": {map[string]string{"mise.toml": "[tools]\nnode = \"20.11.1\"\n", "mise/config.toml": "[tools\n", ".config/mise.toml": "[tools]\nbun = \"1.3.2\"\n"},
 			[]string{"Node.js 20.11.1: nodejs 20.11.1 (mise.toml nodejs 20.11.1)"}},
+		"mise fragments": {map[string]string{"mise/config.toml": "[tools]\nnode = \"20.11.1\"\n", "mise/conf.d/a.toml": "[tools]\nnode = \"22.12.0\"\nbun = \"1.1.0\"\npnpm = \"9.1.0\"\n", "mise/conf.d/b.toml": "[tools]\nbun = \"1.2.0\"\npnpm = \"9.2.0\"\n",
+			"mise/conf.d/a/mise.toml": "[tools]\nbun = \"1.3.2\"\n", "mise/conf.d/.c.toml": "[tools]\npnpm = \"9.3.0\"\n", "mise/conf.d/README.md": "x", ".mise/config.toml": "[tools]\npnpm = \"9.4.0\"\n"},
+			[]string{"Node.js 20.11.1: nodejs 20.11.1 (mise/config.toml nodejs 20.11.1)", "pnpm: pnpm 9.2.0 (mise/conf.d/b.toml pnpm 9.2.0)", "Bun: bun 1.3.2 (mise/conf.d/a/mise.toml bun 1.3.2)"}},
+		"mise fragments in .mise":      {map[string]string{".mise/conf.d/bun.toml": "[tools]\nbun = \"1.3.2\"\n"}, []string{"Bun: bun 1.3.2 (.mise/conf.d/bun.toml bun 1.3.2)"}},
+		"mise fragments in .config":    {map[string]string{".config/mise/conf.d/bun.toml": "[tools]\nbun = \"1.3.2\"\n"}, []string{"Bun: bun 1.3.2 (.config/mise/conf.d/bun.toml bun 1.3.2)"}},
+		"conf.d is a file":             {map[string]string{"mise/conf.d": "x", ".config/mise.toml": "[tools]\nbun = \"1.3.2\"\n"}, []string{"Bun: bun 1.3.2 (.config/mise.toml bun 1.3.2)"}},
 		"npm":                          {map[string]string{"package.json": `{"packageManager":"npm@11.0.0"}`, "package-lock.json": ""}, nil},
 		"a package manager to pin":     {map[string]string{"package.json": `{"packageManager":"pnpm@9.15.0; touch x"}`}, nil},
 		"pnpm on the person's machine": {map[string]string{"pnpm-lock.yaml": "", ".tool-versions": "pnpm system\n"}, []string{"pnpm: pnpm <version> [pnpm system]"}},
@@ -103,6 +111,34 @@ func TestMiseLeftovers(t *testing.T) {
 		if _, tools, unreadable := MiseLeftovers(dir, Toolchains(dir, DetectStacks(dir))); !slices.Equal(tools, tc.tools) || unreadable != tc.unreadable {
 			t.Errorf("%s: leftovers %q, unreadable %q, want %q, %q", name, tools, unreadable, tc.tools, tc.unreadable)
 		}
+	}
+}
+
+// A box can write mise's folder of fragments. One it fills, or puts a FIFO in, is reported and never
+// waited on.
+func TestMiseFragmentsABoxWrote(t *testing.T) {
+	full := t.TempDir()
+	for i := range maxMiseFragments + 1 {
+		write(t, full, fmt.Sprintf("mise/conf.d/%03d.toml", i), "")
+	}
+	if _, tools, unreadable := MiseLeftovers(full, nil); len(tools) != 0 || unreadable != "mise/conf.d" {
+		t.Errorf("a full folder: leftovers %q, unreadable %q", tools, unreadable)
+	}
+	pipe := t.TempDir()
+	write(t, pipe, "mise/conf.d/a.toml", "[tools]\njq = \"1.7\"\n")
+	if err := syscall.Mkfifo(filepath.Join(pipe, "mise/conf.d/b.toml"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, tools, unreadable := MiseLeftovers(pipe, nil); len(tools) != 0 || unreadable != "mise/conf.d/b.toml" {
+		t.Errorf("a FIFO: leftovers %q, unreadable %q", tools, unreadable)
+	}
+	folder := t.TempDir()
+	write(t, folder, "mise/config.toml", "[tools]\njq = \"1.7\"\n")
+	if err := syscall.Mkfifo(filepath.Join(folder, "mise/conf.d"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if files, tools, unreadable := MiseLeftovers(folder, nil); !slices.Equal(files, []string{"mise/config.toml"}) || !slices.Equal(tools, []string{"jq"}) || unreadable != "" {
+		t.Errorf("a FIFO as the folder: files %q, leftovers %q, unreadable %q", files, tools, unreadable)
 	}
 }
 
@@ -230,10 +266,30 @@ func TestNestedToolVersions(t *testing.T) {
 		t.Fatalf("SurveyFolders = %+v, %v", folders, err)
 	}
 	var got []string
-	for _, n := range NestedToolVersions(repo, folders.ToolVersions, Toolchains(repo, DetectStacks(repo))) {
+	nested, unread := NestedToolVersions(repo, folders.ToolVersions, Toolchains(repo, DetectStacks(repo)), 2)
+	for _, n := range nested {
 		got = append(got, n.File+": "+strings.Join(n.Versions, ", "))
 	}
-	if want := []string{"backend/.tool-versions: golang 1.25.1", "web/.tool-versions: nodejs 20.11.1, yarn 4.5.3"}; !slices.Equal(got, want) {
-		t.Errorf("nested versions = %q, want %q", got, want)
+	if want := []string{"backend/.tool-versions: golang 1.25.1", "web/.tool-versions: nodejs 20.11.1, yarn 4.5.3"}; !slices.Equal(got, want) || unread != 0 {
+		t.Errorf("nested versions = %q and %d unread, want %q", got, unread, want)
+	}
+}
+
+// A box can make any number of nested files, so co:op reads no more than it shows, and stops among
+// files with nothing to show too.
+func TestNestedToolVersionsStops(t *testing.T) {
+	repo := t.TempDir()
+	write(t, repo, ".tool-versions", "golang 1.26.5\n")
+	var files []string
+	for i := range maxNestedRead + 3 {
+		files = append(files, fmt.Sprintf("m%03d/.tool-versions", i))
+		write(t, repo, files[i], "golang 1.25.1\n")
+	}
+	if nested, unread := NestedToolVersions(repo, files, nil, 8); len(nested) != 8 || unread != len(files)-8 {
+		t.Errorf("%d listed, %d unread, want 8 and %d", len(nested), unread, len(files)-8)
+	}
+	write(t, repo, ".tool-versions", "golang 1.26.5 1.25.1\n")
+	if nested, unread := NestedToolVersions(repo, files, nil, 8); len(nested) != 0 || unread != 3 {
+		t.Errorf("nothing to list: %d listed, %d unread, want 0 and 3", len(nested), unread)
 	}
 }

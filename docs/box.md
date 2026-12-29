@@ -937,10 +937,10 @@ as `golang system`, it names the line to change. Until the box has Go, Terraform
 the commit check skips that language's format check and prints a warning.
 
 The box installs nothing from `mise.toml`, `.nvmrc` or `.node-version`, and it has npm but no pnpm,
-Yarn, Bun or corepack. `coop init` reads those files, mise's `config.toml` in `mise/`, `.mise/` or
-`.config/`, and the `packageManager` in `package.json`, and offers the exact versions they name as
-`.tool-versions` lines. A Node.js version is offered when the box's Node.js is of another major
-version. `coop init` also lists each folder whose own `.nvmrc` or `.node-version` names a Node.js
+Yarn, Bun or corepack. `coop init` reads those files, mise's `config.toml` and `conf.d` in `mise/`, `.mise/`
+or `.config/mise/`, and the `packageManager` in `package.json`, and offers the exact versions they
+name as `.tool-versions` lines. A Node.js version is offered when the box's Node.js is of another
+major version. `coop init` also lists each folder whose own `.nvmrc` or `.node-version` names a Node.js
 the box does not run there.
 
 With open networking, a repo with a `.tool-versions` and no `.agent/Dockerfile` needs no other

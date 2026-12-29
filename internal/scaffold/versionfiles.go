@@ -3,6 +3,8 @@ package scaffold
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"os"
 	"path"
 	"regexp"
@@ -40,8 +42,48 @@ type miseTools struct {
 	bad   string                  // the first file whose tools could not be read, or ""
 }
 
-// miseFiles are the places mise reads a project's configuration from, its own order of precedence.
-var miseFiles = []string{".mise.toml", "mise.toml", "mise/config.toml", ".mise/config.toml", ".config/mise.toml", ".config/mise/mise.toml", ".config/mise/config.toml"}
+// miseFiles are the places mise reads a project's configuration from, its own order of precedence. One
+// that ends in a slash is a folder of fragments.
+var miseFiles = []string{".mise.toml", "mise.toml", "mise/config.toml", "mise/conf.d/", ".mise/config.toml", ".mise/conf.d/",
+	".config/mise.toml", ".config/mise/mise.toml", ".config/mise/config.toml", ".config/mise/conf.d/"}
+
+// maxMiseFragments bounds one such folder, which a box can fill.
+const maxMiseFragments = 100
+
+// miseFragments are the files mise reads from the folder dir, in its order of precedence: the mise.toml
+// of each folder inside it, then its own *.toml files, the last name first. A name that starts with a
+// dot is no fragment. The open never waits on a FIFO.
+func miseFragments(root *os.Root, dir string) ([]string, error) {
+	folder, err := root.OpenFile(dir, os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NONBLOCK, 0)
+	if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+		return nil, nil
+	} else if err != nil {
+		return nil, err
+	}
+	defer folder.Close()
+	entries, err := folder.ReadDir(maxMiseFragments + 1)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return nil, err
+	}
+	if len(entries) > maxMiseFragments {
+		return nil, fmt.Errorf("%s holds more than %d files", dir, maxMiseFragments)
+	}
+	var files, folders []string
+	for _, e := range entries {
+		switch name := e.Name(); {
+		case strings.HasPrefix(name, "."):
+		case strings.HasSuffix(name, ".toml") && !e.IsDir():
+			files = append(files, path.Join(dir, name))
+		case !e.Type().IsRegular():
+			folders = append(folders, path.Join(dir, name, "mise.toml"))
+		}
+	}
+	slices.Sort(files)
+	slices.Sort(folders)
+	out := append(files, folders...)
+	slices.Reverse(out)
+	return out, nil
+}
 
 // readMise reads the tools tables and nothing else of mise's configuration: its settings, templates
 // and tasks are mise's own. As in mise, each tool is the first file's that names it. A file that cannot
@@ -53,30 +95,47 @@ func readMise(repo string) miseTools {
 		return out
 	}
 	defer root.Close()
-	for _, name := range miseFiles {
-		data, err := readRegular(root, name, name)
-		if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) { // a file named mise is no folder of it
-			continue
-		}
-		var config struct {
-			Tools map[string]any `toml:"tools"`
-		}
-		if err != nil || toml.Unmarshal(data, &config) != nil {
-			out.bad = name
-			return out
-		}
-		for tool, value := range config.Tools {
-			version, _ := value.(string)
-			if !namedVersion.MatchString(version) {
-				version = ""
+	for _, place := range miseFiles {
+		names := []string{place}
+		if dir, ok := strings.CutSuffix(place, "/"); ok {
+			if names, err = miseFragments(root, dir); err != nil {
+				out.bad = dir
+				return out
 			}
-			tool = asdfPlugin(strings.TrimPrefix(strings.ToLower(tool), "core:"))
-			if _, named := out.tools[tool]; !named {
-				out.tools[tool] = NamedVersion{name, tool, version}
+		}
+		for _, name := range names {
+			if !out.read(root, name) {
+				return out
 			}
 		}
 	}
 	return out
+}
+
+// read adds the tools of the file name that no file before it named, and reports whether it could.
+func (m *miseTools) read(root *os.Root, name string) bool {
+	data, err := readRegular(root, name, name)
+	if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) { // a file named mise is no folder of it
+		return true
+	}
+	var config struct {
+		Tools map[string]any `toml:"tools"`
+	}
+	if err != nil || toml.Unmarshal(data, &config) != nil {
+		m.bad = name
+		return false
+	}
+	for tool, value := range config.Tools {
+		version, _ := value.(string)
+		if !namedVersion.MatchString(version) {
+			version = ""
+		}
+		tool = asdfPlugin(strings.TrimPrefix(strings.ToLower(tool), "core:"))
+		if _, named := m.tools[tool]; !named {
+			m.tools[tool] = NamedVersion{name, tool, version}
+		}
+	}
+	return true
 }
 
 // release is the version of tool when the file names an exact one, which asdf installs as written.
@@ -118,16 +177,21 @@ type NestedTools struct {
 	Versions []string // "golang 1.25.1"
 }
 
+// maxNestedRead bounds how many .tool-versions files below the root NestedToolVersions reads. A box can
+// make any number of them.
+const maxNestedRead = 200
+
 // NestedToolVersions lists, for files as SurveyFolders finds them, the versions that neither the root
 // .tool-versions nor a pin in offered installs. In such a folder asdf looks for that very version, so
-// the root's own does not stand in for it. A file that cannot be read is left out.
-func NestedToolVersions(repo string, files []string, offered []Toolchain) []NestedTools {
+// the root's own does not stand in for it. A file that cannot be read is left out. It stops at limit
+// files with such versions, or at maxNestedRead files, and unread is how many it did not look at.
+func NestedToolVersions(repo string, files []string, offered []Toolchain, limit int) (out []NestedTools, unread int) {
 	if len(files) == 0 {
-		return nil
+		return nil, 0
 	}
 	root, err := os.OpenRoot(repo)
 	if err != nil {
-		return nil
+		return nil, 0
 	}
 	defer root.Close()
 	data, _ := readToolVersions(repo)
@@ -140,15 +204,18 @@ func NestedToolVersions(repo string, files []string, offered []Toolchain) []Nest
 			installed[pin] = true
 		}
 	}
-	var out []NestedTools
-	for _, file := range files {
+	for i, file := range files {
+		if len(out) == limit || i == maxNestedRead {
+			return out, len(files) - i
+		}
 		data, err := readRegular(root, file, file)
 		if err != nil {
 			continue
 		}
-		nested := NestedTools{File: file}
+		nested, seen := NestedTools{File: file}, map[string]bool{}
 		for _, v := range installedVersions(data) {
-			if !installed[v] && !slices.Contains(nested.Versions, v) {
+			if !installed[v] && !seen[v] {
+				seen[v] = true
 				nested.Versions = append(nested.Versions, v)
 			}
 		}
@@ -156,7 +223,7 @@ func NestedToolVersions(repo string, files []string, offered []Toolchain) []Nest
 			out = append(out, nested)
 		}
 	}
-	return out
+	return out, 0
 }
 
 // wholeRelease is, for each tool whose asdf plugin downloads or builds exactly the release it is
