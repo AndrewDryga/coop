@@ -265,6 +265,8 @@ pub struct TaskMore {
     pub backlog: bool,
     /// Where `coop tasks` lists it and why, as coop reports it.
     pub standing: Option<Standing>,
+    /// What a session that ended left for it outside the project.
+    pub saved: Option<SavedWork>,
     /// Each time it waited in blocked for a person, oldest first. Empty for a task last
     /// blocked before coop recorded these.
     pub blocked_periods: Vec<BlockedPeriod>,
@@ -309,6 +311,39 @@ pub struct BlockedPeriod {
     pub since: SystemTime,
     /// `None` while the task still waits.
     pub until: Option<SystemTime>,
+}
+
+/// One of a project's `saved_work` in `coop status --json`: a stopped session's work that is not
+/// in the project, or a finished task coop could not close.
+#[derive(Clone, Default, Debug, PartialEq)]
+pub struct SavedWork {
+    /// The key `coop shell --publish-checkout` takes.
+    pub checkout: String,
+    /// Why the last attempt failed, empty before the first one.
+    pub reason: String,
+    /// It waits for the person's `coop approve`.
+    pub approval: bool,
+    /// The work is in the project and only the task is open.
+    pub landed: bool,
+}
+
+impl SavedWork {
+    /// Where the work is, for the line under "Its session ended".
+    pub fn says(&self) -> String {
+        let why = self.reason.trim_end_matches('.');
+        if self.landed {
+            return match why {
+                "" => "Its work is in your project. The task is still open.".into(),
+                _ => format!("Its work is in your project, but co:op could not close the task: {why}."),
+            };
+        }
+        let place = "Its work is in a private checkout, not in your project yet";
+        match (self.approval, why.is_empty()) {
+            (true, _) => format!("{place}. It changes a protected file and waits for your review."),
+            (_, true) => format!("{place}."),
+            _ => format!("{place}: {why}."),
+        }
+    }
 }
 
 /// A task's `standing` in `coop status --json`.

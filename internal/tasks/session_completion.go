@@ -96,6 +96,24 @@ func (c SessionCompletion) check(root string, current Item) error {
 	return nil
 }
 
+// Current reports whether the task still waits for this completion: nobody
+// closed, freed or took it since.
+func (c SessionCompletion) Current() bool {
+	task, ok, err := CurrentTask(c.Root, c.Instance.Ref.ID)
+	return err == nil && ok && c.check(c.Root, task) == nil
+}
+
+// TaskAbandoned reports whether id is a task that is in progress with nobody
+// on it. found is false when root has no such task.
+func TaskAbandoned(root, id string) (abandoned, found bool) {
+	task, ok, err := CurrentTask(root, id)
+	if err != nil || !ok {
+		return false, false
+	}
+	owner, owned, err := ReadTaskClaim(root, id)
+	return task.State == StateInProgress && err == nil && (!owned || owner.Kind == TaskOwnerHuman && !ownerProcessLive(owner)), true
+}
+
 // FinishSessionCompletion runs under the publisher's ref lock. The
 // supplied tip is the verified installation, before automatic signing.
 func FinishSessionCompletion(project string, c SessionCompletion, tip string) (string, error) {
@@ -116,7 +134,7 @@ func FinishSessionCompletion(project string, c SessionCompletion, tip string) (s
 			return "", err
 		}
 		if err != nil || base != c.Head {
-			return "", errors.Join(err, fmt.Errorf("the published history does not include the task's session commit %s", c.Head))
+			return "", fmt.Errorf("the published history does not include the task's session commit %s", c.Head)
 		}
 	}
 	task, ok, err := CurrentTask(c.Root, c.Instance.Ref.ID)

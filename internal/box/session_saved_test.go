@@ -2,7 +2,9 @@ package box
 
 import (
 	"context"
+	"os"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -72,5 +74,71 @@ func TestSavedWorkOfASessionStoppedBeforePublishing(t *testing.T) {
 	}
 	if rows := saved(); len(rows) != 0 || localFixtureGit(t, host, "show", "HEAD:source") != "done" {
 		t.Fatalf("not landed: %+v", rows)
+	}
+}
+
+// The agent that gets a saved session's commits works under the present
+// rules, so it must not see what the project hides by now.
+func TestSavedPatchLeavesOutHiddenFiles(t *testing.T) {
+	cfg, rt, spec := editorFixture(t)
+	ctx, host := t.Context(), spec.Repo
+	putHostFile(t, host, "docs/plan", "start", 0644)
+	localFixtureGit(t, host, "add", "docs/plan")
+	localFixtureGit(t, host, "commit", "-qm", "plan", "--only", "docs/plan", "source")
+	e, err := OpenEditorCheckout(cfg, rt, spec, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	work, key := e.Workspace(), e.Key()
+	g, err := e.Stop(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	putHostFile(t, work, "docs/plan", "private words", 0644)
+	putHostFile(t, work, "source", "mine", 0644)
+	localFixtureGit(t, work, "commit", "-qm", "work", "--only", "docs/plan", "source")
+	putHostFile(t, host, "source", "theirs", 0644)
+	localFixtureGit(t, host, "commit", "-qm", "theirs", "--only", "source")
+	if err := g.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if patch, err := SavedSessionPatch(ctx, host, key); err != nil || !strings.Contains(string(patch), "+private words") {
+		t.Fatalf("shared file: %v\n%s", err, patch)
+	}
+	putHostFile(t, host, ".coopignore", "docs/plan\n", 0644)
+	if patch, err := SavedSessionPatch(ctx, host, key); err == nil || strings.Contains(string(patch), "private words") {
+		t.Fatalf("hidden file: %v\n%s", err, patch)
+	}
+
+	// After an offer the agent gets the copy without the hidden file, and
+	// co:op leaves the rest to the person.
+	if err := os.Remove(host + "/.coopignore"); err != nil {
+		t.Fatal(err)
+	}
+	if g, err = OpenSavedSession(ctx, cfg, rt, host, key); err != nil {
+		t.Fatal(err)
+	}
+	putHostFile(t, host, ".coopignore", "docs/plan\n", 0644)
+	g.ChangeSharing()
+	if err := g.PublishSession(ctx); err == nil {
+		t.Fatal("published over a conflict")
+	}
+	if err := g.OfferCommits(ctx); err != nil {
+		t.Fatal(err)
+	}
+	offer := g.SharingResult().Offer
+	if err := g.Close(); err != nil || offer == nil {
+		t.Fatalf("offer %+v: %v", offer, err)
+	}
+	patch, err := SavedSessionPatch(ctx, host, key)
+	if err != nil || strings.Contains(string(patch), "private words") || !strings.Contains(string(patch), "+mine") {
+		t.Fatalf("offered copy: %v\n%s", err, patch)
+	}
+	if rows, err := SavedWorks(ctx, host); err != nil || len(rows) != 1 || !rows[0].Offered || rows[0].Reason == "" {
+		t.Fatalf("saved work: %+v %v", rows, err)
+	}
+	localFixtureGit(t, host, "update-ref", "HEAD", offer.Tip)
+	if rows, err := SavedWorks(ctx, host); err != nil || len(rows) != 0 {
+		t.Fatalf("still listed after the person took them: %+v %v", rows, err)
 	}
 }

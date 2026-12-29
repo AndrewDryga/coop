@@ -700,6 +700,8 @@ func (a *app) dispatch(argv []string) (int, error) {
 		return a.cmdDesktopLoadout(rest)
 	case "__desktop-approval-files":
 		return a.cmdDesktopApprovalFiles(rest)
+	case "__desktop-saved-changes":
+		return a.cmdDesktopSavedChanges(rest)
 	case "__desktop-login":
 		return a.cmdDesktopLogin(rest, os.Stdin)
 	case "__desktop-mcp":

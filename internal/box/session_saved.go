@@ -284,3 +284,56 @@ func NoteSavedSession(repo, key string, reason error) error {
 	}
 	return d.write()
 }
+
+// SavedSessionPatch returns the commits a stopped session could not publish
+// as a mailbox of patches, for an agent that works from the project's files.
+// It is text for that agent. Nothing here applies it.
+func SavedSessionPatch(ctx context.Context, repo, key string) ([]byte, error) {
+	d, err := lockDraft(repo, forkspace.Identity{}, workerAssignment{session: &sessionBinding{Key: key}})
+	if err != nil {
+		return nil, err
+	}
+	defer d.close()
+	record, err := readSessionRecord(d.state, repo, key)
+	if err != nil {
+		return nil, err
+	}
+	dir, commits := filepath.Join(d.state.Name(), record.Name), record.Base+"..HEAD"
+	if heldCommits(ctx, dir, record.Base) == nil {
+		return nil, errors.New("this checkout has no unpublished commits")
+	}
+	if record.Held != nil && record.Held.Offer != "" {
+		// The copy for the person leaves out what the project stopped sharing.
+		offers, err := record.Held.offers(ctx, repo, record.Offers)
+		if err != nil || len(offers) == 0 {
+			return nil, causeOr(err, errors.New("the project already has these commits"))
+		}
+		dir, commits = repo, offers[0].Base+".."+offers[0].Tip
+	}
+	log := func(args ...string) ([]byte, error) {
+		args = append([]string{"log", "--no-show-signature", "--reverse", "--no-renames", "--no-ext-diff", "--no-textconv"}, args...)
+		return forkspace.ObserveGit(ctx, dir, append(args, commits, "--")...)
+	}
+	// The session may have seen files that the project hides by now. The
+	// agent that gets this patch must not.
+	names, err := log("--name-only", "--format=", "-z")
+	if err != nil {
+		return nil, err
+	}
+	private, err := readPrivateFolders(repo)
+	if err != nil {
+		return nil, err
+	}
+	hidden := NewShadowDecider(repo)
+	for name := range strings.SplitSeq(string(names), "\x00") {
+		if name = strings.TrimPrefix(name, "\n"); name == "" {
+			continue
+		}
+		if skip, err := hidden(name); err != nil {
+			return nil, err
+		} else if skip || covers(private, name) {
+			return nil, fmt.Errorf("the saved commits change %q, which this project hides from agents", name)
+		}
+	}
+	return log("--patch", "--format=email", "--binary")
+}

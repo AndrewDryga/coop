@@ -475,7 +475,8 @@ longer share. The list then also shows the commands that read and apply them.</p
 editor session starts in the project, after each update an editor session
 publishes, after a terminal session ends and before <code>coop loop</code> starts. The
 session&#39;s finished tasks then close too. A change that conflicts with the
-project or needs your approval keeps waiting. <code>coop shell --publish-checkout &lt;key&gt;</code>
+project or needs your approval keeps waiting, and so does work for a task that
+you freed or that someone else took. <code>coop shell --publish-checkout &lt;key&gt;</code>
 tries one checkout now and prints why it still waits.</p>
 <p>After recovering your work, run <code>coop shell --discard-checkout &lt;key&gt;</code>
 to delete that saved checkout. Confirm only if you can lose its unpublished

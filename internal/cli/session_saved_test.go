@@ -274,3 +274,32 @@ func TestSavedWorkKeepsItsClaim(t *testing.T) {
 		t.Fatalf("not landed: %s %+v", s.task(t).State, s.saved(t))
 	}
 }
+
+// Once the person frees the task, another agent can do it again. The saved
+// version then lands only when the person asks for it.
+func TestSavedWorkOfAFreedTaskWaitsForThePerson(t *testing.T) {
+	s := newSavedSession(t, "note.txt", "session\n")
+	writeHostFileFixture(t, filepath.Join(s.repo, "note.txt"), "person\n")
+	if _, err := s.a.publishStoppedSession(t.Context(), s.repo, s.g); err == nil {
+		t.Fatal("published over the person's edit")
+	}
+	if err := s.g.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s.end()
+	if code, err := tasks.CmdTasksFolder(s.repo, s.root, []string{"release", "one"}); code != 0 || err != nil {
+		t.Fatalf("release: %d %v", code, err)
+	}
+	s.git("checkout", "--", "note.txt")
+	s.a.retrySavedSessions(t.Context(), s.repo, nil)
+	if s.note(t) != "base\n" || len(s.saved(t)) != 1 {
+		t.Fatalf("published superseded work: %q", s.note(t))
+	}
+	patch, err := box.SavedSessionPatch(t.Context(), s.repo, s.key)
+	if err != nil || !strings.Contains(string(patch), "+session") || !strings.Contains(string(patch), "Coop-Task: one") {
+		t.Fatalf("patch: %v\n%s", err, patch)
+	}
+	if code, err := s.a.publishCheckout([]string{s.key}); code != 0 || err != nil || s.note(t) != "session\n" || s.task(t).State != tasks.StateTodo {
+		t.Fatalf("explicit: %d %v, note %q", code, err, s.note(t))
+	}
+}

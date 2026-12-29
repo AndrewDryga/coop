@@ -4,7 +4,7 @@ description: in the desktop app a caution or an error is shown with the notice c
 scope: architecture
 sources: [gui/src/pieces.rs, gui/src/ui.rs, gui/src/ui/settings.rs, gui/src/views/setup.rs, gui/src/views/network.rs, gui/src/views/tasks.rs, gui/src/views/overview.rs, gui/src/views/accounts.rs, gui/src/views/review.rs, gui/src/views/checkout/history.rs]
 check: none
-updated: 2026-12-18
+updated: 2026-12-28
 ---
 
 # Show a problem in the desktop app with the notice, not a loose sentence
@@ -40,6 +40,9 @@ needs an install action. A stopped service needs a start action. Check the
 selection before saving it and explain when a restart takes effect.
 
 ## Changelog
+- 2026-12-28 — The stuck-task notice names work saved in a private checkout and offers to add it to
+  the project, review it or give it to an agent (`saved_notice`). Two or more buttons go in a row
+  under the text.
 - 2026-12-18 — Design-review sweep. Removed Review's second notice (`note`/`callout`); its
   asked-for-changes states use the new `Tone::Info`. Moved onto the notice: an unreadable fork,
   the drift line, out-of-date checks (with Run checks), a worktree's push failure (with View

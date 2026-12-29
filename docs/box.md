@@ -353,7 +353,8 @@ co:op also tries to publish what a stopped session left. It does so when an
 editor session starts in the project, after each update an editor session
 publishes, after a terminal session ends and before `coop loop` starts. The
 session's finished tasks then close too. A change that conflicts with the
-project or needs your approval keeps waiting. `coop shell --publish-checkout <key>`
+project or needs your approval keeps waiting, and so does work for a task that
+you freed or that someone else took. `coop shell --publish-checkout <key>`
 tries one checkout now and prints why it still waits.
 
 After recovering your work, run `coop shell --discard-checkout <key>`

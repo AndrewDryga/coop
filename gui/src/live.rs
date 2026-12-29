@@ -2020,6 +2020,21 @@ fn destinations(project: &str, queues: &[Value]) -> (Vec<(String, bool)>, BTreeM
     (listed, forks)
 }
 
+/// The saved work that names this task. One whose session asked to finish it goes first. A
+/// commit alone names no queue, so an id is enough there.
+fn saved_for(saved: &[Value], task: &Task) -> Option<SavedWork> {
+    let names = |finished: bool| {
+        saved.iter().find(|row| {
+            list(row, "tasks").iter().any(|t| {
+                let queue = text(t, "queue");
+                flag(t, "finished") == finished && text(t, "id") == task.id && (queue.is_empty() || Path::new(&task.path).starts_with(&queue))
+            })
+        })
+    };
+    let row = names(true).or_else(|| names(false))?;
+    Some(SavedWork { checkout: text(row, "checkout"), reason: text(row, "reason"), approval: flag(row, "approval"), landed: flag(row, "landed") })
+}
+
 pub(crate) fn tasks_from(v: &Value) -> (Vec<Task>, [u32; 4]) {
     let mut counts = [0u32; 4];
     for q in list(v, "queues") {
@@ -2046,6 +2061,7 @@ pub(crate) fn tasks_from(v: &Value) -> (Vec<Task>, [u32; 4]) {
             dependencies.entry(id).and_modify(|entry| *entry = (None, None)).or_insert(entry);
         }
     }
+    let saved = list(v, "saved_work");
     let mut cards = Vec::with_capacity(tasks.len());
     let task_state = |v: &Value| match v["state"].as_str()? {
         "todo" => Some(TaskState::Todo),
@@ -2113,6 +2129,9 @@ pub(crate) fn tasks_from(v: &Value) -> (Vec<Task>, [u32; 4]) {
                 task.worker = Some(standing.agent.clone());
             }
             task.more.standing = Some(standing);
+        }
+        if state == TaskState::InProgress {
+            task.more.saved = saved_for(saved, &task);
         }
         task.more.state_periods = list(t, "state_periods")
             .iter()
@@ -8184,6 +8203,34 @@ mod tests {
             assert_eq!(decision.all[0].answer_label(), label);
             assert_eq!(decision.all[0].answer, "One\nTwo");
         }
+    }
+
+    #[test]
+    fn a_task_carries_the_work_its_ended_session_left() {
+        let data = json!({
+            "tasks":[
+                {"state":"in_progress","id":"one","path":"/p/api/.agent/tasks/10_in_progress/one"},
+                {"state":"in_progress","id":"two","path":"/p/api/.agent/tasks/10_in_progress/two"},
+                {"state":"in_progress","id":"free","path":"/p/api/.agent/tasks/10_in_progress/free"},
+                {"state":"todo","id":"later","path":"/p/api/.agent/tasks/00_todo/later"}],
+            "saved_work":[
+                {"checkout":"aa","tasks":[{"id":"one"},{"id":"later"}]},
+                {"checkout":"bb","reason":"kept overlapping edits.","tasks":[{"queue":"/p/api/.agent/tasks","id":"one","finished":true}]},
+                {"checkout":"cc","tasks":[{"queue":"/p/web/.agent/tasks","id":"free","finished":true}]},
+                {"checkout":"dd","approval":true,"tasks":[{"id":"two"}]}]
+        });
+        let (tasks, _) = tasks_from(&data);
+        let saved = |id: &str| tasks.iter().find(|t| t.id == id).unwrap().more.saved.clone();
+        let one = saved("one").unwrap();
+        assert_eq!(one.checkout, "bb");
+        assert!(one.says().ends_with("not in your project yet: kept overlapping edits."), "{}", one.says());
+        assert!(saved("two").unwrap().says().contains("waits for your review"));
+        // Another queue's task of the same name, and a task nobody holds.
+        assert_eq!((saved("free"), saved("later")), (None, None));
+        let landed = SavedWork { landed: true, reason: "a checklist item is open".into(), ..Default::default() };
+        assert!(landed.says().ends_with("could not close the task: a checklist item is open."));
+        let untried = SavedWork { landed: true, ..Default::default() };
+        assert_eq!(untried.says(), "Its work is in your project. The task is still open.");
     }
 
     #[test]

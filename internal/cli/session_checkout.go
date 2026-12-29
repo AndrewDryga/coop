@@ -2,7 +2,6 @@ package cli
 
 import (
 	"context"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -41,7 +40,7 @@ func takeSessionResume(args []string) (string, []string, error) {
 		if key != "" {
 			return "", nil, errors.New("give --resume-checkout only once")
 		}
-		if _, err := hex.DecodeString(value); err != nil || len(value) != 32 || strings.ToLower(value) != value {
+		if !validCheckoutKey(value) {
 			return "", nil, errors.New("--resume-checkout needs the 32-character checkout key")
 		}
 		key = value

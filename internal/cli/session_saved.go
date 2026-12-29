@@ -2,12 +2,14 @@ package cli
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"os/signal"
 	"slices"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -43,11 +45,45 @@ func (a *app) retrySavedSessions(ctx context.Context, repo string, skip func(key
 		case !work.Landed && work.Reason == "" && time.Since(work.Updated) < savedSessionRest:
 			continue
 		}
+		if !work.Landed && a.savedWorkSuperseded(repo, work) {
+			continue
+		}
 		tried[work.Key] = true
 		if commits, err := a.publishSavedSession(ctx, repo, work.Key); err == nil && commits.Base != commits.Tip {
 			ui.Note("Published the saved commits of session checkout %s", work.Key)
 		}
 	}
+}
+
+// savedWorkSuperseded reports whether somebody closed, freed or took over
+// every task this work was for. Another agent may have done the task again
+// since, so only a person can still ask for this version.
+func (a *app) savedWorkSuperseded(repo string, work box.SavedWork) bool {
+	named := false
+	for _, request := range work.Requests {
+		var intent tasks.SessionCompletion
+		if json.Unmarshal(request, &intent) != nil {
+			continue
+		}
+		if intent.Current() {
+			return false
+		}
+		named = true
+	}
+	roots, err := a.queueRoots(repo)
+	if err != nil {
+		return true
+	}
+	for _, id := range work.Tasks {
+		for _, root := range roots {
+			abandoned, found := tasks.TaskAbandoned(root, id)
+			if abandoned {
+				return false
+			}
+			named = named || found
+		}
+	}
+	return named
 }
 
 // publishSavedSession makes one attempt to land what a stopped session left.
@@ -70,7 +106,7 @@ func (a *app) publishSavedSession(ctx context.Context, repo, key string) (commit
 // publishCheckout is coop shell --publish-checkout ID: the same attempt now,
 // for one checkout, with its result.
 func (a *app) publishCheckout(args []string) (int, error) {
-	if len(args) != 1 {
+	if len(args) != 1 || !validCheckoutKey(args[0]) {
 		return 2, &ui.UsageError{
 			Headline: "Choose one saved checkout to publish",
 			Rows:     [][2]string{{"Usage:", "coop shell --publish-checkout ID"}, {"List checkouts:", "coop shell --list-checkouts"}},
@@ -104,6 +140,34 @@ func (a *app) publishCheckout(args []string) (int, error) {
 		ui.Note("Published the saved commits")
 	}
 	return 0, nil
+}
+
+// cmdDesktopSavedChanges prints a saved checkout's commits, for the agent the
+// Mac app asks to fit them onto the project.
+func (a *app) cmdDesktopSavedChanges(args []string) (int, error) {
+	if len(args) != 1 || !validCheckoutKey(args[0]) {
+		return 2, &ui.UsageError{Headline: "Choose one saved checkout"}
+	}
+	repo, err := box.ResolveRepo(a.cfg.RepoOverride)
+	if err != nil {
+		return 1, err
+	}
+	patch, err := box.SavedSessionPatch(context.Background(), repo, args[0])
+	if err != nil {
+		return 1, err
+	}
+	if len(patch) > 16<<20 {
+		return 1, errors.New("the saved commits are too large to hand to an agent")
+	}
+	if _, err := os.Stdout.Write(patch); err != nil {
+		return 1, err
+	}
+	return 0, nil
+}
+
+func validCheckoutKey(key string) bool {
+	_, err := hex.DecodeString(key)
+	return err == nil && len(key) == 32 && strings.ToLower(key) == key
 }
 
 // startSavedRetries retries in the background: now, and after each of this
