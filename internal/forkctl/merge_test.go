@@ -1438,6 +1438,23 @@ func TestMergeRecoversInterruptedRebase(t *testing.T) {
 		}
 	})
 
+	t.Run("a branch the person moved since keeps their commits", func(t *testing.T) {
+		repo, ws := forkWithInterruptedRebase(t)
+		git(t, ws, "checkout", "-qf", "perf")
+		writeFile(t, filepath.Join(ws, "feature.txt"), "resolved by hand\n")
+		git(t, ws, "commit", "-qam", "by hand")
+		if err := os.Chtimes(filepath.Join(ws, ".git", "HEAD"), time.Now().Add(-time.Hour), time.Now().Add(-time.Hour)); err != nil {
+			t.Fatal(err) // a branch moved without a checkout leaves HEAD as old as it was
+		}
+		landed, err := mergeOneForTest(t, &Control{cfg: &config.Config{}}, repo, "", "perf", false)
+		if data, _ := os.ReadFile(filepath.Join(repo, "feature.txt")); !landed || err != nil || string(data) != "resolved by hand\n" {
+			t.Fatalf("merge = %v, %v; feature.txt = %q", landed, err, data)
+		}
+		if left := leftoverRebaseState(ws); left != "" || gitBranch(ws) != "perf" {
+			t.Errorf("the merge left rebase state %q and the fork on %q", left, gitBranch(ws))
+		}
+	})
+
 	t.Run("provably dead owner recovers", func(t *testing.T) {
 		repo, ws := forkWithInterruptedRebase(t)
 		// A worker state whose pid the kernel answers ESRCH for: nothing can be running.

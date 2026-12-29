@@ -1044,8 +1044,7 @@ func (c *Control) mergeOneMode(repo string, plan gatePlan, name string, force, s
 		}
 	}
 	if err := c.rebaseForkOntoParent(repo, ws, name, parentHead, nil); err != nil {
-		// The rebase moved nothing. The person may now do it by hand, which leaves the same reflog line,
-		// and the next merge must not take that for this one's and reset the branch.
+		// The rebase moved nothing, so there is no result for the next merge to check.
 		if forkspace.GitOut(ws, "rev-parse", "--verify", "refs/heads/"+name) == tip {
 			err = errors.Join(err, forkspace.RemoveUncheckedRebase(repo, name))
 		}
@@ -1217,11 +1216,12 @@ func (c *Control) rebaseForkOntoParent(repo, ws, name, head string, candidate *t
 		return fmt.Errorf("%s: prepare its Git LFS files for the rebase: %w", name, err)
 	}
 	defer func() { err = errors.Join(err, files.restore()) }()
+	env := append(forkspace.CheckoutEnv(), "GIT_REFLOG_ACTION="+mergeRebaseAction)
 	if signing {
 		args := append(forkspace.TrustedSignArgs(), "rebase", "-f", "--gpg-sign")
-		signOutput, rebaseErr = gitSignQuiet(ws, append(append(args, upstream...), name)...)
+		signOutput, rebaseErr = gitSignQuiet(ws, env, append(append(args, upstream...), name)...)
 	} else {
-		_, rebaseErr = forkGitOut(ws, append(append([]string{"rebase"}, upstream...), name)...) // its error carries git's own words
+		_, rebaseErr = forkspace.GitOutErrWithEnv(ws, env, append(append([]string{"rebase"}, upstream...), name)...) // its error carries git's own words
 	}
 	if rebaseErr != nil {
 		// Unmerged paths tell a conflict from any other refusal, such as signing, which leave none.
@@ -1347,6 +1347,36 @@ func checkForkOperation(ws, name string) error {
 	return nil
 }
 
+// movedSinceRebase reports whether the branch that the unfinished rebase in dir replays is on another
+// commit than when it started. Git moves the branch last, so either somebody moved it since, or the
+// rebase was done but for its cleanup: an abort would put the branch back and drop those commits.
+func movedSinceRebase(ws, name, dir string) (bool, error) {
+	branch, err := os.ReadFile(filepath.Join(dir, "head-name"))
+	if err != nil || strings.TrimSpace(string(branch)) != "refs/heads/"+name {
+		return false, nil // state too short-lived to have a start, or another branch's: Git's abort judges it
+	}
+	start, err := os.ReadFile(filepath.Join(dir, "orig-head"))
+	if err != nil {
+		return false, nil
+	}
+	tip, err := forkspace.GitOutErr(ws, "rev-parse", "--verify", "refs/heads/"+name)
+	return tip != strings.TrimSpace(string(start)), err
+}
+
+// clearLeftoverRebase ends the unfinished rebase that a killed co:op left in dir, and reports whether it
+// kept a branch that has moved since, with its files, rather than put it back.
+func clearLeftoverRebase(ws, name, dir string) (kept bool, err error) {
+	if kept, err = movedSinceRebase(ws, name, dir); err != nil {
+		return false, err
+	}
+	if kept {
+		return true, forkspace.DropViewOperation(ws)
+	}
+	// Not forkspace.GitRun: git's own stderr is the only explanation a human gets for a failed abort.
+	_, err = forkGitOut(ws, "rebase", "--abort")
+	return false, err
+}
+
 // recoverInterruptedRebase clears rebase state a CRASHED land left in the fork's clone, so the next
 // merge recovers instead of failing on it forever. Recovery is destructive — `rebase --abort` resets
 // that worktree — so it runs only when the fork's lifecycle state names nobody who could still be
@@ -1372,14 +1402,18 @@ func recoverInterruptedRebase(repo, ws, name string) error {
 		}
 		return fmt.Errorf("%s: the fork worktree has an unfinished rebase (%s) from an interrupted land, but its lifecycle state is still held by %s — stop it first: coop fork stop %s", name, filepath.Base(dir), owner, name)
 	}
-	ui.Warn("fork %s has an unfinished rebase (%s) from an interrupted land — aborting it to recover the worktree", name, filepath.Base(dir))
-	// forkGitOut, not forkspace.GitRun: git's own stderr is the only explanation a human gets for a failed abort.
-	if _, err := forkGitOut(ws, "rebase", "--abort"); err != nil {
+	ui.Warn("fork %s has an unfinished rebase (%s) from an interrupted land — clearing it to recover the worktree", name, filepath.Base(dir))
+	kept, err := clearLeftoverRebase(ws, name, dir)
+	if err != nil {
 		return &forkGitError{cause: err, block: ui.CommandFailed("co:op could not abort fork "+name+"'s interrupted rebase",
 			ui.SafeInline(err.Error()),
 			[2]string{"See where it stopped:", ForkGitCommand(ws, "status")},
 			[2]string{"Abort it by hand:", ForkGitCommand(ws, "rebase", "--abort")}, ForkGitDrivers,
 			[2]string{"Then merge it:", "coop fork merge " + name})}
+	}
+	if kept {
+		ui.Detail("%s has moved since that rebase started, so its commits and files stay as they are", name)
+		return nil
 	}
 	ui.Detail("aborted the unfinished rebase; %s is back on its branch", name)
 	return nil

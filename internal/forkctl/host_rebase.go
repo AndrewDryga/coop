@@ -32,8 +32,8 @@ func RebaseOnHost(repo, ws, name, onto, continueCmd string) (conflicts []string,
 	}
 	// Only Coop's trusted view holds this state, and only a host rebase of this kind or a merge's left
 	// it: neither can still be running while the fork's loop holds the fork.
-	if leftoverRebaseState(ws) != "" {
-		if _, err := forkGitOut(ws, "rebase", "--abort"); err != nil {
+	if dir := leftoverRebaseState(ws); dir != "" {
+		if _, err := clearLeftoverRebase(ws, name, dir); err != nil {
 			return nil, fmt.Errorf("%s: abort the unfinished rebase co:op left in the fork: %w", name, err)
 		}
 	}

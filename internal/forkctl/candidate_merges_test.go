@@ -2,6 +2,7 @@ package forkctl
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -406,8 +407,15 @@ func TestMergeKilledAfterItsRebaseStillFindsTheLostMergeEdit(t *testing.T) {
 }
 
 // A conflict refuses the merge and names the rebase to run by hand. The next merge lands that rebase
-// with its resolution, and never takes it for one of co:op's that was interrupted.
+// with its resolution, and never takes it for one of co:op's that was interrupted, also when the merge
+// was killed in its rebase and left its record.
 func TestMergeLandsAMergeCommitForkRebasedByHandAfterAConflict(t *testing.T) {
+	for _, killed := range []bool{false, true} {
+		t.Run(fmt.Sprintf("killed=%t", killed), func(t *testing.T) { mergeAfterRebaseByHand(t, killed) })
+	}
+}
+
+func mergeAfterRebaseByHand(t *testing.T, killed bool) {
 	repo := initRepo(t)
 	ws, err := forkspace.Setup(repo, "api")
 	if err != nil {
@@ -428,10 +436,17 @@ func TestMergeLandsAMergeCommitForkRebasedByHandAfterAConflict(t *testing.T) {
 	tip, parent := forkspace.GitOut(ws, "rev-parse", "HEAD"), forkspace.GitOut(repo, "rev-parse", "HEAD")
 
 	c := &Control{cfg: &config.Config{}}
-	landed, err := mergeOneForTest(t, c, repo, "", "api", false)
-	var failed *rebaseFailedError
-	if landed || !errors.As(err, &failed) || len(failed.conflicts) != 1 || forkspace.GitOut(ws, "rev-parse", "HEAD") != tip {
-		t.Fatalf("merge = %v, %v", landed, err)
+	if killed {
+		git(t, ws, "fetch", "-q", "origin") // the merge has the parent's commit there before it rebases
+		if err := forkspace.WriteUncheckedRebase(repo, "api", forkspace.UncheckedRebase{Tip: tip, Onto: parent}); err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		landed, err := mergeOneForTest(t, c, repo, "", "api", false)
+		var failed *rebaseFailedError
+		if landed || !errors.As(err, &failed) || len(failed.conflicts) != 1 || forkspace.GitOut(ws, "rev-parse", "HEAD") != tip {
+			t.Fatalf("merge = %v, %v", landed, err)
+		}
 	}
 
 	// The commands the refusal prints, as the person runs them.
@@ -451,7 +466,7 @@ func TestMergeLandsAMergeCommitForkRebasedByHandAfterAConflict(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	landed, err = mergeOneForTest(t, c, repo, "", "api", false)
+	landed, err := mergeOneForTest(t, c, repo, "", "api", false)
 	got, _ := os.ReadFile(filepath.Join(repo, "shared.txt"))
 	if err != nil || !landed || string(got) != resolved || !pathExists(filepath.Join(repo, "side.txt")) {
 		t.Fatalf("merge after the rebase by hand = %v, %v; shared.txt = %q", landed, err, got)

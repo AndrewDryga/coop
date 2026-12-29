@@ -24,8 +24,8 @@ func gitInteractive(dir string, args ...string) error {
 // replayed to Stderr on success only if GIT_TRACE is set; a failure's output goes to the caller,
 // which may have better words for it: a rebase's conflict hints name git commands for a rebase Coop
 // already undid.
-func gitSignQuiet(dir string, args ...string) ([]byte, error) {
-	cmd, err := forkspace.GitCommandWithEnv(context.Background(), dir, forkspace.CheckoutEnv(), args...)
+func gitSignQuiet(dir string, env []string, args ...string) ([]byte, error) {
+	cmd, err := forkspace.GitCommandWithEnv(context.Background(), dir, env, args...)
 	if err != nil {
 		return nil, err
 	}

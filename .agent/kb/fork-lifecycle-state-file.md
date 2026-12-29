@@ -193,7 +193,8 @@ subsystem, and adding one is a rule violation, not an optimization: file age can
 host from a busy one. `forkspace.StateOwner` wraps it for "may I touch this fork?": only a missing
 record or a provably dead worker answers "not held". `recoverInterruptedRebase`
 (`internal/forkctl/merge.go`) aborts a crashed land's leftover rebase only then, because the abort
-resets that worktree; `mergeOne` already refuses any fork with a record, so this guard is defense
+resets that worktree, and only while the branch is still where that rebase started: once a person moved
+it, only the leftover state goes (`clearLeftoverRebase`); `mergeOne` already refuses any fork with a record, so this guard is defense
 in depth — keep it.
 
 ## Who owns which half
@@ -363,7 +364,7 @@ whole, `CreationUnfinished` reads it, `ls` reports it as a problem, and rm clear
 or deletes such a folder by itself. A merge without a reviewed candidate holds `<name>.rebase.json`
 (`forkspace.WriteUncheckedRebase`) from before its rebase until `refuseLostMergeWork` passed, so the
 next merge can check a killed one's rebase (`checkInterruptedRebase`, which finds the result in the
-branch's reflog). `<name>.checkout.json` (`WriteMergeCheckout`) covers the parent's fast-forward: when
+branch's reflog by `mergeRebaseAction`, so a person's own rebase onto the same commit is never taken for it). `<name>.checkout.json` (`WriteMergeCheckout`) covers the parent's fast-forward: when
 the parent is still at `from` and has files of `to`, `interruptedCheckoutRefusal` names the reset that
 finishes it instead of "commit or stash". `stop` and `rm` keep their own checks, as both act on a fork's records without its
 folder. `WorkspaceFolders` keeps shells for status container matching, since a box can still have

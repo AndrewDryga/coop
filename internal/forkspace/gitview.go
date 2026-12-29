@@ -1006,6 +1006,30 @@ func (v *gitView) clearOperationState() error {
 	return nil
 }
 
+// DropViewOperation forgets the unfinished operation in repository's view and moves nothing: the view
+// gets the repository's own HEAD back, and the branch, index and files stay as they are.
+func DropViewOperation(repository string) error {
+	gitDir, commonDir, err := gitDirsOf(repository)
+	if err != nil {
+		return err
+	}
+	view, err := cachedGitView(gitDir, commonDir)
+	if err != nil {
+		return err
+	}
+	view.mu.Lock()
+	defer view.mu.Unlock()
+	head, _, err := readGitMetadata(filepath.Join(gitDir, "HEAD"), gitPointerLimit)
+	if err != nil {
+		return err
+	}
+	// HEAD first: without the operation's state the later written of the two HEAD files wins.
+	if err := config.WriteFileAtomic(filepath.Join(view.dir, "HEAD"), head); err != nil {
+		return err
+	}
+	return view.clearOperationState()
+}
+
 // ensureSymlink keeps path a symlink to source while source exists, and absent otherwise. A
 // regular file where the link should be means a rename landed in the view — a packed-refs rewrite
 // the ref-store runner was meant to keep on the real git dir — and is refused rather than hidden.

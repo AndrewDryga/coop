@@ -225,6 +225,11 @@ func checkInterruptedRebase(repo, ws, name string) error {
 	return errors.Join(err, forkspace.RemoveUncheckedRebase(repo, name))
 }
 
+// mergeRebaseAction starts the reflog lines of a merge's own rebase. A person who rebases the fork by
+// hand onto the same commit, after a co:op killed in its rebase, leaves Git's "rebase": that branch holds
+// their resolutions, and no merge puts it back.
+const mergeRebaseAction = "co:op merge"
+
 // interruptedRebaseResult is the fork's branch, and the commit the recorded rebase left it on while
 // the branch still has that commit: "" when the rebase never finished, or the branch was moved off
 // its result. Only the branch's reflog has that commit, which later work can cover.
@@ -241,7 +246,7 @@ func interruptedRebaseResult(ws, name string, started forkspace.UncheckedRebase)
 	for i, line := range lines[:len(lines)-1] {
 		commit, message, _ := strings.Cut(line, " ")
 		before, _, _ := strings.Cut(lines[i+1], " ")
-		if before != started.Tip || !strings.HasPrefix(message, "rebase") || !strings.HasSuffix(message, started.Onto) {
+		if before != started.Tip || !strings.HasPrefix(message, mergeRebaseAction+" ") || !strings.HasSuffix(message, started.Onto) {
 			continue
 		}
 		gone, err := observed(ws, "rev-list", "--max-count=1", branch+".."+commit)
