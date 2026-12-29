@@ -15,6 +15,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/randid"
 	"github.com/AndrewDryga/coop/internal/tasks"
+	"github.com/AndrewDryga/coop/internal/ui"
 )
 
 // The record is host-owned and names objects, never a directory supplied
@@ -445,7 +446,7 @@ func (i rebaseInstall) advance(ctx context.Context, repo string, controller fork
 		return err
 	}
 	if err := VerifyRebasedTree(ws, i.Fork.Name, i.Head); err != nil {
-		return errors.Join(changed, err)
+		return JoinForkErrors(changed, err)
 	}
 	return i.finish(repo, path)
 }
@@ -471,7 +472,11 @@ func (c *Control) RestoreRebaseBranch(repo string, controller forkspace.Executio
 	if pending, err := forkspace.PendingBranchRebase(ws, id.Name); err != nil {
 		return false, err
 	} else if pending {
-		return false, fmt.Errorf("fork %s has a rebase in progress. Its files and index are unchanged. Check %s, stage only the resolved conflicts and run %s. %s Then run %s", id.Name, ForkGitCommand(ws, "status"), ForkGitCommand(ws, "rebase", "--continue"), ForkGitDrivers[1], retry)
+		return false, ui.CommandFailed("Fork "+id.Name+" has a rebase in progress",
+			"Its files and index are unchanged. Stage only the resolved conflicts, then continue it.",
+			[2]string{"Check the fork:", ForkGitCommand(ws, "status")},
+			[2]string{"Continue the rebase:", ForkGitCommand(ws, "rebase", "--continue")}, ForkGitDrivers,
+			[2]string{"Then run:", retry})
 	}
 	if leftoverRebaseState(ws) != "" {
 		return false, errors.New("a host rebase is unfinished in the fork, resume the merge first")

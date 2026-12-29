@@ -287,7 +287,7 @@ func restoreCandidateWorkspace(repo, ws, name string, intent landIntent) error {
 	ref := "refs/heads/" + name
 	head := forkspace.GitOut(ws, "rev-parse", "--verify", "HEAD")
 	target := intent.Candidate.Head
-	changed := fmt.Errorf("%s: the fork changed during recovery. Its work was kept. Check %s before retrying", name, ForkGitCommand(ws, "status"))
+	changed := forkStateError(ws, "Fork "+name+" changed during recovery", errors.New("its work was kept"))
 	if !forkspace.ValidObjectID(head) || forkspace.GitOut(ws, "symbolic-ref", "--quiet", "HEAD") != ref {
 		return changed
 	}
@@ -312,7 +312,7 @@ func restoreCandidateWorkspace(repo, ws, name string, intent landIntent) error {
 		return err == nil
 	}
 	if err := forkFilesMatchIndex(ctx, ws); err != nil {
-		return errors.Join(changed, err)
+		return JoinForkErrors(changed, err)
 	}
 	if !stagedAt(target) {
 		if !stagedAt(before) {
@@ -330,7 +330,7 @@ func restoreCandidateWorkspace(repo, ws, name string, intent landIntent) error {
 			return fmt.Errorf("%s: restore reviewed candidate after interrupted land: %w", name, err)
 		}
 		if err := forkFilesMatchIndex(ctx, ws); err != nil {
-			return errors.Join(changed, err)
+			return JoinForkErrors(changed, err)
 		}
 	}
 	if err := checkForkOperation(ws, name); err != nil {
@@ -379,7 +379,7 @@ func resetLandAfterParentAdvance(repo, ws, name string, intent landIntent, paren
 // neither, only the red result it recorded.
 func (c *Control) finishRejectedTaskLand(repo, ws, name string, intent landIntent, run checkRun, gateErr error) (landIntent, bool, error) {
 	if err := restoreCandidateWorkspace(repo, ws, name, intent); err != nil {
-		return intent, false, errors.Join(fmt.Errorf("%s: gate failed on the rebased fork%s — parent untouched", name, run.failedNote()), gateErr, err)
+		return intent, false, JoinForkErrors(fmt.Errorf("%s: gate failed on the rebased fork%s — parent untouched", name, run.failedNote()), gateErr, err)
 	}
 	if c.afterLandCandidateRestore != nil {
 		if err := c.afterLandCandidateRestore(); err != nil {

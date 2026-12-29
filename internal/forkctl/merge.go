@@ -10,6 +10,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -556,7 +557,7 @@ var errMergeTreeChanged = errors.New("the rebased fork changed before or during 
 func VerifyRebaseStart(ws, fork, head string) error {
 	resume, err := forkspace.PendingBranchRebase(ws, fork)
 	if err != nil {
-		return fmt.Errorf("cannot start the rebase: %w. Check %s and retry", err, ForkGitCommand(ws, "status"))
+		return forkStateError(ws, "co:op cannot start the rebase of fork "+fork, err)
 	}
 	if resume || leftoverRebaseState(ws) != "" {
 		return nil
@@ -566,7 +567,7 @@ func VerifyRebaseStart(ws, fork, head string) error {
 	}
 	remaining := 1024
 	if err := forkWorktreeClean(ws, 0, &remaining, "", head); err != nil {
-		return fmt.Errorf("cannot start the rebase: %w. Check %s and retry", err, ForkGitCommand(ws, "status"))
+		return forkStateError(ws, "co:op cannot start the rebase of fork "+fork, err)
 	}
 	return nil
 }
@@ -579,7 +580,9 @@ func VerifyRebasedTree(treeDir, fork, head string) error {
 	}
 	remaining := 1024
 	if err := forkWorktreeClean(treeDir, 0, &remaining, fork, head); err != nil {
-		return fmt.Errorf("%s: %w: %w. Check %s and retry", fork, errMergeTreeChanged, err, ForkGitCommand(treeDir, "status"))
+		refusal := forkStateError(treeDir, "Fork "+fork+" has changes co:op did not expect", err)
+		refusal.cause = errors.Join(errMergeTreeChanged, err)
+		return refusal
 	}
 	return nil
 }
@@ -593,7 +596,7 @@ func (c *Control) mergeChecks(gateRepo, fork, treeDir, base, head string, plan g
 	}
 	gate, err := box.NewMergeGateCheckout(context.Background(), c.cfg, gateRepo, treeDir, fork, head)
 	if err != nil {
-		return checkRun{}, errors.Join(err, VerifyRebasedTree(treeDir, fork, head))
+		return checkRun{}, JoinForkErrors(err, VerifyRebasedTree(treeDir, fork, head))
 	}
 	subject.gate = gate
 	private := gate.Dir()
@@ -601,8 +604,8 @@ func (c *Control) mergeChecks(gateRepo, fork, treeDir, base, head string, plan g
 		remaining := 1024
 		return forkWorktreeClean(private, 0, &remaining, fork, head)
 	}
-	if err := errors.Join(verifyPrivate(), VerifyRebasedTree(treeDir, fork, head)); err != nil {
-		return checkRun{}, errors.Join(err, gate.Close())
+	if err := JoinForkErrors(verifyPrivate(), VerifyRebasedTree(treeDir, fork, head)); err != nil {
+		return checkRun{}, JoinForkErrors(err, gate.Close())
 	}
 	run, err := c.runChecks(gateRepo, private, plan, false, "", subject)
 	run.rejected = err == nil && !run.green
@@ -613,7 +616,7 @@ func (c *Control) mergeChecks(gateRepo, fork, treeDir, base, head string, plan g
 	} else if changed := verifyPrivate(); changed != nil {
 		err = errors.Join(err, fmt.Errorf("merge check changed its private checkout%s: %w", run.failedNote(), changed), gate.KeepChanges())
 	}
-	err = errors.Join(err, gate.Close(), VerifyRebasedTree(treeDir, fork, head))
+	err = JoinForkErrors(err, gate.Close(), VerifyRebasedTree(treeDir, fork, head))
 	run.green = run.green && err == nil
 	if len(run.results) != 0 {
 		if recordErr := recordChecks(gateRepo, false, base, subject, run); recordErr != nil {
@@ -1334,6 +1337,32 @@ type forkGitError struct {
 
 func (e *forkGitError) Error() string   { return e.block.Error() }
 func (e *forkGitError) Unwrap() []error { return []error{e.block, e.cause} }
+
+// forkStateError is a refusal because of what fork checkout ws holds, err, with the command that shows it.
+func forkStateError(ws, headline string, err error) *forkGitError {
+	return &forkGitError{cause: err, block: ui.CommandFailed(headline, err.Error(),
+		[2]string{"Check the fork:", ForkGitCommand(ws, "status")}, ForkGitDrivers,
+		[2]string{"", "Finish or undo what it shows, then try again."})}
+}
+
+// JoinForkErrors is errors.Join, but when one of errs is drawn as a block, which is then all a person
+// sees, the block says what the others say too.
+func JoinForkErrors(errs ...error) error {
+	joined := errors.Join(errs...)
+	at := slices.IndexFunc(errs, func(err error) bool { return errors.As(err, new(*forkGitError)) })
+	if at < 0 {
+		return joined
+	}
+	var drawn *forkGitError
+	errors.As(errs[at], &drawn)
+	block := *drawn.block
+	for i, err := range errs {
+		if i != at && err != nil {
+			block.Cause += "\n" + err.Error()
+		}
+	}
+	return &forkGitError{block: &block, cause: joined}
+}
 
 // A clean staging area is possible halfway through a Git operation.
 // Only Coop's private rebase state belongs to the recovery path.

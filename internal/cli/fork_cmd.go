@@ -2318,7 +2318,7 @@ func (a *app) rebaseForkCandidate(repo, ws, name string, candidate tasks.ForkCan
 	}
 	start := forkspace.GitOut(ws, "rev-parse", "--verify", "HEAD")
 	if err := forkctl.VerifyRebasedTree(ws, name, start); err != nil {
-		return 1, fmt.Errorf("fork %s: finish or abort the pending Git operation before a new private rebase: %w", name, err)
+		return 1, forkctl.JoinForkErrors(err, errors.New("finish or abort the pending Git operation before a new private rebase"))
 	}
 	var installed string
 	spec.Rebase.StartHead = start
@@ -2442,7 +2442,7 @@ func (a *app) checkForkRebaseTree(repo, ws, name string, candidate tasks.ForkCan
 			[2]string{"Or discard its work:", "coop fork rm " + name + " --force"})
 	}
 	if err := forkctl.VerifyRebasedTree(ws, name, head); err != nil {
-		return 1, fmt.Errorf("fork %s changed during its rebase check. Nothing was reviewed or merged. %w", name, err)
+		return 1, forkctl.JoinForkErrors(err, fmt.Errorf("fork %s changed during its rebase check, so nothing was reviewed or merged", name))
 	}
 	if reported != "" {
 		if err := tasks.RecordForkCandidateRebaseVerification(repo, candidate, rebase, tree, reported); err != nil {

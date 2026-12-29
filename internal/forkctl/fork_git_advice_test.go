@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/AndrewDryga/coop/internal/forkspace"
+	"github.com/AndrewDryga/coop/internal/tasks"
 	"github.com/AndrewDryga/coop/internal/testutil/gitrepo"
 	"github.com/AndrewDryga/coop/internal/ui"
 )
@@ -135,6 +136,58 @@ func TestForkGitAdviceIsHardenedAtEverySite(t *testing.T) {
 		if block := mergeRefusal(err); block == nil || strings.Contains(block.Headline+block.Cause, "core.hooksPath") {
 			t.Errorf("the refusal's sentence holds the git command: %#v", block)
 		}
+	})
+	// The sentence says what is wrong; the command and what to do next have rows of their own.
+	sentence := func(t *testing.T, err error, says ...string) {
+		t.Helper()
+		block := mergeRefusal(err)
+		if block == nil {
+			t.Fatalf("not a refusal block: %v", err)
+		}
+		if text := block.Headline + "\n" + block.Cause; strings.Contains(text, "core.hooksPath") ||
+			slices.ContainsFunc(says, func(part string) bool { return !strings.Contains(text, part) }) {
+			t.Errorf("the refusal's sentence = %q, want %q and no git command", text, says)
+		}
+	}
+	t.Run("a dirty fork", func(t *testing.T) {
+		repo := initRepo(t)
+		head := forkspace.GitOut(repo, "rev-parse", "HEAD")
+		writeTaskFile(t, filepath.Join(repo, "README.md"), "changed\n")
+		err := VerifyRebaseStart(repo, "main", head)
+		want(t, rows(t, err), hardenedPrefix(repo)+"status")
+		sentence(t, err, "main", "uncommitted changes")
+		err = VerifyRebasedTree(repo, "main", head)
+		want(t, rows(t, err), hardenedPrefix(repo)+"status")
+		sentence(t, err, "main", "uncommitted changes")
+		if !errors.Is(err, errMergeTreeChanged) {
+			t.Errorf("the merge cannot tell a changed fork from a failed check: %v", err)
+		}
+		// The block is all a person sees, so what failed beside it is in it.
+		err = JoinForkErrors(errors.New("the checks were stopped"), nil, err)
+		sentence(t, err, "uncommitted changes", "the checks were stopped")
+		if !errors.Is(err, errMergeTreeChanged) {
+			t.Errorf("the joined error lost its cause: %v", err)
+		}
+	})
+	t.Run("a rebase the person started", func(t *testing.T) {
+		repo := initRepo(t)
+		dir := filepath.Join(repo, ".git", "rebase-merge")
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeTaskFile(t, filepath.Join(dir, "head-name"), "refs/heads/f\n")
+		ws := forkspace.Workspace(repo, "f")
+		if err := os.MkdirAll(filepath.Dir(ws), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(repo, ws); err != nil {
+			t.Fatal(err)
+		}
+		candidate := tasks.ForkCandidate{}
+		candidate.Fork.Name = "f"
+		_, err := (&Control{}).RestoreRebaseBranch(repo, forkspace.ExecutionRecord{}, candidate, tasks.ForkCandidateRebase{}, "coop fork f --loop")
+		want(t, rows(t, err), hardenedPrefix(ws)+"status", hardenedPrefix(ws)+"rebase --continue", "coop fork f --loop")
+		sentence(t, err, "Fork f has a rebase in progress")
 	})
 	t.Run("off its branch", func(t *testing.T) {
 		repo := initRepo(t)
