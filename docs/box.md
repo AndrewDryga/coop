@@ -199,6 +199,24 @@ co:op hides `.env` files, private keys and the paths you list in `.coopignore` f
 `coop secrets add` keeps your app's API tokens outside the box. See [secrets](secrets.md) for all
 three and how hiding works.
 
+### Folders co:op cannot read
+
+A data folder of a database container is often readable only by another user. When Git ignores
+such a folder and tracks no file in it, boxes and services start without it. An empty read-only
+folder covers it, and the launch names it. Editor sessions leave it out of their
+[private copy](integrations.md#what-runs-in-the-box). A service that mounts such a folder itself,
+such as `./pgdata:/var/lib/postgresql/data`, gets the empty folder too, so its database does not
+start until your user can read the folder. A service that mounts a folder or file inside it is refused.
+
+A file that the box could read elsewhere in the project may be a hard link to a hidden file in the
+folder. co:op hides each file with a hard link it cannot find, and names it. With
+[mount protection](secrets.md#how-hiding-works), a launch stops when the folders and files to cover
+are more than 1,000.
+
+An unreadable folder that Git does not ignore stops the launch, because it can hold project files.
+So does an unreadable folder with agent settings, such as `.claude` or `.codex`. The settings can name
+programs that a box must not change, and co:op cannot read which.
+
 ## Local editor settings
 
 In a Git checkout, co:op hides ignored dotfiles and ignored files inside dot folders.

@@ -492,9 +492,6 @@ func openSourceBaseline(ctx context.Context, host, work, stage string, views, pr
 	if err != nil {
 		return nil, err
 	}
-	if service != nil && len(s.unreadable) != 0 {
-		return nil, fmt.Errorf("a service needs the whole project, but co:op cannot read %q", s.unreadable[0])
-	}
 	e.authority, err = sourceRules(s, private)
 	if err != nil {
 		return nil, err

@@ -106,9 +106,13 @@ type visibleEntry struct {
 // link to a file this very walk hid, which the next launch's decider would hide too. It then
 // refuses a hidden link that leads to a path that is not hidden, as eBPF protection does
 // (refuseExposedLinks): the host saves through the link into a file the box reads.
-func walkMounts(repo, workdir string, expandSpellings bool, remember func([]Mount, []string) (rememberedHidden, error), taskViews ...string) ([]Mount, error) {
+func walkMounts(repo, workdir string, expandSpellings bool, remember rememberMounts, taskViews ...string) ([]Mount, error) {
 	return (*mountAdmission)(nil).walk(repo, workdir, expandSpellings, remember, taskViews...)
 }
+
+// rememberMounts gets the covers of hidden paths, the approved shares and the
+// folders co:op cannot read.
+type rememberMounts func(hidden []Mount, shared, unreadable []string) (rememberedHidden, error)
 
 type worktreeMount struct {
 	digest [sha256.Size]byte
@@ -155,10 +159,26 @@ type mountAdmission struct {
 	views, shared, uncovered []string
 	rules                    []fsfilter.IgnoreStep
 	covers                   []Mount
+	unreadable, unlinked     []string // what the box goes without (unreadable_folders.go)
+	private                  []string // the folders a volume of the box's own covers whole
 	policies                 []string
 }
 
-func (a *mountAdmission) walk(repo, workdir string, expandSpellings bool, remember func([]Mount, []string) (rememberedHidden, error), taskViews ...string) ([]Mount, error) {
+// The second walk of a project with an unreadable folder relies on one full
+// listing. A folder that listing has not found unreadable refuses the launch.
+func (a *mountAdmission) walk(repo, workdir string, expandSpellings bool, remember rememberMounts, taskViews ...string) ([]Mount, error) {
+	mounts, err := a.walkAround(nil, repo, workdir, expandSpellings, remember, taskViews...)
+	if !maybeFolderGap(err) {
+		return mounts, err
+	}
+	gap, err := findFolderGap(repo, err)
+	if err != nil {
+		return nil, err
+	}
+	return a.walkAround(gap, repo, workdir, expandSpellings, remember, taskViews...)
+}
+
+func (a *mountAdmission) walkAround(gap *folderGap, repo, workdir string, expandSpellings bool, remember rememberMounts, taskViews ...string) ([]Mount, error) {
 	onMountWalk()
 	root, err := os.Lstat(repo)
 	if err != nil {
@@ -173,7 +193,11 @@ func (a *mountAdmission) walk(repo, workdir string, expandSpellings bool, rememb
 		source = a.shares
 	}
 	shared := source.forRoot(repo)
-	ignored, ignoreErr := ignoredHidden(repo, nil, profile, shared, taskViews...)
+	var inventory *filesystemInventory
+	if gap != nil {
+		inventory = gap.inventory
+	}
+	ignored, ignoreErr := ignoredHidden(repo, inventory, profile, shared, taskViews...)
 	if ignoreErr != nil {
 		return nil, ignoreErr
 	}
@@ -185,6 +209,8 @@ func (a *mountAdmission) walk(repo, workdir string, expandSpellings bool, rememb
 	mounts := []Mount{{Kind: Bind, Source: repo, Target: workdir}}
 	var links, hiddenDirs []string
 	var pointer string
+	unread := map[string]bool{} // covers that are no identity to remember
+	var empty []string          // the folders under them
 	err = filepath.WalkDir(repo, func(p string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
@@ -216,12 +242,22 @@ func (a *mountAdmission) walk(repo, workdir string, expandSpellings bool, rememb
 			return err
 		}
 		if !hidden && !ignored.private(relSlash, d.IsDir(), profile) {
+			if d.IsDir() && slices.Contains(gap.names(), relSlash) {
+				unread[target], empty = true, append(empty, relSlash)
+				mounts = append(mounts, Mount{Kind: DirDecoy, Target: target, RO: true})
+				return fs.SkipDir
+			}
 			if d.Type().IsRegular() && strings.EqualFold(relSlash, ".git") && (relSlash == ".git" || foldsCase(p)) {
 				pointer = relSlash
 			}
 			if remember != nil {
-				// An entry gone or unreadable here is no alias, as the decider's own check reads it.
-				if info, err := d.Info(); err == nil {
+				// An entry gone here is no alias, as the decider's own check reads it.
+				// A folder can list a name and still refuse to say what it is.
+				info, err := d.Info()
+				if errors.Is(err, fs.ErrPermission) {
+					return err
+				}
+				if err == nil {
 					if id, ok := identityOf(info); ok {
 						visible = append(visible, visibleEntry{at: len(mounts), id: id, path: p, rel: relSlash, dir: d.IsDir()})
 					}
@@ -256,7 +292,8 @@ func (a *mountAdmission) walk(repo, workdir string, expandSpellings bool, rememb
 		}
 	}
 	if remember != nil {
-		record, err := remember(mounts, shared)
+		known := slices.DeleteFunc(slices.Clone(mounts), func(m Mount) bool { return unread[m.Target] })
+		record, err := remember(known, shared, gap.names())
 		if err != nil {
 			return nil, err
 		}
@@ -284,6 +321,27 @@ func (a *mountAdmission) walk(repo, workdir string, expandSpellings bool, rememb
 		if err := refuseExposedLinks(repo, links, mountedLinkObject(repo, hiddenAt)); err != nil {
 			return nil, err
 		}
+	}
+	if gap != nil {
+		unlinked, err := gap.unlinked(repo, mountHiddenPaths(mounts, workdir))
+		if err != nil {
+			return nil, err
+		}
+		var private []string
+		if a != nil {
+			private = a.private
+		} else if private, err = approvalPrivateFolders(repo); err != nil {
+			return nil, err
+		}
+		// The box has a volume of its own over a private folder.
+		unlinked = outsideFolders(unlinked, private)
+		if err := gap.covered(empty, unlinked, "Make the folder readable, or add the folder with the links to box.private in .agent/project.yaml."); err != nil {
+			return nil, err
+		}
+		if a != nil {
+			a.unreadable, a.unlinked = gap.folders, unlinked
+		}
+		mounts = coverUnlinked(mounts, workdir, unlinked)
 	}
 	// An existing secret cover, including a remembered alias, always wins.
 	if pointer != "" && !covers(mountHiddenPaths(mounts, workdir), pointer) {
@@ -432,9 +490,9 @@ func (a *mountAdmission) prepare(cfg *config.Config, repo, workdir string, share
 	}
 	a.root = root
 	defer func() { shares.recordApproved(repo, a.approved) }()
-	mounts, err := a.walk(repo, workdir, true, func(hidden []Mount, shared []string) (rememberedHidden, error) {
+	mounts, err := a.walk(repo, workdir, true, func(hidden []Mount, shared, unreadable []string) (rememberedHidden, error) {
 		shares.record(repo, shared)
-		if err := RememberHiddenFiles(repo, workdir, hidden); err != nil {
+		if err := RememberHiddenFiles(repo, workdir, hidden, unreadable...); err != nil {
 			return nil, err
 		}
 		return loadHiddenFiles(repo), nil
@@ -496,13 +554,13 @@ func (a *mountAdmission) revalidate(ctx context.Context, cfg *config.Config) err
 	if err := a.root.check(a.repo); err != nil {
 		return err
 	}
-	current := mountAdmission{shares: a.shares}
+	current := mountAdmission{shares: a.shares, private: a.private}
 	var before rememberedHidden
 	var record hiddenFilesRecord
-	covers, err := current.walk(a.repo, a.workdir, true, func(hidden []Mount, _ []string) (rememberedHidden, error) {
+	covers, err := current.walk(a.repo, a.workdir, true, func(hidden []Mount, _, unreadable []string) (rememberedHidden, error) {
 		before = loadHiddenFiles(a.repo)
 		var err error
-		record, err = plannedHiddenFiles(a.repo, a.workdir, hidden, before)
+		record, err = plannedHiddenFiles(a.repo, a.workdir, hidden, before, unreadable)
 		return record.origins(a.repo), err
 	}, a.views...)
 	var uncovered *UncoveredSpellings

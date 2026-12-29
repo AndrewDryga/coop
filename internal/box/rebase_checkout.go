@@ -17,7 +17,6 @@ import (
 	"github.com/AndrewDryga/coop/internal/networkstate"
 	"github.com/AndrewDryga/coop/internal/project"
 	"github.com/AndrewDryga/coop/internal/safefile"
-	"github.com/AndrewDryga/coop/internal/ui"
 )
 
 // NewMergeGateCheckout gives ordered merge checks the fork's exact files
@@ -203,16 +202,7 @@ func newWorkerCheckout(cfg *config.Config, spec RunSpec, head, onto string, work
 	g.withheld, g.private, g.shares = withheld, private, shares
 	shares.dir = g.dir
 	if !editorKind(spec.ActivityKind) { // an editor's thread names them
-		for _, folder := range shares.unreadable {
-			ui.Warn("The box runs without %s. co:op cannot read this folder, and Git ignores it.", ui.SafeInline(folder))
-		}
-		for i, file := range shares.unlinked {
-			if i == 5 {
-				ui.Warn("The box runs without %d more such files.", len(shares.unlinked)-i)
-				break
-			}
-			ui.Warn("The box runs without %s. It has another hard link, which may be a hidden file in a folder co:op cannot read.", ui.SafeInline(file))
-		}
+		warnSkippedFiles(ws, shares.unreadable, shares.unlinked)
 	}
 	spec.PolicyRepo, spec.Repo, spec.Workdir = ws, g.dir, Workdir(cfg, ws)
 	if worker == nil || worker.reviewKey != "" {

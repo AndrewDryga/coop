@@ -205,8 +205,11 @@ func serviceExclusions(repo string) ([]string, error) {
 		return nil, err
 	}
 	excluded := slices.Clone(review.effective())
-	inventory, err := filesystemObjects(repo)
+	inventory, err := inventoryCheckout(repo, nil)
 	if err != nil {
+		return nil, err
+	}
+	if _, err := skippedFolders(repo, inventory.unreadable); err != nil {
 		return nil, err
 	}
 	for _, rel := range inventory.paths {

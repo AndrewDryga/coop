@@ -69,7 +69,9 @@ type shadowPlan struct {
 	gitBinds          map[string]bool
 	decoys            map[string][]serviceDecoy
 	hidden, uncovered []string
-	err               error
+	// What the services go without (unreadable_folders.go).
+	unreadable, unlinked []string
+	err                  error
 }
 
 type shadowPlansKey struct{}
@@ -163,7 +165,24 @@ func (p *shadowPlans) approval(repo, file string, data []byte) ServiceApproval {
 // shadowPlanWalked counts computed plans; tests set it.
 var shadowPlanWalked func()
 
-func (plan *shadowPlan) walk(repo, composeFile string, data []byte) (decoys map[string][]serviceDecoy, hiddenPaths, uncovered []string, err error) {
+func (plan *shadowPlan) walk(repo, composeFile string, data []byte) (map[string][]serviceDecoy, []string, []string, error) {
+	decoys, hidden, uncovered, err := plan.walkAround(nil, repo, composeFile, data)
+	if !maybeFolderGap(err) {
+		return decoys, hidden, uncovered, err
+	}
+	root, e := resolveExisting(repo)
+	if e != nil {
+		return nil, nil, nil, e
+	}
+	gap, err := findFolderGap(root, err)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	*plan = shadowPlan{shares: plan.shares}
+	return plan.walkAround(gap, repo, composeFile, data)
+}
+
+func (plan *shadowPlan) walkAround(gap *folderGap, repo, composeFile string, data []byte) (decoys map[string][]serviceDecoy, hiddenPaths, uncovered []string, err error) {
 	var doc composeDoc
 	if err := yaml.NewDecoder(bytes.NewReader(data)).Decode(&doc); err != nil {
 		return nil, nil, nil, err
@@ -177,9 +196,30 @@ func (plan *shadowPlan) walk(repo, composeFile string, data []byte) (decoys map[
 	profile := ignoredProfile(realRepo)
 	var ignored ignoreMachine
 	loaded := false
+	// The files include ones the rules hide anyway, so name only those that
+	// get a cover for no other reason.
+	skipped, named := map[string]bool{}, map[string]bool{}
+	if gap != nil {
+		var unlinked []string
+		if unlinked, err = gap.unlinked(realRepo, nil); err != nil {
+			return nil, nil, nil, err
+		}
+		for _, name := range slices.Concat(gap.folders, unlinked) {
+			skipped[name] = true
+		}
+		defer func() {
+			if err == nil {
+				err = gap.covered(plan.unreadable, plan.unlinked, "Make the folder readable.")
+			}
+		}()
+	}
 	classify := func(rel string, dir bool) (secret, private bool, err error) {
 		if !loaded {
-			ignored, err = ignoredHidden(realRepo, nil, profile, plan.shares.forRoot(realRepo))
+			var inventory *filesystemInventory
+			if gap != nil {
+				inventory = gap.inventory
+			}
+			ignored, err = ignoredHidden(realRepo, inventory, profile, plan.shares.forRoot(realRepo))
 			if err != nil {
 				return false, false, err
 			}
@@ -191,7 +231,18 @@ func (plan *shadowPlan) walk(repo, composeFile string, data []byte) (decoys map[
 			loaded = true
 		}
 		secret, err = shadowed(rel)
-		return secret, !secret && ignored.private(rel, dir, profile), err
+		if err != nil || secret || ignored.private(rel, dir, profile) {
+			return secret, !secret, err
+		}
+		if skipped[rel] && !named[rel] {
+			named[rel] = true
+			if dir {
+				plan.unreadable = append(plan.unreadable, rel)
+			} else {
+				plan.unlinked = append(plan.unlinked, rel)
+			}
+		}
+		return false, skipped[rel], nil
 	}
 	decoys = map[string][]serviceDecoy{}
 	hidden := map[string]bool{}
@@ -241,6 +292,11 @@ func (plan *shadowPlan) walk(repo, composeFile string, data []byte) (decoys map[
 				continue // validated binds never leave the repo; a stray one is not ours to project
 			}
 			info, err := os.Stat(real)
+			if denied := errors.Is(err, fs.ErrPermission); gap != nil && (denied || gap.misses(realRepo, filepath.ToSlash(rel), info) || gap.below(realRepo, real)) {
+				return nil, nil, nil, fmt.Errorf("service %q mounts %q, but co:op cannot read its folder", name, filepath.ToSlash(rel))
+			} else if denied {
+				return nil, nil, nil, err
+			}
 			if err != nil {
 				continue // a source that does not exist yet has nothing to hide
 			}
@@ -309,7 +365,7 @@ func (plan *shadowPlan) walk(repo, composeFile string, data []byte) (decoys map[
 				if err != nil {
 					return err
 				}
-				if d.Type().IsRegular() && isCoopignore(p) {
+				if d.Type().IsRegular() && isCoopignore(p) && !skipped[filepath.ToSlash(relRepo)] {
 					spelled(serviceDecoy{target: target + "/" + filepath.ToSlash(under), source: filepath.ToSlash(relRepo), bindSource: p}, p)
 					return nil
 				}
@@ -318,6 +374,10 @@ func (plan *shadowPlan) walk(repo, composeFile string, data []byte) (decoys map[
 					return err
 				}
 				if !secret && !private {
+					// A folder can list a name and still refuse to say what it is.
+					if _, err := d.Info(); errors.Is(err, fs.ErrPermission) {
+						return err
+					}
 					if pointer, ok := rootWorktreePointer(realRepo, relRepo); ok {
 						pointers = append(pointers, serviceDecoy{target: target + "/" + filepath.ToSlash(under), source: filepath.ToSlash(relRepo), bindSource: p, pointer: pointer})
 					}

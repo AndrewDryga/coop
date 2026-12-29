@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -355,6 +356,7 @@ func prepareServiceFilesystemStart(ctx context.Context, rt runtime.Runtime, repo
 			ui.Warn("Accepted case exposure: %d hidden files may be read by your services under another letter case.", len(uncovered))
 		}
 		plan := shadowPlansFrom(ctx).lookup(repo, file, data)
+		warnSkippedFiles(repo, plan.unreadable, plan.unlinked)
 		if !deferred && (!rt.IsDocker() || len(plan.gitMounts) == 0) {
 			return s, nil
 		}
@@ -501,6 +503,16 @@ func prepareServiceFilesystemStart(ctx context.Context, rt runtime.Runtime, repo
 		}
 		s.admissions = append(s.admissions, a)
 		a.workloadImage = image
+		if snapshot := a.snapshots[0]; len(snapshot.unreadable) != 0 {
+			warnSkippedFiles(repo, snapshot.unreadable, snapshot.unlinked)
+			plan := shadowPlansFrom(ctx).lookup(repo, file, data)
+			if plan.err != nil {
+				return nil, plan.err
+			}
+			if volumes, err = withEmptyFolders(volumes, plan.decoys[name], snapshot.emptyFolders()); err != nil {
+				return nil, err
+			}
+		}
 		a.record.Service, a.record.WorkingDir = name, filepath.Dir(file)
 		a.record.Project = project
 		a.record.ReadOnlyService = serviceBindsReadOnly(volumes)
@@ -583,6 +595,29 @@ func prepareServiceFilesystemStart(ctx context.Context, rt runtime.Runtime, repo
 	}
 	s.args = append(s.args, "-f", path)
 	return s, nil
+}
+
+// withEmptyFolders mounts an empty folder over each unreadable one a service would see. The rules
+// already deny it in the project, and the private copy lacks it. A service that mounts the folder
+// itself gets the empty one in its place.
+func withEmptyFolders(volumes []any, decoys []serviceDecoy, folders []string) ([]any, error) {
+	_, dir, err := serviceDecoyPaths()
+	if err != nil {
+		return nil, err
+	}
+	volumes = slices.Clone(volumes)
+	for _, d := range decoys {
+		if !d.dir || !slices.Contains(folders, d.source) {
+			continue
+		}
+		volumes = slices.DeleteFunc(volumes, func(v any) bool {
+			volume, _ := v.(map[string]any)
+			target, _ := volume["target"].(string)
+			return path.Clean(target) == path.Clean(d.target)
+		})
+		volumes = append(volumes, map[string]any{"type": "bind", "source": strings.ReplaceAll(dir, "$", "$$"), "target": d.target, "read_only": true, "bind": map[string]any{"create_host_path": false}})
+	}
+	return volumes, nil
 }
 
 func serviceFilesystemExecution(service map[string]any, image runtime.DockerImageExecution) (fsfilter.ExecutionManifest, map[string]any, error) {

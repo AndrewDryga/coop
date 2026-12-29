@@ -396,6 +396,8 @@ func (a *appleStack) planProtection(ctx context.Context, data []byte) ([]string,
 	if err != nil {
 		return nil, err
 	}
+	found := plans.lookup(a.workspace, a.file, data)
+	warnSkippedFiles(a.workspace, found.unreadable, found.unlinked)
 	if grant, ok := ApprovedServiceSecrets(a.workspace, a.file, data); ok {
 		names, e := activeElevatedServiceNames(plans, a.workspace, a.file, data, grant)
 		if e != nil {

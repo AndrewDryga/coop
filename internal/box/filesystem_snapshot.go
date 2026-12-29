@@ -199,10 +199,12 @@ type filesystemSnapshot struct {
 	// hookFolders are the hooks folders Git tracks nothing in. They are frozen here, and the box
 	// gets a copy of each mounted over it (hookfolder.go).
 	hookFolders []string
-	// unreadable are the Git-ignored folders a private checkout goes without
-	// because co:op cannot read them, and unlinked the visible files with a
-	// hard link that may be in one (unreadable_folders.go).
+	// unreadable are the Git-ignored folders the box goes without because
+	// co:op cannot read them, and unlinked the visible files with a hard link
+	// that may be in one (unreadable_folders.go). apart are those the rules
+	// deny for no other reason. No later launch remembers them.
 	unreadable, unlinked []string
+	apart                map[string]bool
 }
 
 // Count a hidden directory once, as the mount backend does, while including
@@ -249,16 +251,16 @@ func (scope snapshotScope) capture(root string, profile fsfilter.Profile, grants
 	if s.protected == nil {
 		s.protected = map[fileIdentity]uint32{}
 	}
-	walk := filesystemObjects
-	if scope.sourceOnly {
-		walk = func(root string) (*filesystemInventory, error) {
-			if scope.live {
-				return inventorySource(root, scope.listings)
-			}
-			return inventoryCheckout(root, scope.listings)
-		}
+	walk := inventoryCheckout
+	switch {
+	case scope.live:
+		walk = inventorySource
+	case scope.service && scope.shares != nil && scope.shares.dir == root:
+		// Only a service can have made a folder unreadable in its private
+		// copy. An empty folder over it would hide the service's own data.
+		walk = func(root string, _ *directoryListings) (*filesystemInventory, error) { return filesystemObjects(root) }
 	}
-	inventory, err := walk(root)
+	inventory, err := walk(root, scope.listings)
 	if err != nil {
 		return nil, err
 	}
@@ -300,6 +302,30 @@ func (scope snapshotScope) capture(root string, profile fsfilter.Profile, grants
 	if len(s.unreadable) != 0 && !scope.live { // a live save moves no file with a second name
 		if s.unlinked, err = unaccountedLinks(root, inventory, flags); err != nil {
 			return nil, err
+		}
+		if !scope.sourceOnly {
+			s.apart = map[string]bool{}
+			for _, rel := range s.unreadable {
+				if flags[rel]&fsfilter.Secret == 0 {
+					// The runtime mounts an empty folder over it.
+					flags[rel], s.apart[rel] = fsfilter.Secret|fsfilter.LocalFolder, true
+				}
+			}
+			for _, rel := range s.unlinked {
+				flags[rel] |= fsfilter.Secret
+				s.apart[rel] = true
+			}
+		}
+		// A folder may hold a file an earlier launch hid. A box can make the
+		// folder readable again, so that file must not be forgotten now.
+		found := map[fileIdentity]bool{}
+		for _, object := range s.objects {
+			found[object.id] = true
+		}
+		for id, origin := range before {
+			if !found[id] {
+				s.origins[id] = origin
+			}
 		}
 	}
 	if err := s.hiddenLinksStayHidden(inventory, flags); err != nil {
@@ -582,7 +608,8 @@ func (s *filesystemSnapshot) revalidate() error {
 	}
 	// Only the qualified APFS backend permits this optimization. In particular,
 	// Linux leaf bind mounts need a device check on every leaf.
-	if s.sourceOnly || !filesystemProfileCandidate(s.root) || !maps.Equal(loadHiddenFiles(s.root), s.origins) {
+	// Neither does a folder nobody can list: its links need a full count.
+	if s.sourceOnly || len(s.unreadable) != 0 || !filesystemProfileCandidate(s.root) || !maps.Equal(loadHiddenFiles(s.root), s.origins) {
 		return s.revalidateFull()
 	}
 	inventory, err := inventoryFilesystem(s.root, false, nil)
@@ -661,7 +688,7 @@ func (s *filesystemSnapshot) remember() error {
 	record := hiddenFilesRecord{Version: hiddenFilesVersion}
 	seen := map[fileIdentity]bool{}
 	for _, entry := range s.policy.Entries {
-		if entry.Flags&fsfilter.Secret == 0 {
+		if entry.Flags&fsfilter.Secret == 0 || s.apart[entry.Path] {
 			continue
 		}
 		id := s.objects[entry.Path].id
@@ -674,6 +701,13 @@ func (s *filesystemSnapshot) remember() error {
 		}
 		seen[id] = true
 		record.Files = append(record.Files, hiddenFile{Dev: id.dev, Ino: id.ino, Path: origin.path, Proof: origin.proof})
+	}
+	if len(s.unreadable) != 0 {
+		for id, origin := range s.origins {
+			if !seen[id] {
+				record.Files = append(record.Files, hiddenFile{Dev: id.dev, Ino: id.ino, Path: origin.path, Proof: origin.proof})
+			}
+		}
 	}
 	// Persist captured identities, not a fresh stat of paths the host may have
 	// atomically replaced. An alias must retain its original policy-hidden path.
@@ -691,6 +725,9 @@ const maxHiddenFileCovers = 1000
 // source it is; a root with no bind has nothing to cover. In a repository only a file Git ignores gets
 // one: under a cover a tracked or new file would read as empty, and an agent's git add -A would commit
 // that.
+//
+// A folder co:op cannot read gets an empty folder too, before any limit: a box whose user may read
+// it must find nothing there.
 func (a *filesystemAdmission) withHiddenFileCovers(mounts []Mount) []Mount {
 	targets := map[string]string{}
 	for _, m := range mounts {
@@ -703,6 +740,9 @@ func (a *filesystemAdmission) withHiddenFileCovers(mounts []Mount) []Mount {
 		target, bound := targets[snapshot.root]
 		if !bound {
 			continue
+		}
+		for _, folder := range snapshot.emptyFolders() {
+			mounts = append(mounts, Mount{Kind: DirDecoy, Target: path.Join(target, folder), RO: true})
 		}
 		var candidates []string
 		secret := map[string]bool{}
@@ -728,6 +768,14 @@ func (a *filesystemAdmission) withHiddenFileCovers(mounts []Mount) []Mount {
 		}
 	}
 	return mounts
+}
+
+// emptyFolders are the unreadable folders to mount an empty one over. The kernel rules deny all of a
+// folder hidden for another reason, also the look the runtime needs to mount there.
+func (s *filesystemSnapshot) emptyFolders() []string {
+	return slices.DeleteFunc(slices.Clone(s.unreadable), func(folder string) bool {
+		return !s.apart[folder] || strings.Contains(folder, ":") // as for a file
+	})
 }
 
 // coverableFiles is the part of names a cover can sit on: all of them in a folder without Git, and in

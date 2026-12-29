@@ -111,6 +111,7 @@
 <li><a href="#private-folders-boxprivate">Private folders: box.private</a></li>
 <li><a href="#piped-input-and-terminals">Piped input and terminals</a></li>
 <li><a href="#hiding-secrets">Hiding secrets</a></li>
+<li class="reference-subsection"><a href="#folders-coop-cannot-read">Folders co:op cannot read</a></li>
 <li><a href="#local-editor-settings">Local editor settings</a></li>
 <li><a href="#your-checkout-and-git">Your checkout and Git</a></li>
 <li class="reference-subsection"><a href="#git-metadata-in-shared-mounts">Git metadata in shared mounts</a></li>
@@ -327,6 +328,20 @@ coop fork docs claude -d               # tasks in the background
 <code>coop secrets find</code> scans the files you would commit for secrets pasted into them, and
 <code>coop secrets add</code> keeps your app&#39;s API tokens outside the box. See <a href="secrets.html">secrets</a> for all
 three and how hiding works.</p>
+<h3 id="folders-coop-cannot-read">Folders co:op cannot read</h3>
+<p>A data folder of a database container is often readable only by another user. When Git ignores
+such a folder and tracks no file in it, boxes and services start without it. An empty read-only
+folder covers it, and the launch names it. Editor sessions leave it out of their
+<a href="integrations.html#what-runs-in-the-box">private copy</a>. A service that mounts such a folder itself,
+such as <code>./pgdata:/var/lib/postgresql/data</code>, gets the empty folder too, so its database does not
+start until your user can read the folder. A service that mounts a folder or file inside it is refused.</p>
+<p>A file that the box could read elsewhere in the project may be a hard link to a hidden file in the
+folder. co:op hides each file with a hard link it cannot find, and names it. With
+<a href="secrets.html#how-hiding-works">mount protection</a>, a launch stops when the folders and files to cover
+are more than 1,000.</p>
+<p>An unreadable folder that Git does not ignore stops the launch, because it can hold project files.
+So does an unreadable folder with agent settings, such as <code>.claude</code> or <code>.codex</code>. The settings can name
+programs that a box must not change, and co:op cannot read which.</p>
 </section><section class="doc-section reference-section" id="local-editor-settings"><h2>Local editor settings</h2>
 <p>In a Git checkout, co:op hides ignored dotfiles and ignored files inside dot folders.
 For example, if you track <code>.vscode/settings.json</code> and ignore <code>.vscode/tasks.json</code>,

@@ -1596,6 +1596,18 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 	}
 	var fallback *mountAdmission
 	secretCount, mountProtected := 0, false
+	var private []string
+	for _, m := range privateMounts {
+		private = append(private, strings.TrimPrefix(m.Target, workdir+"/"))
+	}
+	warnSkipped := func(root string, folders, files []string) {
+		if !spec.Quiet && !editorKind(spec.ActivityKind) { // an editor's thread names them
+			if root == spec.Repo {
+				folders, files = outsideFolders(folders, private), outsideFolders(files, private)
+			}
+			warnSkippedFiles(root, folders, files)
+		}
+	}
 	var hiddenPaths []string // what this box hides in the repository, for hiddenTrackedNote
 	showKernelApproved := func(a *filesystemAdmission) {
 		rules, approved := spec.gateMounts().shares.approvedFor(spec.Repo)
@@ -1609,6 +1621,7 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		for _, snapshot := range spec.filesystem.snapshots {
 			shares.record(snapshot.root, snapshot.shared)
 			secretCount += snapshot.secretCount()
+			warnSkipped(snapshot.root, snapshot.unreadable, snapshot.unlinked)
 		}
 		if filtered == nil {
 			// Use the normalized options admission checked, including --env=value
@@ -1628,13 +1641,14 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		for _, s := range appleGuard.snapshots {
 			shares.record(s.root, s.shared)
 			secretCount += s.secretCount()
+			warnSkipped(s.root, s.unreadable, s.unlinked)
 		}
 		hiddenPaths = appleGuard.hiddenPaths(spec.Repo)
 		mounts = appleGuard.withHiddenFileCovers(mounts)
 		showKernelApproved(&appleGuard.filesystemAdmission)
 	} else if !spec.Login && !spec.GradeSnapshot && !spec.FormatCorrection {
 		// launchMounts remembers what it hid before spelling expansion can refuse the launch.
-		fallback = &mountAdmission{shares: spec.gateMounts().shares}
+		fallback = &mountAdmission{shares: spec.gateMounts().shares, private: private}
 		mounts, caseExposed, err = fallback.prepare(cfg, spec.Repo, workdir, shares, assignedTaskViews(spec)...)
 		if err != nil {
 			return -1, filesystemReport.fallbackError(err)
@@ -1646,6 +1660,7 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		mounts = append(mounts, companionMounts...)
 		secretCount = ShadowCount(mounts)
 		mountProtected = true
+		warnSkipped(spec.Repo, fallback.unreadable, fallback.unlinked)
 	}
 	if mountProtected && spec.Repo != "" && !spec.RepoReadOnly && !spec.Login {
 		writer, err := registerMountWriter(nativeCtx, spec.Repo)
@@ -1932,7 +1947,7 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 			switch m.Kind {
 			case Decoy, Policy:
 				appleGuard.policy.Covers = append(appleGuard.policy.Covers, m.Target)
-			case Private:
+			case Private, DirDecoy:
 				appleGuard.policy.PrivateFolders = append(appleGuard.policy.PrivateFolders, m.Target)
 			}
 		}

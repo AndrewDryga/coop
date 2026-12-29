@@ -256,9 +256,9 @@ func NewShadowDecider(repo string) func(relSlash string) (bool, error) {
 // show it to the next launch or to Coop's host tools. A file hidden because it was remembered keeps
 // the path it was first hidden at; one no longer hidden, back at its path under rules that no
 // longer name it, or gone, is forgotten.
-func RememberHiddenFiles(repo, workdir string, mounts []Mount) error {
+func RememberHiddenFiles(repo, workdir string, mounts []Mount, unreadable ...string) error {
 	return withHiddenFilesLock(context.Background(), repo, func() error {
-		return rememberHiddenFiles(repo, workdir, mounts)
+		return rememberHiddenFiles(repo, workdir, mounts, unreadable)
 	})
 }
 
@@ -321,8 +321,8 @@ func lockHiddenFiles(ctx context.Context, repo, lock string) (*os.File, error) {
 	return nil, fmt.Errorf("the hidden-file record lock of %s keeps changing — retry", repo)
 }
 
-func rememberHiddenFiles(repo, workdir string, mounts []Mount) error {
-	record, err := plannedHiddenFiles(repo, workdir, mounts, loadHiddenFiles(repo))
+func rememberHiddenFiles(repo, workdir string, mounts []Mount, unreadable []string) error {
+	record, err := plannedHiddenFiles(repo, workdir, mounts, loadHiddenFiles(repo), unreadable)
 	if err != nil {
 		return err
 	}
@@ -331,7 +331,7 @@ func rememberHiddenFiles(repo, workdir string, mounts []Mount) error {
 
 // A final mount check uses the same aliases as a fresh launch. It
 // must not discard previously hidden identities on a refused plan.
-func plannedHiddenFiles(repo, workdir string, mounts []Mount, before rememberedHidden) (hiddenFilesRecord, error) {
+func plannedHiddenFiles(repo, workdir string, mounts []Mount, before rememberedHidden, unreadable []string) (hiddenFilesRecord, error) {
 	record := hiddenFilesRecord{Version: hiddenFilesVersion}
 	seen := map[fileIdentity]bool{}
 	for _, m := range mounts {
@@ -358,7 +358,7 @@ func plannedHiddenFiles(repo, workdir string, mounts []Mount, before rememberedH
 		}
 		record.Files = append(record.Files, hiddenFile{Dev: id.dev, Ino: id.ino, Path: at, Proof: hiddenFileProof(path, info)})
 	}
-	err := preserveHiddenAliases(repo, before, seen, hiddenDirs(workdir, mounts), &record)
+	err := preserveHiddenAliases(repo, before, seen, hiddenDirs(workdir, mounts), unreadable, &record)
 	return record, err
 }
 
@@ -369,8 +369,9 @@ func plannedHiddenFiles(repo, workdir string, mounts []Mount, before rememberedH
 //
 // A folder the mount plan hides that Coop cannot read is skipped (the box only sees its decoy), and
 // an entry that vanishes mid-walk is no alias. Past the walk bound the identities still missing are
-// kept, not forgotten. Any other walk error fails the launch, so the record is rewritten next time.
-func preserveHiddenAliases(repo string, before rememberedHidden, seen map[fileIdentity]bool, hidden []string, record *hiddenFilesRecord) error {
+// kept, not forgotten, and so are those a folder in unreadable may hold: a box can make a folder
+// unreadable for one launch and readable for the next. Any other walk error fails the launch, so the record is rewritten next time.
+func preserveHiddenAliases(repo string, before rememberedHidden, seen map[fileIdentity]bool, hidden, unreadable []string, record *hiddenFilesRecord) error {
 	missing := rememberedHidden{}
 	for id, origin := range before {
 		if !seen[id] {
@@ -387,6 +388,7 @@ func preserveHiddenAliases(repo string, before rememberedHidden, seen map[fileId
 			}
 			record.Files = append(record.Files, hiddenFile{Dev: id.dev, Ino: id.ino, Path: origin.path, Proof: origin.proof})
 		}
+		clear(missing)
 		return fs.SkipAll
 	}
 	visited := 0
@@ -395,7 +397,7 @@ func preserveHiddenAliases(repo string, before rememberedHidden, seen map[fileId
 			if errors.Is(walkErr, fs.ErrNotExist) {
 				return nil
 			}
-			if rel, err := filepath.Rel(repo, name); err == nil && errors.Is(walkErr, fs.ErrPermission) && underHiddenDir(filepath.ToSlash(rel), hidden) {
+			if rel, err := filepath.Rel(repo, name); err == nil && errors.Is(walkErr, fs.ErrPermission) && (underHiddenDir(filepath.ToSlash(rel), hidden) || underHiddenDir(filepath.ToSlash(rel), unreadable)) {
 				return nil
 			}
 			return walkErr
@@ -433,6 +435,11 @@ func preserveHiddenAliases(repo string, before rememberedHidden, seen map[fileId
 		}
 		return nil
 	})
+	if err == nil && len(unreadable) != 0 && len(missing) != 0 {
+		if kept := keepMissing(); !errors.Is(kept, fs.SkipAll) {
+			err = kept
+		}
+	}
 	slices.SortFunc(record.Files, func(a, b hiddenFile) int { return strings.Compare(a.Path, b.Path) })
 	return err
 }

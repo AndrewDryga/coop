@@ -9,6 +9,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/AndrewDryga/coop/internal/config"
+	"github.com/AndrewDryga/coop/internal/fsfilter"
 )
 
 func lockFolder(t *testing.T, repo, name string, mode os.FileMode) func() {
@@ -192,8 +195,9 @@ func TestEditorNeverWritesIntoUnreadableFolder(t *testing.T) {
 	}
 }
 
-// A service works on the project's real files. It must not run on part of them.
-func TestServiceRefusesUnreadableFolder(t *testing.T) {
+// A service syncs with a project that has a folder co:op cannot read, by the
+// same rule as a session.
+func TestServiceSkipsUnreadableIgnoredFolder(t *testing.T) {
 	repo, _, _, _ := sourcePair(t)
 	putHostFile(t, repo, ".gitignore", "pgdata/\n", 0644)
 	putHostFile(t, repo, "pgdata/rows", "rows", 0600)
@@ -203,17 +207,510 @@ func TestServiceRefusesUnreadableFolder(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer e.close()
+	unlock := lockFolder(t, repo, "pgdata", 0)
+	if _, err := e.census(t.Context()); err != nil {
+		t.Fatalf("a running service stopped: %v", err)
+	}
+	if excluded, err := serviceExclusions(repo); err != nil || slices.Contains(excluded, "pgdata") {
+		t.Fatalf("a service did not start: %q %v", excluded, err)
+	}
+	dir := hostFilesProject(t.TempDir())
+	other, err := src.open(t.Context(), repo, dir, nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other.close()
+	if _, err := os.Lstat(filepath.Join(dir, "tree/pgdata")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the service's copy has the folder: %v", err)
+	}
+	unlock()
+	putHostFile(t, repo, ".gitignore", "other/\n", 0644)
 	lockFolder(t, repo, "pgdata", 0)
-	if _, err := e.census(t.Context()); !errors.Is(err, os.ErrPermission) {
-		t.Fatalf("a running service went on: %v", err)
+	if _, err := e.census(t.Context()); err != nil {
+		t.Fatalf("the folder the service already goes without: %v", err)
 	}
 	if _, err := serviceExclusions(repo); !errors.Is(err, os.ErrPermission) {
-		t.Fatalf("a service started: %v", err)
+		t.Fatalf("a service started without a folder that can hold project files: %v", err)
 	}
-	other, err := src.open(t.Context(), repo, hostFilesProject(t.TempDir()), nil, false)
-	if err == nil {
-		other.close()
-		t.Fatal("a service got a copy without the folder")
+	if other, err := src.open(t.Context(), repo, hostFilesProject(t.TempDir()), nil, false); !errors.Is(err, os.ErrPermission) {
+		if err == nil {
+			other.close()
+		}
+		t.Fatalf("a service got a copy without a folder that can hold project files: %v", err)
+	}
+}
+
+// unreadableProject has every kind of name a direct mount could leak: folders
+// co:op cannot list, at the root and below, and visible files with a hard link
+// to a hidden file in one.
+func unreadableProject(t *testing.T) (string, []func()) {
+	t.Helper()
+	repo, _, _, git := sourcePair(t)
+	putHostFile(t, repo, ".gitignore", "pgdata/\nredis/\n.cache/\n", 0644)
+	putHostFile(t, repo, "pgdata/.env", "hidden", 0600)
+	putHostFile(t, repo, "pgdata/base/rows", "rows", 0600)
+	putHostFile(t, repo, "src/redis/dump", "rows", 0600)
+	putHostFile(t, repo, ".cache/x", "x", 0600)
+	putHostFile(t, repo, "docs/.coopignore", "draft\n", 0644)
+	putHostFile(t, repo, ".env", "token", 0600)
+	linkFile(t, repo, "pgdata/.env", "docs/notes")
+	linkFile(t, repo, "docs/.coopignore", "pgdata/rules")
+	linkFile(t, repo, ".env", "pgdata/env")
+	git("add", "-A")
+	git("commit", "-qm", "data folders")
+	// The second lists its names, but opens none of them.
+	return repo, []func(){lockFolder(t, repo, "pgdata", 0), lockFolder(t, repo, "src/redis", 0600), lockFolder(t, repo, ".cache", 0)}
+}
+
+func TestBoxCoversUnreadableIgnoredFolders(t *testing.T) {
+	repo, unlocks := unreadableProject(t)
+	plan := func() (*mountAdmission, []Mount, error) {
+		a := &mountAdmission{}
+		mounts, _, err := a.prepare(&config.Config{}, repo, "/work", nil)
+		return a, mounts, err
+	}
+	a, mounts, err := plan()
+	if err != nil {
+		t.Fatalf("an unreadable ignored folder stopped the box: %v", err)
+	}
+	covers := map[string]MountKind{}
+	for _, m := range mounts[1:] {
+		if _, twice := covers[m.Target]; twice || !m.RO {
+			t.Errorf("mount %+v", m)
+		}
+		covers[m.Target] = m.Kind
+	}
+	for target, kind := range map[string]MountKind{"/work/pgdata": DirDecoy, "/work/src/redis": DirDecoy, "/work/.cache": DirDecoy, "/work/docs/notes": Decoy, "/work/docs/.coopignore": Decoy, "/work/.env": Decoy} {
+		if got, ok := covers[target]; !ok || got != kind {
+			t.Errorf("%s: kind %v, %t", target, got, ok)
+		}
+	}
+	if _, ok := covers["/work/source"]; ok {
+		t.Error("an ordinary file is hidden")
+	}
+	if foldsCase(filepath.Join(repo, "source")) {
+		i := slices.IndexFunc(mounts, func(m Mount) bool { return m.Target == "/work/docs/notes" })
+		if !slices.Contains(mounts[i].Spellings, "NOTES") {
+			t.Error("another spelling shows the file")
+		}
+	}
+	if !slices.Equal(a.unreadable, []string{".cache", "pgdata", "src/redis"}) || !slices.Equal(a.unlinked, []string{"docs/.coopignore", "docs/notes"}) {
+		t.Errorf("named %q and %q", a.unreadable, a.unlinked)
+	}
+	if err := a.revalidate(t.Context(), &config.Config{}); err != nil {
+		t.Fatalf("an unchanged project: %v", err)
+	}
+	for _, unlock := range unlocks {
+		unlock()
+	}
+	if err := a.revalidate(t.Context(), &config.Config{}); err == nil {
+		t.Fatal("the plan survived a folder that became readable")
+	}
+	// Nothing of this launch hides the files once their folder can be read.
+	if err := os.Remove(filepath.Join(repo, "pgdata/.env")); err != nil {
+		t.Fatal(err)
+	}
+	if a, mounts, err = plan(); err != nil {
+		t.Fatal(err)
+	}
+	if hidden := mountHiddenPaths(mounts, "/work"); slices.Contains(hidden, "docs/notes") || slices.Contains(hidden, "pgdata") {
+		t.Errorf("still hidden: %q", hidden)
+	}
+	lockFolder(t, repo, "pgdata", 0)
+	if err := a.revalidate(t.Context(), &config.Config{}); err == nil {
+		t.Fatal("the plan survived a folder that became unreadable")
+	}
+}
+
+// The whole launch gets past the folder, and says once what the box lacks.
+func TestRunStartsBesideAnUnreadableIgnoredFolder(t *testing.T) {
+	repo, _ := unreadableProject(t)
+	recorder := filepath.Join(t.TempDir(), "calls")
+	cfg := &config.Config{ConfigDir: t.TempDir(), HomeInBox: "/home/node", Egress: "open"}
+	rt := recorderRuntime(t, recorder)
+	said := captureStderr(t, func() {
+		for range 2 {
+			if code, err := Run(cfg, rt, RunSpec{Image: "test-box", Repo: repo, Workdir: "/workspace", Cmd: []string{"true"}, Batch: true, Ctx: t.Context()}); err != nil || code != 0 {
+				t.Errorf("run = %d, %v", code, err)
+			}
+		}
+	})
+	calls, err := os.ReadFile(recorder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, target := range []string{"pgdata", "src/redis", "docs/notes"} {
+		if !strings.Contains(string(calls), ":/workspace/"+target+":ro") {
+			t.Errorf("no cover over %s:\n%s", target, calls)
+		}
+	}
+	if n := strings.Count(said, "run without pgdata."); n != 1 {
+		t.Errorf("named the folder %d times:\n%s", n, said)
+	}
+}
+
+// A package manager can link every file it installs to a store of its own.
+func TestDirectMountRefusesTooManyHardLinks(t *testing.T) {
+	repo, _ := unreadableProject(t)
+	store := t.TempDir()
+	putHostFile(t, repo, "packages/file", "x", 0644)
+	for i := range maxHiddenFileCovers + 1 {
+		if err := os.Link(filepath.Join(repo, "packages/file"), filepath.Join(store, fmt.Sprint(i))); err != nil {
+			t.Fatal(err)
+		}
+		if i > 0 {
+			linkFile(t, repo, "packages/file", fmt.Sprintf("packages/%d", i))
+		}
+	}
+	if _, _, err := (&mountAdmission{}).prepare(&config.Config{}, repo, "/work", nil); err == nil || !strings.Contains(err.Error(), "hard link") {
+		t.Fatalf("box: %v", err)
+	}
+	if _, _, _, err := serviceShadowPlan(repo, filepath.Join(repo, "compose.yml"), []byte("services: {db: {volumes: ['.:/app']}}")); err == nil || !strings.Contains(err.Error(), "hard link") {
+		t.Fatalf("service: %v", err)
+	}
+	if _, err := ComputeMounts(repo, "/work"); err == nil || !strings.Contains(err.Error(), "hard link") {
+		t.Fatalf("case review: %v", err)
+	}
+	// A volume of the box's own covers the whole folder.
+	putHostFile(t, repo, ".agent/project.yaml", "box:\n  private: [packages]\n", 0644)
+	if _, err := ComputeMounts(repo, "/work"); err != nil {
+		t.Fatalf("case review with a private folder: %v", err)
+	}
+	a := &mountAdmission{private: []string{"packages"}}
+	mounts, _, err := a.prepare(&config.Config{}, repo, "/work", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hidden := mountHiddenPaths(mounts, "/work"); slices.Contains(hidden, "packages/1") || !slices.Contains(hidden, "docs/notes") {
+		t.Errorf("hidden %q", hidden)
+	}
+	if err := a.revalidate(t.Context(), &config.Config{}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Each cover is one argument of the runtime's command.
+func TestDirectMountRefusesTooManyUnreadableFolders(t *testing.T) {
+	repo, _, _, _ := sourcePair(t)
+	putHostFile(t, repo, ".gitignore", "data/\n", 0644)
+	for i := range maxHiddenFileCovers + 1 {
+		name := fmt.Sprintf("many/%d/data", i)
+		if err := os.MkdirAll(filepath.Join(repo, name), 0700); err != nil {
+			t.Fatal(err)
+		}
+		lockFolder(t, repo, name, 0)
+	}
+	_, _, box := (&mountAdmission{}).prepare(&config.Config{}, repo, "/work", nil)
+	_, review := ComputeMounts(repo, "/work")
+	_, _, _, service := serviceShadowPlan(repo, filepath.Join(repo, "compose.yml"), []byte("services: {db: {volumes: ['.:/app']}}"))
+	for name, err := range map[string]error{"box": box, "case review": review, "service": service} {
+		if err == nil || !strings.Contains(err.Error(), "folders") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+// A folder a service made unreadable in its own private copy is its own data.
+func TestServiceKeepsItsOwnUnreadableFolder(t *testing.T) {
+	repo, _ := unreadableProject(t)
+	scope := snapshotScope{service: true, shares: &checkShares{source: t.TempDir(), dir: repo}}
+	if _, err := scope.capture(repo, ignoredProfile(repo), nil, nil); !errors.Is(err, os.ErrPermission) {
+		t.Fatalf("an empty folder would hide the service's data: %v", err)
+	}
+}
+
+func TestDirectMountRefusesOtherUnreadableFolders(t *testing.T) {
+	for _, scenario := range []string{"not ignored", "tracked file", "not a Git project"} {
+		t.Run(scenario, func(t *testing.T) {
+			repo, _, _, git := sourcePair(t)
+			rule := "data/\n"
+			if scenario == "not ignored" {
+				rule = "other/\n"
+			}
+			putHostFile(t, repo, ".gitignore", rule, 0644)
+			putHostFile(t, repo, "data/rows", "rows", 0644)
+			if scenario == "tracked file" {
+				git("add", "-f", "data/rows")
+			}
+			if scenario == "not a Git project" {
+				if err := os.RemoveAll(filepath.Join(repo, ".git")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			lockFolder(t, repo, "data", 0)
+			if _, _, err := (&mountAdmission{}).prepare(&config.Config{}, repo, "/work", nil); !errors.Is(err, os.ErrPermission) {
+				t.Errorf("box with mounts: %v", err)
+			}
+			if _, err := (snapshotScope{}).capture(repo, ignoredProfile(repo), nil, nil); !errors.Is(err, os.ErrPermission) {
+				t.Errorf("box with kernel rules: %v", err)
+			}
+			if _, _, _, err := serviceShadowPlan(repo, filepath.Join(repo, "compose.yml"), []byte("services: {db: {volumes: ['.:/app']}}")); !errors.Is(err, os.ErrPermission) {
+				t.Errorf("service: %v", err)
+			}
+		})
+	}
+}
+
+func TestKernelRulesDenyUnreadableIgnoredFolders(t *testing.T) {
+	repo, unlocks := unreadableProject(t)
+	capture := func() *filesystemSnapshot {
+		t.Helper()
+		s, err := (snapshotScope{}).remembered(t.Context(), repo, ignoredProfile(repo), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	s := capture()
+	hidden := s.secretPaths()
+	for _, name := range []string{"pgdata", "src/redis", ".cache", "docs/notes", "docs/.coopignore", ".env"} {
+		if !hidden[name] {
+			t.Errorf("the box can reach %s", name)
+		}
+	}
+	for _, entry := range s.policy.Entries {
+		if entry.Path == "pgdata" && entry.Flags != fsfilter.Secret|fsfilter.LocalFolder {
+			t.Errorf("flags %b keep the runtime from mounting over the folder", entry.Flags)
+		}
+	}
+	// The kernel denies all below a path with LocalFolder, so also a second
+	// mount of a folder in it (restricted in filter.c).
+	below, err := s.policy.Compile(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	only, err := fsfilter.Policy{Profile: s.policy.Profile, Entries: []fsfilter.Entry{{Path: "pgdata", Flags: fsfilter.Secret | fsfilter.LocalFolder}}}.Compile(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for key := range only {
+		if below[key]&fsfilter.LocalFolder == 0 {
+			t.Error("the kernel rules let the box below pgdata")
+		}
+	}
+	a := &filesystemAdmission{snapshots: []*filesystemSnapshot{s}}
+	var folders []string
+	for _, m := range a.withHiddenFileCovers([]Mount{{Kind: Bind, Source: repo, Target: "/work"}}) {
+		if m.Kind == DirDecoy && m.RO {
+			folders = append(folders, m.Target)
+		}
+	}
+	if !slices.Equal(folders, []string{"/work/pgdata", "/work/src/redis"}) {
+		t.Errorf("empty folders at %q", folders)
+	}
+	if err := s.revalidate(); err != nil {
+		t.Fatalf("an unchanged project: %v", err)
+	}
+	for _, unlock := range unlocks {
+		unlock()
+	}
+	if err := s.revalidate(); err == nil {
+		t.Fatal("the rules survived a folder that became readable")
+	}
+	if err := os.Remove(filepath.Join(repo, "pgdata/.env")); err != nil {
+		t.Fatal(err)
+	}
+	if s = capture(); s.secretPaths()["docs/notes"] || s.secretPaths()["pgdata"] {
+		t.Error("still hidden once the folder can be read")
+	}
+	lockFolder(t, repo, "pgdata", 0)
+	if err := s.revalidate(); err == nil {
+		t.Fatal("the rules survived a folder that became unreadable")
+	}
+}
+
+// A folder that lists its names but opens none of them is enough on its own.
+func TestDirectMountCoversFolderThatOnlyListsNames(t *testing.T) {
+	repo, _, _, _ := sourcePair(t)
+	putHostFile(t, repo, ".gitignore", "data/\n", 0644)
+	putHostFile(t, repo, "data/rows", "rows", 0644)
+	lockFolder(t, repo, "data", 0600)
+	mounts, _, err := (&mountAdmission{}).prepare(&config.Config{}, repo, "/work", nil)
+	if err != nil || !slices.Contains(mountHiddenPaths(mounts, "/work"), "data") {
+		t.Errorf("box: %q %v", mountHiddenPaths(mounts, "/work"), err)
+	}
+	decoys, _, _, err := serviceShadowPlan(repo, filepath.Join(repo, "compose.yml"), []byte("services: {db: {volumes: ['.:/app']}}"))
+	if err != nil || !slices.ContainsFunc(decoys["db"], func(d serviceDecoy) bool { return d.dir && d.target == "/app/data" }) {
+		t.Errorf("service: %+v %v", decoys["db"], err)
+	}
+}
+
+// A box can take the read permission off a folder and give it back later. A
+// secret someone moved into the folder must not come out readable.
+func TestUnreadableFolderKeepsHiddenIdentities(t *testing.T) {
+	for _, kernel := range []bool{false, true} {
+		t.Run(fmt.Sprintf("kernel=%t", kernel), func(t *testing.T) {
+			repo, _, _, _ := sourcePair(t)
+			putHostFile(t, repo, ".gitignore", "data/\n", 0644)
+			putHostFile(t, repo, ".env", "token", 0600)
+			putHostFile(t, repo, "data/rows", "rows", 0600)
+			launch := func() []string {
+				t.Helper()
+				if kernel {
+					s, err := (snapshotScope{}).remembered(t.Context(), repo, ignoredProfile(repo), nil)
+					if err != nil {
+						t.Fatal(err)
+					}
+					return sortedKeys(s.secretPaths())
+				}
+				mounts, _, err := (&mountAdmission{}).prepare(&config.Config{}, repo, "/work", nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return mountHiddenPaths(mounts, "/work")
+			}
+			launch()
+			if err := os.Rename(filepath.Join(repo, ".env"), filepath.Join(repo, "data/moved")); err != nil {
+				t.Fatal(err)
+			}
+			unlock := lockFolder(t, repo, "data", 0)
+			launch()
+			unlock()
+			if hidden := launch(); !slices.Contains(hidden, "data/moved") {
+				t.Fatalf("the secret came out: hidden %q", hidden)
+			}
+		})
+	}
+}
+
+func TestServiceShadowCoversUnreadableIgnoredFolders(t *testing.T) {
+	repo, _ := unreadableProject(t)
+	t.Setenv(ServiceStateRootEnv, t.TempDir())
+	file := filepath.Join(repo, "compose.yml")
+	data := []byte(`services:
+  app: {volumes: [".:/app", "./docs/notes:/notes:ro"]}
+  db: {volumes: ["./pgdata:/var/lib/data"]}
+  web: {volumes: ["./docs:/docs:ro"]}
+`)
+	plans := &shadowPlans{}
+	decoys, hidden, _, err := plans.plan(repo, file, data)
+	if err != nil {
+		t.Fatalf("an unreadable ignored folder stopped the services: %v", err)
+	}
+	for service, want := range map[string]map[string]bool{
+		"app": {"/app/pgdata": true, "/app/src/redis": true, "/app/.cache": true, "/app/docs/notes": false, "/app/docs/.coopignore": false, "/notes": false, "/app/.env": false},
+		"db":  {"/var/lib/data": true},
+		"web": {"/docs/notes": false, "/docs/.coopignore": false},
+	} {
+		for target, dir := range want {
+			i := slices.IndexFunc(decoys[service], func(d serviceDecoy) bool { return d.target == target })
+			if i < 0 || decoys[service][i].dir != dir || decoys[service][i].bindSource != "" {
+				t.Errorf("%s has no empty cover at %s", service, target)
+			}
+		}
+	}
+	if !slices.Equal(hidden, []string{".env"}) {
+		t.Errorf("asks to approve %q", hidden)
+	}
+	// Approving every secret still uncovers nothing here.
+	kept, _ := keepDecoysOutside(decoys, []string{"pgdata", "docs/notes"})
+	if len(kept["db"]) != len(decoys["db"]) || len(kept["web"]) != len(decoys["web"]) {
+		t.Error("an approval removed a cover")
+	}
+	if found := plans.lookup(repo, file, data); !slices.Equal(found.unreadable, []string{"pgdata", "src/redis"}) || !slices.Contains(found.unlinked, "docs/notes") {
+		t.Errorf("named %q and %q", found.unreadable, found.unlinked)
+	}
+	if _, _, _, err := serviceShadowPlan(repo, file, []byte(`services: {db: {volumes: ["./pgdata/base/rows:/rows:ro"]}}`)); err == nil || !strings.Contains(err.Error(), "pgdata/base/rows") {
+		t.Errorf("a service got a file from the folder: %v", err)
+	}
+	// Under kernel rules the same folders get their empty mount.
+	volumes := []any{map[string]any{"type": "volume", "target": "/var/lib/data"}, map[string]any{"type": "volume", "target": "/other"}}
+	volumes, err = withEmptyFolders(volumes, decoys["db"], []string{"pgdata", "src/redis"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	last := volumes[len(volumes)-1].(map[string]any)
+	if len(volumes) != 2 || last["target"] != "/var/lib/data" || last["type"] != "bind" || last["read_only"] != true {
+		t.Errorf("volumes %v", volumes)
+	}
+}
+
+// A closed folder can still open the settings in it by name, and they name
+// the programs that co:op protects.
+func TestLaunchRefusesUnreadableAgentSettings(t *testing.T) {
+	for name, make := range map[string]func(t *testing.T, repo string) string{
+		".claude": func(t *testing.T, repo string) string {
+			putHostFile(t, repo, ".claude/settings.json", `{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"./src/check.sh"}]}]}}`, 0600)
+			return ".claude"
+		},
+		".codex": func(t *testing.T, repo string) string {
+			putHostFile(t, repo, ".codex/config.toml", "notify = ['./src/check.sh']\n", 0600)
+			return ".codex"
+		},
+		".gemini": func(t *testing.T, repo string) string {
+			putHostFile(t, repo, ".gemini/settings.json", "{}", 0600)
+			return ".gemini"
+		},
+		"a link to the folder": func(t *testing.T, repo string) string {
+			putHostFile(t, repo, "conf/claude/settings.json", "{}", 0600)
+			if err := os.Symlink("conf/claude", filepath.Join(repo, ".claude")); err != nil {
+				t.Fatal(err)
+			}
+			return "conf"
+		},
+		"a link to the server list": func(t *testing.T, repo string) string {
+			putHostFile(t, repo, "conf/mcp.json", "{}", 0600)
+			if err := os.Symlink("conf/mcp.json", filepath.Join(repo, ".mcp.json")); err != nil {
+				t.Fatal(err)
+			}
+			return "conf"
+		},
+	} {
+		for _, mode := range []os.FileMode{0, 0311} {
+			t.Run(fmt.Sprintf("%s %o", name, mode), func(t *testing.T) {
+				repo, _, _, git := sourcePair(t)
+				git("rm", "-rq", ".claude")
+				git("commit", "-qm", "no settings")
+				putHostFile(t, repo, ".gitignore", ".claude\n.codex/\n.gemini/\nconf/\n.mcp.json\n", 0644)
+				putHostFile(t, repo, "src/check.sh", "exit 0\n", 0755)
+				folder := make(t, repo)
+				lockFolder(t, repo, folder, mode)
+				_, _, mounts := (&mountAdmission{}).prepare(&config.Config{}, repo, "/work", nil)
+				_, kernel := (snapshotScope{}).capture(repo, ignoredProfile(repo), nil, nil)
+				_, _, _, service := serviceShadowPlan(repo, filepath.Join(repo, "compose.yml"), []byte("services: {app: {volumes: ['.:/app']}}"))
+				for at, err := range map[string]error{"mounts": mounts, "kernel rules": kernel, "service": service} {
+					if !errors.Is(err, os.ErrPermission) || !strings.Contains(err.Error(), fmt.Sprintf("%q", folder)) {
+						t.Errorf("%s: %v", at, err)
+					}
+				}
+			})
+		}
+	}
+}
+
+// A folder can be closed to listing and still open what is in it by name.
+func TestServiceNeverMountsBelowUnreadableFolder(t *testing.T) {
+	repo, _ := unreadableProject(t)
+	t.Setenv(ServiceStateRootEnv, t.TempDir())
+	lockFolder(t, repo, "pgdata", 0311)
+	if err := os.Symlink("pgdata/base", filepath.Join(repo, "ln")); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(repo, "compose.yml")
+	volumes := []string{"'./pgdata/base:/rows'", "'./ln:/rows'", "'.:/app', './pgdata/base:/rows'", "'.:/app', './ln:/rows'", "'./pgdata/base/rows:/rows'", "'./pgdata/later:/rows'"}
+	if foldsCase(filepath.Join(repo, "source")) {
+		volumes = append(volumes, "'./PGDATA/base:/rows'", "'./PGDATA:/data'")
+	}
+	for _, volume := range volumes {
+		if strings.Contains(volume, "later") {
+			volume = "'.:/app', " + volume // alone it names nothing that exists
+		}
+		decoys, _, _, err := serviceShadowPlan(repo, file, []byte("services: {db: {volumes: ["+volume+"]}}"))
+		if err == nil || !strings.Contains(err.Error(), "co:op cannot read its folder") {
+			t.Errorf("%s: %v, covers %v", volume, err, decoys["db"])
+		}
+	}
+	// Nothing else leads the first walk to the folder.
+	alone, _, _, _ := sourcePair(t)
+	putHostFile(t, alone, ".gitignore", "pgdata/\n", 0644)
+	putHostFile(t, alone, "pgdata/base/rows", "rows", 0600)
+	lockFolder(t, alone, "pgdata", 0311)
+	if decoys, _, _, err := serviceShadowPlan(alone, filepath.Join(alone, "compose.yml"), []byte("services: {db: {volumes: ['./pgdata/base:/rows']}}")); err == nil {
+		t.Errorf("the only unreadable folder: covers %v", decoys["db"])
+	}
+	decoys, _, _, err := serviceShadowPlan(repo, file, []byte("services: {db: {volumes: ['./pgdata:/data']}}"))
+	if err != nil || len(decoys["db"]) != 1 || decoys["db"][0].target != "/data" || !decoys["db"][0].dir {
+		t.Errorf("the folder itself: %v %v", decoys["db"], err)
 	}
 }
 

@@ -2,8 +2,11 @@ package box
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"maps"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -13,12 +16,16 @@ import (
 
 	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/fsfilter"
+	"github.com/AndrewDryga/coop/internal/hostsurface"
+	"github.com/AndrewDryga/coop/internal/shadowpath"
+	"github.com/AndrewDryga/coop/internal/ui"
 )
 
 // A database container can leave a data folder that only its own user may
-// read. A private checkout goes without such a folder when Git ignores it:
-// the person can neither read nor commit it. co:op refuses any other one,
-// because it could hold project files.
+// read. A box goes without such a folder when Git ignores it: the person can
+// neither read nor commit it. A private checkout leaves the folder out, and a
+// box or service on the project itself gets an empty one over it. co:op
+// refuses any other one, because it could hold project files.
 
 // skippedFolders returns the unreadable folders in order, or the error of the
 // first one Git does not ignore.
@@ -35,7 +42,34 @@ func skippedFolders(root string, unreadable map[string]error) ([]string, error) 
 			return nil, unreadable[name]
 		}
 	}
+	if name := closedSettings(root, names); name != "" {
+		return nil, fmt.Errorf("co:op cannot read %q, a folder with agent settings. They can name programs that a box must not change. Make the folder readable for your user: %w", name, os.ErrPermission)
+	}
 	return names, nil
+}
+
+// closedSettings returns the first of folders that holds the settings of an
+// agent. An agent on the host can open them by name in a folder that does not
+// list them, and co:op would not know which programs they run.
+func closedSettings(root string, folders []string) string {
+	for _, folder := range folders {
+		if hostsurface.AgentFolder(path.Base(folder)) {
+			return folder
+		}
+	}
+	// A link can lead there from the usual place.
+	tree := &hostFileTree{root: root}
+	for _, name := range hostSettingsFiles() {
+		at := tree.resolve(name)
+		for _, through := range append(at.links, path.Join(at.final, "-")) {
+			for _, folder := range folders {
+				if (&folderGap{folders: []string{folder}}).below(root, filepath.Join(root, through)) {
+					return folder
+				}
+			}
+		}
+	}
+	return ""
 }
 
 // unaccountedLinks returns the visible files with more hard links than the
@@ -66,6 +100,149 @@ func unaccountedLinks(root string, inventory *filesystemInventory, flags map[str
 		}
 	}
 	return found, nil
+}
+
+// folderGap is the full listing of a project with folders co:op cannot read.
+type folderGap struct {
+	inventory *filesystemInventory
+	folders   []string
+}
+
+// maybeFolderGap reports an error an unreadable folder can give. In one that
+// lists its names but opens none, the ignore file fails first.
+func maybeFolderGap(err error) bool {
+	var ignore shadowpath.UnreadableCoopignore
+	return errors.Is(err, os.ErrPermission) || errors.As(err, &ignore)
+}
+
+// findFolderGap decides about a walk that cause stopped.
+func findFolderGap(root string, cause error) (*folderGap, error) {
+	inventory, err := inventoryCheckout(root, nil)
+	if err != nil {
+		return nil, cause
+	}
+	folders, err := skippedFolders(root, inventory.unreadable)
+	if err != nil {
+		return nil, err
+	}
+	if len(folders) == 0 {
+		return nil, cause
+	}
+	return &folderGap{inventory, folders}, nil
+}
+
+func (g *folderGap) names() []string {
+	if g == nil {
+		return nil
+	}
+	return g.folders
+}
+
+// unlinked is unaccountedLinks for a plan that hides the paths in hidden.
+func (g *folderGap) unlinked(root string, hidden []string) ([]string, error) {
+	flags := map[string]uint32{}
+	for _, name := range hidden {
+		flags[name] = fsfilter.Secret
+	}
+	for _, name := range g.inventory.paths { // parents first
+		if flags[path.Dir(name)] != 0 {
+			flags[name] = fsfilter.Secret
+		}
+	}
+	return unaccountedLinks(root, g.inventory, flags)
+}
+
+// coverUnlinked puts an empty file over each of files. The plan may already
+// show one read-only, as it does a .coopignore.
+func coverUnlinked(mounts []Mount, workdir string, files []string) []Mount {
+	for _, name := range files {
+		cover := Mount{Kind: Decoy, Target: workdir + "/" + name, RO: true}
+		if i := slices.IndexFunc(mounts, func(m Mount) bool { return m.Target == cover.Target }); i >= 0 {
+			mounts[i] = cover
+		} else {
+			mounts = append(mounts, cover)
+		}
+	}
+	return mounts
+}
+
+// covered refuses a plan with more covers, over folders and files, than a
+// runtime takes in one start. A package manager can link every file it installs.
+func (g *folderGap) covered(folders, files []string, next string) error {
+	if len(folders)+len(files) <= maxHiddenFileCovers {
+		return nil
+	}
+	if len(files) <= len(folders) {
+		return ui.CommandFailed("co:op cannot cover every folder it cannot read",
+			fmt.Sprintf("co:op cannot read %d folders, such as %s.", len(folders), ui.SafeInline(folders[0])),
+			[2]string{"", "Make the folders readable."})
+	}
+	return ui.CommandFailed("co:op cannot cover every hard link",
+		fmt.Sprintf("%d files, such as %s, have another hard link. It may be a hidden file in %s, which co:op cannot read.", len(files), ui.SafeInline(files[0]), ui.SafeInline(g.folders[0])),
+		[2]string{"", next})
+}
+
+// below reports whether real, a resolved path in the project at root, is in
+// one of the folders. A folder can be closed to listing and still open what is
+// in it by name. The files themselves say which folder it is: a path can spell
+// a folder in another letter case than the listing.
+func (g *folderGap) below(root, real string) bool {
+	if g == nil {
+		return false
+	}
+	for dir := real; dir != root && dir != filepath.Dir(dir); {
+		dir = filepath.Dir(dir)
+		at, err := os.Stat(dir)
+		if err != nil {
+			continue
+		}
+		for _, folder := range g.folders {
+			if info, err := os.Stat(filepath.Join(root, folder)); err == nil && os.SameFile(at, info) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// misses reports whether a volume names one of the folders in another way than
+// the listing, such as in other letter case. rel is its path in the project.
+func (g *folderGap) misses(root, rel string, at os.FileInfo) bool {
+	if slices.Contains(g.folders, rel) {
+		return false
+	}
+	return slices.ContainsFunc(g.folders, func(folder string) bool {
+		info, err := os.Stat(filepath.Join(root, folder))
+		return err == nil && os.SameFile(at, info)
+	})
+}
+
+func outsideFolders(names, folders []string) []string {
+	return slices.DeleteFunc(slices.Clone(names), func(name string) bool { return covers(folders, name) })
+}
+
+var warnedSkipped sync.Map
+
+// warnSkippedFiles names once per process what the boxes and services of the
+// project at root go without.
+func warnSkippedFiles(root string, folders, files []string) {
+	if len(folders) == 0 {
+		return
+	}
+	key := strings.Join(slices.Concat([]string{root}, folders, []string{""}, files), "\x00")
+	if _, warned := warnedSkipped.LoadOrStore(key, true); warned {
+		return
+	}
+	for _, folder := range folders {
+		ui.Warn("Boxes and services run without %s. co:op cannot read this folder, and Git ignores it.", ui.SafeInline(folder))
+	}
+	for i, file := range files {
+		if i == 5 {
+			ui.Warn("Boxes and services run without %d more such files.", len(files)-i)
+			break
+		}
+		ui.Warn("Boxes and services run without %s. It has another hard link, which may be a hidden file in a folder co:op cannot read.", ui.SafeInline(file))
+	}
 }
 
 // skippedSource is what one session does without. The watcher adds a folder
@@ -107,9 +284,6 @@ func (s *skippedSource) covers(name string) bool {
 // skipFolder lets a scan go on without a project folder it may not read, by
 // the same rule as the walk for a whole checkout.
 func (e *sourceEdits) skipFolder(name string, err error) error {
-	if e.service != nil {
-		return err // a service needs the whole project
-	}
 	if e.skipped.covers(name) {
 		return nil
 	}

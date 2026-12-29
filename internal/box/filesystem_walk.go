@@ -32,7 +32,7 @@ type filesystemInventory struct {
 	shared       []string
 	names        *shadowpath.BuiltinNames
 	// unreadable holds the folders co:op may not read, with the error of each.
-	// Only a walk for a private checkout lists them. Every other one fails.
+	// A strict walk fails instead.
 	unreadable map[string]error
 }
 

@@ -157,14 +157,29 @@ complete listing, as if the walk had reached it later. Anything else, such
 as a mount, still fails.
 
 A folder the owner may not read, such as a database container's data
-folder, fails every walk except those for a private checkout
-(`inventoryCheckout`, `inventorySource`, the watcher's census). They go
-without it when Git ignores it and tracks nothing in it, in any letter case
-(`skippedFolders`). A visible file with more hard links than the walk found
+folder, fails a strict walk. A launch goes without it when Git ignores it
+and tracks nothing in it, in any letter case (`inventoryCheckout`,
+`inventorySource`, the watcher's census, then `skippedFolders`). A visible file with more hard links than the walk found
 names is then withheld from the copy, because the missing name may be a
 hidden file (`unaccountedLinks`). Both lists stay out of the sharing digest.
-The editor thread names them once (`syncNotices.without`). A service gets no
-such copy: its private view and its running relay still refuse.
+The editor thread names them once (`syncNotices.without`).
+
+A box or service on the project itself gets an empty read-only folder over
+the unreadable one and an empty file over each such link. Kernel rules deny
+both (`filesystemSnapshot.apart`), with `LocalFolder` so the runtime may
+mount there. Mount protection walks first as always, and only a permission
+error starts the second walk around a full listing (`folderGap`). No launch
+remembers these paths as hidden, but while such a folder exists it keeps
+every identity it cannot find: a box can `chmod` a folder for one launch
+and back for the next. A service's private view stays strict, since only a
+service can have made a folder unreadable there. More than 1,000 folders
+and links refuse a mount plan (`folderGap.covered`), because each needs a
+mount. An unreadable folder with agent settings refuses every launch, session and
+service (`closedSettings`): the host opens them by name, and they name the
+programs to protect.
+A folder can refuse a listing and still open what is in it by name
+(mode 0311), so a service bind below one is refused by the folder's identity
+(`folderGap.below`). The kernel rules deny below it by themselves.
 
 When undoing a folder rename fails, a wildcard hide rule may no longer
 match a file at its new path. `strand` then holds the whole folder until

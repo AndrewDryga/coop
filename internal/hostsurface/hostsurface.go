@@ -13,6 +13,7 @@ package hostsurface
 
 import (
 	"path"
+	"slices"
 	"sort"
 	"strings"
 	"unicode"
@@ -125,6 +126,16 @@ func AutomaticOnSave(relPath string) bool {
 	return s.automatic && s.when != whenEditor && s.reason != agentConfigReason
 }
 
+// agentFolders hold the settings of the agents other than Claude Code.
+var agentFolders = []string{".agents", CodexDir, ".gemini", ".grok"}
+
+// AgentFolder reports whether a folder's name is one that agents read their
+// project settings from.
+func AgentFolder(name string) bool {
+	name = Key(name)
+	return name == ClaudeDir || name == ".agent" || slices.Contains(agentFolders, name)
+}
+
 func classify(status, relPath string, includeCI bool) surface {
 	if status != "" && status[0] == 'D' {
 		return surface{}
@@ -161,7 +172,7 @@ func classify(status, relPath string, includeCI bool) surface {
 			return surface{"Runs Claude Code hooks in your host session.", whenAgent, true}
 		}
 		return surface{"Provides commands or skills to your host Claude session.", whenAgent, true}
-	case hasSegment(p, ".agents") || hasSegment(p, ".codex") || hasSegment(p, ".gemini") || hasSegment(p, ".grok"):
+	case slices.ContainsFunc(agentFolders, func(dir string) bool { return hasSegment(p, dir) }):
 		return surface{agentConfigReason, whenAgent, true}
 	case hasSegment(p, ".agent"):
 		switch {

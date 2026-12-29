@@ -1025,15 +1025,20 @@ func scanHostFileBox(root *os.File, home, id string, detail hostFilesDetail) (ho
 // applied once they lead to it no more.
 const hostFileUnnamed = "Git's settings on this computer no longer lead to it, so Git there does not read it: it is an ordinary project file now, which a new box changes in the project"
 
-// currentHookTargets is the files the host's settings name now, so a script a newly approved hook
-// calls can be proposed before a box restarts.
-func currentHookTargets(repo string, root *os.File) []string {
-	var targets []string
+// hostSettingsFiles are the project's settings that name programs an agent on the host runs.
+func hostSettingsFiles() []string {
 	files := []string{hostsurface.ClaudeMCPFile, hostsurface.CodexDir + "/" + hostsurface.CodexConfigFile, hostsurface.CodexDir + "/" + hostsurface.CodexHooksFile}
 	for _, name := range hostsurface.ClaudeSettingsFiles {
 		files = append(files, hostsurface.ClaudeDir+"/"+name)
 	}
-	for _, name := range files {
+	return files
+}
+
+// currentHookTargets is the files the host's settings name now, so a script a newly approved hook
+// calls can be proposed before a box restarts.
+func currentHookTargets(repo string, root *os.File) []string {
+	var targets []string
+	for _, name := range hostSettingsFiles() {
 		commands, _ := hostsurface.FileCommands(name, readHostFile(root, name).data)
 		for _, target := range commands.Targets {
 			if rel, ok := projectRelative(repo, target); ok {
