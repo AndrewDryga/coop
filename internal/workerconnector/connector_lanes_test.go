@@ -210,6 +210,40 @@ func TestAnInvalidCommandIsAnsweredBesideARunningMutation(t *testing.T) {
 	})
 }
 
+// A controller that keeps sending commands it was already offered the results of gets them again at
+// the poll interval. Each redelivery used to start the next poll at once.
+func TestARedeliveredAnsweredCommandKeepsThePollInterval(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		valid, invalid := laneCommand(1, http.MethodPost), laneCommand(2, http.MethodPost)
+		invalid.Kind = "warm_cache"
+		commands := []workerproto.Command{valid, invalid}
+		started, polls, offered := time.Now(), 0, time.Duration(-1)
+		open := make(chan struct{})
+		close(open)
+		api := &gatedCommandAPI{gates: map[string]chan struct{}{commandPath(valid): open}}
+		runCommandLanes(t, commands, api, func(poll workerproto.Poll, response *workerproto.Response) {
+			if polls++; polls <= 30 { // a worker that never waits would spin here for good
+				response.Commands = commands
+			}
+			if offered < 0 && len(poll.CommandResults) == len(commands) {
+				offered = time.Since(started)
+			}
+		})
+		time.Sleep(5*time.Minute + time.Second)
+		synctest.Wait()
+		if offered != 0 {
+			t.Errorf("both results were offered after %v, want at once", offered)
+		}
+		// The first poll, one or two for the new results, then one a minute.
+		if polls < 6 || polls > 8 {
+			t.Errorf("%d polls in five minutes at an interval of one", polls)
+		}
+		if paths := api.paths(); len(paths) != 1 {
+			t.Errorf("local requests = %v, want the command run once", paths)
+		}
+	})
+}
+
 func TestReadOnlyCommandRequiresAValidatedReadRequest(t *testing.T) {
 	for _, fixture := range []struct {
 		payload  string

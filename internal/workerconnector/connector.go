@@ -228,7 +228,7 @@ func (c *Connector) Run(ctx context.Context, interval time.Duration, onError fun
 		if invalidCommand(command) {
 			// It needs no lane, so its answer does not wait for one behind a long command.
 			_, err := c.executor.Execute(ctx, command)
-			answered = answered || err == nil
+			answered = answered || err == nil && c.unoffered(command.CommandID)
 			return err
 		}
 		if waits.held(command.CommandID, c.now()) {
@@ -301,8 +301,9 @@ func (c *Connector) Run(ctx context.Context, interval time.Duration, onError fun
 			// get_turn averaged ~1.8 s end to end, 2026-09-28). Completions
 			// that land together share that one poll, and polling returns to
 			// its interval after it. A transfer failure has no result yet, so
-			// redelivery keeps the ordinary retry interval.
-			if done.err == nil {
+			// redelivery keeps the ordinary retry interval. So does a command the controller
+			// sends again after it was offered the result: its answer is not news.
+			if done.err == nil && c.unoffered(done.job.command.CommandID) {
 				timer.Reset(0)
 			}
 		case <-timer.C:
@@ -332,6 +333,12 @@ func (c *Connector) Run(ctx context.Context, interval time.Duration, onError fun
 			}
 		}
 	}
+}
+
+// unoffered reports that no answered poll has carried the result of the command yet.
+func (c *Connector) unoffered(id string) bool {
+	_, acknowledged := c.acknowledged[id]
+	return !acknowledged && !c.untaken[id]
 }
 
 // controllerUnreachable marks a poll the controller never answered.

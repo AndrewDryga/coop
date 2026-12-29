@@ -4,6 +4,7 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- **Keep the pause between polls.** A worker keeps its normal pause between polls when a controller sends commands again that it already answered. Each one used to start the next poll at once.
 - **Keep seeing activity after a refused result.** A result that a controller refuses for good no longer stops the activity of every session on that worker. New results still go out before activity.
 - **Paste recovery commands safely.** When `coop loop` prints a Git command for a task's private checkout, the command now ignores hooks and programs that the box put into that checkout. co:op also needs you less often there: a file changed again after the task's commit no longer sets the task aside.
 - **Stop a loop at any moment.** A `coop loop` run that stops while it brings a paused task to a new project commit no longer ends every later run with "the proposed host files changed" when the project got another commit in between.
