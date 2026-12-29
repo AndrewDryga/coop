@@ -263,7 +263,16 @@ func (a *app) rotateEditor(ctx context.Context, ctrl *acpctl.Control, g *box.Gat
 	s.mu.Lock()
 	s.key, s.lastWorkspace, s.initial, s.resumed, s.review = "", "", nil, false, review
 	s.mu.Unlock()
+	var refused error
+	if err != nil && review == "" && !g.SessionNeedsReplay() {
+		// The checkout never opens under the new rules, so what keeps these
+		// commits back can only be settled in the project.
+		refused = a.offerCommits(ctx, s.project, g)
+	}
 	result := g.SharingResult()
+	if refused != nil {
+		result.Refused = refused.Error()
+	}
 	message := sharingChangedNotice(key, g.Dir(), result, sharingTaskNotes(result, review != ""), err)
 	ctrl.Notify(message)
 	ui.Note("%s", message)
@@ -277,6 +286,15 @@ func (a *app) rotateEditor(ctx context.Context, ctrl *acpctl.Control, g *box.Gat
 		}
 	}
 	return nil
+}
+
+func (a *app) offerCommits(ctx context.Context, repo string, g *box.GateCheckout) error {
+	release, err := tasks.LockRefAuthority(a.cfg, repo)
+	if err != nil {
+		return err
+	}
+	defer release()
+	return g.OfferCommits(ctx)
 }
 
 // sharingTaskNotes names each task whose commits lost files, with its state
@@ -366,6 +384,23 @@ func sharingChangedNotice(key, dir string, r box.SharingResult, notes []string, 
 	list("Tasks whose commits lost files:", notes)
 	if r.Unsigned != 0 {
 		text += fmt.Sprintf("\n\nSignatures removed from rewritten commits: %d. A signature does not cover the new content.", r.Unsigned)
+	}
+	if o := r.Offer; o != nil {
+		commits := o.Base + ".." + o.Tip
+		text += "\n\nThe session's commits are saved in your project's Git, but not on a branch"
+		if left {
+			text += ". They leave out the files your project does not share"
+		}
+		text += ". To read them, run this command in your project:\n\n" + acpctl.CodeBlock("git log -p "+commits)
+		list("Read the changes to these files first. Tools in your project run them or read them as settings:", quoted(o.Review))
+		apply := "git cherry-pick " + commits
+		if o.Merges {
+			apply = "git merge " + o.Tip
+		}
+		text += "\n\nTo apply them, commit or stash your own changes and run this command. Git stops at a conflict so you can resolve it:\n\n" + acpctl.CodeBlock(apply)
+	}
+	if r.Refused != "" {
+		text += "\n\nco:op does not offer the session's commits for your project: " + acpctl.MarkdownText(ui.SafeInline(r.Refused)) + "."
 	}
 	if left {
 		text += "\n\nThe agent's versions of these files are in this folder:\n\n" + acpctl.CodeBlock(dir)

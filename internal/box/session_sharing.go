@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/AndrewDryga/coop/internal/forkspace"
+	"github.com/AndrewDryga/coop/internal/hostsurface"
 )
 
 // sharingChange is the last publication of a session whose project now
@@ -24,6 +25,8 @@ type sharingChange struct {
 	originals string // the ref that keeps the commits as the session made them
 	unsigned  int
 	tasks     []SharingTask
+	offer     *SharedCommits
+	settled   bool // OfferCommits decided about them, so nothing publishes later
 }
 
 // SharingResult is what a publication under changed sharing rules did.
@@ -34,6 +37,18 @@ type SharingResult struct {
 	Originals string   // the ref with the commits as the session made them, if any was rewritten
 	Unsigned  int      // rewritten commits that lost their signature
 	Tasks     []SharingTask
+	Offer     *SharedCommits
+	Refused   string // why OfferCommits failed, set by its caller
+}
+
+// SharedCommits are the commits of a session that could not be published,
+// without the files that must stay private. The checkout does not open again
+// under the new rules, so a person applies them to the project themselves.
+// The project's own store has them, at shareableRefs + Tip.
+type SharedCommits struct {
+	Base, Tip string
+	Merges    bool     // some have more than one parent, so they cannot be picked one by one
+	Review    []string // changed files that the project's own tools run or read as settings
 }
 
 // SharingTask is a completion request whose commits lost files.
@@ -47,6 +62,9 @@ type SharingTask struct {
 // the published ones leave files out. Each name ends in the original tip, so
 // a later change never replaces the only ref to earlier commits.
 const withheldRefs = "refs/coop/withheld/"
+
+// shareableRefs keeps SharedCommits in the project, by their tip.
+const shareableRefs = "refs/coop/shareable/"
 
 // ChangeSharing makes the next PublishSession publish only what both the
 // session's own sharing rules and the project's present ones permit. No
@@ -74,7 +92,7 @@ func (g *GateCheckout) SharingResult() SharingResult {
 			r.Hidden = append(r.Hidden, name)
 		}
 	}
-	r.Originals, r.Unsigned, r.Tasks = s.originals, s.unsigned, s.tasks
+	r.Originals, r.Unsigned, r.Tasks, r.Offer = s.originals, s.unsigned, s.tasks, s.offer
 	p, err := g.draft.edits.readPublication()
 	r.Published = err == nil && p.Phase == "installed" &&
 		(p.Tip != p.Base.Head || len(p.Paths) != 0 || p.Staging != nil && p.Staging.Before != p.Staging.After)
@@ -93,14 +111,13 @@ func (s *sharingChange) carries(e *sourceEdits, name string) bool {
 // before anything is assembled, so a review is bound to them too.
 func (g *GateCheckout) adoptSharing(ctx context.Context) error {
 	d, e, s := g.draft, g.draft.edits, g.sharing
+	if s.settled {
+		return errSharingChanged // OfferCommits already decided about these commits
+	}
 	if s.policy != "" {
 		return nil
 	}
-	snap, err := captureSourceSnapshot(ctx, g.parent, e.authority.profile, e.views...)
-	if err != nil {
-		return err
-	}
-	now, err := sourceRules(snap, e.private)
+	now, digest, err := g.presentRules(ctx)
 	if err != nil {
 		return err
 	}
@@ -111,11 +128,30 @@ func (g *GateCheckout) adoptSharing(ctx context.Context) error {
 	if err := d.write(); err != nil {
 		return err
 	}
-	e.authority, e.Policy = now, sourceAuthority(snap, now)
+	e.authority, e.Policy = now, digest
 	e.openPolicy = e.Policy
 	if err := e.save(); err != nil {
 		return err
 	}
+	if err := g.withholdFiles(ctx); err != nil || e.Host.Folder {
+		return err
+	}
+	return g.withholdCommits(ctx)
+}
+
+func (g *GateCheckout) presentRules(ctx context.Context) (sourcePolicy, string, error) {
+	e := g.draft.edits
+	snap, err := captureSourceSnapshot(ctx, g.parent, e.authority.profile, e.views...)
+	if err != nil {
+		return sourcePolicy{}, "", err
+	}
+	now, err := sourceRules(snap, e.private)
+	return now, sourceAuthority(snap, now), err
+}
+
+// withholdFiles notes the changed working files the project stopped sharing.
+func (g *GateCheckout) withholdFiles(ctx context.Context) error {
+	e, s := g.draft.edits, g.sharing
 	files, err := e.census(ctx)
 	if err != nil {
 		return err
@@ -126,7 +162,7 @@ func (g *GateCheckout) adoptSharing(ctx context.Context) error {
 		}
 	}
 	for name := range files {
-		if !s.before.carries(name) || now.carries(name) {
+		if !s.before.carries(name) || e.authority.carries(name) {
 			continue
 		}
 		file, ok := readWorkingSource(e.roots[1], name, false)
@@ -134,10 +170,161 @@ func (g *GateCheckout) adoptSharing(ctx context.Context) error {
 			s.withheld[name] = true
 		}
 	}
-	if e.Host.Folder {
+	return nil
+}
+
+// OfferCommits brings the commits a failed publication left in the private
+// checkout into the project's store as SharedCommits, for SharingResult. It
+// must run under the host ref authority window. The project's branch, staging
+// and files stay as they are, and so do the private branch, the completion
+// requests and the saved rules: the checkout still refuses to open.
+func (g *GateCheckout) OfferCommits(ctx context.Context) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.sharing == nil || g.sharing.settled || g.draft == nil || g.draft.edits == nil {
+		return errNoSavedSession
+	}
+	e, s, work := g.draft.edits, g.sharing, g.dir
+	if e.Host.Folder || e.Host.Unborn {
+		return nil // no commit of the project to apply them to
+	}
+	if _, err := e.readPublication(); !errors.Is(err, os.ErrNotExist) || e.Follow != nil {
+		return causeOr(err, errSavedUpdate) // an unfinished update decides about these commits
+	}
+	s.settled = true
+	if err := g.validateLocked(); err != nil {
+		return err
+	}
+	private, err := observeLocalBase(ctx, work)
+	if err != nil {
+		return err
+	}
+	if private.Unborn || private.Branch != e.Host.Branch || private.Head == e.Host.Head {
 		return nil
 	}
-	return g.withholdCommits(ctx)
+	if s.policy == "" {
+		now, _, err := g.presentRules(ctx)
+		if err != nil {
+			return err
+		}
+		s.before, s.policy, e.authority = e.authority, e.Policy, now
+		if err := g.withholdFiles(ctx); err != nil {
+			return err
+		}
+	}
+	adopted, unsigned := s.tasks, s.unsigned
+	s.tasks, s.unsigned = nil, 0
+	history, err := g.sessionHistory(ctx, private.Head)
+	if err != nil {
+		return err
+	}
+	tip, err := g.withholdHistory(ctx, history, map[string]string{})
+	if err != nil {
+		return err
+	}
+	s.tasks, s.unsigned = append(adopted, s.tasks...), s.unsigned+unsigned
+	if tip == e.Host.Head {
+		return nil // every commit changed private files only
+	}
+	if tip != private.Head && s.originals == "" {
+		ref := withheldRefs + private.Head
+		if err := forkspace.GitRefCommand(ctx, work, "update-ref", ref, private.Head).Run(); err != nil {
+			return err
+		}
+		s.originals = ref
+	}
+	offer, payloads, err := g.checkOffer(ctx, tip)
+	if err != nil {
+		return err
+	}
+	for commit, names := range payloads {
+		if err := forkspace.PublishChangedLFS(ctx, work, g.parent, commit, names); err != nil {
+			return err
+		}
+	}
+	if err := forkspace.ImportIsolatedObjects(ctx, work, g.parent, tip); err != nil {
+		return err
+	}
+	if err := forkspace.GitRefCommand(ctx, g.parent, "update-ref", shareableRefs+tip, tip).Run(); err != nil {
+		return err
+	}
+	s.offer = offer
+	return nil
+}
+
+// checkOffer holds every commit up to tip to what a publication accepts. A
+// person applies them with Git alone, which would also install a link, a
+// module or two names for one file. It returns the files each commit has.
+func (g *GateCheckout) checkOffer(ctx context.Context, tip string) (*SharedCommits, map[string]map[string]bool, error) {
+	e, s, work := g.draft.edits, g.sharing, g.dir
+	offer := &SharedCommits{Base: e.Host.Head, Tip: tip}
+	payloads, review, budget, changes := map[string]map[string]bool{}, map[string]bool{}, sourceFileBudget, 0
+	names := map[string]map[string]bool{} // by the key two spellings share
+	err := e.visitSessionTrees(ctx, tip, forkspace.ReviewedIndexUpdate{}, func(before, after string) error {
+		payloads[after] = map[string]bool{}
+		return forkspace.VisitTreeDelta(ctx, work, before, after, func(header, name string) error {
+			fields, err := sessionChange(header, name)
+			if err != nil {
+				return err
+			}
+			if changes++; changes > 100000 {
+				return errors.New("the session's commits change too many files")
+			}
+			if !s.carries(e, name) || hasNestedStore(e.roots[0], name) || hasNestedStore(e.roots[1], name) {
+				return fmt.Errorf("kept %q in the private session", name)
+			}
+			protected := !s.before.allows(name) || !e.authority.allows(name)
+			if _, err := checkoutVersion(ctx, work, fields[3], name, fields[1], &budget, protected); err != nil {
+				return fmt.Errorf("kept %q in the private session: %w", name, err)
+			}
+			if protected {
+				review[name] = true
+			}
+			key := hostsurface.Key(name)
+			if names[key] == nil {
+				names[key] = map[string]bool{}
+			}
+			names[key][name] = true
+			if fields[1] != "000000" {
+				payloads[after][name] = true
+			}
+			return nil
+		})
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	// The project can already have another spelling of a file they add.
+	tracked, err := forkspace.ObserveGit(ctx, work, "ls-tree", "-r", "-z", "--name-only", e.Host.Head)
+	if err != nil {
+		return nil, nil, err
+	}
+	for name := range strings.SplitSeq(string(tracked), "\x00") {
+		if group := names[hostsurface.Key(name)]; group != nil {
+			group[name] = true
+		}
+	}
+	for _, group := range names {
+		if len(group) == 1 {
+			continue
+		}
+		spelled := slices.Sorted(maps.Keys(group))
+		had, err := e.spellings(ctx, e.Host.Head, spelled)
+		if err != nil {
+			return nil, nil, err
+		}
+		for commit := range payloads {
+			if has, err := e.spellings(ctx, commit, spelled); err != nil || has > max(had, 1) {
+				return nil, nil, causeOr(err, fmt.Errorf("a commit has two spellings of %q", spelled[0]))
+			}
+		}
+	}
+	merges, err := forkspace.ObserveGit(ctx, work, "rev-list", "--min-parents=2", "--max-count=1", tip, "^"+e.Host.Head)
+	if err != nil {
+		return nil, nil, err
+	}
+	offer.Merges, offer.Review = len(bytes.TrimSpace(merges)) != 0, slices.Sorted(maps.Keys(review))
+	return offer, payloads, nil
 }
 
 // settleSharing puts the old digest back once nothing is left to finish.
@@ -208,15 +395,11 @@ func (g *GateCheckout) withholdCommits(ctx context.Context) error {
 	// An unborn branch has no commit to name yet.
 	tip, commits := private.Head, map[string]string{}
 	if !private.Unborn && private.Head != e.Host.Head {
-		args := []string{"rev-list", "--reverse", "--topo-order", "--parents", "--max-count=4097", private.Head}
-		if !e.Host.Unborn {
-			args = append(args, "^"+e.Host.Head)
-		}
-		history, err := forkspace.ObserveGit(ctx, work, args...)
+		history, err := g.sessionHistory(ctx, private.Head)
 		if err != nil {
 			return err
 		}
-		if tip, err = g.withholdHistory(ctx, strings.Split(strings.TrimSpace(string(history)), "\n"), commits); err != nil {
+		if tip, err = g.withholdHistory(ctx, history, commits); err != nil {
 			return err
 		}
 	}
@@ -261,6 +444,17 @@ func (g *GateCheckout) withholdCommits(ctx context.Context) error {
 		return err
 	}
 	return forkspace.GitRefCommand(ctx, work, "update-ref", "--no-deref", private.Branch, tip, private.Head).Run()
+}
+
+// sessionHistory lists the session's commits up to tip, each with its parents.
+func (g *GateCheckout) sessionHistory(ctx context.Context, tip string) ([]string, error) {
+	host := g.draft.edits.Host
+	args := []string{"rev-list", "--reverse", "--topo-order", "--parents", "--max-count=4097", tip}
+	if !host.Unborn {
+		args = append(args, "^"+host.Head)
+	}
+	history, err := forkspace.ObserveGit(ctx, g.dir, args...)
+	return strings.Split(strings.TrimSpace(string(history)), "\n"), err
 }
 
 // withholdHistory writes the commits again and returns the new tip. A commit

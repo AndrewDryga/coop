@@ -66,16 +66,12 @@ func (e *sourceEdits) sessionChanges(ctx context.Context, tip string, update for
 		paths := map[string]bool{}
 		payloads[after] = paths
 		visit := func(header, name string) error {
-			fields := strings.Fields(header)
-			if len(fields) != 5 || !utf8.ValidString(name) || !fs.ValidPath(name) || name == "." || len(names) >= 100000 {
-				return ErrHostFilesChanged
+			fields, err := sessionChange(header, name)
+			if err != nil {
+				return err
 			}
-			for _, mode := range []string{strings.TrimPrefix(fields[0], ":"), fields[1]} {
-				switch mode {
-				case "000000", "100644", "100755":
-				default:
-					return fmt.Errorf("kept the type change to %q in the session", name)
-				}
+			if len(names) >= 100000 {
+				return ErrHostFilesChanged
 			}
 			shared := e.sharedName(name)
 			if e.Outside[hostsurface.Key(name)] || e.Outside[name] || e.Outside[shared] {
@@ -131,6 +127,29 @@ func (e *sourceEdits) sessionChanges(ctx context.Context, tip string, update for
 	return files, nil
 }
 
+// sessionChange splits the header of one changed path. Only an ordinary file
+// at a plain project path can leave a session.
+func sessionChange(header, name string) ([]string, error) {
+	fields := strings.Fields(header)
+	if len(fields) != 5 || !utf8.ValidString(name) || !fs.ValidPath(name) || name == "." {
+		return nil, ErrHostFilesChanged
+	}
+	for _, mode := range []string{strings.TrimPrefix(fields[0], ":"), fields[1]} {
+		switch mode {
+		case "000000", "100644", "100755":
+		default:
+			return nil, fmt.Errorf("kept the type change to %q in the session", name)
+		}
+	}
+	return fields, nil
+}
+
+// spellings counts how many of names tree holds.
+func (e *sourceEdits) spellings(ctx context.Context, tree string, names []string) (int, error) {
+	left, err := forkspace.ObserveGit(ctx, e.roots[1].Name(), append([]string{"ls-tree", "-z", "--name-only", tree, "--"}, names...)...)
+	return strings.Count(string(left), "\x00"), err
+}
+
 // sessionFiles joins the names of one file. A tree that ends with two names
 // a folding disk opens as one file could never be checked out there.
 func (e *sourceEdits) sessionFiles(ctx context.Context, trees []string, names map[string]bool, unborn map[string]error) (map[string][]string, error) {
@@ -145,11 +164,11 @@ func (e *sourceEdits) sessionFiles(ctx context.Context, trees []string, names ma
 			if len(group) == 1 || !forkspace.ValidObjectID(tree) {
 				continue
 			}
-			left, err := forkspace.ObserveGit(ctx, e.roots[1].Name(), append([]string{"ls-tree", "-z", "--name-only", tree, "--"}, group...)...)
+			left, err := e.spellings(ctx, tree, group)
 			if err != nil {
 				return nil, err
 			}
-			if strings.Count(string(left), "\x00") > 1 {
+			if left > 1 {
 				return nil, fmt.Errorf("preserving an outside change to %q", group[len(group)-1])
 			}
 		}

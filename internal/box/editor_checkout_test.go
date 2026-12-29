@@ -1176,6 +1176,184 @@ func TestEditorSessionKeepsOriginalCommitsPerSharingChange(t *testing.T) {
 	}
 }
 
+// A conflict with the project's new commit cannot be resolved in a checkout
+// that the new sharing rules keep closed. The person gets the commits
+// without the hidden file, and settles the conflict in the project.
+func TestSharingChangeOffersConflictingCommits(t *testing.T) {
+	cfg, rt, spec := editorFixture(t)
+	ctx, host := t.Context(), spec.Repo
+	putHostFile(t, host, "docs/plan", "start", 0644)
+	localFixtureGit(t, host, "add", "docs/plan")
+	localFixtureGit(t, host, "commit", "-qm", "plan", "--only", "docs/plan", "source")
+	e, err := OpenEditorCheckout(cfg, rt, spec, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	work, key := e.Workspace(), e.Key()
+	g, err := e.Stop(ctx, nil) // no live save from here on
+	if err != nil {
+		t.Fatal(err)
+	}
+	private := func(body string, names ...string) {
+		t.Helper()
+		for _, name := range names {
+			putHostFile(t, work, name, body, 0644)
+		}
+		localFixtureGit(t, work, "add", "--", names[0])
+		localFixtureGit(t, work, append([]string{"commit", "-qm", body, "--only"}, names...)...)
+	}
+	private("hidden plan", "docs/plan", "source")
+	private("mine", "source")
+	private("{}", ".claude/settings.json", "source")
+	tip := localFixtureGit(t, work, "rev-parse", "HEAD")
+	putHostFile(t, host, "source", "theirs", 0644)
+	localFixtureGit(t, host, "commit", "-qm", "theirs", "--only", "source")
+	putHostFile(t, host, ".coopignore", "docs/plan\n", 0644)
+	g.ChangeSharing()
+	err = g.PublishSession(ctx)
+	var held *SessionFollowHeld
+	if !errors.As(err, &held) || held.Path != "source" {
+		t.Fatalf("published over a conflict: %v", err)
+	}
+	if err := g.OfferCommits(ctx); err != nil {
+		t.Fatal(err)
+	}
+	result := g.SharingResult()
+	offer := result.Offer
+	if offer == nil || result.Published || !slices.Equal(result.Hidden, []string{"docs/plan"}) || offer.Merges || !slices.Equal(offer.Review, []string{".claude/settings.json"}) {
+		t.Fatalf("offered %+v", result)
+	}
+	if err := g.PublishSession(ctx); err == nil {
+		t.Fatal("published commits that were offered")
+	}
+	if got := localFixtureGit(t, work, "rev-parse", "HEAD", result.Originals); got != tip+"\n"+tip {
+		t.Fatalf("moved the session's own branch: %s", got)
+	}
+	if err := g.Close(); err != nil {
+		t.Fatal(err)
+	}
+	// The box can write the private checkout, so nothing is read there later.
+	objects, aside := filepath.Join(work, ".git", "objects"), filepath.Join(work, ".git", "aside")
+	if err := os.Rename(objects, aside); err != nil {
+		t.Fatal(err)
+	}
+	if got := localFixtureGit(t, host, "for-each-ref", "--format=%(objectname)", shareableRefs); got != offer.Tip {
+		t.Fatalf("the project keeps %q", got)
+	}
+	localFixtureGit(t, host, "tag", "saved", offer.Tip)
+	if got := localFixtureGit(t, host, "log", "--format=%s", offer.Base+"..saved"); got != "{}\nmine\nhidden plan" {
+		t.Fatalf("commits: %s", got)
+	}
+	if got := localFixtureGit(t, host, "log", "-p", "--format=", offer.Base+"..saved", "--", "docs"); got != "" {
+		t.Fatalf("a commit has the hidden file: %s", got)
+	}
+	if got := localFixtureGit(t, host, "show", "saved:source"); got != "{}" {
+		t.Fatalf("source %q", got)
+	}
+	if err := os.Rename(aside, objects); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := OpenEditorCheckout(cfg, rt, spec, key); !errors.Is(err, errSharingChanged) {
+		t.Fatalf("the old checkout opened: %v", err)
+	}
+}
+
+// Git alone applies offered commits, so they must pass what a publication
+// checks: also a commit that a later one hides.
+func TestSharingChangeRefusesUnsafeCommits(t *testing.T) {
+	for scenario, want := range map[string]string{
+		"link": "type change", "module": "type change", "changed link": "type change",
+		"case duplicate": "two spellings", "both new": "two spellings", "oversized": "comparison limit", "nested store": "private session",
+	} {
+		t.Run(scenario, func(t *testing.T) {
+			cfg, rt, spec := editorFixture(t)
+			ctx, host := t.Context(), spec.Repo
+			if scenario == "changed link" {
+				if err := os.Symlink("source", filepath.Join(host, "notes")); err != nil {
+					t.Fatal(err)
+				}
+				localFixtureGit(t, host, "add", "notes")
+				localFixtureGit(t, host, "commit", "-qm", "link", "--only", "notes")
+			}
+			if scenario == "nested store" {
+				putHostFile(t, host, "nested/file", "own", 0644)
+				localFixtureGit(t, filepath.Join(host, "nested"), "init", "-q")
+			}
+			e, err := OpenEditorCheckout(cfg, rt, spec, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			work := e.Workspace()
+			g, err := e.Stop(ctx, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() {
+				if err := g.Close(); err != nil {
+					t.Error(err)
+				}
+			}()
+			target := filepath.Join(t.TempDir(), "target")
+			body := "/home/person/.ssh/id_rsa"
+			if scenario == "oversized" {
+				body = strings.Repeat("x", maxHostFileBytes+1)
+			}
+			if err := os.WriteFile(target, []byte(body), 0600); err != nil {
+				t.Fatal(err)
+			}
+			blob, head := localFixtureGit(t, work, "hash-object", "-w", "--no-filters", target), localFixtureGit(t, work, "rev-parse", "HEAD")
+			entries := map[string][]string{
+				"link": {"120000," + blob + ",notes"}, "changed link": {"120000," + blob + ",notes"}, "module": {"160000," + head + ",notes"},
+				"case duplicate": {"100644," + blob + ",Source"}, "both new": {"100644," + blob + ",notes", "100644," + blob + ",Notes"},
+				"oversized": {"100644," + blob + ",.claude/settings.json"}, "nested store": {"100644," + blob + ",nested/file"},
+			}[scenario]
+			// Commit trees directly: a folding disk cannot hold two spellings.
+			index := filepath.Join(t.TempDir(), "index")
+			commit := func(parent string, entries ...string) string {
+				t.Helper()
+				git := func(args ...string) string {
+					cmd := exec.Command("git", append([]string{"-C", work, "-c", "core.ignorecase=false", "-c", "user.name=a", "-c", "user.email=a@example.org"}, args...)...)
+					cmd.Env = append(os.Environ(), "GIT_INDEX_FILE="+index, "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_CONFIG_SYSTEM="+os.DevNull)
+					out, err := cmd.CombinedOutput()
+					if err != nil {
+						t.Fatalf("%v: %v %s", args, err, out)
+					}
+					return strings.TrimSpace(string(out))
+				}
+				git("read-tree", head)
+				for _, entry := range entries {
+					git("update-index", "--add", "--cacheinfo", entry)
+				}
+				return git("commit-tree", "-p", parent, "-m", "private", git("write-tree"))
+			}
+			small := filepath.Join(t.TempDir(), "small")
+			if err := os.WriteFile(small, []byte("mine"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			mine := "100644," + localFixtureGit(t, work, "hash-object", "-w", "--no-filters", small) + ",source"
+			tip := commit(commit(head, append(entries, mine)...), mine) // the last commit takes it back
+			localFixtureGit(t, work, "update-ref", "HEAD", tip)
+			putHostFile(t, host, "source", "theirs", 0644)
+			localFixtureGit(t, host, "commit", "-qm", "theirs", "--only", "source")
+			putHostFile(t, host, ".coopignore", "docs/plan\n", 0644)
+			before := localFixtureGit(t, host, "for-each-ref")
+			g.ChangeSharing()
+			if err := g.PublishSession(ctx); err == nil {
+				t.Fatal("published it")
+			}
+			if err := g.OfferCommits(ctx); err == nil || !strings.Contains(err.Error(), want) {
+				t.Fatalf("offered: %v", err)
+			}
+			if result := g.SharingResult(); result.Offer != nil || localFixtureGit(t, host, "for-each-ref") != before {
+				t.Fatalf("the project got the commits: %+v", result.Offer)
+			}
+			if err := g.PublishSession(ctx); err == nil {
+				t.Fatal("published it later")
+			}
+		})
+	}
+}
+
 func TestCarriedHeaders(t *testing.T) {
 	const people = "author a <a> 1 +0000\ncommitter c <c> 1 +0000"
 	for name, tc := range map[string]struct {

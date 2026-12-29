@@ -86,6 +86,18 @@ settings the box wrote.
 while a review or an interrupted update still needs the new digest.
 Afterward the old digest goes back and refuses it, as before.
 
+When that publication fails, such as on a conflict with the project's new
+commit, nobody can settle it in the closed checkout. `OfferCommits` then
+writes the commits without the withheld files, still on the commit the
+session was lent at, imports them into the project's store and keeps them at
+`refs/coop/shareable/<tip>` there, since a box can write the private one. It
+moves nothing else and saves no rules. The notice gives the commands that
+read and apply them by commit id, and names the files that would have needed
+a review. Git alone applies them, so `checkOffer` holds every commit to the
+publication's checks: a link, a module, a second spelling of one file or an
+oversized file refuses the whole offer, and the notice says why. Commits
+that were offered or refused never publish later.
+
 ## Records
 
 - `Outside` (the person's own edit) is dropped for a path only when the
@@ -165,6 +177,7 @@ Afterward the old digest goes back and refuses it, as before.
 
 ## Changelog
 
+- 2026-12-28 — Commits that a sharing change leaves behind are offered to the person.
 - 2026-12-28 — `advanceLocal` follows a rewritten branch, an open edit and a waiting update.
 - 2026-12-28 — A sharing change publishes the session's work before its checkout is retired.
 - 2026-12-28 — `Received` keeps the version that came from the person, so a partly committed edit stays theirs in a file both committed.

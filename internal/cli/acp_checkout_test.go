@@ -189,6 +189,57 @@ esac
 	}
 }
 
+// The commands in the notice bring the waiting commits into the project,
+// where a conflict can be settled.
+func TestRotatedEditorOffersConflictingCommits(t *testing.T) {
+	a, _ := servicesProject(t, "", "")
+	dir, git := gitRepo(t)
+	repo, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.cfg.RepoOverride, a.cfg.LocalDir = repo, t.TempDir()
+	commit := func(dir, body string) {
+		t.Helper()
+		writeHostFileFixture(t, filepath.Join(dir, "source"), body)
+		git("-C", dir, "add", "source")
+		git("-C", dir, "-c", "user.name=a", "-c", "user.email=a@example.org", "commit", "-qm", body)
+	}
+	commit(repo, "start")
+	spec := box.RunSpec{Repo: repo, ActivityRepo: repo, ActivityKind: forkspace.ExecutionInteractive, Ctx: t.Context(), AgentCommand: true}
+	g, run, _, err := box.OpenSessionCheckout(a.cfg, a.rt, spec, box.SessionCheckpoint{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer g.Close()
+	commit(run.Repo, "mine")
+	commit(repo, "theirs")
+	writeHostFileFixture(t, filepath.Join(repo, ".coopignore"), "plan\n")
+	a.editor = &editorSession{project: repo}
+	if err := a.rotateEditor(t.Context(), &acpctl.Control{}, g, "key"); err != nil {
+		t.Fatal(err)
+	}
+	result := g.SharingResult()
+	if result.Offer == nil {
+		t.Fatal("the commits stayed in a checkout that cannot open")
+	}
+	blocks := strings.Split(sharingChangedNotice("key", g.Dir(), result, nil, os.ErrInvalid), "```")
+	if len(blocks) != 5 {
+		t.Fatalf("commands: %q", blocks)
+	}
+	for i, command := range []string{blocks[1], blocks[3]} {
+		cmd := exec.Command("sh", "-ec", command)
+		cmd.Dir = repo
+		out, err := cmd.CombinedOutput()
+		if i == 0 && (err != nil || !strings.Contains(string(out), "+mine")) || i == 1 && (err == nil || !strings.Contains(string(out), "CONFLICT")) {
+			t.Fatalf("%s: %v\n%s", command, err, out)
+		}
+	}
+	if data, err := os.ReadFile(filepath.Join(repo, "source")); err != nil || !strings.Contains(string(data), "mine") || !strings.Contains(string(data), "theirs") {
+		t.Fatalf("both versions are not there to settle: %s %v", data, err)
+	}
+}
+
 func TestSharingChangedNotice(t *testing.T) {
 	var many []string
 	for i := range 9 {
@@ -214,6 +265,26 @@ func TestSharingChangedNotice(t *testing.T) {
 		"shared late": {result: box.SharingResult{Published: true, Added: many}, want: []string{"other work " + inProject, added}, absent: []string{hidden}},
 		"review":      {err: box.ErrSessionApproval, want: []string{"waits for your review", "saved-key"}, absent: []string{inProject}},
 		"failed":      {err: errors.New("disk full"), want: []string{"could not be published", "disk full", "saved-key"}, absent: []string{inProject}},
+		"offered": {
+			err: errors.New("the project branch changed"),
+			result: box.SharingResult{Hidden: []string{"plan"}, Originals: "refs/coop/withheld/abc",
+				Offer: &box.SharedCommits{Base: "0123", Tip: "456789abcdef", Review: []string{"run_me"}}},
+			want: []string{"could not be published", "git log -p 0123..456789abcdef",
+				"git cherry-pick 0123..456789abcdef", `“run\_me”`, "leave out the files", "refs/coop/withheld/abc"},
+			absent: []string{"earlier work " + inProject, "git merge"},
+		},
+		"not offered": {
+			err:    errors.New("the project branch changed"),
+			result: box.SharingResult{Refused: `kept the type change to "no_tes" in the session`},
+			want:   []string{"does not offer the session's commits", `no\_tes`},
+			absent: []string{"cherry-pick", "git merge", "git log"},
+		},
+		"offered merge": {
+			err:    errors.New("the project branch changed"),
+			result: box.SharingResult{Offer: &box.SharedCommits{Base: "0123", Tip: "456789abcdef", Merges: true}},
+			want:   []string{"git merge 456789abcdef"},
+			absent: []string{"cherry-pick", "leave out", "Read the changes"},
+		},
 		"task failed": {err: errors.New("disk full"), result: box.SharingResult{Published: true}, want: []string{inProject, "disk full"}, absent: []string{"could not be published"}},
 	} {
 		t.Run(name, func(t *testing.T) {
