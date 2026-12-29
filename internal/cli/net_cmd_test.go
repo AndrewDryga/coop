@@ -885,7 +885,10 @@ func TestExplicitNetRunWithoutHistoryNamesTheRequestedRun(t *testing.T) {
 	}{
 		"inspect": {func() (int, error) { return a.cmdNetRun("inspect", []string{"deadbeef"}) }, 2},
 		"watch":   {func() (int, error) { return a.cmdNetRun("watch", []string{"deadbeef"}) }, 2},
-		"export":  {func() (int, error) { return a.cmdNetExport([]string{"deadbeef"}) }, 1},
+		"export":  {func() (int, error) { return a.cmdNetExport([]string{"deadbeef"}) }, 2},
+		"recover": {func() (int, error) { return a.cmdNetRecover([]string{"deadbeef"}) }, 2},
+		"check":   {func() (int, error) { return a.netDiagnostic("check", []string{"example.com", "--run", "deadbeef"}) }, 2},
+		"blocked": {func() (int, error) { return a.netDiagnostic("blocked", []string{"example.com", "--run", "deadbeef"}) }, 2},
 	} {
 		t.Run(name, func(t *testing.T) {
 			code, err := test.run()
@@ -896,8 +899,8 @@ func TestExplicitNetRunWithoutHistoryNamesTheRequestedRun(t *testing.T) {
 	}
 }
 
-// A run ID nobody recorded is an unknown name, so inspect and watch exit 2 for it, short or full. Any
-// other reason to show no run still exits 1.
+// A run ID nobody recorded is an unknown name, so every command that takes one exits 2 for it, short or
+// full. Any other reason to show no run still exits 1.
 func TestNetRunExitsTwoOnlyForAnUnknownRun(t *testing.T) {
 	store := netHostFixture(t)
 	project := netFixtureProject(t)
@@ -909,9 +912,12 @@ func TestNetRunExitsTwoOnlyForAnUnknownRun(t *testing.T) {
 		t.Fatal("the fixture recorded the run this test calls unknown")
 	}
 	a := &app{cfg: &config.Config{RepoOverride: project}}
-	for _, verb := range []string{"inspect", "watch"} {
+	for verb, args := range map[string][]string{
+		"inspect": nil, "watch": nil, "export": nil, "recover": nil,
+		"check": {"example.com", "--run"}, "blocked": {"example.com", "--run"},
+	} {
 		for _, ref := range []string{"not-hex", unknown} {
-			if code, err := a.cmdNetRun(verb, []string{ref}); code != 2 || err == nil || !strings.Contains(err.Error(), `No network run matches "`+ref+`"`) {
+			if code, err := a.cmdNet(append(append([]string{verb}, args...), ref)); code != 2 || err == nil || !strings.Contains(err.Error(), `No network run matches "`+ref+`"`) {
 				t.Errorf("%s %s = (%d, %v), want exit 2 and the unknown run named", verb, ref, code, err)
 			}
 		}

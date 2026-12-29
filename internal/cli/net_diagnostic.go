@@ -157,11 +157,18 @@ func parseNetDiagnosticArgs(verb string, args []string) (netDiagnosticOptions, e
 		opts.query, opts.port = address, port
 		return opts, nil
 	}
-	host, port, err := netQueryHost(opts.query)
+	host, port, err := netSplitQuery(opts.query)
 	if err != nil {
 		return opts, netInvalidAddress(command)
 	}
-	opts.query, opts.port = host, port
+	name, err := egress.NormalizeDomain(host, false)
+	if err != nil {
+		// A refused lookup of a project service is recorded under the service's one label.
+		if name, err = egress.NormalizeLabel(host); err != nil {
+			return opts, netInvalidAddress(command)
+		}
+	}
+	opts.query, opts.port = name, port
 	return opts, nil
 }
 
@@ -267,10 +274,23 @@ func netCheckValueErr() error {
 	}
 }
 
-// netQueryHost reduces what a person pastes — an https:// URL, a host:port, a
-// bare name — to the normalized hostname and the port it names (0 when it
-// names none). Only https is a filtered destination: a box reaches TLS.
+// netQueryHost reduces what a person pastes to the normalized hostname and the
+// port it names (0 when it names none).
 func netQueryHost(value string) (string, int, error) {
+	host, port, err := netSplitQuery(value)
+	if err != nil {
+		return "", 0, err
+	}
+	name, err := egress.NormalizeDomain(host, false)
+	if err != nil {
+		return "", 0, err
+	}
+	return name, port, nil
+}
+
+// netSplitQuery is the host, as typed, and port of an https:// URL, a host:port or a
+// bare name. Only https is a filtered destination: a box reaches TLS.
+func netSplitQuery(value string) (string, int, error) {
 	host, port := value, 0
 	if strings.Contains(value, "://") {
 		parsed, err := url.Parse(value)
@@ -285,11 +305,7 @@ func netQueryHost(value string) (string, int, error) {
 		host = h
 		port, _ = strconv.Atoi(p)
 	}
-	name, err := egress.NormalizeDomain(host, false)
-	if err != nil {
-		return "", 0, err
-	}
-	return name, port, nil
+	return host, port, nil
 }
 
 func netEvidenceID(value string) bool {
@@ -309,7 +325,7 @@ func (a *app) netDiagnostic(verb string, args []string) (int, error) {
 	}
 	evidence, err := openNetRunEvidence(opts.run)
 	if err != nil {
-		return 1, err
+		return netRunExit(err), err
 	}
 	defer evidence.Close()
 	page, err := netExecutionsOf(evidence)
@@ -320,13 +336,14 @@ func (a *app) netDiagnostic(verb string, args []string) (int, error) {
 	if verb == "check" {
 		runID, err := netResolveRun(page, opts.run, "coop net check")
 		if err != nil {
-			return 1, err
+			return netRunExit(err), err
 		}
 		// The local operator view: this is the host, not an outbound export, so
 		// the name the caller just typed is not withheld from them.
 		result, err := evidence.Why(runID, opts.policy, true)
 		if err != nil {
-			return 1, netRunErr(runID, err)
+			err = netRunErr(runID, err)
+			return netRunExit(err), err
 		}
 		if opts.json {
 			err = netWriteJSON(os.Stdout, result)
@@ -633,14 +650,15 @@ func (a *app) netExplain(evidence *networkstate.Evidence, page networkstate.Exec
 	p := ui.For(os.Stdout)
 	runID, err := netResolveRun(page, opts.run, "coop net blocked")
 	if err != nil {
-		return 1, err
+		return netRunExit(err), err
 	}
 	result, err := evidence.Explain(runID, opts.query, true)
 	if err != nil {
 		if errors.Is(err, networkstate.ErrEventNotRetained) {
 			return 1, netEventNotRetained(runID)
 		}
-		return 1, netRunErr(runID, err)
+		err = netRunErr(runID, err)
+		return netRunExit(err), err
 	}
 	explanation := netExplanation{Version: networkview.Version, RunID: runID, Host: networkreport.Destination(result.Event.Name, result.Event.Peer, result.Event.DestinationID),
 		Causes: []netExplainCause{{Count: 1, Explanation: result}}}
@@ -684,7 +702,7 @@ func (a *app) netBlocked(opts netDiagnosticOptions) (int, error) {
 	}
 	if evidence == nil && len(logs) == 0 {
 		_, err := openNetRunEvidence(opts.run) // says that nothing was recorded here yet
-		return 1, err
+		return netRunExit(err), err
 	}
 	var runs []netBlockedRun
 	if opts.run != "" {
@@ -696,11 +714,11 @@ func (a *app) netBlocked(opts netDiagnosticOptions) (int, error) {
 			runs = []netBlockedRun{{id: open.Run, ssh: open}}
 		} else {
 			if evidence == nil {
-				return 1, netUnknownRunErr(opts.run)
+				return 2, netUnknownRunErr(opts.run)
 			}
 			runID, err := netResolveRun(page, opts.run, "coop net blocked")
 			if err != nil {
-				return 1, err
+				return netRunExit(err), err
 			}
 			runs = []netBlockedRun{{id: runID, network: true, ssh: netSSHLogFor(logs, runID)}}
 		}
@@ -729,7 +747,11 @@ func (a *app) netBlocked(opts netDiagnosticOptions) (int, error) {
 		explanation := netExplanation{Version: networkview.Version, RunID: run.id, Host: opts.query, port: opts.port}
 		if run.network && opts.hostKey == "" {
 			if explanation, err = netExplainHost(evidence, run.id, opts.query, opts.port); err != nil {
-				return 1, netRunErr(run.id, err)
+				err = netRunErr(run.id, err)
+				if opts.run == "" {
+					return 1, err // the person named no run; one of the project's went away meanwhile
+				}
+				return netRunExit(err), err
 			}
 		}
 		if explanation.Causes == nil {
@@ -798,6 +820,9 @@ func writeNetNoBlock(w io.Writer, p ui.Palette, host, scope string, complete boo
 		fmt.Fprintf(w, "%s %s\n\n", p.Yellow("⚠"), p.Yellow(netIncompleteRecording))
 	}
 	fmt.Fprintf(w, "No recorded block for %s %s.\n", host, scope)
+	if !strings.Contains(host, ".") {
+		return // coop net check takes no service name
+	}
 	fmt.Fprintf(w, "\nCheck current access\n  %s\n", p.Cyan("coop net check "+host))
 }
 
@@ -1330,6 +1355,12 @@ func netNoDraftReason(explanation netExplanation) string {
 		return ""
 	}
 	switch event.Reason {
+	case "service_not_approved":
+		if event.Name == "" {
+			return ""
+		}
+		return fmt.Sprintf("If %q is a service of this project, add a rule with to: {service: %q}, its protocol and its port under box.egress_rules in %s. Then run coop approve.",
+			event.Name, event.Name, project.File)
 	case "protected_destination", "unsafe_dns_answer", "tls_name_missing", "tls_name_invalid", "dns_type_unsupported",
 		"native_account_unavailable", "native_broker_revoked", "native_broker_request_refused",
 		"native_broker_account_refused", "native_broker_origin_refused", "native_broker_connect_refused",

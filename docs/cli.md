@@ -2322,6 +2322,7 @@ OPTIONS
   Without --run, finds the newest matching block in this project's runs.
   Shows a rule you can copy when the record proves the remote address and port.
   A host:port, such as example.com:8443, shows only blocks on that port.
+  For a project service, give its name, such as db.
   A blocked DNS lookup records no port, so it shows TLS on the port you
   gave, or on 443, as the likely fix. A connection to an IPv4 address
   that no looked-up name explains is found by that address, and a public

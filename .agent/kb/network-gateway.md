@@ -293,7 +293,8 @@ Facts the code cannot say twice, all still true:
   types drop leading underscore labels before the name check (`admitsServiceName`). A and AAAA questions for such a name stay REFUSED.
   A refused service lookup is recorded under the host without those labels, as `unapproved_name` when
   that host is a domain, since approving it would answer the lookup. For a single label, which a
-  `service:` rule would answer, it is `service_not_approved`.
+  `service:` rule would answer, it is `service_not_approved`. An A or AAAA question for one label
+  records the same, except `localhost` (`namesService`).
   An admitted A question whose upstream answer is NXDOMAIN or empty passes that answer on; every
   other failure is SERVFAIL. All of them record `dns_no_address` or their own reason.
 - A CNAME target may hold an underscore, as some CDN names do (`chainName` in resolver.go). The

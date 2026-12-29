@@ -123,7 +123,7 @@ func (a *app) cmdNetRecover(args []string) (int, error) {
 	runID := ""
 	if ref != "" {
 		if runID, err = netResolveRun(page, ref, command); err != nil {
-			return 1, err
+			return netRunExit(err), err
 		}
 	}
 	// A run is owed a pass while its cleanup is pending or its receipt is unsealed:
@@ -139,7 +139,7 @@ func (a *app) cmdNetRecover(args []string) (int, error) {
 		owed = owed || run.CleanupPending || !run.Final
 	}
 	if !found && !page.Incomplete {
-		return 1, netUnknownRunErr(ref)
+		return 2, netUnknownRunErr(ref)
 	}
 	if !owed {
 		ui.Note("No interrupted network runs need cleanup.")
@@ -1202,7 +1202,7 @@ type netUnknownRun struct{ *ui.UsageError }
 
 func (e netUnknownRun) Unwrap() error { return e.UsageError }
 
-// netRunExit is the exit code of an inspect or watch that found no run to show: 2 for a run ID nobody
+// netRunExit is the exit code of a command that got no run to work on: 2 for a run ID nobody
 // recorded, as for any other unknown name, and 1 for the rest.
 func netRunExit(err error) int {
 	if errors.As(err, new(netUnknownRun)) {
@@ -1491,7 +1491,7 @@ func (a *app) cmdNetExport(args []string) (int, error) {
 	}
 	evidence, err := openNetRunEvidence(ref)
 	if err != nil {
-		return 1, err
+		return netRunExit(err), err
 	}
 	defer evidence.Close()
 	page, err := netExecutionsOf(evidence)
@@ -1500,11 +1500,12 @@ func (a *app) cmdNetExport(args []string) (int, error) {
 	}
 	id, err := netResolveRun(page, ref, command)
 	if err != nil {
-		return 1, err
+		return netRunExit(err), err
 	}
 	inspection, err := evidence.Inspect(id, time.Now(), include)
 	if err != nil {
-		return 1, netRunErr(id, err)
+		err = netRunErr(id, err)
+		return netRunExit(err), err
 	}
 	if inspection.Receipt == nil {
 		short := networkreport.ShortID(id)

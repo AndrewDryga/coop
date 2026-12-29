@@ -1002,6 +1002,7 @@ blocked attempts by cause and counts repeats:
 coop net blocked registry.example.com              # the newest run
 coop net blocked registry.example.com:8443         # port 8443 only
 coop net blocked registry.example.com --run <run>  # one run
+coop net blocked db                                # a project service
 ```
 
 When the record proves the address and port, the command shows the rule to add:

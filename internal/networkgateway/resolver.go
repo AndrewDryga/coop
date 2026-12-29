@@ -137,10 +137,14 @@ func (r *Resolver) refresh(ctx context.Context, previous Resolution) (Resolution
 // never returns stale addresses. Consumers dial the returned binary address;
 // using the name in a later dial would discard this security boundary.
 func (r *Resolver) Resolve(ctx context.Context, name string) (Resolution, error) {
-	name, err := egress.NormalizeDomain(name, false)
+	domain, err := egress.NormalizeDomain(name, false)
 	if err != nil {
+		if namesService(name) {
+			return Resolution{}, Failure("service_not_approved")
+		}
 		return Resolution{}, Failure("dns_name_invalid")
 	}
+	name = domain
 	// DNS admission is the NAME, not a port: a client has to resolve a name
 	// before the kernel can record which granted port it is dialing.
 	if !r.policy.AdmitsName(name) {
@@ -502,6 +506,13 @@ func serviceHost(name string) string {
 	return name
 }
 
+// namesService reports whether name is one a `service:` rule could answer: a single label. localhost
+// is the box itself, whatever a rule says.
+func namesService(name string) bool {
+	label, err := egress.NormalizeLabel(name)
+	return err == nil && label != "localhost"
+}
+
 // Answer resolves admitted A questions only. The empty answers of answeredEmpty
 // grant no address, lookup or transport. Other query types and all client
 // options remain outside upstream authority.
@@ -538,6 +549,9 @@ func (r *Resolver) Answer(ctx context.Context, wire []byte) ([]byte, string) {
 		name, err := egress.NormalizeDomain(question.Name.String(), false)
 		if err != nil && question.Type == dnsmessage.TypeAAAA {
 			response.RCode, reason = dnsmessage.RCodeRefused, "dns_name_invalid"
+			if namesService(question.Name.String()) {
+				reason = "service_not_approved"
+			}
 		} else if err != nil {
 			if !r.admitsServiceName(question.Name.String()) {
 				response.RCode, reason = dnsmessage.RCodeRefused, "dns_type_unsupported"
@@ -546,7 +560,7 @@ func (r *Resolver) Answer(ctx context.Context, wire []byte) ([]byte, string) {
 				host := serviceHost(question.Name.String())
 				if _, err := egress.NormalizeDomain(host, false); err == nil {
 					reason = "unapproved_name"
-				} else if _, err := egress.NormalizeLabel(host); err == nil {
+				} else if namesService(host) {
 					reason = "service_not_approved"
 				}
 			}
@@ -559,7 +573,7 @@ func (r *Resolver) Answer(ctx context.Context, wire []byte) ([]byte, string) {
 		result, err := r.Resolve(ctx, question.Name.String())
 		if err != nil {
 			response.RCode, reason = dnsmessage.RCodeServerFailure, err.Error()
-			if reason == "unapproved_name" || reason == "dns_name_invalid" {
+			if reason == "unapproved_name" || reason == "service_not_approved" || reason == "dns_name_invalid" {
 				response.RCode = dnsmessage.RCodeRefused
 			}
 			// A server failure makes the client ask again and report a DNS outage. A mistyped name or

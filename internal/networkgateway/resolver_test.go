@@ -98,6 +98,7 @@ func TestResolverAnswersCompanionLookupsLocallyOnlyForAdmittedNames(t *testing.T
 			{"other.example.com", "other.example.com", dnsmessage.ClassINET, "unapproved_name"},
 			{"api.example.com.attacker.test", "api.example.com.attacker.test", dnsmessage.ClassINET, "unapproved_name"},
 			{"cache", "cache", dnsmessage.ClassINET, "service_not_approved"},
+			{"localhost", "localhost", dnsmessage.ClassINET, "dns_type_unsupported"},
 			// The name a service lookup really asks for: the host under underscore labels.
 			{"_https._tcp.api.example.com", "", dnsmessage.ClassINET, ""},
 			{"_HTTPS._tcp.API.example.com", "", dnsmessage.ClassINET, ""},
@@ -169,6 +170,36 @@ func TestResolverRefusesAnAddressLookupOfAServiceName(t *testing.T) {
 			g.dnsAnswer(context.Background(), wire, 0)
 			if events, _ := g.events.Drain(MaxGuardEvents); len(events) != 1 || events[0].Name != "" {
 				t.Errorf("%s %v recorded %+v, want one denial with no name", name, kind, events)
+			}
+		}
+	}
+}
+
+// A plain lookup of a Compose service nobody approved is refused as that, since a `service:` rule would
+// answer it. A label no such rule can hold, and localhost, stay invalid.
+func TestResolverNamesAnUnapprovedServiceInAnAddressLookup(t *testing.T) {
+	r := newTestResolver(t, func(context.Context, []byte) ([]byte, error) {
+		t.Error("a service name reached upstream")
+		return nil, errors.New("must not query")
+	})
+	r.services["db"] = netip.MustParseAddr("172.20.0.5")
+	g := &Guard{resolver: r, events: NewGuardEvents(testBootClock())}
+	for name, want := range map[string]GuardEvent{
+		"cache":     {Name: "cache", Reason: "service_not_approved"},
+		"CACHE":     {Name: "cache", Reason: "service_not_approved"},
+		"localhost": {Name: "localhost", Reason: "dns_name_invalid"},
+		"my_cache":  {Reason: "dns_name_invalid"},
+	} {
+		for _, kind := range []dnsmessage.Type{dnsmessage.TypeA, dnsmessage.TypeAAAA} {
+			query, _ := makeQuery(name)
+			query.Questions[0].Type = kind
+			wire, _ := query.Pack()
+			var answer dnsmessage.Message
+			if err := answer.Unpack(g.dnsAnswer(context.Background(), wire, 0)); err != nil || answer.RCode != dnsmessage.RCodeRefused || len(answer.Answers) != 0 {
+				t.Errorf("%s %v = %v %+v, want refused", name, kind, err, answer)
+			}
+			if events, _ := g.events.Drain(MaxGuardEvents); len(events) != 1 || events[0].Kind != "dns_denied" || events[0].Name != want.Name || events[0].Reason != want.Reason {
+				t.Errorf("%s %v recorded %+v, want %+v", name, kind, events, want)
 			}
 		}
 	}

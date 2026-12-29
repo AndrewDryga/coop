@@ -775,6 +775,43 @@ func TestBlockedExplainsALookupOfAServiceNobodyApproved(t *testing.T) {
 	}
 }
 
+// A run records a refused service under its one label, so that name finds it, with or without the
+// port a person pastes, and the answer says which rule allows it.
+func TestBlockedFindsAProjectServiceByItsName(t *testing.T) {
+	store := netHostFixture(t)
+	project := netFixtureProject(t)
+	netSealRun(t, store, netRecordRun(t, store, project),
+		netDenial(netTestEventID, 1, "dns_denied", "service_not_approved", "cache", time.Date(2026, 9, 10, 16, 3, 0, 0, time.UTC)))
+	a := &app{cfg: &config.Config{RepoOverride: project}}
+	const rule = `If "cache" is a service of this project, add a rule with to: {service: "cache"}, its protocol and its port under box.egress_rules in .agent/project.yaml. Then run coop approve.`
+	for _, query := range []string{"cache", "Cache", "cache:6379"} {
+		got := captureStdout(t, func() {
+			if code, err := a.netDiagnostic("blocked", []string{query}); code != 0 || err != nil {
+				t.Fatalf("coop net blocked %s = (%d, %v)", query, code, err)
+			}
+		})
+		if !strings.Contains(got, "cache was blocked\n") || !strings.Contains(got, "\n"+rule+"\n") || strings.Contains(got, "no connection type") {
+			t.Errorf("coop net blocked %s:\n%s", query, got)
+		}
+	}
+	got := captureStdout(t, func() {
+		if code, err := a.netDiagnostic("blocked", []string{"queue"}); code != 1 || err != nil {
+			t.Fatalf("coop net blocked queue = (%d, %v)", code, err)
+		}
+	})
+	if !strings.Contains(got, "No recorded block for queue in this project's runs.") || strings.Contains(got, "coop net check") {
+		t.Errorf("a service with no block:\n%s", got)
+	}
+	for _, invalid := range []string{"my_cache", "-cache", "cache/x", "http://cache"} {
+		if code, err := a.netDiagnostic("blocked", []string{invalid}); code != 2 || err == nil {
+			t.Errorf("coop net blocked %s = (%d, %v), want exit 2", invalid, code, err)
+		}
+	}
+	if code, err := a.netDiagnostic("check", []string{"cache"}); code != 2 || err == nil {
+		t.Errorf("coop net check cache = (%d, %v), want exit 2", code, err)
+	}
+}
+
 // A refusal ID its run does not have fails as a command: it says what happened in words and names
 // the one command that lists what the run kept. The machine code stays out of the person's view.
 func TestBlockedByAnIDTheRunDoesNotHaveSaysSoInWords(t *testing.T) {
