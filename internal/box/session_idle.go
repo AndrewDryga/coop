@@ -9,6 +9,8 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 
 	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/safefile"
@@ -28,6 +30,20 @@ type commandEntry struct {
 
 type commandTree map[string]commandEntry
 
+// Lend each concurrent subtree its own map and buffer. A full pool walks
+// inline so a deep tree can never deadlock waiting for another reader.
+type commandReader struct {
+	files commandTree
+	buf   [32 << 10]byte
+}
+
+type commandWalk struct {
+	free   chan *commandReader
+	count  atomic.Int32
+	left   atomic.Int64
+	failed atomic.Bool
+}
+
 func inventoryCommand(ctx context.Context, root *os.File) commandTree {
 	dir, err := safefile.CloneDir(root)
 	if err != nil {
@@ -38,12 +54,24 @@ func inventoryCommand(ctx context.Context, root *os.File) commandTree {
 	if unix.Fstat(int(dir.Fd()), &top) != nil {
 		return nil
 	}
-	files := commandTree{}
-	left := int64(512 << 20)
-	if !files.walk(ctx, dir, ".", top, 0, &left, make([]byte, 32<<10)) {
+	w := &commandWalk{free: make(chan *commandReader, 3)}
+	w.left.Store(512 << 20)
+	for range cap(w.free) {
+		w.free <- &commandReader{files: commandTree{}}
+	}
+	first := commandReader{files: commandTree{}}
+	if !first.walk(ctx, dir, ".", top, 0, w) {
 		return nil
 	}
-	return files
+	for range cap(w.free) {
+		sub := (<-w.free).files
+		want := len(first.files) + len(sub)
+		maps.Copy(first.files, sub)
+		if len(first.files) != want {
+			return nil
+		}
+	}
+	return first.files
 }
 
 func commandStat(st unix.Stat_t) commandEntry {
@@ -53,23 +81,32 @@ func commandStat(st unix.Stat_t) commandEntry {
 	}
 }
 
-func (files commandTree) walk(ctx context.Context, dir *os.File, base string, top unix.Stat_t, depth int, left *int64, buf []byte) bool {
-	if depth > 128 || ctx.Err() != nil {
+func (r *commandReader) walk(ctx context.Context, dir *os.File, base string, top unix.Stat_t, depth int, w *commandWalk) (complete bool) {
+	var pending sync.WaitGroup
+	defer func() {
+		if !complete {
+			w.failed.Store(true)
+			pending.Wait()
+		}
+	}()
+	if depth > 128 || ctx.Err() != nil || w.failed.Load() {
 		return false
 	}
-	files[base] = commandStat(top)
+	r.files[base] = commandStat(top)
 	for {
 		names, err := dir.Readdirnames(256)
 		if err == io.EOF {
+			// Recheck the parent only after its last reader has finished.
+			pending.Wait()
 			var end unix.Stat_t
-			return unix.Fstat(int(dir.Fd()), &end) == nil && commandStat(end) == files[base]
+			return !w.failed.Load() && ctx.Err() == nil && unix.Fstat(int(dir.Fd()), &end) == nil && commandStat(end) == r.files[base]
 		}
 		if err != nil {
 			return false
 		}
 		for _, leaf := range names {
 			var st unix.Stat_t
-			if len(files) >= 100000 || ctx.Err() != nil || unix.Fstatat(int(dir.Fd()), leaf, &st, unix.AT_SYMLINK_NOFOLLOW) != nil || st.Dev != top.Dev {
+			if w.failed.Load() || w.count.Add(1) >= 100000 || ctx.Err() != nil || unix.Fstatat(int(dir.Fd()), leaf, &st, unix.AT_SYMLINK_NOFOLLOW) != nil || st.Dev != top.Dev {
 				return false
 			}
 			name := path.Join(base, leaf)
@@ -80,7 +117,17 @@ func (files commandTree) walk(ctx context.Context, dir *os.File, base string, to
 				if err != nil {
 					return false
 				}
-				ok := files.walk(ctx, child, name, st, depth+1, left, buf)
+				select {
+				case other := <-w.free:
+					pending.Go(func() {
+						other.walk(ctx, child, name, st, depth+1, w)
+						child.Close()
+						w.free <- other
+					})
+					continue
+				default:
+				}
+				ok := r.walk(ctx, child, name, st, depth+1, w)
 				child.Close()
 				if !ok {
 					return false
@@ -93,16 +140,15 @@ func (files commandTree) walk(ctx context.Context, dir *os.File, base string, to
 				}
 				item.content = sha256.Sum256([]byte(dest))
 			case unix.S_IFREG:
-				if st.Size < 0 || st.Size > *left || st.Nlink != 1 {
+				if st.Size < 0 || st.Size > 512<<20 || st.Nlink != 1 || w.left.Add(-st.Size) < 0 {
 					return false
 				}
-				*left -= st.Size
 				f, err := safefile.OpenRegular(dir, leaf)
 				if err != nil {
 					return false
 				}
 				h := sha256.New()
-				n, err := io.CopyBuffer(h, io.LimitReader(f, st.Size+1), buf)
+				n, err := io.CopyBuffer(h, io.LimitReader(f, st.Size+1), r.buf[:])
 				var end unix.Stat_t
 				ok := err == nil && n == st.Size && unix.Fstat(int(f.Fd()), &end) == nil && commandStat(end) == item
 				f.Close()
@@ -113,7 +159,7 @@ func (files commandTree) walk(ctx context.Context, dir *os.File, base string, to
 			default:
 				return false
 			}
-			files[name] = item
+			r.files[name] = item
 		}
 	}
 }

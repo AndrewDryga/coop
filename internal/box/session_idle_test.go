@@ -1,7 +1,10 @@
 package box
 
 import (
+	"context"
 	"errors"
+	"fmt"
+
 	"maps"
 	"os"
 	"path/filepath"
@@ -10,6 +13,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/runtime"
+	"golang.org/x/sys/unix"
 )
 
 func TestSessionIdleCommand(t *testing.T) {
@@ -146,5 +150,57 @@ func TestSessionIdleObjectRefresh(t *testing.T) {
 	}
 	if before.objectTimes(git, true) && maps.Equal(before, inventoryCommand(t.Context(), root)) {
 		t.Fatal("treated different bytes as a timestamp refresh")
+	}
+}
+
+func TestSessionIdleInventory(t *testing.T) {
+	root := t.TempDir()
+	for i := range 24 {
+		putHostFile(t, root, fmt.Sprintf("pkg%d/src/main", i), "edit", 0644)
+	}
+	dir, err := os.Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dir.Close()
+	ctx := t.Context()
+	before := inventoryCommand(ctx, dir)
+	if len(before) != 1+24*3 || !maps.Equal(before, inventoryCommand(ctx, dir)) {
+		t.Fatal("incomplete or unstable inventory")
+	}
+	putHostFile(t, root, "pkg3/src/main", "save", 0644)
+	after := inventoryCommand(ctx, dir)
+	if len(before) != len(after) || before["pkg3/src/main"].content == after["pkg3/src/main"].content {
+		t.Fatal("missed same-size save")
+	}
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	if inventoryCommand(canceled, dir) != nil {
+		t.Fatal("accepted canceled inventory")
+	}
+
+	// Spend the last byte (or entry) across separate readers.
+	for _, limit := range []string{"count", "bytes"} {
+		f, err := os.Open(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		var st unix.Stat_t
+		if err := unix.Fstat(int(f.Fd()), &st); err != nil {
+			t.Fatal(err)
+		}
+		w := &commandWalk{free: make(chan *commandReader, 1)}
+		w.free <- &commandReader{files: commandTree{}}
+		w.left.Store(24 * 4)
+		if limit == "bytes" {
+			w.left.Add(-1)
+		} else {
+			w.count.Store(100000 - 24*3)
+		}
+		r := commandReader{files: commandTree{}}
+		if r.walk(ctx, f, ".", st, 0, w) || len(w.free) != 1 {
+			t.Fatalf("%s limit returned successful or left a reader running", limit)
+		}
 	}
 }
