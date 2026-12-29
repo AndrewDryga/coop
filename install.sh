@@ -78,9 +78,12 @@ atomic_install() {
       rm -f "$ai_old"
     fi
   done
-  ai_tmp="$ai_dir/.coop.new.$$"
-  if ! install -m 0755 "$ai_src" "$ai_tmp"; then
-    rm -f "$ai_tmp"
+  if [ -d "$ai_dest" ]; then
+    echo "$ai_dest is a folder. Set COOP_BIN_DIR to a different folder and try again." >&2
+    return 1
+  fi
+  if ! ai_tmp=$(mktemp "$ai_dir/.coop.new.XXXXXXXX") || ! install -m 0755 "$ai_src" "$ai_tmp"; then
+    if [ -n "$ai_tmp" ]; then rm -f "$ai_tmp"; fi
     echo "Could not write to $ai_dir. Set COOP_BIN_DIR to a folder you can write to, then try again." >&2
     return 1
   fi
@@ -89,11 +92,12 @@ atomic_install() {
     echo "Downloaded co:op, but it does not run on this system. Nothing was installed or replaced. See https://coop.dryga.com/install.html" >&2
     return 1
   fi
-  if ! mv -f "$ai_tmp" "$ai_dest"; then
+  if [ -d "$ai_dest" ] || ! mv -f "$ai_tmp" "$ai_dest"; then
     rm -f "$ai_tmp"
     echo "Could not install $ai_dest." >&2
     return 1
   fi
+  ai_tmp=
   return 0
 }
 
@@ -162,8 +166,8 @@ if ! command -v tar >/dev/null 2>&1; then
 fi
 
 tmp=$(mktemp -d)
-# The second path is atomic_install's staged copy.
-trap 'rm -rf "$tmp" "$bindir/.coop.new.$$"' EXIT
+ai_tmp=
+trap 'rm -rf "$tmp"; if [ -n "$ai_tmp" ]; then rm -f "$ai_tmp"; fi' EXIT
 # dash, sh on Debian and Ubuntu, skips the EXIT trap when a signal ends it; exiting runs it.
 trap 'exit 129' HUP
 trap 'exit 130' INT

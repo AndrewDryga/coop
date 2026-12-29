@@ -413,6 +413,19 @@ func TestInstallReportsAnUnusableResult(t *testing.T) {
 			arrange: func(t *testing.T, _, bindir string) {
 				writeFixture(t, filepath.Dir(bindir), "a file, not a folder", 0o644)
 			}},
+		{name: "destination is a folder", want: "is a folder",
+			arrange: func(t *testing.T, _, bindir string) {
+				dir := filepath.Join(bindir, "coop")
+				if err := os.MkdirAll(dir, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				writeFixture(t, filepath.Join(dir, "mine"), "keep", 0o644)
+				t.Cleanup(func() {
+					if entries, err := os.ReadDir(dir); err != nil || len(entries) != 1 || entries[0].Name() != "mine" {
+						t.Errorf("changed the destination folder: %v, %v", entries, err)
+					}
+				})
+			}},
 		{name: "folder is read-only", want: "Set COOP_BIN_DIR to a folder you can write to, then try again.\n",
 			arrange: func(t *testing.T, _, bindir string) {
 				if os.Geteuid() == 0 {
