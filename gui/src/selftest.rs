@@ -3562,9 +3562,20 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     let first = window.update(cx, |_, window, cx| window.focused(cx)).ok().flatten();
     let entry = first.as_ref().is_some_and(crate::controls::guarded);
     key(cx, "shift-tab");
-    let stayed = window.update(cx, |_, window, cx| window.focused(cx)).ok().flatten() == first;
+    let stayed = window.update(cx, |s, window, cx| {
+        let Some(guard) = s.guard.as_mut() else { return false };
+        if !guard.by_key || Some(&guard.at) != first.as_ref() || window.focused(cx) != first {
+            return false;
+        }
+        // Exclude time spent drawing the test window from an immediate Return.
+        guard.since = model::now();
+        true
+    }).unwrap_or(false);
     key(cx, "enter");
     let kept = window.update(cx, |s, _, _| s.run_menu == Some("queue-projects") && s.toast.is_none()).unwrap_or(false);
+    if !(menu && entry && stayed && kept) {
+        println!("      menu {menu}, entry {entry}, stayed {stayed}, kept {kept}");
+    }
     check("Tab reaches the Start menu's first entry, Shift-Tab does not wrap to its last, and Return at once starts nothing", entry && stayed && kept);
     press_drawn(cx, "queue start ledger").await;
     let busy_kept = window.update(cx, |s, _, _| s.run_menu == Some("queue-projects") && s.toast.is_none()).unwrap_or(false);
@@ -7606,18 +7617,26 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     // A task with many commits: its Changes list scrolls inside its card, the sections under it
     // keep their room, and the last commit can be reached and opened.
     {
+        hold(cx, true);
         let found = window.update(cx, |shell, _, cx| {
             let found = shell.shared().world.lock().ok().and_then(|mut w| {
-                let (project, task) = w.shipped.iter().find(|c| !c.task.is_empty()).map(|c| (c.project.clone(), c.task.clone()))?;
-                w.project(&project)?.find_task(&task)?;
-                let one = w.shipped.iter().find(|c| c.task == task)?.clone();
-                w.shipped.retain(|c| c.task != task);
+                // The demo recycles completed tasks, leaving their commits in history.
+                let one = w
+                    .shipped
+                    .iter()
+                    .find(|c| {
+                        w.project(&c.project)
+                            .and_then(|p| p.find_task(&c.task))
+                            .is_some_and(|t| t.state == model::TaskState::Done && t.fork.is_none())
+                    })?
+                    .clone();
+                w.shipped.retain(|c| c.project != one.project || c.task != one.task);
                 for i in 0..12 {
                     w.shipped.push(model::Shipped { sha: format!("{:040x}", i + 1), subject: format!("Change {}", i + 1), ..one.clone() });
                 }
                 // As `Shared::update` marks a change.
                 w.revision += 1;
-                Some((project, task))
+                Some((one.project, one.task))
             });
             if let Some((project, task)) = &found {
                 shell.go(Page::Tasks, cx);
@@ -7711,6 +7730,7 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
             println!("      ended {ended} paged {paged} in_text {in_text} back {back}");
         }
         let _ = window.update(cx, |shell, _, cx| shell.close_task(cx));
+        hold(cx, false);
     }
     let lines: Vec<String> = [
         "Checking the changes after rebasing onto main",
