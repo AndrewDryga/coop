@@ -319,6 +319,7 @@ func prepareForkReviewCandidate(cfg *config.Config, repo, ws, name string) (c fo
 		}
 		c.conflict = true
 	}
+	// Read again on purpose: the fork or the parent can move while the copy is made and rebased.
 	if err = c.checkSources(repo, ws); err != nil {
 		return c, err
 	}
