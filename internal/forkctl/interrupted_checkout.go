@@ -32,21 +32,26 @@ func interruptedCheckoutRefusal(repo string) *ui.UsageError {
 		if len(written) == 0 {
 			written = files.added
 		}
-		if err == nil && len(written) == 0 {
+		found := len(written)+len(files.missing) > 0
+		if err == nil && !found {
 			if refusal := interruptedPointersRefusal(repo, name, move); refusal != nil {
 				return refusal
 			}
 		}
-		if err != nil || len(written) == 0 {
+		if err != nil || !found {
 			continue
 		}
-		cause := "co:op was interrupted while it merged fork " + name + ". These files already hold the fork's version: " + fileList(written) +
-			". Committing or stashing them would split the fork's work."
+		start := "co:op was interrupted while it merged fork " + name + "."
+		cause := start
+		if len(written) > 0 {
+			cause += " These files already hold the fork's version: " + fileList(written) +
+				". Committing or stashing them would split the fork's work."
+		}
 		var untracked []string // files to remove
 		finishing, replaced := "finishing the merge", slices.Concat(files.other, files.untracked)
 		steps := [][2]string{{"Finish updating the files:", "git reset --hard " + move.To}}
 		if forkspace.GitRun(forkspace.Workspace(repo, name), "merge-base", "--is-ancestor", move.To, "refs/heads/"+name) != nil {
-			cause = "co:op was interrupted while it merged fork " + name + "."
+			cause = start
 			if len(files.merged) > 0 {
 				cause += " These files hold a version the fork has since replaced: " + fileList(files.merged) + "."
 			} else {
@@ -54,7 +59,7 @@ func interruptedCheckoutRefusal(repo string) *ui.UsageError {
 			}
 			finishing, replaced = "putting your branch's files back", files.other
 			steps = nil
-			if len(files.merged)+len(files.other) > 0 {
+			if len(files.merged)+len(files.missing)+len(files.other) > 0 {
 				steps = [][2]string{{"Put your branch's files back:", "git reset --hard HEAD"}}
 			}
 			untracked = files.added
@@ -62,6 +67,9 @@ func interruptedCheckoutRefusal(repo string) *ui.UsageError {
 				// First, while .gitattributes is as it was when these files were compared.
 				steps = slices.Insert(steps, 0, removeUntrackedRow(repo, move, untracked))
 			}
+		}
+		if len(files.missing) > 0 {
+			cause += "\nThese are missing, and " + finishing + " writes them: " + fileList(files.missing) + "."
 		}
 		var rows [][2]string
 		if len(replaced) > 0 {
@@ -140,6 +148,7 @@ func removeUntrackedRow(repo string, move forkspace.MergeCheckout, files []strin
 type interruptedFiles struct {
 	merged, other    []string // tracked: what the move was writing, and something else
 	added, untracked []string // the same, for files Git does not track
+	missing          []string // tracked, and gone: Git removes a file before it writes the new version
 }
 
 func interruptedCheckoutFiles(repo string, move forkspace.MergeCheckout) (files interruptedFiles, err error) {
@@ -156,6 +165,8 @@ func interruptedCheckoutFiles(repo string, move forkspace.MergeCheckout) (files 
 	for _, path := range changed {
 		if moving[path] && !unfinished[path] {
 			files.merged = append(files.merged, path)
+		} else if _, gone := os.Lstat(filepath.Join(repo, path)); moving[path] && os.IsNotExist(gone) {
+			files.missing = append(files.missing, path)
 		} else {
 			files.other = append(files.other, path)
 		}

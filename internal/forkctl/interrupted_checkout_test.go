@@ -381,6 +381,75 @@ func TestInterruptedMergeThatWroteOnlyNewFiles(t *testing.T) {
 	})
 }
 
+// Git removes a file before it writes the new version, and can be killed between the two. A half-written
+// file cannot be told from the person's edit, and stays theirs.
+func TestInterruptedMergeThatRemovedItsFirstFile(t *testing.T) {
+	const headline = "An interrupted merge left files in your project"
+	for _, tc := range []struct {
+		name     string
+		replaced bool   // the fork no longer has the commit
+		command  string // "" when the merge is not called interrupted
+		damage   func(t *testing.T, repo string)
+	}{
+		{"the fork is unchanged", false, "git reset --hard ", nil},
+		{"the fork replaced the commit", true, "git reset --hard HEAD", nil},
+		{"half written", false, "", func(t *testing.T, repo string) { writeTaskFile(t, filepath.Join(repo, "a.txt"), "first ver") }},
+		{"a file the merge does not change", false, "", func(t *testing.T, repo string) {
+			git(t, repo, "checkout", "a.txt")
+			if err := os.Remove(filepath.Join(repo, "mine.txt")); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := initRepo(t)
+			for _, file := range []string{"a.txt", "mine.txt"} {
+				writeTaskFile(t, filepath.Join(repo, file), "old\n")
+			}
+			git(t, repo, "add", "-A")
+			git(t, repo, "commit", "-qm", "files")
+			ws := setupMergeFork(t, repo, "perf")
+			writeTaskFile(t, filepath.Join(ws, "a.txt"), "first version\n")
+			git(t, ws, "commit", "-qam", "change")
+			from, to := forkspace.GitOut(repo, "rev-parse", "HEAD"), forkspace.GitOut(ws, "rev-parse", "HEAD")
+			git(t, repo, "fetch", "-q", ws, "refs/heads/perf:refs/heads/review/perf")
+			if err := forkspace.WriteMergeCheckout(repo, "perf", forkspace.MergeCheckout{From: from, To: to}); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Remove(filepath.Join(repo, "a.txt")); err != nil {
+				t.Fatal(err)
+			}
+			if tc.replaced {
+				git(t, ws, "commit", "-q", "--amend", "-m", "another")
+			}
+			if tc.damage != nil {
+				tc.damage(t, repo)
+			}
+			c := &Control{cfg: &config.Config{RepoOverride: repo, ConfigDir: t.TempDir()}}
+			code, err := c.ForkMerge([]string{"perf", "--yes"})
+			block := requireBlock(t, code, err, ExitCheckoutChanged)
+			if tc.command == "" {
+				if block.Headline != "Your working tree has uncommitted changes" {
+					t.Fatalf("the person's change is called a merge's: %s", block.Error())
+				}
+				return
+			}
+			if text := block.Error(); block.Headline != headline || !strings.Contains(text, `"a.txt"`) || strings.Contains(text, "something else") || strings.Contains(text, "Copy what you need") {
+				t.Fatalf("the refusal does not say that a.txt is missing: %s", text)
+			}
+			command := refusedCommands(t, c, tc.command)[0]
+			git(t, repo, strings.Fields(command)[1:]...)
+			head := forkspace.GitOut(ws, "rev-parse", "HEAD")
+			if code, err := c.ForkMerge([]string{"perf", "--yes"}); code != 0 || err != nil {
+				t.Fatalf("merge after %s = (%d, %v)", command, code, err)
+			}
+			if forkspace.GitOut(repo, "rev-parse", "HEAD") != head || gitDirty(repo) {
+				t.Fatal("the merge did not leave the project on the fork's commit")
+			}
+		})
+	}
+}
+
 // With too many added files for one command, the refusal gives the command that lists them.
 func TestInterruptedMergeListsManyAddedFiles(t *testing.T) {
 	repo := initRepo(t)
