@@ -1638,7 +1638,7 @@ func hydrateLanded(repo, from, head string) {
 	}
 	names, err := forkspace.ChangedFiles(context.Background(), repo, from, head)
 	if err != nil {
-		ui.Warn("could not list the Git LFS files the merge changed (%v) — run git lfs checkout in %s", err, repo)
+		ui.Warn("could not list the Git LFS files the merge changed (%v) — git lfs ls-files in %s shows which are still pointers", err, repo)
 		return
 	}
 	hydrateProject(repo, head, names, forkspace.HydrateLandedLFSFiles)
@@ -1655,7 +1655,12 @@ func hydrateProject(repo, commit string, names map[string]bool, write func(conte
 	})
 	_ = forkspace.DropViewLFSPayloads(repo) // only disk space, which the next merge frees
 	if err != nil {
-		ui.Warn("could not write every Git LFS file the merge changed (%s) — run git lfs checkout in %s", ui.SafeInline(err.Error()), repo)
+		next := "See which are still pointers: git lfs ls-files"
+		if pointers, listErr := forkspace.UnhydratedLFSFiles(context.Background(), repo, commit, names); listErr == nil && len(pointers) > 0 {
+			row := lfsCheckoutRow(pointers)
+			next = row[0] + " " + row[1]
+		}
+		ui.Warn("could not write every Git LFS file the merge changed in %[2]s (%[1]s). %[3]s", ui.SafeInline(err.Error()), repo, next)
 	}
 	if len(left) > 0 {
 		ui.Warn("%s still Git LFS pointers — run git lfs pull in %s: %s", ui.Count(len(left), "file is", "files are"), repo, fileList(left))

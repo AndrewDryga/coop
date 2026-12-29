@@ -190,6 +190,20 @@ func setupContext(ctx context.Context, repo, name, commit string, kind checkoutK
 	if err := Exclude(ws, "/"+GenerationMarkerName); err != nil {
 		return ws, fmt.Errorf("exclude fork identity marker: %w", err)
 	}
+	if kind == ordinaryFork && len(withheld) == 0 {
+		// A land records what it withholds before the branch moves. One that came after the first look can be
+		// in this clone, so its files are not to be trusted.
+		if withheld, err = readWithheldLFS(repo); err != nil {
+			return ws, err
+		}
+		if len(withheld) > 0 {
+			if err := os.RemoveAll(ws); err != nil {
+				return ws, fmt.Errorf("remove the fork workspace %s to start over: %w", ws, err)
+			}
+			complete = true // the second try cleans up after itself
+			return setupContext(ctx, repo, name, commit, kind)
+		}
+	}
 	if kind == ordinaryFork && len(withheld) > 0 && UsesLFS(ws) {
 		if err := fillNewFork(ctx, repo, ws); err != nil {
 			return ws, fmt.Errorf("copy the project's Git LFS files into the fork: %w", err)

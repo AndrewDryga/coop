@@ -286,8 +286,9 @@ func RebasedFiles(ctx context.Context, repository, tip, onto string) (map[string
 // HydrateLFSFiles writes the payloads of the named files of commit (all with nil names), which the
 // project at repository has checked out, over their pointers, and returns the paths that stay pointers.
 // Host Git runs under a view, where Git LFS finds no store and its filter fails, so the caller runs the
-// checkout itself with CheckoutEnv. It looks in every store the person's Git LFS uses there, so only for
-// files that held their payloads before: see HydrateLandedLFSFiles and HydrateForkLFSFiles. Only a file
+// checkout itself with CheckoutEnv. It looks in every store the person's Git LFS uses there, withheld
+// payloads too, so only for files whose payloads DehydrateLFSFiles just replaced: see HydrateLandedLFSFiles
+// and HydrateForkLFSFiles. Only a file
 // that still is exactly its committed pointer is written: anything else in its place stays.
 func HydrateLFSFiles(ctx context.Context, repository, commit string, names map[string]bool) (missing []string, err error) {
 	return hydrateLFSFiles(ctx, repository, commit, names, LFSSource{repository: repository, kind: restoredLFS})
@@ -407,14 +408,15 @@ func visitUnhydratedLFS(ctx context.Context, repository, commit string, names ma
 	})
 }
 
-// UnhydratedLFSFiles lists the files that HydrateLFSFiles would write.
+// UnhydratedLFSFiles lists the named files of the project at repository that hold their pointers although
+// its stores have the payloads. One whose payload is withheld is not among them: it landed as a pointer.
 func UnhydratedLFSFiles(ctx context.Context, repository, commit string, names map[string]bool) (paths []string, err error) {
 	files, err := os.OpenRoot(repository)
 	if err != nil {
 		return nil, err
 	}
 	defer files.Close()
-	payloads := newLFSSources([]LFSSource{{repository: repository, kind: restoredLFS}})
+	payloads := newLFSSources([]LFSSource{{repository: repository, kind: landedPaths}})
 	defer payloads.close()
 	err = visitUnhydratedLFS(ctx, repository, commit, names, files, func(pointer LFSPointer, _ os.FileInfo) error {
 		_, ok, err := payloads.find(ctx, pointer)
@@ -597,7 +599,11 @@ func looksLikeLFSPointer(data []byte) bool {
 			return true
 		}
 	}
-	return false
+	// Git LFS also reads a pointer with the lines of its extensions, ext-<digit>-<name>, before the version.
+	// Like Git LFS, take it for one only when it names the program too.
+	text := bytes.TrimSpace(data)
+	return len(text) > 6 && bytes.HasPrefix(text, []byte("ext-")) && text[4] >= '0' && text[4] <= '9' && text[5] == '-' &&
+		slices.ContainsFunc([]string{"git-media", "hawser", "git-lfs"}, func(name string) bool { return bytes.Contains(text, []byte(name)) })
 }
 
 type lfsReader struct {

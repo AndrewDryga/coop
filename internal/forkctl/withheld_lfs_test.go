@@ -70,6 +70,7 @@ func TestMergeRefusesPointersInFormsCoopDoesNotRead(t *testing.T) {
 		"hawser version":      strings.Replace(pointer, "git-lfs.github.com", "hawser.github.com", 1),
 		"leading blank line":  "\n" + pointer,
 		"space after size":    strings.TrimSuffix(pointer, "\n") + " \n",
+		"extension first":     "ext-0-foo sha256:" + strings.Repeat("0", 64) + "\n" + pointer,
 		"in an older version": strings.TrimSuffix(pointer, "\n"),
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -259,4 +260,86 @@ func TestInstalledRebaseGetsNoWithheldPayload(t *testing.T) {
 		t.Fatal(err)
 	}
 	lfsrepo.CheckWithheld(t, ws, true)
+}
+
+// A land can come while co:op clones the project for a new fork. The clone's Git LFS then filled the file,
+// so co:op makes the fork again. The stand-in filter lands the record in the middle of the clone.
+func TestNewForkSeesALandDuringItsClone(t *testing.T) {
+	repo := initRepo(t)
+	lfsrepo.CommitWithheld(t, repo)
+	record := filepath.Join(forkspace.StateDir(repo), ".lfs-withheld.json")
+	early := filepath.Join(t.TempDir(), "record")
+	if err := os.Rename(record, early); err != nil {
+		t.Fatal(err)
+	}
+	filter := filepath.Join(t.TempDir(), "smudge")
+	if err := os.WriteFile(filter, []byte("#!/bin/sh\nif [ -n \"$GIT_LFS_SKIP_SMUDGE\" ]; then exec cat; fi\ncat >/dev/null\ncp '"+early+"' '"+record+"'\nprintf %s \""+lfsrepo.Secret+"\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	git(t, repo, "config", "--global", "filter.lfs.smudge", "'"+filter+"'")
+	git(t, repo, "config", "--global", "filter.lfs.clean", "cat")
+	ws, err := forkspace.Setup(repo, "during")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !pathExists(record) {
+		t.Fatal("the clone ran no filter, so nothing landed during it")
+	}
+	lfsrepo.CheckWithheld(t, ws, true)
+}
+
+// A merge killed over a file that was already a withheld pointer does not ask for its contents, and the
+// command it prints fills only the files that co:op emptied.
+func TestInterruptedMergeLeavesWithheldPointers(t *testing.T) {
+	repo, _ := lfsFork(t, "--local")
+	commitLFS(t, repo, "sub/shared.bin", "a file of the same name")
+	commitLFS(t, repo, "x[1].bin", "a name that is a pattern")
+	commitLFS(t, repo, "x1.bin", "what that pattern matches")
+	lfsrepo.CommitWithheld(t, repo)
+	from := forkspace.GitOut(repo, "rev-parse", "HEAD")
+	pointers := map[string]string{}
+	for name, payload := range map[string]string{
+		"leak.bin": lfsrepo.Secret, "shared.bin": "shared, first version", "sub/shared.bin": "a file of the same name",
+		"x[1].bin": "a name that is a pattern", "x1.bin": "what that pattern matches",
+	} {
+		pointers[name], _ = lfsPointer(payload)
+	}
+	// The fork changes each file of the refusal, and leak.bin.
+	git(t, repo, "checkout", "-q", "-b", "next")
+	for _, name := range []string{"leak.bin", "shared.bin", "x[1].bin"} {
+		commitLFS(t, repo, name, "next "+name)
+	}
+	to := forkspace.GitOut(repo, "rev-parse", "HEAD")
+	git(t, repo, "-c", "filter.lfs.smudge=cat", "reset", "-q", "--hard", from)
+	git(t, repo, "-c", "filter.lfs.smudge=cat", "checkout", "-q", "main")
+	for name, pointer := range pointers {
+		writeTaskFile(t, filepath.Join(repo, name), pointer)
+	}
+	if err := forkspace.WriteMergeCheckout(repo, "art", forkspace.MergeCheckout{From: from, To: to}); err != nil {
+		t.Fatal(err)
+	}
+	refusal := interruptedCheckoutRefusal(repo)
+	if refusal == nil {
+		t.Fatal("no refusal")
+	}
+	if text := refusal.Error(); strings.Contains(text, "leak.bin") || !strings.Contains(text, `git lfs checkout /shared.bin '/x\[1\].bin'`) {
+		t.Fatalf("the refusal says:\n%s", text)
+	}
+	program, err := exec.LookPath("git-lfs")
+	if err != nil {
+		t.Skip("git-lfs is not on PATH: what the printed command fills is not checked")
+	}
+	for name, args := range map[string]string{"clean": "clean -- %f", "smudge": "smudge -- %f", "process": "filter-process"} {
+		git(t, repo, "config", "--local", "filter.lfs."+name, "'"+program+"' "+args)
+	}
+	cmd := exec.Command("sh", "-c", `git lfs checkout /shared.bin '/x\[1\].bin'`)
+	cmd.Dir = repo
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	pointers["shared.bin"], pointers["x[1].bin"] = "shared, first version", "a name that is a pattern"
+	wantLFSFiles(t, repo, pointers)
+	if refusal := interruptedCheckoutRefusal(repo); refusal != nil {
+		t.Fatalf("still refused:\n%s", refusal.Error())
+	}
 }

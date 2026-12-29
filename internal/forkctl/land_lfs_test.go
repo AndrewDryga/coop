@@ -38,7 +38,7 @@ func installLFSFilterIn(t *testing.T, repo, scope string) {
 	dir := t.TempDir()
 	clean := `#!/bin/sh
 f=$(mktemp); trap 'rm -f "$f"' EXIT; cat >"$f"
-if head -c 64 "$f" | grep -q '^version '; then cat "$f"; exit; fi
+if head -c 256 "$f" | grep -q '^version '; then cat "$f"; exit; fi
 sum=$( (sha256sum "$f" 2>/dev/null || shasum -a 256 "$f") | cut -d' ' -f1)
 store=$(git rev-parse --git-dir)/lfs/objects/$(echo "$sum" | cut -c1-2)/$(echo "$sum" | cut -c3-4)
 mkdir -p "$store"; cp "$f" "$store/$sum"

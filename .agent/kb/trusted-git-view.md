@@ -674,6 +674,11 @@ after relay selection and before launching the workload, with diagnostics on std
   `readReviewed`. The rule needs the path: a box can name the hash of any file it read. A file that the
   person changed after filling it, and one inside a submodule, travel as they are. An upload to a fleet
   worker refuses a withheld pointer.
+- 2026-12-29 — After a killed merge, `UnhydratedLFSFiles` asks the withheld record: a pointer that landed as
+  one is no leftover. Only `HydrateLFSFiles` still skips it, for the files `DehydrateLFSFiles` just emptied.
+  `git lfs checkout <path>` takes a pattern that matches in every folder, so a printed one starts with `/`
+  and escapes `*?[]` (`lfsCheckoutRow`). A new fork reads the record again after its clone and starts over
+  when a land wrote it meanwhile.
 - 2026-12-29 — A text review without a terminal keeps a different sparse record and warns.
 - 2026-12-28 — Sparse merges: the record is per fork generation, and only a person accepts a changed selection.
 - 2026-12-28 — A merge honors the project's sparse checkout, as reviewed. It used to write every changed file.
@@ -691,7 +696,7 @@ after relay selection and before launching the workload, with diagnostics on std
   A land, and the publication of a task's or session's commit, record the hashes that the commits name
   without the box having the payload (`.lfs-withheld.json`, one for all worktrees). No `ProjectLFS` gives
   those, and a copy leaves their pointers instead of failing, until a fork brings the payload. A pointer
-  that only Git LFS can read (CRLF, no final newline, the hawser version line) is refused at the land.
+  that only Git LFS can read (CRLF, no final newline, the hawser version line, an extension line) is refused at the land.
   Only a new fork and a fork's checkout read a shared `lfs.storage`; the other copies read `.git/lfs`.
 - 2026-12-28 — One launch asked for the global config 8 times for 4 values. Unchanged files now answer from memory.
 - 2026-12-28 — One parse per config and process: a `coop run` started nine config parses for two configs, now two. Editor checkouts share the same cache.

@@ -116,7 +116,7 @@ func interruptedPointersRefusal(repo, name string, move forkspace.MergeCheckout)
 	}
 	refusal := ui.CommandFailed("An interrupted merge left files in your project",
 		"co:op was interrupted while it merged fork "+name+". These files hold Git LFS pointers instead of their contents: "+fileList(pointers)+".",
-		[2]string{"Put the contents back:", "git lfs checkout"},
+		lfsCheckoutRow(pointers),
 		[2]string{"Then finish the merge:", "coop fork merge " + name})
 	refusal.ExitCode = ExitCheckoutChanged
 	return refusal
@@ -142,6 +142,18 @@ func removeUntrackedRow(repo string, move forkspace.MergeCheckout, files []strin
 		row[1] += " | git -C " + root + " apply -R"
 	}
 	return row
+}
+
+// lfsCheckoutRow is the command that fills these files and no other. Without paths Git LFS fills every pointer
+// whose payload the project has, also one that a fork named without having it. Git LFS reads each path as
+// a pattern that matches in every folder unless it starts with a slash.
+func lfsCheckoutRow(files []string) [2]string {
+	const label = "Put the contents back, from the project's folder:"
+	patterns := make([]string, len(files))
+	for i, file := range files {
+		patterns[i] = "/" + strings.NewReplacer(`\`, `\\`, "*", `\*`, "?", `\?`, "[", `\[`, "]", `\]`).Replace(file)
+	}
+	return filesRow(label, "git lfs checkout", patterns, [2]string{"Put the contents back with git lfs checkout and each of these paths:", fileList(patterns)})
 }
 
 // interruptedFiles are the files of a project that finishing an interrupted move would write over.
