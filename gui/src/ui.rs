@@ -9101,7 +9101,7 @@ impl Shell {
                                         }))
                                         .px(px(theme::PAGE_GUTTER))
                                         .pb(px(theme::SPACE_8))
-                                        .child(views::tasks::said(self, w, &thread, false, &self.agent_input, cx))
+                                        .child(views::tasks::said(self, w, &thread, &self.agent_input, cx))
                                         .when(all && thread.items().is_empty(), |d| d.child(self.all_empty(cx)))
                                         .scrolled(&self.scroll("agent-thread")),
                                     )

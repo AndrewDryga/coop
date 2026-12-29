@@ -1422,7 +1422,7 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
             ));
             if let Some(th) = thread.as_ref().filter(|th| !th.is_empty() || th.state() != crate::acp::State::Off) {
                 let composer = if blocked { &shell.answer_input } else { &shell.thread_input };
-                parts.push(("Conversation", said(shell, w, th, blocked, composer, cx).into_any_element()));
+                parts.push(("Conversation", said(shell, w, th, composer, cx).into_any_element()));
             }
             sections(
                 shell,
@@ -6165,7 +6165,7 @@ pub fn queued(shell: &Shell, to: crate::queue::To, cx: &mut Context<Shell>) -> O
 
 /// The messages of a conversation, oldest first. An agent's message is text to select and
 /// copy. The tools of a finished answer fold to its last two; while the agent works, one line
-/// says what it is doing. On a blocked task a message can become the answer.
+/// says what it is doing.
 /// Writing that is shown but not selected, set apart by its marks: a table cell, a line of a task file.
 fn styled(rich: &crate::markdown::Rich) -> gpui::StyledText {
     use crate::markdown as md;
@@ -7084,6 +7084,7 @@ pub(super) fn rich_view(
                             })
                             .when(kind == "stop-queue" && !armed, |d| d.tipped("The loop stops after the task it is on."))
                             .when_some(undo_tip.filter(|_| !armed), |d, tip| d.aria_description(tip.clone()).tipped(tip))
+                            .map(|d| crate::controls::probe(d, || format!("offer {kind}")))
                             .on_click(cx.listener(move |this, _, _, cx| this.take_offer(offer_key, &dir, &kind, &about, cx)))
                             .child(words(label))
                     };
@@ -7795,7 +7796,6 @@ pub fn said(
     shell: &Shell,
     w: &World,
     thread: &std::sync::Arc<crate::acp::Thread>,
-    blocked: bool,
     composer: &gpui::Entity<crate::input::TextInput>,
     cx: &mut Context<Shell>,
 ) -> Div {
@@ -7806,12 +7806,6 @@ pub fn said(
     let items = thread.items();
     let state = thread.state();
     let busy = thread.busy();
-    let as_answer = |ix: usize, text: &str, cx: &mut Context<Shell>| {
-        let text = text.to_string();
-        ButtonSize::SMALL.button(("use-answer", ix), "Use as answer", false)
-            .mt(px(theme::SPACE_6))
-            .on_click(cx.listener(move |this, _, window, cx| this.use_as_answer(&text, window, cx)))
-    };
     let key = thread.key();
     let talk = talk_rows(shell, thread, rev, &items, busy);
     let (answered, folded) = (&talk.answered, &talk.folded);
@@ -7903,7 +7897,6 @@ pub fn said(
                 answered.contains_key(&ix),
                 folded.contains_key(&ix),
                 last,
-                blocked && !busy,
                 opened,
                 coop_last,
             )
@@ -8177,8 +8170,6 @@ pub fn said(
                 }
                 shell.composers.borrow_mut().insert(key, composer.clone());
                 rich_view(shell, ((key, ix), version), &blocks, &thread.spec.dir, asking, answered.get(&ix).map(|a| a.as_slice()), true, None, cx)
-                    // A message that offers its own answer already has the button for it.
-                    .when(blocked && !busy && !blocks.iter().any(|b| matches!(b, crate::markdown::Block::Actions(o) if o.iter().any(|(kind, _)| kind == "answer"))), |d| d.child(as_answer(ix, text, cx)))
                     .into_any_element()
             }
             Item::Tool(_) => {
@@ -9173,7 +9164,7 @@ impl Shell {
         cx.notify();
     }
 
-    /// Puts a message from the conversation in the answer field of a blocked task.
+    /// Puts a whole answer, such as the decision's recommendation, in the answer field of a blocked task.
     /// The answers the open task's decision card offers to press.
     pub fn open_choices(&self) -> crate::views::tasks::Choices {
         let Some((project, id)) = self.task.clone() else { return Default::default() };

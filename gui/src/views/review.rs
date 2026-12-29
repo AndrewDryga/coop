@@ -3308,7 +3308,7 @@ fn fork_activity(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut
                     .px(px(theme::SPACE_28))
                     .pt(px(theme::SPACE_6))
                     .pb(px(theme::SPACE_16))
-                    .child(div().w_full().max_w(px(READING_W)).mx_auto().child(super::tasks::said(shell, w, t, false, &shell.fork_input, cx)))
+                    .child(div().w_full().max_w(px(READING_W)).mx_auto().child(super::tasks::said(shell, w, t, &shell.fork_input, cx)))
                     .scrolled(&shell.scroll("fork-thread")),
             )
         }

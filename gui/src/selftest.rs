@@ -8007,6 +8007,65 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         .await;
         let held = window.update(cx, |shell, _, cx| shell.answer_input.read(cx).text()).unwrap_or_default();
         check("a reply of several lines becomes the answer without stopping the window", !held.is_empty());
+        // An agent's message is only its message: a task that waits for an answer adds no button
+        // of the app's own under it, so the row is as tall as in a task that does not wait.
+        let staged = window
+            .update(cx, |shell, _, cx| {
+                shell.answer_input.update(cx, |i, cx| i.set_text("", cx));
+                let key = shell.task.clone()?;
+                let said = vec![acp::Item::You("What is B?".into()), acp::Item::Agent("I will read the task first.".into())];
+                let thread = acp::Thread::shown(said, acp::State::Waiting);
+                let was = shell.threads.insert(key.clone(), thread.clone());
+                cx.notify();
+                Some((key, (thread.key(), 1), was))
+            })
+            .ok()
+            .flatten();
+        if let Some((key, row, was)) = staged {
+            let set = |cx: &mut gpui::AsyncApp, state: model::TaskState| {
+                let _ = window.update(cx, |shell, _, cx| {
+                    shell.shared().update(|w| {
+                        let task = w.projects.iter_mut().find(|p| p.name == key.0).and_then(|p| p.tasks.iter_mut().find(|t| t.id == key.1));
+                        if let Some(t) = task {
+                            t.state = state;
+                        }
+                    });
+                    shell.talk_heights.borrow_mut().remove(&row);
+                    cx.notify();
+                });
+            };
+            let mut tall = Vec::new();
+            for state in [model::TaskState::Blocked, model::TaskState::InProgress, model::TaskState::Blocked] {
+                set(cx, state);
+                draw_until(any, cx, "the agent's message is measured", |cx| {
+                    window.update(cx, |shell, _, _| shell.talk_heights.borrow().contains_key(&row)).unwrap_or(false)
+                })
+                .await;
+                tall.push(window.update(cx, |shell, _, _| shell.talk_heights.borrow().get(&row).map(|h| h.2)).ok().flatten());
+            }
+            println!("     the message's height, blocked, in progress, blocked: {tall:?}");
+            check("a blocked task adds no answer button under its agent's message", tall[0].is_some() && tall[0] == tall[1] && tall[2] == tall[1]);
+            // An answer the agent offers itself has its button, which fills the answer field. A
+            // conversation that names no question is not sent before the person reads it.
+            let offered = vec![acp::Item::You("Which one?".into()), acp::Item::Agent("I read it.\n\n```actions\nanswer Pick B.\n```".into())];
+            let _ = window.update(cx, |shell, _, cx| {
+                shell.threads.insert(key.clone(), acp::Thread::shown(offered, acp::State::Waiting));
+                cx.notify();
+            });
+            press_drawn(cx, "offer answer").await;
+            let filled = window.update(cx, |shell, _, cx| shell.answer_input.read(cx).text()).unwrap_or_default();
+            check("an answer the agent offers still fills the answer field", filled == "Pick B.");
+            let _ = window.update(cx, |shell, _, cx| shell.answer_input.update(cx, |i, cx| i.set_text("", cx)));
+            let _ = window.update(cx, |shell, _, cx| {
+                _ = match was {
+                    Some(thread) => shell.threads.insert(key.clone(), thread),
+                    None => shell.threads.remove(&key),
+                };
+                cx.notify();
+            });
+        } else {
+            check("a blocked task is open", false);
+        }
     }
     {
         // What an agent may offer: the wider offers are kept, an option or an unknown word is not.
