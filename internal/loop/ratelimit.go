@@ -148,6 +148,9 @@ const (
 	// loop gives up — a backstop against an in_progress/ task the agent keeps
 	// continuing but can't finish, which would otherwise spin forever.
 	maxStalls = 5
+	// maxIdleEnds is how many tasks in a row may end with no commit and no close before the loop
+	// stops instead of setting the next one aside too.
+	maxIdleEnds = 3
 )
 
 // The work↔signoff round cap is .agent/loop.yaml signoff.rounds (default 5):

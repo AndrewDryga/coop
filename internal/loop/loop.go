@@ -888,6 +888,7 @@ func (c *Control) Run(spec RunSpec) (exit int, result error) {
 			[2]string{"Task:", "coop tasks path " + e.TaskID})
 	}
 	fails, waits, retries, handoffs, timeouts, stalls := 0, 0, 0, 0, 0, 0
+	idleEnds := 0 // tasks in a row whose agent ended with no commit, no close and no question
 	completionRepairs := map[string]int{}
 	// Automatic retries must not reclassify an earlier attempt's edits as inherited work.
 	// Normal implementation audits still use each attempt's iterHead below. The task's review base
@@ -1282,6 +1283,7 @@ reviewAgain:
 				}
 			}
 			iterHead := forkspace.GitOut(workRepo, "rev-parse", "HEAD")
+			attemptHead := iterHead // what this attempt starts from, also in a private checkout
 			var resumed *localCompletion
 			if worker.localWorker() {
 				// A parked repair may already have rewritten private history.
@@ -1509,15 +1511,24 @@ reviewAgain:
 			var runErr error
 			// A commit whose close nobody confirmed is unfinished work, never an accepted task. In a
 			// private checkout it cannot reach the owner's branch, so the other tasks go on without it.
+			canLeave := func() bool {
+				return worker.localWorker() && lease.Reopen == nil && iterCtx.Err() == nil && !resumingPendingReview && !reviewingReservedQueue
+			}
 			canSetAside := func(head string) bool {
-				return worker.localWorker() && head != worker.base && lease.Reopen == nil && iterCtx.Err() == nil &&
-					!resumingPendingReview && !reviewingReservedQueue && checkAssignedCompletion(workRepo, iterHead, assigned.Item.ID, nil, snapshot) == nil
+				return canLeave() && head != worker.base && checkAssignedCompletion(workRepo, iterHead, assigned.Item.ID, nil, snapshot) == nil
 			}
 			leaveUnconfirmed := func(cause string) {
 				handoffs, timeouts = 0, 0
 				err := printUnconfirmedCompletion(assigned, active, cause, worker.source, forkspace.GitOut(workRepo, "rev-parse", "HEAD"), continueCmd)
 				c.recordStage(repo, runid, "work", "completion_unconfirmed", rot.Active(), iterStart, code, retries, 0, iterHead, hosts, nil, nil, res)
 				leaveTask(assigned, current, "its completion was not confirmed", err)
+			}
+			leaveUnfinished := func(cause string, stop error) {
+				handoffs, timeouts = 0, 0
+				idleEnds++
+				err := printUnfinishedAttempt(assigned, active, cause, worker.source, continueCmd, stop)
+				c.recordStage(repo, runid, "work", "completion_unconfirmed", rot.Active(), iterStart, code, retries, 0, iterHead, hosts, nil, nil, res)
+				leaveTask(assigned, current, "the agent ended without finishing it", err)
 			}
 			if resumed != nil {
 				windows, runErr = resumed.resumeWindow(assigned, lease, workRepo, hosts)
@@ -1675,6 +1686,14 @@ reviewAgain:
 			// .agent/kb/loop-range-rejects-outside-commits.md. Each id maps to why it counts, the clause
 			// a refusal names it with.
 			headAfter := forkspace.GitOut(workRepo, "rev-parse", "HEAD")
+			if idleEnds > 0 {
+				// An agent that commits, asks a person or hands its task back works. An accepted
+				// completion counts where it is accepted, below.
+				now, ok, err := tasks.CurrentTask(assigned.Root, assigned.Item.ID)
+				if headAfter != attemptHead || err == nil && ok && (now.State == tasks.StateBlocked || now.State == tasks.StateTodo) {
+					idleEnds = 0
+				}
+			}
 			if len(custom) == 0 && !worker.localWorker() {
 				if err := tasks.CheckpointPendingReviewEnd(reviewPlan, headAfter, lease); err != nil {
 					return 1, errors.Join(err, lease.Release(), windows.Abandon())
@@ -1825,9 +1844,17 @@ reviewAgain:
 				// needs, here and in log.md beside the work.
 				refusal, _ := taskTools.LatestAssignedTerminalRefusal()
 				stop := terminalCorrectionStop(terminalCorrectionErr, refusal)
-				if !stopsTheRun(runErr) && canSetAside(headAfter) && errors.Join(restoreErr, departureErr, unownedErr, windowErr, releaseErr) == nil {
-					leaveUnconfirmed(stop)
-					continue
+				if !stopsTheRun(runErr) && errors.Join(restoreErr, departureErr, unownedErr, windowErr, releaseErr) == nil {
+					if canSetAside(headAfter) {
+						leaveUnconfirmed(stop)
+						continue
+					}
+					// Without a commit there is nothing to lose either. Several such tasks in a row are
+					// more likely the agent's own trouble than the tasks', so the run stops then.
+					if canLeave() && headAfter == worker.base && idleEnds+1 < maxIdleEnds {
+						leaveUnfinished(stop, terminalCorrectionErr)
+						continue
+					}
 				}
 				noteTaskStop(assigned, "loop stopped: "+stop)
 				ui.Failure("Task terminal correction stopped",
@@ -2367,6 +2394,7 @@ reviewAgain:
 				noChangeBase.checkout = nil // release per-path evidence once the host accepted it
 				noChangeBaselines[baselineKey] = noChangeBase
 				completedThisRun[assignedCompletion.Item.ID] = true
+				idleEnds = 0
 				if !noChangeAccepted {
 					if err := noChangeAuthority.RecordLoopCommit(repo, headAfter, assignedCompletion.Item.ID); err != nil {
 						return 1, err

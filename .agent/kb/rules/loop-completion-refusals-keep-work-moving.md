@@ -63,8 +63,9 @@ worker's last refused close with its reason (`terminalCorrectionStop`), never a 
 loop stop of a task writes its cause to that task's log.md (`noteTaskStop`).
 A task with its bound commit in its own private checkout but no confirmed completion is set aside:
 it stays in progress, never lands or closes, the tasks that wait for it do not start, and the run
-goes on to the others. Audit rework, a resumed final review, a fork and a task with no commit still
-stop the run.
+goes on to the others. A built-in worker that ends with no commit and no close leaves its task aside
+the same way, but the third such task in a row stops the run (`maxIdleEnds`): then the worker, not
+the task, is the likely cause. Audit rework, a resumed final review and a fork still stop the run.
 Release the snapshot only after host acceptance, retaining the separate review base.
 Park a repeated eligible refusal with an unanswered decision
 and continue the remaining queue. A blocked task is unfinished, including in the final verdict.
@@ -101,6 +102,9 @@ code. The check above pins the conservative recovery boundary; the tagged script
 also runs in `make check` and proves continuation and both terminal modes.
 
 ## Changelog
+- 2026-12-28 — a worker that ended with no commit and no close stopped the whole run; now it sets its
+  task aside, up to two in a row. Pinned by TestAgentThatDoesNothingLeavesOnlyItsTaskAside (task
+  2026-12-28-a-built-in-agent-that-ends-with-no-commit-and-no).
 - 2026-12-28 — a task whose commit was moved onto the project's new commit gets a new baseline
   (task 2026-12-28-decide-whether-the-loop-resumes-a-task-stranded).
 - 2026-12-28 — the owner chose to set an unconfirmed commit aside instead of stopping the run (task

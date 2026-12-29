@@ -148,7 +148,7 @@ func TestLoopCompletionMCPRepair(t *testing.T) {
 					}
 				}
 				if scenario == "two correction cap" || scenario == "unsupported session" {
-					// Keep exiting normally without a terminal action. Coop must stop after two
+					// Keep exiting normally without a terminal action. Coop must give up after two
 					// exact-session corrections instead of starting a fresh worker forever.
 				} else if noChange || scenario == "no change after refusal" {
 					noChange = true
@@ -227,7 +227,7 @@ func TestLoopCompletionMCPRepair(t *testing.T) {
 				if current, ok, err := tasks.CurrentTask(filepath.Join(repo, tasksRoot), id); err != nil || !ok || current.State != tasks.StateInProgress {
 					t.Fatalf("capped task was not preserved: %v, %v, %v", current, ok, err)
 				}
-				for _, want := range []string{"Task terminal correction stopped", "preserved in progress", "Task:", "coop tasks path " + id, "Continue:", "coop loop"} {
+				for _, want := range []string{"Set aside Decision", "stays in the task's private checkout", "Task:", "coop tasks path " + id, "Continue:", "coop loop"} {
 					if !strings.Contains(output, want) {
 						t.Fatalf("capped stop omitted %q: %s", want, output)
 					}
@@ -252,7 +252,7 @@ func TestLoopCompletionMCPRepair(t *testing.T) {
 					t.Fatalf("stop does not name its cause and the refused close %q: %s", cause+" "+refused, output)
 				}
 				log, err := os.ReadFile(filepath.Join(repo, tasksRoot, stateInProgress, id, "log.md"))
-				if err != nil || !strings.Contains(string(log), "\n- loop stopped: "+cause+" "+refused) {
+				if err != nil || !strings.Contains(string(log), "\n- loop set this task aside: The agent ended without a commit and without closing the task. "+cause+" "+refused) {
 					t.Fatalf("log.md does not record the stop: %s, %v", log, err)
 				}
 				return

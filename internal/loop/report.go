@@ -964,3 +964,15 @@ func resetClock(t time.Time) string {
 	}
 	return local.Format("15:04") + " " + zone
 }
+
+// printUnfinishedAttempt says that a built-in agent ended its task's attempt with no commit and no
+// close, on the terminal and in the task's log.md, and that the run goes on without the task.
+func printUnfinishedAttempt(assigned tasks.QueuedTask, title, cause, dir, continueCmd string, stop error) error {
+	summary := "The agent ended without a commit and without closing the task. " + cause
+	kept := "Its unfinished work stays in the task's private checkout."
+	noteTaskStop(assigned, fmt.Sprintf("loop set this task aside: %s\n%s\nCheckout: %s\nTo finish it, run %s.",
+		summary, kept, ui.SafeInline(dir), continueCmd))
+	ui.Alert("Set aside "+title, wrappedLoopText(summary, 6)+"\n"+kept, [2]string{"Task:", "coop tasks path " + assigned.Item.ID},
+		[2]string{"Checkout:", ui.SafeInline(dir)}, [2]string{"Continue:", continueCmd})
+	return ui.Reported(fmt.Errorf("task %s ended with no commit and no close: %w", assigned.Item.ID, stop))
+}

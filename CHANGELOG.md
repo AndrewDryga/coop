@@ -4,6 +4,7 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- **Lose one task, not the night.** When an agent ends without a commit and without closing its task, `coop loop` now sets that task aside, says why in its `log.md` and works on the others. It used to stop the whole run. Three such tasks in a row still stop it.
 - **Get a final review beside work that waits.** When another agent holds a task and one more waits for it or needs a host session, `coop loop` now still reviews what it finished before it stops. That review used to wait for the next run.
 - **Commit while `coop loop` works, also in the same file.** When you commit a file that the running task changed too, co:op now joins both changes in the task’s checkout and its agent checks the result. If you both changed the same lines, the agent sees both versions and resolves them. The task used to be set aside in every run.
 - **Follow a label over time in the Mac app.** The Tasks page now has two controls: one picks Board, Timeline or Screens, the other how tasks are grouped. With Timeline and Label each label is one row: a mark where each task finished, a bar for work in progress, one slot for what is queued, then who works on it, when it is expected to finish, its changes and its cost. Click a row to list its tasks. An arrow runs from the label that holds a blocker to the label that waits for it. The Timeline also groups by state and by fork.
