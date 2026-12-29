@@ -13,6 +13,7 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 
 	"github.com/AndrewDryga/coop/internal/safefile"
@@ -576,8 +577,6 @@ func newDecider(repo string, present map[string]bool, names *BuiltinNames) func(
 		chains[dirRel] = c
 		return c.policies, c.err
 	}
-	secret, allow := compileGlobs(secretname.SecretGlobs), compileGlobs(secretname.AllowGlobs)
-	template, hard := compileGlobs(secretname.TemplateGlobs), compileGlobs(secretname.HardGlobs)
 	// Worktrees and dependencies repeat basenames; built-in rules are path-independent.
 	if names == nil {
 		names = &BuiltinNames{}
@@ -593,8 +592,7 @@ func newDecider(repo string, present map[string]bool, names *BuiltinNames) func(
 		name := relSlash[strings.LastIndexByte(relSlash, '/')+1:]
 		hidden, known := builtin[name]
 		if !known {
-			lname := strings.ToLower(name)
-			hidden = secret.matches(lname) && !(allow.matches(lname) || template.matches(lname) && !hard.matches(lname))
+			hidden = BuiltinHidden(name)
 			builtin[name] = hidden
 		}
 		if hidden || builtinsOnly {
@@ -714,6 +712,22 @@ func (set globSet) matches(name string) bool {
 		}
 	}
 	return false
+}
+
+// builtinGlobs is secretname's four lists, compiled once per process.
+var builtinGlobs = sync.OnceValue(func() (g struct{ secret, allow, template, hard globSet }) {
+	g.secret, g.allow = compileGlobs(secretname.SecretGlobs), compileGlobs(secretname.AllowGlobs)
+	g.template, g.hard = compileGlobs(secretname.TemplateGlobs), compileGlobs(secretname.HardGlobs)
+	return g
+})
+
+// BuiltinHidden is secretname.Hidden for a caller that asks about every file of a repository.
+// secretname itself stays plain: its source is part of the filesystem helper's image, so a change
+// there makes every host build that image again.
+func BuiltinHidden(name string) bool {
+	g := builtinGlobs()
+	lname := strings.ToLower(name)
+	return g.secret.matches(lname) && !(g.allow.matches(lname) || g.template.matches(lname) && !g.hard.matches(lname))
 }
 
 // parentSlash is the directory holding a cleaned slash path, "" at the top.

@@ -769,6 +769,26 @@ func TestGlobSetMatchesFilepathMatch(t *testing.T) {
 	if matched < 1000 {
 		t.Fatalf("only %d matching names: the corpus no longer exercises the patterns", matched)
 	}
+	for _, name := range names {
+		if got, want := BuiltinHidden(name), secretname.Hidden(name); got != want {
+			t.Errorf("BuiltinHidden(%q) = %t, secretname.Hidden says %t", name, got, want)
+		}
+	}
+}
+
+// What a repository's own file names cost the two checks.
+func BenchmarkBuiltinHidden(b *testing.B) {
+	names := []string{"main.go", "index.test.tsx", "README.md", "package-lock.json", "server.key", ".env.example"}
+	for _, check := range []struct {
+		name   string
+		hidden func(string) bool
+	}{{"secretname", secretname.Hidden}, {"compiled", BuiltinHidden}} {
+		b.Run(check.name, func(b *testing.B) {
+			for i := range b.N {
+				check.hidden(names[i%len(names)])
+			}
+		})
+	}
 }
 
 // A folder counts as the home folder or above it only when it holds home: a folder beside home does

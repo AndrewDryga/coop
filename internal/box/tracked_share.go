@@ -329,7 +329,7 @@ func TrackedHiddenFiles(ctx context.Context, repo string) (files []HiddenFile, m
 	}
 	candidates := 0
 	for name := range strings.SplitSeq(out, "\x00") {
-		if !committed[name] || seen[name] || !secretname.Hidden(path.Base(name)) || !validTrackedShare(name) {
+		if !committed[name] || seen[name] || !shadowpath.BuiltinHidden(path.Base(name)) || !validTrackedShare(name) {
 			continue
 		}
 		if err := ctx.Err(); err != nil {
