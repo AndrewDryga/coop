@@ -74,6 +74,7 @@
 - **Keep a rebase you finished by hand.** When `coop fork merge` was killed during its rebase and you then rebased the fork yourself, the next merge could put the branch back and drop your conflict resolutions. It now merges your commits.
 - **Merge when Git LFS is set up only in the project.** After `git lfs install --local`, `coop fork merge` no longer calls unchanged LFS files uncommitted changes, and the merged ones arrive with their contents.
 - **Read a fork refusal without a long command in the sentence.** When a fork has changes that stop its rebase, checks or recovery, the message now puts the Git command to check it on its own line.
+- **Keep a review branch you committed to.** The box of a fork can no longer make your commits on `review/<name>` look like the fork's own, which let co:op move or delete that branch.
 - **Keep the pause between polls.** A worker keeps its normal pause between polls when a controller sends commands again that it already answered. Each one used to start the next poll at once.
 - **Keep seeing activity after a refused result.** A result that a controller refuses for good no longer stops the activity of every session on that worker. New results still go out before activity.
 - **Paste recovery commands safely.** When `coop loop` prints a Git command for a task's private checkout, the command now ignores hooks and programs that the box put into that checkout. co:op also needs you less often there: a file changed again after the task's commit no longer sets the task aside.

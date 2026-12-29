@@ -325,7 +325,9 @@ own after-teardown `validateRemoval` and treats teardown as best effort.
 anything, the parent's `review/<name>` branch included; rm, `--fresh` and merge pass the
 `forkspace.Pin` info they checked, and sessionsvc, which stages first itself, passes nil. The review
 branch stays when its commit is a person's: neither in the fork's object store nor in the parent's
-HEAD (`ReviewBranchHasOwnCommits`, asked before the stage). `gitFetchInto` refuses to move such a
+HEAD (`ReviewBranchHasOwnCommits`, asked before the stage). The fork's box writes that store, so a
+linked object file, or one whose contents do not hash to the commit's ID, does not count as the
+commit. `gitFetchInto` refuses to move such a
 branch, and creation refuses when one exists, because the clone would copy its commits. A `.git`
 that is a file holds no primary-snapshot receipt. On NFS,
 SMB and exFAT the no-replace rename answers EINVAL, ENOTSUP or ENOSYS, and staging falls back to a

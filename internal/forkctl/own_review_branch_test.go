@@ -1,6 +1,7 @@
 package forkctl
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -110,6 +111,69 @@ func TestForkThatBorrowsObjectsNeverTakesAPersonsReviewBranch(t *testing.T) {
 	}
 	if now := forkspace.GitOut(repo, "rev-parse", "refs/heads/review/api"); now != mine {
 		t.Fatalf("the person's branch moved to %s", now)
+	}
+}
+
+// Git takes any file at an object's path for the object, and follows a link there. A box that learned
+// the ID of a commit on a person's review branch must not make it look like one the fork made.
+func TestForkWithAPlantedObjectNeverTakesAPersonsReviewBranch(t *testing.T) {
+	object := func(dir, id string) string { return filepath.Join(dir, ".git", "objects", id[:2], id[2:]) }
+	for name, plant := range map[string]func(t *testing.T, repo, ws, mine string){
+		"a link to the project's object": func(t *testing.T, repo, ws, mine string) {
+			if err := os.Symlink(object(repo, mine), object(ws, mine)); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"another commit under its ID": func(t *testing.T, _, ws, mine string) {
+			data, err := os.ReadFile(object(ws, forkspace.GitOut(ws, "rev-parse", "HEAD")))
+			if err != nil {
+				t.Fatal(err)
+			}
+			writeFile(t, object(ws, mine), string(data))
+		},
+		"an empty file": func(t *testing.T, _, ws, mine string) { writeFile(t, object(ws, mine), "") },
+		"garbage":       func(t *testing.T, _, ws, mine string) { writeFile(t, object(ws, mine), "garbage") },
+		"a link to all of the project's objects": func(t *testing.T, repo, ws, _ string) {
+			objects := filepath.Join(ws, ".git", "objects")
+			if err := os.RemoveAll(objects); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(filepath.Join(repo, ".git", "objects"), objects); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"a folder": func(t *testing.T, _, ws, mine string) {
+			if err := os.Mkdir(object(ws, mine), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			repo := initRepo(t)
+			ws, err := forkspace.Setup(repo, "api")
+			if err != nil {
+				t.Fatal(err)
+			}
+			git(t, ws, "commit", "-q", "--allow-empty", "-m", "the fork's")
+			git(t, repo, "checkout", "-qb", "review/api")
+			git(t, repo, "commit", "-q", "--allow-empty", "-m", "mine")
+			mine := forkspace.GitOut(repo, "rev-parse", "HEAD")
+			git(t, repo, "checkout", "-q", "main")
+			if err := os.MkdirAll(filepath.Dir(object(ws, mine)), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			plant(t, repo, ws, mine)
+
+			if own, err := forkspace.ReviewBranchHasOwnCommits(t.Context(), repo, ws, mine); err != nil || !own {
+				t.Fatalf("a person's commit = own %v, %v", own, err)
+			}
+			if err := gitFetchInto(repo, ws, "api"); err == nil {
+				t.Fatal("the fetch moved a person's branch")
+			}
+			if now := forkspace.GitOut(repo, "rev-parse", "refs/heads/review/api"); now != mine {
+				t.Fatalf("the person's branch moved to %s", now)
+			}
+		})
 	}
 }
 

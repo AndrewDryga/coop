@@ -82,39 +82,48 @@ func ReviewBranchInUse(ctx context.Context, repo, ref string) (bool, error) {
 // neither the fork nor the checked out branch has exists only on that branch. ws is "" before the
 // fork is made, when nothing on the branch can be co:op's. A fork that borrows objects the project does
 // not borrow is no witness either: its box can point it at the project's own, which hold every commit.
+// Nor is one whose file for tip is a link, which can name the project's file, or holds something else.
 func ReviewBranchHasOwnCommits(ctx context.Context, repo, ws, tip string) (bool, error) {
 	if !ValidObjectID(tip) {
 		return false, errors.New("invalid review branch commit")
 	}
 	if ws != "" {
-		borrows, err := borrowsOtherObjects(repo, ws)
-		if err != nil {
-			return false, fmt.Errorf("check where the fork's objects are: %w", err)
-		}
-		if borrows {
-			ws = ""
+		holds, err := forkHoldsCommit(ctx, repo, ws, tip)
+		if err != nil || holds {
+			return false, err
 		}
 	}
-	for _, read := range []struct {
-		dir  string
-		args []string
-	}{
-		{ws, []string{"cat-file", "-e", tip}},
-		{repo, []string{"merge-base", "--is-ancestor", tip, "HEAD"}},
-	} {
-		if read.dir == "" {
-			continue
-		}
-		_, err := ObserveGit(ctx, read.dir, read.args...)
-		if err == nil {
-			return false, nil
-		}
-		var exit *exec.ExitError
-		if !errors.As(err, &exit) || exit.ExitCode() != 1 {
-			return false, fmt.Errorf("check who made the review branch's commits: %w", err)
-		}
+	_, err := ObserveGit(ctx, repo, "merge-base", "--is-ancestor", tip, "HEAD")
+	if err == nil {
+		return false, nil
+	}
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != 1 {
+		return false, fmt.Errorf("check who made the review branch's commits: %w", err)
 	}
 	return true, nil
+}
+
+// forkHoldsCommit reports whether the fork at ws has the commit tip in its own store. The fork's box
+// writes that store, so whatever cannot be read there, such as an empty file at the object's path, is
+// no witness, and no error either: the box could stop every review and removal of the fork with one.
+func forkHoldsCommit(ctx context.Context, repo, ws, tip string) (bool, error) {
+	// One refused here, such as a linked objects folder, is no witness for the same reason.
+	_, common, err := gitDirsOf(ws)
+	if err != nil {
+		return false, ctx.Err()
+	}
+	linked := func() bool {
+		info, err := os.Lstat(filepath.Join(common, "objects", tip[:2], tip[2:]))
+		return err == nil && !info.Mode().IsRegular() || err != nil && !errors.Is(err, os.ErrNotExist)
+	}
+	if borrows, err := borrowsOtherObjects(repo, ws); err != nil || borrows || linked() {
+		return false, ctx.Err()
+	}
+	// Not cat-file -e, which any file at the object's path satisfies: peeling hashes the object.
+	_, err = ObserveGit(ctx, ws, "rev-parse", "--verify", "--quiet", tip+"^{commit}")
+	// A running box can put a link there after the check above.
+	return err == nil && !linked(), ctx.Err()
 }
 
 // borrowsOtherObjects reports whether the fork at ws reads objects from a store that repo does not. Git
