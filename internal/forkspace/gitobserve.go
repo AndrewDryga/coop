@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -791,13 +792,29 @@ func IgnoredFolders(ctx context.Context, repo string, names []string) (map[strin
 	if err != nil {
 		return nil, err
 	}
-	for name := range ignored {
-		tracked, err := ObserveGit(ctx, repo, "ls-files", "--cached", "-z", "--", ":(literal,icase)"+name)
-		if err != nil {
-			return nil, err
+	delete(ignored, "")
+	tracked := func(names ...string) (bool, error) {
+		args := []string{"ls-files", "--cached", "-z", "--"}
+		for _, name := range names {
+			args = append(args, ":(literal,icase)"+name)
 		}
-		if len(tracked) != 0 {
-			delete(ignored, name)
+		found, err := ObserveGit(ctx, repo, args...)
+		return len(found) != 0, err
+	}
+	// Each call copies the index, so ask about many folders at once. Only an
+	// answer that some file is tracked needs one call for each folder.
+	for some := range slices.Chunk(slices.Sorted(maps.Keys(ignored)), 200) {
+		if found, err := tracked(some...); err != nil {
+			return nil, err
+		} else if !found {
+			continue
+		}
+		for _, name := range some {
+			if found, err := tracked(name); err != nil {
+				return nil, err
+			} else if found {
+				delete(ignored, name)
+			}
 		}
 	}
 	return ignored, nil
