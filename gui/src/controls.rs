@@ -1362,7 +1362,13 @@ impl ButtonSize {
     }
 
     fn face(self) -> Face {
-        Face { size: self, lead: None, chevron: false }
+        Face { size: self, lead: None, work: None, chevron: false }
+    }
+
+    /// The button with `work`'s motion before its label, for one that can still be pressed while
+    /// the work goes on: it opens the work's output. One that waits for the work is `busy`.
+    pub fn working(self, work: Glyph) -> Face {
+        Face { work: Some(work), ..self.face() }
     }
 
     /// The button with an icon before its label, colored by the caller.
@@ -1448,12 +1454,13 @@ impl ButtonSize {
     }
 }
 
-/// A button's face beyond its size: an icon before the label, and a chevron after it when the
-/// button opens a menu. Each kind of button keeps its colors; the icon is colored by the caller,
+/// A button's face beyond its size: an icon or a moving mark before the label, and a chevron after
+/// it when the button opens a menu. Each kind of button keeps its colors; the icon is colored by the caller,
 /// except in the disabled forms, which give it the disabled ink.
 pub struct Face {
     size: ButtonSize,
     lead: Option<gpui::Svg>,
+    work: Option<Glyph>,
     chevron: bool,
 }
 
@@ -1470,7 +1477,8 @@ impl Face {
 
     /// The icon, the label and the chevron, in that order. `ink` recolors the icon.
     fn dress(self, base: Stateful<Div>, label: impl IntoElement, ink: Option<gpui::Hsla>, chevron: gpui::Hsla) -> Stateful<Div> {
-        base.when(self.lead.is_some() || self.chevron, |d| d.gap(px(theme::SPACE_6)))
+        base.when(self.lead.is_some() || self.work.is_some() || self.chevron, |d| d.gap(px(theme::SPACE_6)))
+            .children(self.work.map(|work| crate::charts::working(work, theme::ICON_XS, theme::working())))
             .children(self.lead.map(|lead| match ink {
                 Some(ink) => lead.text_color(ink),
                 None => lead,

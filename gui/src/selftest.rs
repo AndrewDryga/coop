@@ -3600,6 +3600,63 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         s.toast = None;
         cx.notify();
     });
+    // A service's state shows once, as its mark: the address stands alone in the middle of the row.
+    let server = window
+        .update(cx, |s, _, cx| {
+            s.demo.update(|w| demo::serve(w, "atlas-api", None, true));
+            s.go(Page::Boxes, cx);
+            let w = s.shared().world.lock().unwrap();
+            w.boxes.iter().find(|b| b.group == "atlas-api" && b.is_dev_server()).map(|b| b.container.clone())
+        })
+        .ok()
+        .flatten()
+        .unwrap_or_default();
+    let (row, link) = (drawn_box(any, cx, &format!("box-false-{server}")).await, drawn_box(any, cx, &format!("port {server}")).await);
+    let middle = matches!((row, link), (Some(r), Some(l)) if (f32::from(r.center().y) - f32::from(l.center().y)).abs() <= 1.5);
+    check("a dev server's address stands alone in the middle of its row", middle);
+    // A stopped or starting project has one control in its header: only the row's gap, and the
+    // button's border, is before the button.
+    let _ = window.update(cx, |s, _, cx| {
+        s.demo.update(|w| demo::serve(w, "atlas-api", None, false));
+        cx.notify();
+    });
+    let start = drawn_box(any, cx, "start-services atlas-api").await;
+    let space = drawn_box(any, cx, "group space atlas-api").await;
+    let alone = |space: Option<gpui::Bounds<gpui::Pixels>>, button: Option<gpui::Bounds<gpui::Pixels>>| {
+        matches!((space, button), (Some(s), Some(b)) if f32::from(b.left()) - f32::from(s.right()) <= theme::SPACE_8 + 2.)
+    };
+    check("a stopped project's header shows its Start button alone", alone(space, start));
+    // With no container list nobody knows the state, and no button says so: the chip does.
+    let _ = crate::controls::take_place("services unknown atlas-api");
+    send(cx, vec![]);
+    let known = crate::controls::take_place("services unknown atlas-api").is_none();
+    let down = |cx: &mut gpui::AsyncApp, down: bool| {
+        let _ = window.update(cx, |s, _, cx| {
+            s.shared().world.lock().unwrap_or_else(|e| e.into_inner()).runtime_down = down;
+            cx.notify();
+        });
+    };
+    down(cx, true);
+    let unknown = drawn_box(any, cx, "services unknown atlas-api").await.is_some();
+    down(cx, false);
+    check("a project's header says Unknown while the containers cannot be read, and only then", known && unknown);
+    let dir = window
+        .update(cx, |s, _, _| views::preview::folder(&s.shared().world.lock().unwrap(), "atlas-api", None).unwrap_or_default())
+        .unwrap_or_default();
+    let starting = crate::ui::Console::staged(&start::console_label("atlas-api", None), &dir, &["Dev server"], None);
+    let _ = window.update(cx, |s, _, cx| {
+        s.consoles.push(starting.clone());
+        cx.notify();
+    });
+    let output = drawn_box(any, cx, "services output atlas-api").await;
+    let space = drawn_box(any, cx, "group space atlas-api").await;
+    press_drawn(cx, "services output atlas-api").await;
+    let opened = window.update(cx, |s, _, _| s.console.as_ref().is_some_and(|c| std::sync::Arc::ptr_eq(c, &starting))).unwrap_or(false);
+    check("a starting project's header shows the output's button alone, which opens the output", alone(space, output) && opened);
+    let _ = window.update(cx, |s, _, cx| {
+        s.remove_console(&starting);
+        cx.notify();
+    });
     // Rows and their buttons are pressed where they were last drawn, by name, so a layout change
     // never moves a press onto another control.
     let place = |cx: &mut gpui::AsyncApp, key: &str| {

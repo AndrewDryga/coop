@@ -1144,8 +1144,11 @@ A finished board card keeps the date and commit on their own line. Only unread s
 get a badge beside the labels. The Screens group and individual pictures keep their seen marks.
 
 In Boxes, `Columns::fixed_width` accounts for all eight gaps, the table
-border and row padding. A row with no role, badge or ports gives that space
-to the container name. Keep the metric widths shared with the header.
+border and row padding. A helper's row with no role or ports gives that space
+to the container name. Keep the metric widths shared with the header. A service's
+state shows once, as the mark before its name (`box_mark`), whose hover explains it
+(`state_words`). A project's header has no chip for a stopped or starting project: its
+button says it, with a moving mark (`ButtonSize::working`) while the services start.
 
 Only the persistent service has Compose checkout labels. In `publish`,
 resolve the checkout first, then match the files helper by its synthetic
@@ -1288,6 +1291,7 @@ live together in the options menu for leads and Codex helpers.
 
 ## Changelog
 - 2026-12-28 — choosing a project warms its Super Agent too (`warm_selected_agent`); a handoff opens a preview card in the conversation; the bar tooltip is `span_facts`; auxiliary changes go through `Live::update_aux`, and the Screens group reads `Board::pictured`.
+- 2026-12-28 — a service row's state is its mark alone; a project's header lost its Stopped and Starting chips.
 - 2026-12-28 — Traced grouped needs from the sample projects to Overview and
   checked how the window test opens a second project's approval.
 - 2026-12-27 — Traced the native README captures and the demo branch's editor action.

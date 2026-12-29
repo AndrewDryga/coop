@@ -119,37 +119,35 @@ enum Place {
     SubPart,
 }
 
-fn state_badge(key: &str, state: ServiceState) -> gpui::Stateful<Div> {
+/// A service state's word and the sentence that explains it.
+fn state_words(state: ServiceState) -> (&'static str, &'static str) {
     use ServiceState::*;
-    let (name, color, hint) = match state {
-        Healthy => ("Ready", theme::success(), "The container’s health check passed."),
-        Reachable => {
-            ("Ready", theme::success(), "All configured TCP ports accepted a connection on this Mac. Application health is unknown.")
-        }
-        Starting => ("Starting", theme::cyan(), "Waiting for the service to finish starting."),
-        Unhealthy => ("Unhealthy", theme::danger(), "The container failed its health check or is paused or restarting."),
-        Unreachable => ("Unhealthy", theme::danger(), "A published TCP port is unavailable on this Mac."),
-        Running => ("Running", theme::body(), "The container is running. Its health is unknown."),
-        Stopped => ("Stopped", theme::muted(), "The service is not running."),
-        Unknown => ("Unknown", theme::muted(), "Waiting for the container list."),
-    };
-    chip(name, color).id(SharedString::from(format!("health-{key}"))).tipped(hint)
+    match state {
+        Healthy => ("Ready", "The container’s health check passed."),
+        Reachable => ("Ready", "All configured TCP ports accepted a connection on this Mac. Application health is unknown."),
+        Starting => ("Starting", "Waiting for the service to finish starting."),
+        Unhealthy => ("Unhealthy", "The container failed its health check or is paused or restarting."),
+        Unreachable => ("Unhealthy", "A published TCP port is unavailable on this Mac."),
+        Running => ("Running", "The container is running. Its health is unknown."),
+        Stopped => ("Stopped", "The service is not running."),
+        Unknown => ("Unknown", "Waiting for the container list."),
+    }
 }
 
 /// A container's state by shape as well as color, with its word on hover: a dot while it runs, a
 /// check once its health check passes, a clock while it starts, an x when it fails, and a hollow
 /// ring when it is stopped or unknown. One meaning for boxes and services; high CPU stays on the
-/// CPU figure.
-fn box_mark(key: &str, state: ServiceState) -> gpui::Stateful<Div> {
+/// CPU figure. A service's row shows its state only here, so its hover also explains the word.
+fn box_mark(key: &str, state: ServiceState, service: bool) -> gpui::Stateful<Div> {
     use ServiceState::*;
     let dot = || div().size(px(theme::SPACE_6)).flex_none().rounded_full();
-    let (mark, word) = match state {
-        Running => (dot().bg(theme::success()).into_any_element(), "Running"),
-        Healthy | Reachable => (icon(Glyph::Passed, theme::ICON_XS, theme::success()).into_any_element(), "Ready"),
-        Starting => (charts::working(Glyph::Boxes, theme::ICON_XS, theme::working()).into_any_element(), "Starting"),
-        Unhealthy | Unreachable => (icon(Glyph::Failed, theme::ICON_XS, theme::danger()).into_any_element(), "Unhealthy"),
-        Stopped => (dot().border_1().border_color(theme::muted()).into_any_element(), "Stopped"),
-        Unknown => (dot().border_1().border_color(theme::muted()).into_any_element(), "Unknown"),
+    let mark = match state {
+        Running => dot().bg(theme::success()).into_any_element(),
+        Healthy | Reachable => icon(Glyph::Passed, theme::ICON_XS, theme::success()).into_any_element(),
+        Starting => charts::working(Glyph::Boxes, theme::ICON_XS, theme::working()).into_any_element(),
+        Unhealthy | Unreachable => icon(Glyph::Failed, theme::ICON_XS, theme::danger()).into_any_element(),
+        Stopped => dot().border_1().border_color(theme::muted()).into_any_element(),
+        Unknown => dot().border_1().border_color(theme::muted()).into_any_element(),
     };
     div()
         .id(SharedString::from(format!("box-mark-{key}")))
@@ -159,7 +157,12 @@ fn box_mark(key: &str, state: ServiceState) -> gpui::Stateful<Div> {
         .items_center()
         .justify_center()
         .child(mark)
-        .tipped(word)
+        .tipped(mark_says(state, service))
+}
+
+fn mark_says(state: ServiceState, service: bool) -> String {
+    let (word, why) = state_words(state);
+    if service { format!("{word}. {why}") } else { word.to_string() }
 }
 
 fn consumers(w: &World, owner: &str) -> Vec<String> {
@@ -255,7 +258,7 @@ fn row(cols: Columns, shell: &Shell, w: &World, b: &BoxStat, place: Place, cx: &
     };
     let state = if w.runtime_down { ServiceState::Unknown } else { b.service_state };
     // A box that is not a service is listed because it runs.
-    let mark = box_mark(&format!("{total}-{}", b.container), if service || w.runtime_down { state } else { ServiceState::Running });
+    let mark = box_mark(&format!("{total}-{}", b.container), if service || w.runtime_down { state } else { ServiceState::Running }, service);
     // A refresh can reorder rows between a press and its release. Keep focus and
     // the pending click with their container, distinguishing its total from its log.
     // The self-test presses a row where it was drawn, by the same name.
@@ -345,19 +348,14 @@ fn row(cols: Columns, shell: &Shell, w: &World, b: &BoxStat, place: Place, cx: &
                 .flex()
                 .flex_col()
                 .justify_center()
+                .gap(px(theme::SPACE_4))
                 .type_base()
                 .text_color(theme::body())
-                .when(service || !role.is_empty(), |d| {
-                    d.child(
-                        div().flex().items_center().gap(px(theme::SPACE_6))
-                            .when(!role.is_empty(), |d| d.child(div().min_w_0().clipped(role.to_owned())))
-                            .when(service, |d| d.child(state_badge(&b.container, state))),
-                    )
-                })
+                .when(!role.is_empty(), |d| d.child(div().min_w_0().clipped(role.to_owned())))
                 .when_some(b.ports.first(), |d, first| {
                     let project = w.project(&b.group).filter(|_| b.is_dev_server());
                     let first = PortLink::new(first, project);
-                    let link = action(SharedString::from(format!("port-{}-0", b.container)))
+                    let link = crate::controls::probe(action(SharedString::from(format!("port-{}-0", b.container))), || format!("port {}", b.container))
                         .min_w_0()
                         .font_family(MONO)
                         .type_xs()
@@ -895,35 +893,42 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
                     })),
             );
         }
-        header = header.child(div().flex_1());
+        header = header.child(crate::controls::probe(div().relative().flex_1(), || format!("group space {g}")));
         if let Some(p) = project {
             let active = shell.active_console(&crate::start::console_label(&name, None), &p.path);
             // Start services' review, while coop reads it or the panel beside the page asks.
             let reviewing = shell.start_review.as_ref().filter(|s| s.project == name && s.fork.is_none() && s.done().is_none());
             // A terminal may be preparing the launch before the runtime has its first row.
             let missing = (p.dev_server && !server_running) || (!p.dev_server && p.compose && stop.is_none());
-            if missing {
-                let state = if active.is_some() || reviewing.is_some() {
-                    ServiceState::Starting
-                } else if w.runtime_down
+            // The button beside it says the rest: a Start button that nothing runs, the output's
+            // moving mark that the services are starting.
+            let unknown = missing
+                && active.is_none()
+                && reviewing.is_none()
+                && (w.runtime_down
                     || (!w.demo && !w.boxes_loaded)
                     || p.status_problems.iter().any(|s| s.starts_with("containers:"))
                     || shell.scope.run.is_some()
-                    || w.runs.iter().any(|r| r.project == name && r.name == "Dev server")
-                {
-                    ServiceState::Unknown
-                } else {
-                    ServiceState::Stopped
-                };
-                header = header.child(state_badge(&format!("project-{gi}"), state));
+                    || w.runs.iter().any(|r| r.project == name && r.name == "Dev server"));
+            if unknown {
+                let (word, why) = state_words(ServiceState::Unknown);
+                let place = format!("services unknown {name}");
+                header = header.child(crate::controls::probe(chip(word, theme::muted()).id(("services-unknown", gi)).tipped(why), || place));
             }
             if reviewing.is_some_and(|s| s.review().working == Some(crate::start::READING)) {
                 header = header.child(ButtonSize::SMALL.busy(SharedString::from(format!("up-{gi}")), "Reading…"));
             } else if let Some(console) = active {
-                header = header.child(
-                    ButtonSize::SMALL.button(SharedString::from(format!("services-terminal-{gi}")), "Show the output", false)
-                        .on_click(cx.listener(move |this, _, _, cx| this.show_console(console.clone(), cx))),
-                );
+                let id = SharedString::from(format!("services-terminal-{gi}"));
+                let (button, says) = if missing {
+                    (ButtonSize::SMALL.working(Glyph::Boxes).button(id, "Show the output", false), "The services are starting. Shows what they print.")
+                } else {
+                    (ButtonSize::SMALL.button(id, "Show the output", false), "Shows what the services print.")
+                };
+                let place = format!("services output {name}");
+                header = header.child(crate::controls::probe(
+                    button.tipped(says).on_click(cx.listener(move |this, _, _, cx| this.show_console(console.clone(), cx))),
+                    || place,
+                ));
             } else if let Some(action) = start_action(p, server_running, stop.is_some()) {
                 let (label, hint) = if action == ServiceAction::Serve {
                     ("Start dev server", "Starts this project’s dev server and its dependencies in the console.")
@@ -931,11 +936,13 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
                     ("Start services", "Starts this project’s services and its automatic dependencies.")
                 };
                 let (project, dir) = (name.clone(), p.path.clone());
-                header = header.child(
+                let place = format!("start-services {name}");
+                header = header.child(crate::controls::probe(
                     ButtonSize::SMALL.button(SharedString::from(format!("up-{gi}")), label, false)
                         .tipped(hint)
                         .on_click(cx.listener(move |this, _, _, cx| this.services(&project, &dir, action, cx))),
-                );
+                    || place,
+                ));
             }
         }
         if let Some(dir) = stop.filter(|_| !related) {
@@ -1131,6 +1138,19 @@ impl Shell {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A service's row shows its state only as the mark, so the mark's hover has both the word and
+    /// its explanation; a box's mark keeps the word alone.
+    #[test]
+    fn a_services_mark_explains_its_state() {
+        use ServiceState::*;
+        let says = [Healthy, Reachable, Starting, Unhealthy, Unreachable, Running, Stopped, Unknown].map(|s| mark_says(s, true));
+        assert_eq!(says[0], "Ready. The container’s health check passed.");
+        assert_eq!(says[1], "Ready. All configured TCP ports accepted a connection on this Mac. Application health is unknown.");
+        assert_eq!(says[4], "Unhealthy. A published TCP port is unavailable on this Mac.");
+        assert_eq!(says.iter().collect::<std::collections::HashSet<_>>().len(), says.len(), "each state keeps its own sentence");
+        assert_eq!(mark_says(Running, false), "Running");
+    }
 
     #[test]
     fn widening_the_window_never_takes_space_from_container_names() {

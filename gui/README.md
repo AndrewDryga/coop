@@ -1326,8 +1326,8 @@ does not name it back is not read, nor is one whose object or ref store links el
   **Stop services** runs `coop down` for persistent services and keeps their volumes.
 - **Boxes** shows which projects depend on a server and when an idle Super Agent is due
   to stop. **Ready** means a passing runtime health check or, for a dev server without one,
-  that all its verified local TCP ports accepted connections. Hover the status to tell which.
-  With no reliable readiness signal the row says **Running**.
+  that all its verified local TCP ports accepted connections. Hover the mark at the start of its row
+  to tell which. With no reliable readiness signal it says **Running**.
 - **Background work** sits at the right end of the window's bottom bar. Work the app starts by
   itself or that asks nothing (box builds, a start of services or a preview after its review, a
   first loop's build, setup's builds and its Fetch the full history, a push, sign, merge or checks)
