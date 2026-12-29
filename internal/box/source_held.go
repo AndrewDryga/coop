@@ -131,6 +131,10 @@ func (e *sourceEdits) holdFiles(ctx context.Context, names []string, result sour
 	}
 	budget := int64(sourceFileBudget)
 	for _, name := range result.Unsupported {
+		if reason := result.Refused[name]; reason != "" {
+			e.held.set(name, reason)
+			continue
+		}
 		reason := ""
 		for _, root := range e.roots {
 			reason = cmp.Or(reason, unsupportedReason(root, name))

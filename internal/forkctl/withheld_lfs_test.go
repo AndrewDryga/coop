@@ -108,8 +108,20 @@ func TestLandedPointerWithSizeZeroGivesNoPayload(t *testing.T) {
 	git(t, ws, "add", "leak.bin")
 	git(t, ws, "commit", "-qm", "leak")
 	c := &Control{cfg: &config.Config{}}
+	// While the project has the payload, such a pointer does not land at all: Git LFS would delete it.
+	if landed, err := mergeOneForTest(t, c, repo, "", "art", false); err == nil || landed || !strings.Contains(err.Error(), "size does not match") {
+		t.Fatalf("merge into a project that has the payload = %v, %v", landed, err)
+	}
+	_, object := lfsPointer("not the fork's to read")
+	away := filepath.Join(t.TempDir(), "payload")
+	if err := os.Rename(filepath.Join(repo, object), away); err != nil {
+		t.Fatal(err)
+	}
 	if landed, err := mergeOneForTest(t, c, repo, "", "art", false); err != nil || !landed {
 		t.Fatalf("merge = %v, %v", landed, err)
+	}
+	if err := os.Rename(away, filepath.Join(repo, object)); err != nil {
+		t.Fatal(err)
 	}
 	// The next land names the hash with its size, and its project already has a commit that names it.
 	writeTaskFile(t, filepath.Join(ws, "leak.bin"), real)
@@ -457,4 +469,69 @@ func TestInterruptedMergeLeavesWithheldPointers(t *testing.T) {
 	if refusal := interruptedCheckoutRefusal(repo); refusal != nil {
 		t.Fatalf("still refused:\n%s", refusal.Error())
 	}
+}
+
+// Git LFS deletes the project's payload at a checkout of a pointer to it with a wrong size. A fork that commits
+// one is not merged and gets no review branch in the project, also when a later commit replaces the file.
+func TestForkPointerWithAWrongSizeNeverReachesTheProject(t *testing.T) {
+	kept, object := lfsrepo.Pointer(lfsrepo.Kept)
+	wrong := kept[:strings.LastIndex(kept, "size ")] + "size 99\n"
+	refused := func(t *testing.T, repo, head string, err error) {
+		t.Helper()
+		if err == nil || !strings.Contains(err.Error(), `"wrong.bin"`) || !strings.Contains(err.Error(), "size does not match") {
+			t.Errorf("err = %v", err)
+		}
+		if got := forkspace.GitOut(repo, "rev-parse", "HEAD"); got != head {
+			t.Errorf("the project moved to %s", got)
+		}
+		wantLFSFiles(t, repo, map[string]string{object: lfsrepo.Kept})
+	}
+	commit := func(t *testing.T, ws string) {
+		t.Helper()
+		writeTaskFile(t, filepath.Join(ws, "wrong.bin"), wrong)
+		git(t, ws, "add", "wrong.bin")
+		git(t, ws, "commit", "-qm", "wrong")
+		writeTaskFile(t, filepath.Join(ws, "wrong.bin"), "replaced\n")
+		git(t, ws, "add", "wrong.bin")
+		git(t, ws, "commit", "-qm", "replaced")
+	}
+	t.Run("shared", func(t *testing.T) {
+		repo := initRepo(t)
+		lfsrepo.CommitWithheld(t, repo)
+		ws, err := forkspace.Setup(repo, "art")
+		if err != nil {
+			t.Fatal(err)
+		}
+		commit(t, ws)
+		head := forkspace.GitOut(repo, "rev-parse", "HEAD")
+		refused(t, repo, head, gitFetchInto(repo, ws, "art"))
+		if tip := forkspace.GitOut(repo, "rev-parse", "--verify", "--quiet", "refs/heads/review/art"); tip != "" {
+			t.Errorf("the project has the review branch at %s", tip)
+		}
+		landed, err := mergeOneForTest(t, &Control{cfg: &config.Config{}}, repo, "", "art", false)
+		if landed {
+			t.Error("the fork landed")
+		}
+		refused(t, repo, head, err)
+		// The last step of a merge asks again.
+		git(t, repo, "fetch", "-q", ws, "art")
+		sparse, err := forkspace.ReadSparseCheckout(t.Context(), repo)
+		if err != nil {
+			t.Fatal(err)
+		}
+		refused(t, repo, head, fastForward(repo, ws, "art", head, forkspace.GitOut(ws, "rev-parse", "HEAD"), sparse))
+	})
+	t.Run("isolated", func(t *testing.T) {
+		repo := initRepo(t)
+		lfsrepo.CommitWithheld(t, repo)
+		repo, ws, _, c := isolatedTestForkFromRepo(t, repo)
+		commit(t, ws)
+		head := forkspace.GitOut(repo, "rev-parse", "HEAD")
+		result, err := c.mergeOne(repo, gatePlan{}, "isolated", false)
+		defer result.approval.close()
+		if result.landed {
+			t.Error("the fork landed")
+		}
+		refused(t, repo, head, err)
+	})
 }

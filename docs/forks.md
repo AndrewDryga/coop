@@ -799,6 +799,11 @@ made meanwhile keeps its pointers.
 co:op recognizes such a file only where your project's current commit or index has the pointer. If you
 copy the filled file to another name and don't commit the copy, boxes get the copy with its contents.
 
+When a checkout meets a pointer with the right hash and a wrong size, Git LFS deletes the contents from your
+project's storage. If your project has the contents, co:op therefore keeps such a pointer out: a file edit
+stays in the box, and a commit or merge stops with the file's name. A fork's commits that you push and pull
+yourself are not checked.
+
 ### Merge into a sparse checkout
 
 If your project uses `git sparse-checkout`, a merge writes only the files your selection includes and

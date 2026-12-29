@@ -42,6 +42,10 @@ func gitFetchInto(repo, ws, name string) error {
 	if current, err := reviewForkTip(ws, name); err != nil || current != tip {
 		return errors.Join(fmt.Errorf("fork %s changed while fetching it", name), err)
 	}
+	// A checkout of the review branch would do the same as one of the project's own.
+	if err := forkspace.CheckLFSSizes(ctx, repo, tip); err != nil {
+		return err
+	}
 	if busy, err := forkspace.ReviewBranchInUse(ctx, repo, ref); err != nil {
 		return err
 	} else if busy {

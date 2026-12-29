@@ -81,7 +81,14 @@ func PublishChangedLFS(ctx context.Context, source, repository, tree string, nam
 	defer root.Close()
 	from := newLFSSources([]LFSSource{OwnLFS(source)})
 	defer from.close()
+	sizes, err := openLFSSizes(ctx, repository)
+	if err != nil {
+		return err
+	}
 	return visitSelectedLFSPointers(ctx, source, tree, names, func(p LFSPointer) error {
+		if err := sizes.check(ctx, p.Path, p.OID, p.Size); err != nil {
+			return err
+		}
 		_, err := ensureLFSObject(ctx, root, p, from)
 		return err
 	})
@@ -110,8 +117,15 @@ func CopyLandedLFS(ctx context.Context, source, repository, history, from, to st
 			_ = store.root.Close()
 		}
 	}()
+	sizes, err := openLFSSizes(ctx, repository)
+	if err != nil {
+		return "", err
+	}
 	brought, absent := map[string]bool{}, map[string]int64{}
 	if err := visitLandedLFSPointers(ctx, history, from, to, func(pointer LFSPointer) error {
+		if err := sizes.check(ctx, pointer.Path, pointer.OID, pointer.Size); err != nil {
+			return err
+		}
 		held := heldLFSStore(payloads, pointer)
 		if held < 0 {
 			absent[pointer.OID] = pointer.Size
@@ -139,8 +153,15 @@ func WithholdAbsentLFS(ctx context.Context, source, project, from, to string) er
 		return err
 	}
 	defer closeLFSStores(payloads)
+	sizes, err := openLFSSizes(ctx, project)
+	if err != nil {
+		return err
+	}
 	whole, absent := map[string]bool{}, map[string]int64{}
 	if err := visitLandedLFSPointers(ctx, source, from, to, func(pointer LFSPointer) error {
+		if err := sizes.check(ctx, pointer.Path, pointer.OID, pointer.Size); err != nil {
+			return err
+		}
 		if !whole[pointer.OID] {
 			if _, whole[pointer.OID] = lfsStoreWith(ctx, payloads, pointer); !whole[pointer.OID] {
 				absent[pointer.OID] = pointer.Size

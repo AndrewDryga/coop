@@ -217,15 +217,17 @@ func RecordForkPointers(ctx context.Context, repo, name, onto string) error {
 // mayHoldLFS reports whether the project has a payload to give. Most have none, and then no fork is read.
 func mayHoldLFS(repository string) bool {
 	_, common, err := gitDirsOf(repository)
-	return err == nil && slices.ContainsFunc(givenLFSFolders(common), func(folder string) bool {
-		objects, err := os.Open(filepath.Join(folder, "objects"))
-		if err != nil {
-			return !errors.Is(err, os.ErrNotExist)
-		}
-		defer objects.Close()
-		names, err := objects.Readdirnames(1)
-		return len(names) > 0 || !errors.Is(err, io.EOF)
-	})
+	return err == nil && slices.ContainsFunc(givenLFSFolders(common), holdsLFSObjects)
+}
+
+func holdsLFSObjects(folder string) bool {
+	objects, err := os.Open(filepath.Join(folder, "objects"))
+	if err != nil {
+		return !errors.Is(err, os.ErrNotExist)
+	}
+	defer objects.Close()
+	names, err := objects.Readdirnames(1)
+	return len(names) > 0 || !errors.Is(err, io.EOF)
 }
 
 // projectFolders is the checkouts whose forks can bring commits to repository: its own folder, the main

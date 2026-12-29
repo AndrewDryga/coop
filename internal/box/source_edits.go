@@ -887,6 +887,8 @@ type sourceChanges struct {
 	// Unlisted are unsupported while the record of withheld Git LFS files cannot be read, so they get
 	// another try without a change.
 	Unlisted []string
+	// Refused is why a file that is also unsupported must not reach the project, by name.
+	Refused map[string]string
 }
 
 // Reconcile a set of independent editor saves. A checkout or staging
@@ -1018,6 +1020,16 @@ func (e *sourceEdits) reconcileAt(ctx context.Context, names []string, observed 
 			result.Conflicts = append(result.Conflicts, name)
 			continue
 		}
+		var wrongSize *forkspace.LFSSizeError
+		if errors.As(err, &wrongSize) {
+			result.Private = append(result.Private, name)
+			result.Unsupported = append(result.Unsupported, name)
+			if result.Refused == nil {
+				result.Refused = map[string]string{}
+			}
+			result.Refused[name] = wrongSize.Reason()
+			continue
+		}
 		if errors.Is(err, forkspace.ErrWithheldLFSUnreadable) {
 			result.Private = append(result.Private, name)
 			result.Unsupported = append(result.Unsupported, name)
@@ -1066,7 +1078,7 @@ func (e *sourceEdits) saveBoxPointers(ctx context.Context, names []string) {
 			continue
 		}
 		file, ok := readSource(e.roots[1], name)
-		if save := (forkspace.LFSSave{Start: file.data, Sum: file.sha256}); ok && file.exists && e.Common[e.sharedName(name)].Sum != file.sha256 && save.Names() {
+		if save := (forkspace.LFSSave{Path: name, Start: file.data, Sum: file.sha256}); ok && file.exists && e.Common[e.sharedName(name)].Sum != file.sha256 && save.Names() {
 			saves = append(saves, save)
 		}
 	}
@@ -1216,7 +1228,7 @@ func (e *sourceEdits) transfer(ctx context.Context, dst int, name string, from, 
 				return nil
 			}
 			if dst == 0 {
-				if err := e.saveFromBox(ctx, staged, temporary, from.sha256); err != nil {
+				if err := e.saveFromBox(ctx, staged, temporary, name, from.sha256); err != nil {
 					return err
 				}
 			}
@@ -1247,8 +1259,8 @@ func (e *sourceEdits) transfer(ctx context.Context, dst int, name string, from, 
 }
 
 // saveFromBox tells the record what the box puts into the project, before it is there.
-func (e *sourceEdits) saveFromBox(ctx context.Context, dir *os.File, name, sum string) error {
-	file, err := safefile.OpenRegular(dir, name)
+func (e *sourceEdits) saveFromBox(ctx context.Context, dir *os.File, staged, name, sum string) error {
+	file, err := safefile.OpenRegular(dir, staged)
 	if err != nil {
 		return err
 	}
@@ -1257,7 +1269,7 @@ func (e *sourceEdits) saveFromBox(ctx context.Context, dir *os.File, name, sum s
 	if err != nil {
 		return err
 	}
-	return e.withheld.Save(ctx, e.roots[1].Name(), forkspace.LFSSave{Start: start, Sum: sum})
+	return e.withheld.Save(ctx, e.roots[1].Name(), forkspace.LFSSave{Path: name, Start: start, Sum: sum})
 }
 
 func holdsFolder(root *os.File, name string) bool {

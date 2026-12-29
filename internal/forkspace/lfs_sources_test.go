@@ -36,6 +36,7 @@ var lfsStoreReaders = map[string]struct {
 	"lfs_withheld.go:Save":                                                  {1, "Only asks what the box's own copy holds."},
 	"lfs_fork_pointers.go:listForkPointers":                                 {1, "Only asks what the fork holds."},
 	"lfs_storage.go:givenLFSFolders":                                        {1, "The folders of the project's stores. The callers only ask whether they hold anything."},
+	"lfs_sizes.go:check":                                                    {1, "Only asks for the size of a payload."},
 	"lfs_withheld.go:waitsLocked":                                           {1, "Only asks whether the project holds a payload."},
 	"lfs.go:fillNewFork":                                                    {1, "Writes the fork's store. The project's payloads come from the gate."},
 	"lfs.go:DehydrateLFSFiles":                                              {1, "Writes the project's store."},

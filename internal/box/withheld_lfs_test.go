@@ -752,3 +752,138 @@ func TestCopyGetsNoWithheldPayloadFromASubmodule(t *testing.T) {
 		}
 	}
 }
+
+// wrongSize is the pointer to the payload of the project's kept.bin with a size that it does not have.
+func wrongSize() string {
+	kept, _ := lfsrepo.Pointer(lfsrepo.Kept)
+	return kept[:strings.LastIndex(kept, "size ")] + "size 99\n"
+}
+
+// Git LFS deletes the project's payload when a checkout meets a pointer to it with a wrong size. Such a pointer
+// stays with the box by every way into the project, and the reason names the file.
+func TestPointerWithAWrongSizeStaysInTheBox(t *testing.T) {
+	_, object := lfsrepo.Pointer(lfsrepo.Kept)
+	stored := func(t *testing.T, host string) {
+		t.Helper()
+		assertSource(t, host, object, lfsrepo.Kept)
+	}
+	t.Run("live sync", func(t *testing.T) {
+		host, work, stage, _ := sourcePair(t)
+		lfsrepo.CommitWithheld(t, host)
+		e := seedSourcePair(t, host, work, stage)
+		e.editor = true
+		unknown, _ := lfsrepo.Pointer("a picture that the project does not have")
+		leak, _ := lfsrepo.Pointer(lfsrepo.Secret)
+		putHostFile(t, work, "wrong.bin", wrongSize(), 0o644)
+		putHostFile(t, work, "crlf.bin", strings.ReplaceAll(wrongSize(), "\n", "\r\n"), 0o644)
+		putHostFile(t, work, "unknown.bin", unknown, 0o644)
+		putHostFile(t, work, "right.bin", leak, 0o644)
+		putHostFile(t, work, "source", "the agent's edit", 0o644)
+		names := []string{"crlf.bin", "right.bin", "source", "unknown.bin", "wrong.bin"}
+		result, err := e.reconcile(t.Context(), names)
+		if err != nil || strings.Join(result.Sent, " ") != "right.bin source unknown.bin" || strings.Join(result.Unsupported, " ") != "crlf.bin wrong.bin" {
+			t.Fatalf("%+v %v", result, err)
+		}
+		e.holdFiles(t.Context(), names, result, true)
+		for _, name := range []string{"crlf.bin", "wrong.bin"} {
+			assertSource(t, host, name, "")
+			if reason := e.held.files[name]; !strings.Contains(reason, "size does not match") {
+				t.Errorf("%s is held: %q", name, reason)
+			}
+		}
+		if len(e.held.files) != 2 {
+			t.Errorf("held: %v", e.held.files)
+		}
+		// The box writes the right size.
+		kept, _ := lfsrepo.Pointer(lfsrepo.Kept)
+		putHostFile(t, work, "wrong.bin", kept, 0o644)
+		result, err = e.reconcile(t.Context(), []string{"wrong.bin"})
+		if err != nil || len(result.Sent) != 1 {
+			t.Fatalf("%+v %v", result, err)
+		}
+		e.holdFiles(t.Context(), []string{"wrong.bin"}, result, false)
+		if e.held.files["wrong.bin"] != "" {
+			t.Errorf("still held: %v", e.held.files)
+		}
+		stored(t, host)
+	})
+	open := func(t *testing.T, kind string) (string, *GateCheckout) {
+		t.Helper()
+		spec, _, server := localCheckoutFixture(t)
+		host, cfg := spec.Repo, &config.Config{ConfigDir: t.TempDir(), LocalDir: t.TempDir()}
+		putHostFile(t, host, ".gitattributes", lfsrepo.Attributes, 0o644)
+		putHostFile(t, host, object, lfsrepo.Kept, 0o644)
+		localFixtureGit(t, host, "add", ".gitattributes")
+		localFixtureGit(t, host, "commit", "-qm", "attributes", "--only", ".gitattributes")
+		var g *GateCheckout
+		var err error
+		if kind == "task" {
+			g, _, err = OpenLocalWorker(cfg, runtime.Runtime{}, spec, localFixtureGit(t, host, "rev-parse", "HEAD"), server.root)
+		} else {
+			spec = RunSpec{Ctx: t.Context(), Repo: host, ActivityRepo: host, ActivityKind: forkspace.ExecutionInteractive}
+			g, _, _, err = OpenSessionCheckout(cfg, runtime.Runtime{}, spec, SessionCheckpoint{})
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { g.Close() })
+		return host, g
+	}
+	for _, kind := range []string{"task", "session", "session, replaced later", "staged"} {
+		t.Run(kind, func(t *testing.T) {
+			kind, replaced := strings.CutSuffix(kind, ", replaced later")
+			host, g := open(t, kind)
+			head := localFixtureGit(t, host, "rev-parse", "HEAD")
+			putHostFile(t, g.Dir(), "wrong.bin", wrongSize(), 0o644)
+			blob := localFixtureGit(t, g.Dir(), "hash-object", "-w", "--no-filters", "wrong.bin")
+			localFixtureGit(t, g.Dir(), "update-index", "--add", "--cacheinfo", "100644,"+blob+",wrong.bin")
+			if kind != "staged" {
+				localFixtureGit(t, g.Dir(), "commit", "-qm", "wrong", "--only", "wrong.bin")
+			}
+			if replaced {
+				putHostFile(t, g.Dir(), "wrong.bin", "another picture", 0o644)
+				localFixtureGit(t, g.Dir(), "commit", "-qm", "replaced", "--only", "wrong.bin")
+			}
+			var err error
+			switch kind {
+			case "task":
+				err = g.PublishLocalWorker(t.Context(), localFixtureGit(t, g.Dir(), "rev-parse", "HEAD"))
+			case "session":
+				err = g.PublishSession(t.Context())
+			case "staged":
+				putHostFile(t, g.Dir(), "wrong.bin", "another picture", 0o644)
+				err = g.PublishSession(t.Context())
+			}
+			if err == nil || !strings.Contains(err.Error(), `"wrong.bin"`) || !strings.Contains(err.Error(), "size does not match") {
+				t.Errorf("publish = %v", err)
+			}
+			if got := localFixtureGit(t, host, "rev-parse", "HEAD"); got != head {
+				t.Errorf("the project's branch moved to %s", got)
+			}
+			if staged := localFixtureGit(t, host, "ls-files", "--", "wrong.bin"); staged != "" {
+				t.Errorf("the project's index has %q", staged)
+			}
+			if data, _ := os.ReadFile(filepath.Join(host, "wrong.bin")); string(data) == wrongSize() {
+				t.Error("the project's folder has the pointer")
+			}
+			stored(t, host)
+		})
+	}
+	t.Run("approved", func(t *testing.T) {
+		repo, start := hostFilesFixture(t)
+		t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+		t.Setenv("GIT_CONFIG_SYSTEM", os.DevNull)
+		if err := os.RemoveAll(filepath.Join(repo, ".git")); err != nil {
+			t.Fatal(err)
+		}
+		localFixtureGit(t, repo, "init", "-q")
+		putHostFile(t, repo, object, lfsrepo.Kept, 0o644)
+		box := start()
+		const name = ".claude/hooks/new.sh"
+		putHostFile(t, box.Source(), name, wrongSize(), 0o755)
+		if result, err := hostFileReview(t, repo).Publish(t.Context()); err == nil || !strings.Contains(err.Error(), name) || !strings.Contains(err.Error(), "size does not match") {
+			t.Fatalf("%+v %v", result, err)
+		}
+		assertSource(t, repo, name, "")
+	})
+}

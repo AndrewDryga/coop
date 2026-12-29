@@ -395,8 +395,9 @@ func (f *WithheldFiles) SettleIndex(ctx context.Context, dst string, names []str
 	return nil
 }
 
-// LFSSave is a file that a box saved: its first bytes, at most LFSPointerLimit, and the hash of it all.
+// LFSSave is a file that a box saved: its name, its first bytes, at most LFSPointerLimit, and the hash of it all.
 type LFSSave struct {
+	Path  string
 	Start []byte
 	Sum   string
 }
@@ -411,12 +412,14 @@ func (s LFSSave) Names() bool { return looksLikeLFSPointer(s.Start) }
 
 // Save puts on record what a box saved as plain files, before they reach the project. The person can commit
 // such a pointer, and no land would see that the box named a payload it did not have. The box's private copy
-// is at source. A file that is itself a listed payload shows that the box has it.
+// is at source. A file that is itself a listed payload shows that the box has it. A pointer with a
+// wrong size is an LFSSizeError, and must not reach the project.
 func (w *WithheldLFS) Save(ctx context.Context, source string, saves ...LFSSave) error {
 	listed, unread := w.current()
 	brought, absent := map[string]bool{}, map[string]int64{}
 	var stores []landedLFS
 	defer func() { closeLFSStores(stores) }()
+	var sizes lfsSizes
 	for _, save := range saves {
 		if w == nil {
 			return nil
@@ -426,6 +429,17 @@ func (w *WithheldLFS) Save(ctx context.Context, source string, saves ...LFSSave)
 				brought[save.Sum] = true
 			}
 			continue
+		}
+		if oid, size, ok := namedLFSSize(save.Start); ok {
+			if sizes.folders == nil {
+				var err error
+				if sizes, err = openLFSSizes(ctx, w.repository); err != nil {
+					return err
+				}
+			}
+			if err := sizes.check(ctx, save.Path, oid, size); err != nil {
+				return err
+			}
 		}
 		if unread != nil {
 			return unread
@@ -496,13 +510,13 @@ func (w *WithheldLFS) SaveStaged(ctx context.Context, source, before, after stri
 	}
 	defer blobs.close()
 	var saves []LFSSave
-	if err := VisitTreeDelta(ctx, source, before, after, func(header, _ string) error {
+	if err := VisitTreeDelta(ctx, source, before, after, func(header, name string) error {
 		fields := strings.Fields(header)
 		if len(fields) != 5 || fields[1] != "100644" && fields[1] != "100755" {
 			return nil
 		}
 		data, _, err := blobs.pointerCandidate(fields[3])
-		if save := (LFSSave{Start: data[:min(len(data), LFSPointerLimit)]}); err == nil && save.Names() {
+		if save := (LFSSave{Path: name, Start: data[:min(len(data), LFSPointerLimit)]}); err == nil && save.Names() {
 			saves = append(saves, save)
 		}
 		return err

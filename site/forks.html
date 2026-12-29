@@ -876,6 +876,10 @@ commits of that fork named. A running session gets the files that waited without
 made meanwhile keeps its pointers.</p>
 <p>co:op recognizes such a file only where your project&#39;s current commit or index has the pointer. If you
 copy the filled file to another name and don&#39;t commit the copy, boxes get the copy with its contents.</p>
+<p>When a checkout meets a pointer with the right hash and a wrong size, Git LFS deletes the contents from your
+project&#39;s storage. If your project has the contents, co:op therefore keeps such a pointer out: a file edit
+stays in the box, and a commit or merge stops with the file&#39;s name. A fork&#39;s commits that you push and pull
+yourself are not checked.</p>
 <h3 id="merge-into-a-sparse-checkout">Merge into a sparse checkout</h3>
 <p>If your project uses <code>git sparse-checkout</code>, a merge writes only the files your selection includes and
 names the changed files it left out. The commits hold them all. <code>coop fork review</code>, your checks and
