@@ -3720,13 +3720,13 @@ fn task_page(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option<gpui::
     });
     let files: Vec<_> = files.collect();
     let doc = Doc::of_task(shell, project, id, shown.file()).page().within(&docs.folder, &checkout.path);
-    let log = if docs.log_text.trim().is_empty() { docs.log.join("\n\n") } else { docs.log_text.clone() };
     let blocks = match shown {
         // Without its subtasks: the panel beside the page lists them, with their count.
         TaskFile::Task => kept_prose(&doc, &docs.task, false, |text| split_subtasks(text).0),
         TaskFile::Screens => Rc::default(),
         TaskFile::Plan => kept_prose(&doc, &docs.spec, false, str::to_string),
-        TaskFile::Log => kept_prose(&doc, &log, false, str::to_string),
+        TaskFile::Log if docs.log_text.trim().is_empty() => kept_prose(&doc, &docs.log.join("\n\n"), false, str::to_string),
+        TaskFile::Log => kept_prose(&doc, &docs.log_text, false, str::to_string),
         TaskFile::State => kept_prose(&doc, &docs.state, false, str::to_string),
         TaskFile::Decision => kept_prose(&doc, &docs.decision, false, str::to_string),
     };

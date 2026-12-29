@@ -227,6 +227,19 @@ fn locate(dir: &Path, stores: bool) -> std::io::Result<Repo> {
     Err(other(format!("{} is not in a git repository", dir.display())))
 }
 
+/// Only a linked worktree at this exact path can supply a main project.
+/// Resolve relative pointers from their worktree and verify the backlink.
+pub(crate) fn worktree_project(dir: &Path) -> Option<PathBuf> {
+    if !std::fs::symlink_metadata(dir.join(".git")).ok()?.is_file() {
+        return None;
+    }
+    let repo = locate(dir, false).ok()?;
+    if repo.git_dir == repo.common || !same_file(dir, &repo.work) || repo.common.file_name()? != ".git" {
+        return None;
+    }
+    repo.common.parent().map(Path::to_path_buf)
+}
+
 /// A folder a box can write in, held open while the window writes there. Each file is named
 /// relative to the open folder and never reached through a link, so a link the box puts in the
 /// folder's place, or in a file's, moves no write or removal anywhere else.

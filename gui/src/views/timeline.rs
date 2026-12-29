@@ -6,6 +6,7 @@
 //! The chart pans and zooms: a scroll or a drag over it moves through time, and a scroll with
 //! Command held zooms about the pointer. Over the titles a scroll moves through the rows.
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::SystemTime;
 
@@ -91,24 +92,29 @@ const NO_FORK: &str = "No fork";
 
 /// The groups a task is in under a grouping, each with its place among the groups: states in
 /// the board's order, labels and forks by name, and the tasks with neither last.
-fn set_names(by: TaskGroup, t: &Task) -> Vec<(usize, String)> {
-    match by {
-        TaskGroup::Label if t.more.labels.is_empty() => vec![(usize::MAX, NO_LABEL.into())],
-        TaskGroup::Label => t.more.labels.iter().map(|l| (0, l.clone())).collect(),
-        TaskGroup::Forks => vec![t.fork.as_ref().map_or((usize::MAX, NO_FORK.into()), |f| (0, format!("Fork {f}")))],
-        _ => vec![(t.state.index(), t.state.label().into())],
-    }
+fn set_names(by: TaskGroup, t: &Task) -> impl Iterator<Item = (usize, Cow<'_, str>)> {
+    let single = match by {
+        TaskGroup::Label if !t.more.labels.is_empty() => None,
+        TaskGroup::Label => Some((usize::MAX, Cow::Borrowed(NO_LABEL))),
+        TaskGroup::Forks => Some(t.fork.as_ref().map_or((usize::MAX, Cow::Borrowed(NO_FORK)), |f| (0, Cow::Owned(format!("Fork {f}"))))),
+        _ => Some((t.state.index(), Cow::Borrowed(t.state.label()))),
+    };
+    let labels = if single.is_none() { t.more.labels.as_slice() } else { &[] };
+    single.into_iter().chain(labels.iter().map(|l| (0, Cow::Borrowed(l.as_str()))))
 }
 
 /// The rows of a chart grouped by state, fork or label: each group that has a task to draw, and
 /// under an open group its tasks, the done ones under their own heading. `pool` holds the tasks
 /// the chart draws and `shown` every task the filters leave, which a group's progress counts.
 fn sets<'a>(by: TaskGroup, pool: Vec<Item<'a>>, shown: &[(&Project, &Task)], open: &HashSet<String>) -> Vec<Line<'a>> {
-    let mut groups: std::collections::BTreeMap<(usize, String), Set> = std::collections::BTreeMap::new();
+    let mut groups: std::collections::BTreeMap<(usize, Cow<'_, str>), Set> = std::collections::BTreeMap::new();
     for it in pool {
         for key in set_names(by, it.t) {
-            let name = key.1.clone();
-            groups.entry(key).or_insert_with(|| Set { open: open.contains(&name), name, items: Vec::new(), done: 0, total: 0 }).items.push(it);
+            groups
+                .entry(key)
+                .or_insert_with_key(|(_, name)| Set { open: open.contains(name.as_ref()), name: name.to_string(), items: Vec::new(), done: 0, total: 0 })
+                .items
+                .push(it);
         }
     }
     for (_, t) in shown.iter().filter(|(_, t)| !t.more.backlog) {
@@ -794,13 +800,18 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                 (selected || filed <= end).then_some(Item { p, t, filed, begin: filed, end: closed, due: None, kind: Kind::Done })
             })
             .collect();
-        done.sort_by(newest_done_first);
+        // Grouped rows sort once, after pooling the projects.
+        if !grouped {
+            done.sort_by(newest_done_first);
+        }
         // What waits for the person, the longest wait first.
         let since = |t: &Task| waiting_since(t).unwrap_or(now);
         blocked.sort_by(|a, b| since(a.t).total_cmp(&since(b.t)));
         let [started, queued] = by_state(queued);
         for (name, mut items, more) in [started, queued, (TaskState::Blocked.label(), blocked, 0), (TaskState::Done.label(), done, 0)] {
-            items.retain(shown);
+            if name != TaskState::Done.label() {
+                items.retain(shown);
+            }
             if grouped {
                 pool.extend(items);
                 continue;
@@ -1360,8 +1371,8 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
             for it in &plans {
                 let on = it.t.more.waits_on.as_deref().and_then(|on| it.p.tasks.iter().find(|t| t.id == on));
                 for (_, name) in on.into_iter().filter(|t| t.state != TaskState::Done).flat_map(|t| set_names(shell.timeline_by, t)) {
-                    if name != set.name && !waits_for.contains(&name) {
-                        waits_for.push(name);
+                    if name != set.name && !waits_for.iter().any(|n| n == name.as_ref()) {
+                        waits_for.push(name.into_owned());
                     }
                 }
             }

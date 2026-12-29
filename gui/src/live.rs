@@ -3103,12 +3103,7 @@ impl ForkCommits {
 /// A git worktree's `.git` is a file that points into the main repository's
 /// `.git/worktrees/`. This is that repository's folder.
 fn worktree_of(path: &str) -> String {
-    let Ok(text) = std::fs::read_to_string(Path::new(path).join(".git")) else { return String::new() };
-    text.trim()
-        .strip_prefix("gitdir: ")
-        .and_then(|dir| dir.split_once("/.git/worktrees/"))
-        .map(|(main, _)| main.to_string())
-        .unwrap_or_default()
+    crate::git::worktree_project(Path::new(path)).and_then(|p| p.into_os_string().into_string().ok()).unwrap_or_default()
 }
 
 /// A clone that borrows another repository's objects names them in `objects/info/alternates`.
@@ -8977,6 +8972,10 @@ mod tests {
         git(&["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"]);
         git(&["commit", "-q", "--allow-empty", "-m", "On main, not pushed"]);
         git(&["worktree", "add", "-q", "--detach", "tree"]);
+        let main = std::fs::canonicalize(&dir).unwrap();
+        assert_eq!(Path::new(&worktree_of(path)), main);
+        std::fs::write(tree.join(".git"), "gitdir: ../.git/worktrees/tree\n").unwrap();
+        assert_eq!(Path::new(&worktree_of(path)), main);
         // The unpushed commits of main below the worktree are not the worktree's own.
         assert_eq!(state(), ("main".into(), vec![]));
         // One commit landed on main as itself, one as a cherry-pick with another sha.
