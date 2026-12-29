@@ -385,3 +385,41 @@ func TestSourceBaselineRecordsOnlyAnUnchangedCopyOfALinkedFile(t *testing.T) {
 		}
 	}
 }
+
+// Nobody changed the project's file, so the refusal must name what keeps the
+// agent's change back, whether it was committed or not.
+func TestEditorNamesTheHardLinkThatKeepsAChange(t *testing.T) {
+	for _, scenario := range []string{"working file", "committed", "tracked"} {
+		t.Run(scenario, func(t *testing.T) {
+			cfg, rt, spec := editorFixture(t)
+			ctx, host := t.Context(), spec.Repo
+			putHostFile(t, host, "src/twice", "one file", 0644)
+			linkFile(t, host, "src/twice", "twice")
+			if scenario == "tracked" {
+				localFixtureGit(t, host, "add", "twice")
+				localFixtureGit(t, host, "commit", "-qm", "twice", "--only", "twice")
+			}
+			e, err := OpenEditorCheckout(cfg, rt, spec, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			work := e.Workspace()
+			putHostFile(t, work, "twice", "from the box", 0644)
+			if scenario != "working file" {
+				localFixtureGit(t, work, "add", "twice")
+				localFixtureGit(t, work, "commit", "-qm", "change", "--only", "twice")
+			}
+			g, err := e.Stop(ctx, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer g.Close()
+			err = g.PublishSession(ctx)
+			if err == nil || !strings.Contains(err.Error(), `"twice"`) || !strings.Contains(err.Error(), "another hard link in the project") || !strings.Contains(err.Error(), "box.private") {
+				t.Errorf("refusal: %v", err)
+			}
+			assertSource(t, host, "src/twice", "one file")
+			assertSource(t, work, "twice", "from the box")
+		})
+	}
+}

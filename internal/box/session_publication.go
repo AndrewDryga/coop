@@ -85,6 +85,9 @@ func (e *sourceEdits) sessionChanges(ctx context.Context, tip string, update for
 				}
 				if !original.matchesGit(old) && (original.Mode&0100 != old.Mode&0100 || !forkspace.MatchesHydratedLFS(ctx, e.roots[0].Name(), e.Host.Head, name, original.Sum)) {
 					reason := fmt.Errorf("preserving work that preceded the session at %q", name)
+					if original.Sum == "" && hardLinked(e.roots[0], shared) {
+						reason = linkedInProject(shared)
+					}
 					if old.Sum != "" {
 						return e.preserveGit(shared, reason)
 					}
@@ -361,6 +364,9 @@ func (e *sourceEdits) prepareSession(ctx context.Context, initial, declined stri
 		live, ok := readWorkingSource(e.roots[0], name, review)
 		src, found := readWorkingSource(e.roots[1], name, review)
 		common := e.Common[name]
+		if !ok && hardLinked(e.roots[0], name) {
+			return p, linkedInProject(name)
+		}
 		if !ok || !found || !live.matches(common.Sum, common.Mode) {
 			return p, fmt.Errorf("%w at %q", ErrHostFilesChanged, name)
 		}
@@ -400,6 +406,12 @@ func (p localPublication) sessionProposal() string {
 	data, _ := json.Marshal([]any{p.Base, p.Tip, p.Staging, p.Paths, p.Policy, p.Inputs})
 	sum := sha256.Sum256(data)
 	return hex.EncodeToString(sum[:])
+}
+
+// linkedInProject says why a session's change to name cannot be published.
+func linkedInProject(name string) error {
+	return fmt.Errorf("kept the change to %q in the session: the file has another hard link in the project, as build tools such as Cargo make; "+
+		"to keep build output out of the checkout, list its folder under box.private in .agent/project.yaml", name)
 }
 
 // hardLinked reports whether name is a file with a second name, which no sync carries.
