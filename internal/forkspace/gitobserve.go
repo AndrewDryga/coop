@@ -506,6 +506,17 @@ func (index *SourceIndex) capture(ctx context.Context, repo string, env []string
 	return nil
 }
 
+// gitInputRoot is the folder that a link in gitDir, the Git folder of repo, may not lead out of, and
+// where gitDir is in it.
+func gitInputRoot(repo, gitDir string) (base, rel string, err error) {
+	rel, err = filepath.Rel(repo, gitDir)
+	if err == nil && !filepath.IsLocal(rel) {
+		// Linked worktrees have a separate, reciprocally validated Git directory.
+		return gitDir, ".", nil
+	}
+	return repo, rel, err
+}
+
 func observeBase(ctx context.Context, repo string, paths []string, linkedConfig []byte, fold, whole bool, index *sourceObservation) (string, error) {
 	view, err := snapshotGitView(ctx, repo, linkedConfig)
 	if err != nil {
@@ -544,14 +555,9 @@ func observeBase(ctx context.Context, repo string, paths []string, linkedConfig 
 		_ = enc.Encode(view.sparseConfig)
 	}
 	// Worktree-specific sparse settings can change without touching HEAD.
-	rel, err := filepath.Rel(repo, view.gitDir)
+	base, rel, err := gitInputRoot(repo, view.gitDir)
 	if err != nil {
 		return "", err
-	}
-	// Linked worktrees have a separate, reciprocally validated Git directory.
-	base := repo
-	if !filepath.IsLocal(rel) {
-		base, rel = view.gitDir, "."
 	}
 	root, err := os.OpenRoot(base)
 	if err != nil {

@@ -1935,6 +1935,7 @@ func (a *app) runForkLoop(repo, ws string, identity forkspace.Identity, agent st
 				return 1, err
 			} else if published {
 				noteForkRequestAnswered(repo, identity)
+				forkctl.RecordReviewedSparse(repo, name, head)
 			}
 			if detached {
 				printForkReady(name) // the worker's output is its log, which would stay empty
@@ -2096,6 +2097,7 @@ func (a *app) runForkLoop(repo, ws string, identity forkspace.Identity, agent st
 			}
 			if published {
 				noteForkRequestAnswered(repo, identity)
+				forkctl.RecordReviewedSparse(repo, name, head)
 				if landing != nil {
 					if stopRequested.Load() {
 						return 1, errors.New("stopped before automatic merge")

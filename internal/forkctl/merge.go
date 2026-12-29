@@ -409,6 +409,8 @@ type gatePlan struct {
 	image     string
 	checks    []gateCheck
 	parentRef string // ordinary merge destination, selected before confirmation
+	// sparse is the project's sparse checkout as it was before confirmation; nil reads it when needed.
+	sparse *forkspace.SparseCheckout
 }
 
 func (c *Control) mergeGate(repo string) (gatePlan, error) {
@@ -925,6 +927,9 @@ func (c *Control) mergeOneMode(repo string, plan gatePlan, name string, force, s
 			return mergeOutcome{}, err
 		}
 	}
+	if err := plan.readSparse(repo); err != nil {
+		return mergeOutcome{}, err
+	}
 	if hasGeneration {
 		if intent, ok, err := readLandIntent(repo, identity); err != nil {
 			return mergeOutcome{}, err
@@ -948,6 +953,9 @@ func (c *Control) mergeOneMode(repo string, plan gatePlan, name string, force, s
 		}
 	}
 	if err := checkParentOperation(repo, plan.parentRef, false); err != nil {
+		return mergeOutcome{}, err
+	}
+	if err := checkSparse(repo, name, *plan.sparse); err != nil { // again right before the files change
 		return mergeOutcome{}, err
 	}
 	warns, scanErr := PolicyScan(repo, ref)
@@ -1079,7 +1087,7 @@ func (c *Control) mergeOneMode(repo string, plan gatePlan, name string, force, s
 	} else {
 		c.noteUncommittedGate(repo, nil) // no checks, though the last commit may configure some
 	}
-	update := ForkUpdate{ParentRef: plan.parentRef, ParentHead: parentHead, CheckedHead: landedHead}
+	update := ForkUpdate{ParentRef: plan.parentRef, ParentHead: parentHead, CheckedHead: landedHead, Sparse: *plan.sparse}
 	if err := c.FastForwardParent(repo, ws, name, update); err != nil {
 		return mergeOutcome{}, err
 	}
@@ -1492,6 +1500,7 @@ func checkParentOperation(repo, ref string, journaled bool) error {
 // ForkUpdate identifies the parent used for rebase and the candidate sent to checks.
 type ForkUpdate struct {
 	ParentRef, ParentHead, CheckedHead string
+	Sparse                             forkspace.SparseCheckout // the project's, when the merge began
 }
 
 // FastForwardParent checks the parent and fetched commit under ref authority.
@@ -1527,15 +1536,18 @@ func (c *Control) FastForwardParent(repo, ws, name string, update ForkUpdate) er
 	if err := checkParentOperation(repo, update.ParentRef, false); err != nil {
 		return err
 	}
-	return fastForward(repo, ws, name, update.ParentHead, checked)
+	return fastForward(repo, ws, name, update.ParentHead, checked, update.Sparse)
 }
 
 // fastForward moves the parent's branch and files from one commit to the fork's landing head, and
 // brings the Git LFS payloads those commits name, which no Git transfer carries: the fork goes after
 // the merge, and its copy was the only one. The caller holds ref authority and just saw the parent
-// at from.
-func fastForward(repo, ws, name, from, head string) error {
+// at from. sparse is the project's sparse checkout when the merge began.
+func fastForward(repo, ws, name, from, head string, sparse forkspace.SparseCheckout) error {
 	ctx := context.Background()
+	if err := checkSparse(repo, name, sparse); err != nil {
+		return err
+	}
 	var elsewhere string
 	if err := withPayloads(func(ctx context.Context) (err error) {
 		elsewhere, err = forkspace.CopyLandedLFS(ctx, ws, repo, repo, from, head)
@@ -1546,13 +1558,19 @@ func fastForward(repo, ws, name, from, head string) error {
 	// Under the trusted view Git LFS finds no payload and fails the checkout partway, so it leaves the
 	// pointers and hydrateLanded writes the files. Git overwrites an ignored file, such as your local
 	// .env, unless told not to. LANGUAGE keeps the words matched below in English.
-	merge, err := forkspace.GitCommandWithEnv(ctx, repo, append(forkspace.CheckoutEnv(), "LANGUAGE=en"), "merge", "--ff-only", "--no-overwrite-ignore", head)
+	merge, done, err := sparse.MergeCommand(ctx, repo, append(forkspace.CheckoutEnv(), "LANGUAGE=en"), "merge", "--ff-only", "--no-overwrite-ignore", head)
 	if err != nil {
 		return err
 	}
+	defer done()
 	incoming, err := forkspace.ChangedFiles(ctx, repo, from, head)
 	if err != nil {
 		return err
+	}
+	if taken, err := sparseOverwrites(ctx, repo, from, head, sparse); err != nil {
+		return fmt.Errorf("%s: look for files the merge would replace — nothing landed: %w", name, err)
+	} else if len(taken) > 0 {
+		return untrackedInTheWay(name, repo, fileList(taken))
 	}
 	// The record comes before the first file changes, so interruptedCheckoutRefusal knows each of them.
 	if err := forkspace.WriteMergeCheckout(repo, name, forkspace.MergeCheckout{From: from, To: head}); err != nil {
@@ -1581,6 +1599,9 @@ func fastForward(repo, ws, name, from, head string) error {
 			ui.Warn("the fork's Git LFS files are in the project's .git/lfs, not in its lfs.storage (%s): co:op follows only the one in your global Git config, since a box can change the project's — copy .git/lfs/objects there before git lfs push",
 				ui.SafeInline(elsewhere))
 		}
+		if sparse.Active() {
+			noteLeftOut(repo, from, head)
+		}
 		return nil
 	}
 	if forkspace.GitOut(repo, "rev-parse", "HEAD") != from {
@@ -1592,9 +1613,13 @@ func fastForward(repo, ws, name, from, head string) error {
 	}
 	if said := string(out); strings.Contains(said, "untracked working tree files would be") || strings.Contains(said, "would lose untracked files") {
 		// git status does not list an ignored file, so only git's own list names it.
-		return fmt.Errorf("%s: the fork changes files that %s has and Git does not track, so nothing landed: %s — move or delete those files, then merge again", name, repo, strings.TrimSpace(said))
+		return untrackedInTheWay(name, repo, strings.TrimSpace(said))
 	}
 	return fmt.Errorf("%s: git could not update the files in %s, and the branch did not move: %w: %s — check git status there, since some files may have changed, then merge again", name, repo, err, strings.TrimSpace(string(out)))
+}
+
+func untrackedInTheWay(name, repo, files string) error {
+	return fmt.Errorf("%s: the fork changes files that %s has and Git does not track, so nothing landed: %s — move or delete those files, then merge again", name, repo, files)
 }
 
 // hydrateLanded writes the Git LFS files a land left as pointers in the parent checkout, as the
@@ -1760,6 +1785,9 @@ func (c *Control) mergeSelected(repo, name string, all, force, yes bool, gate se
 	if plan.parentRef == "" {
 		plan.parentRef = parentRef
 	} else if err := matchMergeParentRef(parentRef, plan.parentRef); err != nil {
+		return 1, err
+	}
+	if err := plan.readSparse(repo); err != nil {
 		return 1, err
 	}
 	if all {

@@ -125,6 +125,7 @@
 <li><a href="#review">Review</a></li>
 <li class="reference-subsection"><a href="#request-changes">Request changes</a></li>
 <li><a href="#land-it">Land it</a></li>
+<li class="reference-subsection"><a href="#merge-into-a-sparse-checkout">Merge into a sparse checkout</a></li>
 <li class="reference-subsection"><a href="#files-that-run-on-your-computer">Files that run on your computer</a></li>
 <li class="reference-subsection"><a href="#run-your-checks-before-a-merge">Run your checks before a merge</a></li>
 <li class="reference-subsection"><a href="#what-stops-a-merge">What stops a merge</a></li>
@@ -848,6 +849,15 @@ made while resolving a conflict, the merge stops and says how to keep it.</p>
 checkout&#39;s <code>.git/lfs</code>, so <code>git lfs push</code> can send them. If your global Git config sets
 <code>lfs.storage</code>, they go there. co:op doesn&#39;t write to an <code>lfs.storage</code> set in the project&#39;s own config,
 because a box can change that file. The merge names the folder, and you copy the files there.</p>
+<h3 id="merge-into-a-sparse-checkout">Merge into a sparse checkout</h3>
+<p>If your project uses <code>git sparse-checkout</code>, a merge writes only the files your selection includes and
+names the changed files it left out. The commits hold them all. <code>coop fork review</code>, your checks and
+the merge policy still read every file. A sparse checkout in the fork changes nothing in your
+project.</p>
+<p>A box in your project can change these settings, so co:op records your selection at each review. If
+it changed since, the merge stops before it touches your files. Run <code>coop fork review &lt;name&gt;</code> to
+accept the new selection, then merge again. An <a href="#merging-an-isolated-fork">isolated fork</a> can&#39;t merge
+into a sparse checkout.</p>
 <h3 id="files-that-run-on-your-computer">Files that run on your computer</h3>
 <p>Some files run a command on your computer the next time you do something routine. Before it asks,
 <code>coop fork merge</code> lists the ones the fork&#39;s commits add or change, each with what runs it:</p>

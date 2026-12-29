@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/loop"
 	"github.com/AndrewDryga/coop/internal/tasks"
 )
@@ -97,6 +98,10 @@ func TestForkLoopStopsAfterReviewReadyToMerge(t *testing.T) {
 			candidate, exists, err := tasks.ReadForkCandidate(repo, identity)
 			if err != nil || !exists || len(candidate.Assignments) != len(tc.want) {
 				t.Fatalf("published candidate = %+v, exists=%v, err=%v; want one covering %v", candidate, exists, err, tc.want)
+			}
+			// A merge takes only the project's sparse checkout that this review saw.
+			if sparse, ok, err := forkspace.ReadReviewedSparse(repo, "stopper"); err != nil || !ok || sparse.Head != candidate.Head {
+				t.Errorf("reviewed sparse checkout = %+v, %v, %v; want one for %s", sparse, ok, err, candidate.Head)
 			}
 			if tc.stopAfterReview {
 				assertForkNetworkTaskUnassigned(t, repo, second)

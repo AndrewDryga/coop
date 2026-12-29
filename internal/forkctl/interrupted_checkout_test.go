@@ -160,7 +160,7 @@ func TestRefusedFastForwardLeavesNoRecord(t *testing.T) {
 	from, to := forkspace.GitOut(repo, "rev-parse", "HEAD"), forkspace.GitOut(ws, "rev-parse", "HEAD")
 	git(t, repo, "fetch", "-q", ws, "refs/heads/perf:refs/heads/review/perf")
 	writeTaskFile(t, filepath.Join(repo, "perf.txt"), "my notes\n")
-	if err := fastForward(repo, ws, "perf", from, to); err == nil || !strings.Contains(err.Error(), "nothing landed") {
+	if err := fastForward(repo, ws, "perf", from, to, forkspace.SparseCheckout{}); err == nil || !strings.Contains(err.Error(), "nothing landed") {
 		t.Fatalf("fast-forward over an untracked file = %v", err)
 	}
 	if _, kept, err := forkspace.ReadMergeCheckout(repo, "perf"); kept || err != nil {

@@ -72,6 +72,32 @@ func RemoveMergeCheckout(repo, name string) error {
 	return removeStateFile(repo, name+checkoutSuffix)
 }
 
+// sparseSuffix ends the name of the record of the project's sparse checkout when fork <name> was reviewed.
+const sparseSuffix = ".sparse.json"
+
+// ReviewedSparse is the SparseCheckout.ID of the project when the fork's commit Head was reviewed. A box
+// in the project can change that selection later, which would keep merged files out of the folder that
+// the person expects there, so a merge takes only the reviewed one.
+type ReviewedSparse struct {
+	Head   string `json:"head"`
+	Sparse string `json:"sparse"`
+}
+
+// WriteReviewedSparse records r for fork name. Unlike the records above it needs no lock: it is
+// replaced whole.
+func WriteReviewedSparse(repo, name string, r ReviewedSparse) error {
+	return writeMergeRecord(repo, name+sparseSuffix, r)
+}
+
+// ReadReviewedSparse is that record; ok is false when there is none.
+func ReadReviewedSparse(repo, name string) (r ReviewedSparse, ok bool, err error) {
+	ok, err = readMergeRecord(repo, name+sparseSuffix, &r)
+	if ok && !ValidObjectID(r.Head) {
+		return ReviewedSparse{}, false, errors.New("invalid reviewed sparse checkout record")
+	}
+	return r, ok, err
+}
+
 func writeMergeRecord(repo, base string, record any) error {
 	data, err := json.Marshal(record)
 	if err != nil {

@@ -606,7 +606,11 @@ func (c *Control) advanceTaskLand(repo, ws, name string, plan gatePlan, intent l
 					return intent, false, err
 				}
 			}
-			if err := fastForward(repo, ws, name, intent.ParentBefore, intent.RebasedHead); err != nil {
+			err := plan.readSparse(repo)
+			if err == nil {
+				err = fastForward(repo, ws, name, intent.ParentBefore, intent.RebasedHead, *plan.sparse)
+			}
+			if err != nil {
 				release()
 				return intent, false, err
 			}

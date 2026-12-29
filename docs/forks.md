@@ -767,6 +767,18 @@ checkout's `.git/lfs`, so `git lfs push` can send them. If your global Git confi
 `lfs.storage`, they go there. co:op doesn't write to an `lfs.storage` set in the project's own config,
 because a box can change that file. The merge names the folder, and you copy the files there.
 
+### Merge into a sparse checkout
+
+If your project uses `git sparse-checkout`, a merge writes only the files your selection includes and
+names the changed files it left out. The commits hold them all. `coop fork review`, your checks and
+the merge policy still read every file. A sparse checkout in the fork changes nothing in your
+project.
+
+A box in your project can change these settings, so co:op records your selection at each review. If
+it changed since, the merge stops before it touches your files. Run `coop fork review <name>` to
+accept the new selection, then merge again. An [isolated fork](#merging-an-isolated-fork) can't merge
+into a sparse checkout.
+
 ### Files that run on your computer
 
 Some files run a command on your computer the next time you do something routine. Before it asks,

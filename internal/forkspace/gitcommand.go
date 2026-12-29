@@ -421,6 +421,10 @@ func nonRecursiveGitArgs(args []string) ([]string, error) {
 		if !slices.Equal(args[i+1:], []string{"--stdin", "-z"}) {
 			return nil, fmt.Errorf("host Git checkout-index requires a non-overwriting checkout of the private index")
 		}
+	case "sparse-checkout":
+		if !slices.Equal(args[i+1:], []string{"reapply"}) {
+			return nil, fmt.Errorf("host Git sparse-checkout may only reapply the patterns it has")
+		}
 	case "add", "submodule":
 		return nil, fmt.Errorf("host git %s can enter box-written submodule configuration; use explicit index plumbing or a child view", verb)
 	case "rebase", "reset", "checkout", "read-tree", "update-index", "merge", "clean",
@@ -494,6 +498,9 @@ var callerGitSettings = map[string]func(string) bool{
 	// Attributes, and identity, which is data that runs nothing.
 	"core.attributesfile": isGitValue(os.DevNull), "user.useconfigonly": isGitValue("true"),
 	"user.name": anyGitValue, "user.email": anyGitValue,
+	// A merge's update of the project's files, from the settings SparseCheckout read as data.
+	"core.sparsecheckout": isGitValue("true"), "core.sparsecheckoutcone": isGitValue("true", "false"),
+	"index.sparse": isGitValue("true", "false"),
 	// A diff of the work tree that leaves the index as it found it (WorkspaceChanges).
 	"diff.autorefreshindex": isGitValue("false"),
 	// A patch whose text a program reads keeps one shape (the review JSON's diff).

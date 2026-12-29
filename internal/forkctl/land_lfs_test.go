@@ -840,7 +840,7 @@ func TestFailedFastForwardPutsTheProjectsLFSFilesBack(t *testing.T) {
 	to := forkspace.GitOut(ws, "rev-parse", "HEAD")
 	git(t, repo, "fetch", "-q", ws, "refs/heads/art:refs/heads/review/art")
 	writeTaskFile(t, filepath.Join(repo, "new.txt"), "mine\n") // Git refuses to write over it
-	if err := fastForward(repo, ws, "art", from, to); err == nil {
+	if err := fastForward(repo, ws, "art", from, to, forkspace.SparseCheckout{}); err == nil {
 		t.Fatal("the fast-forward replaced an untracked file")
 	}
 	wantLFSFiles(t, repo, map[string]string{"shared.bin": "shared, first version", "project.bin": "the project's new picture"})

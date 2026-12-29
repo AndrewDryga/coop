@@ -434,6 +434,7 @@ func (c *Control) ForkReview(args []string) (int, error) {
 	reviewRepo, ref := repo, "refs/heads/review/"+name
 	var into string
 	var commits string // the fork's own commits, which a person can look up afterwards
+	var reviewed string
 	outcome := forkReviewGateUnchecked
 	var changed, conflictFiles []string
 	var results []checkResult
@@ -448,7 +449,7 @@ func (c *Control) ForkReview(args []string) (int, error) {
 		into = candidate.parentBranch()
 		// The copy's commits are the fork's rebased onto the parent, with new ids that exist nowhere
 		// once the copy is gone, so the dossier lists the fork's own, as the review without --gate does.
-		commits = candidate.base + ".." + candidate.tip
+		commits, reviewed = candidate.base+".."+candidate.tip, candidate.tip
 		if own := forkOwnBase(repo, "refs/heads/review/"+name); own != "" {
 			commits = own + ".." + candidate.tip
 		}
@@ -519,7 +520,7 @@ func (c *Control) ForkReview(args []string) (int, error) {
 			return -1, fmt.Errorf("%s: git fetch: %w", name, err)
 		}
 		commits = forkLogRange(repo, ref)
-		into = gitBranch(repo)
+		into, reviewed = gitBranch(repo), forkspace.GitOut(repo, "rev-parse", "--verify", "--quiet", ref)
 	}
 	local, err := reviewLocalFiles(repo, ws, false)
 	if err != nil {
@@ -539,6 +540,9 @@ func (c *Control) ForkReview(args []string) (int, error) {
 		if err := printReviewJSON(brief, out); err != nil {
 			return -1, err
 		}
+		if !stat { // the app asks for the summary on its own, with nobody reading it
+			RecordReviewedSparse(repo, name, reviewed)
+		}
 		return outcome.exitCode(), nil
 	}
 	// Into names the parent's branch: in the gated copy HEAD is detached, so it could only say "HEAD".
@@ -554,6 +558,7 @@ func (c *Control) ForkReview(args []string) (int, error) {
 	if s := c.host.costLine(ws); s != "" {
 		ui.Note("  Reported cost: %s", s)
 	}
+	reviewSparse(repo, name, reviewed)
 	finish := func(code int, err error) (int, error) {
 		if err != nil || code != 0 {
 			return code, err
