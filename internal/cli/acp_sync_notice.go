@@ -25,7 +25,7 @@ type syncNotices struct {
 
 // without names, once per thread, the folders and files the agent does not
 // get because co:op could not read a folder.
-func (n *syncNotices) without(folders, files []string, unignored func([]box.HeldFile) []box.HeldFile) string {
+func (n *syncNotices) without(folders, files []string, unignored func([]box.HeldFile) []box.HeldFile, holders func([]string) []box.LinkHolder) string {
 	fresh := func(names []string) []string {
 		return slices.DeleteFunc(slices.Clone(names), func(name string) bool { return n.skipped[name] })
 	}
@@ -76,9 +76,16 @@ func (n *syncNotices) without(folders, files []string, unignored func([]box.Held
 			return 1
 		})
 		blocks = append(blocks, acpctl.ProblemText(acpctl.Problem{
-			Title:  "The agent did not get some files.",
+			Title:  fmt.Sprintf("Files the agent did not get: %d.", len(files)),
 			Detail: "Each of these files has another hard link that co:op cannot find. It may be a hidden file in a folder co:op cannot read:",
 		})+list(files))
+		if found := holders(files); len(found) > 0 {
+			var rows []string
+			for _, h := range found {
+				rows = append(rows, "- "+acpctl.MarkdownText(fmt.Sprintf("“%s” holds %d of them.", ui.SafeInline(h.Folder), h.Files)))
+			}
+			blocks = append(blocks, strings.Join(rows, "\n")+"\n\n"+acpctl.MarkdownText(box.PrivateFolderFact))
+		}
 	}
 	return strings.Join(blocks, "\n\n")
 }
@@ -157,7 +164,7 @@ func (s *editorSession) heldFiles(ctx context.Context, n *syncNotices) string {
 	}
 	folders, files := owner.SkippedFiles()
 	unignored := func(files []box.HeldFile) []box.HeldFile { return owner.Unignored(ctx, files) }
-	if text := n.without(folders, files, unignored); text != "" {
+	if text := n.without(folders, files, unignored, func(files []string) []box.LinkHolder { return owner.LinkHolders(ctx, files) }); text != "" {
 		return text // the next check reports the rest
 	}
 	held, stopped := owner.HeldFiles()

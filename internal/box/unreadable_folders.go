@@ -17,6 +17,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/fsfilter"
 	"github.com/AndrewDryga/coop/internal/hostsurface"
+	"github.com/AndrewDryga/coop/internal/project"
 	"github.com/AndrewDryga/coop/internal/shadowpath"
 	"github.com/AndrewDryga/coop/internal/ui"
 )
@@ -236,13 +237,76 @@ func warnSkippedFiles(root string, folders, files []string) {
 	for _, folder := range folders {
 		ui.Warn("Boxes and services run without %s. co:op cannot read this folder, and Git ignores it.", ui.SafeInline(folder))
 	}
+	if len(files) == 0 {
+		return
+	}
+	ui.Warn("Files that boxes and services run without: %d. Each has another hard link, which may be a hidden file in a folder co:op cannot read.", len(files))
 	for i, file := range files {
 		if i == 5 {
-			ui.Warn("Boxes and services run without %d more such files.", len(files)-i)
+			ui.Detail("And %d more.", len(files)-i)
 			break
 		}
-		ui.Warn("Boxes and services run without %s. It has another hard link, which may be a hidden file in a folder co:op cannot read.", ui.SafeInline(file))
+		ui.Detail("%s", ui.SafeInline(file))
 	}
+	for _, holder := range linkHolders(context.Background(), root, files) {
+		ui.Detail("%s", ui.SafeInline(holder.Folder)+fmt.Sprintf(" holds %d of them. ", holder.Files)+PrivateFolderFact)
+	}
+}
+
+// PrivateFolderFact says how a box gets files that are left out for their hard links.
+const PrivateFolderFact = "If box.private in .agent/project.yaml lists the folder, the box gets its own copy of it. Installing the packages in the box fills that copy."
+
+// LinkHolder is an ignored folder and how many files a box lacks in it.
+type LinkHolder struct {
+	Folder string
+	Files  int
+}
+
+// linkHolders finds the folders that box.private could list for files, the
+// one with the most files first: the topmost ones Git ignores.
+func linkHolders(ctx context.Context, root string, files []string) []LinkHolder {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	count := map[string]int{}
+	for depth := 1; len(files) != 0; depth++ {
+		at := func(file string) string {
+			parts := strings.SplitN(file, "/", depth+1)
+			if len(parts) <= depth {
+				return "" // the file itself
+			}
+			return strings.Join(parts[:depth], "/")
+		}
+		folders := map[string]bool{}
+		for _, file := range files {
+			if folder := at(file); folder != "" {
+				folders[folder] = true
+			}
+		}
+		if len(folders) == 0 {
+			break
+		}
+		ignored, err := forkspace.IgnoredFolders(ctx, root, sortedKeys(folders))
+		if err != nil {
+			break
+		}
+		var deeper []string
+		for _, file := range files {
+			if folder := at(file); ignored[folder] {
+				count[folder]++
+			} else if folder != "" {
+				deeper = append(deeper, file)
+			}
+		}
+		files = deeper
+	}
+	var holders []LinkHolder
+	for _, folder := range slices.Sorted(maps.Keys(count)) {
+		if paths := []string{folder}; project.NormalizePrivate(paths) == nil {
+			holders = append(holders, LinkHolder{folder, count[folder]})
+		}
+	}
+	slices.SortStableFunc(holders, func(a, b LinkHolder) int { return b.Files - a.Files })
+	return holders[:min(len(holders), 3)]
 }
 
 // skippedSource is what one session does without. The watcher adds a folder
@@ -307,4 +371,9 @@ func (e *EditorCheckout) SkippedFiles() (folders, files []string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return sortedKeys(s.folders), s.unlinked
+}
+
+// LinkHolders lists the ignored folders that hold most of files.
+func (e *EditorCheckout) LinkHolders(ctx context.Context, files []string) []LinkHolder {
+	return linkHolders(ctx, e.g.parent, files)
 }

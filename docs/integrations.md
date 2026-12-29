@@ -158,7 +158,10 @@ even after you stage a file. Your staged copy stays intact. See
 
 A folder that co:op cannot read, such as the data folder of a database container, stays out of the
 copy if Git ignores it. The thread names the folder, and any file left out because it may be a hard
-link to a hidden file in there. An unreadable folder that Git does not ignore stops the session.
+link to a hidden file in there. Those can be all files in `node_modules`, which pnpm links to its
+store. List that folder in [`box.private`](box.md#private-folders-boxprivate) and install the
+packages in the box, which then has its own copy. An unreadable folder that Git does not ignore stops
+the session.
 
 Tool calls don't ask for permission. co:op approves them in every editor session, whatever the
 provider's settings say, and ignores the editor's permission `mode` setting. The box limits what

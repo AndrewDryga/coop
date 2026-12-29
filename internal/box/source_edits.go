@@ -501,7 +501,8 @@ func openSourceBaseline(ctx context.Context, host, work, stage string, views, pr
 	for _, folder := range s.unreadable {
 		e.skipped.add(folder)
 	}
-	e.skipped.unlinked = s.unlinked
+	// The box has a volume of its own over a private folder.
+	e.skipped.unlinked = outsideFolders(s.unlinked, private)
 	if resume {
 		// Match old journals exactly until any pending approval is resolved.
 		if saved.Policy != e.Policy && saved.Policy != sourceDigest(s, e.authority, withHiddenChildren) &&

@@ -67,21 +67,36 @@ func TestSkippedFolderNotice(t *testing.T) {
 	tracked := func(files []box.HeldFile) []box.HeldFile {
 		return slices.DeleteFunc(slices.Clone(files), func(f box.HeldFile) bool { return strings.HasPrefix(f.Path, "out/") })
 	}
-	if text := n.without(nil, nil, tracked); text != "" {
+	var holders []box.LinkHolder
+	in := func([]string) []box.LinkHolder { return holders }
+	if text := n.without(nil, nil, tracked, in); text != "" {
 		t.Fatal(text)
 	}
 	files := []string{"out/1", "out/2", "out/3", "out/4", "out/5", "src/*notes*"}
-	text := n.without([]string{"pg_data"}, files, tracked)
+	text := n.without([]string{"pg_data"}, files, tracked, in)
 	threadtext.Check(t, text)
-	if !strings.Contains(text, `“pg\_data”`) || !strings.Contains(text, `“src/\*notes\*”`) || !strings.Contains(text, "and 1 more") {
+	if !strings.Contains(text, `“pg\_data”`) || !strings.Contains(text, `“src/\*notes\*”`) || !strings.Contains(text, "and 1 more") || !strings.Contains(text, "did not get: 6") || strings.Contains(text, "private") {
 		t.Fatal(text)
 	}
-	if text = n.without([]string{"pg_data"}, files, tracked); text != "" {
+	if text = n.without([]string{"pg_data"}, files, tracked, in); text != "" {
 		t.Fatalf("told twice: %s", text)
 	}
-	text = n.without([]string{"late", "pg_data"}, files, tracked)
+	text = n.without([]string{"late", "pg_data"}, files, tracked, in)
 	threadtext.Check(t, text)
 	if !strings.Contains(text, "“late”") || strings.Contains(text, "data") || strings.Contains(text, "src") {
 		t.Fatal(text)
+	}
+	// A package manager that links its files fills one folder with them.
+	holders = []box.LinkHolder{{Folder: "node_modules", Files: 7}, {Folder: "web/node_modules", Files: 2}}
+	files = nil
+	for i := range 9 {
+		files = append(files, fmt.Sprintf("node_modules/file%d", i))
+	}
+	text = n.without(nil, files, tracked, in)
+	threadtext.Check(t, text)
+	for _, want := range []string{"did not get: 9", "and 4 more", `“node\_modules” holds 7 of them`, `“web/node\_modules” holds 2 of them`, `box\.private`, `\.agent/project\.yaml`, "Installing the packages in the box"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("no %q in:\n%s", want, text)
+		}
 	}
 }

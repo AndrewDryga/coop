@@ -162,7 +162,10 @@ and tracks nothing in it, in any letter case (`inventoryCheckout`,
 `inventorySource`, the watcher's census, then `skippedFolders`). A visible file with more hard links than the walk found
 names is then withheld from the copy, because the missing name may be a
 hidden file (`unaccountedLinks`). Both lists stay out of the sharing digest.
-The editor thread names them once (`syncNotices.without`).
+The editor thread names them once (`syncNotices.without`), with the ignored
+folders that hold most of the files (`linkHolders`). Ignore rules never
+share such a file; pnpm users list `node_modules` in `box.private` (owner
+decision, 2026-12-28).
 
 A box or service on the project itself gets an empty read-only folder over
 the unreadable one and an empty file over each such link. Kernel rules deny

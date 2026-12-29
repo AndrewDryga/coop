@@ -714,6 +714,65 @@ func TestServiceNeverMountsBelowUnreadableFolder(t *testing.T) {
 	}
 }
 
+// The notice says where most of the withheld files are, and what box.private
+// changes. Neither changes what is withheld.
+func TestWithheldPackageFilesNameTheirFolder(t *testing.T) {
+	cfg, rt, spec := editorFixture(t)
+	host, store := spec.Repo, t.TempDir()
+	putHostFile(t, host, ".gitignore", "pgdata/\nnode_modules/\n", 0644)
+	localFixtureGit(t, host, "add", ".gitignore")
+	localFixtureGit(t, host, "commit", "-qm", "ignore")
+	putHostFile(t, host, "pgdata/rows", "rows", 0600)
+	want := []string{"node_modules/a/index.js", "node_modules/b/index.js", "notes", "web/node_modules/c.js"}
+	for i, name := range want {
+		putHostFile(t, host, name, name, 0644)
+		if err := os.Link(filepath.Join(host, name), filepath.Join(store, fmt.Sprint(i))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lockFolder(t, host, "pgdata", 0)
+	open := func() (string, []string) {
+		t.Helper()
+		e, err := OpenEditorCheckout(cfg, rt, spec, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, files := e.SkippedFiles()
+		if got := e.LinkHolders(t.Context(), want); !slices.Equal(got, []LinkHolder{{"node_modules", 2}, {"web/node_modules", 1}}) {
+			t.Errorf("folders %v", got)
+		}
+		work := e.Workspace()
+		for _, name := range want {
+			if _, err := os.Lstat(filepath.Join(work, name)); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("the box got %s: %v", name, err)
+			}
+		}
+		g, err := e.Stop(t.Context(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := g.Close(); err != nil {
+			t.Fatal(err)
+		}
+		return work, files
+	}
+	if _, files := open(); !slices.Equal(files, want) {
+		t.Fatalf("withheld %q", files)
+	}
+	said := captureStderr(t, func() { warnSkippedFiles(host, []string{"pgdata"}, want) })
+	for _, part := range []string{"run without: 4", "node_modules holds 2 of them", "box.private", ".agent/project.yaml"} {
+		if !strings.Contains(said, part) {
+			t.Errorf("no %q in:\n%s", part, said)
+		}
+	}
+	// The notice goes once its advice is followed.
+	putHostFile(t, host, ".agent/project.yaml", "box:\n  private: [node_modules, web/node_modules]\n", 0644)
+	cfg.Cache, spec.Cache = true, true
+	if _, files := open(); !slices.Equal(files, []string{"notes"}) {
+		t.Fatalf("still names files in a private folder: %q", files)
+	}
+}
+
 // Two names co:op can see account for both links of a file.
 func TestEditorCopiesAccountedHardLinks(t *testing.T) {
 	cfg, rt, spec := editorFixture(t)

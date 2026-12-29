@@ -209,9 +209,12 @@ such as `./pgdata:/var/lib/postgresql/data`, gets the empty folder too, so its d
 start until your user can read the folder. A service that mounts a folder or file inside it is refused.
 
 A file that the box could read elsewhere in the project may be a hard link to a hidden file in the
-folder. co:op hides each file with a hard link it cannot find, and names it. With
-[mount protection](secrets.md#how-hiding-works), a launch stops when the folders and files to cover
-are more than 1,000.
+folder. co:op hides each file with a hard link it cannot find, and says how many there are and which
+ignored folders hold most of them. pnpm can link every file in `node_modules` to a store outside the
+project, so the box would get none of them. List `node_modules` in
+[`box.private`](#private-folders-boxprivate) and install the packages in the box, which then has its
+own copy. With [mount protection](secrets.md#how-hiding-works), a launch stops when the folders and
+files to cover are more than 1,000.
 
 An unreadable folder that Git does not ignore stops the launch, because it can hold project files.
 So does an unreadable folder with agent settings, such as `.claude` or `.codex`. The settings can name

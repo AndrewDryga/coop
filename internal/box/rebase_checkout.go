@@ -266,7 +266,7 @@ func copyAndVerifyCheckout(ctx context.Context, source, dst, head string, queues
 		return err
 	}
 	defer root.Close()
-	shares.paths, shares.unreadable, shares.unlinked = slices.Clone(snap.shared), snap.unreadable, snap.unlinked
+	shares.paths, shares.unreadable, shares.unlinked = slices.Clone(snap.shared), outsideFolders(snap.unreadable, private), outsideFolders(snap.unlinked, private)
 	key := func(name string) string { return fsfilter.NormalizeName(name, snap.policy.Profile) }
 	skip := map[string]bool{key(forkspace.GenerationMarkerName): true}
 	if modules != pinnedModules {
