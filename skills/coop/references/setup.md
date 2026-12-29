@@ -126,9 +126,10 @@ exact tool versions from what CI runs.
   `--pin-tools` proposal for missing language versions before accepting it.
   `--stack asdf` needs a suitable `.tool-versions` file.
 
-Also run `coop secrets find` with the same executable. It only reads
-project files, and a nonzero exit means it found something. Put the paths
-and kinds in the proposal without opening values.
+Also run `coop secrets find` with the same executable. Read its output.
+Exit code 1 can mean the scan found something or could not finish. Report
+any scan failure. For findings, put the paths and kinds in the proposal
+without opening values.
 
 Preview again for changed options. Retain the final argument list and
 top-level `digest` together. Do not silently override the user's selections.
@@ -198,9 +199,14 @@ message. Never pass `--force`.
   on the host, and with filtered networking it alone installs nothing. The
   generated `.gitignore` ignores other files under `.agent/`, so keep further
   image inputs elsewhere in the repository. Each network mode has its own image.
-  Run `coop build`, which approves exactly the build files the user saw. If
-  one of them must change, show the difference and wait before building
-  again. Then run `coop init --check-tools --json`. Distinguish `missing`
+  For a generated toolchain with `setup_build` in the approved plan, run
+  `coop build --setup-digest <setup_build>:<target>` with that value and
+  `runtime.target` from `coop init --check --json`. If the review is stale,
+  show the change and wait for approval. For a custom build, check the
+  Dockerfile and every file it copies against the proposal before running
+  `coop build`. That command approves the files on disk. Show any difference
+  and wait for approval before building. Then run
+  `coop init --check-tools --json`. Distinguish `missing`
   from `failed` or `unchecked`.
 - **Settings and access.** Write `.agent/compose.yml`, `box.env`, the
   `box.egress_rules` the checks need, `gate` and `serve` before the first run

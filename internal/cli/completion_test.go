@@ -607,6 +607,8 @@ func TestCompletionOffersEveryCommandOption(t *testing.T) {
 		{[]string{"fork", "work", "acp", "claude"}, acpOptions},
 		{[]string{"run"}, runOptions},
 		{[]string{"shell"}, runOptions},
+		{[]string{"shell"}, []string{"--list-checkouts", "--publish-checkout", "--discard-checkout"}},
+		{[]string{"shell", "--discard-checkout", "id"}, []string{"--yes", "-y"}},
 		{[]string{"update"}, updateOptions},
 		{[]string{"net", "check"}, netDiagnosticFlags},
 	} {
@@ -620,6 +622,16 @@ func TestCompletionOffersEveryCommandOption(t *testing.T) {
 	for _, prev := range [][]string{{"loop", "--egress"}, {"acp", "--egress"}, {"run", "--egress"}} {
 		if got := a.completionCandidates(prev); !hasCand(got, "filtered") {
 			t.Errorf("%q completion missing the egress modes: %v", prev, got)
+		}
+	}
+	for _, prev := range [][]string{{"shell", "--list-checkouts"}, {"shell", "--discard-checkout"}, {"shell", "--discard-checkout", "id", "--yes"}, {"shell", "--publish-checkout", "id"}} {
+		if got := a.completionCandidates(prev); len(got) != 0 {
+			t.Errorf("%q offered %v", prev, got)
+		}
+	}
+	for _, prev := range [][]string{{"run"}, {"shell", "--offline"}} {
+		if got := a.completionCandidates(prev); hasCand(got, "--discard-checkout") {
+			t.Errorf("%q offered %v", prev, got)
 		}
 	}
 	if got := a.completionCandidates([]string{"run", "--", "make"}); len(got) != 0 {

@@ -446,9 +446,11 @@ your computer. A new nested repository or linked worktree stays in the private
 checkout. A folder without Git also supports ordinary saves.</p>
 <p>In an ACP editor session, you can stage a draft and keep editing it with
 the agent. Each save appears in the project folder while your staged copy
-stays intact. Use <code>git diff</code> to see the edits since staging. If both sides
-edit the same file before a save reaches the other side, co:op keeps both
-versions. An agent commit of a file you staged or edited reaches your branch
+stays intact. Use <code>git diff</code> to see the edits since staging. If you and the
+agent edit different parts of a text file at the same time, co:op combines the
+edits in both folders when it can verify the shared version and merge them
+cleanly. If the edits conflict or co:op can&#39;t verify that version, it keeps
+both copies. An agent commit of a file you staged or edited reaches your branch
 once both sides hold the same file. Your staged copy is kept as it was, so
 <code>git diff --cached</code> then shows the session&#39;s lines as removed until you stage
 the file again. Do that before you commit it yourself.</p>
@@ -1358,11 +1360,14 @@ edited that file, <code>coop init</code> names those tools and the commands that
 <p>co:op keeps an <code>.agent/Dockerfile</code> that exists, so a newer co:op&#39;s fixes to how a tool installs
 don&#39;t reach it. When co:op 10.1.2 to 20.1.0 wrote the file and nobody edited it, <code>coop init</code> in a
 terminal offers to write it again, and <code>coop doctor</code> names it. To get the fixes in a file with your
-own changes, remove it, write it again and add the changes back:</p>
-<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Your own image: .agent/Dockerfile code example" tabindex="0"><code class="language-bash">rm .agent/Dockerfile
-coop init --stack asdf
-coop build
+own changes, save the file outside the project before you generate a new one.</p>
+<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Your own image: .agent/Dockerfile code example" tabindex="0"><code class="language-bash">saved=$(mktemp -d) &amp;&amp;
+  mv .agent/Dockerfile &#34;$saved/Dockerfile&#34; &amp;&amp;
+  coop init --stack asdf &amp;&amp;
+  diff -u &#34;$saved/Dockerfile&#34; .agent/Dockerfile
 </code></pre></div>
+<p>Bring your edits from <code>&#34;$saved/Dockerfile&#34;</code> into the new file, then run
+<code>coop build</code>. If setup fails, your original file is still in <code>&#34;$saved&#34;</code>.</p>
 <h3 id="check-the-tools-in-the-box">Check the tools in the box</h3>
 <p><code>coop init --check-tools</code> runs the version command of each language co:op detects in the project,
 such as <code>go version</code>, <code>node --version</code> and <code>cargo --version</code>. They run in one box of the project

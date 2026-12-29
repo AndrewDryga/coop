@@ -190,6 +190,7 @@ func renderMenu(p ui.Palette, cfg *config.Config, ref bool) string {
 	group("SECURITY & ISOLATION", "control access, check isolation, and protect secrets")
 	row("coop doctor", "check that the box's isolation works")
 	row("coop approve", "review and approve requested project access")
+	row("coop lfs", "review Git LFS files kept out of the box")
 	row("coop net", "manage this project's network access")
 	row("coop secrets", "let boxes use API secrets they never see")
 	row("coop secrets find", "check project files for exposed secrets")
@@ -2255,9 +2256,9 @@ DEV SERVER: .agent/project.yaml
   COOP_SERVE_URL_<port> and prints the URLs as it starts. A program on this
   computer reads them from coop status --json: serve_ports lists each box
   port with its host port, and published is true while a box publishes it.
-  Another box, such as a coop run, never takes these host ports: it prints
-  ports of its own. serve.watch globs
-  are relative to the repository: * matches within a folder, ** across
+  A coop run with the same command uses the dev server's host ports.
+  Other terminal boxes print ports of their own. serve.watch globs are
+  relative to the repository: * matches within a folder, ** across
   folders. A port can carry a name for projects that use this one, as
   {port: 5173, name: api, ready: /health, scheme: http}.
 

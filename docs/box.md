@@ -318,9 +318,11 @@ checkout. A folder without Git also supports ordinary saves.
 
 In an ACP editor session, you can stage a draft and keep editing it with
 the agent. Each save appears in the project folder while your staged copy
-stays intact. Use `git diff` to see the edits since staging. If both sides
-edit the same file before a save reaches the other side, co:op keeps both
-versions. An agent commit of a file you staged or edited reaches your branch
+stays intact. Use `git diff` to see the edits since staging. If you and the
+agent edit different parts of a text file at the same time, co:op combines the
+edits in both folders when it can verify the shared version and merge them
+cleanly. If the edits conflict or co:op can't verify that version, it keeps
+both copies. An agent commit of a file you staged or edited reaches your branch
 once both sides hold the same file. Your staged copy is kept as it was, so
 `git diff --cached` then shows the session's lines as removed until you stage
 the file again. Do that before you commit it yourself.
@@ -1115,13 +1117,17 @@ edited that file, `coop init` names those tools and the commands that write it a
 co:op keeps an `.agent/Dockerfile` that exists, so a newer co:op's fixes to how a tool installs
 don't reach it. When co:op 10.1.2 to 20.1.0 wrote the file and nobody edited it, `coop init` in a
 terminal offers to write it again, and `coop doctor` names it. To get the fixes in a file with your
-own changes, remove it, write it again and add the changes back:
+own changes, save the file outside the project before you generate a new one.
 
 ```bash
-rm .agent/Dockerfile
-coop init --stack asdf
-coop build
+saved=$(mktemp -d) &&
+  mv .agent/Dockerfile "$saved/Dockerfile" &&
+  coop init --stack asdf &&
+  diff -u "$saved/Dockerfile" .agent/Dockerfile
 ```
+
+Bring your edits from `"$saved/Dockerfile"` into the new file, then run
+`coop build`. If setup fails, your original file is still in `"$saved"`.
 
 ### Check the tools in the box
 

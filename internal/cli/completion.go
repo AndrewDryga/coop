@@ -319,6 +319,18 @@ func (a *app) completionCandidatesFor(prev []string, cur string) []string {
 			return appendCompletionCandidates(acpOptions)
 		}
 	case "run", "shell":
+		if prev[0] == "shell" {
+			checkouts := []string{"--list-checkouts", "--publish-checkout", "--discard-checkout"}
+			if len(prev) == 1 {
+				return appendCompletionCandidates(runOptions, checkouts)
+			}
+			if slices.Contains(checkouts, prev[1]) {
+				if prev[1] == "--discard-checkout" && len(prev) == 3 {
+					return []string{"--yes", "-y"}
+				}
+				return nil
+			}
+		}
 		if prev[len(prev)-1] == "--egress" {
 			return []string{"filtered", "open", "offline"}
 		}
