@@ -49,14 +49,16 @@ func TestInitListsBuildFoldersAsPrivate(t *testing.T) {
 			[]string{"target", "tools/b/target"}},
 		"left out below the root":     {map[string]string{"api/Cargo.toml": "[workspace]\nexclude = [\"fuzz\"]\n", "api/fuzz/Cargo.toml": "", "api/core/Cargo.toml": ""}, []string{"api/target", "api/fuzz/target"}},
 		"a manifest that is not TOML": {map[string]string{"Cargo.toml": "[workspace\nexclude = [\"fuzz\"]\n", "fuzz/Cargo.toml": ""}, []string{"target"}},
-		"a linked folder below":       {map[string]string{"api/Cargo.toml": "", "api/target": "->/tmp"}, nil},
-		"a dependency's own":          {map[string]string{"node_modules/x/Cargo.toml": "", ".cache/Cargo.toml": ""}, nil},
-		"a test's sample project":     {map[string]string{"testdata/a/Cargo.toml": "", "api/fixtures/setup.py": ""}, nil},
-		"a name YAML would misread":   {map[string]string{"a, b/Cargo.toml": "", "-x/setup.py": ""}, nil},
-		"more than the file takes":    {manyCrates(project.MaxPrivateFolders + 1), nil},
-		"too many below one":          {map[string]string{"ml/setup.py": "", "api/Cargo.toml": "", "api/*/Cargo.toml": ""}, []string{"ml/.venv", "api/target"}},
-		"as many as the file takes":   {manyCrates(2), []string{"crate00/target", "crate01/target"}},
-		"hidden by .coopignore":       {map[string]string{"Cargo.toml": "", ".coopignore": "target/\n"}, nil},
+		"a crate that names its workspace": {map[string]string{"core/Cargo.toml": "[workspace]\nmembers = [\"../cli\"]\n", "cli/Cargo.toml": "[package]\nname = \"cli\"\nworkspace = \"../core\"\n", "cli/gen/Cargo.toml": "", "web/Cargo.toml": "[package]\nname = \"web\"\n"},
+			[]string{"core/target", "web/target"}},
+		"a linked folder below":     {map[string]string{"api/Cargo.toml": "", "api/target": "->/tmp"}, nil},
+		"a dependency's own":        {map[string]string{"node_modules/x/Cargo.toml": "", ".cache/Cargo.toml": ""}, nil},
+		"a test's sample project":   {map[string]string{"testdata/a/Cargo.toml": "", "api/fixtures/setup.py": ""}, nil},
+		"a name YAML would misread": {map[string]string{"a, b/Cargo.toml": "", "-x/setup.py": ""}, nil},
+		"more than the file takes":  {manyCrates(project.MaxPrivateFolders + 1), nil},
+		"too many below one":        {map[string]string{"ml/setup.py": "", "api/Cargo.toml": "", "api/*/Cargo.toml": ""}, []string{"ml/.venv", "api/target"}},
+		"as many as the file takes": {manyCrates(2), []string{"crate00/target", "crate01/target"}},
+		"hidden by .coopignore":     {map[string]string{"Cargo.toml": "", ".coopignore": "target/\n"}, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			repo := t.TempDir()
@@ -203,6 +205,32 @@ func TestPreviewListsBuildFoldersBelowTheRoot(t *testing.T) {
 	}
 	if got := privateFolderCandidates(mirror); !slices.Equal(got, []string{"services/api/target"}) {
 		t.Errorf("the copy lists %v, want services/api/target", got)
+	}
+}
+
+// A box can make any number of manifests. co:op reads the topmost ones, and none of a test's samples.
+func TestCargoRootsReadsABoundedNumberOfManifests(t *testing.T) {
+	repo := t.TempDir()
+	write(t, repo, "Cargo.toml", "[workspace]\n")
+	manifests := []string{"b/deep/Cargo.toml", "z/Cargo.toml"}
+	for i := range maxCargoRead {
+		sample := fmt.Sprintf("a/testdata/%03d/Cargo.toml", i)
+		write(t, repo, sample, "[workspace]\n")
+		manifests = append(manifests, sample)
+	}
+	for _, crate := range []string{"b/deep", "z"} {
+		write(t, repo, crate+"/Cargo.toml", "[workspace]\n")
+	}
+	if got, want := buildFoldersOf(repo, manifests), []string{"target", "b/deep/target", "z/target"}; !slices.Equal(got, want) {
+		t.Errorf("beside many samples: folders = %v, want %v", got, want)
+	}
+	for i := range maxCargoRead - 2 {
+		member := fmt.Sprintf("m%03d/Cargo.toml", i)
+		write(t, repo, member, "")
+		manifests = append(manifests, member)
+	}
+	if got, want := buildFoldersOf(repo, manifests), []string{"target", "z/target"}; !slices.Equal(got, want) {
+		t.Errorf("one manifest too many: folders = %v, want %v", got, want)
 	}
 }
 
