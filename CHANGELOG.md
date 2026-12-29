@@ -4,6 +4,7 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- **List a tool on several lines of `.tool-versions`.** The box installed only the versions on the first line, also when the lines spelled the tool differently, such as `Node` and `node`. It now installs them all.
 - **See why a box could not restart.** When co:op cannot save or reopen a session's private checkout, the conversation names the cause, such as a project on another branch, a busy fork, an unfinished Git operation or a full disk. In the Mac app, **Try again** starts the box again, and **Show details** lists what co:op printed when it does not know the cause.
 - **Know which Apple Container release to install.** On a running release that co:op does not support, services and filtered runs now name that release and the one to install. They used to say only that the runtime is unavailable.
 - **Learn that `docker` is Podman.** `coop doctor` warns when the `docker` command is Podman's, or talks to Podman's engine. co:op is not tested on Podman, and its errors there were unclear.

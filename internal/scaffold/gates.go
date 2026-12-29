@@ -696,13 +696,37 @@ func readToolVersions(repo string) ([]byte, error) {
 // parseToolVersions names the tools a .tool-versions file pins, lowercased.
 func parseToolVersions(data []byte) map[string]bool {
 	out := map[string]bool{}
-	for _, line := range strings.Split(string(data), "\n") {
-		f := strings.Fields(line)
-		if len(f) > 0 && !strings.HasPrefix(f[0], "#") {
-			out[strings.ToLower(f[0])] = true
+	for _, f := range toolLines(data) {
+		out[lowerASCII(f[0])] = true
+	}
+	return out
+}
+
+// toolLines are the lines of a .tool-versions that name a tool, each as its words. They are read as the
+// awk step of the asdf Dockerfile reads them, so co:op never counts a tool the build does not install: a
+// space or a tab separates words, and no other blank, such as a no-break space.
+func toolLines(data []byte) [][]string {
+	var out [][]string
+	for line := range strings.Lines(notInToolVersions.Replace(string(data))) {
+		line, _, _ = strings.Cut(line, "#")
+		if f := strings.FieldsFunc(line, func(r rune) bool { return r == ' ' || r == '\t' || r == '\n' }); len(f) > 0 {
+			out = append(out, f)
 		}
 	}
 	return out
+}
+
+// notInToolVersions drops the characters the awk step drops, the carriage return of a CRLF file first.
+var notInToolVersions = strings.NewReplacer("\r", "", "\v", "", "\f", "")
+
+// lowerASCII lowercases as the awk step does. strings.ToLower also turns the Kelvin sign into a k.
+func lowerASCII(s string) string {
+	return strings.Map(func(r rune) rune {
+		if 'A' <= r && r <= 'Z' {
+			return r + 'a' - 'A'
+		}
+		return r
+	}, s)
 }
 
 // installedTools names the tools in a .tool-versions that the box image installs, lowercased: those
@@ -720,15 +744,10 @@ func installedTools(data []byte) map[string]bool {
 // installedVersions is each version installedTools counts, with its tool: "golang 1.26.5".
 func installedVersions(data []byte) []string {
 	var out []string
-	for line := range strings.Lines(string(data)) {
-		line, _, _ = strings.Cut(line, "#")
-		f := strings.Fields(line)
-		if len(f) == 0 {
-			continue
-		}
+	for _, f := range toolLines(data) {
 		for _, v := range f[1:] {
 			if v != "system" && !strings.HasPrefix(v, "path:") {
-				out = append(out, asdfPlugin(strings.ToLower(f[0]))+" "+v)
+				out = append(out, asdfPlugin(lowerASCII(f[0]))+" "+v)
 			}
 		}
 	}
@@ -739,13 +758,8 @@ func installedVersions(data []byte) []string {
 // says "system", a "path:" on the host or no version, so the box image installs nothing for it.
 func idleTools(data []byte) map[string]string {
 	installed, out := installedTools(data), map[string]string{}
-	for line := range strings.Lines(string(data)) {
-		line, _, _ = strings.Cut(line, "#")
-		f := strings.Fields(line)
-		if len(f) == 0 {
-			continue
-		}
-		tool := asdfPlugin(strings.ToLower(f[0]))
+	for _, f := range toolLines(data) {
+		tool := asdfPlugin(lowerASCII(f[0]))
 		if _, seen := out[tool]; !seen && !installed[tool] {
 			out[tool] = strings.Join(f, " ")
 		}

@@ -789,7 +789,11 @@ func reportOtherTools(repo string, folders scaffold.Folders, langs []string) {
 	for _, notice := range toolsBesideToolVersions(repo, folders, scaffold.Toolchains(repo, langs)) {
 		ui.Note("")
 		// The terminal prints the notice as it is, so the code marks the plan's JSON carries go.
-		warnBlock(notice.Headline, strings.ReplaceAll(notice.Reason, "`", ""), strings.ReplaceAll(notice.Action, "`", ""))
+		var actions []string
+		if notice.Action != "" {
+			actions = []string{strings.ReplaceAll(notice.Action, "`", "")}
+		}
+		warnBlock(notice.Headline, strings.ReplaceAll(notice.Reason, "`", ""), actions...)
 	}
 }
 

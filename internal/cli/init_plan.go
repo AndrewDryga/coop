@@ -984,32 +984,47 @@ func toolsBesideToolVersions(repo string, folders scaffold.Folders, offered []sc
 		})
 	}
 	nested, unread := scaffold.NestedToolVersions(repo, folders.ToolVersions, offered, maxListed)
-	if len(nested) > 0 || unread > 0 {
+	unreadFiles := "co:op did not read " + ui.Count(unread, "more .tool-versions file") + ". "
+	if len(nested) > 0 {
 		reason := ""
 		for _, f := range nested {
 			reason += ui.SafeInline(f.File) + " names " + codeList(f.Versions) + ". "
 		}
 		if unread > 0 {
-			reason += "co:op did not read " + ui.Count(unread, "more .tool-versions file") + ". "
-		}
-		if len(nested) > 0 {
-			reason += "The box does not install these versions, so the tools do not run in those folders."
+			reason += unreadFiles
 		}
 		out = append(out, initNoticeJSON{
 			Headline: "The box installs only the versions in the root .tool-versions",
-			Reason:   strings.TrimSpace(reason),
+			Reason:   reason + "The box does not install these versions, so the tools do not run in those folders.",
 			Action:   "Add each version to the root .tool-versions. A tool's line can list several, such as `golang 1.26.5 1.25.1`.",
 		})
+	} else if unread > 0 {
+		// Nothing is known to be wrong, so there is nothing to do about it.
+		out = append(out, initNoticeJSON{
+			Headline: "Only some folders' .tool-versions files were checked",
+			Reason:   unreadFiles + "The box installs every version the others name.",
+		})
 	}
-	if nodes, boxNode := scaffold.NestedNodeVersions(repo, folders.NodeVersions, offered); len(nodes) > 0 {
+	nodes, boxNode, unread := scaffold.NestedNodeVersions(repo, folders.NodeVersions, offered, maxListed)
+	unreadFiles = "co:op did not read " + ui.Count(unread, "more .nvmrc or .node-version file") + "."
+	if len(nodes) > 0 {
 		var named []string
 		for _, v := range nodes {
 			named = append(named, v.File+" "+v.Version)
 		}
+		reason := "The box runs Node.js " + ui.SafeInline(boxNode) + " in every folder. These files name another version: " + codeList(named) + "."
+		if unread > 0 {
+			reason += " " + unreadFiles
+		}
 		out = append(out, initNoticeJSON{
 			Headline: "Some folders name another Node.js than the box runs",
-			Reason:   "The box runs Node.js " + ui.SafeInline(boxNode) + " in every folder. These files name another version: " + codeList(named) + ".",
+			Reason:   reason,
 			Action:   "To use a folder's version there, name it in a .tool-versions in that folder, and add it to the root .tool-versions after any version the other folders use.",
+		})
+	} else if unread > 0 {
+		out = append(out, initNoticeJSON{
+			Headline: "Only some folders' Node.js version files were checked",
+			Reason:   unreadFiles + " The others name no version the box lacks.",
 		})
 	}
 	if v := scaffold.UnknownNodeVersion(repo); v.Version != "" {

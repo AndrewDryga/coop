@@ -186,6 +186,7 @@ func TestAsdfDockerfileInstallsOnlyWhatAsdfCanInstall(t *testing.T) {
 		"mise names":         {"go 1.26.5\nnode 24.1.0\ngo-jsonnet 0.21.0\n", "golang nodejs go-jsonnet", "golang 1.26.5\nnodejs 24.1.0\ngo-jsonnet 0.21.0\n", false},
 		"the newest release": {"go latest\nkubectl latest:1.30 1.29.0\n", "golang kubectl", "golang 9.9.9\nkubectl 1.30.9 1.29.0\n", false},
 		"capital letters":    {"Go 1.26.5\nNode 24.1.0\nPython 3.12.4\n", "golang nodejs python", "golang 1.26.5\nnodejs 24.1.0\npython 3.12.4\n", true},
+		"several lines":      {"Node 20.11.1\nruby 3.3.6\nnode 22.1.0 20.11.1\n", "nodejs ruby", "nodejs 20.11.1 22.1.0\nruby 3.3.6\n", true},
 		"no release line":    {"golang latest:\nkubectl 1.30.0\n", "golang kubectl", "golang 9.9.9\nkubectl 1.30.0\n", false},
 		"shell syntax":       {"kubectl $(touch${IFS}ran) `touch${IFS}ran` ;touch${IFS}ran *\n", "kubectl", "kubectl $(touch${IFS}ran) `touch${IFS}ran` ;touch${IFS}ran *\n", false},
 	} {
@@ -212,9 +213,12 @@ func TestAsdfDockerfileInstallsOnlyWhatAsdfCanInstall(t *testing.T) {
 				t.Error("the step ran a command .tool-versions names")
 			}
 			// The project's own file still says "latest", so its shim looks for a release of that name.
-			for name, version := range map[string]string{"golang/latest": "9.9.9", "kubectl/latest:1.30": "1.30.9"} {
+			for _, link := range []struct{ line, name, version string }{
+				{"go latest\n", "golang/latest", "9.9.9"}, {"golang latest:\n", "golang/latest:", "9.9.9"}, {"kubectl latest:1.30 ", "kubectl/latest:1.30", "1.30.9"},
+			} {
+				name, version := link.name, link.version
 				got, err := os.Readlink(filepath.Join(home, ".asdf/installs", name))
-				if wanted := strings.Contains(tc.toolVersions, "latest:1.30"); wanted && got != version || !wanted && err == nil {
+				if wanted := strings.Contains(tc.toolVersions, link.line); wanted && got != version || !wanted && err == nil {
 					t.Errorf("%s links to %q (%v), want %q only for a file that names it", name, got, err, version)
 				}
 			}

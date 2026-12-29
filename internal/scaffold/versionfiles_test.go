@@ -2,6 +2,7 @@ package scaffold
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -206,14 +207,70 @@ func TestNestedNodeVersions(t *testing.T) {
 		{"", "20.11.1", []Toolchain{{Pins: []string{"nodejs 20.11.1"}}}, []string{"box/.nvmrc " + BoxNodeMajor + ".1.0"}},
 	} {
 		write(".tool-versions", tc.toolVersions)
-		nested, box := NestedNodeVersions(repo, folders.NodeVersions, tc.offered)
+		nested, box, unread := NestedNodeVersions(repo, folders.NodeVersions, tc.offered, 8)
 		var got []string
 		for _, v := range nested {
 			got = append(got, v.File+" "+v.Version)
 		}
-		if !slices.Equal(got, tc.want) || box != tc.box {
-			t.Errorf("with %q and %v: %q on %s, want %q on %s", tc.toolVersions, tc.offered, got, box, tc.want, tc.box)
+		if !slices.Equal(got, tc.want) || box != tc.box || unread != 0 {
+			t.Errorf("with %q and %v: %q on %s and %d unread, want %q on %s", tc.toolVersions, tc.offered, got, box, unread, tc.want, tc.box)
 		}
+	}
+}
+
+// A box can make any number of these files too, so co:op stops as it does among nested .tool-versions.
+func TestNestedNodeVersionsStops(t *testing.T) {
+	repo := t.TempDir()
+	var files []string
+	for i := range maxNestedRead + 3 {
+		files = append(files, fmt.Sprintf("m%03d/.nvmrc", i))
+		write(t, repo, files[i], "20\n")
+	}
+	if nested, _, unread := NestedNodeVersions(repo, files, nil, 8); len(nested) != 8 || unread != len(files)-8 {
+		t.Errorf("%d listed, %d unread, want 8 and %d", len(nested), unread, len(files)-8)
+	}
+	write(t, repo, ".tool-versions", "nodejs 20.11.1\n")
+	if nested, _, unread := NestedNodeVersions(repo, files, nil, 8); len(nested) != 0 || unread != 3 {
+		t.Errorf("nothing to list: %d listed, %d unread, want 0 and 3", len(nested), unread)
+	}
+}
+
+// co:op reads .tool-versions as the box build does, so it never counts a tool the build installs under
+// another name, or not at all: only the ASCII letters have a lower case, and only a space or a tab
+// separates words.
+func TestToolVersionsReadAsTheBoxBuildReadsThem(t *testing.T) {
+	for name, body := range map[string]string{
+		"a no-break space":          "golang\u00a01.26.5\nruby 3.3.6\n",
+		"a wide space in a version": "golang 1.26.5\u20031.25.1\n",
+		"the Kelvin sign":           "\u212aubectl 1.30.0\n",
+		"a form feed":               "golang\f 1.26.5\v\r\n",
+		"tabs":                      "\tGo\t1.26.5\t \n",
+		"two spellings":             "Node 20.11.1\nruby 3.3.6\nnode 22.1.0 20.11.1\nnodejs system\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			out, home, err := runAsdfInstall(t, body)
+			if err != nil {
+				t.Fatalf("install step: %v\n%s", err, out)
+			}
+			data, err := os.ReadFile(filepath.Join(home, ".tool-versions"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			built := map[string]bool{}
+			for line := range strings.Lines(string(data)) {
+				tool, versions, _ := strings.Cut(strings.TrimSuffix(line, "\n"), " ")
+				for _, v := range strings.Split(versions, " ") {
+					built[tool+" "+v] = true
+				}
+			}
+			counted := map[string]bool{}
+			for _, v := range installedVersions([]byte(body)) {
+				counted[v] = true
+			}
+			if !maps.Equal(counted, built) {
+				t.Errorf("co:op counts %v, the build installs %v", counted, built)
+			}
+		})
 	}
 }
 

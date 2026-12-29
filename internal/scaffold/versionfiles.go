@@ -177,8 +177,8 @@ type NestedTools struct {
 	Versions []string // "golang 1.25.1"
 }
 
-// maxNestedRead bounds how many .tool-versions files below the root NestedToolVersions reads. A box can
-// make any number of them.
+// maxNestedRead bounds how many version files below the root NestedToolVersions and NestedNodeVersions
+// each read. A box can make any number of them.
 const maxNestedRead = 200
 
 // NestedToolVersions lists, for files as SurveyFolders finds them, the versions that neither the root
@@ -245,14 +245,9 @@ var partOfThree = regexp.MustCompile(`^[0-9]+(\.[0-9]+)?$`)
 func ShortVersions(repo string) []NamedVersion {
 	data, _ := readToolVersions(repo)
 	var out []NamedVersion
-	for line := range strings.Lines(string(data)) {
-		line, _, _ = strings.Cut(line, "#")
-		f := strings.Fields(line)
-		if len(f) == 0 {
-			continue
-		}
+	for _, f := range toolLines(data) {
 		for _, v := range f[1:] {
-			if short := wholeRelease[asdfPlugin(strings.ToLower(f[0]))]; short != nil && short.MatchString(v) {
+			if short := wholeRelease[asdfPlugin(lowerASCII(f[0]))]; short != nil && short.MatchString(v) {
 				out = append(out, NamedVersion{".tool-versions", f[0], v})
 			}
 		}
@@ -354,12 +349,13 @@ func UnknownNodeVersion(repo string) NamedVersion {
 
 // NestedNodeVersions lists, for files as SurveyFolders finds them, the .nvmrc and .node-version files
 // below the root that name another Node.js than box, which is the one the box runs once offered is
-// pinned. asdf does not read them. A folder whose own .tool-versions names Node.js has decided.
-func NestedNodeVersions(repo string, files []string, offered []Toolchain) (nested []NamedVersion, box string) {
+// pinned. asdf does not read them. A folder whose own .tool-versions names Node.js has decided. It stops
+// at limit files or at maxNestedRead, and counts the rest in unread, as NestedToolVersions does.
+func NestedNodeVersions(repo string, files []string, offered []Toolchain, limit int) (nested []NamedVersion, box string, unread int) {
 	box = BoxNodeMajor
 	root, err := os.OpenRoot(repo)
 	if err != nil {
-		return nil, box
+		return nil, box, 0
 	}
 	defer root.Close()
 	data, _ := readToolVersions(repo)
@@ -373,7 +369,10 @@ func NestedNodeVersions(repo string, files []string, offered []Toolchain) (neste
 			break // asdf runs a tool's first version
 		}
 	}
-	for _, file := range files {
+	for i, file := range files {
+		if len(nested) == limit || i == maxNestedRead {
+			return nested, box, len(files) - i
+		}
 		v := versionLine(repo, file)
 		if m := nodeRelease.FindStringSubmatch(v); m != nil {
 			v = m[1] + m[2]
@@ -390,7 +389,7 @@ func NestedNodeVersions(repo string, files []string, offered []Toolchain) (neste
 		}
 		nested = append(nested, NamedVersion{file, "nodejs", v})
 	}
-	return nested, box
+	return nested, box, 0
 }
 
 var packageManagerSpec = regexp.MustCompile(`^(pnpm|yarn|bun)@([0-9]+\.[0-9]+\.[0-9]+)(?:\+[A-Za-z0-9.]+)?$`)

@@ -1340,6 +1340,36 @@ func TestToolNoticesAreBounded(t *testing.T) {
 	}
 }
 
+// A large project whose folders all name versions the box has is told what co:op did not read, and
+// nothing to change.
+func TestToolNoticesAskForNothingWhenNoVersionIsMissing(t *testing.T) {
+	repo := t.TempDir()
+	var folders scaffold.Folders
+	writeSetupFile(t, repo, ".tool-versions", "golang 1.26.5\nnodejs 20.11.1\n")
+	for i := range 203 {
+		folders.ToolVersions = append(folders.ToolVersions, fmt.Sprintf("m%03d/.tool-versions", i))
+		folders.NodeVersions = append(folders.NodeVersions, fmt.Sprintf("m%03d/.nvmrc", i))
+		writeSetupFile(t, repo, folders.ToolVersions[i], "golang 1.26.5\n")
+		writeSetupFile(t, repo, folders.NodeVersions[i], "20\n")
+	}
+	want := []initNoticeJSON{
+		{Headline: "Only some folders' .tool-versions files were checked", Reason: "co:op did not read 3 more .tool-versions files. The box installs every version the others name."},
+		{Headline: "Only some folders' Node.js version files were checked", Reason: "co:op did not read 3 more .nvmrc or .node-version files. The others name no version the box lacks."},
+	}
+	if got := toolsBesideToolVersions(repo, folders, nil); !slices.Equal(got, want) {
+		t.Errorf("notices = %+v, want %+v", got, want)
+	}
+	folders.ToolVersions, folders.NodeVersions = folders.ToolVersions[:200], folders.NodeVersions[:200]
+	if got := toolsBesideToolVersions(repo, folders, nil); len(got) != 0 {
+		t.Errorf("every file read: notices = %+v, want none", got)
+	}
+	writeSetupFile(t, repo, ".tool-versions", "golang 1.26.5\n")
+	got := toolsBesideToolVersions(repo, folders, nil)
+	if len(got) != 1 || strings.Count(got[0].Reason, "/.nvmrc 20`") != maxListed || !strings.HasSuffix(got[0].Reason, " co:op did not read 192 more .nvmrc or .node-version files.") || got[0].Action == "" {
+		t.Errorf("too many to list: notices = %+v", got)
+	}
+}
+
 func TestInitPlanReviewedSandbox(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	hermeticGit(t)
