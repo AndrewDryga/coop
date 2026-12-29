@@ -102,7 +102,7 @@ fetch() {
     wget -T 60 -t 3 -O "$2" "$1" 2>"$tmp/fetch.err" || fe_status=$?
     # BusyBox's own TLS code accepts any certificate and only prints this note. The checksums would
     # then come over the same unproven connection as the archive.
-    if grep -q 'TLS certificate validation not implemented' "$tmp/fetch.err"; then
+    if grep -q '^wget: note: TLS certificate validation not implemented' "$tmp/fetch.err"; then
       echo "This wget does not check HTTPS certificates, so the download cannot be trusted. Install curl, then try again." >&2
       exit 1
     fi

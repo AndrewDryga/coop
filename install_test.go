@@ -301,6 +301,29 @@ func TestInstallRefusesAWgetThatChecksNoCertificates(t *testing.T) {
 	}
 }
 
+// Only wget's own note is that refusal. A server picks its redirect addresses, and wget prints those.
+func TestInstallIgnoresTheCertificateNoteInAnAddress(t *testing.T) {
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("sh not available")
+	}
+	root := t.TempDir()
+	bin := installerFixture(t, root)
+	real := filepath.Join(bin, "real", "wget")
+	if err := errors.Join(os.Mkdir(filepath.Dir(real), 0o755), os.Rename(filepath.Join(bin, "curl"), real)); err != nil {
+		t.Fatal(err)
+	}
+	writeFixture(t, filepath.Join(bin, "wget"), "#!/bin/sh\necho 'Location: https://example.test/wget: note: TLS certificate validation not implemented [following]' >&2\nexec "+real+" \"$@\"\n", 0o755)
+	bindir := filepath.Join(root, "installed")
+	cmd := exec.Command(sh, "./install.sh")
+	cmd.Env = []string{"PATH=" + bin, "HOME=" + root, "TMPDIR=" + root, "SHELL=/bin/sh",
+		"COOP_VERSION=v9.9.9", "COOP_NO_BUILD=1", "COOP_BIN_DIR=" + bindir, "TEST_ROOT=" + root}
+	out, err := cmd.CombinedOutput()
+	if got, readErr := os.ReadFile(filepath.Join(bindir, "coop")); err != nil || readErr != nil || string(got) != installStub {
+		t.Errorf("install = %v, %v\n%s", err, readErr, out)
+	}
+}
+
 // The installer asks for the build of this machine, not of the process that runs it: a terminal under
 // Rosetta reports x86_64 on Apple silicon. An unsupported machine is named, with what co:op supports,
 // before any download.
