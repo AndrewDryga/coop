@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"os"
+	"time"
 
 	"github.com/AndrewDryga/coop/internal/runtime"
 	"github.com/AndrewDryga/coop/internal/ui"
@@ -126,13 +127,50 @@ func stockBuildOutput(ctx context.Context, w io.Writer) (*os.File, func(), error
 		f.Close()
 		return nil, nil, err
 	}
-	return f, func() {
-		defer f.Close()
-		if info, err := f.Stat(); err == nil && ctx.Err() == nil {
-			_, _ = io.Copy(w, io.NewSectionReader(f, 0, info.Size()))
+	// Read only the bytes already written. A separate read offset leaves the
+	// builder's file position intact and one filter handles split escapes.
+	stop, done := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		tick := time.NewTicker(200 * time.Millisecond)
+		defer tick.Stop()
+		var buf [32 << 10]byte
+		var offset int64
+		for {
+			last := false
+			select {
+			case <-ctx.Done():
+				return
+			case <-stop:
+				last = true
+			case <-tick.C:
+			}
+			info, err := f.Stat()
+			if err != nil || ctx.Err() != nil {
+				return
+			}
+			for end := info.Size(); offset < end; {
+				chunk := buf[:min(int64(len(buf)), end-offset)]
+				if _, err := f.ReadAt(chunk, offset); err != nil || ctx.Err() != nil {
+					return
+				}
+				if _, err := w.Write(chunk); err != nil {
+					return
+				}
+				offset += int64(len(chunk))
+			}
+			if last {
+				return
+			}
 		}
+	}()
+	return f, func() {
+		close(stop)
+		<-done
+		f.Close()
 	}, nil
 }
+
 func buildStockDocker(ctx context.Context, docker *runtime.Docker, spec runtime.DockerBuild, data []byte, stdout, stderr io.Writer) (runtime.DockerBuiltImage, error) {
 	out, finish, err := stockBuildOutput(ctx, stdout)
 	if err != nil {

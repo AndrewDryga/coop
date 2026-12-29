@@ -2,7 +2,7 @@
 name: box-base-image-tags
 description: co:op's shared base is tagged by its box definition so two co:op versions on one host keep their own; why there is no :latest alias, how an upgrade is repaired, and what stays shared
 subsystem: box
-sources: [internal/box/build-module-git.sh, internal/box/reclaim.go, internal/box/derived_image.go, internal/box/network_setup.go, internal/runtime/docker.go, internal/runtime/runtime.go, internal/box/project_preparation.go, internal/box/network_admission.go, internal/box/network_qualification.go, internal/box/filtered.go, internal/box/image.go, internal/box/staleness.go, internal/box/locked_image.go, internal/cli/launch_box.go, internal/cli/commands.go, internal/cli/loop_cmd.go, internal/cli/cli.go, internal/cli/build_cmd.go, internal/cli/project_build.go, internal/cli/selfupdate.go, internal/runtime/project_build.go, internal/cli/eval_cmd.go, internal/cli/session_cmd.go, internal/forkctl/host.go, internal/forkctl/merge.go, internal/sessionsvc/service.go, internal/cli/tempreap.go, internal/box/run.go, internal/box/gone_checkouts.go]
+sources: [internal/box/build_output.go, internal/box/build-module-git.sh, internal/box/reclaim.go, internal/box/derived_image.go, internal/box/network_setup.go, internal/runtime/docker.go, internal/runtime/runtime.go, internal/box/project_preparation.go, internal/box/network_admission.go, internal/box/network_qualification.go, internal/box/filtered.go, internal/box/image.go, internal/box/staleness.go, internal/box/locked_image.go, internal/cli/launch_box.go, internal/cli/commands.go, internal/cli/loop_cmd.go, internal/cli/cli.go, internal/cli/build_cmd.go, internal/cli/project_build.go, internal/cli/selfupdate.go, internal/runtime/project_build.go, internal/cli/eval_cmd.go, internal/cli/session_cmd.go, internal/forkctl/host.go, internal/forkctl/merge.go, internal/sessionsvc/service.go, internal/cli/tempreap.go, internal/box/run.go, internal/box/gone_checkouts.go]
 updated: 2026-12-29
 ---
 
@@ -157,6 +157,8 @@ still controls the displayed colors through `buildOutput`. Other programs
 can still replace the builder by changing its configuration.
 
 ## Changelog
+
+- 2026-12-29 — Tested progress with a helper descriptor still open. Redirected progress reads bounded sections of an unlinked file while the build runs. It never waits for EOF from a helper. Checked the base image search path during a derived build.
 - 2026-12-29 — Verified shared base construction, profile selection, private proof and legacy tag cleanup.
 
 - 2026-12-26 — Keep the desktop and terminal on the same Apple builder settings.

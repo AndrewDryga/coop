@@ -8,8 +8,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/AndrewDryga/coop/internal/runtime"
+	"golang.org/x/sys/unix"
 )
 
 // What Docker 29 prints after a build whose Dockerfile has a bare `ARG COOP_BASE_IMAGE`, even with
@@ -127,12 +129,57 @@ func TestStockBuildOutputStripsRedirectedWarnings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = out.WriteString(dockerWarning)
+	held, err := unix.Dup(int(out.Fd()))
+	if err != nil {
+		finish()
+		t.Fatal(err)
+	}
+	defer unix.Close(held) // Simulate a helper keeping a descriptor after the builder exits.
+	if _, err := out.WriteString("preparing\n\x1b[3"); err != nil {
+		finish()
+		t.Fatal(err)
+	}
+	// Keep the builder's descriptor open until the first line is visible.
+	deadline := time.Now().Add(5 * time.Second)
+	for string(mustReadFile(t, path)) != "preparing\n" {
+		if time.Now().After(deadline) {
+			t.Error("redirected build progress waited for the builder to exit")
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	_, err = out.WriteString("2mready\x1b[0m\n" + dockerWarning)
 	finish()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := string(mustReadFile(t, path)); got != plainDockerWarning {
+	if got := string(mustReadFile(t, path)); got != "preparing\nready\n"+plainDockerWarning {
 		t.Fatalf("build log %q", got)
+	}
+}
+
+type cancelBuildLog struct {
+	cancel context.CancelFunc
+	writes int
+}
+
+func (w *cancelBuildLog) Write(b []byte) (int, error) {
+	w.writes++
+	w.cancel()
+	return len(b), nil
+}
+
+func TestStockBuildOutputStopsDrainingOnCancel(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	w := &cancelBuildLog{cancel: cancel}
+	out, finish, err := stockBuildOutput(ctx, w)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = out.WriteString(strings.Repeat("build step\n", 16384))
+	finish()
+	if err != nil || w.writes != 1 {
+		t.Fatalf("writes before cancellation = %d, write error = %v", w.writes, err)
 	}
 }

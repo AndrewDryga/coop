@@ -1384,9 +1384,9 @@ co:op leaves alone:
 | `PATH`, open and offline | `/opt/coop/bin:/home/node/.asdf/shims`, then the system folders |
 | `PATH`, filtered | `/opt/coop/bin`, then the system folders |
 
-`/opt/coop/bin` holds the agent clients. When your Dockerfile sets `PATH`, keep that folder first. To use
-asdf's tools in filtered boxes too, add its shims after it, and do the same for login shells, which
-reset `PATH`:
+`/opt/coop/bin` holds the agent clients. Keep that folder first. During a build the base image
+uses the filtered path in every network mode. If a `RUN` step uses tools you installed with
+asdf, add its shims before that step. Set the path for login shells too, since they reset it.
 
 ```dockerfile
 ENV PATH="/opt/coop/bin:/home/node/.asdf/shims:${PATH}"
