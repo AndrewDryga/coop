@@ -4,6 +4,7 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- **The Mac app's build review no longer reads for ever.** When co:op hung before it listed the build files, the review stayed on its loading state. The app now stops co:op after 10 minutes and says so, with **Show output** and **Review again** in the panel.
 - **A Git command that hangs no longer keeps the Mac app waiting.** A push, a branch switch or a commit that Git never finished, for example on a disk that did not answer, left its button or form busy until you quit the app. The app now stops Git after an hour for a push, a branch change or removing a worktree, and after 10 minutes for each step of a commit or discard, and says so.
 - **See when the Mac app cannot save your drafts.** On a full disk or in a folder it could not write to, the app went on without a word, and what you had typed was lost when it closed. A notice on every page now says so and why, until a save works again.
 - **Keep the Mac app's projects up to date when co:op hangs.** The app follows all projects through one co:op process. When that process stopped working without ending, for example on a disk that did not answer, tasks and projects stayed as they were until you opened the app again. The app now notices within minutes and starts it again.
