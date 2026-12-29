@@ -1331,6 +1331,9 @@ reviewAgain:
 			markedFiles := func() (marked, special []string) { return nil, nil }
 			if worker.localWorker() {
 				markedFiles = worker.gate.MarkedFiles()
+				if from := worker.gate.RewrittenBase(); from != "" {
+					noteRewrittenProject(assigned, from, worker.base)
+				}
 				var moved bool
 				if replayed, moved = worker.gate.ReplayedCommit(); moved {
 					// The checkout now starts from another commit, so earlier evidence describes neither side.

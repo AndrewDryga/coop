@@ -889,7 +889,7 @@ func printParkedWork(assigned tasks.QueuedTask, title, repo string, parked *box.
 			short(parked.Base), short(head), short(own))
 	} else if own != "" && own != parked.Base {
 		cause += fmt.Sprintf(" Its own commit %s is not in the project and stays in the private checkout.", short(own))
-		if fix := parked.Uncommit(); fix != "" && errors.Is(parked.Err, box.ErrOwnCommits) {
+		if fix := parked.Uncommit(); fix != "" && errors.Is(parked.Err, box.ErrOwnCommits) && forkspace.ValidateIndependentGit(parked.Dir) == nil {
 			rows = append(rows, [2]string{"Uncommit it:", fix})
 		}
 	}
@@ -913,6 +913,14 @@ func printHeldByEdit(assigned tasks.QueuedTask, title string, held *box.PersonsE
 	ui.Alert("Set aside "+title, wrappedLoopText(cause, 6), [2]string{"Task:", "coop tasks path " + assigned.Item.ID},
 		[2]string{"Checkout:", ui.SafeInline(dir)}, [2]string{"Continue:", continueCmd})
 	return ui.Reported(fmt.Errorf("task %s: %w", assigned.Item.ID, held))
+}
+
+// noteRewrittenProject says, on the terminal and in the task's log.md, that the project's new commit
+// does not build on the one the task's private checkout was on, as after a reset or a rebase. The
+// checkout took every difference between the two, which can be far more than one commit's work.
+func noteRewrittenProject(assigned tasks.QueuedTask, from, to string) {
+	ui.Note("  The project went from commit %s to %s, which does not build on it. The task's private checkout now has the project's files at %s.", from[:min(len(from), 12)], to[:min(len(to), 12)], to[:min(len(to), 12)])
+	noteTaskStop(assigned, fmt.Sprintf("the project went from commit %s to %s, which does not build on it, as after a reset, an amend or a rebase. The loop brought this task's private checkout to the project's files at the new commit.", from, to))
 }
 
 // noteReplay says, on the terminal and in the task's log.md, that the task's own commit was undone
@@ -974,7 +982,8 @@ func resetClock(t time.Time) string {
 // leaveOperation is the command that ends an open Git operation and keeps the checkout's files. A
 // box wrote that checkout's Git settings: unlike --abort and a mixed reset, --quit runs none of its
 // filters. It is empty for a rebase, which --quit would leave on no branch, and for a path that
-// cannot be shown as one line of shell.
+// cannot be shown as one line of shell. A box can delete or replace the checkout's .git, and the
+// person's git would then act on another repository, so callers first check that it is the checkout's own.
 func leaveOperation(dir, operation string) string {
 	if !slices.Contains([]string{"merge", "cherry-pick", "revert"}, operation) || ui.SafeInline(dir) != dir {
 		return ""
@@ -991,7 +1000,7 @@ func printUnfinishedAttempt(assigned tasks.QueuedTask, title, cause, dir, contin
 	left := ""
 	if open := new(forkspace.GitOperationError); errors.As(forkspace.CheckGitPublication(dir), &open) {
 		kept += fmt.Sprintf(" A %s is still open there.", open.Name)
-		if give := leaveOperation(dir, open.Name); give != "" {
+		if give := leaveOperation(dir, open.Name); give != "" && forkspace.ValidateIndependentGit(dir) == nil {
 			rows = append(rows, [2]string{"Leave the " + open.Name + ":", give})
 			left = "\nTo leave the " + open.Name + " and keep its files, run " + give
 		}

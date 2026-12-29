@@ -165,7 +165,7 @@ func TestLocalWorkerCompletion(t *testing.T) {
 }
 
 func TestLocalWorkerPendingApprovalLetsOtherTasksFinish(t *testing.T) {
-	for _, scenario := range []string{"independent", "two reviews", "declined"} {
+	for _, scenario := range []string{"independent", "two reviews", "declined", "cannot write"} {
 		t.Run(scenario, func(t *testing.T) { testPendingApproval(t, scenario) })
 	}
 }
@@ -190,6 +190,7 @@ func testPendingApproval(t *testing.T, scenario string) {
 	var original box.HostFilesReview
 	wantCalls := 2
 	wantSettings := "{}"
+	var stage string // where co:op prepares the subject's update again on the other task's commit
 	run := func(maxTasks int, reviewed string) (int, error) {
 		c, _ := reviewOnlyControl(t, repo, "AUDIT EVIDENCE — "+reviewed+" — gate: checked — findings: none\nREVIEW COMPLETE — PASS — reopened: none")
 		respond := c.boxRun
@@ -199,6 +200,9 @@ func testPendingApproval(t *testing.T, scenario string) {
 			}
 			id := s.AssignedTask
 			calls = append(calls, id)
+			if id == "subject" {
+				stage = s.Repo + "-edits"
+			}
 			if len(calls) > wantCalls || id != "subject" && id != "zeta" {
 				t.Fatalf("unexpected provider turn %v", calls)
 			}
@@ -210,6 +214,12 @@ func testPendingApproval(t *testing.T, scenario string) {
 					t.Fatalf("missing held review: %v %v", len(groups), err)
 				}
 				original = groups[0]
+				if scenario == "cannot write" {
+					if err := os.Chmod(stage, 0o500); err != nil {
+						t.Fatal(err)
+					}
+					t.Cleanup(func() { _ = os.Chmod(stage, 0o700) })
+				}
 				if scenario == "declined" {
 					if _, err := original.Dismiss(t.Context()); err != nil {
 						t.Fatal(err)
@@ -241,6 +251,19 @@ func testPendingApproval(t *testing.T, scenario string) {
 	code, err := run(0, "zeta")
 	if code != 1 || !errors.Is(err, box.ErrLocalApproval) || strings.Join(calls, ",") != "subject,zeta" {
 		t.Fatalf("%v %v %v", calls, code, err)
+	}
+	if scenario == "cannot write" {
+		// That is no commit of anybody else. The error reaches the person and the update stays.
+		if !errors.Is(err, os.ErrPermission) {
+			t.Fatalf("the failure is hidden: %v", err)
+		}
+		if err := os.Chmod(stage, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		code, err = run(0, "zeta")
+		if code != 1 || !errors.Is(err, box.ErrLocalApproval) || len(calls) != 2 {
+			t.Fatalf("second run %d %v, calls %v", code, err, calls)
+		}
 	}
 	if scenario == "two reviews" {
 		groups, e := box.ReviewApprovalGroups(nil, repo)
@@ -448,5 +471,68 @@ func TestDebugReopensOnlyTheFailedAssignment(t *testing.T) {
 	}
 	if err := debug(); err == nil || calls != 1 {
 		t.Fatal("debug reopened a completed task")
+	}
+}
+
+// co:op stopped right after it put a task's commit in the project and before it recorded that, and the
+// person then committed on top. The commit is in the project, so the next run starts from the person's
+// commit and lets the agent close the task there, instead of stopping on the update it cannot finish.
+func TestAPersonsCommitOnAnInstalledUpdate(t *testing.T) {
+	for _, name := range []string{"person.txt", "work.txt"} {
+		t.Run(name, func(t *testing.T) {
+			repo, queue, git := pendingReviewRepoWithGit(t, "prior", "subject", 0)
+			dir := filepath.Join(queue, stateTodo, "subject")
+			writeTaskFile(t, filepath.Join(dir, "state.md"), "# State — Subject\n\n**Status:** in progress\n**Done so far:** verified\n**Next action:** complete\n**Traps:** none\n")
+			if err := tasks.RewriteSubtasks(dir, []tasks.Subtask{{Text: "work verified", Done: true}}); err != nil {
+				t.Fatal(err)
+			}
+			calls := 0
+			run := func(stop error) (int, error) {
+				c, _ := reviewOnlyControl(t, repo, "AUDIT EVIDENCE — subject — gate: checked — findings: none\nREVIEW COMPLETE — PASS — reopened: none")
+				c.beforeLocalReceipt = func() error { return stop }
+				respond := c.boxRun
+				c.boxRun = func(s box.RunSpec) (int, error) {
+					if s.TaskTools == nil {
+						return respond(s)
+					}
+					calls++
+					args := map[string]any{"id": "subject", "unrun_checks": []string{}}
+					if calls == 1 {
+						writeTaskFile(t, filepath.Join(s.Repo, "work.txt"), "task\n")
+						git("-C", s.Repo, "add", "work.txt")
+						runWorkerGit(git, s.Repo, "commit", "-qm", "work\n\nCoop-Task: subject", "--only", "--", "work.txt")
+					} else {
+						args["outcome"], args["reason"], args["evidence"] = "already_satisfied", "The task's commit is in the project.", "Read the commit and ran the focused checks."
+					}
+					if refused, text := callTaskTool(t, s.TaskTools, "tasks_append_log", map[string]any{"id": "subject", "entry": "Implemented the change and checked the resulting commit."}); refused {
+						t.Error(text)
+					}
+					if refused, text := callTaskTool(t, s.TaskTools, "tasks_complete", args); refused {
+						t.Error(text)
+					}
+					_, err := io.WriteString(s.Stdout, workDone)
+					return 0, err
+				}
+				return c.Run(RunSpec{Repo: repo, Image: "fixture", Agent: "claude", Queues: []string{tasksRoot}, Sink: io.Discard, Continue: "coop loop claude", Rotation: rts("work")})
+			}
+			if code, err := run(io.ErrShortWrite); code != 1 || !errors.Is(err, io.ErrShortWrite) {
+				t.Fatalf("first run = (%d, %v)", code, err)
+			}
+			landed := forkspace.GitOut(repo, "rev-parse", "HEAD")
+			writeTaskFile(t, filepath.Join(repo, name), "person\n")
+			git("add", name)
+			git("commit", "-qm", "person")
+			head := forkspace.GitOut(repo, "rev-parse", "HEAD")
+			code, err := run(nil)
+			if code == 1 || err != nil || calls != 2 {
+				t.Fatalf("second run = (%d, %v), %d calls", code, err, calls)
+			}
+			if item, ok, err := tasks.CurrentTask(queue, "subject"); !ok || err != nil || item.State != tasks.StateDone {
+				t.Fatalf("the task is %q (%v)", item.State, err)
+			}
+			if forkspace.GitOut(repo, "rev-parse", "HEAD") != head || forkspace.GitOut(repo, "rev-parse", "HEAD^") != landed || forkspace.GitOut(repo, "show", "HEAD:"+name) != "person" {
+				t.Error("the project's history changed")
+			}
+		})
 	}
 }

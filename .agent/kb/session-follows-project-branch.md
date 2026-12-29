@@ -177,6 +177,15 @@ points to the offered commit. Nothing else removes a record with offers:
   conflict markers for its agent, where a session holds. `replayLocal` goes
   only over receipted loop tasks. An update that waits for approval over any
   other commit is given up and follows instead (`errOutsideAdvance`).
+- A stopped advance leaves `Incoming`, or `common.json` ahead of the draft
+  record. The next open finishes it first, also when the project is back at
+  the record's own base, and then follows.
+- A journal that installed its commit cannot finish once someone commits on
+  top. `RetireLandedUpdate` archives that checkout, and the task starts again
+  at the project's commit, where its agent finds its own commit landed.
+- Only `ErrReplayRefused` and `ErrUnacceptedAdvance` mean that the project's
+  commits are in the way. Any other error there is this run's own failure:
+  it must not drop a waiting update or be reported as a moved project.
 - `advanceLocal` brings committed content only. A project file with a further
   edit (`localPath.Open`) comes from Git's objects and live saves carry the
   rest. When both folders already hold the same edit, it stays, and `Common`
@@ -190,6 +199,7 @@ points to the offered commit. Nothing else removes a record with offers:
 
 - 2026-12-28 — The draft record names the offered commits, and discarding the checkout removes their refs.
 - 2026-12-28 — Commits that a sharing change leaves behind are offered to the person.
+- 2026-12-28 — A landed update below other commits, a project reset during an advance, and typed replay errors.
 - 2026-12-28 — `advanceLocal` follows a rewritten branch, an open edit and a waiting update.
 - 2026-12-28 — A sharing change publishes the session's work before its checkout is retired.
 - 2026-12-28 — `Received` keeps the version that came from the person, so a partly committed edit stays theirs in a file both committed.

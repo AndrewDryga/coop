@@ -22,6 +22,10 @@ type LocalReplay struct {
 	kind                  localUpdateKind
 }
 
+// ErrReplayRefused says that the project's new commits, not a failure of this run, keep the task's
+// own commit from being added on top of them. Its changes can still move there for the agent to check.
+var ErrReplayRefused = errors.New("the task's commit does not fit on the project's new commits")
+
 func (r LocalReplay) Tip() string { return r.tip }
 
 func (g *GateCheckout) ReplayLocalWorker(ctx context.Context, parent, original string) (LocalReplay, error) {
@@ -62,7 +66,7 @@ func (g *GateCheckout) replayLocal(ctx context.Context, parent, original string,
 	parents := map[string]bool{}
 	if err := forkspace.VisitTreeDelta(ctx, host, before, parent, func(_, name string) error {
 		if (!e.authority.allows(name) && !((held || reviewedParent) && e.authority.eligible(name, true))) || hasNestedStore(e.roots[0], name) || len(incoming) >= 100000 {
-			return fmt.Errorf("preserving concurrent changes to %q", name)
+			return fmt.Errorf("%w: preserving concurrent changes to %q", ErrReplayRefused, name)
 		}
 		key := hostsurface.Key(name)
 		if !fs.ValidPath(key) || key == "." {
@@ -110,7 +114,7 @@ func (e *sourceEdits) replayCommit(ctx context.Context, parent, before, original
 	lines := bytes.Split(headers, []byte("\n"))
 	if !ok || len(lines) != 4 || string(lines[1]) != "parent "+before ||
 		!bytes.HasPrefix(lines[2], []byte("author ")) || !bytes.HasPrefix(lines[3], []byte("committer ")) {
-		return "", errors.New("preserved the original commit because its headers cannot be replayed")
+		return "", fmt.Errorf("%w: preserved the original commit because its headers cannot be replayed", ErrReplayRefused)
 	}
 
 	changes := map[string]string{}
@@ -119,12 +123,15 @@ func (e *sourceEdits) replayCommit(ctx context.Context, parent, before, original
 		if !fs.ValidPath(key) || key == "." {
 			return ErrHostFilesChanged
 		}
-		if parents[key] || len(changes) >= 100000 {
+		if len(changes) >= 100000 {
 			return ErrHostFilesChanged
+		}
+		if parents[key] {
+			return fmt.Errorf("%w: preserving overlapping changes to %q", ErrReplayRefused, name)
 		}
 		for k := key; k != "."; k = filepath.Dir(k) {
 			if incoming[k] {
-				return fmt.Errorf("preserving overlapping changes to %q", name)
+				return fmt.Errorf("%w: preserving overlapping changes to %q", ErrReplayRefused, name)
 			}
 		}
 		changes[name] = header

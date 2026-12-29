@@ -219,6 +219,11 @@ func TestPersonsCommitMovesTheTasksChanges(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			// Only a commit that replaced the task's one and changed files is worth a line: a new signature
+			// changes nothing for the task.
+			if rewritten := strings.HasPrefix(tc.name, "amended"); strings.Contains(out, "which does not build on it") != rewritten || strings.Contains(string(log), "which does not build on it") != rewritten {
+				t.Errorf("the run says that the project's history was rewritten: want %v\n%s\n%s", rewritten, out, log)
+			}
 			for _, commit := range own[:len(own)-1] {
 				if _, err := forkspace.GitOutErr(repo, "merge-base", "--is-ancestor", commit, "HEAD"); err == nil {
 					t.Errorf("the project got %s, which was never checked on its new commit", commit)
@@ -497,5 +502,53 @@ func TestAMergeItsAgentLeavesOpenNamesTheWayOut(t *testing.T) {
 	}
 	if code, out, err := run(); code == 1 || err != nil || forkspace.GitOut(repo, "show", "HEAD:work.txt") != "resolved" || forkspace.GitOut(repo, "show", "HEAD:person.txt") != "mine" {
 		t.Fatalf("after the command: run = (%d, %v), %d calls\n%s", code, err, calls, out)
+	}
+}
+
+// The box writes the checkout's .git. When it points at another repository, the report must not print a
+// command that would end that repository's merge.
+func TestNoCommandForAGitFolderElsewhere(t *testing.T) {
+	repo, queue, git := pendingReviewRepoWithGit(t, "prior", "subject", 0)
+	item, ok, err := tasks.CurrentTask(queue, "subject")
+	if err != nil || !ok {
+		t.Fatal(err)
+	}
+	assigned := tasks.QueuedTask{Root: queue, Item: item}
+	writeTaskFile(t, filepath.Join(repo, ".git", "MERGE_HEAD"), forkspace.GitOut(repo, "rev-parse", "HEAD")+"\n")
+	report := func(dir string) string {
+		return captureStderr(t, func() { _ = printUnfinishedAttempt(assigned, "subject", "", dir, "coop loop", nil) })
+	}
+	if out := report(repo); !strings.Contains(out, "Leave the merge:") {
+		t.Fatalf("the open merge is not reported\n%s", out)
+	}
+	for name, plant := range map[string]func(dir string) error{
+		"gitdir file": func(dir string) error {
+			return os.WriteFile(filepath.Join(dir, ".git"), []byte("gitdir: "+filepath.Join(repo, ".git")+"\n"), 0o644)
+		},
+		"link": func(dir string) error { return os.Symlink(filepath.Join(repo, ".git"), filepath.Join(dir, ".git")) },
+		"commondir": func(dir string) error {
+			git("init", "-q", dir)
+			return errors.Join(os.WriteFile(filepath.Join(dir, ".git", "commondir"), []byte(filepath.Join(repo, ".git")+"\n"), 0o644),
+				os.WriteFile(filepath.Join(dir, ".git", "MERGE_HEAD"), []byte(forkspace.GitOut(repo, "rev-parse", "HEAD")+"\n"), 0o644))
+		},
+		"no .git": func(string) error { return nil },
+	} {
+		dir := t.TempDir()
+		if name == "no .git" {
+			dir = filepath.Join(repo, "inside")
+			if err := os.Mkdir(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := plant(dir); err != nil {
+			t.Fatal(err)
+		}
+		if out := report(dir); strings.Contains(out, "--quit") {
+			t.Errorf("%s: the report names a command for another repository\n%s", name, out)
+		}
+		parked := &box.ParkedWork{Dir: dir, Base: forkspace.GitOut(repo, "rev-parse", "HEAD^"), Err: box.ErrOwnCommits}
+		if out := captureStderr(t, func() { _ = printParkedWork(assigned, "subject", repo, parked, "coop loop") }); strings.Contains(out, "reset --soft") {
+			t.Errorf("%s: the report would reset another repository\n%s", name, out)
+		}
 	}
 }

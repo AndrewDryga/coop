@@ -10,6 +10,10 @@ import (
 	"github.com/AndrewDryga/coop/internal/forkspace"
 )
 
+// ErrUnacceptedAdvance says that the project got a commit no accepted task explains, as when a
+// person commits. A history or receipt that cannot be read is not this.
+var ErrUnacceptedAdvance = errors.New("no-change completion changed Git history without other-task acceptance")
+
 // NoChangeCompletionAuthority is host evidence for work that landed while a task waited.
 // LoopCommits records exact bindings accepted by this controller, never worker-reported IDs.
 type NoChangeCompletionAuthority struct {
@@ -269,6 +273,10 @@ func (authority NoChangeCompletionAuthority) checkAdvance(repo, base, head strin
 	if base != head {
 		rangeCommits, err := rawAuditCommitsBetween(repo, base, head)
 		if err != nil {
+			// The branch was rewritten: base is no longer below head, or Git already removed it.
+			if _, missing := forkspace.GitOutErr(repo, "cat-file", "-e", base+"^{commit}"); missing != nil || errors.Is(err, errAuditBoundaryMissing) {
+				return fmt.Errorf("%w: inspect no-change completion range: %w", ErrUnacceptedAdvance, err)
+			}
 			return fmt.Errorf("inspect no-change completion range: %w", err)
 		}
 		bindings := taskBindingsOf(commits)
@@ -288,7 +296,7 @@ func (authority NoChangeCompletionAuthority) checkAdvance(repo, base, head strin
 		for _, commit := range rangeCommits {
 			if commit.taskBindingInvalid || len(commit.taskValues) != 1 ||
 				len(bindings[commit.taskValues[0]]) != 1 || accepted[commit.taskValues[0]] != commit.sha {
-				return fmt.Errorf("no-change completion changed Git history without other-task acceptance at %s", commit.sha)
+				return fmt.Errorf("%w at %s", ErrUnacceptedAdvance, commit.sha)
 			}
 		}
 	}

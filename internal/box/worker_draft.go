@@ -31,6 +31,7 @@ type workerDraft struct {
 	resumed       bool
 	borrowed      bool
 	policyAliases bool
+	rewritten     string // see GateCheckout.RewrittenBase
 }
 
 type workerDraftRecord struct {
@@ -344,8 +345,11 @@ func (d *workerDraft) open(ctx context.Context, parent string, id forkspace.Iden
 	}
 	// A declined replay still owns its original private history. The
 	// same receipted host parent may carry the worker's correction. On
-	// any other commit the draft follows like every parked one.
-	if d.resumed && worker.session == nil && d.record.Base != head && d.record.ReplayParent != head && len(d.record.Completion) == 0 {
+	// any other commit the draft follows like every parked one. One that a
+	// stopped run left between two commits finishes that move first, also
+	// when the project is back at the commit it came from.
+	between := d.edits != nil && (d.edits.Incoming != nil || d.edits.Host.Head != d.record.Base)
+	if d.resumed && worker.session == nil && (d.record.Base != head || between) && d.record.ReplayParent != head && len(d.record.Completion) == 0 {
 		// Import the exact new objects. Fork workers integrate them in
 		// their own branch. Local workers follow disjoint owner commits.
 		ws := parent
@@ -366,6 +370,7 @@ func (d *workerDraft) open(ctx context.Context, parent string, id forkspace.Iden
 			return nil, err
 		}
 		if d.edits != nil {
+			before := d.edits.Host.Head
 			if err := d.edits.advanceLocal(ctx, head); err != nil {
 				// It may have finished an earlier advance first.
 				if at := d.edits.Host.Head; d.edits.Incoming == nil && at != d.record.Base {
@@ -373,6 +378,9 @@ func (d *workerDraft) open(ctx context.Context, parent string, id forkspace.Iden
 					err = errors.Join(err, d.write())
 				}
 				return nil, parkedWork(ctx, dir, d.record.Base, err)
+			}
+			if rewritten(ctx, dir, before, head) {
+				d.rewritten = before
 			}
 		}
 		d.record.Base, d.record.ReplayParent = head, ""
@@ -723,11 +731,52 @@ func (g *GateCheckout) ArchiveLocalWorker() error {
 	if err := g.validateLocked(); err != nil {
 		return err
 	}
-	d := g.draft
+	return g.draft.archive()
+}
+
+func (d *workerDraft) archive() error {
 	if err := d.state.Rename(workerDraftFile, d.record.Name+".json"); err != nil {
 		return err
 	}
 	return d.lock.Sync()
+}
+
+// RetireLandedUpdate archives an assignment whose commit is in the project at head, below commits made
+// since. Its journal can no longer finish, because it expects the project at its own commit. The
+// caller starts the task again at head, where its agent finds that commit.
+func (g *GateCheckout) RetireLandedUpdate(ctx context.Context, head string) (bool, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	d := g.draft
+	if d == nil || d.edits == nil || d.record.Owner != [2]string{} {
+		return false, errors.New("missing stopped local assignment")
+	}
+	if err := g.validateLocked(); err != nil {
+		return false, err
+	}
+	p, err := d.edits.readPublication()
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if p.Task != g.worker.task || p.Draft != d.record.Name || p.Tip == p.Base.Head || p.Tip == head {
+		return false, nil
+	}
+	if _, err := forkspace.ObserveGit(ctx, g.parent, "merge-base", "--is-ancestor", p.Tip, head); err != nil {
+		return false, ctx.Err()
+	}
+	// A stop between the branch and the index leaves the task's files out of the index. Only the
+	// person can say what they staged since.
+	if p.Phase == "moving" && len(p.Paths) != 0 {
+		if applied, err := p.update().Applied(ctx, g.parent, p.names()); err != nil || !applied {
+			return false, err
+		}
+	} else if p.Phase != "moving" && p.Phase != "installed" {
+		return false, nil
+	}
+	return true, d.archive()
 }
 
 // ForgetLocalCompletion drops only an unstarted request. An unreadable

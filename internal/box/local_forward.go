@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -76,6 +77,28 @@ func (g *GateCheckout) ReplayedCommit() (own string, moved bool) {
 	return g.draft.edits.Replayed, g.draft.edits.replayedNow
 }
 
+// RewrittenBase is the project commit that the checkout moved away from when this open found the
+// project on a commit that does not build on it and holds other files, or empty.
+func (g *GateCheckout) RewrittenBase() string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.draft == nil {
+		return ""
+	}
+	return g.draft.rewritten
+}
+
+// rewritten reports that to does not descend from from and has another tree. A new signature or
+// message replaces the commit too, but gives the task nothing to know about.
+func rewritten(ctx context.Context, repo, from, to string) bool {
+	if _, err := forkspace.ObserveGit(ctx, repo, "merge-base", "--is-ancestor", from, to); err == nil {
+		return false
+	}
+	_, err := forkspace.ObserveGit(ctx, repo, "diff-tree", "--quiet", from, to, "--")
+	var exit *exec.ExitError
+	return errors.As(err, &exit) && exit.ExitCode() == 1
+}
+
 // A parked assignment can follow a dependency without resetting its worktree.
 // Record the exact incoming files before touching the private checkout. On
 // restart each path must still be at one of the two recorded versions.
@@ -90,7 +113,7 @@ func (e *sourceEdits) advanceLocal(ctx context.Context, tip string) error {
 	if _, err := e.readPublication(); !errors.Is(err, os.ErrNotExist) {
 		return errors.Join(err, errors.New("finish the earlier task publication before advancing its draft"))
 	}
-	if e.Host.Head == tip {
+	if e.Host.Head == tip && e.Incoming == nil {
 		return nil // common.json was saved just before the draft record
 	}
 	before := e.Host.Head // later than the draft record when an earlier advance ended just before it

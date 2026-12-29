@@ -95,6 +95,18 @@ func (c *Control) beginLocalWorker(ctx context.Context, repo string, assigned ta
 			return nil, errors.Join(err, g.ForgetLocalCompletion(ctx, true), a.park())
 		}
 		if head != saved.Parent && head != saved.Published {
+			if lease.Reopen == nil {
+				if landed, err := g.RetireLandedUpdate(ctx, head); err != nil {
+					return nil, errors.Join(err, a.park())
+				} else if landed {
+					// The run stopped before it recorded the close. The agent checks the commit below
+					// the newer ones and closes the task.
+					if err := a.park(); err != nil {
+						return nil, err
+					}
+					return c.beginLocalWorker(ctx, repo, assigned, hosts, lease, plan, authority)
+				}
+			}
 			err := saved.refresh(ctx, c, repo, g, head, authority)
 			if errors.Is(err, errOutsideAdvance) && ctx.Err() == nil {
 				// Nobody checked the task on this commit. Give the waiting update up, so that its
@@ -230,8 +242,11 @@ func (a *forkWorkerAttempt) publishLocal(ctx context.Context, c *Control, done t
 	if parent != a.base {
 		replay, err = replayLocalCompletion(ctx, g, parent, tip, custom)
 		if err != nil {
-			// A task that finished meanwhile changed the same files. The next attempt joins them.
-			return release, errors.Join(tasks.ErrRefAuthorityMoved, err, restore())
+			if errors.Is(err, box.ErrReplayRefused) {
+				// A task that finished meanwhile changed the same files. The next attempt joins them.
+				err = errors.Join(tasks.ErrRefAuthorityMoved, err)
+			}
+			return release, errors.Join(err, restore())
 		}
 		a.local.published = replay.Tip()
 	}
@@ -389,12 +404,16 @@ func (r *localCompletion) refresh(ctx context.Context, c *Control, repo string, 
 		return err
 	}
 	defer release()
-	if err := authority.CheckAcceptedAdvance(repo, r.Parent, head); err != nil {
+	if err := authority.CheckAcceptedAdvance(repo, r.Parent, head); errors.Is(err, tasks.ErrUnacceptedAdvance) {
 		return fmt.Errorf("%w: %w", errOutsideAdvance, err)
+	} else if err != nil {
+		return fmt.Errorf("check the project's new commits while a task's update waits: %w", err)
 	}
 	replay, err := replayLocalCompletion(ctx, g, head, r.Tip, r.Custom)
-	if err != nil {
+	if errors.Is(err, box.ErrReplayRefused) {
 		return fmt.Errorf("%w: %w", errOutsideAdvance, err)
+	} else if err != nil {
+		return fmt.Errorf("add a task's waiting update to the project's new commits: %w", err)
 	}
 	if err := g.RefreshLocalReview(ctx, r.Published, replay); err != nil {
 		if errors.Is(err, box.ErrLocalDeclined) {
