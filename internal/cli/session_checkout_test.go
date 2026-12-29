@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -98,7 +99,7 @@ func TestSignSessionChecksPublishedRange(t *testing.T) {
 }
 
 func TestPublishSessionTasks(t *testing.T) {
-	for _, mode := range []string{"direct", "interrupted", "approve", "decline", "changed evidence", "changed sharing", "hidden file"} {
+	for _, mode := range []string{"direct", "interrupted", "approve", "decline", "changed evidence", "taken over", "changed sharing", "hidden file"} {
 		t.Run(mode, func(t *testing.T) {
 			a, _ := servicesProject(t, "", "")
 			t.Setenv(tasks.TestLeaseAuthorityRootEnv, t.TempDir())
@@ -183,16 +184,18 @@ func TestPublishSessionTasks(t *testing.T) {
 			}
 			tip := forkspace.GitOut(run.Repo, "rev-parse", "HEAD")
 			if mode == "interrupted" {
+				ctx, stop := context.WithCancel(t.Context())
 				fail := func(repo, tip string, queues []string, request json.RawMessage) error {
 					if err := a.finishSessionTask(repo, tip, queues, request); err != nil {
 						return err
 					}
 					if item("two").State == tasks.StateDone {
+						stop()
 						return os.ErrPermission
 					}
 					return nil
 				}
-				if err := g.PublishSession(box.WithSessionCompletions(t.Context(), fail)); !errors.Is(err, os.ErrPermission) {
+				if err := g.PublishSession(box.WithSessionCompletions(ctx, fail)); !errors.Is(err, os.ErrPermission) {
 					t.Fatalf("interrupt: %v", err)
 				}
 				if err := g.ContinueSession(t.Context()); !errors.Is(err, box.ErrPendingSession) {
@@ -252,6 +255,11 @@ func TestPublishSessionTasks(t *testing.T) {
 				if mode == "changed evidence" {
 					writeHostFileFixture(t, filepath.Join(item("one").Dir, "log.md"), "owner edit")
 				}
+				if mode == "taken over" {
+					if err := tasks.ReleaseSessionTask(root, item("one"), actor); err != nil {
+						t.Fatal(err)
+					}
+				}
 				if code, out, err := answerHostFilesRun(t, a, doc.HostFiles.Digest, answer); code != 0 || err != nil {
 					t.Fatalf("answer: %v %v %s", code, err, out)
 				}
@@ -263,7 +271,7 @@ func TestPublishSessionTasks(t *testing.T) {
 				t.Fatal("wrong host tip")
 			}
 			for _, id := range ids {
-				want := mode != "decline" && !(mode == "changed evidence" && id == "one") && !(mode == "hidden file" && id == "two")
+				want := mode != "decline" && !(mode == "taken over" && id == "one") && !(mode == "hidden file" && id == "two")
 				task := item(id)
 				if (task.State == tasks.StateDone) != want || tasks.HasCompletionReceipt(root, task) != want {
 					t.Fatalf("%s: expected done=%v, got %v", id, want, task.State)

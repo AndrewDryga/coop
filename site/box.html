@@ -498,8 +498,9 @@ selects the files and Git state. The provider&#39;s session ID selects the conve
 A fresh command opens a separate checkout.</p>
 <p>In a private checkout, <code>tasks_complete</code> saves a request. The session&#39;s
 <code>tasks_get</code> and <code>tasks_list</code> show <code>completion_pending: true</code> until the host
-applies the update. Only <code>done</code> confirms that the task closed. If you decline
-the changes or edit the task evidence before approval, the task stays open.</p>
+applies the update. Only <code>done</code> confirms that the task closed. The task stays open
+if you decline the changes, if someone else took the task, or if its checklist
+has an open item. The open thread then says why.</p>
 <p>If the host branch or the same files changed, co:op keeps the private copy.
 When a branch change holds up task completion, the editor shows how to inspect
 that copy after the session ends. Check the commits in your project before

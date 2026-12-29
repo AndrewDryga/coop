@@ -101,6 +101,7 @@ func (f localPath) gitName() string {
 type localPublication struct {
 	TaskRequests []json.RawMessage `json:",omitempty"`
 	TaskResults  []bool            `json:",omitempty"`
+	TaskReasons  []string          `json:",omitempty"` // why a finished request left its task open
 	// A session can leave partially staged files. Task workers instead
 	// publish the accepted commit's tree as their entire index delta.
 	Staging *forkspace.ReviewedIndexUpdate `json:",omitempty"`

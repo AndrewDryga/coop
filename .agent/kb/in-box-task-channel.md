@@ -128,13 +128,14 @@ how task state changes; the box briefing gains a `# Tasks` note whenever a box s
   that lands while the loop is choosing wins. An owner record the loop cannot read is skipped with
   a warning instead of stopping every loop start — a box could otherwise break the loop by
   damaging the identity of a task it claimed.
-- In a private interactive checkout, `tasks_complete` saves the task identity, claim,
-  evidence fingerprint and current commit outside the mount. The session's
+- In a private interactive checkout, `tasks_complete` saves the task identity, claim
+  and current commit outside the mount. The session's
   `tasks_get` and `tasks_list` show `completion_pending: true` for saved
   requests on live tasks, even across a provider switch. The task stays open
   until publication, including any required `coop approve` decision. The publisher
-  checks the installed history and the same claim and evidence before closing.
-  A decline discards the request. Changed evidence leaves that task open.
+  checks the installed history, the same claim and the checklist before closing.
+  Later notes and screenshots do not matter. A decline discards the request.
+  A request that cannot apply is kept with its reason (`UnfinishedTask`).
   Retry after interruption uses each task's receipt, including when the original
   process has exited. Reopening the checkout keeps submitted output slots sealed.
 - A session claim ends with its process: the queue shows the owner stopped and
@@ -395,6 +396,7 @@ through files opened before the move. The archived folder keeps its prior bytes.
 
 ## Changelog
 
+- 2026-12-28 — A session completion no longer binds the task folder's fingerprint, and a refused one is kept with its reason.
 - 2026-12-28 — `tasks_list` with `state: done` returns the newest 20 and the total (task
   2026-12-28-tasks-list-with-state-done-has-no-bound).
 - 2026-12-28 — `tasks_get` returns the newest 32 KiB of a long log.md (task

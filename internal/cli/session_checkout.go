@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/AndrewDryga/coop/internal/box"
 	"github.com/AndrewDryga/coop/internal/forkspace"
@@ -256,38 +257,43 @@ func bindSessionTasks(g *box.GateCheckout, run box.RunSpec) error {
 	return nil
 }
 
-// Reopen only a queue both captured at launch and still owned by the
-// project. An old approval cannot grant authority over a moved queue.
+// finishSessionTask closes a task whose commit landed. A refusal is printed
+// and returned: the checkout keeps the request and its reason.
 func (a *app) finishSessionTask(repo, tip string, queues []string, request json.RawMessage) error {
 	var intent tasks.SessionCompletion
 	if err := json.Unmarshal(request, &intent); err != nil {
 		return err
 	}
-	stale := func(reason string) error {
-		ui.Warning("Skipped completion for "+ui.SafeInline(intent.Instance.Ref.ID), ui.SafeInline(reason), "Review the task in coop tasks before completing it.")
-		return nil
-	}
-	roots, _, err := sessionQueueRoots(a.cfg, repo)
+	earlier, err := a.closeSessionTask(repo, tip, queues, intent)
 	if err != nil {
+		ui.Warning(ui.SafeInline(intent.Instance.Ref.ID)+" stayed open", ui.SafeInline(err.Error()), "Its commit is in the project. Review the task in coop tasks.")
 		return err
-	}
-	if !slices.Contains(queues, intent.Root) || !slices.Contains(roots, intent.Root) {
-		return stale("The task queue changed after launch.")
-	}
-	release, err := tasks.PinQueues(repo, []string{intent.Root})
-	if err != nil {
-		return err
-	}
-	defer release()
-	earlier, err := tasks.FinishSessionCompletion(repo, intent, tip)
-	if errors.Is(err, tasks.ErrStaleSessionCompletion) {
-		return stale(err.Error())
-	}
-	if err != nil {
-		return fmt.Errorf("complete %s: %w", ui.SafeInline(intent.Instance.Ref.ID), err)
 	}
 	if earlier != "" {
 		ui.Note("%s", ui.SafeInline(earlier))
 	}
 	return nil
+}
+
+// Reopen only a queue both captured at launch and still owned by the
+// project. An old approval cannot grant authority over a moved queue.
+func (a *app) closeSessionTask(repo, tip string, queues []string, intent tasks.SessionCompletion) (string, error) {
+	roots, _, err := sessionQueueRoots(a.cfg, repo)
+	if err != nil {
+		return "", err
+	}
+	if !slices.Contains(queues, intent.Root) || !slices.Contains(roots, intent.Root) {
+		return "", errors.New("the task queue changed after launch")
+	}
+	release, err := tasks.PinQueues(repo, []string{intent.Root})
+	if err != nil {
+		return "", err
+	}
+	defer release()
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(200 * time.Millisecond) {
+		earlier, err := tasks.FinishSessionCompletion(repo, intent, tip)
+		if !errors.Is(err, tasks.ErrTaskLeased) || time.Now().After(deadline) {
+			return earlier, err
+		}
+	}
 }

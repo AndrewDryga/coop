@@ -11,18 +11,14 @@ import (
 	"github.com/AndrewDryga/coop/internal/forkspace"
 )
 
-// ErrStaleSessionCompletion means retrying this saved request would use
-// authority that no longer applies. A busy lease or failed write can retry.
-var ErrStaleSessionCompletion = errors.New("the saved completion no longer applies")
-
 // SessionCompletion is captured by the host after flushing the session's
-// output slot. A later approval is not permission to close another task,
-// to supersede a changed claim or to accept newly edited evidence.
+// output slot. A later approval is not permission to close another task or
+// to supersede a changed claim. Notes and screenshots that arrive meanwhile
+// do not matter: the close reads the checklist again.
 type SessionCompletion struct {
 	Folder            bool `json:",omitempty"`
 	Root, State, Head string
 	Instance          TaskInstance
-	Fingerprint       CompletionFingerprint
 	Actor             ClaimActor
 	Owned             bool
 	ClaimedAt         time.Time
@@ -69,11 +65,7 @@ func prepareSessionCompletion(root string, item Item, actor ClaimActor, head str
 			return empty, unlock(err)
 		}
 	}
-	fingerprint, err := PendingTaskFingerprint(current)
-	if err != nil {
-		return empty, unlock(err)
-	}
-	return SessionCompletion{Folder: folder, Root: root, State: item.State, Head: head, Instance: instance, Fingerprint: fingerprint, Actor: actor, Owned: owned, ClaimedAt: owner.ClaimedAt, OwnerPID: owner.ActorPID, OwnerStart: owner.ActorStart}, unlock(nil)
+	return SessionCompletion{Folder: folder, Root: root, State: item.State, Head: head, Instance: instance, Actor: actor, Owned: owned, ClaimedAt: owner.ClaimedAt, OwnerPID: owner.ActorPID, OwnerStart: owner.ActorStart}, unlock(nil)
 }
 
 func (c SessionCompletion) check(root string, current Item) error {
@@ -94,27 +86,12 @@ func (c SessionCompletion) check(root string, current Item) error {
 	if owned != c.Owned || owned && (owner.ActorPID != c.OwnerPID || owner.ActorStart != c.OwnerStart || !owner.ClaimedAt.Equal(c.ClaimedAt)) {
 		return ErrSessionClaimChanged
 	}
-	fingerprint, err := PendingTaskFingerprint(current)
-	if err != nil {
-		return err
-	}
-	if !c.Fingerprint.Matches(fingerprint) {
-		return errors.Join(ErrStaleSessionCompletion, errors.New("the task or its evidence changed after completion was requested"))
-	}
 	return nil
 }
 
 // FinishSessionCompletion runs under the publisher's ref lock. The
 // supplied tip is the verified installation, before automatic signing.
-func FinishSessionCompletion(project string, c SessionCompletion, tip string) (notes string, retErr error) {
-	defer func() {
-		for _, stale := range []error{ErrSessionClaimChanged, errLeaseCandidateGone, ErrTaskTakenOver, errTaskClaimedByOther, ErrTaskSandboxOwned} {
-			if errors.Is(retErr, stale) {
-				retErr = errors.Join(ErrStaleSessionCompletion, retErr)
-				return
-			}
-		}
-	}()
+func FinishSessionCompletion(project string, c SessionCompletion, tip string) (string, error) {
 	if !c.Actor.Bound() {
 		return "", ErrSessionClaimChanged
 	}
@@ -132,7 +109,7 @@ func FinishSessionCompletion(project string, c SessionCompletion, tip string) (n
 			return "", err
 		}
 		if err != nil || base != c.Head {
-			return "", errors.Join(err, ErrStaleSessionCompletion, fmt.Errorf("the published history does not include the task's session commit %s", c.Head))
+			return "", errors.Join(err, fmt.Errorf("the published history does not include the task's session commit %s", c.Head))
 		}
 	}
 	task, ok, err := CurrentTask(c.Root, c.Instance.Ref.ID)

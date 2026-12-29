@@ -2,6 +2,7 @@ package taskmcp
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -890,7 +891,7 @@ func checkCompletionPending(t *testing.T, sess *session, state string, pending b
 }
 
 func TestDeferredSessionCompletion(t *testing.T) {
-	for _, scenario := range []string{"publish", "folder", "folder changed", "evidence", "reclaim", "replace", "refused save", "other commit"} {
+	for _, scenario := range []string{"publish", "folder", "folder changed", "evidence", "open checklist", "reclaim", "replace", "refused save", "other commit"} {
 		t.Run(scenario, func(t *testing.T) {
 			t.Setenv(tasks.TestLeaseAuthorityRootEnv, t.TempDir())
 			repo, git := gitrepo.New(t)
@@ -996,7 +997,20 @@ func TestDeferredSessionCompletion(t *testing.T) {
 					t.Fatal(err)
 				}
 			case "evidence":
-				if err := os.WriteFile(filepath.Join(item.Dir, "log.md"), []byte("changed"), 0644); err != nil {
+				// Notes and screenshots can arrive while the update waits.
+				for _, name := range []string{"log.md", "screenshots/late.png"} {
+					at := filepath.Join(item.Dir, name)
+					if err := errors.Join(os.MkdirAll(filepath.Dir(at), 0755), os.WriteFile(at, []byte("changed"), 0644)); err != nil {
+						t.Fatal(err)
+					}
+				}
+			case "open checklist":
+				at := filepath.Join(item.Dir, "task.md")
+				body, err := os.ReadFile(at)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(at, append(body, "\n- [ ] one more\n"...), 0644); err != nil {
 					t.Fatal(err)
 				}
 			case "reclaim":
@@ -1017,7 +1031,7 @@ func TestDeferredSessionCompletion(t *testing.T) {
 				tip = base
 			}
 			_, err = tasks.FinishSessionCompletion(repo, saved, tip)
-			if scenario != "publish" && scenario != "folder" {
+			if scenario != "publish" && scenario != "folder" && scenario != "evidence" {
 				if err == nil {
 					t.Fatal("accepted changed task")
 				}

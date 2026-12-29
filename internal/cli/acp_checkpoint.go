@@ -225,7 +225,34 @@ func (a *app) checkpointEditor(pool *acpctl.WarmPool, ctrl *acpctl.Control, chan
 	if s.fork == nil {
 		a.signSession(s.project, commits)
 	}
-	return nil
+	return notifyUnfinishedTasks(ctrl, g)
+}
+
+func notifyUnfinishedTasks(ctrl *acpctl.Control, g *box.GateCheckout) error {
+	left, err := g.UnfinishedTasks()
+	for _, task := range left {
+		ctrl.Notify(unfinishedTaskNotice(task))
+	}
+	return err
+}
+
+func unfinishedTaskNotice(task box.UnfinishedTask) string {
+	id := "A task"
+	if ref := unfinishedTaskRef(task); ref != "" {
+		id = "“" + ui.SafeInline(ref) + "”"
+	}
+	return acpctl.ProblemText(acpctl.Problem{
+		Title:  "A finished task stayed open.",
+		Detail: id + " could not be closed: " + ui.SafeInline(task.Reason) + ". Its commit is in the project. Ask the agent to check the task and complete it again.",
+	})
+}
+
+func unfinishedTaskRef(task box.UnfinishedTask) string {
+	var intent tasks.SessionCompletion
+	if json.Unmarshal(task.Request, &intent) != nil {
+		return ""
+	}
+	return intent.Instance.Ref.ID
 }
 
 // restartFailure is err at a stage of an editor box's restart, with its cause when it is one the
@@ -278,6 +305,11 @@ func (a *app) rotateEditor(ctx context.Context, ctrl *acpctl.Control, g *box.Gat
 	ui.Note("%s", message)
 	if review != "" {
 		return a.acpBoxWait.refresh(ctx)
+	}
+	if err == nil {
+		if err := notifyUnfinishedTasks(ctrl, g); err != nil {
+			return err
+		}
 	}
 	if err == nil && s.fork == nil {
 		a.signSession(s.project, commits)

@@ -29,6 +29,11 @@ func TestEditorCheckpointNotice(t *testing.T) {
 	if !strings.Contains(moved, acpctl.MarkdownText("README.md")) || !strings.Contains(moved, box.SessionProjectRef) || !strings.Contains(moved, "Task completion is still pending") || strings.Contains(moved, key) {
 		t.Fatal(moved)
 	}
+	left := unfinishedTaskNotice(box.UnfinishedTask{Request: []byte(`{"Instance":{"task_ref":{"id":"2026-01-01-fix"}}}`), Reason: "session task claim changed"})
+	threadtext.Check(t, left)
+	if !strings.Contains(left, "2026-01-01-fix") || !strings.Contains(left, "claim changed") || !strings.Contains(left, "stayed open") {
+		t.Fatal(left)
+	}
 	text := editorCheckpointNotice(key, fmt.Errorf("publish: %w", &box.EditorGitHeld{Path: "README.md"}))
 	threadtext.Check(t, text)
 	if !strings.Contains(text, acpctl.MarkdownText("README.md")) || !strings.Contains(text, "Commit the rest") || strings.Contains(text, key) || strings.Contains(text, "pending") {

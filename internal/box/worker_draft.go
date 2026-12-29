@@ -47,6 +47,7 @@ type workerDraftRecord struct {
 	Settings                  *gitSettingsStart         `json:",omitempty"`
 	InitialIndex              string                    `json:",omitempty"`
 	Completion                json.RawMessage           `json:",omitempty"`
+	Unfinished                []UnfinishedTask          `json:",omitempty"` // of earlier updates
 	ReplayParent              string                    `json:",omitempty"`
 	Version                   int
 	Owner                     [2]string

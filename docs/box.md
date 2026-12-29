@@ -380,8 +380,9 @@ A fresh command opens a separate checkout.
 
 In a private checkout, `tasks_complete` saves a request. The session's
 `tasks_get` and `tasks_list` show `completion_pending: true` until the host
-applies the update. Only `done` confirms that the task closed. If you decline
-the changes or edit the task evidence before approval, the task stays open.
+applies the update. Only `done` confirms that the task closed. The task stays open
+if you decline the changes, if someone else took the task, or if its checklist
+has an open item. The open thread then says why.
 
 If the host branch or the same files changed, co:op keeps the private copy.
 When a branch change holds up task completion, the editor shows how to inspect

@@ -119,9 +119,14 @@ points to the offered commit. Nothing else removes a record with offers:
   session's own new file and hold back every publication.
 - Pending completion requests name a private commit (`Head`). The journal
   maps each replaced commit to its replacement, and `retargetTasks`
-  rewrites the requests. Without that `FinishSessionCompletion` calls the
-  request stale and the task stays open. A request at a commit the agent
+  rewrites the requests. Without that `FinishSessionCompletion` refuses the
+  request and the task stays open. A request at a commit the agent
   itself rewrote follows to the new tip.
+- After the update is installed, its tasks close as long as the published
+  tip or its signed copy is still in the branch (`landed`). The files and the
+  index are the person's again and are not checked. Only the ref move needs
+  the exact tip. A task that cannot close is kept with its reason in the
+  journal, then in the checkpoint's `Unfinished`, and never locks the session.
 - A journal can never lock a checkout. While the private branch has not
   moved, `dropFollow` gives the plan up: a file that cannot be brought over
   or an index update that fails holds with rebase advice, and a project
@@ -157,6 +162,8 @@ points to the offered commit. Nothing else removes a record with offers:
   person's commit is one of those (`ownersPart`): the agent may have
   committed lines the person left out. Without the later versions, a person
   who commits the file with the agent's edits in it would be held.
+  The follow marks the file `LeftOut` otherwise, and only then does a commit
+  of a file with the same content in both folders still hold (`sharedEdit`).
 - `ContinueSession` follows only a project still on the session's branch.
   Another branch keeps the old refusal.
 - `ReviewedIndexUpdate.Apply` holds `index.lock` while it calls its
@@ -201,6 +208,7 @@ points to the offered commit. Nothing else removes a record with offers:
 
 - 2026-12-28 — The draft record names the offered commits, and discarding the checkout removes their refs.
 - 2026-12-28 — Commits that a sharing change leaves behind are offered to the person.
+- 2026-12-28 — Task closes after an installed update no longer need the exact tip.
 - 2026-12-28 — `git gc` and `git worktree` no longer change the sharing digest.
 - 2026-12-28 — A landed update below other commits, a project reset during an advance, and typed replay errors.
 - 2026-12-28 — `advanceLocal` follows a rewritten branch, an open edit and a waiting update.
