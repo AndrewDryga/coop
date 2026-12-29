@@ -575,7 +575,7 @@ func (a *app) nudgeIfUnauthed(tool string) {
 	}
 	account := a.cfg.ActiveProfile(tool)
 	if need := box.ProfileSignIn(a.cfg, tool, account, time.Now()); need != agents.SignedIn {
-		warnSignIn(titleName(tool), need, tool+"@"+account)
+		warnSignIn(titleName(tool), need, agents.LoginTarget(tool, account))
 	}
 }
 
@@ -599,7 +599,7 @@ func (a *app) selectRunProfile(tool, profile string) error {
 
 func (a *app) warnRunProfile(tool, profile string) {
 	if need := box.ProfileSignIn(a.cfg, tool, profile, time.Now()); need != agents.SignedIn {
-		warnSignIn(profile, need, tool+"@"+profile)
+		warnSignIn(profile, need, agents.LoginTarget(tool, profile))
 	}
 }
 
@@ -875,6 +875,19 @@ func (a *app) loginTo(tool, profile string) (int, error) {
 			Headline: fmt.Sprintf("Invalid account name %q", profile),
 			Cause:    "Use one name, without \":\", \"@\", \"/\", or \"\\\".\nThe name cannot be \".\", \"..\", or start with \"-\".",
 			Rows:     [][2]string{{"Help:", "coop help login"}},
+		}
+	}
+	// An agent's sign-in would replace the server this account holds, with its key and models.
+	if box.AccountBackend(a.cfg, tool, profile) != nil {
+		again := [2]string{"Remove the server first:", fmt.Sprintf("coop credentials %s %s rm", tool, profile)}
+		if server := agents.ServerName(profile); server != "" {
+			again = [2]string{"Sign in to the server:", agents.LoginCommand(server)}
+		}
+		return 2, &ui.UsageError{
+			Headline: fmt.Sprintf("The %s account %q holds an inference server", titleName(tool), profile),
+			Rows: [][2]string{again,
+				{"Sign in to " + titleName(tool) + ":", "coop login " + tool + "@<account>"},
+				{"Help:", "coop help login"}},
 		}
 	}
 	// Login is interactive — it prompts for a paste code or API key (reading the tty directly). Refuse a

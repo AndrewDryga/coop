@@ -191,7 +191,7 @@ func iterationAuthenticationError(target agents.Target) error {
 func loginCommand(t agents.Target) string {
 	target := t.Provider
 	if account := t.Account(); account != "" {
-		target += "@" + account
+		target = agents.LoginTarget(t.Provider, account)
 	}
 	return agents.LoginCommand(target)
 }

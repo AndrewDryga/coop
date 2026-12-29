@@ -49,7 +49,7 @@ func LooksLikeTarget(s string) bool {
 	return strings.ContainsAny(head, ":/+@") || Valid(head) || IsServer(head)
 }
 
-// LoginCommand renders a copy-pasteable shell command for one provider@account target. Profile
+// LoginCommand renders a copy-pasteable shell command for one LoginTarget. Profile
 // directories can predate today's CLI validation or be created by hand, so quote an unsafe target
 // instead of letting its name become shell syntax in an actionable error.
 func LoginCommand(target string) string {
@@ -117,7 +117,7 @@ func (s SignIn) Remedy(target string) string { return s.Action() + ": " + LoginC
 // account's Remedy; Err keeps the failure that showed it.
 type SignInError struct {
 	Need   SignIn
-	Target string // provider@account
+	Target string // LoginTarget of the account
 	Err    error
 }
 

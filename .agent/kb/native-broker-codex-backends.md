@@ -3,12 +3,14 @@ name: native-broker-codex-backends
 description: a Codex account bound to OpenRouter or a self-hosted server; the box sends a model alias and the trusted hop rewrites it and refuses every other model, path and method
 subsystem: box
 sources: [internal/agent/codex_backend.go, internal/box/native_backend.go, internal/box/native_local.go, internal/networkgateway/native_local.go, internal/networkgateway/native_broker.go, internal/cli/login_backend.go]
-updated: 2026-12-27
+updated: 2026-12-28
 ---
 
-`coop login openrouter/codex`, `local/codex` or `codex@<account> --server <url>` saves one `auth.json` whose `auth_mode`
+`coop login openrouter`, `local` or `<name> <url>` saves one `auth.json` whose `auth_mode`
 is `openrouter` or `selfhosted`, with a `coop_backend` object: endpoint, key, alias table and
 context windows. `inspectCodexNative` turns it into `NativeCredentialState.Backend`.
+`agents.LoginTarget` names the sign-in of any account; `coop login codex@<account>` refuses one that
+holds a server, since Codex's sign-in would replace the key.
 
 The account's routes do not come from `Broker.Routes`, which errors for these selections on
 purpose. Callers use `box.nativeAccountRoutes`, which asks `Broker.Backend` for the one route
@@ -63,6 +65,7 @@ between roles. A single loopback relay can serve only one local account.
 
 ## Changelog
 
+- 2026-12-28 — Sign-in commands name the server; the retired `/codex` spellings are gone from this card.
 - 2026-12-27 — Checked shared HTTP/2 dispatch, lease revocation and separate backend settings.
 - 2026-12-21 — OpenRouter added as a hosted kind and Router (api.router.com) removed on the owner's
   word, with no tombstone. Login checked against OpenRouter's real model list; no run with a real key.

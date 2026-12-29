@@ -901,6 +901,9 @@ func TestACPControlRefusedServerEffortNamesTheLevelInUse(t *testing.T) {
 	t.Cleanup(func() { agents.SetServerAccounts(nil) })
 	c := New(&config.Config{ConfigDir: t.TempDir()}, "codex", "", "", t.TempDir(), Selection{}, nil, nil, testHost())
 	c.target = agents.Target{Provider: "codex", Model: "deepseek-flash", Effort: "xhigh", Accounts: []string{"openrouter"}}
+	if said := signInText("codex", "openrouter"); !strings.Contains(said, "coop login openrouter") {
+		t.Errorf("a server's failed sign-in names another command: %s", said)
+	}
 	var effort []byte
 	for _, msg := range c.sessionReady("s1") {
 		if strings.Contains(string(msg), `"configId":"reasoning_effort"`) {

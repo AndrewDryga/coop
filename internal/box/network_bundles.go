@@ -189,7 +189,7 @@ func NetworkTargetBundle(ctx context.Context, cfg *config.Config, target agents.
 		}
 		login := target.Provider
 		if target.Account() != "" && target.Account() != config.DefaultProfile {
-			login += "@" + target.Account()
+			login = agents.LoginTarget(target.Provider, target.Account())
 		}
 		return egress.Bundle{}, ui.CommandFailed(ag.DisplayName()+" needs you to sign in",
 			fmt.Sprintf("Filtered networking needs a usable sign-in for the %s account.", account),

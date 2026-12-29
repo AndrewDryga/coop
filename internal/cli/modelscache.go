@@ -220,13 +220,20 @@ func modelCatalogAccount(cfg *config.Config, agent string) (account, note string
 	}
 	for _, other := range accountsFor(cfg, agent) {
 		if other != active && provider(other) {
-			return other, fmt.Sprintf("Reading %s models with %s. %s", titleName(agent),
-				agents.DisplayTarget(agent+"@"+other), need.Remedy(agent+"@"+active)), nil
+			note := fmt.Sprintf("Reading %s models with %s.", titleName(agent), agents.DisplayTarget(agent+"@"+other))
+			if need != agents.SignedIn {
+				note += " " + need.Remedy(agents.LoginTarget(agent, active))
+			}
+			return other, note, nil
 		}
+	}
+	if need == agents.SignedIn { // the active account holds a server: only another account reads this catalog
+		return "", "", modelFetchError{refused: true,
+			cause: fmt.Sprintf("%s's account %q holds a server and cannot list %s's models. Accounts: coop credentials %s", titleName(agent), active, titleName(agent), agent)}
 	}
 	// refused: no provider was asked, so the cache has nothing to back off from. Recording it
 	// kept the menu saying "Sign in" for an hour after the sign-in.
-	return "", "", modelFetchError{cause: need.Remedy(agent + "@" + active), refused: true}
+	return "", "", modelFetchError{cause: need.Remedy(agents.LoginTarget(agent, active)), refused: true}
 }
 
 // fetchACPModelCatalog launches one inner ACP box, asks for a fresh session's advertised models,
@@ -405,7 +412,7 @@ func safeModelProbeCause(target agents.Target, text string) string {
 	case strings.Contains(text, "needs host sign-in or renewal"), strings.Contains(text, "coop login"):
 		// A probe starts only for an account that looked signed in, so the sign-in it hit is a saved
 		// one that stopped working.
-		return agents.SignInAgain.Remedy(target.Provider + "@" + target.Account())
+		return agents.SignInAgain.Remedy(agents.LoginTarget(target.Provider, target.Account()))
 	case strings.Contains(text, "native route refused"):
 		return "The credential broker refused a provider request."
 	}

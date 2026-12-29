@@ -178,7 +178,7 @@ func signInProblems(cfg *config.Config, provider string, now time.Time) []acpctl
 			title = ag.DisplayName() + ` account "` + account + `" isn't available.`
 		}
 		problems = append(problems, acpctl.Problem{Title: title, Detail: "Its saved sign-in no longer works.",
-			Command: agents.LoginCommand(provider + "@" + account), Purpose: "on the host"})
+			Command: agents.LoginCommand(agents.LoginTarget(provider, account)), Purpose: "on the host"})
 	}
 	return problems
 }

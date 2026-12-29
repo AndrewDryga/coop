@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"fmt"
+	"io"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -451,3 +452,102 @@ func TestLoginLooksForARuntimeOnlyToStartABox(t *testing.T) {
 		}
 	}
 }
+
+// Every place that names a sign-in names the server an account holds, not Codex, whose own sign-in
+// would replace the saved key: usage and its JSON for a refused key, credentials, and a run.
+func TestAServersSignInIsNamedByTheServer(t *testing.T) {
+	cfg := serverConfig(t)
+	a := &app{cfg: cfg}
+	signInCred(t, cfg, "codex", "work")
+	stubBackendLogin(t, "openrouter-secret", []string{"org/mini"}, nil)
+	for _, args := range [][]string{{"openrouter"}, {"openrouter@team"}, {"lab", "https://llm.example.com/v1"}} {
+		captureStderr(t, func() {
+			if code, err := a.cmdLogin(args); code != 0 || err != nil {
+				t.Fatalf("coop login %q = (%d, %v)", args, code, err)
+			}
+		})
+	}
+	old := http.DefaultTransport
+	http.DefaultTransport = roundTrip(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Host != "openrouter.ai" {
+			return nil, fmt.Errorf("unexpected request to %s", r.URL.Host)
+		}
+		return &http.Response{StatusCode: http.StatusUnauthorized, Header: http.Header{}, Request: r,
+			Body: io.NopCloser(strings.NewReader(`{"error":{"message":"API key expired.","code":401}}`))}, nil
+	})
+	t.Cleanup(func() { http.DefaultTransport = old })
+
+	for account, want := range map[string]string{"openrouter": "coop login openrouter", "openrouter-team": "coop login openrouter@team"} {
+		out := captureStdout(t, func() { _, _ = a.cmdUsage([]string{"codex@" + account}) })
+		if !strings.Contains(out, "unavailable · OpenRouter says this API key expired") || !strings.Contains(out, "Sign in again: "+want+"\n") {
+			t.Errorf("coop usage codex@%s:\n%s", account, out)
+		}
+		out = captureStdout(t, func() { _, _ = a.cmdUsage([]string{"codex@" + account, "--json"}) })
+		if !strings.Contains(out, `"login": "`+want+`"`) || !strings.Contains(out, `"Sign in again: OpenRouter says this API key expired"`) {
+			t.Errorf("coop usage codex@%s --json:\n%s", account, out)
+		}
+	}
+	for account, want := range map[string]string{"openrouter": "openrouter", "openrouter-team": "openrouter@team", "lab": "lab", "work": "codex@work"} {
+		if got := agents.LoginTarget("codex", account); got != want {
+			t.Errorf("LoginTarget(codex, %s) = %q, want %q", account, got, want)
+		}
+		if out := captureStdout(t, func() { _, _ = a.showProfile("codex", account) }); !strings.Contains(out, "coop login "+want+"\n") {
+			t.Errorf("coop credentials codex %s names another sign-in:\n%s", account, out)
+		}
+	}
+	if got := agents.LoginTarget("claude", "openrouter"); got != "claude@openrouter" {
+		t.Errorf("another agent's account of that name = %q", got)
+	}
+}
+
+// An agent's sign-in never starts on an account that holds a server: finished, it would replace the
+// saved key. The refusal names the server's own sign-in, and that one works for a default account.
+func TestLoginKeepsAServerFromAnAgentsSignIn(t *testing.T) {
+	cfg := serverConfig(t)
+	// No runtime, so an accepted sign-in stops at the missing runtime instead of starting a box.
+	cfg.RuntimeName = "coop-no-such-runtime-xyz"
+	a := &app{cfg: cfg}
+	signInCred(t, cfg, "codex", "work")
+	stubBackendLogin(t, "openrouter-secret", []string{"org/mini"}, nil)
+	oldTerminal := loginInputIsTerminal
+	loginInputIsTerminal = func() bool { return true }
+	t.Cleanup(func() { loginInputIsTerminal = oldTerminal })
+	login := func(args ...string) (code int, err error) {
+		captureStderr(t, func() { code, err = a.cmdLogin(args) })
+		return code, err
+	}
+	for _, args := range [][]string{{"openrouter@team"}, {"lab", "https://llm.example.com/v1"}} {
+		if code, err := login(args...); code != 0 || err != nil {
+			t.Fatalf("coop login %q = (%d, %v)", args, code, err)
+		}
+	}
+	if err := cfg.SetDefaultProfile("codex", "lab"); err != nil {
+		t.Fatal(err)
+	}
+	for arg, want := range map[string]string{"codex@openrouter-team": "coop login openrouter@team", "codex@lab": "coop login lab", "codex": "coop login lab"} {
+		code, err := login(arg)
+		if code != 2 || err == nil || !strings.Contains(err.Error(), want+" —") || !strings.Contains(err.Error(), "coop login codex@<account>") {
+			t.Errorf("coop login %s = (%d, %v), want a refusal naming %q", arg, code, err, want)
+		}
+	}
+	for account, kind := range map[string]string{"openrouter-team": agents.CodexOpenRouter, "lab": agents.CodexSelfHosted} {
+		if backend := box.AccountBackend(cfg, "codex", account); backend == nil || backend.Kind != kind {
+			t.Errorf("the server %s changed: %+v", account, backend)
+		}
+	}
+	// The server's own sign-in would not bring Codex's model list back either.
+	if _, _, err := modelCatalogAccount(cfg, "codex"); err == nil || strings.Contains(err.Error(), "coop login") || !strings.Contains(err.Error(), "coop credentials codex") {
+		t.Errorf("Codex's catalog with a server as its default account = %v", err)
+	}
+	// The command a refusal names works for the default account too.
+	if code, err := login("lab"); code != 0 || err != nil {
+		t.Errorf("signing in again to the default server = (%d, %v)", code, err)
+	}
+	if code, err := login("codex@work"); code == 2 || err == nil || !strings.Contains(err.Error(), "coop-no-such-runtime-xyz") {
+		t.Errorf("an ordinary account's sign-in = (%d, %v), want it to reach the runtime", code, err)
+	}
+}
+
+type roundTrip func(*http.Request) (*http.Response, error)
+
+func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }

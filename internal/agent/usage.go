@@ -170,6 +170,13 @@ func ValueUsageHistory(history UsageHistory, now time.Time, price func(UsageEven
 
 var ErrUsageSignIn = errors.New("sign-in required")
 
+// UsageRefusal is an ErrUsageSignIn that says why the sign-in was refused. It is co:op's own
+// sentence, so every view may print it.
+type UsageRefusal string
+
+func (e UsageRefusal) Error() string { return string(e) }
+func (e UsageRefusal) Unwrap() error { return ErrUsageSignIn }
+
 // Quota responses and errors never expose provider bodies, URLs from stored credentials, or
 // reusable tokens. Redirects are refused rather than forwarding authority to another endpoint.
 func readUsageQuota(ctx context.Context, method, endpoint string, headers http.Header, body io.Reader, out any) error {

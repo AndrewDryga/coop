@@ -579,7 +579,12 @@ func renderUsage(w io.Writer, pal ui.Palette, width int, now time.Time, names []
 			switch {
 			case errors.As(row.quotaErr, &signIn):
 				// The account's sign-in remedy, in the words and command coop credentials shows.
-				fact("Limits", "unavailable")
+				limits := "unavailable"
+				var refusal agents.UsageRefusal
+				if errors.As(row.quotaErr, &refusal) {
+					limits += " · " + refusal.Error()
+				}
+				fact("Limits", limits)
 				fact("", signIn.Error())
 			case row.quotaErr != nil:
 				fact("Limits", "unavailable · "+agents.DisplayTarget(row.quotaErr.Error()))

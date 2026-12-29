@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	agents "github.com/AndrewDryga/coop/internal/agent"
+	"github.com/AndrewDryga/coop/internal/config"
 )
 
 func TestOpenRouterCreditReadsTheBalanceAndTheKeyLimit(t *testing.T) {
@@ -98,5 +99,57 @@ func TestOpenRouterCreditShowsOnlyKnownWordsAndPlausibleAmounts(t *testing.T) {
 	quota, err := openRouterCredit(context.Background(), server.URL+"/v1", "sk-test")
 	if err != nil || len(quota.Buckets) != 1 || quota.Buckets[0].Name != "Key limit" || quota.Buckets[0].Remaining != "$4.00 left of $10.00" {
 		t.Fatalf("quota = %+v, %v", quota, err)
+	}
+}
+
+// A 401 that says the key expired is told apart from any other, by its message or its header, and
+// nothing of the answer is repeated.
+func TestOpenRouterCreditNamesAnExpiredKey(t *testing.T) {
+	t.Parallel()
+	const expired, refused = "OpenRouter says this API key expired", "OpenRouter refused this API key (401)"
+	for name, tc := range map[string]struct{ header, body, want string }{
+		"the message":             {body: `{"error":{"message":"API key expired.","code":401}}`, want: expired},
+		"the header alone":        {header: `Bearer error="invalid_token", error_description="api key expired"`, want: expired},
+		"another refusal":         {header: `Bearer error="invalid_token", error_description="No such key"`, body: `{"error":{"message":"User not found."}}`, want: refused},
+		"no body":                 {want: refused},
+		"a malformed body":        {header: `Bearer error_description="API key expired`, body: `{"error":{"message":"API key exp`, want: refused},
+		"another shape":           {body: `{"error":"API key expired"}`, want: refused},
+		"a body over the limit":   {body: `{"pad":"` + strings.Repeat("x", 1<<20) + `","error":{"message":"API key expired"}}`, want: refused},
+		"a body with the key":     {body: `{"error":{"message":"API key expired: sk-test"}}`, want: refused},
+		"a header with the key":   {header: `Bearer error_description="sk-test API key expired"`, want: refused},
+		"terminal control in one": {body: `{"error":{"message":"\u001b[31mAPI key expired"}}`, want: refused},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				if tc.header != "" {
+					w.Header().Set("WWW-Authenticate", tc.header)
+				}
+				w.WriteHeader(http.StatusUnauthorized)
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer server.Close()
+			_, err := openRouterCredit(context.Background(), server.URL+"/v1", "sk-test")
+			if err == nil || err.Error() != tc.want || !errors.Is(err, agents.ErrUsageSignIn) {
+				t.Fatalf("err = %v, want %q as a sign-in error", err, tc.want)
+			}
+		})
+	}
+}
+
+// An account that is not signed in names the sign-in of the server it stands for, and any other
+// account its agent's.
+func TestAccountQuotaNamesTheSignInOfAServer(t *testing.T) {
+	agents.SetServerAccounts(func(account string) string {
+		return map[string]string{"openrouter": "openrouter", "openrouter-work": "openrouter", "lab": agents.CodexSelfHosted}[account]
+	})
+	t.Cleanup(func() { agents.SetServerAccounts(nil) })
+	cfg := &config.Config{ConfigDir: t.TempDir(), BoxHome: t.TempDir(), HomeInBox: "/home/node", Homes: true}
+	for account, want := range map[string]string{"openrouter": "openrouter", "openrouter-work": "openrouter@work", "lab": "lab", "personal": "codex@personal"} {
+		_, err := AccountQuota(t.Context(), cfg, "codex", account)
+		var signIn *agents.SignInError
+		if !errors.As(err, &signIn) || signIn.Need != agents.NotSignedIn || signIn.Target != want {
+			t.Errorf("AccountQuota(%s) = %v, want the sign-in %q", account, err, want)
+		}
 	}
 }

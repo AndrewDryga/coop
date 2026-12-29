@@ -216,7 +216,7 @@ func (a *app) accountBlock(agent string) accountBlock {
 		}
 		switch need := box.ProfileSignIn(a.cfg, agent, p, time.Now()); {
 		case need != agents.SignedIn:
-			row.fact, row.issue, row.remedy, row.signIn = "⚠ "+need.Label(), true, agents.LoginCommand(agent+"@"+p), need
+			row.fact, row.issue, row.remedy, row.signIn = "⚠ "+need.Label(), true, agents.LoginCommand(agents.LoginTarget(agent, p)), need
 		case a.envBackedAccount(agent, p):
 			// An env key has no token file to date; saying when it was "refreshed" would be
 			// inventing an mtime, so name the authority instead.
@@ -227,9 +227,6 @@ func (a *app) accountBlock(agent string) accountBlock {
 			} else {
 				row.fact = "refreshed —"
 			}
-		}
-		if row.server != "" && row.remedy != "" {
-			row.remedy = agents.LoginCommand(row.server) // a server signs in under its own name
 		}
 		block.rows = append(block.rows, row)
 	}
@@ -307,7 +304,7 @@ func (a *app) showProfile(agent, profile string) (int, error) {
 	isDefault := profile == a.cfg.DefaultProfileOf(agent)
 	env := a.envBackedAccount(agent, profile)
 	need := box.ProfileSignIn(a.cfg, agent, profile, time.Now())
-	login := agents.LoginCommand(agent + "@" + profile)
+	login := agents.LoginCommand(agents.LoginTarget(agent, profile))
 
 	switch {
 	case need != agents.SignedIn:
@@ -368,7 +365,7 @@ func (a *app) setProfileDefault(agent, name string) (int, error) {
 	}
 	ui.OK("%s will use %s by default", titleName(agent), name)
 	if need := box.ProfileSignIn(a.cfg, agent, name, time.Now()); need != agents.SignedIn {
-		warnSignIn(name, need, agent+"@"+name)
+		warnSignIn(name, need, agents.LoginTarget(agent, name))
 	}
 	return 0, nil
 }

@@ -39,7 +39,7 @@ func targetUsage(err error, command, usage string) error {
 func noAccountErr(agent, account string) *ui.UsageError {
 	rows := [][2]string{{"Accounts:", "coop credentials " + agent}}
 	if validProfileName(account) { // coop login refuses any other name
-		rows = append(rows, [2]string{"Sign in:", agents.LoginCommand(agent + "@" + account)})
+		rows = append(rows, [2]string{"Sign in:", agents.LoginCommand(agents.LoginTarget(agent, account))})
 	}
 	return &ui.UsageError{Headline: fmt.Sprintf("No %s account named %q", titleName(agent), account), Rows: rows}
 }

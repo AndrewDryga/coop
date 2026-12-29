@@ -156,8 +156,9 @@ func (a *app) loginServer(login serverLogin) (int, error) {
 		}
 	}
 	// The name is checked before anything is asked or sent. It never replaces an agent's own
-	// sign-in, the account a bare run uses, or an account that could not be read.
-	if account == a.cfg.DefaultProfileOf(provider) {
+	// sign-in, the account a bare run uses, or an account that could not be read. A server that is
+	// already the default signs in again under its own name.
+	if saved == nil && account == a.cfg.DefaultProfileOf(provider) {
 		return refuse(fmt.Sprintf("Cannot name a server %q", account), "It is the name of Codex's default account.")
 	}
 	if !known || (saved == nil && box.ProfileSignIn(a.cfg, provider, account, time.Now()) != agents.NotSignedIn) {

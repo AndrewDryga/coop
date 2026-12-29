@@ -94,7 +94,7 @@ func expandLadder(cfg *config.Config, defaultAgent string, rungs []agents.Target
 		if need == agents.SignedIn || need == agents.NotSignedIn && !pinned {
 			return
 		}
-		target := agent + "@" + account
+		target := agents.LoginTarget(agent, account)
 		if !slices.ContainsFunc(repairs, func(r repair) bool { return r.target == target }) {
 			repairs = append(repairs, repair{
 				target: target, agent: agent, account: account, relogin: need == agents.SignInAgain,

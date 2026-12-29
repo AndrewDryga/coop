@@ -650,7 +650,7 @@ func (c *Control) lineToEditor(line []byte) (out []byte, restart bool) {
 // An automatic plain account advances once through the runnable accounts. Presets and pinned plain
 // accounts stay on their exact target: preset ladders are rate-limit fallbacks, so auth must never
 // silently change the answering provider. A correlated Auto prompt is resent after restart; every
-// non-rotating path names the exact `coop login provider@account` recovery command.
+// non-rotating path names the exact `coop login` recovery command.
 func (c *Control) maybeRecoverAuthentication(line []byte) (out []byte, restart, handled bool) {
 	if !bytes.Contains(line, []byte(`"error"`)) || !authenticationError(line) {
 		return nil, false, false
@@ -706,11 +706,11 @@ func (c *Control) maybeRecoverAuthentication(line []byte) (out []byte, restart, 
 		if c.authFailed == nil {
 			c.authFailed = map[string]bool{}
 		}
-		c.authFailed[loginTarget(provider, currentAccount)] = true
+		c.authFailed[accountLimitKey(provider, currentAccount)] = true
 		var next, earliest string
 		var earliestReset time.Time
 		for _, account := range accounts {
-			if account == currentAccount || c.authFailed[loginTarget(provider, account)] {
+			if account == currentAccount || c.authFailed[accountLimitKey(provider, account)] {
 				continue
 			}
 			until := c.limited[accountLimitKey(provider, account)]
@@ -734,9 +734,8 @@ func (c *Control) maybeRecoverAuthentication(line []byte) (out []byte, restart, 
 				acpproxy.Trace("authentication failed on %s@%s: rotating to %s + auto-resending", provider, currentAccount, next)
 				return c.resendAfterRotation(session, nil), true, true
 			}
-			currentTarget, nextTarget := loginTarget(provider, currentAccount), loginTarget(provider, next)
 			msg := fmt.Sprintf("%s\n\nco:op switched this session to %s. Send your last message again.",
-				signInText(currentTarget), agents.DisplayTarget(nextTarget))
+				signInText(provider, currentAccount), agents.DisplayTarget(loginTarget(provider, next)))
 			return append(rewriteErrorMessage(line, msg), c.resendAfterRotation("", nil)...), true, true
 		}
 	}
@@ -757,18 +756,18 @@ func (c *Control) supersededLocked(session string, id json.RawMessage) bool {
 	return json.Unmarshal(last, &newest) == nil && !bytes.Equal(newest.ID, id)
 }
 
+// loginTarget is what coop login takes for an account; no account is the built-in default one.
 func loginTarget(provider, account string) string {
 	if account == "" {
 		account = config.DefaultProfile
 	}
-	return provider + "@" + account
+	return agents.LoginTarget(provider, account)
 }
 
 func rewriteAuthenticationRecovery(line []byte, provider, account string) []byte {
-	target := loginTarget(provider, account)
 	// Authentication is not a usage limit: the account has to be signed in again on the HOST,
 	// where the credential lives, and no wait or resend will fix it.
-	return rewriteErrorMessage(line, signInText(target))
+	return rewriteErrorMessage(line, signInText(provider, account))
 }
 
 // offlineAuthenticationText explains a failed sign-in check in a session started with --egress
@@ -782,7 +781,8 @@ func offlineAuthenticationText(provider string) string {
 }
 
 // signInText names the account to sign in to and the command that does it.
-func signInText(target string) string {
+func signInText(provider, account string) string {
+	target := loginTarget(provider, account)
 	return fmt.Sprintf("Sign in to %s on the host:\n\n%s", agents.DisplayTarget(target), CodeBlock(agents.LoginCommand(target)))
 }
 
@@ -2117,7 +2117,10 @@ func terminalResponseID(line []byte) string {
 
 // accountLimitKey keeps equal profile names on different providers from sharing cooldown state.
 func accountLimitKey(provider, account string) string {
-	return loginTarget(provider, account)
+	if account == "" {
+		account = config.DefaultProfile
+	}
+	return provider + "@" + account
 }
 
 // nextAccount marks cur rate-limited until `until`, then returns the next signed-in account (cyclic

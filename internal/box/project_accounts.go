@@ -213,8 +213,7 @@ func ApprovedProjectLadder(cfg *config.Config, repo, source string, targets []ag
 	}
 	if len(kept) == 0 {
 		first := r.Pending[0]
-		target := first.Provider + "@" + first.Account
-		return nil, &agents.SignInError{Need: agents.NotSignedIn, Target: target}
+		return nil, &agents.SignInError{Need: agents.NotSignedIn, Target: agents.LoginTarget(first.Provider, first.Account)}
 	}
 	return kept, nil
 }

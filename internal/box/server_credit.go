@@ -9,6 +9,7 @@ import (
 	"math"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 
 	agents "github.com/AndrewDryga/coop/internal/agent"
@@ -110,7 +111,7 @@ func usd(amount float64) string {
 	return fmt.Sprintf("$%.2f", amount)
 }
 
-// openRouterGet reads one JSON answer. Its errors name the status only: an answer's body may
+// openRouterGet reads one JSON answer. Its errors are co:op's own words: an answer's body may
 // repeat what was sent.
 func openRouterGet(ctx context.Context, url, key string, into any) error {
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
@@ -125,8 +126,12 @@ func openRouterGet(ctx context.Context, url, key string, into any) error {
 	}
 	defer response.Body.Close()
 	if response.StatusCode == http.StatusUnauthorized {
-		// The key was removed or replaced at OpenRouter: the account has to be signed in again.
-		return fmt.Errorf("OpenRouter answered 401: %w", agents.ErrUsageSignIn)
+		// The key expired, or was removed or replaced at OpenRouter: the account has to be signed in
+		// again.
+		if openRouterKeyExpired(response) {
+			return agents.UsageRefusal("OpenRouter says this API key expired")
+		}
+		return agents.UsageRefusal("OpenRouter refused this API key (401)")
 	}
 	if response.StatusCode != http.StatusOK {
 		return fmt.Errorf("OpenRouter answered %d", response.StatusCode)
@@ -135,4 +140,25 @@ func openRouterGet(ctx context.Context, url, key string, into any) error {
 		return errors.New("OpenRouter's answer could not be read")
 	}
 	return nil
+}
+
+// openRouterKeyExpired reports whether a 401 says the key reached its expiry date. The answer is
+// only compared with the known wording, in its error message or its WWW-Authenticate header.
+func openRouterKeyExpired(response *http.Response) bool {
+	expired := func(said string) bool {
+		return strings.EqualFold(strings.TrimSuffix(strings.TrimSpace(said), "."), "API key expired")
+	}
+	for _, challenge := range response.Header.Values("WWW-Authenticate") {
+		if _, description, ok := strings.Cut(challenge, `error_description="`); ok {
+			if description, _, ok = strings.Cut(description, `"`); ok && expired(description) {
+				return true
+			}
+		}
+	}
+	var answer struct {
+		Error struct {
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	return json.NewDecoder(io.LimitReader(response.Body, 4<<10)).Decode(&answer) == nil && expired(answer.Error.Message)
 }

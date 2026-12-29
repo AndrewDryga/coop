@@ -542,8 +542,12 @@ func startOnRunnableRung(ladder, runnable []agents.Target, agent string) string 
 	}
 	for _, rung := range ladder {
 		if !slices.ContainsFunc(runnable, func(target agents.Target) bool { return target.Provider == rung.Provider }) {
+			login := rung.Provider
+			if rung.Account() != "" {
+				login = agents.LoginTarget(rung.Provider, rung.Account())
+			}
 			ui.Warn("Skipping %s in .agent/loop.yaml's work.agent: no signed-in account. Sign in: %s",
-				agents.DisplayTarget(rung.String()), agents.LoginCommand(rung.Provider))
+				agents.DisplayTarget(rung.String()), agents.LoginCommand(login))
 		}
 	}
 	return runnable[0].Provider

@@ -106,6 +106,17 @@ func ServerName(account string) string {
 	return account
 }
 
+// LoginTarget is what coop login takes to sign account in again: the server it holds, which signs in
+// under its own name, else provider@account.
+func LoginTarget(provider, account string) string {
+	if provider == ServerProvider {
+		if server := ServerName(account); server != "" {
+			return server
+		}
+	}
+	return provider + "@" + account
+}
+
 // IsServer reports whether name is one a target can use in the agent's place: a hosted server,
 // the local one, or a signed-in server of the person's own.
 func IsServer(name string) bool {

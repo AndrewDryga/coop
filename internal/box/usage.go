@@ -66,7 +66,7 @@ func AccountQuota(ctx context.Context, cfg *config.Config, provider, account str
 	if !ok {
 		return agents.UsageQuota{}, errors.New("unknown quota provider")
 	}
-	login := provider + "@" + account
+	login := agents.LoginTarget(provider, account)
 	if need := ProfileSignIn(cfg, provider, account, time.Now()); need != agents.SignedIn {
 		return agents.UsageQuota{}, &agents.SignInError{Need: need, Target: login}
 	}
