@@ -887,7 +887,7 @@ func printParkedWork(assigned tasks.QueuedTask, title, repo string, parked *box.
 	if errors.Is(parked.Err, tasks.ErrRefAuthorityMoved) {
 		cause = fmt.Sprintf("The project moved from %s to %s before the task's own commit %s could be added. That commit is not in the project and stays in the private checkout. The next run moves its changes onto the project's new commit, and the agent checks them again.",
 			short(parked.Base), short(head), short(own))
-	} else if _, err := forkspace.GitOutErr(repo, "merge-base", "--is-ancestor", parked.Base, head); err == nil && own != "" && own != parked.Base {
+	} else if own != "" && own != parked.Base {
 		cause += fmt.Sprintf(" Its own commit %s is not in the project and stays in the private checkout.", short(own))
 		if fix := parked.Uncommit(); fix != "" && errors.Is(parked.Err, box.ErrOwnCommits) {
 			rows = append(rows, [2]string{"Uncommit it:", fix})
@@ -901,6 +901,18 @@ func printParkedWork(assigned tasks.QueuedTask, title, repo string, parked *box.
 	noteTaskStop(assigned, note)
 	ui.Alert("Set aside "+title, wrappedLoopText(cause, 6), rows...)
 	return ui.Reported(fmt.Errorf("task %s: %w", assigned.Item.ID, parked))
+}
+
+// printHeldByEdit says that a finished task waits for the person's own uncommitted edit of a file it
+// changes, on the terminal and in the task's log.md, and what lets it go on.
+func printHeldByEdit(assigned tasks.QueuedTask, title string, held *box.PersonsEdit, dir, continueCmd string) error {
+	own := forkspace.GitOut(dir, "rev-parse", "HEAD")
+	cause := fmt.Sprintf("The project has an uncommitted edit of %s, which this task changes too. The task's commit %s is not in the project and stays in the private checkout. Commit that edit, then continue.",
+		ui.SafeInline(strconv.Quote(held.Path)), own[:min(len(own), 12)])
+	noteTaskStop(assigned, fmt.Sprintf("loop set this task aside: %s\nCheckout: %s\nContinue: %s", cause, ui.SafeInline(dir), continueCmd))
+	ui.Alert("Set aside "+title, wrappedLoopText(cause, 6), [2]string{"Task:", "coop tasks path " + assigned.Item.ID},
+		[2]string{"Checkout:", ui.SafeInline(dir)}, [2]string{"Continue:", continueCmd})
+	return ui.Reported(fmt.Errorf("task %s: %w", assigned.Item.ID, held))
 }
 
 // noteReplay says, on the terminal and in the task's log.md, that the task's own commit was undone
@@ -959,14 +971,34 @@ func resetClock(t time.Time) string {
 	return local.Format("15:04") + " " + zone
 }
 
+// leaveOperation is the command that ends an open Git operation and keeps the checkout's files. A
+// box wrote that checkout's Git settings: unlike --abort and a mixed reset, --quit runs none of its
+// filters. It is empty for a rebase, which --quit would leave on no branch, and for a path that
+// cannot be shown as one line of shell.
+func leaveOperation(dir, operation string) string {
+	if !slices.Contains([]string{"merge", "cherry-pick", "revert"}, operation) || ui.SafeInline(dir) != dir {
+		return ""
+	}
+	return ui.ShellLine(forkspace.PersonGitArgs(dir, operation, "--quit"))
+}
+
 // printUnfinishedAttempt says that a built-in agent ended its task's attempt with no commit and no
 // close, on the terminal and in the task's log.md, and that the run goes on without the task.
 func printUnfinishedAttempt(assigned tasks.QueuedTask, title, cause, dir, continueCmd string, stop error) error {
 	summary := "The agent ended without a commit and without closing the task. " + cause
 	kept := "Its unfinished work stays in the task's private checkout."
-	noteTaskStop(assigned, fmt.Sprintf("loop set this task aside: %s\n%s\nCheckout: %s\nTo finish it, run %s.",
-		summary, kept, ui.SafeInline(dir), continueCmd))
-	ui.Alert("Set aside "+title, wrappedLoopText(summary, 6)+"\n"+kept, [2]string{"Task:", "coop tasks path " + assigned.Item.ID},
-		[2]string{"Checkout:", ui.SafeInline(dir)}, [2]string{"Continue:", continueCmd})
+	rows := [][2]string{{"Task:", "coop tasks path " + assigned.Item.ID}, {"Checkout:", ui.SafeInline(dir)}}
+	left := ""
+	if open := new(forkspace.GitOperationError); errors.As(forkspace.CheckGitPublication(dir), &open) {
+		kept += fmt.Sprintf(" A %s is still open there.", open.Name)
+		if give := leaveOperation(dir, open.Name); give != "" {
+			rows = append(rows, [2]string{"Leave the " + open.Name + ":", give})
+			left = "\nTo leave the " + open.Name + " and keep its files, run " + give
+		}
+	}
+	rows = append(rows, [2]string{"Continue:", continueCmd})
+	noteTaskStop(assigned, fmt.Sprintf("loop set this task aside: %s\n%s\nCheckout: %s%s\nTo finish it, run %s.",
+		summary, kept, ui.SafeInline(dir), left, continueCmd))
+	ui.Alert("Set aside "+title, wrappedLoopText(summary, 6)+"\n"+kept, rows...)
 	return ui.Reported(fmt.Errorf("task %s ended with no commit and no close: %w", assigned.Item.ID, stop))
 }

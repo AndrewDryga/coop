@@ -4,6 +4,9 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- **Amend or rebase while `coop loop` has a task in progress.** The task now follows your rewritten commit, also when co:op signed it again. It used to be set aside in every later run. A task also follows while its update waits for `coop approve`, and when you keep editing a file you just committed.
+- **Edit the same file as a loop task without ending the run.** When a finished task changes a file that you edited and did not commit, `coop loop` sets that task aside, names the file and works on the others. It used to stop.
+- **Get past a merge an agent left open.** `coop loop` tells the task's next agent about the unfinished merge, cherry-pick or revert. If that agent leaves it open too, the report names a command that ends it and keeps the files.
 - **Recover from an interrupted merge after the fork changed.** If `coop fork merge` was killed and the fork’s commit was then amended or rebased, the advice still put the old commit on your branch. It now puts your files back, so the next merge brings the fork’s present work.
 - **Rename a folder by letter case only.** On a Mac disk, `docs` renamed to `Docs` now gets the new name in an editor agent’s copy too, and the other way round. A folder that holds a hidden file, a link or a protected setting keeps its name on the other side. Its files still sync.
 - **Commit a rename that changes only letter case.** On a Mac disk, an editor agent’s commit that renamed `readme.md` to `README.md` waited in the private checkout. It now reaches your branch, and the file gets the new name.

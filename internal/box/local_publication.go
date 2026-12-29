@@ -84,6 +84,9 @@ type localPath struct {
 	Project *sourceVersion `json:",omitempty"`
 	Literal bool           `json:",omitempty"`
 	Marked  bool           `json:"-"` // After has conflict markers
+	// Open is set when the project's folder held an edit on top of that version.
+	Open     bool `json:",omitempty"`
+	Preceded bool `json:"-"` // that edit is older than the task
 }
 
 type localPublication struct {
@@ -222,6 +225,12 @@ func (p localPublication) update() forkspace.ReviewedIndexUpdate {
 	return forkspace.ReviewedIndexUpdate{Before: p.Base.Head, After: p.Tip}
 }
 
+// PersonsEdit is a file that a finished task changes while the project's folder holds an edit of it
+// that nobody has committed. Neither checkout changed.
+type PersonsEdit struct{ Path, reason string }
+
+func (e *PersonsEdit) Error() string { return fmt.Sprintf("%s at %q", e.reason, e.Path) }
+
 type localUpdateKind uint8
 
 const (
@@ -287,7 +296,7 @@ func (g *GateCheckout) prepareLocal(ctx context.Context, tip string, kind localU
 		}
 		seen[key] = true
 		if staged[key] || e.Outside[key] || e.Outside[name] {
-			return fmt.Errorf("preserving outside staging or edits at %q", name)
+			return &PersonsEdit{name, "preserving outside staging or edits"}
 		}
 		review := !now.allows(name) || !e.authority.allows(name)
 		if (review && (!now.eligible(name, true) || !e.authority.eligible(name, true))) || hasNestedStore(e.roots[0], name) || hasNestedStore(e.roots[1], name) {
@@ -302,7 +311,7 @@ func (g *GateCheckout) prepareLocal(ctx context.Context, tip string, kind localU
 			return err
 		}
 		if original := e.Original[name]; !original.matchesGit(old) {
-			return fmt.Errorf("preserving changes that preceded this task at %q", name)
+			return &PersonsEdit{name, "preserving changes that preceded this task"}
 		}
 		draft, ok := readWorkingSource(e.roots[1], name, review)
 		if !ok || !(sourceVersion{draft.sha256, draft.mode}).matchesGit(next) {
@@ -314,7 +323,7 @@ func (g *GateCheckout) prepareLocal(ctx context.Context, tip string, kind localU
 		common := e.Common[name]
 		live, ok := readWorkingSource(e.roots[0], name, review)
 		if !ok || !live.matches(common.Sum, common.Mode) {
-			return fmt.Errorf("host file changed at %q", name)
+			return &PersonsEdit{name, "host file changed"}
 		}
 		p.Paths = append(p.Paths, localPath{Name: name, Object: fields[3], GitMode: fields[1], Before: common, After: next, Review: review})
 		return nil

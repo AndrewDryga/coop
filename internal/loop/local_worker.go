@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 
@@ -32,7 +33,12 @@ type localAttempt struct {
 	queue             string
 	resume            *localCompletion
 	parent, published string
+	unfinished        error // the Git operation an earlier attempt left open, or nil
 }
+
+// errOutsideAdvance is a saved update whose project moved in a way that the loop's own receipts do
+// not explain, or that touches the same files. Its checks say nothing about the new commit.
+var errOutsideAdvance = errors.New("the project got other commits while a task's update waited")
 
 func (a *forkWorkerAttempt) localWorker() bool { return a != nil && a.local != nil }
 
@@ -50,18 +56,22 @@ func (c *Control) beginLocalWorker(ctx context.Context, repo string, assigned ta
 	}
 	ref := instance.Ref
 	spec := box.RunSpec{Ctx: ctx, Repo: repo, ActivityRepo: repo, ActivityKind: forkspace.ExecutionLocalLoop, ActivityTask: &forkspace.ExecutionTaskRef{QueueID: ref.QueueID, TaskID: ref.TaskID, ID: ref.ID}, Batch: true, LoopQueues: hosts, Cache: c.cfg.Cache}
+	var unfinished error
 	g, attempt, err := box.OpenLocalWorker(c.cfg, c.rt, spec, head, assigned.Root)
 	if parked := new(box.ParkedWork); errors.Is(err, box.ErrUnfinishedDraft) && errors.As(err, &parked) {
 		// Only its agent can finish that Git operation or give it up: undoing it from the host would
 		// run what the box wrote in its Git settings. The agent goes on from the old commit, and its
 		// result moves to the project's new one as after any other commit made meanwhile.
-		head = parked.Base
+		head, unfinished = parked.Base, parked.Err
 		g, attempt, err = box.OpenLocalWorker(c.cfg, c.rt, spec, head, assigned.Root)
 	}
 	if err != nil {
 		return nil, err
 	}
-	local := &localAttempt{spec: spec, queue: assigned.Root}
+	if unfinished == nil {
+		unfinished = forkspace.CheckGitPublication(g.Dir())
+	}
+	local := &localAttempt{spec: spec, queue: assigned.Root, unfinished: unfinished}
 	a := &forkWorkerAttempt{base: head, repo: repo, source: g.Dir(), workdir: attempt.Workdir, gate: g, local: local}
 	data, base, parent, err := g.LocalCompletion()
 	if err != nil {
@@ -85,7 +95,25 @@ func (c *Control) beginLocalWorker(ctx context.Context, repo string, assigned ta
 			return nil, errors.Join(err, g.ForgetLocalCompletion(ctx, true), a.park())
 		}
 		if head != saved.Parent && head != saved.Published {
-			if err := saved.refresh(ctx, c, repo, g, head, authority); err != nil {
+			err := saved.refresh(ctx, c, repo, g, head, authority)
+			if errors.Is(err, errOutsideAdvance) && ctx.Err() == nil {
+				// Nobody checked the task on this commit. Give the waiting update up, so that its
+				// changes follow the project and the agent checks them there.
+				declined, declineErr := g.LocalReviewDeclined()
+				if err := errors.Join(declineErr, g.ForgetLocalCompletion(ctx, true)); err != nil {
+					return nil, errors.Join(err, a.park())
+				}
+				if declined {
+					return nil, errors.Join(box.ErrLocalDeclined, a.park())
+				}
+				if data, _, _, dataErr := g.LocalCompletion(); dataErr == nil && len(data) == 0 {
+					if err := a.park(); err != nil {
+						return nil, err
+					}
+					return c.beginLocalWorker(ctx, repo, assigned, hosts, lease, plan, authority)
+				}
+			}
+			if err != nil {
 				return nil, errors.Join(err, a.park())
 			}
 		}
@@ -202,7 +230,8 @@ func (a *forkWorkerAttempt) publishLocal(ctx context.Context, c *Control, done t
 	if parent != a.base {
 		replay, err = replayLocalCompletion(ctx, g, parent, tip, custom)
 		if err != nil {
-			return release, errors.Join(err, restore())
+			// A task that finished meanwhile changed the same files. The next attempt joins them.
+			return release, errors.Join(tasks.ErrRefAuthorityMoved, err, restore())
 		}
 		a.local.published = replay.Tip()
 	}
@@ -309,6 +338,11 @@ func (a *forkWorkerAttempt) refreshApproval(ctx context.Context, c *Control, own
 	if err != nil || head == r.Parent {
 		return err
 	}
+	defer func() {
+		if errors.Is(result, errOutsideAdvance) {
+			result = nil // the next run moves the task's changes onto that commit
+		}
+	}()
 	root := a.local.queue
 	assignment, err := tasks.ReacquireLoopTask(root, r.Task.Ref.ID, owner)
 	if err != nil || assignment.Lease == nil {
@@ -356,11 +390,11 @@ func (r *localCompletion) refresh(ctx context.Context, c *Control, repo string, 
 	}
 	defer release()
 	if err := authority.CheckAcceptedAdvance(repo, r.Parent, head); err != nil {
-		return err
+		return fmt.Errorf("%w: %w", errOutsideAdvance, err)
 	}
 	replay, err := replayLocalCompletion(ctx, g, head, r.Tip, r.Custom)
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %w", errOutsideAdvance, err)
 	}
 	if err := g.RefreshLocalReview(ctx, r.Published, replay); err != nil {
 		if errors.Is(err, box.ErrLocalDeclined) {

@@ -315,6 +315,98 @@ func testPendingApproval(t *testing.T, scenario string) {
 	}
 }
 
+// The person commits while a task's update waits for their approval. The task was never checked on
+// that commit, so its changes move there, its agent checks them again, and the person is asked again.
+// A no stays a no.
+func TestAPersonsCommitWhileAnUpdateWaits(t *testing.T) {
+	for _, kind := range []string{"commit", "amend", "same file", "declined"} {
+		t.Run(kind, func(t *testing.T) {
+			repo, queue, git := pendingReviewRepoWithGit(t, "prior", "subject", 0)
+			dir := filepath.Join(queue, stateTodo, "subject")
+			writeTaskFile(t, filepath.Join(dir, "state.md"), "# State — Subject\n\n**Status:** in progress\n**Done so far:** verified\n**Next action:** complete\n**Traps:** none\n")
+			if err := tasks.RewriteSubtasks(dir, []tasks.Subtask{{Text: "work verified", Done: true}}); err != nil {
+				t.Fatal(err)
+			}
+			calls := 0
+			run := func() (int, error) {
+				c, _ := reviewOnlyControl(t, repo, "AUDIT EVIDENCE — subject — gate: checked — findings: none\nREVIEW COMPLETE — PASS — reopened: none")
+				respond := c.boxRun
+				c.boxRun = func(s box.RunSpec) (int, error) {
+					if s.TaskTools == nil {
+						return respond(s)
+					}
+					calls++
+					if calls == 2 && !strings.Contains(strings.Join(s.Cmd, " "), "undid this task's earlier commit") {
+						t.Error("the agent is not told to check its changes again")
+					}
+					writeTaskFile(t, filepath.Join(s.Repo, ".claude/settings.json"), "{}\n")
+					writeTaskFile(t, filepath.Join(s.Repo, "work.txt"), "task\n")
+					git("-C", s.Repo, "add", "-f", ".claude/settings.json", "work.txt")
+					runWorkerGit(git, s.Repo, "commit", "-qm", "work\n\nCoop-Task: subject", "--only", "--", ".claude/settings.json", "work.txt")
+					if refused, text := callTaskTool(t, s.TaskTools, "tasks_append_log", map[string]any{"id": "subject", "entry": "Implemented the change and checked the resulting commit."}); refused {
+						t.Error(text)
+					}
+					if refused, text := callTaskTool(t, s.TaskTools, "tasks_complete", map[string]any{"id": "subject", "unrun_checks": []string{}}); refused {
+						t.Error(text)
+					}
+					_, err := io.WriteString(s.Stdout, workDone)
+					return 0, err
+				}
+				return c.Run(RunSpec{Repo: repo, Image: "fixture", Agent: "claude", Queues: []string{tasksRoot}, Sink: io.Discard, Continue: "coop loop claude", Rotation: rts("work")})
+			}
+			waiting := func() box.HostFilesReview {
+				t.Helper()
+				groups, err := box.ReviewApprovalGroups(nil, repo)
+				if err != nil || len(groups) != 1 {
+					t.Fatalf("%d updates wait: %v", len(groups), err)
+				}
+				return groups[0]
+			}
+			if code, err := run(); code != 1 || !errors.Is(err, box.ErrLocalApproval) {
+				t.Fatalf("first run = (%d, %v)", code, err)
+			}
+			first := waiting()
+			if kind == "declined" {
+				if _, err := first.Dismiss(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			name := "person.txt"
+			if kind == "same file" {
+				name = "work.txt"
+			}
+			writeTaskFile(t, filepath.Join(repo, name), "person\n")
+			git("add", name)
+			if kind == "amend" {
+				git("commit", "-q", "--amend", "--no-edit")
+			} else {
+				git("commit", "-qm", "person")
+			}
+			head := forkspace.GitOut(repo, "rev-parse", "HEAD")
+			if kind == "declined" {
+				if code, err := run(); code != 1 || !errors.Is(err, box.ErrLocalDeclined) || calls != 1 {
+					t.Fatalf("after a no: run = (%d, %v), %d calls", code, err, calls)
+				}
+			}
+			if code, err := run(); code != 1 || !errors.Is(err, box.ErrLocalApproval) || calls != 2 || forkspace.GitOut(repo, "rev-parse", "HEAD") != head {
+				t.Fatalf("after the commit: run = (%d, %v), %d calls", code, err, calls)
+			}
+			if _, err := first.Publish(t.Context()); err == nil {
+				t.Fatal("an answer for the old update still counts")
+			}
+			if _, err := waiting().Publish(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if code, err := run(); code == 1 || err != nil || calls != 2 || forkspace.GitOut(repo, "rev-parse", "HEAD^") != head {
+				t.Fatalf("after the approval: run = (%d, %v), %d calls", code, err, calls)
+			}
+			if got := forkspace.GitOut(repo, "show", "HEAD:work.txt"); got != "task" {
+				t.Errorf("work.txt = %q", got)
+			}
+		})
+	}
+}
+
 func TestDebugReopensOnlyTheFailedAssignment(t *testing.T) {
 	repo, root, git := pendingReviewRepoWithGit(t, "prior", "subject", 0)
 	c, _ := reviewOnlyControl(t, repo, "")

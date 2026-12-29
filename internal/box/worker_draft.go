@@ -341,10 +341,8 @@ func (d *workerDraft) open(ctx context.Context, parent string, id forkspace.Iden
 		}
 	}
 	// A declined replay still owns its original private history. The
-	// same receipted host parent may carry the worker's correction.
-	if d.record.ReplayParent != "" && len(d.record.Completion) == 0 && worker.expected == "" && d.record.ReplayParent != head {
-		return nil, errors.New("the host moved again while a private correction was pending")
-	}
+	// same receipted host parent may carry the worker's correction. On
+	// any other commit the draft follows like every parked one.
 	if d.resumed && worker.session == nil && d.record.Base != head && d.record.ReplayParent != head && len(d.record.Completion) == 0 {
 		// Import the exact new objects. Fork workers integrate them in
 		// their own branch. Local workers follow disjoint owner commits.
@@ -362,7 +360,7 @@ func (d *workerDraft) open(ctx context.Context, parent string, id forkspace.Iden
 			return nil, err
 		}
 		if d.edits != nil {
-			if err := d.edits.advanceLocal(ctx, d.record.Base, head); err != nil {
+			if err := d.edits.advanceLocal(ctx, head); err != nil {
 				// It may have finished an earlier advance first.
 				if at := d.edits.Host.Head; d.edits.Incoming == nil && at != d.record.Base {
 					d.record.Base = at
@@ -371,7 +369,7 @@ func (d *workerDraft) open(ctx context.Context, parent string, id forkspace.Iden
 				return nil, parkedWork(ctx, dir, d.record.Base, err)
 			}
 		}
-		d.record.Base = head
+		d.record.Base, d.record.ReplayParent = head, ""
 		if err := d.write(); err != nil {
 			return nil, err
 		}
@@ -754,6 +752,32 @@ func (g *GateCheckout) ForgetLocalCompletion(ctx context.Context, cancelInvitati
 	}
 	d.record.Completion = nil
 	return d.write()
+}
+
+// LocalReviewDeclined reports whether a person said no to the update that
+// waits for them. That answer stands also when the update is given up.
+func (g *GateCheckout) LocalReviewDeclined() (bool, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.draft == nil || g.draft.edits == nil {
+		return false, errors.New("missing stopped local assignment")
+	}
+	p, err := g.draft.edits.readPublication()
+	if errors.Is(err, os.ErrNotExist) || err == nil && p.Request == "" {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	home, err := hostFilesHome(hostFilesProject(g.parent))
+	if err != nil {
+		return false, err
+	}
+	d, err := readLocalDecision(home, p.Request)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	return err == nil && d.Answer == "no", err
 }
 
 // RecoverLocalCompletion runs under the task's crash lock. Only a receipt

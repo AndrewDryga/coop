@@ -1297,6 +1297,13 @@ reviewAgain:
 				// the entire unpublished range, including a correction
 				// that amends a declined proposal from the previous run.
 				iterHead = worker.base
+				// An amend or a rebase of the project leaves the run's first commit out of a new
+				// checkout, and the check of this attempt's task bindings reads that history too.
+				if _, err := forkspace.GitOutErr(workRepo, "cat-file", "-e", loopStartHead+"^{commit}"); err != nil {
+					if err := forkspace.GitFetchPinnedContext(iterCtx, repo, workRepo, loopStartHead); err != nil {
+						return 1, errors.Join(fmt.Errorf("copy the run's first commit into the task's private checkout: %w", err), lease.Release())
+					}
+				}
 				resumed = worker.local.resume
 				if resumed != nil {
 					if len(pendingReview.Subjects) == 0 {
@@ -1414,6 +1421,9 @@ reviewAgain:
 			}
 			if left, _ := markedFiles(); len(left) > 0 {
 				iterWork = conflictPrompt(left) + "\n\n" + iterWork
+			}
+			if worker.localWorker() && worker.local.unfinished != nil {
+				iterWork = unfinishedPrompt(worker.local.unfinished) + "\n\n" + iterWork
 			}
 			if err := worker.integrated(iterHead); err != nil {
 				iterWork = err.Error() + "\n\n" + iterWork
@@ -2270,6 +2280,12 @@ reviewAgain:
 							defer func() {
 								result = errors.Join(result, worker.refreshApproval(iterCtx, c, owner, noChangeAuthority))
 							}()
+							continue
+						}
+						if held := new(box.PersonsEdit); errors.As(publishErr, &held) && canContinue && resumed == nil {
+							publishErr = printHeldByEdit(assigned, active, held, worker.source, continueCmd)
+							c.recordStage(repo, runid, "work", "pending", rot.Active(), iterStart, code, retries, 0, iterHead, hosts, nil, nil, res)
+							leaveTask(assigned, current, "the project has an uncommitted edit of a file it changes", publishErr)
 							continue
 						}
 						return 1, errors.Join(publishErr, releaseErr)

@@ -80,9 +80,12 @@ func (g *GateCheckout) ReplayedCommit() (own string, moved bool) {
 // Record the exact incoming files before touching the private checkout. On
 // restart each path must still be at one of the two recorded versions.
 //
-// A draft with its own commits follows too. Its branch goes back to before, so what it committed is
+// A draft with its own commits follows too. Its branch goes back to its old base, so what it committed is
 // staged on tip, its files keep any later change, and Replayed names the undone commit.
-func (e *sourceEdits) advanceLocal(ctx context.Context, before, tip string) error {
+//
+// tip need not descend from that base: an amend, a rebase or a re-sign replaces the commit the draft
+// started from. What the draft takes is the difference between the two trees either way.
+func (e *sourceEdits) advanceLocal(ctx context.Context, tip string) error {
 	host, work := e.roots[0].Name(), e.roots[1].Name()
 	if _, err := e.readPublication(); !errors.Is(err, os.ErrNotExist) {
 		return errors.Join(err, errors.New("finish the earlier task publication before advancing its draft"))
@@ -90,35 +93,35 @@ func (e *sourceEdits) advanceLocal(ctx context.Context, before, tip string) erro
 	if e.Host.Head == tip {
 		return nil // common.json was saved just before the draft record
 	}
-	descends := func(tip, from string) bool {
-		_, err := forkspace.ObserveGit(ctx, host, "merge-base", "--is-ancestor", from, tip)
-		return err == nil
-	}
-	if e.Host.Head != before {
-		if !descends(e.Host.Head, before) {
-			return ErrHostFilesChanged
-		}
-		before = e.Host.Head // an earlier advance ended just before the draft record
-	}
+	before := e.Host.Head // later than the draft record when an earlier advance ended just before it
 	// A run stopped during an earlier advance, and the project has moved again since.
 	stale := e.Incoming != nil && e.Incoming.Tip != tip
 	reached := before
 	if stale {
 		reached = e.Incoming.Tip
 	}
-	if !descends(tip, reached) {
-		return errors.New("host history diverged from the parked task, kept its private checkout")
-	}
 	// An agent that died in the middle of a merge left the draft unable to follow. Nothing on the
 	// host changed, so this is the draft's own state, never ErrHostFilesChanged.
 	if err := forkspace.CheckGitPublication(work); err != nil {
 		return fmt.Errorf("%w: %w", ErrUnfinishedDraft, err)
+	}
+	// Conflicted entries outlive the operation: a stash can leave them, or a merge given up with --quit.
+	if left, err := forkspace.ObserveGit(ctx, work, "ls-files", "--unmerged", "-z", "--"); err != nil {
+		return err
+	} else if len(left) != 0 {
+		return fmt.Errorf("%w: its Git index has unresolved conflicts", ErrUnfinishedDraft)
 	}
 	if stale {
 		if err := e.applyIncoming(ctx, before, nil, nil); err != nil {
 			return err
 		}
 		before = reached
+	}
+	// Git may have removed a commit that the project's branch no longer reaches.
+	if _, err := forkspace.ObserveGit(ctx, host, "cat-file", "-e", before+"^{commit}"); err != nil {
+		if err := forkspace.ImportIsolatedObjects(ctx, work, host, before); err != nil {
+			return err
+		}
 	}
 	want := e.Host
 	want.Head = tip
@@ -134,7 +137,7 @@ func (e *sourceEdits) advanceLocal(ctx context.Context, before, tip string) erro
 		return err
 	}
 	if e.Incoming == nil {
-		p, err := e.incomingPaths(ctx, tip, staged)
+		p, err := e.incomingPaths(ctx, tip)
 		if err != nil {
 			return err
 		}
@@ -163,6 +166,9 @@ func (e *sourceEdits) advanceLocal(ctx context.Context, before, tip string) erro
 			if item.Marked && !slices.Contains(e.Marked, item.Name) {
 				e.Marked = append(e.Marked, item.Name)
 			}
+			if item.Preceded {
+				e.Outside[item.Name] = true
+			}
 		}
 		e.Incoming = &p
 		if err := e.save(); err != nil {
@@ -173,8 +179,9 @@ func (e *sourceEdits) advanceLocal(ctx context.Context, before, tip string) erro
 }
 
 // applyIncoming brings the private checkout to the recorded update, from wherever an earlier run
-// left it. A nil valid says the project has moved past that update: its files no longer hold the
-// recorded versions, so those come from the commit's own objects.
+// left it. A nil valid says the project has moved past that update. A project file that no longer
+// holds the recorded version, for that reason or because the person edits it, is not read: the
+// draft gets the commit's own version from Git's objects, and live saves bring the edit.
 func (e *sourceEdits) applyIncoming(ctx context.Context, before string, staged map[string]bool, valid func(context.Context) bool) error {
 	host, work := e.roots[0].Name(), e.roots[1].Name()
 	p, past := e.Incoming, valid == nil
@@ -194,8 +201,7 @@ func (e *sourceEdits) applyIncoming(ctx context.Context, before string, staged m
 	for _, item := range p.Paths {
 		src, found := readWorkingSource(e.roots[0], item.Name, false)
 		dst, ok := readWorkingSource(e.roots[1], item.Name, false)
-		project := item.project()
-		if !ok || !past && (!found || !src.matches(project.Sum, project.Mode) || staged[hostsurface.Key(item.Name)]) {
+		if !ok {
 			return ErrHostFilesChanged
 		}
 		if dst.matches(item.After.Sum, item.After.Mode) {
@@ -205,7 +211,7 @@ func (e *sourceEdits) applyIncoming(ctx context.Context, before string, staged m
 			return fmt.Errorf("preserved pending work at %q", item.Name)
 		}
 		var err error
-		if item.Project == nil && !past {
+		if item.Project == nil && !past && found && src.matches(item.After.Sum, item.After.Mode) {
 			err = e.transfer(ctx, 1, item.Name, src, dst, nil, valid)
 		} else {
 			err = e.installIncoming(ctx, p.Tip, item, dst)
@@ -255,9 +261,16 @@ func (e *sourceEdits) applyIncoming(ctx context.Context, before string, staged m
 		return ErrHostFilesChanged
 	}
 	for _, item := range p.Paths {
-		// The project's file is exactly its new commit. Nothing in it is an
-		// edit the person has yet to commit.
+		shared := e.Common[item.Name]
 		e.Original[item.Name], e.Common[item.Name] = item.project(), item.project()
+		if item.Open && item.Project != nil {
+			// The draft's file can still hold an edit the person has yet to commit.
+			if item.After == item.Before && item.After == shared {
+				e.Common[item.Name] = shared
+			}
+			continue
+		}
+		// The draft has nothing from the project beyond its new commit.
 		delete(e.Outside, item.Name)
 		delete(e.Outside, hostsurface.Key(item.Name))
 	}
@@ -278,8 +291,9 @@ func (f gitFile) row(name string, width int) string {
 
 // incomingPaths plans how the parked draft takes every file the project changed between its old
 // commit and tip. A file only the project changed is brought over. One that the task changed too is
-// merged, and where both changed the same lines it gets conflict markers for the task's agent.
-func (e *sourceEdits) incomingPaths(ctx context.Context, tip string, staged map[string]bool) (localPublication, error) {
+// merged, and where both changed the same lines it gets conflict markers for the task's agent. An edit
+// in the project that nobody has committed is no part of this.
+func (e *sourceEdits) incomingPaths(ctx context.Context, tip string) (localPublication, error) {
 	host, work := e.roots[0].Name(), e.roots[1].Name()
 	var own string
 	base, err := observeLocalBase(ctx, work)
@@ -318,7 +332,7 @@ func (e *sourceEdits) incomingPaths(ctx context.Context, tip string, staged map[
 			return errors.New("invalid incoming paths")
 		}
 		seen[key] = true
-		if staged[key] || !e.authority.allows(name) || hasNestedStore(e.roots[0], name) || hasNestedStore(e.roots[1], name) {
+		if !e.authority.allows(name) || hasNestedStore(e.roots[0], name) || hasNestedStore(e.roots[1], name) {
 			return fmt.Errorf("cannot advance the parked task over %q", name)
 		}
 		if skip, err := hidden(name); skip || err != nil {
@@ -334,10 +348,13 @@ func (e *sourceEdits) incomingPaths(ctx context.Context, tip string, staged map[
 		}
 		src, found := readWorkingSource(e.roots[0], name, false)
 		dst, ok := readWorkingSource(e.roots[1], name, false)
-		if !ok || !found || !workingVersion(src).matchesGit(next) {
+		if !ok || !found {
 			return fmt.Errorf("preserving changes at %q while resuming the parked task", name)
 		}
-		next.Mode = src.mode
+		open := !workingVersion(src).matchesGit(next)
+		if src.exists && next.Sum != "" && src.mode&0100 == next.Mode&0100 {
+			next.Mode = src.mode
+		}
 		before, after := treeFile(strings.TrimPrefix(fields[0], ":"), fields[2]), treeFile(fields[1], fields[3])
 		entry := before
 		if private[key] {
@@ -359,16 +376,37 @@ func (e *sourceEdits) incomingPaths(ctx context.Context, tip string, staged map[
 				return fmt.Errorf("cannot advance the parked task over %q", name)
 			}
 		}
-		item := localPath{Name: name, Before: workingVersion(dst), After: next}
+		item := localPath{Name: name, Before: workingVersion(dst), After: next, Open: open}
 		mine, common := item.Before, e.Common[name]
 		// The draft has the project's version when both are the same file, or when it still has the
 		// version both folders last shared: the project's commit was then made on top of it.
-		if !mine.matchesGit(next) && (mine != common || entry != before && common.matchesGit(old)) {
+		unshared := entry != before && common.matchesGit(old)
+		if !mine.matchesGit(next) && (mine != common || unshared) {
 			item.Project = &next
 			if after, err = e.mergeIncoming(ctx, &item, dst, before, after, entry, &budget); err != nil {
 				return err
 			}
+		} else {
+			if open && mine == common && mine == workingVersion(src) {
+				// Both folders hold the same edit on top of the commit. Part of it can be the task's
+				// own, so it stays, with what is known about whose it is.
+				item.Project, item.After = &next, mine
+			}
+			if entry != before {
+				// What the task staged can differ from its file. It stays staged when it joins the
+				// project's change. The same lines were changed on top of it.
+				joined, conflict, err := mergeFile(ctx, work, before, after, entry)
+				if err != nil && !errors.Is(err, errCannotJoin) {
+					return err
+				}
+				if err == nil && !conflict {
+					after = joined
+				}
+			}
 		}
+		// An edit from before the task started is the person's, also after they committed part of it.
+		original := e.Original[name]
+		item.Preceded = open && item.Project != nil && !original.matchesGit(old) && !original.matchesGit(next)
 		if after.ID == "" {
 			gone.WriteString(after.row(name, len(tip)))
 		} else {
@@ -509,6 +547,8 @@ const (
 	mergeMarkerEnd = ">>>>>>> this task"
 )
 
+var errCannotJoin = errors.New("the project and the task changed one file in ways co:op cannot join")
+
 // mergeFile joins two versions of one file. Lines that both changed are left between conflict
 // markers, and marked is set. It fails when markers cannot show the conflict, as in a binary file or
 // one that only one side deleted.
@@ -556,9 +596,8 @@ func mergeFile(ctx context.Context, repo string, before, ours, theirs gitFile) (
 	if conflict == "" {
 		return merged, false, nil
 	}
-	unmarked := errors.New("the project and the task changed one file in ways co:op cannot join")
 	if merged.ID == "" {
-		return gitFile{}, false, unmarked
+		return gitFile{}, false, errCannotJoin
 	}
 	var data bytes.Buffer
 	if err := forkspace.ObserveBlob(ctx, repo, merged.ID, &data); err != nil {
@@ -574,7 +613,7 @@ func mergeFile(ctx context.Context, repo string, before, ours, theirs gitFile) (
 		return []byte(mergeMarkerEnd)
 	})
 	if !hasMergeMarker(text) {
-		return gitFile{}, false, unmarked
+		return gitFile{}, false, errCannotJoin
 	}
 	merged.ID, err = writeObject(ctx, repo, "blob", text)
 	return merged, true, err

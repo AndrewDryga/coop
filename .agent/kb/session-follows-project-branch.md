@@ -123,16 +123,26 @@ preceded the session.
   `refs/coop/project` in the private checkout for the agent's rebase.
 - The loop's workers do not use this yet, and the two never meet:
   `followSession` runs only for a checkout with a session, `advanceLocal`
-  only for one without. `advanceLocal` follows along a descendant, undoes the
-  task's own commits and stages them for the agent to check and commit
-  again (`Replayed`), since a loop never lands work checked only on the old
-  base. It merges a file both sides changed by itself and leaves conflict
-  markers for its agent, where a session holds. `replayLocal` goes only over
-  receipted loop tasks. Queued as
-  `2026-12-28-the-loop-sets-a-task-aside-when-a-person-or-an-e`.
+  only for one without. `advanceLocal` takes the difference between the two
+  project trees, so the new commit need not descend from the old one. It
+  undoes the task's own commits and stages them for the agent to check and
+  commit again (`Replayed`), since a loop never lands work checked only on
+  the old base. It merges a file both sides changed by itself and leaves
+  conflict markers for its agent, where a session holds. `replayLocal` goes
+  only over receipted loop tasks. An update that waits for approval over any
+  other commit is given up and follows instead (`errOutsideAdvance`).
+- `advanceLocal` brings committed content only. A project file with a further
+  edit (`localPath.Open`) comes from Git's objects and live saves carry the
+  rest. When both folders already hold the same edit, it stays, and `Common`
+  and `Outside` keep saying whose it is: the rest can be the task's own.
+- A checkout made after a rewrite lacks the run's first commit, which the
+  check of task bindings reads. The loop fetches it (`loopStartHead`).
+- `git gc` can write `.git/info/refs`. That changes the sharing digest, and a
+  resumed checkout then refuses with "the project or sharing rules changed".
 
 ## Changelog
 
+- 2026-12-28 — `advanceLocal` follows a rewritten branch, an open edit and a waiting update.
 - 2026-12-28 — A folder the project replaced with a file follows too.
 - 2026-12-28 — `advanceLocal` now merges files that both sides changed.
 - 2026-12-28 — The loop's `advanceLocal` now moves a draft with its own commits too.

@@ -29,6 +29,14 @@ func replayPrompt(own, base string) string {
 		"`git show " + own + "` shows the earlier commit and its message."
 }
 
+// unfinishedPrompt opens the work prompt of a checkout that an earlier attempt left in the middle of
+// a Git operation. co:op cannot give it up from outside: that would run what a box wrote.
+func unfinishedPrompt(left error) string {
+	return "An earlier attempt at this task stopped in the middle of Git work in this checkout: " + left.Error() + ". End that first: look at `git status` and then finish the operation, " +
+		"or give it up with its `--abort` or `--quit` option. If only .git/index.lock is left and no Git process runs, delete it. " +
+		"The task cannot follow the project's new commits while the operation is open."
+}
+
 // conflictPrompt names the files a task's agent must resolve after the project changed the same lines.
 func conflictPrompt(files []string) string {
 	return "The project's new commit and this task changed the same lines of " + quotedPaths(files) +

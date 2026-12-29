@@ -351,15 +351,22 @@ apply the worker’s changes on top when the two changes are independent and
 co:op can verify the other completion.
 
 If you commit in the project while a task is in progress, co:op moves the
-task's changes onto your commit in the private checkout. The agent checks and
-commits them again before they reach your branch. If the changes cannot move
-safely, for example because you both changed the same file, co:op sets the task
-aside with its work kept and continues with the others.
+task's changes onto your commit in the private checkout. This also works after
+you amend, rebase or undo a commit. The agent checks and commits the changes
+again before they reach your branch. If you both changed the same lines, the
+agent gets both versions and resolves them.
+
+co:op sets the task aside with its work kept, and continues with the others,
+when the changes cannot be joined. Examples are a binary file that you both
+changed and a file that only one of you deleted. It does the same when the
+finished task changes a file that you have edited and not committed. Commit
+that edit, then repeat the loop command.
 
 If an update needs your approval, the task stays in progress. The loop
 continues with independent tasks. Tasks that depend on this one wait.
 If another task changes the base commit, co:op prepares a fresh review
-when the changes are independent. An earlier answer cannot apply it. Open
+when the changes are independent. After a commit of your own, the agent checks
+the task again first. An earlier answer cannot apply either. Open
 `coop approve` in the project, review the files together, then repeat the
 loop command. co:op checks your answer against the same files and commit.
 An unchanged, approved update can finish without another worker turn.

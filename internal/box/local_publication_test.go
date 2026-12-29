@@ -329,7 +329,7 @@ func TestParkedLocalWorker(t *testing.T) {
 			if kind == "interrupted" || kind == "rollback" {
 				localFixtureGit(t, work, "fetch", "--no-write-fetch-head", host, tip)
 				e := g.draft.edits
-				p, err := e.incomingPaths(t.Context(), tip, nil)
+				p, err := e.incomingPaths(t.Context(), tip)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -667,7 +667,7 @@ func TestAnAdvanceStoppedMidwayFollowsTheNextCommit(t *testing.T) {
 			first := commit("first", map[string]string{name: both + "FIRST\n", "added": "one", "gone": ""})
 			localFixtureGit(t, work, "fetch", "--no-write-fetch-head", host, first)
 			e := g.draft.edits
-			update, err := e.incomingPaths(t.Context(), first, map[string]bool{})
+			update, err := e.incomingPaths(t.Context(), first)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -681,7 +681,7 @@ func TestAnAdvanceStoppedMidwayFollowsTheNextCommit(t *testing.T) {
 					putHostFile(t, work, "added", "one", 0644)
 				}
 			case "branch moved":
-				if err := e.advanceLocal(t.Context(), head, first); err != nil {
+				if err := e.advanceLocal(t.Context(), first); err != nil {
 					t.Fatal(err)
 				}
 				e.Host.Head, e.Incoming = head, &update
@@ -689,7 +689,7 @@ func TestAnAdvanceStoppedMidwayFollowsTheNextCommit(t *testing.T) {
 					t.Fatal(err)
 				}
 			case "draft record left behind":
-				if err := e.advanceLocal(t.Context(), head, first); err != nil {
+				if err := e.advanceLocal(t.Context(), first); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -716,6 +716,291 @@ func TestAnAdvanceStoppedMidwayFollowsTheNextCommit(t *testing.T) {
 				t.Fatal(err)
 			}
 			assertSource(t, host, name, "TASK\n"+both+"SECOND\n")
+		})
+	}
+}
+
+// An amend, a rebase, a re-sign or an undo replaces the commit a parked task started from. The task
+// follows, also when a run stopped in the middle of following the commit that is now gone.
+func TestParkedWorkerFollowsARewrittenProject(t *testing.T) {
+	const name = "dir/file"
+	for _, tc := range []struct{ kind, stopped string }{
+		{kind: "amended"}, {kind: "amended and collected"}, {kind: "signed again"}, {kind: "rebased"}, {kind: "undone"},
+		{kind: "amended", stopped: "recorded"}, {kind: "amended", stopped: "one file written"},
+		{kind: "amended", stopped: "draft record left behind"}, {kind: "undone", stopped: "recorded"},
+	} {
+		t.Run(tc.kind+" "+tc.stopped, func(t *testing.T) {
+			spec, first, server := localCheckoutFixture(t)
+			host, cfg := spec.Repo, &config.Config{ConfigDir: t.TempDir()}
+			git := func(args ...string) string { return localFixtureGit(t, host, args...) }
+			commit := func(file, body string, args ...string) string {
+				putHostFile(t, host, file, body, 0644)
+				git("add", file)
+				git(append([]string{"commit", "-qm", "person", "--only", file}, args...)...)
+				return git("rev-parse", "HEAD")
+			}
+			below := commit("below", "one")
+			head := commit(name, "base\nmiddle\nend\n")
+			open := func(base string) *GateCheckout {
+				t.Helper()
+				g, _, err := OpenLocalWorker(cfg, runtime.Runtime{}, spec, base, server.root)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return g
+			}
+			g := open(head)
+			work := g.Dir()
+			putHostFile(t, work, "mine", "task", 0644)
+			localFixtureGit(t, work, "add", "mine")
+			localFixtureGit(t, work, "commit", "-qm", "private", "--only", "mine")
+			own := localFixtureGit(t, work, "rev-parse", "HEAD")
+			putHostFile(t, work, "unsaved", "private", 0644)
+			if tc.stopped != "" {
+				next := commit("next/added", "next")
+				localFixtureGit(t, work, "fetch", "--no-write-fetch-head", host, next)
+				e := g.draft.edits
+				if tc.stopped == "draft record left behind" {
+					if err := e.advanceLocal(t.Context(), next); err != nil {
+						t.Fatal(err)
+					}
+				} else {
+					p, err := e.incomingPaths(t.Context(), next)
+					if err != nil {
+						t.Fatal(err)
+					}
+					localFixtureGit(t, work, "update-ref", "HEAD", head, own)
+					e.Incoming, e.Replayed = &p, own
+					if err := e.save(); err != nil {
+						t.Fatal(err)
+					}
+					if tc.stopped != "recorded" {
+						putHostFile(t, work, "next/added", "next", 0644)
+					}
+				}
+			}
+			if err := g.ParkWorker(); err != nil {
+				t.Fatal(err)
+			}
+			want := "amended\nmiddle\nend\n"
+			switch tc.kind {
+			case "amended", "amended and collected":
+				commit(name, want, "--amend")
+			case "signed again":
+				want = "base\nmiddle\nend\n"
+				git("update-ref", "HEAD", git("commit-tree", "HEAD^{tree}", "-p", below, "-m", "signed"))
+			case "rebased":
+				want = "base\nmiddle\nend\n"
+				onto := git("commit-tree", first+"^{tree}", "-p", first, "-m", "other")
+				git("update-ref", "HEAD", git("commit-tree", "HEAD^{tree}", "-p", onto, "-m", "rebased"))
+			case "undone":
+				want = ""
+				git("update-ref", "HEAD", below)
+				git("reset", "-q", below, "--", name)
+				if err := os.RemoveAll(filepath.Join(host, "dir")); err != nil {
+					t.Fatal(err)
+				}
+				if tc.stopped != "" {
+					git("reset", "-q", below, "--", "next/added")
+					if err := os.RemoveAll(filepath.Join(host, "next")); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			if tc.kind == "amended and collected" {
+				git("reflog", "expire", "--expire=now", "--expire-unreachable=now", "--all")
+				git("prune", "--expire=now")
+				if _, err := forkspace.GitOutErr(host, "cat-file", "-e", head); err == nil {
+					t.Fatal("the old commit is still in the project")
+				}
+			}
+			tip := git("rev-parse", "HEAD")
+			g = open(tip)
+			defer g.Close()
+			if localFixtureGit(t, work, "rev-parse", "HEAD") != tip || g.draft.record.Base != tip || g.draft.edits.Incoming != nil {
+				t.Fatal("the draft is not on the project's commit")
+			}
+			if got, _ := g.ReplayedCommit(); got != own {
+				t.Fatalf("undone commit = %q, want %s", got, own)
+			}
+			if got := localFixtureGit(t, work, "diff", "--cached", "--name-only"); got != "mine\nsrc/draft" {
+				t.Errorf("staged paths = %q", got)
+			}
+			added := ""
+			if tc.stopped != "" && tc.kind != "undone" {
+				added = "next"
+			}
+			for file, want := range map[string]string{name: want, "next/added": added, "mine": "task", "unsaved": "private"} {
+				if body, err := os.ReadFile(filepath.Join(work, file)); string(body) != want || (err != nil) != (want == "") {
+					t.Errorf("%s = %q (%v), want %q", file, body, err, want)
+				}
+			}
+			localFixtureGit(t, work, "commit", "-qm", "task", "--only", "mine")
+			if err := g.PublishLocalWorker(t.Context(), localFixtureGit(t, work, "rev-parse", "HEAD")); err != nil {
+				t.Fatal(err)
+			}
+			if git("rev-parse", "HEAD^") != tip {
+				t.Fatal("published on another commit")
+			}
+			assertSource(t, host, "mine", "task")
+		})
+	}
+}
+
+// The person commits a file and keeps editing it. A parked task takes what they committed. Live
+// saves bring the rest, which the task can never commit as its own.
+func TestParkedWorkerLeavesAFurtherEditToThePerson(t *testing.T) {
+	const name = "src/open"
+	const base, committed, further = "a\nb\nc\nd\ne\n", "A\nb\nc\nd\ne\n", "A\nb\nc\nd\nE\n"
+	for _, tc := range []struct {
+		kind           string
+		draft          string // the task's own version of the file
+		shared, staged bool   // whether live saves carried it over, whether the person staged the further edit
+		stopped        bool   // a run stopped after it recorded the move, and the edit came later
+		elsewhere      bool   // then a commit to another file moved the project on
+		early          bool   // the person's edit is older than the task
+		file, saved    string // the draft's file after the move, and after the next live save
+		committable    bool   // the task may commit the file
+	}{
+		{kind: "untouched by the task", draft: base, file: committed, saved: further},
+		{kind: "staged by the person", draft: base, staged: true, file: committed, saved: further},
+		{kind: "changed by the task", draft: "a\nb\nC\nd\ne\n", file: "A\nb\nC\nd\ne\n", saved: "A\nb\nC\nd\ne\n"},
+		{kind: "partly committed for the task", draft: further, shared: true, file: further, saved: further, committable: true},
+		{kind: "older than the task", draft: further, early: true, file: further, saved: further},
+		{kind: "after a stopped move", draft: base, stopped: true, file: committed, saved: further},
+		{kind: "after a stopped move and another commit", draft: base, stopped: true, elsewhere: true, file: committed, saved: further},
+		{kind: "after a stopped move the task had changed", draft: "a\nb\nC\nd\ne\n", stopped: true, elsewhere: true, file: "A\nb\nC\nd\ne\n", saved: "A\nb\nC\nd\ne\n"},
+	} {
+		t.Run(tc.kind, func(t *testing.T) {
+			spec, _, server := localCheckoutFixture(t)
+			host, cfg := spec.Repo, &config.Config{ConfigDir: t.TempDir()}
+			git := func(args ...string) string { return localFixtureGit(t, host, args...) }
+			putHostFile(t, host, name, base, 0600)
+			git("add", name)
+			git("commit", "-qm", "base", "--only", name)
+			head := git("rev-parse", "HEAD")
+			if tc.early {
+				putHostFile(t, host, name, further, 0600)
+			}
+			open := func(base string) *GateCheckout {
+				t.Helper()
+				g, _, err := OpenLocalWorker(cfg, runtime.Runtime{}, spec, base, server.root)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return g
+			}
+			g := open(head)
+			work := g.Dir()
+			putHostFile(t, work, name, tc.draft, 0600)
+			if tc.shared {
+				if result, err := g.draft.edits.reconcile(t.Context(), []string{name}); err != nil || !slices.Equal(result.Sent, []string{name}) {
+					t.Fatal(result, err)
+				}
+			}
+			putHostFile(t, host, name, committed, 0600)
+			git("commit", "-qm", "person", "--only", name)
+			tip := git("rev-parse", "HEAD")
+			if tc.stopped {
+				localFixtureGit(t, work, "fetch", "--no-write-fetch-head", host, tip)
+				e := g.draft.edits
+				p, err := e.incomingPaths(t.Context(), tip)
+				if err != nil {
+					t.Fatal(err)
+				}
+				e.Incoming = &p
+				if err := e.save(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			putHostFile(t, host, name, further, 0600)
+			if tc.staged {
+				git("add", name)
+			}
+			if tc.elsewhere {
+				putHostFile(t, host, "elsewhere", "new", 0644)
+				git("add", "elsewhere")
+				git("commit", "-qm", "elsewhere", "--only", "elsewhere")
+				tip = git("rev-parse", "HEAD")
+			}
+			if err := g.ParkWorker(); err != nil {
+				t.Fatal(err)
+			}
+			g = open(tip)
+			defer g.Close()
+			if localFixtureGit(t, work, "rev-parse", "HEAD") != tip {
+				t.Fatal("the draft is not on the project's commit")
+			}
+			if got := localFixtureGit(t, work, "show", ":"+name) + "\n"; got != committed {
+				t.Errorf("staged = %q, want the committed version", got)
+			}
+			assertSource(t, work, name, tc.file)
+			if _, err := g.draft.edits.reconcile(t.Context(), []string{name}); err != nil {
+				t.Fatal(err)
+			}
+			assertSource(t, work, name, tc.saved)
+			assertSource(t, host, name, further)
+
+			// Another file of the task is published in any case, and this one only without the person's edit.
+			putHostFile(t, work, "mine", "task", 0644)
+			localFixtureGit(t, work, "add", "mine")
+			localFixtureGit(t, work, "commit", "-qm", "task", "--only", "mine", name)
+			tried := g.PublishLocalWorker(t.Context(), localFixtureGit(t, work, "rev-parse", "HEAD"))
+			if (tried == nil) != tc.committable {
+				t.Fatalf("committing the file = %v, want allowed %v", tried, tc.committable)
+			}
+			if tried != nil {
+				localFixtureGit(t, work, "reset", "-q", "--soft", tip)
+				localFixtureGit(t, work, "commit", "-qm", "task", "--only", "mine")
+				if err := g.PublishLocalWorker(t.Context(), localFixtureGit(t, work, "rev-parse", "HEAD")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			assertSource(t, host, name, further)
+			assertSource(t, host, "mine", "task")
+			if got := git("diff", "--cached", "--name-only", "--", name); (got != "") != tc.staged {
+				t.Errorf("the person's staging of the file = %q", got)
+			}
+		})
+	}
+}
+
+// What a task staged stays staged when its file already is the project's new version.
+func TestParkedWorkerKeepsAStagedOnlyChange(t *testing.T) {
+	const name = "src/open"
+	const base = "a\nb\nc\nd\ne\n"
+	for _, tc := range []struct{ staged, person, want string }{
+		{"a\nb\nc\nd\nTASK\n", "PERSON\nb\nc\nd\ne\n", "PERSON\nb\nc\nd\nTASK\n"},
+		{"a\nb\nc\nd\nTASK\n", "a\nb\nc\nd\nTASK, reworded\n", "a\nb\nc\nd\nTASK, reworded\n"},
+	} {
+		t.Run(tc.person, func(t *testing.T) {
+			spec, _, server := localCheckoutFixture(t)
+			host, cfg := spec.Repo, &config.Config{ConfigDir: t.TempDir()}
+			putHostFile(t, host, name, base, 0644)
+			localFixtureGit(t, host, "add", name)
+			localFixtureGit(t, host, "commit", "-qm", "base", "--only", name)
+			g, _, err := OpenLocalWorker(cfg, runtime.Runtime{}, spec, localFixtureGit(t, host, "rev-parse", "HEAD"), server.root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			work := g.Dir()
+			putHostFile(t, work, name, tc.staged, 0644)
+			localFixtureGit(t, work, "add", name)
+			putHostFile(t, work, name, tc.person, 0644)
+			putHostFile(t, host, name, tc.person, 0644)
+			localFixtureGit(t, host, "commit", "-qm", "person", "--only", name)
+			tip := localFixtureGit(t, host, "rev-parse", "HEAD")
+			if err := g.ParkWorker(); err != nil {
+				t.Fatal(err)
+			}
+			if g, _, err = OpenLocalWorker(cfg, runtime.Runtime{}, spec, tip, server.root); err != nil {
+				t.Fatal(err)
+			}
+			defer g.Close()
+			if got := localFixtureGit(t, work, "show", ":"+name) + "\n"; got != tc.want || localFixtureGit(t, work, "rev-parse", "HEAD") != tip {
+				t.Errorf("staged = %q, want %q", got, tc.want)
+			}
+			assertSource(t, work, name, tc.person)
 		})
 	}
 }
@@ -813,6 +1098,20 @@ func TestLocalReplay(t *testing.T) {
 				if err != nil || g.Dir() != work || len(data) != 0 || old != base || received != parent || localFixtureGit(t, host, "rev-parse", "HEAD") != parent {
 					t.Fatal("lost the declined correction", err)
 				}
+				// Another commit before the correction is ready: the draft follows it.
+				if err := g.ParkWorker(); err != nil {
+					t.Fatal(err)
+				}
+				putHostFile(t, host, "external", "again", 0644)
+				localFixtureGit(t, host, "commit", "-qm", "outside", "--only", "external")
+				tip := localFixtureGit(t, host, "rev-parse", "HEAD")
+				if g, _, err = OpenLocalWorker(cfg, runtime.Runtime{}, spec, tip, server.root); err != nil {
+					t.Fatal(err)
+				}
+				_, old, received, err = g.LocalCompletion()
+				if undone, _ := g.ReplayedCommit(); err != nil || old != tip || received != "" || undone != original || localFixtureGit(t, work, "rev-parse", "HEAD") != tip {
+					t.Fatalf("the correction did not follow: base %s, parent %q, undone %s, %v", old, received, undone, err)
+				}
 				return
 			}
 			if err != nil {
@@ -876,7 +1175,7 @@ func TestParkedWorkerFollowsAFolderThatBecameAFile(t *testing.T) {
 			if kind == "stopped" { // the project moves again after a run stopped
 				localFixtureGit(t, work, "fetch", "--no-write-fetch-head", host, tip)
 				e := g.draft.edits
-				p, err := e.incomingPaths(t.Context(), tip, nil)
+				p, err := e.incomingPaths(t.Context(), tip)
 				if err != nil {
 					t.Fatal(err)
 				}
