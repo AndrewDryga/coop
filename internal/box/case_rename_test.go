@@ -187,7 +187,7 @@ func TestParkedWorkerFollowsACaseOnlyRename(t *testing.T) {
 // And an open session with commits of its own.
 func TestEditorSessionFollowsACaseOnlyRename(t *testing.T) {
 	const base = "one\ntwo\nthree\nfour\nfive\n"
-	for _, kind := range []string{"rename", "rename and edit", "both edited", "unsaved edit", "two names"} {
+	for _, kind := range []string{"rename", "rename and edit", "both edited", "unsaved edit", "overlapping edit", "two names"} {
 		t.Run(kind, func(t *testing.T) {
 			cfg, rt, spec := editorFixture(t)
 			host := spec.Repo
@@ -209,6 +209,8 @@ func TestEditorSessionFollowsACaseOnlyRename(t *testing.T) {
 			localFixtureGit(t, work, "commit", "-qam", "private")
 			if kind == "unsaved edit" {
 				putHostFile(t, work, "readme", "one\ntwo\nthree\nfour\nunsaved\n", 0644)
+			} else if kind == "overlapping edit" {
+				putHostFile(t, work, "readme", "unsaved\ntwo\nthree\nfour\nfive\n", 0644)
 			}
 			localFixtureGit(t, host, "mv", "readme", "README")
 			body := base
@@ -228,27 +230,42 @@ func TestEditorSessionFollowsACaseOnlyRename(t *testing.T) {
 				t.Fatal(err)
 			}
 			err = g.PublishSession(t.Context())
-			if kind == "unsaved edit" || kind == "two names" {
+			if kind == "overlapping edit" || kind == "two names" {
 				var held *SessionFollowHeld
-				if kind == "unsaved edit" && !errors.As(err, &held) || err == nil {
+				if kind == "overlapping edit" && !errors.As(err, &held) || err == nil {
 					t.Fatalf("the session did not wait: %v", err)
 				}
 				if localFixtureGit(t, host, "rev-parse", "HEAD") != moved {
 					t.Fatal("moved the project branch")
 				}
 				assertSource(t, host, "README", body)
-				if kind == "unsaved edit" {
-					assertSource(t, work, "readme", "one\ntwo\nthree\nfour\nunsaved\n")
+				if kind == "overlapping edit" {
+					assertSource(t, work, "readme", "unsaved\ntwo\nthree\nfour\nfive\n")
 				}
 				return
 			}
 			if err != nil {
 				t.Fatal(err)
 			}
-			if kind == "both edited" {
-				body = "project\ntwo\nthree\nfour\nmine\n"
+			if kind == "unsaved edit" {
+				// The rename and project edit landed, but the independent save
+				// belongs only in the two working files, never in either index.
+				blob := localFixtureGit(t, host, "rev-parse", moved+":README")
+				for _, dir := range []string{host, work} {
+					assertSource(t, dir, "README", "project\ntwo\nthree\nfour\nunsaved\n")
+					if spelledIn(t, dir, "README") != "README" || localFixtureGit(t, dir, "ls-files", "--", ":(icase)README") != "README" {
+						t.Fatalf("the rename did not land in %s", dir)
+					}
+					if localFixtureGit(t, dir, "rev-parse", ":README") != blob || localFixtureGit(t, dir, "rev-parse", "HEAD:README") != blob {
+						t.Fatalf("the unsaved edit was staged or committed in %s", dir)
+					}
+				}
+			} else {
+				if kind == "both edited" {
+					body = "project\ntwo\nthree\nfour\nmine\n"
+				}
+				checkRenamed(t, host, work, "README", body)
 			}
-			checkRenamed(t, host, work, "README", body)
 			checkRenamed(t, host, work, "source", "private")
 			if a, b := localFixtureGit(t, host, "rev-parse", "HEAD"), localFixtureGit(t, work, "rev-parse", "HEAD"); a != b {
 				t.Fatalf("the session is at %s, the project at %s", b, a)
