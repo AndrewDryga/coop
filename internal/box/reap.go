@@ -116,7 +116,13 @@ func removeRunFolder(dir string) error {
 		return err
 	}
 	for _, entry := range entries {
-		if name := entry.Name(); name != runOwnerFile && name != runDaemonFile {
+		name := entry.Name()
+		if name == runOwnerFile || name == runDaemonFile {
+			continue
+		}
+		if strings.HasPrefix(name, cachePrivatePrefix) {
+			err = errors.Join(err, removeReadOnlyTree(root, name))
+		} else {
 			err = errors.Join(err, root.RemoveAll(name))
 		}
 	}
@@ -124,6 +130,22 @@ func removeRunFolder(dir string) error {
 		return err
 	}
 	return os.RemoveAll(dir)
+}
+
+// removeReadOnlyTree removes name in root, also when it holds folders without write permission, as
+// Go's module cache does.
+func removeReadOnlyTree(root *os.Root, name string) error {
+	err := root.RemoveAll(name)
+	if !errors.Is(err, fs.ErrPermission) {
+		return err
+	}
+	_ = fs.WalkDir(root.FS(), name, func(path string, entry fs.DirEntry, err error) error {
+		if err == nil && entry.IsDir() {
+			_ = root.Chmod(path, 0o700)
+		}
+		return nil // the second removal reports what is still in the way
+	})
+	return root.RemoveAll(name)
 }
 
 // rebootMargin is how long before this host booted a run folder must have last changed for the

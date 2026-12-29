@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"os"
 	"path"
@@ -376,9 +377,10 @@ type RunSpec struct {
 	// prove the channel from inside a box.
 	SSHAgentProbe SSHAgentServer `json:"-"`
 	ssh           *sshAccess     // the run's SSH access, decided by attachProjectSSH
-	// cachePrivate maps each cache subdirectory a scoped agent keeps per-project data in to this
-	// run's empty stand-in for it (cachePrivateDirs); Run creates them.
+	// cachePrivate maps each cache subdirectory this run does not share (cachePrivateDirs) to its
+	// empty stand-in; Run creates them.
 	cachePrivate  map[string]string
+	ownDownloads  string // why this box does not get the project's shared lockedDownloads; "" when it does (leaseAppleDownloads)
 	cacheVolume   string // the project's ~/.cache volume (projectCacheVolume); Run sets it
 	cacheOwner    string // the checkout the cache volume belongs to, its label's value
 	isolatedSlots string // host directory with two read-only locks, shared only for scheduling
@@ -1944,6 +1946,7 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 			if err != nil {
 				return -1, err
 			}
+			defer spec.leaseAppleDownloads(nativeCtx, rt)()
 		} else if spec.isolatedPool != "" {
 			spec.isolatedSlots, err = prepareIsolatedSlots(cfg, spec.isolatedPool)
 			if err != nil {
@@ -1953,16 +1956,10 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 				filtered.authoritySpec.isolatedSlots = spec.isolatedSlots
 			}
 		}
-		for _, dir := range cachePrivateDirs(cfg, spec) {
-			private, err := os.MkdirTemp(artifacts.parent, "coop-cache-"+dir+"-")
-			if err != nil {
-				return -1, err
-			}
-			tmpDirs = append(tmpDirs, private)
-			if spec.cachePrivate == nil {
-				spec.cachePrivate = map[string]string{}
-			}
-			spec.cachePrivate[dir] = private
+		spec.cachePrivate, err = makeCachePrivate(artifacts.parent, cachePrivateDirs(cfg, spec))
+		tmpDirs = slices.AppendSeq(tmpDirs, maps.Values(spec.cachePrivate))
+		if err != nil {
+			return -1, err
 		}
 	}
 	policy := appleNetwork
@@ -3490,6 +3487,9 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		}
 	}
 	noticeProjectLimits(cfg, p.Box, spec)
+	if spec.ownDownloads != "" {
+		sections.ownDownloads(usedDownloads(spec.cacheVolume), spec.ownDownloads, spec.Quiet || spec.Batch)
+	}
 	// The launch boundary: everything above is host work, everything below is the provider's.
 	// A caller that clocks the provider starts counting HERE, never from Run's entry — an early
 	// return above launched nothing, so it signals nothing.
@@ -5377,10 +5377,8 @@ func assembleOptions(cfg *config.Config, initProcess bool, spec RunSpec, mounts 
 		if spec.isolatedSlots != "" {
 			args = append(args, "-v", spec.isolatedSlots+":"+IsolatedSlotsPath+":ro")
 		}
-		for _, dir := range cachePrivateDirs(cfg, spec) {
-			if private := spec.cachePrivate[dir]; private != "" {
-				args = append(args, "-v", private+":"+cfg.HomeInBox+"/.cache/"+dir)
-			}
+		for _, dir := range slices.Sorted(maps.Keys(spec.cachePrivate)) {
+			args = append(args, "-v", spec.cachePrivate[dir]+":"+cfg.HomeInBox+"/.cache/"+dir)
 		}
 	}
 	// The task channel's socket, read-only: the box connects to it and can neither replace nor
@@ -5446,9 +5444,9 @@ func projectCachePlan(spec RunSpec) (name, checkout, pool string, err error) {
 	return boxAgentIdentity().volume("coop-cache-" + strings.TrimPrefix(ComposeProject(root), "coop-")), canonicalWorkspace(root), "", nil
 }
 
-// cachePrivateDirs lists the ~/.cache subdirectories the run's scoped agents keep per-project data
-// in. The cache volume is shared by every box of a project, across accounts, so each one is covered
-// by an empty directory of the run's own: Claude's MCP logs sat there.
+// cachePrivateDirs lists the ~/.cache subdirectories covered by an empty directory of the run's own,
+// because boxes of a project share the cache volume, across accounts: those the run's scoped agents
+// keep per-project data in (Claude's MCP logs sat there), and lockedDownloads when another box has them.
 func cachePrivateDirs(cfg *config.Config, spec RunSpec) []string {
 	var dirs []string
 	for _, name := range credentialScope(cfg, spec) {
@@ -5462,8 +5460,29 @@ func cachePrivateDirs(cfg *config.Config, spec RunSpec) []string {
 			}
 		}
 	}
+	if spec.ownDownloads != "" {
+		for _, download := range lockedDownloads {
+			dirs = append(dirs, download.dir)
+		}
+	}
 	slices.Sort(dirs)
 	return dirs
+}
+
+// cachePrivatePrefix begins the name of each folder makeCachePrivate makes.
+const cachePrivatePrefix = "coop-cache-"
+
+// makeCachePrivate makes one run's empty stand-in for each of dirs, below its artifact directory.
+func makeCachePrivate(parent string, dirs []string) (map[string]string, error) {
+	made := map[string]string{}
+	for _, dir := range dirs {
+		private, err := os.MkdirTemp(parent, cachePrivatePrefix+dir+"-")
+		if err != nil {
+			return made, err
+		}
+		made[dir] = private
+	}
+	return made, nil
 }
 
 // ownerLabels say who owns a box, for everything that reaps one: its supervisor, run, execution and

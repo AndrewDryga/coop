@@ -3094,6 +3094,9 @@ func TestRunGivesClaudeAPrivateCacheLogDir(t *testing.T) {
 				t.Fatal(err)
 			}
 			match := standIn.FindStringSubmatch(string(args))
+			if strings.Contains(string(args), "/home/node/.cache/cargo") || strings.Contains(string(args), "/home/node/.cache/go-mod") {
+				t.Errorf("a Docker box does not share the project's downloads:\n%s", args)
+			}
 			if (match != nil) != tc.want {
 				t.Fatalf("private Claude cache dir mounted = %t, want %t:\n%s", match != nil, tc.want, args)
 			}

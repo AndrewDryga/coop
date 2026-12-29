@@ -203,6 +203,20 @@ func (s *launchSections) mountProtection() {
 	}
 }
 
+// ownDownloads says which of the project's downloads this box fetches itself, and why
+// (leaseAppleDownloads). quiet silences a launch that is not narrated.
+func (s *launchSections) ownDownloads(used []string, why string, quiet bool) {
+	if len(used) == 0 {
+		return
+	}
+	row := fmt.Sprintf("%s downloads: this box only (%s)", ui.List(used, "and"), why)
+	if s.on {
+		ui.Note("  %s", row)
+	} else if !quiet {
+		ui.Note("%s", row)
+	}
+}
+
 // gitCredential says why git over HTTPS to github.com goes without a secret's decoy: a repository
 // Coop's download route serves, or git lines split between secrets.
 func (s *launchSections) gitCredential(notes []string) {

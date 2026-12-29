@@ -2,8 +2,8 @@
 name: box-private-folders
 description: box.private volumes are per checkout, chowned by a root helper, mounted after secret protection plans its mounts, and refused on hidden folders under both backends
 subsystem: box
-sources: [internal/box/rebase_checkout.go, internal/box/session_list.go, internal/box/worker_draft.go, internal/applevm/init/main_linux.go, internal/box/apple.go, internal/box/private_folders.go, internal/box/private_folder_review.go, internal/cli/private_folders_approve.go, internal/box/fork_approvals.go, internal/box/gone_checkouts.go, internal/cli/doctor.go, internal/box/run.go, internal/box/mounts.go, internal/box/authority_mounts.go, internal/project/project.go, internal/scaffold/privatefolders.go, internal/forkctl/rm.go, internal/box/private_folders_live_test.go]
-updated: 2026-12-28
+sources: [internal/box/reap.go, internal/box/launch_sections.go, internal/box/rebase_checkout.go, internal/box/session_list.go, internal/box/worker_draft.go, internal/applevm/init/main_linux.go, internal/box/apple.go, internal/box/private_folders.go, internal/box/private_folder_review.go, internal/cli/private_folders_approve.go, internal/box/fork_approvals.go, internal/box/gone_checkouts.go, internal/cli/doctor.go, internal/box/run.go, internal/box/mounts.go, internal/box/authority_mounts.go, internal/project/project.go, internal/scaffold/privatefolders.go, internal/forkctl/rm.go, internal/box/private_folders_live_test.go]
+updated: 2026-12-29
 ---
 
 `box.private` (normalized by `NormalizePrivate` in project.go) names checkout folders that each box
@@ -97,7 +97,22 @@ It must still mount the original private share with the requested permissions.
 Keep the other children of an ignored parent hidden, including when one
 private folder is shared again.
 
+**The shared cache on Apple.** `flock` does not cross Apple Container's VMs (tested on an M1, CLI 1.8.0),
+while Docker's boxes share one kernel and it works. So on Apple alone one box at a time has the project's
+`~/.cache/cargo` and `~/.cache/go-mod` (`lockedDownloads`). `leaseAppleDownloads` holds a host `flock`
+beside the cache folder for the whole run. A run that cannot get it mounts empty folders of its own there
+(`cachePrivate`). The lock ends with co:op, but a killed co:op can leave its VM writing, so the holder's
+box carries `coop.apple.downloads=<cache>` and a running box with that label counts as the holder.
+One run has one box that mounts the cache: services, brokers and the host bridge do not. A parked
+editor box is a run of its own, so it takes or misses the lease when it starts, not when it is used.
+Go makes module folders read-only: `removeReadOnlyTree` removes them. A lease that cannot be judged (no lock, no listing) gives the run its
+own folders instead of stopping it. The launch names only tools whose folder in the shared cache holds
+something (`usedDownloads`): that needs no knowledge of the image. Before
+adding a tool's downloads to the shared cache, check how the tool keeps two writers apart. An `flock`
+one belongs in `lockedDownloads`.
+
 ## Changelog
+- 2026-12-29 — on Apple Container one box at a time has the shared Cargo and Go downloads.
 - 2026-12-28 — crates that are workspaces of their own, or in none, are listed.
 - 2026-12-28 — crates a workspace excludes are listed; names that differ only by letter case are not.
 - 2026-12-28 — `coop init` and `coop doctor` look below the root for a Cargo or Python project.

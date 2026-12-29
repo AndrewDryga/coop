@@ -53,6 +53,14 @@ Rechecking that tree reuses its downloads. These caches can grow until you remov
 The Dockerfile `coop init` writes keeps Go modules, NuGet packages, Cargo's crates, Gradle's and Maven's
 downloads and the gems `bundle install` adds in this volume. Without it they would go to a folder that each run
 starts without.
+
+On [Apple Container](install.md#container-runtimes), one box of a project at a time uses the Cargo crates
+and Go modules in this cache. Each box there is its own virtual machine and does not see another's file
+locks, so two that download at once could damage the shared copy. A box that starts while another has
+them downloads its own, and co:op removes those when the box ends. The launch output says so. That box needs
+access to the registries. If it is offline, it has only the crates and modules that the project itself
+holds, such as a `vendor` folder.
+
 Claude's MCP logs in `~/.cache/claude-cli-nodejs`
 are not in the volume: each run starts with an empty log folder.
 

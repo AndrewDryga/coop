@@ -414,6 +414,38 @@ func TestPartialRunCleanupPreservesRecordsForReaping(t *testing.T) {
 	}
 }
 
+// Go makes the folders of its module cache read-only, and a run on Apple Container can have that cache
+// in its run folder. It must not stay on disk.
+func TestRunCleanupRemovesAReadOnlyModuleCache(t *testing.T) {
+	_, root := newRunfiles(t)
+	dir := runFolderBy(t, root, "coop-run-modules", goneSupervisorLabel(t, t.TempDir()), true, "daemon-a", 0)
+	outside := t.TempDir()
+	if err := os.Chmod(outside, 0500); err != nil {
+		t.Fatal(err)
+	}
+	module := filepath.Join(dir, cachePrivatePrefix+"go-mod-1", "example.com", "m@v1.0.0")
+	nested := filepath.Join(module, "nested")
+	if err := os.MkdirAll(nested, 0700); err != nil {
+		t.Fatal(err)
+	}
+	writeCopyFixture(t, filepath.Join(nested, "go.mod"), "module m")
+	if err := os.Symlink(outside, filepath.Join(module, "link")); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{nested, module} {
+		if err := os.Chmod(path, 0555); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() { _, _ = os.Chmod(module, 0700), os.Chmod(nested, 0700) })
+	if err := removeRunFolder(dir); err != nil || exists(dir) {
+		t.Fatalf("removeRunFolder = %v, folder left: %t", err, exists(dir))
+	}
+	if info, err := os.Stat(outside); err != nil || info.Mode().Perm() != 0500 {
+		t.Fatalf("cleanup followed a link out of the cache: %v %v", info, err)
+	}
+}
+
 // A run folder names its owner before anything else is written there, so a run killed at any moment
 // of its setup leaves a folder the sweep can attribute, and the owner is this process.
 func TestARunFolderNamesItsOwnerFirst(t *testing.T) {

@@ -11,6 +11,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -24,6 +25,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/randid"
 	"github.com/AndrewDryga/coop/internal/runtime"
 	"github.com/AndrewDryga/coop/internal/taskchannel"
+	"golang.org/x/sys/unix"
 )
 
 // An Apple volume is a disk that only one VM can attach. Bind just the
@@ -78,6 +80,76 @@ func appleIsolatedCacheDir(cfg *config.Config, volume, owner string) (string, er
 	return dir, config.EnsurePrivateDir(dir)
 }
 
+// lockedDownloads are the ~/.cache subdirectories whose tools rely on file locks to keep two writers
+// apart, with the name a launch shows for each. Docker's boxes share one kernel, so the locks work
+// there. Each Apple Container box is its own VM, where another box's lock is not seen: two downloads at
+// once could damage Cargo's registry, and Go deletes a module that another box is still unpacking.
+var lockedDownloads = []struct{ dir, name string }{{"cargo", "Cargo"}, {"go-mod", "Go"}}
+
+// appleDownloadsLabel marks the box that has a cache's shared lockedDownloads; its value is the cache.
+const appleDownloadsLabel = "coop.apple.downloads"
+
+// leaseAppleDownloads gives the project's shared lockedDownloads to one Apple Container box at a time.
+// The first box to ask has them until release, and any other gets its own, for the reason it leaves in
+// ownDownloads. This process holds the lease as a lock on a host file no box sees, so the kernel ends it
+// when co:op dies. A killed co:op can leave its VM running, so the box's label counts as the lease too.
+// Its own downloads are always safe, so a lease that cannot be judged stops no launch.
+func (spec *RunSpec) leaseAppleDownloads(ctx context.Context, rt runtime.Runtime) (release func()) {
+	const busy = "another box of this project is running"
+	name := filepath.Base(spec.cacheVolume)
+	lease, err := filesystemControllerLock(ctx, filepath.Join(filepath.Dir(spec.cacheVolume), "."+name+".downloads"), true, false)
+	if err != nil {
+		spec.ownDownloads = "the shared ones could not be locked"
+		if errors.Is(err, unix.EWOULDBLOCK) {
+			spec.ownDownloads = busy
+		}
+		return func() {}
+	}
+	// Apple may still list a box briefly after it ends.
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		boxes, err := rt.RunningContainersLabeled(ctx, []string{appleDownloadsLabel}, appleDownloadsLabel)
+		if err != nil {
+			spec.ownDownloads = "the running boxes could not be listed"
+			break
+		}
+		if !slices.ContainsFunc(boxes, func(box runtime.ListedContainer) bool { return box.Labels[appleDownloadsLabel] == name }) {
+			spec.ExtraArgs = append(slices.Clone(spec.ExtraArgs), "--label", appleDownloadsLabel+"="+name)
+			return func() { lease.Close() }
+		}
+		if time.Now().After(deadline) || ctx.Err() != nil {
+			spec.ownDownloads = busy
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	lease.Close()
+	return func() {}
+}
+
+// usedDownloads names the lockedDownloads the project's shared cache already holds, which is how a
+// launch knows cheaply what the project uses, whatever image it runs. A box writes the cache, so no
+// link is followed out of it and nothing but a folder is opened.
+func usedDownloads(cache string) []string {
+	root, err := os.OpenRoot(cache)
+	if err != nil {
+		return nil
+	}
+	defer root.Close()
+	var used []string
+	for _, download := range lockedDownloads {
+		dir, err := root.OpenFile(download.dir, os.O_RDONLY|unix.O_DIRECTORY|unix.O_NONBLOCK, 0)
+		if err != nil {
+			continue
+		}
+		if names, _ := dir.Readdirnames(1); len(names) > 0 {
+			used = append(used, download.name)
+		}
+		dir.Close()
+	}
+	return used
+}
+
 func applePrivateName(checkout string) string {
 	return fmt.Sprintf("private-%x", sha256.Sum256([]byte(canonicalWorkspace(checkout))))
 }
@@ -127,7 +199,13 @@ func removeApplePrivateFolders(local, checkout string) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	if err := os.RemoveAll(dir); err != nil {
+	root, err := os.OpenRoot(cache)
+	if err != nil {
+		return 0, err
+	}
+	defer root.Close()
+	// An isolated fork's Go modules are here too.
+	if err := removeReadOnlyTree(root, filepath.Base(dir)); err != nil {
 		return 0, err
 	}
 	return len(entries), nil

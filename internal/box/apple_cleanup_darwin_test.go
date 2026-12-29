@@ -4,12 +4,15 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/networkstate"
 	"github.com/AndrewDryga/coop/internal/runtime"
+	"golang.org/x/sys/unix"
 )
 
 func appleCleanupFixture(t *testing.T, script string) runtime.Runtime {
@@ -180,5 +183,164 @@ esac
 	sweep(start.Add(2*appleTagKept), 1)
 	if left, _ := os.ReadFile(filepath.Join(dir, "tags")); string(left) != strings.Join(others, "\n")+"\n" {
 		t.Fatalf("left %q, want every other image", left)
+	}
+}
+
+// appleListing is a fixture whose running boxes are the JSON in the returned file.
+func appleListing(t *testing.T) (runtime.Runtime, string) {
+	t.Helper()
+	list := filepath.Join(t.TempDir(), "list")
+	if err := os.WriteFile(list, []byte("[]"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	return appleCleanupFixture(t, fmt.Sprintf("[ \"$1\" = list ] && exec cat '%s'\nexit 2\n", list)), list
+}
+
+// A lock one Apple Container box takes is not seen by another, so one box at a time has the project's
+// shared Cargo and Go downloads, and a second one gets its own. Docker's boxes always share them.
+func TestAppleBoxesDoNotShareDownloadsAtOnce(t *testing.T) {
+	cfg := &config.Config{ConfigDir: t.TempDir(), HomeInBox: "/home/node", Egress: "open"}
+	rt, list := appleListing(t)
+	cache := filepath.Join(t.TempDir(), "coop-cache-r")
+	launch := func(cache string) (mounts []string, args []string, release func()) {
+		t.Helper()
+		spec := RunSpec{Image: "i", Repo: "/r", Cmd: []string{"true"}, Cache: true, cacheVolume: cache}
+		release = spec.leaseAppleDownloads(t.Context(), rt)
+		t.Cleanup(release)
+		var err error
+		if spec.cachePrivate, err = makeCachePrivate(t.TempDir(), cachePrivateDirs(cfg, spec)); err != nil {
+			t.Fatal(err)
+		}
+		args = assembleArgs(cfg, true, spec, nil, "/d", "/dd", "/workspace", ttyNone, false, nil, nil, nil, nil, nil, "", "")
+		for i, arg := range args {
+			if source, target, ok := strings.Cut(arg, ":"); ok && args[i-1] == "-v" && strings.HasPrefix(target, "/home/node/.cache") {
+				if target == "/home/node/.cache" && source != cache {
+					t.Errorf("the cache is %s, want the project's %s", source, cache)
+				}
+				mounts = append(mounts, strings.TrimPrefix(target, "/home/node/.cache"))
+			}
+		}
+		return mounts, args, release
+	}
+	shared, own := []string{""}, []string{"", "/cargo", "/go-mod"}
+	check := func(when string, got, want []string) {
+		t.Helper()
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("%s mounts %q in the cache, want %q", when, got, want)
+		}
+	}
+
+	// A lock file whose co:op is gone holds nothing.
+	if err := os.WriteFile(filepath.Join(filepath.Dir(cache), ".coop-cache-r.downloads"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	first, args, release := launch(cache)
+	check("the first box", first, shared)
+	if !containsSeq(args, []string{"--label", appleDownloadsLabel + "=coop-cache-r"}) {
+		t.Errorf("the first box does not carry its lease: %q", args)
+	}
+	second, args, _ := launch(cache)
+	check("a second box", second, own)
+	if strings.Contains(strings.Join(args, " "), appleDownloadsLabel) {
+		t.Errorf("a box with its own downloads carries the lease: %q", args)
+	}
+	other, _, _ := launch(cache + "-other")
+	check("another project's box", other, shared)
+	release()
+	third, _, release := launch(cache)
+	check("a box after the first ended", third, shared)
+	release()
+
+	// A killed co:op holds no lock, but its VM can still be writing.
+	left := `[{"id":"left","configuration":{"id":"left","labels":{"` + appleDownloadsLabel + `":"coop-cache-r"}}}]`
+	if err := os.WriteFile(list, []byte(left), 0600); err != nil {
+		t.Fatal(err)
+	}
+	orphan, _, _ := launch(cache)
+	check("a box beside a killed run's VM", orphan, own)
+	if err := os.WriteFile(list, []byte("[]"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	after, _, release := launch(cache)
+	check("a box after that VM ended", after, shared)
+	release()
+
+	// A listing that fails cannot say who has the downloads, and must not stop the launch.
+	if err := os.WriteFile(list, []byte("not json"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	unknown, _, _ := launch(cache)
+	check("a box beside boxes that cannot be listed", unknown, own)
+}
+
+// A box with its own downloads says so, for the tools the project's shared cache shows it uses.
+func TestOwnDownloadsNotice(t *testing.T) {
+	cache, outside := t.TempDir(), t.TempDir()
+	notice := func(on, quiet bool) string {
+		return captureStderr(t, func() {
+			(&launchSections{on: on}).ownDownloads(usedDownloads(cache), "another box of this project is running", quiet)
+		})
+	}
+	put := func(dir string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Join(dir, "registry"), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A project that uses neither has at most an empty folder, made as the mount point of an earlier box's
+	// own. A box can also leave a link or a pipe there.
+	put(outside)
+	if err := os.Mkdir(filepath.Join(cache, "cargo"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(cache, "go-mod")); err != nil {
+		t.Fatal(err)
+	}
+	if out := notice(true, false); out != "" {
+		t.Errorf("a project without Cargo or Go printed %q", out)
+	}
+	if err := os.Remove(filepath.Join(cache, "go-mod")); err != nil {
+		t.Fatal(err)
+	}
+	if err := unix.Mkfifo(filepath.Join(cache, "go-mod"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	put(filepath.Join(cache, "cargo"))
+	const cargo = "Cargo downloads: this box only (another box of this project is running)"
+	for _, on := range []bool{true, false} {
+		if out := notice(on, false); !strings.Contains(out, cargo) || strings.Count(out, "\n") != 1 {
+			t.Errorf("narrated %t: printed %q", on, out)
+		}
+	}
+	if out := notice(false, true); out != "" {
+		t.Errorf("a quiet launch printed %q", out)
+	}
+	if err := os.Remove(filepath.Join(cache, "go-mod")); err != nil {
+		t.Fatal(err)
+	}
+	put(filepath.Join(cache, "go-mod"))
+	if out := notice(true, true); !strings.Contains(out, "Cargo and Go downloads: this box only") {
+		t.Errorf("both tools: printed %q", out)
+	}
+}
+
+// Go makes module folders read-only, and an isolated fork's cache holds them.
+func TestRemoveApplePrivateFoldersWithGoModules(t *testing.T) {
+	local, fork := t.TempDir(), t.TempDir()
+	dir, err := appleIsolatedCacheDir(&config.Config{LocalDir: local}, "coop-cache-f", fork)
+	if err != nil {
+		t.Fatal(err)
+	}
+	module := filepath.Join(dir, "go-mod", "m@v1.0.0")
+	if err := os.MkdirAll(module, 0700); err != nil {
+		t.Fatal(err)
+	}
+	writeCopyFixture(t, filepath.Join(module, "go.mod"), "module m")
+	if err := os.Chmod(module, 0555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(module, 0700) })
+	if _, err := removeApplePrivateFolders(local, fork); err != nil || exists(filepath.Dir(dir)) {
+		t.Fatalf("remove = %v, folder left: %t", err, exists(filepath.Dir(dir)))
 	}
 }

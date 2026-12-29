@@ -3,7 +3,7 @@ name: coop-repo-box-go
 description: coop's own boxes are filtered, so Go and the gate tools come from .agent/Dockerfile and the requested Go/npm domains, the module proxy's storage.googleapis.com redirect included; module downloads and the gate slots sit in this project's own cache volume, shared with its forks
 subsystem: box
 sources: [internal/box/project_limits.go, .agent/Dockerfile, .agent/project.yaml, internal/box/run.go, internal/box/gateslot.go, internal/box/apple.go, internal/box/apple_gate.js, internal/box/project_gate.go, internal/box/docker_gate_live_test.go, internal/taskchannel/mux.go, tools/staticcheck.mod, tools/installshellcheck/checksums.txt, tools/gateslot/main.go, Makefile, .tool-versions, agent_config_test.go, internal/box/filtered_mounts.go]
-updated: 2026-12-25
+updated: 2026-12-29
 ---
 
 A filtered box runs the locked client image, which carries the asdf binary but installs nothing on
@@ -33,7 +33,8 @@ the project allows that host too, so a box downloads them itself. The npm lockfi
 requests `registry.npmjs.org:443`; existing host approvals must explicitly admit the new domain. That rule grants the whole host:
 any public bucket on it, not only Go's. `GOMODCACHE` sits in `~/.cache`, this project's own cache volume
 (`box.projectCacheVolume`, shared with its forks); the host command in the Dockerfile's comment fills that cache when a module still
-fails to download in a box. Editing the Dockerfile, even a comment, marks this repo's box image
+fails to download in a box. On Apple Container a second box
+of the project has an empty module cache instead (`lockedDownloads`). Editing the Dockerfile, even a comment, marks this repo's box image
 stale, so filtered launches here wait for `coop build --egress filtered`, which only the owner runs.
 
 `make check` runs under `tools/gateslot`, which holds one of two flock slots in
@@ -138,6 +139,7 @@ doesn't use them, so they were removed after running it.
 
 ## Changelog
 
+- 2026-12-29. On Apple Container one box at a time has the shared Go module cache.
 - 2026-12-25. Keep the base image's patched tar when checking the npm gate pin.
 
 - 2026-12-24. Restore supported project ceilings when Docker binds a larger owner.
