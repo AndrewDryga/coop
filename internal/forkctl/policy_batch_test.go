@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -128,11 +129,17 @@ func TestIsolatedHistoryScanRunsGitOncePerCommit(t *testing.T) {
 	if err != nil {
 		t.Fatalf("a clean history was refused: %v", err)
 	}
-	// Each observation is two runs, the view's config read and the command: per commit one ls-tree,
-	// plus the rev-list, the base's ls-tree and the cat-file.
-	if len(manyRuns)-len(fewRuns) != 2*8 || len(fewRuns) > 2*(4+3) {
-		t.Fatalf("the scan ran Git %d times for 4 commits and %d for 12; want two more per commit:\n%s",
-			len(fewRuns), len(manyRuns), strings.Join(manyRuns, "\n"))
+	// Per commit one ls-tree, plus the rev-list, the base's ls-tree and the cat-file. An observation used
+	// to parse the repository's config first, a second run each. Git's listing of the same config bytes is
+	// now kept for the process (24b5d3533), so none of the scan's own commands may be missing here.
+	ran := func(runs []string, verb string) int {
+		return len(slices.DeleteFunc(slices.Clone(runs), func(run string) bool { return !strings.Contains(run, " "+verb+" ") }))
+	}
+	for commits, runs := range map[int][]string{4: fewRuns, 12: manyRuns} {
+		if len(runs) != commits+3 || ran(runs, "ls-tree") != commits+1 || ran(runs, "rev-list") != 1 || ran(runs, "cat-file") != 1 {
+			t.Fatalf("the scan ran Git %d times for %d commits; want one ls-tree for each and three more:\n%s",
+				len(runs), commits, strings.Join(runs, "\n"))
+		}
 	}
 
 	commit(12, "const live = \"postgres://admin:Zq8vR2mXk4@db/prod\"\n")
