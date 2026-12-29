@@ -2,8 +2,8 @@
 name: provider-consult-e2e
 description: Verify generated coop-consult behavior through all provider arms, fallback pairs, and a four-edge live ring
 subsystem: testing
-sources: [Makefile, internal/box/image.go, internal/consult/wrapper.go, internal/consult/instructions.go, internal/preset/contract.go, internal/agent/claude.go, internal/agent/codex.go, internal/agent/antigravity.go, internal/agent/antigravity_usage.go, internal/agent/grok.go, internal/agent/consult_shell.go, internal/consult/capture_ownership_test.go, internal/agent/role_health.go, internal/agent/testdata/login-failures/README.md, internal/preset/wrapper.go, internal/preset/wrapper_test.go, internal/loop/telemetry.go, internal/loop/peer_draft.go, internal/loop/peer_draft_test.go, internal/loop/iteration.go, internal/loop/streamjson_providers.go, internal/cli/scripted_consult_process_e2e_test.go, internal/cli/provider_consult_live_e2e_test.go, internal/cli/testdata/providerfixture/main.go, internal/testutil/liveprovider/contract.go, internal/testutil/liveprovider/cleanup.go, docs/agents.md, internal/loop/host.go]
-updated: 2026-12-25
+sources: [Makefile, internal/box/image.go, internal/consult/wrapper.go, internal/consult/instructions.go, internal/preset/contract.go, internal/agent/claude.go, internal/agent/codex.go, internal/agent/antigravity.go, internal/agent/antigravity_usage.go, internal/agent/grok.go, internal/agent/consult_shell.go, internal/consult/capture_ownership_test.go, internal/consult/long_prompt_test.go, internal/agent/role_health.go, internal/agent/testdata/login-failures/README.md, internal/preset/wrapper.go, internal/preset/wrapper_test.go, internal/loop/telemetry.go, internal/loop/peer_draft.go, internal/loop/peer_draft_test.go, internal/loop/iteration.go, internal/loop/streamjson_providers.go, internal/cli/scripted_consult_process_e2e_test.go, internal/cli/provider_consult_live_e2e_test.go, internal/cli/testdata/providerfixture/main.go, internal/testutil/liveprovider/contract.go, internal/testutil/liveprovider/cleanup.go, docs/agents.md, internal/loop/host.go]
+updated: 2026-12-29
 ---
 
 `make provider-scripted-e2e` is the blocking consult contract. A strict external co:op binary mounts
@@ -149,8 +149,33 @@ reply/material-diagnostic reading in bounded chunks and preserving unresolved qu
 in final/state/log. Wrapper fixtures preserve a partial reply at exit0; they do not prove a
 native lead carries its caveats through synthesis. No prose-to-verdict parser is involved.
 
+## How a peer gets its prompt
+
+A prompt under 131072 bytes is the CLI's prompt argument, the form proven with real models and
+accounts. Linux refuses a longer argument, and the wrapper takes prompts up to 512 KB, so only for
+those `run_attempt` writes `$prompt_file` in the attempt's private folder (0700, removed on exit) and
+the adapter hands it over (`consultPromptShell`). The scripted fixture refuses a prompt that comes the
+other way.
+
+The long forms ran only against a mock: on 2026-12-29 the generated wrapper ran in the clients image
+with no network and a mock API inside the container, fresh and resumed. No real model has answered one.
+
+| CLI | Long form | Source of the form | What reaches the model |
+| --- | --- | --- | --- |
+| claude 2.1.358 | `-p` without a prompt, stdin | probed; its help does not say so | 512 KB whole |
+| codex 0.180.0 | `-- -`, stdin | help | 512 KB whole |
+| grok 1.0.116 | `--prompt-file` | help | from about 100 KB, only an excerpt: the start, the end, and a note with the path of the whole prompt and the lines to read with `read_file`. `-p` does the same |
+| agy 1.6.5 | `--input-format stream-json`, one `{"event":"user","message":{"role":"user","content":…}}` line | the flag is in its help; the message shape was probed from its decoder's errors | the turn is cut at 192000 bytes with no error, and about 4.3 KB of it is agy's own text |
+
+When the claude or agy pin moves, check its probed form again; also check again where grok starts its
+excerpt and where agy cuts. `antigravity_prompt_limit` is 180 KB because of that cut. The wrapper checks
+it before it starts the peer: a ladder moves on, and a resume is refused with its session kept.
+
 ## Changelog
 
+- 2026-12-29 — a prompt Linux refuses as an argument goes over stdin or in a file, with what each CLI
+  does with it (task
+  2026-12-29-coop-consult-accepts-prompts-its-peers-cannot-be).
 - 2026-12-25 — Track private worker drafts and the host ledger across attempts.
 - 2026-12-14 — Prove file reads in headless peers with a nonce withheld from their prompts.
 - 2026-12-05 — Gemini CLI replaced by Antigravity CLI: consult usage, stream shape and the live ring

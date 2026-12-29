@@ -1047,6 +1047,43 @@ func TestParseConsultInvocationPinsEveryAdapterGrammar(t *testing.T) {
 	}
 }
 
+func TestReadConsultInvocationTakesOnlyALongPromptOutsideTheArgv(t *testing.T) {
+	argument := map[string][]string{
+		"claude":      {"-p", "--permission-mode", "plan", "--session-id", "session", "--output-format", "json", "--"},
+		"codex":       {"exec", "--enable", "use_legacy_landlock", "-s", "read-only", "--json", "--"},
+		"antigravity": {"--mode", "plan", "--output-format", "stream-json", "-p"},
+		"grok":        {"--tools", "Read,Grep", "--session-id", "session", "--output-format", "streaming-json", "-p"},
+	}
+	small, long := strings.Repeat("s", consultArgumentLimit-1), strings.Repeat("l", consultArgumentLimit)
+	for provider, prefix := range argument {
+		for _, prompt := range []string{small, long} {
+			got, err := readConsultInvocation(provider, append(slices.Clone(prefix), prompt), strings.NewReader(""))
+			if wantOK := prompt == small; (err == nil) != wantOK || (wantOK && got.Prompt != prompt) {
+				t.Errorf("%s: %d bytes as an argument = %v", provider, len(prompt), err)
+			}
+
+			args, stdin := slices.Clone(prefix[:len(prefix)-1]), prompt
+			switch provider {
+			case "codex":
+				args = append(args, "--", "-")
+			case "antigravity":
+				args = []string{"--mode", "plan", "--input-format", "stream-json", "--output-format", "stream-json"}
+				stdin = `{"event":"user","message":{"role":"user","content":"` + prompt + `"}}` + "\n"
+			case "grok":
+				path := filepath.Join(t.TempDir(), "prompt")
+				if err := os.WriteFile(path, []byte(prompt), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				args, stdin = append(args, "--prompt-file", path), ""
+			}
+			got, err = readConsultInvocation(provider, args, strings.NewReader(stdin))
+			if wantOK := prompt == long; (err == nil) != wantOK || (wantOK && got.Prompt != prompt) {
+				t.Errorf("%s: %d bytes outside the argv = %v", provider, len(prompt), err)
+			}
+		}
+	}
+}
+
 func TestValidateConsultWrapperMountRequiresExactPrivateGeneratedFile(t *testing.T) {
 	root := canonicalTemp(t)
 	tmp := filepath.Join(root, "tmp")

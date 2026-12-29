@@ -395,6 +395,52 @@ func TestProviderScriptedConsultPromptAndTranscriptBounds(t *testing.T) {
 	}
 }
 
+// A prompt Linux refuses as one argument reaches each peer on stdin or in a file, fresh and resumed.
+// The session checks each whole argv.
+func TestProviderScriptedConsultLongPrompt(t *testing.T) {
+	suite := newDirectProcessSuite(t)
+	providers := agents.Names()
+	for index, peer := range providers {
+		lead, peer := providers[(index+1)%len(providers)], peer
+		t.Run(peer, func(t *testing.T) {
+			var calls []consultCallSpec
+			var steps []consultStepSpec
+			for _, turn := range []struct{ mode, delivery string }{{"fresh", "fresh"}, {"continue", "resume"}} {
+				calls = append(calls, consultCallSpec{Target: peer, Mode: turn.mode, PromptKind: "long-input"})
+				step := consultDirectStep(peer, turn.delivery, "usable", "", "long answer")
+				step.PromptKind = "long-input"
+				steps = append(steps, step)
+			}
+			result, trace := suite.session(t, []string{lead, "--peer", peer}, consultProcessScenario(lead, providers, calls, steps))
+			if result.Err != nil || result.ExitCode != 0 {
+				t.Fatalf("long prompt for %s = exit %d err %v\nstderr:\n%s", peer, result.ExitCode, result.Err, result.Stderr)
+			}
+			assertConsultDeliverySequence(t, trace, []string{"fresh", "resume"})
+			assertConsultStateSecure(t, suite, peer, true)
+			assertProcessTraceGone(t, trace)
+		})
+	}
+}
+
+// consultLongTraceArgv is consultTraceArgv with the prompt outside the argv.
+func consultLongTraceArgv(provider, delivery, model, effort, sessionHash string) []string {
+	argv := consultTraceArgv(provider, delivery, model, effort, "", sessionHash)
+	argv = argv[:len(argv)-2] // the prompt and the flag before it
+	switch provider {
+	case "claude":
+		return argv
+	case "codex":
+		return append(argv, "--", processTraceValue("-"))
+	case "antigravity":
+		format := argv[len(argv)-2:]
+		return append(append(slices.Clone(argv[:len(argv)-2]), "--input-format", processTraceValue("stream-json")), format...)
+	case "grok":
+		return append(argv, "--prompt-file", "<prompt-file>")
+	default:
+		panic("missing long consult argv contract for " + provider)
+	}
+}
+
 func TestProviderScriptedConsultConstructedPromptBound(t *testing.T) {
 	suite := newDirectProcessSuite(t)
 	lead, peer, presetName := "claude", "codex", "constructed-bound"
@@ -859,6 +905,7 @@ type consultStepSpec struct {
 	Delivery    string `json:"delivery"`
 	Result      string `json:"result"`
 	Prompt      string `json:"prompt"`
+	PromptKind  string `json:"prompt_kind,omitempty"`
 	Reply       string `json:"reply,omitempty"`
 	Diagnostics string `json:"diagnostics,omitempty"`
 	Model       string `json:"model,omitempty"`
@@ -1164,6 +1211,9 @@ func assertConsultAttemptArgv(t *testing.T, trace []*processTrace, steps []consu
 		}
 		want := steps[event.Consult.Step]
 		argv := consultTraceArgv(want.Provider, want.Delivery, want.Model, want.Effort, want.Prompt, event.Consult.SessionHash)
+		if want.PromptKind == "long-input" {
+			argv = consultLongTraceArgv(want.Provider, want.Delivery, want.Model, want.Effort, event.Consult.SessionHash)
+		}
 		if !reflect.DeepEqual(event.Argv, argv) {
 			t.Fatalf("%s %s argv = %q, want %q", want.Provider, want.Delivery, event.Argv, argv)
 		}

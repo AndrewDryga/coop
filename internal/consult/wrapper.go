@@ -15,6 +15,8 @@ const ConsultWrapperPath = "/usr/local/bin/coop-consult"
 const (
 	consultPromptLimitBytes  = 512 << 10
 	consultContextLimitBytes = 512 << 10
+	// linuxArgumentLimitBytes is the size at which Linux refuses to start a program with an argument.
+	linuxArgumentLimitBytes = 128 << 10
 )
 
 // ConsultWrapper renders the `coop-consult` script coop mounts into every consult-capable
@@ -151,6 +153,7 @@ umask 077
 PATH=${COOP_BOX_PATH:-$PATH}
 
 consult_prompt_limit=` + strconv.Itoa(consultPromptLimitBytes) + `
+consult_argument_limit=` + strconv.Itoa(linuxArgumentLimitBytes) + `
 consult_context_limit=` + strconv.Itoa(consultContextLimitBytes) + `
 
 die() { echo "coop-consult: $1" >&2; exit 2; }
@@ -316,9 +319,8 @@ else
 fi
 question_bytes=$(printf '%s' "$question" | wc -c | tr -d '[:space:]')
 [ "$question_bytes" -le "$consult_prompt_limit" ] || die "question exceeds ${consult_prompt_limit} bytes; send a smaller self-contained prompt"
-# The prompt is captured above, so no peer needs stdin. Detach it: claude -p reads
-# piped stdin on top of its arg and blocks forever on an inherited open pipe (the
-# governor backgrounds these consults). One redirect covers every peer.
+# The question is captured above. Detach stdin: a peer that reads it would block forever on an
+# inherited open pipe (the governor backgrounds these consults). run() gives a peer its own.
 exec </dev/null
 
 load_target() {
@@ -474,16 +476,16 @@ run() {
 	# Unlimited (the default): exec the peer directly, with no timeout wrapper to cut it off.
 	if [ "$consult_timeout" -eq 0 ]; then
 		if command -v setsid >/dev/null 2>&1; then
-			setsid "$@" 8>&- &
+			setsid "$@" <"$peer_stdin" 8>&- &
 			active_run_group=1
 		else
-			"$@" 8>&- &
+			"$@" <"$peer_stdin" 8>&- &
 		fi
 	elif command -v setsid >/dev/null 2>&1; then
-		setsid timeout -k 30 "$consult_timeout" "$@" 8>&- &
+		setsid timeout -k 30 "$consult_timeout" "$@" <"$peer_stdin" 8>&- &
 		active_run_group=1
 	else
-		timeout -k 30 "$consult_timeout" "$@" 8>&- &
+		timeout -k 30 "$consult_timeout" "$@" <"$peer_stdin" 8>&- &
 	fi
 	active_run_pid=$!
 	run_pid=$active_run_pid
@@ -615,7 +617,14 @@ run_attempt() {
 	diagnostics_pipe=$attempt_dir/diagnostics-pipe-$index
 	candidate_idfile=$attempt_dir/candidate-id-$index
 	rm -f "$candidate_idfile" "$reply_overflow" "$diagnostics_overflow" "$output_capture_status_file" "$diagnostics_capture_status_file"
-	build_prompt "$dispatch"
+	# A prompt Linux refuses as one argument goes to the peer in a file, by name or as peer_stdin. It
+	# sits in the attempt's private folder and goes with it.
+	peer_stdin=/dev/null
+	prompt_file=
+	if [ "$prompt_bytes" -ge "$consult_argument_limit" ]; then
+		prompt_file=$attempt_dir/prompt-$index
+		printf '%s' "$prompt" >"$prompt_file" || die "cannot write the consult prompt"
+	fi
 	mkfifo "$output_pipe" || die "cannot create bounded output pipe"
 	mkfifo "$diagnostics_pipe" || die "cannot create bounded diagnostics pipe"
 	start_capture "$out" "$reply_overflow" "$attempt_dir/reply-chunk-$index" "$output_pipe" "$output_capture_status_file"
@@ -660,6 +669,9 @@ build_prompt() {
 	fi
 	prompt_bytes=$(printf '%s' "$prompt" | wc -c | tr -d '[:space:]')
 	[ "$prompt_bytes" -le "$consult_prompt_limit" ] || die "constructed prompt exceeds ${consult_prompt_limit} bytes; retry with a smaller prompt: $fresh_retry"
+	# An adapter whose client cuts a long prompt names the size it still sends whole.
+	peer_prompt_limit=$consult_prompt_limit
+	eval "peer_prompt_limit=\${${peer}_prompt_limit:-$consult_prompt_limit}"
 }
 
 record_turn() {
@@ -713,6 +725,17 @@ while [ "$index" -le "$total" ]; do
 	if coop_role_quarantined "$target"; then
 		echo "[$peer: skipping $target — this exact target already failed permanently in this run]" >&2
 		if [ "$index" -ge "$total" ]; then exit 1; fi
+		index=$((index + 1))
+		dispatch=fresh
+		continue
+	fi
+	build_prompt "$dispatch"
+	if [ "$prompt_bytes" -gt "$peer_prompt_limit" ]; then
+		# Nothing was sent, so a resumable session and the saved transcript stay as they are.
+		if [ "$dispatch" = resume ] || [ "$index" -ge "$total" ]; then
+			die "the prompt is $prompt_bytes bytes and $peer takes at most $peer_prompt_limit; retry with a smaller prompt: $fresh_retry"
+		fi
+		echo "[$peer: the prompt is $prompt_bytes bytes and $peer takes at most $peer_prompt_limit — trying fallback $((index + 1))/$total]" >&2
 		index=$((index + 1))
 		dispatch=fresh
 		continue

@@ -955,15 +955,21 @@ const grokConsultUsage = `select(.[-1].type=="end")
 		  else select(.reasoning|token) | .output=(.output + .reasoning) | select(.output<=1000000000) end
 		| if (.cost|type=="number" and isfinite and .>=0) then . else del(.cost) end`
 
-// ConsultFresh is read-only through the tool allowlist (see grokReadOnlyTools). -p takes the prompt
-// as its value, so the prompt goes last.
+// grokConsultCommand is the read-only consult of one session, read-only through the tool allowlist
+// (see grokReadOnlyTools). -p takes the prompt as its value, so the prompt goes last. grok 1.0.116
+// shows its model only an excerpt of a prompt of about 100 KB or more, in either form, with the path
+// of the whole prompt and the lines to read from it.
+func grokConsultCommand(session string) string {
+	command := `grok_run grok ${grok_eval_web_tools:-} --tools "` + grokReadOnlyTools + `" ` + session + ` --output-format streaming-json ${model:+--model "$model"} ${effort:+--reasoning-effort "$effort"}`
+	return consultPromptShell(command+` -p "$prompt"`, command+` --prompt-file "$prompt_file"`)
+}
+
 func (grokAgent) ConsultFresh() string {
-	return "printf '%s' \"$id\" >\"$candidate_idfile\"\n" +
-		`grok_run grok ${grok_eval_web_tools:-} --tools "` + grokReadOnlyTools + `" --session-id "$id" --output-format streaming-json ${model:+--model "$model"} ${effort:+--reasoning-effort "$effort"} -p "$prompt"`
+	return "printf '%s' \"$id\" >\"$candidate_idfile\"\n" + grokConsultCommand(`--session-id "$id"`)
 }
 
 func (grokAgent) ConsultResume() string {
-	return `grok_run grok ${grok_eval_web_tools:-} --tools "` + grokReadOnlyTools + `" --resume "$id" --output-format streaming-json ${model:+--model "$model"} ${effort:+--reasoning-effort "$effort"} -p "$prompt"`
+	return grokConsultCommand(`--resume "$id"`)
 }
 
 func (grokAgent) DelegateExec() string {

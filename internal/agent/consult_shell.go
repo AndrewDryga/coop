@@ -65,6 +65,13 @@ __PROVIDER___peer_unrecorded() {
 `)
 }
 
+// consultPromptShell picks how a consult hands over its prompt. The wrapper sets $prompt_file only for
+// a prompt Linux refuses as one argument (131072 bytes or more); every other prompt is the CLI's
+// ordinary prompt argument.
+func consultPromptShell(argument, file string) string {
+	return "if [ -n \"${prompt_file:-}\" ]; then\n\t" + file + "\nelse\n\t" + argument + "\nfi"
+}
+
 // Capture and finish are transport mechanics. Each adapter supplies its own *_text parser
 // and CLI flags, while the wrapper still decides whether the whole attempt is accepted.
 func consultCaptureShell(provider, display string) string {

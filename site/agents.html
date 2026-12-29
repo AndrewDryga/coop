@@ -871,6 +871,7 @@ target. The next <code>--continue</code> starts a new session from the last comp
 <li>a permanent failure: the target can&#39;t start, has an option or model its CLI rejects, or can&#39;t
 sign in. Inside <code>coop loop</code>, co:op then skips that target for the rest of the run.</li>
 <li>an ordinary failure that repeats on one retry</li>
+<li>a prompt larger than that target takes</li>
 </ul>
 <p>A timeout or output over a limit ends the call with an error, and co:op makes no paid attempt on
 another target. A follow-up uses the target that last succeeded.</p>
@@ -898,7 +899,7 @@ another target. A follow-up uses the target that last succeeded.</p>
 </tr>
 <tr>
 <td>Constructed prompts</td>
-<td>512 KiB</td>
+<td>512 KiB, or 180 KiB for Antigravity, whose CLI cuts a longer one</td>
 </tr>
 <tr>
 <td>Saved transcripts</td>
@@ -906,6 +907,8 @@ another target. A follow-up uses the target that last succeeded.</p>
 </tr>
 </tbody>
 </table></div></div>
+<p>Grok&#39;s CLI shows its model only the start and end of a prompt of about 100 KB or more, with the path
+of the whole prompt and the lines to read from it.</p>
 <p>co:op discards a reply that exceeds the stream limit. If a complete reply is too large for the
 saved transcript, co:op returns it but can&#39;t resume that conversation, so use <code>--fresh</code> for the
 next call.</p>

@@ -1702,11 +1702,16 @@ const codexConsultUsage = `[.[] | select(type=="object" and .type=="turn.complet
 		 | if (.read|token) then . else del(.read) end
 		 | .output=(.output + .reasoning) | select(.output<=1000000000)] | last // empty`
 
+// codexConsultCommand adds the prompt; codex reads a prompt of - from stdin.
+func codexConsultCommand(command string) string {
+	return consultPromptShell(command+` -- "$prompt"`, "peer_stdin=$prompt_file\n\t"+command+" -- -")
+}
+
 // ConsultFresh enables Landlock because Bubblewrap cannot create its namespace inside Coop's
 // unprivileged box. Landlock keeps repository content read-only there; it may still allow
 // recoverable file-mode changes.
 func (codexAgent) ConsultFresh() string {
-	return `codex_run codex exec ${codex_eval_web_tools:-} --enable use_legacy_landlock -s read-only ${model:+--model "$model"} ${effort:+-c model_reasoning_effort="$effort"} --json -- "$prompt"; finish_status=$?
+	return codexConsultCommand(`codex_run codex exec ${codex_eval_web_tools:-} --enable use_legacy_landlock -s read-only ${model:+--model "$model"} ${effort:+-c model_reasoning_effort="$effort"} --json`) + `; finish_status=$?
 	# Only record a thread id parsed from a bounded usable reply. The generic wrapper commits this
 	# candidate after validating the decoded stdout, so failed calls never become resumable.
 	tid=$(jq -r 'select(.type=="thread.started" and (.thread_id|type)=="string") | .thread_id | select(test("^[A-Za-z0-9._:-]{1,512}$"))' "$codex_raw" 2>/dev/null | head -n1)
@@ -1717,7 +1722,7 @@ func (codexAgent) ConsultFresh() string {
 }
 
 func (codexAgent) ConsultResume() string {
-	return `codex_run codex exec resume --enable use_legacy_landlock "$id" -c sandbox_mode=read-only ${codex_eval_web_tools:-} ${model:+--model "$model"} ${effort:+-c model_reasoning_effort="$effort"} --json -- "$prompt"; return "$?"`
+	return codexConsultCommand(`codex_run codex exec resume --enable use_legacy_landlock "$id" -c sandbox_mode=read-only ${codex_eval_web_tools:-} ${model:+--model "$model"} ${effort:+-c model_reasoning_effort="$effort"} --json`) + `; return "$?"`
 }
 
 func (codexAgent) DelegateExec() string {

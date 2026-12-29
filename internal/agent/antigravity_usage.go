@@ -185,17 +185,31 @@ const antigravityConsultUsage = `select([.[] | select(.event=="result")]|length=
 		| if (.read|token) then . else del(.read) end
 		| if (.duration|token) then . else del(.duration) end`
 
+// antigravityPromptLimitBytes is the largest consult prompt agy sends whole. agy 1.6.5 cuts a user turn
+// at 192000 bytes, without an error, and the turn also holds about 4.3 KB agy adds after the prompt:
+// the plan-mode instructions. A cut prompt loses its end, where the question is.
+const antigravityPromptLimitBytes = 180 << 10
+
+// antigravityConsultCommand adds the prompt. -p needs it as its value, so a long one goes over stdin as
+// one stream-json message. agy's help names --input-format but not the message: this shape was found by
+// probing agy 1.6.5.
+func antigravityConsultCommand(command string) string {
+	return consultPromptShell(command+` --output-format stream-json -p "$prompt"`, `peer_stdin=$attempt_dir/antigravity-message-$index
+	jq -Rsc '{event:"user",message:{role:"user",content:.}}' <"$prompt_file" >"$peer_stdin" || return 1
+	`+command+` --input-format stream-json --output-format stream-json`)
+}
+
 // ConsultFresh runs read-only (plan mode refuses commands and edits) and records the conversation agy
 // chose, from its init event, only once the reply was usable.
 func (antigravityAgent) ConsultFresh() string {
-	return `antigravity_run agy --mode plan ${model:+--model "$model"} ${effort:+--effort "$effort"} --output-format stream-json -p "$prompt"; finish_status=$?
+	return antigravityConsultCommand(`antigravity_run agy --mode plan ${model:+--model "$model"} ${effort:+--effort "$effort"}`) + `; finish_status=$?
 	cid=$(jq -r 'select(.event=="init" and (.conversation_id|type)=="string") | .conversation_id | select(test("^[0-9a-fA-F-]{36}$"))' "$antigravity_raw" 2>/dev/null | head -n1)
 	if [ "$finish_status" -eq 0 ] && [ -n "$cid" ]; then printf '%s' "$cid" >"$candidate_idfile"; fi
 	return "$finish_status"`
 }
 
 func (antigravityAgent) ConsultResume() string {
-	return `antigravity_run agy --mode plan --conversation "$id" ${model:+--model "$model"} ${effort:+--effort "$effort"} --output-format stream-json -p "$prompt"; return "$?"`
+	return antigravityConsultCommand(`antigravity_run agy --mode plan --conversation "$id" ${model:+--model "$model"} ${effort:+--effort "$effort"}`) + `; return "$?"`
 }
 
 func (antigravityAgent) DelegateExec() string {
@@ -207,7 +221,8 @@ func (antigravityAgent) UsagePrelude() string {
 }
 
 func (a antigravityAgent) ShellPrelude() string {
-	return a.UsagePrelude() + consultCaptureShell("antigravity", "Antigravity")
+	return "# shellcheck disable=SC2034 # read by the wrapper through the peer's name\nantigravity_prompt_limit=" + strconv.Itoa(antigravityPromptLimitBytes) + "\n" +
+		a.UsagePrelude() + consultCaptureShell("antigravity", "Antigravity")
 }
 
 // antigravityCanonicalQuota asks Code Assist for the account's limits the way agy does: loadCodeAssist

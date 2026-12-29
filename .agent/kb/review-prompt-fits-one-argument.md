@@ -16,7 +16,8 @@ and `coop run` and agent launches check what was typed before a private checkout
 co:op builds must fit by itself: a work prompt quotes at most 32 KB of a person's feedback and
 48 KB of decision answers (`fittingAnswers`, a share per source, so a box's text cannot push out
 the person's), and desktop drafts take 64 KB. Editor and remote session prompts travel as ACP
-messages on stdin.
+messages on stdin. `coop-consult` hands a peer a prompt over the limit on stdin or in a
+file ([provider-consult-e2e](provider-consult-e2e.md)); `coop-delegate` still uses an argument, capped at 96 KB.
 
 A final review resumed on a long-lived queue covers every commit since its saved base, most of it
 other work. One real range (Emisar, 2026-11-27) held 196 commits, 133 tasks and 1608 files: its

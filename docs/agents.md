@@ -684,6 +684,7 @@ A consult role moves to its next fallback target after:
 - a permanent failure: the target can't start, has an option or model its CLI rejects, or can't
   sign in. Inside `coop loop`, co:op then skips that target for the rest of the run.
 - an ordinary failure that repeats on one retry
+- a prompt larger than that target takes
 
 A timeout or output over a limit ends the call with an error, and co:op makes no paid attempt on
 another target. A follow-up uses the target that last succeeded.
@@ -697,8 +698,11 @@ co:op prints the provider's stderr as diagnostics and never treats it as the pee
 | Provider reply and diagnostic streams | unlimited by default. `COOP_CONSULT_STREAM_LIMIT` in `agents/env` sets a limit in bytes |
 | Consult time | unlimited by default. `COOP_CONSULT_TIMEOUT` sets a limit in whole seconds, up to `86400` |
 | stdin | 512 KiB |
-| Constructed prompts | 512 KiB |
+| Constructed prompts | 512 KiB, or 180 KiB for Antigravity, whose CLI cuts a longer one |
 | Saved transcripts | 512 KiB |
+
+Grok's CLI shows its model only the start and end of a prompt of about 100 KB or more, with the path
+of the whole prompt and the lines to read from it.
 
 co:op discards a reply that exceeds the stream limit. If a complete reply is too large for the
 saved transcript, co:op returns it but can't resume that conversation, so use `--fresh` for the

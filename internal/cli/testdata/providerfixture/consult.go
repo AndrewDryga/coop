@@ -51,6 +51,7 @@ type consultStep struct {
 	Delivery    string `json:"delivery"`
 	Result      string `json:"result"`
 	Prompt      string `json:"prompt"`
+	PromptKind  string `json:"prompt_kind,omitempty"`
 	Reply       string `json:"reply,omitempty"`
 	Model       string `json:"model,omitempty"`
 	Effort      string `json:"effort,omitempty"`
@@ -166,7 +167,7 @@ func serveConsultRuntime(root, image, trace, scenarioPath string, run runCommand
 			return 1, err
 		}
 		cmd.Env = env
-		if call.PromptKind == "oversized-input" {
+		if call.PromptKind != "" {
 			cmd.Stdin = strings.NewReader(prompt)
 		}
 		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
@@ -305,11 +306,26 @@ func dropConsultID(root, target string) error {
 }
 
 func consultCallPrompt(call consultCall) string {
-	if call.PromptKind == "oversized-input" {
+	switch call.PromptKind {
+	case "oversized-input":
 		return strings.Repeat("q", (512<<10)+1)
+	case longConsultPromptKind:
+		return longConsultPrompt()
 	}
 	return call.Prompt
 }
+
+func consultStepPrompt(step consultStep) string {
+	if step.PromptKind == longConsultPromptKind {
+		return longConsultPrompt()
+	}
+	return step.Prompt
+}
+
+// A long-input prompt is one Linux refuses as an argument and every provider takes whole.
+const longConsultPromptKind = "long-input"
+
+func longConsultPrompt() string { return strings.Repeat("long 'q' \"d\"\n", 11<<10) + "end" }
 
 func serveConsultPeer(root, trace, scenarioPath, provider string, args []string) error {
 	if _, err := providerToken(provider); err != nil {
@@ -342,7 +358,7 @@ func serveConsultPeerPlan(root, trace, provider string, args []string, steps []c
 	} else if session := fixtureChosenSession(provider, stepIndex); session != "" && (step.Result == "usable" || step.Result == "large-reply") && step.Delivery == "fresh" {
 		meta.SessionHash = traceValue(session)
 	}
-	if err := record(root, trace, traceRecord{Source: "peer", Event: "start", PID: os.Getpid(), ParentPID: os.Getppid(), Argv: traceProviderArgv(append([]string{providerExecutable(provider)}, args...)), Environment: traceEnvironment(environmentMap(os.Environ())), Consult: meta}); err != nil {
+	if err := record(root, trace, traceRecord{Source: "peer", Event: "start", PID: os.Getpid(), ParentPID: os.Getppid(), Argv: traceConsultPeerArgv(provider, args), Environment: traceEnvironment(environmentMap(os.Environ())), Consult: meta}); err != nil {
 		return err
 	}
 	if step.Result == "timeout" {
@@ -394,11 +410,11 @@ func consumeConsultStep(root, provider string, args []string, steps []consultSte
 	if step.Provider != provider {
 		return 0, consultStep{}, consultInvocation{}, fmt.Errorf("consult step %d expected provider %q, got %q", stepIndex, step.Provider, provider)
 	}
-	invocation, err := parseConsultInvocation(provider, args)
+	invocation, err := readConsultInvocation(provider, args, os.Stdin)
 	if err != nil {
 		return 0, consultStep{}, consultInvocation{}, err
 	}
-	if invocation.Delivery != step.Delivery || invocation.Prompt != step.Prompt || invocation.Model != step.Model || invocation.Effort != step.Effort {
+	if invocation.Delivery != step.Delivery || invocation.Prompt != consultStepPrompt(step) || invocation.Model != step.Model || invocation.Effort != step.Effort {
 		return 0, consultStep{}, consultInvocation{}, fmt.Errorf("consult step %d invocation does not match the closed scenario", stepIndex)
 	}
 	if cursor.Sessions == nil {
@@ -423,6 +439,78 @@ func consumeConsultStep(root, provider string, args []string, steps []consultSte
 		return 0, consultStep{}, consultInvocation{}, err
 	}
 	return stepIndex, step, invocation, nil
+}
+
+// traceConsultPeerArgv is the peer's traced argv, with the per-run path of a prompt file named.
+func traceConsultPeerArgv(provider string, args []string) []string {
+	argv := traceProviderArgv(append([]string{providerExecutable(provider)}, args...))
+	if i := slices.Index(argv, "--prompt-file"); i >= 0 && i+1 < len(argv) {
+		argv[i+1] = "<prompt-file>"
+	}
+	return argv
+}
+
+// consultArgumentLimit is the size at which Linux refuses one argument.
+const consultArgumentLimit = 128 << 10
+
+// readConsultInvocation accepts a prompt as an argument when Linux takes it as one, and on stdin or in
+// a file only when it does not. The rest of the argv is the same in both forms.
+func readConsultInvocation(provider string, args []string, stdin io.Reader) (consultInvocation, error) {
+	argv, long, err := consultArgvWithPrompt(provider, args, stdin)
+	if err != nil {
+		return consultInvocation{}, err
+	}
+	invocation, err := parseConsultInvocation(provider, argv)
+	if err != nil {
+		return consultInvocation{}, err
+	}
+	if long != (len(invocation.Prompt) >= consultArgumentLimit) {
+		return consultInvocation{}, fmt.Errorf("consult prompt of %d bytes came the wrong way (stdin or file: %t)", len(invocation.Prompt), long)
+	}
+	return invocation, nil
+}
+
+// consultArgvWithPrompt turns the long form of a peer's argv into its argument form, reading the prompt
+// from where that CLI does, and reports whether it was the long form.
+func consultArgvWithPrompt(provider string, args []string, stdin io.Reader) ([]string, bool, error) {
+	n := len(args)
+	var head, promptFlag []string
+	switch {
+	case provider == "claude" && !slices.Contains(args, "--"):
+		head, promptFlag = args, []string{"--"}
+	case provider == "codex" && n >= 2 && args[n-2] == "--" && args[n-1] == "-":
+		head, promptFlag = args[:n-2], []string{"--"}
+	case provider == "grok" && n >= 2 && args[n-2] == "--prompt-file":
+		f, err := os.Open(args[n-1])
+		if err != nil {
+			return nil, false, err
+		}
+		defer f.Close()
+		head, promptFlag, stdin = args[:n-2], []string{"-p"}, f
+	case provider == "antigravity" && n >= 4 && slices.Equal(args[n-4:], []string{"--input-format", "stream-json", "--output-format", "stream-json"}):
+		head, promptFlag = args[:n-4], []string{"--output-format", "stream-json", "-p"}
+	default:
+		return args, false, nil
+	}
+	data, err := io.ReadAll(io.LimitReader(stdin, 1<<20))
+	if err != nil {
+		return nil, false, err
+	}
+	prompt := string(data)
+	if provider == "antigravity" {
+		var message struct {
+			Event   string `json:"event"`
+			Message struct {
+				Role    string `json:"role"`
+				Content string `json:"content"`
+			} `json:"message"`
+		}
+		if err := json.Unmarshal(data, &message); err != nil || message.Event != "user" || message.Message.Role != "user" {
+			return nil, false, errors.New("antigravity consult stdin is not one user message")
+		}
+		prompt = message.Message.Content
+	}
+	return slices.Concat(head, promptFlag, []string{prompt}), true, nil
 }
 
 func parseConsultInvocation(provider string, args []string) (consultInvocation, error) {
@@ -790,9 +878,9 @@ func validateConsultScenario(lead string, homes map[string]bool, consult consult
 			if !safeConsultValue(call.Prompt, 32<<10) {
 				return fmt.Errorf("consult call %d prompt is invalid or exceeds 32 KiB", i)
 			}
-		case "oversized-input":
+		case "oversized-input", longConsultPromptKind:
 			if call.Prompt != "" {
-				return fmt.Errorf("consult call %d oversized-input prompt must be generated, not supplied", i)
+				return fmt.Errorf("consult call %d generated prompt must be generated, not supplied", i)
 			}
 		default:
 			return fmt.Errorf("consult call %d prompt kind %q is unsupported", i, call.PromptKind)
@@ -814,6 +902,9 @@ func validateConsultSteps(homes map[string]bool, steps []consultStep) error {
 		}
 		if step.Delivery != "fresh" && step.Delivery != "resume" {
 			return fmt.Errorf("consult step %d delivery %q is unsupported", i, step.Delivery)
+		}
+		if step.PromptKind != "" && (step.PromptKind != longConsultPromptKind || step.Prompt != "") {
+			return fmt.Errorf("consult step %d prompt kind %q is unsupported", i, step.PromptKind)
 		}
 		if !safeConsultValue(step.Prompt, 32<<10) || !safeConsultValue(step.Reply, 4<<10) || !safeConsultValue(step.Diagnostics, 4<<10) ||
 			!safeConsultValue(step.Model, 256) || !safeConsultValue(step.Effort, 64) {

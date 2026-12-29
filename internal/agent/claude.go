@@ -1404,13 +1404,19 @@ const claudeConsultUsage = `select(length==1) | .[0]
 		| .input=(.input + .write + .read) | select(.input<=1000000000)
 		| if (.cost|type=="number" and isfinite and .>=0) then . else del(.cost) end`
 
+// claudeConsultCommand is the read-only consult of one session. claude 2.1.358 reads the prompt from
+// stdin when -p has none; its help does not say so.
+func claudeConsultCommand(session string) string {
+	command := `claude_run claude ${claude_eval_web_tools:-} -p --permission-mode plan ` + session + ` --output-format json ${model:+--model "$model"} ${effort:+--effort "$effort"} ` + claudeNestedMCPArgs
+	return consultPromptShell(command+` -- "$prompt"`, "peer_stdin=$prompt_file\n\t"+command)
+}
+
 func (claudeAgent) ConsultFresh() string {
-	return "printf '%s' \"$id\" >\"$candidate_idfile\"\n" +
-		`claude_run claude ${claude_eval_web_tools:-} -p --permission-mode plan --session-id "$id" --output-format json ${model:+--model "$model"} ${effort:+--effort "$effort"} ` + claudeNestedMCPArgs + ` -- "$prompt"`
+	return "printf '%s' \"$id\" >\"$candidate_idfile\"\n" + claudeConsultCommand(`--session-id "$id"`)
 }
 
 func (claudeAgent) ConsultResume() string {
-	return `claude_run claude ${claude_eval_web_tools:-} -p --permission-mode plan --resume "$id" --output-format json ${model:+--model "$model"} ${effort:+--effort "$effort"} ` + claudeNestedMCPArgs + ` -- "$prompt"`
+	return claudeConsultCommand(`--resume "$id"`)
 }
 
 func (claudeAgent) DelegateExec() string {
