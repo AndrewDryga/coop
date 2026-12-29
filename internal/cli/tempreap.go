@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"slices"
@@ -15,6 +16,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/box"
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/forkspace"
+	"github.com/AndrewDryga/coop/internal/loop"
 	"github.com/AndrewDryga/coop/internal/runtime"
 	"github.com/AndrewDryga/coop/internal/tasks"
 )
@@ -114,7 +116,9 @@ func (a *app) startTempReap() bool {
 func reapTemp(rt runtime.Runtime, cfg *config.Config, stamp string) {
 	ctx, cancel := context.WithTimeout(context.Background(), tempReapTimeout)
 	defer cancel()
-	box.ScanSessionStorage(ctx, box.KnownProjectPaths(), true)
+	cfg.SweepHostLocks(time.Now())
+	repos := box.KnownProjectPaths()
+	box.ScanSessionStorage(ctx, repos, true)
 	_, _ = box.ReapAppleTags(ctx, rt, time.Now())
 	_, _ = box.ReapAppleFolders(time.Now())
 	if rt.IsApple() {
@@ -125,6 +129,7 @@ func reapTemp(rt runtime.Runtime, cfg *config.Config, stamp string) {
 		sweepGoneRecords()
 		// The caches and private folders of checkouts gone for 30 days; last, as removing one can take a while.
 		_, _ = box.ReapGoneAppleCaches(ctx, rt, cfg.LocalDir, time.Now())
+		pruneProjectState(repos, cfg.TasksFiles)
 		stampReap(stamp, nil)
 		return
 	}
@@ -176,6 +181,7 @@ func reapTemp(rt runtime.Runtime, cfg *config.Config, stamp string) {
 	_, _ = box.SweepGoneNetworkRecords(ctx, ambient, time.Now())
 	// Agent homes of projects gone for 30 days; last, as removing one can take a while.
 	_, _ = box.SweepGoneProjectHomes(ctx, rt, cfg, time.Now())
+	pruneProjectState(repos, cfg.TasksFiles)
 	stampReap(stamp, keptRunFoldersRecord(kept))
 }
 
@@ -257,4 +263,23 @@ func readKeptRunFolders(cfg *config.Config) map[string]box.KeptRunFolder {
 		reasons[why.Path] = why
 	}
 	return reasons
+}
+
+// Scanning archived task notes can outlast the runtime sweep. Bound it
+// separately and vary the order so short launches cover other projects too.
+func pruneProjectState(repos, configured []string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	refs, err := tasks.RetainedReferences(ctx, repos, configured)
+	if err != nil {
+		return
+	}
+	rand.Shuffle(len(repos), func(i, j int) { repos[i], repos[j] = repos[j], repos[i] })
+	for _, repo := range repos {
+		if ctx.Err() != nil {
+			return
+		}
+		loop.PruneRuns(ctx, repo, refs)
+		box.PruneSavedCheckouts(ctx, repo, refs)
+	}
 }

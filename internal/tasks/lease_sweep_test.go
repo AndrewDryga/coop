@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"syscall"
 	"testing"
+	"time"
 )
 
 // leasedQueue makes a queue at parent/name/.agent/tasks and takes and releases the lease lock of
@@ -160,5 +161,70 @@ func TestLeaseLockIsTakenAgainWhenItsFileWasUnlinked(t *testing.T) {
 	}
 	if _, err := os.Lstat(filepath.Join(registry, key+".task.json")); err != nil {
 		t.Fatalf("the lock has no identity record: %v", err)
+	}
+}
+
+func TestSweepOnlyEmptyIdleUnidentifiedLeaseLocks(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv(TestLeaseAuthorityRootEnv, dir)
+	root, err := OpenLeaseAuthorityRoot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	old := time.Now().Add(-48 * time.Hour)
+	paths := map[string]string{}
+	for _, kind := range []string{"empty", "receipt", "shared", "exclusive", "sibling", "young", "unknown", "link"} {
+		key := leaseKeyOf(dir, kind)
+		if kind == "unknown" {
+			key = "other"
+		}
+		path := filepath.Join(root.Name(), key+".lock")
+		paths[kind] = path
+		if kind == "link" {
+			if err := os.Symlink(paths["receipt"], path); err != nil {
+				t.Fatal(err)
+			}
+			continue
+		}
+		body := ""
+		if kind == "receipt" {
+			body = "trusted completion"
+		}
+		if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if kind != "young" {
+			if err := os.Chtimes(path, old, old); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if kind == "shared" || kind == "exclusive" {
+			how := syscall.LOCK_SH
+			if kind == "exclusive" {
+				how = syscall.LOCK_EX
+			}
+			f, err := os.Open(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer f.Close()
+			if err := syscall.Flock(int(f.Fd()), how|syscall.LOCK_NB); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if kind == "sibling" {
+			if err := os.WriteFile(filepath.Join(root.Name(), key+".reopen.json"), nil, 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if n, err := SweepGoneLeaseRecords(100); n != 1 || err != nil {
+		t.Fatalf("%d %v", n, err)
+	}
+	for kind, path := range paths {
+		if _, err := os.Lstat(path); os.IsNotExist(err) != (kind == "empty") {
+			t.Errorf("%s: %v", kind, err)
+		}
 	}
 }

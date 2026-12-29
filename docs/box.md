@@ -381,6 +381,12 @@ After a fresh shell, command or editor session ends successfully, co:op can remo
 its private copy if it verifies that nothing changed, including ignored files and Git
 data. If that check exceeds 512 MiB, 100,000 entries or 128 directory
 levels, co:op keeps the checkout. Interrupted commands keep theirs too.
+
+Daily cleanup can remove an older saved copy after seven days if publication
+finished and co:op can verify that the copy stayed unchanged. When saved
+copies exceed 1 GiB in a project, cleanup can start after one day. Active
+sessions, task references, private changes and uncertain copies stay.
+
 To inspect the files or recover a stash, use `coop shell --resume-checkout <key>`.
 If sharing rules have changed, start a new session. For a stopped checkout,
 you can recover individual files from the listed folder. Treat them as

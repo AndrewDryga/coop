@@ -2,7 +2,7 @@
 name: fork-review-scratch-two-copies
 description: forkctl and sessionsvc share Git transport but review different inputs
 subsystem: fork
-sources: [internal/box/session_storage.go, internal/cli/acp_checkpoint.go, gui/src/brief.rs, internal/box/session_idle.go, internal/box/session_list.go, internal/box/editor_checkout.go, internal/box/session_checkout.go, internal/box/session_publication.go, internal/forkspace/gitindex.go, internal/forkspace/lfs.go, internal/loop/local_worker.go, internal/box/local_forward.go, internal/box/local_replay.go, internal/box/local_review.go, internal/box/local_publication.go, internal/box/local_publication_test.go, internal/box/source_edits.go, internal/box/source_watch.go, internal/box/source_edits_test.go, internal/box/gate_checkout_live_test.go, internal/forkspace/gitobserve.go, internal/box/hostfiles_policy.go, internal/hostsurface/codex.go, internal/hostsurface/claude.go, internal/loop/fork_worker.go, internal/forkctl/worker_install.go, internal/tasks/fork_worker_update.go, internal/box/worker_draft.go, internal/box/worker_checkout.go, internal/forkspace/check_copy.go, internal/loop/fork_review.go, internal/tasks/fork_review_update.go, internal/forkctl/review.go, internal/forkctl/checks.go, internal/forkctl/merge.go, internal/forkctl/land.go, internal/forkctl/worktree_clean.go, internal/sessionsvc/review.go, internal/forkspace/git.go, internal/forkspace/create.go, internal/forkspace/review_copy.go, internal/box/gate_checkout.go, internal/forkctl/isolated_parent.go, internal/forkctl/rebase_install.go, internal/loop/rebase.go, internal/box/rebase_checkout.go, internal/box/rebase_review.go, internal/box/session_review.go, internal/box/session_continuation.go, internal/cli/session_checkout.go]
+sources: [internal/box/session_retention.go, internal/tasks/retention.go, internal/box/session_storage.go, internal/cli/acp_checkpoint.go, gui/src/brief.rs, internal/box/session_idle.go, internal/box/session_list.go, internal/box/editor_checkout.go, internal/box/session_checkout.go, internal/box/session_publication.go, internal/forkspace/gitindex.go, internal/forkspace/lfs.go, internal/loop/local_worker.go, internal/box/local_forward.go, internal/box/local_replay.go, internal/box/local_review.go, internal/box/local_publication.go, internal/box/local_publication_test.go, internal/box/source_edits.go, internal/box/source_watch.go, internal/box/source_edits_test.go, internal/box/gate_checkout_live_test.go, internal/forkspace/gitobserve.go, internal/box/hostfiles_policy.go, internal/hostsurface/codex.go, internal/hostsurface/claude.go, internal/loop/fork_worker.go, internal/forkctl/worker_install.go, internal/tasks/fork_worker_update.go, internal/box/worker_draft.go, internal/box/worker_checkout.go, internal/forkspace/check_copy.go, internal/loop/fork_review.go, internal/tasks/fork_review_update.go, internal/forkctl/review.go, internal/forkctl/checks.go, internal/forkctl/merge.go, internal/forkctl/land.go, internal/forkctl/worktree_clean.go, internal/sessionsvc/review.go, internal/forkspace/git.go, internal/forkspace/create.go, internal/forkspace/review_copy.go, internal/box/gate_checkout.go, internal/forkctl/isolated_parent.go, internal/forkctl/rebase_install.go, internal/loop/rebase.go, internal/box/rebase_checkout.go, internal/box/rebase_review.go, internal/box/session_review.go, internal/box/session_continuation.go, internal/cli/session_checkout.go]
 updated: 2026-12-29
 ---
 
@@ -241,6 +241,15 @@ Git can touch pack and loose object timestamps during write-tree. Verify
 their bytes and identity anyway. Uncertain scans and interrupted saves keep
 the draft. A clean index by itself proves nothing about private work.
 
+The daily pass also considers stopped, published copies after seven days,
+or after a day past a soft 1 GiB per project, newest first. It requires the
+original stage and an installed publication with no changes. A full inventory
+checks change times against the stage's creation. A refreshed Git object
+must still match its name. Any new objects, private edits, references, pending
+requests, offers or uncertain runtime keep the copy. While holding the key and
+stage, rename the verified folder to `.retired-<key>` before recursive removal.
+The next pass finishes an interrupted removal.
+
 Before a session has a writer, an identity-bound preparation marker allows
 the daily sweep to reclaim an interrupted copy after 24 hours under the key
 lease. Remove the marker before writing the first draft. A missing draft alone
@@ -287,6 +296,8 @@ An exact legacy policy digest retains its identity through approval. Update
 it only after continuation, while the editor still owns the checkout alone.
 
 ## Changelog
+
+- 2026-12-29 — Documented the age and storage checks on parked sessions.
 
 - 2026-12-29 — an editor commit of a file the person staged or edited can land when both folders hold the same bytes.
 - 2026-12-28 — A file that the person and the task both changed is merged, with conflict markers for the agent.

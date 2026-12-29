@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 )
 
 // EnsurePrivateDir creates or tightens one host-owned directory without following a final link.
@@ -83,34 +85,51 @@ var ErrLockHeld = errors.New("the lock is held by another process")
 
 // TryLock takes the host-only lock ConfigDir/.locks/<kind>-<hash of key>.lock without waiting and
 // returns its release. When another process holds it, the error is ErrLockHeld and holder is that
-// process's "pid N" note, so the caller can name it. Nothing unlinks these files, so the flock on
-// the one inode the name answers is the whole exclusion.
+// process's "pid N" note, so the caller can name it. An idle lock can disappear between open and flock.
+// Only proceed while the name still refers to the locked inode.
 func (c *Config) TryLock(kind, key string) (release func(), holder string, err error) {
 	path, err := c.lockPath(kind, key)
 	if err != nil {
 		return nil, "", err
 	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0o600)
-	if err != nil {
-		return nil, "", err
-	}
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-		// The flock is the authority; the body only names the holder, so nobody has to walk a
-		// process tree to find a stuck one.
-		note, _ := os.ReadFile(path)
-		_ = f.Close()
-		if errors.Is(err, syscall.EWOULDBLOCK) || errors.Is(err, syscall.EAGAIN) {
-			return nil, strings.TrimSpace(string(note)), ErrLockHeld
+	for range 4 {
+		f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0o600)
+		if err != nil {
+			return nil, "", err
 		}
-		return nil, "", err
+		if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+			// The flock is the authority; the body only names the holder, so nobody has to walk a
+			// process tree to find a stuck one.
+			note, _ := os.ReadFile(path)
+			_ = f.Close()
+			if errors.Is(err, syscall.EWOULDBLOCK) || errors.Is(err, syscall.EAGAIN) {
+				return nil, strings.TrimSpace(string(note)), ErrLockHeld
+			}
+			return nil, "", err
+		}
+		held, err := f.Stat()
+		if err != nil {
+			f.Close()
+			return nil, "", err
+		}
+		linked, err := os.Lstat(path)
+		if errors.Is(err, os.ErrNotExist) || err == nil && !os.SameFile(held, linked) {
+			f.Close()
+			continue
+		}
+		if err != nil {
+			f.Close()
+			return nil, "", err
+		}
+		if err := f.Truncate(0); err == nil {
+			_, _ = f.WriteAt([]byte(fmt.Sprintf("pid %d\n", os.Getpid())), 0)
+		}
+		return func() {
+			_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+			_ = f.Close()
+		}, "", nil
 	}
-	if err := f.Truncate(0); err == nil {
-		_, _ = f.WriteAt([]byte(fmt.Sprintf("pid %d\n", os.Getpid())), 0)
-	}
-	return func() {
-		_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
-		_ = f.Close()
-	}, "", nil
+	return nil, "", fmt.Errorf("lock %s kept changing", path)
 }
 
 // NoteLock replaces the note of a lock this process holds, so a process TryLock turns away can
@@ -169,4 +188,71 @@ func TightenReadable(file *os.File) (os.FileInfo, error) {
 		return info, nil
 	}
 	return file.Stat()
+}
+
+// SweepHostLocks retires idle per-checkout lock names. The remaining kinds
+// coordinate a fixed number of host slots and need no retention policy.
+func (c *Config) SweepHostLocks(now time.Time) int {
+	if !filepath.IsAbs(c.ConfigDir) {
+		return 0
+	}
+	path := filepath.Join(c.ConfigDir, ".locks")
+	info, err := os.Lstat(path)
+	if err != nil || !info.IsDir() {
+		return 0
+	}
+	dir, err := os.OpenRoot(path)
+	if err != nil {
+		return 0
+	}
+	defer dir.Close()
+	if opened, err := dir.Stat("."); err != nil || !os.SameFile(info, opened) {
+		return 0
+	}
+	files, err := fs.ReadDir(dir.FS(), ".")
+	if err != nil {
+		return 0
+	}
+	n := 0
+	for _, entry := range files {
+		kind, tail, _ := strings.Cut(entry.Name(), "-")
+		if kind != "session" && kind != "ref" && kind != "loop" {
+			continue
+		}
+		hash, ok := strings.CutSuffix(tail, ".lock")
+		if !ok || len(hash) != 24 || strings.Trim(hash, "0123456789abcdef") != "" {
+			continue
+		}
+		if RemoveIdleLock(dir, entry.Name(), now, nil) {
+			n++
+		}
+	}
+	return n
+}
+
+// RemoveIdleLock only applies to lock users that recheck the inode after
+// flock. Check eligibility before competing with readers and again under
+// exclusive ownership. Never wait on another process's live lock.
+func RemoveIdleLock(dir *os.Root, name string, now time.Time, eligible func(os.FileInfo) bool) bool {
+	idle := func(info os.FileInfo) bool {
+		return info.Mode().IsRegular() && now.Sub(info.ModTime()) >= 24*time.Hour && (eligible == nil || eligible(info))
+	}
+	before, err := dir.Lstat(name)
+	if err != nil || !idle(before) {
+		return false
+	}
+	f, err := dir.OpenFile(name, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	if syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil {
+		return false
+	}
+	held, err := f.Stat()
+	if err != nil || !os.SameFile(before, held) || !idle(held) {
+		return false
+	}
+	linked, err := dir.Lstat(name)
+	return err == nil && os.SameFile(held, linked) && dir.Remove(name) == nil
 }

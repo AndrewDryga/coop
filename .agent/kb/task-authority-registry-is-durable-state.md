@@ -2,8 +2,8 @@
 name: task-authority-registry-is-durable-state
 description: host-global task ownership and completion trust live in ~/.local/state/coop/task-leases; records are read plainly; completion-window locks and daily gone queues' locks are unlinked under an inode re-check
 subsystem: tasks
-sources: [internal/tasks/lease.go, internal/tasks/lease_sweep.go, internal/tasks/loop_note.go, internal/tasks/completion.go, internal/tasks/audit.go, internal/tasks/candidate.go, internal/tasks/committed_block.go, internal/tasks/owner.go, internal/tasks/assignment_registry.go, internal/tasks/main_test.go, internal/tasks/pending_review.go, internal/tasks/pending_review_board.go, internal/cli/session_cmd.go, internal/testutil/teststate/teststate.go]
-updated: 2026-12-28
+sources: [internal/config/private.go, internal/tasks/lease.go, internal/tasks/lease_sweep.go, internal/tasks/loop_note.go, internal/tasks/completion.go, internal/tasks/audit.go, internal/tasks/candidate.go, internal/tasks/committed_block.go, internal/tasks/owner.go, internal/tasks/assignment_registry.go, internal/tasks/main_test.go, internal/tasks/pending_review.go, internal/tasks/pending_review_board.go, internal/cli/session_cmd.go, internal/testutil/teststate/teststate.go]
+updated: 2026-12-29
 ---
 Everything that decides whether a task is *really* finished lives OUTSIDE the repo, in one
 host-global registry: the `<sha>.lock` files whose kernel flock makes one controller the single
@@ -107,23 +107,18 @@ and task id (`writeLeaseIdentity`, under the held lock, once). `SweepGoneLeaseRe
 (`internal/tasks/lease_sweep.go`, from `cli.reapTemp`, bounded per pass) reads those records, and
 for a queue whose repository `forkspace.ProjectGone` calls gone (`<repo>/.agent/tasks` is judged by
 `<repo>`; a missing parent folder keeps it) takes the lock `LOCK_EX|LOCK_NB`, re-checks its inode,
-and removes `.json`, `.holder.json`, the lock (while held) and the identity record, last. Every other
-record of the task stays, and so does any lock of a queue that exists, a removed task's included:
-taking `LOCK_EX` there could make a completion scan's probe busy (below), and a task of that id can
-come back. A lock from before identity records names nothing and stays until a lease takes it
-again: on 2026-12-14 the owner's registry held 87,905 such locks, about 74k from September test
-queues, which no record can tie to a queue.
+and rechecks the identity and absence before removing `.json`, `.holder.json`, the identity,
+and finally the lock while held. A task's other authority stays. An identity naming a queue
+that exists keeps the lock even when its task is gone.
 
-**Nobody removes an unnamed lock, and run locks still make new ones.** `coop tasks rm --old-locks`
-and the run lock's `<key>.run.json` mark that kept it out of that removal are gone (owner decision
-2026-12-21). A `.run.json` file left from before is read by nothing. `lockLoopRun`
-(`internal/tasks/audit.go`) keys a lock by a folder's device and inode, not by a queue and task,
-so it writes no identity record. A loop takes one for its checkout (`HoldLoopRun`). A close of a task
-that several commits are bound to takes one for the queue folder and for every folder above it, up to
-`/` (`lockLoopRunsAbove`). Each is an empty file that stays, one per folder: a later loop or close
-reuses it, and a folder made again gets a new one. On 2026-12-28 the owner's registry held 6,705
-empty unnamed locks. Eight made in the same minute of 2026-12-27 were the run locks of this
-checkout's `.agent/tasks` and the seven folders above it. They take no disk blocks.
+**Unnamed locks.** Loop locks are keyed by folder identity. A loop takes one on
+its checkout and some completion checks take one per ancestor. The daily pass
+can unlink an empty lock at least a day old with no sibling record. It skips
+nonempty files before trying the exclusive lock, so receipt readers stay clear.
+The sweep holds the lock without waiting and checks that the name still
+identifies the same file. Openers recheck after flock and retry on unlink.
+Host ref, session and loop locks in `.locks` follow the same age and identity
+checks. Their contents are diagnostic notes.
 
 **Tests never touch the real registry.** A test binary must set `COOP_TEST_LEASE_AUTHORITY_ROOT`
 (its `TestMain` calls `teststate.Isolate`, which sets it with co:op's other state roots; see
@@ -152,6 +147,8 @@ completion-window scan treat that task as changed, which can move it out of done
 2026-10-05-task-lease-authority-keeps-every-lock-file-it-ev.
 
 ## Changelog
+
+- 2026-12-29 — Recorded daily cleanup of idle host and unnamed lease locks.
 - 2026-12-28 — run locks (`lockLoopRun`) still create empty unnamed locks; the card said nothing does.
   Traced by matching the registry's lock names to folder keys (task
   2026-12-28-kb-card-says-nothing-creates-empty-unnamed-locks).

@@ -246,36 +246,52 @@ func (g *GateCheckout) CloseIdleCommand(ctx context.Context) error {
 	}
 	defer parent.Close()
 	p, err := e.readPublication()
-	if err != nil || p.Phase != "installed" || p.Base != e.Host || p.Tip != p.Base.Head ||
-		p.Staging == nil || p.Staging.Before != d.record.InitialIndex || p.Staging.Before != p.Staging.After ||
-		p.Request != "" || len(p.Paths) != 0 || len(p.TaskRequests) != 0 {
+	if err != nil || p.Base != e.Host || !idlePublication(p, d.record.InitialIndex) {
 		return nil
 	}
-	// A failed live save can leave a displaced file beside the journal.
-	stage, err := safefile.CloneDir(e.stage)
-	if err != nil {
+	release, ok := idleStage(e.stage)
+	if !ok {
 		return nil
+	}
+	defer release()
+	if !maps.Equal(d.initial, inventoryCommand(ctx, g.root)) || ctx.Err() != nil || g.checkRoots() != nil {
+		return nil
+	}
+	return g.closeLocked(parent)
+}
+
+func idlePublication(p localPublication, index string) bool {
+	return p.Phase == "installed" && p.Tip == p.Base.Head && p.Staging != nil &&
+		p.Staging.Before == index && p.Staging.Before == p.Staging.After &&
+		p.Request == "" && len(p.Paths) == 0 && len(p.TaskRequests) == 0
+}
+
+func idleStage(held *os.File) (func(), bool) {
+	// A failed live save can leave a displaced file beside the journal.
+	stage, err := safefile.CloneDir(held)
+	if err != nil {
+		return nil, false
 	}
 	defer stage.Close()
 	names, err := stage.Readdirnames(4)
 	// The task journal can leave an empty lock file on a read-only turn.
+	release := func() {}
 	if slices.Contains(names, "task-requests.lock") {
 		f, openErr := safefile.OpenRegular(stage, "task-requests.lock")
 		if openErr != nil {
-			return nil
+			return nil, false
 		}
-		defer f.Close()
+		release = func() { f.Close() }
 		if info, statErr := f.Stat(); statErr != nil || info.Size() != 0 || unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB) != nil {
-			return nil
+			release()
+			return nil, false
 		}
 		names = slices.DeleteFunc(names, func(n string) bool { return n == "task-requests.lock" })
 	}
 	slices.Sort(names)
 	if err != nil || !slices.Equal(names, []string{"common.json", localJournal}) {
-		return nil
+		release()
+		return nil, false
 	}
-	if !maps.Equal(d.initial, inventoryCommand(ctx, g.root)) || ctx.Err() != nil || g.checkRoots() != nil {
-		return nil
-	}
-	return g.closeLocked(parent)
+	return release, true
 }

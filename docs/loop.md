@@ -839,6 +839,7 @@ commit, so make this commit before your first fork.
 | Path | What it's for |
 |---|---|
 | `tasks/` | The task queue, one folder per task. A task folder holds `task.md` and, as needed, `spec.md`, `log.md`, `state.md` and `decision.md`. `coop tasks` moves the folder between states. |
+| `runs/` | Stage and peer logs. Daily cleanup keeps the newest 400 project runs, the last 24 hours and runs referenced by tasks. It leaves a running loop and fork accounting alone. |
 | the backlog | Work for later, as task folders in `tasks/xx_backlog/` (`coop backlog`). The loop and the sweep `Stop` hook skip them. `coop backlog promote <id>` moves one into `tasks/00_todo/` when it is ready. |
 | `kb/` | Committed notes on subsystems, how they interact, and problems that are hard to spot from the code alone. |
 | `kb/rules/` | Committed rules that tell agents how to work in the project. Corrections become rules here. |

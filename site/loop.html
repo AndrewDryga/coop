@@ -1076,6 +1076,10 @@ commit, so make this commit before your first fork.</p>
 <td>The task queue, one folder per task. A task folder holds <code>task.md</code> and, as needed, <code>spec.md</code>, <code>log.md</code>, <code>state.md</code> and <code>decision.md</code>. <code>coop tasks</code> moves the folder between states.</td>
 </tr>
 <tr>
+<td><code>runs/</code></td>
+<td>Stage and peer logs. Daily cleanup keeps the newest 400 project runs, the last 24 hours and runs referenced by tasks. It leaves a running loop and fork accounting alone.</td>
+</tr>
+<tr>
 <td>the backlog</td>
 <td>Work for later, as task folders in <code>tasks/xx_<wbr/>backlog/</code> (<code>coop backlog</code>). The loop and the sweep <code>Stop</code> hook skip them. <code>coop backlog promote &lt;id&gt;</code> moves one into <code>tasks/00_<wbr/>todo/</code> when it is ready.</td>
 </tr>

@@ -18,6 +18,7 @@ import (
 // SavedCheckout describes a host checkpoint. Discovery never retires a
 // writer or grants admission to run against the previous policy.
 type SavedCheckout struct {
+	record         os.FileInfo
 	Key, Directory string
 	Updated        time.Time
 	CheckRuntime   bool
@@ -29,6 +30,18 @@ type SavedCheckout struct {
 // SavedCheckouts lists released checkpoints, newest first. Never discover
 // paths or commands by reading an untrusted working tree.
 func SavedCheckouts(repo string) ([]SavedCheckout, error) {
+	out, err := savedCheckouts(repo)
+	if err != nil {
+		return nil, err
+	}
+	for i := range out {
+		// Name them all when Git cannot tell which ones still wait.
+		out[i].Offers, _ = waitingOffers(context.Background(), repo, out[i].Offers)
+	}
+	return out, nil
+}
+
+func savedCheckouts(repo string) ([]SavedCheckout, error) {
 	root, err := forkspace.OpenStateRoot(repo, "local-sessions", false)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
@@ -55,10 +68,6 @@ func SavedCheckouts(repo string) ([]SavedCheckout, error) {
 		if row, ok := savedCheckout(repo, key); ok {
 			out = append(out, row)
 		}
-	}
-	for i := range out {
-		// Name them all when Git cannot tell which ones still wait.
-		out[i].Offers, _ = waitingOffers(context.Background(), repo, out[i].Offers)
 	}
 	slices.SortFunc(out, func(a, b SavedCheckout) int {
 		if n := b.Updated.Compare(a.Updated); n != 0 {
@@ -103,7 +112,7 @@ func savedCheckout(repo, key string) (SavedCheckout, bool) {
 	}
 	// A crashed owner may have left a live mount. Only the normal
 	// resume path can prove its retirement on the original runtime.
-	row := SavedCheckout{Key: key, Updated: info.ModTime(), CheckRuntime: r.Owner != [2]string{}, Offers: r.Offers}
+	row := SavedCheckout{record: info, Key: key, Updated: info.ModTime(), CheckRuntime: r.Owner != [2]string{}, Offers: r.Offers}
 	if !row.CheckRuntime {
 		row.Directory = filepath.Join(state.Name(), r.Name)
 	}
@@ -117,6 +126,12 @@ func savedCheckout(repo, key string) (SavedCheckout, bool) {
 // project's Git too. A ref for them that points elsewhere by now stays, and
 // moved names it.
 func DiscardSavedCheckout(repo, key string, confirm func(offered bool) error) (moved []string, err error) {
+	return discardCheckout(repo, key, confirm, nil)
+}
+
+type idleCheckoutCheck func(workerDraftRecord, localPublication, *os.File, *os.File, *os.File, []string) bool
+
+func discardCheckout(repo, key string, confirm func(bool) error, idle idleCheckoutCheck) ([]string, error) {
 	if !randid.IsHex(key, 32) {
 		return nil, errors.New("invalid session checkout key")
 	}
@@ -130,7 +145,7 @@ func DiscardSavedCheckout(repo, key string, confirm func(offered bool) error) (m
 		return nil, err
 	}
 	defer lock.Close()
-	if lockSession(lock) != nil {
+	if idle != nil && unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB) != nil || idle == nil && lockSession(lock) != nil {
 		return nil, errors.New("this checkout is in use")
 	}
 	r, err := readSessionRecord(state, repo, key)
@@ -205,15 +220,28 @@ func DiscardSavedCheckout(repo, key string, confirm func(offered bool) error) (m
 			return nil, ErrHostFilesChanged
 		}
 	}
-	if confirm == nil {
-		return nil, errors.New("checkout kept")
-	}
-	offers, moved, err := offerRefs(context.Background(), repo, r.Offers)
-	if err != nil {
-		return nil, err
-	}
-	if err := confirm(len(offers) != 0); err != nil {
-		return nil, err
+	var offers map[string]string
+	var moved []string
+	if idle != nil {
+		release, ok := idleStage(stage)
+		if !ok {
+			return nil, errors.New("checkout kept")
+		}
+		defer release()
+		if len(r.Offers) > 0 || !idle(r, p, lock, work, stage, names) {
+			return nil, errors.New("checkout kept")
+		}
+	} else {
+		if confirm == nil {
+			return nil, errors.New("checkout kept")
+		}
+		offers, moved, err = offerRefs(context.Background(), repo, r.Offers)
+		if err != nil {
+			return nil, err
+		}
+		if err := confirm(len(offers) != 0); err != nil {
+			return nil, err
+		}
 	}
 	parent, ok := idleKey(repo, key, lock)
 	if !ok {
@@ -224,6 +252,15 @@ func DiscardSavedCheckout(repo, key string, confirm func(offered bool) error) (m
 	if !gateDirectoryMatches(checkout, work) || !gateDirectoryMatches(stage.Name(), stage) ||
 		git != nil && !gateDirectoryMatches(filepath.Join(checkout, ".git"), git) {
 		return nil, ErrHostFilesChanged
+	}
+	if idle != nil {
+		// A short command can exit in the middle of removing a large tree.
+		// A retired name is never resumable and the daily pass finishes it.
+		retired := retiredSessionPrefix + key
+		if err := parent.Rename(key, retired); err != nil {
+			return nil, err
+		}
+		return nil, parent.RemoveAll(retired)
 	}
 	// Before the record that names them.
 	late, err := dropOffers(context.Background(), repo, offers)

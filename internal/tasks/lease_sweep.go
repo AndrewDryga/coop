@@ -8,6 +8,9 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
+
+	"github.com/AndrewDryga/coop/internal/config"
 
 	"github.com/AndrewDryga/coop/internal/forkspace"
 )
@@ -15,8 +18,8 @@ import (
 // A registry record is named by a hash of its queue root and task id, so nothing could tell whose a
 // lock is: on 2026-12-14 the owner's registry held 87,879 lock files, about 74k of them from test
 // queues of September. Each lock a lease may create now has an identity record, <key>.task.json,
-// naming the two, and the daily pass removes the lease records of a queue that is gone. A lock from
-// before the identity record names nothing and stays, until a lease of its task takes it again.
+// naming the two, and the daily pass removes the lease records of a queue that is gone. Old, empty locks
+// without related records are the only ones removable without a known queue.
 
 // leaseIdentityVersion versions <key>.task.json (.agent/kb/rules/one-upgrade-for-old-state.md).
 const leaseIdentityVersion = 1
@@ -28,7 +31,7 @@ type leaseIdentity struct {
 }
 
 // writeLeaseIdentity records whose lock key is, once. A completion-window lock goes with its window
-// (removeLeaseAuthorityLock), so it needs none. Best effort: a lock without one is only never swept.
+// (removeLeaseAuthorityLock), so it needs none. A missing record never permits deleting a receipt.
 func writeLeaseIdentity(registry *os.Root, key, canonical, id string) {
 	if strings.HasPrefix(id, completionWindowLockPrefix) {
 		return
@@ -66,9 +69,19 @@ func SweepGoneLeaseRecords(limit int) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	var keys []string
+	var keys, locks []string
+	records := make(map[string]bool)
 	for _, name := range names {
-		if key, ok := strings.CutSuffix(name, ".task.json"); ok && validLeaseKey(key) {
+		key, suffix, ok := strings.Cut(name, ".")
+		if !ok || !validLeaseKey(key) {
+			continue
+		}
+		if suffix == "lock" {
+			locks = append(locks, key)
+			continue
+		}
+		records[key] = true
+		if suffix == "task.json" {
 			keys = append(keys, key)
 		}
 	}
@@ -85,6 +98,28 @@ func SweepGoneLeaseRecords(limit int) (int, error) {
 			removed++
 		}
 	}
+	// Some locks carry completion receipts even though they have no
+	// identity record. Never contend with a receipt reader on those.
+	now := time.Now()
+	rand.Shuffle(len(locks), func(i, j int) { locks[i], locks[j] = locks[j], locks[i] })
+	for _, key := range locks {
+		if limit <= 0 {
+			break
+		}
+		if records[key] {
+			continue
+		}
+		limit--
+		if config.RemoveIdleLock(registry, key+".lock", now, func(info os.FileInfo) bool {
+			if info.Size() != 0 {
+				return false
+			}
+			_, err := registry.Lstat(key + ".task.json")
+			return errors.Is(err, os.ErrNotExist)
+		}) {
+			removed++
+		}
+	}
 	return removed, errors.Join(errs...)
 }
 
@@ -94,8 +129,8 @@ func validLeaseKey(key string) bool {
 
 // sweepGoneLeaseKey keeps whatever it cannot judge. The lock goes only while this pass holds it,
 // taken without waiting, so never one a process holds; a process that opened it meanwhile finds it
-// unlinked once it holds it and locks a new one (lockLeaseAuthorityWith). The identity record goes
-// last, so a pass stopped midway finds the key again.
+// unlinked once it holds it and locks a new one (lockLeaseAuthorityWith). Unlink only the inode held,
+// after retiring the records it guards.
 func sweepGoneLeaseKey(registry *os.Root, key string) (bool, error) {
 	var identity leaseIdentity
 	if ok, err := readLeaseRecord(key+".task.json", &identity); err != nil || !ok ||
@@ -103,23 +138,25 @@ func sweepGoneLeaseKey(registry *os.Root, key string) (bool, error) {
 		leaseKeyOf(identity.Root, identity.TaskID) != key || !leaseQueueGone(identity.Root) {
 		return false, nil
 	}
-	lock, err := registry.OpenFile(key+".lock", os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
-	switch {
-	case errors.Is(err, os.ErrNotExist):
-	case err != nil:
+	lock, err := registry.OpenFile(key+".lock", os.O_RDONLY|os.O_CREATE|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0600)
+	if err != nil {
 		return false, nil
-	default:
-		defer lock.Close()
-		info, err := lock.Stat()
-		if err != nil || !info.Mode().IsRegular() || syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil {
-			return false, nil
-		}
-		defer syscall.Flock(int(lock.Fd()), syscall.LOCK_UN)
-		if linked, err := registry.Lstat(key + ".lock"); err != nil || !os.SameFile(info, linked) {
-			return false, nil
-		}
 	}
-	for _, name := range []string{key + ".json", key + ".holder.json", key + ".lock", key + ".task.json"} {
+	defer lock.Close()
+	info, err := lock.Stat()
+	if err != nil || !info.Mode().IsRegular() || syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil {
+		return false, nil
+	}
+	defer syscall.Flock(int(lock.Fd()), syscall.LOCK_UN)
+	if linked, err := registry.Lstat(key + ".lock"); err != nil || !os.SameFile(info, linked) {
+		return false, nil
+	}
+	var current leaseIdentity
+	if ok, err := readLeaseRecord(key+".task.json", &current); err != nil || !ok || current != identity || !leaseQueueGone(current.Root) {
+		return false, nil
+	}
+	names := []string{key + ".json", key + ".holder.json", key + ".task.json", key + ".lock"}
+	for _, name := range names {
 		if err := registry.Remove(name); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return false, err
 		}

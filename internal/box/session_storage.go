@@ -23,6 +23,8 @@ func preparingMarker(name string, id [2]uint64) string {
 	return fmt.Sprintf(".preparing-%s-%x-%x", name, id[0], id[1])
 }
 
+const retiredSessionPrefix = ".retired-"
+
 // SessionStorage counts stopped local copies only. APFS may share physical blocks.
 type SessionStorage struct {
 	Saved       int64 `json:"saved"`
@@ -43,18 +45,23 @@ func ScanSessionStorage(ctx context.Context, repos []string, reap bool) SessionS
 			continue
 		}
 		entries, err := fs.ReadDir(parent.FS(), ".")
-		parent.Close()
 		if err != nil {
+			parent.Close()
 			continue
 		}
 		for _, entry := range entries {
 			if ctx.Err() != nil {
+				parent.Close()
 				return total
+			}
+			if key, ok := strings.CutPrefix(entry.Name(), retiredSessionPrefix); reap && ok && entry.IsDir() && randid.IsHex(key, 32) {
+				_ = parent.RemoveAll(entry.Name())
 			}
 			if entry.IsDir() && randid.IsHex(entry.Name(), 32) {
 				total.inspect(repo, entry.Name(), scan, reap)
 			}
 		}
+		parent.Close()
 	}
 	return total
 }

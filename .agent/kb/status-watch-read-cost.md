@@ -2,7 +2,7 @@
 name: status-watch-read-cost
 description: what one coop status read costs, what the watch stamps, and where the project record lives
 subsystem: cli
-sources: [internal/tasks/archive_cache.go, internal/cli/status.go, internal/cli/status_containers.go, internal/cli/status_git.go, internal/runtime/container_use.go, internal/runtime/docker.go, internal/forkctl/status.go, internal/loop/telemetry.go, internal/box/known_projects.go, internal/tasks/dtos.go, internal/tasks/snapshot.go, internal/tasks/watch.go, internal/tasks/dir.go]
+sources: [internal/loop/retention.go, internal/tasks/retention.go, internal/tasks/archive_cache.go, internal/cli/status.go, internal/cli/status_containers.go, internal/cli/status_git.go, internal/runtime/container_use.go, internal/runtime/docker.go, internal/forkctl/status.go, internal/loop/telemetry.go, internal/box/known_projects.go, internal/tasks/dtos.go, internal/tasks/snapshot.go, internal/tasks/watch.go, internal/tasks/dir.go]
 updated: 2026-12-29
 ---
 
@@ -51,6 +51,12 @@ context `DOCKER_CONTEXT` names or `docker context show` prints, read with `docke
 at every reading. So a test that fakes the docker CLI sets `DOCKER_HOST` and `DOCKER_CONTEXT` empty
 (`fakeRuntimeScript`), or serves the socket with `dockersock.ServeHandler`.
 
+The daily cleanup keeps each known project's newest 400 run ledgers by
+modification time, plus the last day and task references across known projects.
+It removes a validated stage ledger and its matching peer file only under an
+idle loop lock. A failed reference scan skips the pass. Known project paths
+exclude fork workspaces.
+
 A fork's reported cost (`loop.WorkspaceCost`) sums every `.agent/runs/*.jsonl` the fork ever
 wrote; nothing deletes them. Each file's spend by model is kept in `.agent/runs/cost-cache.json`
 under the file's size and modification time, so a read parses only the files that changed and
@@ -98,6 +104,8 @@ The watch reads the list again before it reads a project whose stamp moved. With
 removed folder moves its stamps and gets one broken line before it leaves.
 
 ## Changelog
+
+- 2026-12-29 — Distinguished project history retention from lifetime fork spend.
 
 - 2026-12-29 — Keep Git's order across skewed clocks and merges in the saved closing log.
 
