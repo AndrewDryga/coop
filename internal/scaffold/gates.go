@@ -323,7 +323,9 @@ func toolchainsLacking(repo string, langs []string, toolVersions []byte) []Toolc
 	// nothing when it is there, else the pins to add and the lines they replace. mise pins the release
 	// a project builds with, so its version goes before the one a language's own file names.
 	lacking := func(tc *Toolchain, tools, pins []string, version func() string) bool {
-		provided := slices.ContainsFunc(tools, func(t string) bool { return installed[t] })
+		// Alternative providers satisfy a single pin. A runtime and its
+		// build tool (Java and Maven, for example) are both required.
+		provided := len(pins) == 1 && slices.ContainsFunc(tools, func(t string) bool { return installed[t] })
 		for i, tool := range pins {
 			line := idle[tool]
 			if len(pins) == 1 {

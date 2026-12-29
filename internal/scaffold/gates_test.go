@@ -698,6 +698,9 @@ func TestToolchainsNameTheLineThatInstallsNothing(t *testing.T) {
 		"one of two":              {map[string]string{"mix.exs": "", ".tool-versions": "erlang system\nelixir 1.19.4\n"}, []string{"erlang <version>"}, []string{"erlang system"}},
 		"both of two":             {map[string]string{"mix.exs": "", ".tool-versions": "elixir system\nerlang system\n"}, []string{"erlang <version>", "elixir <version>"}, []string{"erlang system", "elixir system"}},
 		"one of two is installed": {map[string]string{"mix.exs": "", ".tool-versions": "erlang 28.1\n"}, []string{"elixir <version>"}, nil},
+		"elixir needs erlang":     {map[string]string{"mix.exs": "", ".tool-versions": "elixir 1.19.4\n"}, []string{"erlang <version>"}, nil},
+		"java needs maven":        {map[string]string{"pom.xml": "", ".tool-versions": "java temurin-21.0.5+11.0.LTS\n"}, []string{"maven <version>"}, nil},
+		"java with a wrapper":     {map[string]string{"pom.xml": "", "mvnw": "", ".tool-versions": "java temurin-21.0.5+11.0.LTS\n"}, nil, nil},
 		"the box has both":        {map[string]string{"setup.py": "", "package.json": "{}", ".tool-versions": "python system\nnodejs system\n"}, nil, nil},
 	} {
 		dir := t.TempDir()
