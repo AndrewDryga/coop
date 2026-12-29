@@ -277,7 +277,7 @@ func (e *sourceEdits) independentSaves(ctx context.Context, names []string) ([]s
 			if index.Checkout == "" {
 				// The staged shortcut has a size limit. Keep ordinary
 				// transfers available even beyond it.
-				if err := forkspace.VisitSkipped(ctx, e.roots[i].Name(), hold); err != nil {
+				if err := forkspace.VisitIndexFlags(ctx, e.roots[i].Name(), e.editor, hold); err != nil {
 					return nil, observed
 				}
 			}

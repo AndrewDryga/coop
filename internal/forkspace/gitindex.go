@@ -217,7 +217,7 @@ func CapturePrivateIndex(ctx context.Context, repo string, skipped func(string) 
 		return "", errors.Join(errors.New("keep incomplete staging in the private checkout"), err)
 	}
 	if skipped != nil {
-		if err := visitSkipped(observe("ls-files", "--stage", "-z", "-v", "--"), skipped); err != nil {
+		if err := visitIndexFlags(observe("ls-files", "--stage", "-z", "-v", "--"), false, skipped); err != nil {
 			return "", err
 		}
 	}
@@ -229,23 +229,29 @@ func CapturePrivateIndex(ctx context.Context, repo string, skipped func(string) 
 
 // VisitSkipped streams the sparse exceptions without retaining the full index.
 func VisitSkipped(ctx context.Context, repo string, skipped func(string) error) error {
+	return VisitIndexFlags(ctx, repo, false, skipped)
+}
+
+// VisitIndexFlags streams sparse entries and, for an editor, all other
+// flagged entries too, even when a saved SourceIndex would be too large.
+func VisitIndexFlags(ctx context.Context, repo string, editor bool, visit func(string) error) error {
 	list, cleanup, err := stagedEntries(ctx, repo, true, nil)
 	if err != nil {
 		return err
 	}
 	defer cleanup()
-	return visitSkipped(list, skipped)
+	return visitIndexFlags(list, editor, visit)
 }
 
-func visitSkipped(list *exec.Cmd, skipped func(string) error) error {
+func visitIndexFlags(list *exec.Cmd, editor bool, visit func(string) error) error {
 	return VisitGitRecords(list, func(row string) error {
-		if !strings.HasPrefix(row, "S ") && !strings.HasPrefix(row, "s ") {
+		if strings.HasPrefix(row, "H ") || !editor && !strings.HasPrefix(row, "S ") && !strings.HasPrefix(row, "s ") {
 			return nil
 		}
 		_, name, ok := strings.Cut(row, "\t")
 		if !ok {
 			return errors.New("invalid sparse index entry")
 		}
-		return skipped(name)
+		return visit(name)
 	})
 }

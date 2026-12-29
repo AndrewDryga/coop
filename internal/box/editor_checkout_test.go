@@ -658,6 +658,13 @@ func TestEditorLiveSaveBoundaries(t *testing.T) {
 	if ready, _ := e.independentSaves(ctx, []string{"src/gone"}); len(ready) != 0 {
 		t.Fatal("ignored an existing index flag")
 	}
+	// A large index keeps its fingerprint but drops the per-path shortcut.
+	index := e.Index
+	e.Index = [2]forkspace.SourceIndex{}
+	if ready, _ := e.independentSaves(ctx, []string{"src/gone", "source"}); len(ready) != 1 || ready[0] != "source" {
+		t.Fatalf("streaming index flags left %q eligible", ready)
+	}
+	e.Index = index
 	w := sourceWatch{edits: e, last: e.first, pending: map[string]bool{}}
 	scan := func() {
 		t.Helper()
