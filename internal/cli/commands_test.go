@@ -3032,3 +3032,24 @@ func TestSetupCompanionTools(t *testing.T) {
 		}
 	}
 }
+
+func TestPinCommandKeepsLastLine(t *testing.T) {
+	repo := t.TempDir()
+	writeSetupFile(t, repo, ".tool-versions", "node 22.12.0")
+	writeSetupFile(t, repo, "go.mod", "module app\n\ngo 1.24.0\n")
+	action := toolchainAction(scaffold.Toolchains(repo, []string{"go"}))
+	a := &app{cfg: &config.Config{}}
+	row := toolRowJSON{Name: "Go"}
+	a.toolAdvice(repo, ".agent/Dockerfile", "coop build").fill(&row)
+	if len(row.Next) == 0 || len(action.actions) == 0 || action.actions[0] != row.Next[0] {
+		t.Fatalf("%+v %+v", action, row)
+	}
+	cmd := exec.Command("sh", "-c", row.Next[0])
+	cmd.Dir = repo
+	if err := cmd.Run(); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(filepath.Join(repo, ".tool-versions")); err != nil || string(got) != "node 22.12.0\ngolang 1.24.0\n" {
+		t.Fatalf("got %q, %v", got, err)
+	}
+}

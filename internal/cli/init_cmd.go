@@ -894,12 +894,20 @@ func initActions(cfg *config.Config, repo string, langs, services, agentDirs []s
 	return out
 }
 
+func pinCommand(pin string, unterminated bool) string {
+	if unterminated {
+		return fmt.Sprintf(`printf '\n%%s\n' %q >> .tool-versions`, pin)
+	}
+	return fmt.Sprintf("echo %q >> .tool-versions", pin)
+}
+
 // toolchainAction is the setup a language the default box lacks needs: the exact commands that pin
 // it in .tool-versions and build the asdf box from that file, with the version where the
 // repository names one, and what agents' commits miss until then.
 func toolchainAction(missing []scaffold.Toolchain) initAction {
 	names := make([]string, 0, len(missing))
 	var actions []string
+	appended := false
 	declared := ""
 	var checked []string
 	for _, tc := range missing {
@@ -914,7 +922,8 @@ func toolchainAction(missing []scaffold.Toolchain) initAction {
 			continue
 		}
 		for _, pin := range tc.Pins {
-			actions = append(actions, fmt.Sprintf("echo %q >> .tool-versions", pin))
+			actions = append(actions, pinCommand(pin, tc.Unterminated && !appended))
+			appended = true
 		}
 	}
 	pronoun := "it"

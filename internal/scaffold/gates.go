@@ -68,13 +68,22 @@ func pin(tools ...string) func(string) []string {
 	return func(string) []string { return tools }
 }
 
-// javaPins adds Maven for a project that builds with it and carries no wrapper. A Gradle project
-// has its wrapper by convention, and the wrapper downloads Gradle itself.
+// A project wrapper downloads its own build tool. Without one, the
+// version of the JDK alone cannot run the build.
 func javaPins(repo string) []string {
+	pins := []string{"java"}
 	if regularFile(repo, "pom.xml") && !regularFile(repo, "mvnw") {
-		return []string{"java", "maven"}
+		pins = append(pins, "maven")
 	}
-	return []string{"java"}
+	for _, name := range []string{"build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts"} {
+		if regularFile(repo, name) {
+			if !regularFile(repo, "gradlew") {
+				pins = append(pins, "gradle")
+			}
+			break
+		}
+	}
+	return pins
 }
 
 // javaMajor is the Java major version the project's build files declare, and the files that
@@ -268,8 +277,9 @@ func DetectLanguages(repo string) []string {
 // Toolchain is a language the project's box cannot run yet, with the .tool-versions lines that
 // would pin it for the asdf box `coop init --stack asdf` writes.
 type Toolchain struct {
-	Name string   // "Go"
-	Pins []string // "golang 1.26.5", or "<version>" where the repository names none
+	Unterminated bool     // the last line in .tool-versions has no newline
+	Name         string   // "Go"
+	Pins         []string // "golang 1.26.5", or "<version>" where the repository names none
 	// Source is where a Go version comes from: GoDirective or ToolchainDirective. It is "" for
 	// every other language and for a go.mod that names no version.
 	Source string
@@ -325,6 +335,7 @@ func toolchainsLacking(repo string, langs []string, toolVersions []byte) []Toolc
 	lacking := func(tc *Toolchain, tools, pins []string, version func() string) bool {
 		// Alternative providers satisfy a single pin. A runtime and its
 		// build tool (Java and Maven, for example) are both required.
+		tc.Unterminated = len(toolVersions) > 0 && toolVersions[len(toolVersions)-1] != '\n'
 		provided := len(pins) == 1 && slices.ContainsFunc(tools, func(t string) bool { return installed[t] })
 		for i, tool := range pins {
 			line := idle[tool]

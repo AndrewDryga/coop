@@ -988,6 +988,10 @@ func TestInitPlanShowsTheJavaVersionTheBuildFilesDeclare(t *testing.T) {
 		"no declaration": {map[string]string{"pom.xml": "<project/>\n", "mvnw": ""}, "", nil, base},
 	} {
 		a, repo := planFixture{agent: "claude", files: tc.files}.build(t)
+		pins := "`java <version>`"
+		if _, ok := tc.files["build.gradle"]; ok {
+			pins += ", `gradle <version>`"
+		}
 		digests := map[string]string{}
 		for _, args := range [][]string{{"--plan", "--json"}, {"--plan", "--json", "--pin-tools"}} {
 			var plan initPlanJSON
@@ -996,7 +1000,7 @@ func TestInitPlanShowsTheJavaVersionTheBuildFilesDeclare(t *testing.T) {
 			}
 			digests[plan.Digest] = strings.Join(args, " ")
 			if len(plan.Questions) != 0 || len(plan.Notices) != 1 || plan.Notices[0].Reason != tc.reason ||
-				plan.Notices[0].Action != "Add `java <version>` to .tool-versions with the versions you use, then set the project up again." {
+				plan.Notices[0].Action != "Add "+pins+" to .tool-versions with the versions you use, then set the project up again." {
 				t.Errorf("%s: %v: questions %+v, notices %+v, want the reason %q", name, args, plan.Questions, plan.Notices, tc.reason)
 			}
 			if len(plan.Detected.Toolchains) != 1 || plan.Detected.Toolchains[0].Major != tc.major || !slices.Equal(plan.Detected.Toolchains[0].MajorFiles, tc.from) {

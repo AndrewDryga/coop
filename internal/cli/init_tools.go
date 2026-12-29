@@ -407,6 +407,7 @@ func (a *app) toolNetwork(ctx context.Context, repo string) (bool, error) {
 
 // toolAdvice is what a missing tool's row says to do, worked out once for the project.
 type toolAdvice struct {
+	unterminated bool
 	override     bool                // COOP_IMAGE names the image, which Coop does not build
 	dockerfile   string              // the box Dockerfile's path in the project
 	ownsImage    bool                // the project wrote or edited that file, and decides its tools there
@@ -431,14 +432,26 @@ func (a *app) toolAdvice(repo, dockerfile, build string) toolAdvice {
 	}
 	var all []string
 	for _, tc := range scaffold.Toolchains(repo, scaffold.DetectStacks(repo)) {
-		if len(tc.Lines) > 0 {
-			// Setup does not rewrite a line, so it pins nothing until the person changes this one.
-			all = append(all, tc.Pins...)
-			advice.edits[tc.Name], advice.pinnable = "In .tool-versions, "+replaceLine(tc, quoted)+".", false
-			continue
-		}
-		advice.pins[tc.Name], all = tc.Pins, append(all, tc.Pins...)
+		advice.unterminated = tc.Unterminated
+		all = append(all, tc.Pins...)
+		// The Java version and the build tool each have their own probe.
+		// Give each missing row just its own pin, never two append commands
+		// for the same tool.
 		for _, pin := range tc.Pins {
+			name := tc.Name
+			if tc.Name == "Java" {
+				switch {
+				case strings.HasPrefix(pin, "maven "):
+					name = "Maven"
+				case strings.HasPrefix(pin, "gradle "):
+					name = "Gradle"
+				}
+			}
+			if len(tc.Lines) > 0 {
+				advice.edits[name], advice.pinnable = "In .tool-versions, "+replaceLine(tc, quoted)+".", false
+				continue
+			}
+			advice.pins[name] = append(advice.pins[name], pin)
 			advice.pinnable = advice.pinnable && !strings.Contains(pin, "<version>")
 		}
 	}
@@ -480,7 +493,7 @@ func (v toolAdvice) fill(row *toolRowJSON) {
 		// person to complete, so it stays a fact in Pins.
 		for _, pin := range pins {
 			if !strings.Contains(pin, "<version>") {
-				row.Next = append(row.Next, fmt.Sprintf("echo %q >> .tool-versions", pin))
+				row.Next = append(row.Next, pinCommand(pin, v.unterminated && len(row.Next) == 0))
 			}
 		}
 		row.Next = append(row.Next, v.rebuild...)

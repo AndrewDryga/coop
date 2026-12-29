@@ -38,6 +38,16 @@ func ToolProbes(repo string) []ToolProbe {
 	for _, l := range otherLanguages {
 		if slices.Contains(languages, l.lang) {
 			out = append(out, ToolProbe{Lang: l.lang, Name: l.name, Argv: l.probe})
+			if l.lang == "java" {
+				for _, tool := range javaPins(repo)[1:] {
+					switch tool {
+					case "maven":
+						out = append(out, ToolProbe{Lang: tool, Name: "Maven", Argv: []string{"mvn", "--version"}})
+					case "gradle":
+						out = append(out, ToolProbe{Lang: tool, Name: "Gradle", Argv: []string{"gradle", "--version"}})
+					}
+				}
+			}
 		}
 	}
 	return out
@@ -69,6 +79,15 @@ func ToolRequirements(repo, dockerfile string, probes []ToolProbe) string {
 	}
 	for _, p := range probes {
 		part("probe", p.Lang+"\x00"+strings.Join(p.Argv, "\x00"))
+	}
+	// A saved reply also tells the user which versions to install. A
+	// new mise pin, for example, can change that advice without changing
+	// the command used to probe the image.
+	for _, tc := range Toolchains(repo, DetectStacks(repo)) {
+		part("tool", tc.Name)
+		for _, pin := range tc.Pins {
+			part("pin", pin)
+		}
 	}
 	return hex.EncodeToString(h.Sum(nil))
 }

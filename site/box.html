@@ -1288,7 +1288,7 @@ a switch, merge or rebase on the host.</p>
 <p>The default box has no Go, Terraform, Elixir or Rust, so an agent can&#39;t build or test a project
 that needs one of them. Pin the versions in an asdf <code>.tool-versions</code> file, then build them into
 the project&#39;s image. For a Go project:</p>
-<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Toolchain: .tool-versions code example" tabindex="0"><code class="language-bash">echo &#34;golang 1.26.5&#34; &gt;&gt; .tool-versions
+<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Toolchain: .tool-versions code example" tabindex="0"><code class="language-bash">printf &#39;\n%s\n&#39; &#34;golang 1.26.5&#34; &gt;&gt; .tool-versions
 coop init --stack asdf
 coop build
 </code></pre></div>
@@ -1370,7 +1370,8 @@ own changes, save the file outside the project before you generate a new one.</p
 <code>coop build</code>. If setup fails, your original file is still in <code>&#34;$saved&#34;</code>.</p>
 <h3 id="check-the-tools-in-the-box">Check the tools in the box</h3>
 <p><code>coop init --check-tools</code> runs the version command of each language co:op detects in the project,
-such as <code>go version</code>, <code>node --version</code> and <code>cargo --version</code>. They run in one box of the project
+such as <code>go version</code>, <code>node --version</code> and <code>cargo --version</code>. For a Maven or Gradle build without
+its wrapper, co:op also checks <code>mvn --version</code> or <code>gradle --version</code>. They run in one box of the project
 with no network access, on the image the project&#39;s agents run. When the project&#39;s network access
 is filtered, that is the image a filtered run starts, behind the same gateway with nothing allowed:
 no rule, no agent account, and none of the project&#39;s <code>box.ssh</code>, <code>box.secrets</code> or <code>uses:</code>. Otherwise

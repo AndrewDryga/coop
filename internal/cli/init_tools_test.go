@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/AndrewDryga/coop/internal/box"
+	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/project"
 	"github.com/AndrewDryga/coop/internal/scaffold"
@@ -799,5 +800,20 @@ func TestSaveToolCheckTogether(t *testing.T) {
 	}
 	if entries, err := os.ReadDir(root.Name()); err != nil || len(entries) != 1 {
 		t.Errorf("left in the folder: %v (%v)", entries, err)
+	}
+}
+
+func TestCheckToolsBuildToolPins(t *testing.T) {
+	repo := t.TempDir()
+	writeSetupFile(t, repo, "pom.xml", "<project/>")
+	writeSetupFile(t, repo, "build.gradle", "")
+	a := &app{cfg: &config.Config{}}
+	advice := a.toolAdvice(repo, ".agent/Dockerfile", "coop build")
+	for _, name := range []string{"Java", "Gradle", "Maven"} {
+		row := toolRowJSON{Name: name}
+		advice.fill(&row)
+		if !slices.Equal(row.Pins, []string{strings.ToLower(name) + " <version>"}) {
+			t.Errorf("%s pins: %v", name, row.Pins)
+		}
 	}
 }

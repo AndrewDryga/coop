@@ -1027,7 +1027,7 @@ that needs one of them. Pin the versions in an asdf `.tool-versions` file, then 
 the project's image. For a Go project:
 
 ```bash
-echo "golang 1.26.5" >> .tool-versions
+printf '\n%s\n' "golang 1.26.5" >> .tool-versions
 coop init --stack asdf
 coop build
 ```
@@ -1132,7 +1132,8 @@ Bring your edits from `"$saved/Dockerfile"` into the new file, then run
 ### Check the tools in the box
 
 `coop init --check-tools` runs the version command of each language co:op detects in the project,
-such as `go version`, `node --version` and `cargo --version`. They run in one box of the project
+such as `go version`, `node --version` and `cargo --version`. For a Maven or Gradle build without
+its wrapper, co:op also checks `mvn --version` or `gradle --version`. They run in one box of the project
 with no network access, on the image the project's agents run. When the project's network access
 is filtered, that is the image a filtered run starts, behind the same gateway with nothing allowed:
 no rule, no agent account, and none of the project's `box.ssh`, `box.secrets` or `uses:`. Otherwise

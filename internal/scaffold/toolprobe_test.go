@@ -100,6 +100,8 @@ func TestToolRequirementsChangeWithEachInput(t *testing.T) {
 		}
 		seen[name] = got
 	}
+	step("mise pin", func() { write(t, repo, "mise.toml", "[tools]\ngo = \"1.25.0\"\n") })
+	step("updated mise pin", func() { write(t, repo, "mise.toml", "[tools]\ngo = \"1.25.1\"\n") })
 	step("a .tool-versions", func() { write(t, repo, ".tool-versions", "golang 1.24.0\n") })
 	step("another version", func() { write(t, repo, ".tool-versions", "golang 1.24.1\n") })
 	step("a box Dockerfile", func() { write(t, repo, ".agent/Dockerfile", "FROM coop-box\n") })
@@ -127,5 +129,19 @@ func TestProbesAndSuggestionsRespectPinnedTools(t *testing.T) {
 	got := Toolchains(java, DetectStacks(java))
 	if len(got) != 1 || !slices.Equal(got[0].Pins, []string{"maven <version>"}) || got[0].Major != "" || len(got[0].MajorFiles) != 0 {
 		t.Errorf("suggestions with Java already pinned = %+v", got)
+	}
+}
+
+func TestWrapperlessBuildTools(t *testing.T) {
+	repo := t.TempDir()
+	write(t, repo, "pom.xml", "<project/>")
+	write(t, repo, "settings.gradle.kts", "")
+	if got := probeLines(repo); !slices.Equal(got, []string{"java=Java=java -version", "maven=Maven=mvn --version", "gradle=Gradle=gradle --version"}) {
+		t.Error(got)
+	}
+	write(t, repo, "mvnw", "")
+	write(t, repo, "gradlew", "")
+	if got := probeLines(repo); !slices.Equal(got, []string{"java=Java=java -version"}) {
+		t.Error(got)
 	}
 }

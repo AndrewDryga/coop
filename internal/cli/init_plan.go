@@ -930,6 +930,8 @@ func missingTool(tc scaffold.Toolchain) string {
 			return "Erlang"
 		case tc.Name == "Java" && strings.HasPrefix(tc.Pins[0], "maven "):
 			return "Maven"
+		case tc.Name == "Java" && strings.HasPrefix(tc.Pins[0], "gradle "):
+			return "Gradle"
 		}
 	}
 	return tc.Name
