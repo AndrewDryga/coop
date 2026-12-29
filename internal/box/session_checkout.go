@@ -282,6 +282,16 @@ func (g *GateCheckout) SessionNeedsReplay() bool {
 // PublishSession must run under the host ref authority window. A stopped
 // generation can only resume its original publication, never replace it.
 func (g *GateCheckout) PublishSession(ctx context.Context) error {
+	return g.finishStoppedSession(ctx, false)
+}
+
+// RetrySessionTasks runs under the same locks as publication, but can only
+// finish tasks whose work is already installed. A later turn may be parked.
+func (g *GateCheckout) RetrySessionTasks(ctx context.Context) error {
+	return g.finishStoppedSession(ctx, true)
+}
+
+func (g *GateCheckout) finishStoppedSession(ctx context.Context, tasksOnly bool) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.draft == nil || g.worker == nil || g.worker.session == nil || g.draft.edits == nil {
@@ -301,7 +311,22 @@ func (g *GateCheckout) PublishSession(ctx context.Context) error {
 	if err := g.validateLocked(); err != nil {
 		return err
 	}
-	published := errors.Join(g.draft.retryTasks(ctx), g.publishSession(ctx), g.settleSharing())
+	retried := g.draft.retryTasks(ctx)
+	if tasksOnly {
+		d := g.draft
+		p, err := d.edits.readPublication()
+		if errors.Is(err, os.ErrNotExist) || err == nil && p.Phase != "installed" {
+			return retried
+		}
+		if err != nil {
+			return errors.Join(retried, err)
+		}
+		if p.Staging == nil || p.Staging.Before != d.record.InitialIndex || p.Base != d.edits.Host || p.OriginalBase != d.record.Base {
+			return errors.Join(retried, errSavedUpdate)
+		}
+		return errors.Join(retried, p.finishTasks(ctx, d.edits, true))
+	}
+	published := errors.Join(retried, g.publishSession(ctx), g.settleSharing())
 	if err := g.draft.noteHeld(ctx, g.dir, published); err != nil {
 		return errors.Join(published, err)
 	}

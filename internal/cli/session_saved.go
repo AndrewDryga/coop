@@ -35,6 +35,17 @@ func (a *app) retrySavedSessions(ctx context.Context, repo string, skip func(key
 	if err != nil {
 		return
 	}
+	// An earlier turn can still have a task to close beside newer work
+	// that needs its own publication decision. Try the newer work first.
+	slices.SortStableFunc(saved, func(a, b box.SavedWork) int {
+		if a.Landed == b.Landed {
+			return 0
+		}
+		if a.Landed {
+			return 1
+		}
+		return -1
+	})
 	tried := map[string]bool{}
 	for _, work := range saved {
 		if ctx.Err() != nil {
@@ -50,7 +61,7 @@ func (a *app) retrySavedSessions(ctx context.Context, repo string, skip func(key
 			continue
 		}
 		tried[work.Key] = true
-		if commits, err := a.publishSavedSession(ctx, repo, work.Key); err == nil && !work.Landed && commits.Base != commits.Tip {
+		if commits, err := a.publishSavedSession(ctx, repo, work.Key, &work); err == nil && !work.Landed && commits.Base != commits.Tip {
 			ui.Note("Published the saved commits of session checkout %s", work.Key)
 		}
 	}
@@ -88,15 +99,27 @@ func (a *app) savedWorkSuperseded(repo string, work box.SavedWork) bool {
 }
 
 // publishSavedSession makes one attempt to land what a stopped session left.
-func (a *app) publishSavedSession(ctx context.Context, repo, key string) (commits box.SessionCommits, err error) {
+func (a *app) publishSavedSession(ctx context.Context, repo, key string, observed *box.SavedWork) (commits box.SessionCommits, err error) {
+	tasksOnly := observed != nil && observed.Landed
 	g, err := box.OpenSavedSession(ctx, a.cfg, a.rt, repo, key)
 	if err != nil {
-		if ctx.Err() == nil && !errors.Is(err, syscall.EWOULDBLOCK) {
+		if !tasksOnly && ctx.Err() == nil && !errors.Is(err, syscall.EWOULDBLOCK) {
 			_ = box.NoteSavedSession(repo, key, err)
 		}
 		return commits, err
 	}
 	defer func() { err = errors.Join(err, g.Close()) }()
+	if tasksOnly {
+		release, err := tasks.LockRefAuthority(a.cfg, repo)
+		if err != nil {
+			return commits, err
+		}
+		defer release()
+		return commits, g.RetrySessionTasks(a.withTaskCloses(ctx))
+	}
+	if observed != nil && (!g.MatchesSavedWork(*observed) || a.savedWorkSuperseded(repo, *observed)) {
+		return commits, nil
+	}
 	if commits, err = a.publishStoppedSession(ctx, repo, g); err != nil {
 		return commits, err
 	}
@@ -122,7 +145,7 @@ func (a *app) publishCheckout(args []string) (int, error) {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	commits, err := a.publishSavedSession(ctx, repo, args[0])
+	commits, err := a.publishSavedSession(ctx, repo, args[0], nil)
 	if errors.Is(err, syscall.EWOULDBLOCK) {
 		return 1, errors.New("this checkout is in use")
 	}

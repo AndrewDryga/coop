@@ -36,6 +36,7 @@ func (h *sessionHeld) offers(ctx context.Context, repo string, all []SharedCommi
 // SavedWork is work of a stopped session that is not in the project yet, or
 // a finished task that co:op could not close.
 type SavedWork struct {
+	record   os.FileInfo // the exact parked generation observed under the shared lock
 	Key      string
 	Updated  time.Time
 	Reason   string            // empty before the first attempt
@@ -45,6 +46,18 @@ type SavedWork struct {
 	Refused  bool              // co:op no longer tries to close the task, so only a person can
 	Tasks    []string          // named by the commits
 	Requests []json.RawMessage // completions the session asked for
+}
+
+// MatchesSavedWork checks the stopped generation under its exclusive
+// lease. An editor can resume and park the same key between list and retry.
+func (g *GateCheckout) MatchesSavedWork(work SavedWork) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.draft == nil || work.record == nil {
+		return false
+	}
+	info, err := g.draft.state.Lstat(workerDraftFile)
+	return err == nil && info.ModTime().Equal(work.Updated) && os.SameFile(info, work.record)
 }
 
 // SavedWorks lists what stopped sessions of this project left, oldest first.
@@ -130,7 +143,7 @@ func savedWork(ctx context.Context, repo, key string) []SavedWork {
 	}
 	var out []SavedWork
 	row := func(landed bool, reason string, requests ...json.RawMessage) *SavedWork {
-		out = append(out, SavedWork{Key: key, Updated: info.ModTime(), Reason: reason, Landed: landed, Requests: requests})
+		out = append(out, SavedWork{record: info, Key: key, Updated: info.ModTime(), Reason: reason, Landed: landed, Requests: requests})
 		return &out[len(out)-1]
 	}
 	open := func(retries int, reason string, request json.RawMessage) {

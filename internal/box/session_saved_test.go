@@ -52,6 +52,22 @@ func TestSavedWorkOfASessionStoppedBeforePublishing(t *testing.T) {
 		t.Fatalf("saved work: %+v", rows)
 	}
 	key := rows[0].Key
+	g, err := OpenSavedSession(t.Context(), cfg, rt, host, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !g.MatchesSavedWork(rows[0]) {
+		t.Error("rejected unchanged generation")
+	}
+	if err := g.draft.write(); err != nil {
+		t.Fatal(err)
+	}
+	if g.MatchesSavedWork(rows[0]) {
+		t.Error("accepted a different generation of the same checkout")
+	}
+	if err := g.Close(); err != nil {
+		t.Fatal(err)
+	}
 	publish := func(ctx context.Context) error {
 		t.Helper()
 		g, err := OpenSavedSession(t.Context(), cfg, rt, host, key)

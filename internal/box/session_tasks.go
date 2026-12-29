@@ -295,6 +295,10 @@ func (p localPublication) finishSession(ctx context.Context, e *sourceEdits) err
 	if !open {
 		return nil
 	}
+	return p.finishTasks(ctx, e, false)
+}
+
+func (p localPublication) finishTasks(ctx context.Context, e *sourceEdits, retryOnly bool) error {
 	finish, ok := ctx.Value(sessionCompletionKey{}).(SessionCompletionHandler)
 	if !ok || finish == nil {
 		return errors.New("the Git update was applied. Reopen the session with task tools to finish its tasks")
@@ -307,7 +311,7 @@ func (p localPublication) finishSession(ctx context.Context, e *sourceEdits) err
 		return err
 	}
 	for i, request := range installed.TaskRequests {
-		if installed.TaskResults[i] && installed.TaskReasons[i] == "" {
+		if installed.TaskResults[i] && (installed.TaskReasons[i] == "" || retryOnly && installed.TaskRetries[i] == 0) {
 			continue
 		}
 		if there, gone := landing(ctx, e.roots[0].Name(), installed.Base, installed.tips(e)); gone {

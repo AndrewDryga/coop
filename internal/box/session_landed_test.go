@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -272,6 +273,62 @@ func TestSessionTriesAPassingCloseFailureAgain(t *testing.T) {
 			if rows, err := SavedWorks(ctx, host); err != nil || len(rows) != 1 || !rows[0].Refused {
 				t.Fatalf("saved work at the end: %+v %v", rows, err)
 			}
+		})
+	}
+}
+
+func TestSessionRetryDoesNotPublishLaterWork(t *testing.T) {
+	for _, parked := range []bool{false, true} {
+		t.Run(fmt.Sprint("parked=", parked), func(t *testing.T) {
+			cfg, rt, spec := editorFixture(t)
+			ctx, host := t.Context(), spec.Repo
+			localFixtureGit(t, host, "commit", "-qam", "clean start")
+			e, err := OpenEditorCheckout(cfg, rt, spec, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			key := e.Key()
+			putHostFile(t, e.Workspace(), "source", "done", 0644)
+			localFixtureGit(t, e.Workspace(), "commit", "-qm", "work", "--only", "source")
+			g, err := e.Stop(ctx, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			putHostFile(t, g.draft.edits.stage.Name(), sessionTasksFile, `[{"task":"one"},{"task":"two"}]`, 0600)
+			if err := g.PublishSession(WithSessionCompletions(ctx, func(_, _ string, _ []string, request json.RawMessage) error {
+				if string(request) == `{"task":"one"}` {
+					return errors.New("refused")
+				}
+				return PassingFailure{errors.New("busy")}
+			})); err != nil {
+				t.Fatal(err)
+			}
+			head := localFixtureGit(t, host, "rev-parse", "HEAD")
+			if parked {
+				if err := g.Close(); err != nil {
+					t.Fatal(err)
+				}
+				e, err = OpenEditorCheckout(cfg, rt, spec, key)
+				if err != nil {
+					t.Fatal(err)
+				}
+				g, err = e.Stop(ctx, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				putHostFile(t, g.dir, "source", "next", 0644)
+				localFixtureGit(t, g.dir, "commit", "-qm", "next", "--only", "source")
+			}
+			defer g.Close()
+			var calls []string
+			err = g.RetrySessionTasks(WithSessionCompletions(ctx, func(_, _ string, _ []string, request json.RawMessage) error {
+				calls = append(calls, string(request))
+				return nil
+			}))
+			if err != nil || !slices.Equal(calls, []string{`{"task":"two"}`}) || head != localFixtureGit(t, host, "rev-parse", "HEAD") {
+				t.Fatalf("retried unrelated work: %v, %v", calls, err)
+			}
+			assertSource(t, host, "source", "done")
 		})
 	}
 }
