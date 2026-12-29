@@ -52,7 +52,7 @@ func writePortableRepository(ctx context.Context, workspace, base, upstream, hea
 	var payloads *forkspace.WithheldLFS
 	if allowPath != nil {
 		var err error
-		if payloads, err = forkspace.OpenWithheldLFS(workspace); err != nil {
+		if payloads, err = forkspace.OpenWithheldLFS(ctx, workspace); err != nil {
 			return err
 		}
 	}
@@ -179,7 +179,7 @@ func writePortableRepository(ctx context.Context, workspace, base, upstream, hea
 			if withheld, err := payloads.Withholds(ctx, pointer.OID); err != nil {
 				return err
 			} else if withheld && payloads.OnlyWaits(ctx, pointer.OID) {
-				return fmt.Errorf("co:op does not send the Git LFS file %q now: %w", pointer.Path, payloads.Waiting())
+				return fmt.Errorf("co:op does not send the Git LFS file %q now: %w", pointer.Path, payloads.Waiting(ctx))
 			} else if withheld {
 				return fmt.Errorf("%q is a Git LFS pointer from a box that did not have its contents, so co:op does not send them. Remove the file or commit different contents, then try again. If the project may share the contents, run coop lfs release", pointer.Path)
 			}

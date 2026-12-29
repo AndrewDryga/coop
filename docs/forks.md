@@ -794,7 +794,8 @@ tell which files that fork named. Sessions still open and sync, and you can stil
 other forks. Until co:op can read the fork again, boxes get every Git LFS file of your project that they
 don't have yet as a pointer. A new fork or shell prints the reason with the fork's name and Git's error, an
 editor thread names the files that wait, and `coop lfs` shows the reason too (`waiting` in `--json`). If you
-can't repair the fork, `coop fork rm <name>` ends the wait. Boxes can then get a file that only the unread
+can't repair the fork, `coop fork rm <name>` ends the wait. The same happens when reading a fork takes longer
+than 10 seconds. Run `coop lfs` then, which can take up to 10 minutes. Boxes can then get a file that only the unread
 commits of that fork named. A running session gets the files that waited without a restart, and a fork you
 made meanwhile keeps its pointers.
 

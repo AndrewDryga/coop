@@ -459,7 +459,7 @@ func (w *sourceWatch) exchange(ctx context.Context) error {
 		}
 	}
 	w.last = files
-	for _, name := range w.edits.holdWaiting() {
+	for _, name := range w.edits.holdWaiting(ctx) {
 		w.pending[name] = true
 	}
 	for _, at := range w.edits.releasedFolders() {
@@ -546,7 +546,7 @@ func (w *sourceWatch) exchange(ctx context.Context) error {
 		}
 	}
 	w.edits.holdFiles(ctx, names, result, first)
-	for _, name := range w.edits.holdWaiting() {
+	for _, name := range w.edits.holdWaiting(ctx) {
 		w.pending[name] = true
 	}
 	w.compared = true

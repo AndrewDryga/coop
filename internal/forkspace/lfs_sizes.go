@@ -30,18 +30,26 @@ func (e *LFSSizeError) Error() string {
 }
 
 // lfsSizes asks for the size of payloads in every store that the person's Git LFS uses in a project.
-type lfsSizes struct{ folders []string }
+// It finds the stores at the first question, since most commits and saves have no pointer.
+type lfsSizes struct {
+	project string
+	opened  bool
+	folders []string
+}
 
-func openLFSSizes(ctx context.Context, project string) (lfsSizes, error) {
-	_, common, err := gitDirsOf(project)
+func (s *lfsSizes) open(ctx context.Context) error {
+	if s.opened {
+		return nil
+	}
+	_, common, err := gitDirsOf(s.project)
 	if err != nil {
-		return lfsSizes{}, err
+		return err
 	}
 	folders := givenLFSFolders(common)
 	// The project's own config can name another one. co:op gives nothing from there, but Git LFS deletes there.
-	used, _, err := gitConfigContext(ctx, project, "lfs.storage")
+	used, _, err := gitConfigContext(ctx, s.project, "lfs.storage")
 	if err != nil {
-		return lfsSizes{}, fmt.Errorf("read lfs.storage: %w", err)
+		return fmt.Errorf("read lfs.storage: %w", err)
 	}
 	if used != "" {
 		if !filepath.IsAbs(used) {
@@ -49,12 +57,16 @@ func openLFSSizes(ctx context.Context, project string) (lfsSizes, error) {
 		}
 		folders = append(folders, filepath.Clean(used))
 	}
-	return lfsSizes{distinct(folders)}, nil
+	s.folders, s.opened = distinct(folders), true
+	return nil
 }
 
 // check fails for a pointer whose size is not that of the stored payload. A stored file that is itself damaged
 // says nothing, and neither does a payload that no store has.
-func (s lfsSizes) check(ctx context.Context, path, oid string, size int64) error {
+func (s *lfsSizes) check(ctx context.Context, path, oid string, size int64) error {
+	if err := s.open(ctx); err != nil {
+		return err
+	}
 	for _, folder := range s.folders {
 		object := lfsStoredObject(folder, oid)
 		info, err := os.Lstat(object)
@@ -99,8 +111,8 @@ func CheckLFSSizes(ctx context.Context, project, tip string) error {
 	if !ValidObjectID(tip) {
 		return errors.New("invalid LFS commit")
 	}
-	sizes, err := openLFSSizes(ctx, project)
-	if err != nil || !slices.ContainsFunc(sizes.folders, holdsLFSObjects) {
+	sizes := lfsSizes{project: project}
+	if err := sizes.open(ctx); err != nil || !slices.ContainsFunc(sizes.folders, holdsLFSObjects) {
 		return err
 	}
 	revisions := []string{tip}

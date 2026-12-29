@@ -666,6 +666,15 @@ after relay selection and before launching the workload, with diagnostics on std
 
 ## Changelog
 
+- 2026-12-29 — Sessions wait for the look at the forks, and a box can make its fork slow or hang Git (a pipe in the
+  place of an object). `recordForkPointers` takes the caller's context and `forkLookLimit` (10 seconds) for all
+  forks together. What it does not read in time is unread. `unreadLooks` keeps a slow unread look in memory: the next
+  brief look comes after 3 times its duration, or 30 times while the tips stay. `coop lfs`, and a rebase, land or
+  removal of that fork, have 10 minutes, and what they read is on record for the sessions. A publication asks for
+  the size stores and the commits' pointers (`WithholdAbsentLFS`, `SaveStaged`) only when `PublishChangedLFS` saw a
+  pointer in one of the versions, whatever the attributes say. A task worker's commit still costs one `git log`:
+  its versions are read after Git's checkout conversion, where `working-tree-encoding` can hide a pointer. A saved
+  publication checks the sizes again (`checkSizes`), since the project can have got the payload meanwhile.
 - 2026-12-29 — Git LFS deletes a stored payload when a checkout meets a pointer to its hash with another size, in
   any form it reads, size 0 too (`TestGitLFSRemovesAPayloadForAWrongSize`, with the real program). `lfsSizes.check`
   compares a pointer with the project's stores, also an `lfs.storage` from the project's own config, on each way

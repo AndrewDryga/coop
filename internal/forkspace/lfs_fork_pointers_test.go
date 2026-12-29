@@ -1,6 +1,7 @@
 package forkspace
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -8,7 +9,9 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/AndrewDryga/coop/internal/testutil/gitrepo"
 )
@@ -508,7 +511,7 @@ func TestOpenRecordSeesForkPointers(t *testing.T) {
 	defer func() { forkLookInterval = interval }()
 	forkLookInterval = 0
 	repo, _, _, _, _, forkCommit := pulledFork(t, pulledPayload)
-	open, err := OpenWithheldLFS(repo)
+	open, err := OpenWithheldLFS(t.Context(), repo)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -595,9 +598,9 @@ func TestBrokenForkOfAProjectWithoutPayloads(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	open, err := OpenWithheldLFS(repo)
-	if err != nil || open.Waiting() != nil {
-		t.Fatalf("a session = %v, %v", err, open.Waiting())
+	open, err := OpenWithheldLFS(t.Context(), repo)
+	if err != nil || open.Waiting(t.Context()) != nil {
+		t.Fatalf("a session = %v, %v", err, open.Waiting(t.Context()))
 	}
 	newFork(t, repo, "next")
 	if after, err := os.Lstat(filepath.Join(StateDir(repo), "perf"+forkPointersSuffix)); err != nil || !os.SameFile(started, after) {
@@ -635,11 +638,11 @@ func TestBrokenForkOnlyMakesPayloadsWait(t *testing.T) {
 			forkCommit("b.txt", "more")
 			repair := breakFork(t, fork)
 
-			open, err := OpenWithheldLFS(repo)
+			open, err := OpenWithheldLFS(t.Context(), repo)
 			if err != nil {
 				t.Fatalf("a session does not open: %v", err)
 			}
-			if reason := open.Waiting(); reason == nil || !strings.Contains(reason.Error(), "coop fork rm perf") {
+			if reason := open.Waiting(t.Context()); reason == nil || !strings.Contains(reason.Error(), "coop fork rm perf") {
 				t.Errorf("reason %v", reason)
 			}
 			if withheld, err := open.Withholds(t.Context(), lfsTestPointer(own).OID); err != nil || !withheld {
@@ -901,6 +904,110 @@ func TestFetchedWorkOfAnotherForkProvesNothing(t *testing.T) {
 					t.Fatal("a box gets a payload that a fork only named")
 				}
 			})
+		}
+	}
+}
+
+// hangFork puts a pipe in the place of the tree of the fork's HEAD. Git then waits for a writer.
+func hangFork(t *testing.T, fork string) (repair func()) {
+	t.Helper()
+	tree := GitOut(fork, "rev-parse", "HEAD^{tree}")
+	object := filepath.Join(fork, ".git", "objects", tree[:2], tree[2:])
+	if err := errors.Join(os.Rename(object, object+"2"), syscall.Mkfifo(object, 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	return func() {
+		if err := os.Rename(object+"2", object); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// A box can make its fork slow to read. Sessions wait for forkLookLimit once, and every payload then waits for that
+// fork. A person's coop lfs takes the time that it needs.
+func TestSlowForkOnlyMakesPayloadsWait(t *testing.T) {
+	repo, fork, _, forkGit, _, forkCommit := pulledFork(t, pulledPayload)
+	forkCommit("a.bin", string(lfsTestPointer(pulledPayload).data))
+	repair := hangFork(t, fork)
+	limit, interval := forkLookLimit, forkLookInterval
+	defer func() { forkLookLimit, forkLookInterval = limit, interval }()
+	forkLookLimit, forkLookInterval = 2*time.Second, 0
+
+	stopped, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	if _, err := OpenWithheldLFS(stopped, repo); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("a look that its caller stopped = %v", err)
+	}
+	start := time.Now()
+	open, err := OpenWithheldLFS(t.Context(), repo)
+	if err != nil || time.Since(start) < forkLookLimit {
+		t.Fatalf("%v after %s", err, time.Since(start))
+	}
+	for range 5 {
+		if on, err := open.Withholds(t.Context(), lfsTestPointer(pulledPayload).OID); err != nil || !on {
+			t.Fatalf("the payload is given: %v", err)
+		}
+	}
+	waitsFor(t, repo, "perf", "took longer than 2s", "coop lfs")
+	newFork(t, repo, "next")
+	if took := time.Since(start); took > 3*forkLookLimit {
+		t.Fatalf("the looks after the first one waited too: %s", took)
+	}
+
+	// The same tips stay unread for longer than new ones. Only the time since the look decides, so move it.
+	ws := Workspace(repo, "perf")
+	age := func(times time.Duration) unreadLook {
+		last := unreadLooks.at[ws]
+		if last.tips == "" || last.took < forkLookLimit {
+			t.Fatalf("the look is not kept: %+v", last)
+		}
+		last.end = time.Now().Add(-times * last.took)
+		unreadLooks.at[ws] = last
+		return last
+	}
+	age(4)
+	start = time.Now()
+	waitsFor(t, repo, "perf")
+	if took := time.Since(start); took >= forkLookLimit {
+		t.Fatalf("a fork with the same tips is read again after %s", took)
+	}
+	forkGit("update-ref", "refs/x/new", GitOut(repo, "rev-parse", "HEAD"))
+	repair()
+	forkGit("commit", "-q", "--allow-empty", "-m", "new tips")
+	age(4)
+	if withheld, err := readWithheldLFS(t.Context(), repo); err != nil || len(withheld.unread) != 0 || !withheld.has(lfsTestPointer(pulledPayload).OID) {
+		t.Fatalf("a fork with new tips is not read: %v, %v", withheld, err)
+	}
+}
+
+func TestCoopLFSReadsASlowFork(t *testing.T) {
+	repo, fork, _, _, _, forkCommit := pulledFork(t, pulledPayload)
+	forkCommit("a.bin", string(lfsTestPointer(pulledPayload).data))
+	repair := hangFork(t, fork)
+	limit := forkLookLimit
+	defer func() { forkLookLimit = limit }()
+	forkLookLimit = time.Second
+	waitsFor(t, repo, "perf")
+	repair()
+	waitsFor(t, repo, "perf") // co:op does not look yet
+	if files, waits, err := WithheldLFSList(t.Context(), repo); err != nil || waits != "" || len(files) != 1 {
+		t.Fatalf("%v, %q, %v", files, waits, err)
+	}
+	if withheld, err := readWithheldLFS(t.Context(), repo); err != nil || len(withheld.unread) != 0 {
+		t.Fatalf("a session does not use what coop lfs read: %v, %v", withheld, err)
+	}
+}
+
+func TestReleaseOfAFileThatIsNotKeptFails(t *testing.T) {
+	repo, _, _, _, _, forkCommit := pulledFork(t, pulledPayload)
+	oid := lfsTestPointer(pulledPayload).OID
+	if err := ReleaseWithheldLFS(t.Context(), repo, oid); err == nil {
+		t.Fatal("a file that no box named is released for later")
+	}
+	forkCommit("a.bin", string(lfsTestPointer(pulledPayload).data))
+	for range 2 {
+		if err := ReleaseWithheldLFS(t.Context(), repo, oid); err != nil {
+			t.Fatal(err)
 		}
 	}
 }

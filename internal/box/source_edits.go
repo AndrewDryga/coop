@@ -467,7 +467,7 @@ func openSourceBaseline(ctx context.Context, host, work, stage string, views, pr
 		return nil, err
 	}
 	if !folder {
-		e.withheld, err = forkspace.OpenWithheldLFS(host)
+		e.withheld, err = forkspace.OpenWithheldLFS(ctx, host)
 		if err != nil {
 			return nil, err
 		}
@@ -905,7 +905,7 @@ func (e *sourceEdits) reconcileAt(ctx context.Context, names []string, observed 
 		}
 	}
 	// Without the record only the Git LFS files wait.
-	unlisted := e.withheld.Readable() != nil
+	unlisted := e.withheld.Readable(ctx) != nil
 	e.saveBoxPointers(ctx, names)
 	host := e.roots[0].Name()
 	scope := snapshotScope{sourceOnly: true, live: true}

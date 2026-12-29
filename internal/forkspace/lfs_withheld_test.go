@@ -45,7 +45,7 @@ func boxOf(t *testing.T) string {
 
 func saveFromBox(t *testing.T, repo, box string, files ...string) {
 	t.Helper()
-	open, err := OpenWithheldLFS(repo)
+	open, err := OpenWithheldLFS(t.Context(), repo)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -313,7 +313,7 @@ func TestPointerWithALongBlankEndIsPointedTo(t *testing.T) {
 	pointer := lfsTestPointer("another branch's picture")
 	repo, _, commit, _ := withheldProject(t)
 	saveFromBox(t, repo, boxOf(t), string(pointer.data))
-	open, err := OpenWithheldLFS(repo)
+	open, err := OpenWithheldLFS(t.Context(), repo)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -368,12 +368,12 @@ func TestNestedRepositoryFilesArePointedTo(t *testing.T) {
 			}); err != nil {
 				t.Fatal(err)
 			}
-			files, err := OpenWithheldFiles(repo, true)
+			files, err := OpenWithheldFiles(t.Context(), repo, true)
 			if err != nil {
 				t.Fatal(err)
 			}
 			name := filepath.Join("lib", "art", "deep", "a.bin")
-			if any, err := files.Any(name); err != nil || !any {
+			if any, err := files.Any(t.Context(), name); err != nil || !any {
 				t.Fatalf("Any = %t, %v", any, err)
 			}
 			if got, err := files.Pointer(t.Context(), name, pointer.OID); err != nil || !slices.Equal(got, pointer.data) {
@@ -397,12 +397,12 @@ func TestNestedRepositoryWithoutHostGit(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(repo, "lib", ".git"), []byte("gitdir: /nowhere\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	files, err := OpenWithheldFiles(repo, true)
+	files, err := OpenWithheldFiles(t.Context(), repo, true)
 	if err != nil {
 		t.Fatal(err)
 	}
 	name := filepath.Join("lib", "a.bin")
-	if any, err := files.Any(name); err != nil || any {
+	if any, err := files.Any(t.Context(), name); err != nil || any {
 		t.Fatalf("Any = %t, %v", any, err)
 	}
 	saveFromBox(t, repo, boxOf(t), string(pointer.data))

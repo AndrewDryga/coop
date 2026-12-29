@@ -62,7 +62,8 @@ func (e *sourceEdits) sharedEdit(name string, reason error) error {
 // A later revert must not hide a change to an automatic startup input.
 // Each changed file maps to the names Git records for it: more than one
 // after a rename that changes only letter case, on a disk that folds it.
-func (e *sourceEdits) sessionChanges(ctx context.Context, tip string, update forkspace.ReviewedIndexUpdate) (map[string][]string, error) {
+// pointers reports whether any version may be a Git LFS pointer.
+func (e *sourceEdits) sessionChanges(ctx context.Context, tip string, update forkspace.ReviewedIndexUpdate) (files map[string][]string, pointers bool, err error) {
 	draft := e.roots[1].Name()
 	names := map[string]bool{} // and whether the project tracked it when the session began
 	unborn := map[string]error{}
@@ -125,18 +126,20 @@ func (e *sourceEdits) sessionChanges(ctx context.Context, tip string, update for
 		return forkspace.VisitTreeDelta(ctx, draft, before, after, visit)
 	}
 	if err := e.visitSessionTrees(ctx, tip, update, delta); err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	files, err := e.sessionFiles(ctx, []string{tip, update.After}, names, unborn)
+	files, err = e.sessionFiles(ctx, []string{tip, update.After}, names, unborn)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	for tree, paths := range payloads {
-		if err := forkspace.PublishChangedLFS(ctx, draft, e.roots[0].Name(), tree, paths); err != nil {
-			return nil, err
+		found, err := forkspace.PublishChangedLFS(ctx, draft, e.roots[0].Name(), tree, paths)
+		if err != nil {
+			return nil, false, err
 		}
+		pointers = pointers || found
 	}
-	return files, nil
+	return files, pointers, nil
 }
 
 // sessionChange splits the header of one changed path. Only an ordinary file
@@ -257,7 +260,7 @@ func (e *sourceEdits) visitSessionTrees(ctx context.Context, tip string, update 
 // checkout. Keep the stopped checkout intact on any conflict.
 func (e *sourceEdits) prepareSession(ctx context.Context, initial, declined string) (localPublication, error) {
 	host, draft := e.roots[0].Name(), e.roots[1].Name()
-	p := localPublication{Base: e.Host, OriginalBase: e.Host.Head, Phase: "prepared"}
+	p := localPublication{Base: e.Host, OriginalBase: e.Host.Head, Phase: "prepared", sized: true}
 	for _, root := range e.roots {
 		if !gateDirectoryMatches(root.Name(), root) {
 			return p, ErrHostFilesChanged
@@ -309,7 +312,7 @@ func (e *sourceEdits) prepareSession(ctx context.Context, initial, declined stri
 			delete(e.Received, name)
 		}
 	}
-	names, err := e.sessionChanges(ctx, p.Tip, *p.Staging)
+	names, pointers, err := e.sessionChanges(ctx, p.Tip, *p.Staging)
 	if err != nil {
 		return p, err
 	}
@@ -406,7 +409,7 @@ func (e *sourceEdits) prepareSession(ctx context.Context, initial, declined stri
 		p.Paths = append(p.Paths, item)
 	}
 	slices.SortStableFunc(p.Paths, func(a, b localPath) int { return removalsFirst(a.After, b.After) })
-	if !e.Host.Folder {
+	if pointers {
 		if err := forkspace.WithholdAbsentLFS(ctx, draft, host, p.Base.Head, p.Tip); err != nil {
 			return p, err
 		}

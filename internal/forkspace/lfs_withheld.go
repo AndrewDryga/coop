@@ -39,26 +39,26 @@ type WithheldLFS struct {
 // fork's commit, merge it and pull. Tests set it to zero.
 var forkLookInterval = 2 * time.Second
 
-func OpenWithheldLFS(repository string) (*WithheldLFS, error) {
+func OpenWithheldLFS(ctx context.Context, repository string) (*WithheldLFS, error) {
 	project, err := withheldLFSProject(repository)
 	if err != nil {
 		return nil, err
 	}
 	w := &WithheldLFS{repository: repository, project: project}
-	_, err = w.current()
+	_, err = w.current(ctx)
 	return w, err
 }
 
 // Readable is the error of a record that cannot be read now. The nil WithheldLFS is a project without Git.
-func (w *WithheldLFS) Readable() error {
-	_, err := w.current()
+func (w *WithheldLFS) Readable(ctx context.Context) error {
+	_, err := w.current(ctx)
 	return err
 }
 
 // Withholds reports whether boxes must not get the payload with this hash now. A land can change the record
 // while a session is open, and so can a checkout of another branch, so each question looks again.
 func (w *WithheldLFS) Withholds(ctx context.Context, oid string) (bool, error) {
-	listed, err := w.current()
+	listed, err := w.current(ctx)
 	if err != nil {
 		return false, err
 	}
@@ -80,18 +80,17 @@ func (w *WithheldLFS) Withholds(ctx context.Context, oid string) (bool, error) {
 
 // Waiting is why boxes get no payload of the project now: a fork that co:op cannot read may have named any of
 // them. It is nil when they get those that are not on record. Everything else goes on.
-func (w *WithheldLFS) Waiting() error {
-	if _, err := w.current(); w == nil || err != nil {
+func (w *WithheldLFS) Waiting(ctx context.Context) error {
+	_, reason, err := w.look(ctx)
+	if err != nil {
 		return nil
 	}
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	return w.unread.reason()
+	return reason
 }
 
 // OnlyWaits reports whether the payload is kept from boxes for that reason alone.
 func (w *WithheldLFS) OnlyWaits(ctx context.Context, oid string) bool {
-	if w.Waiting() == nil {
+	if w.Waiting(ctx) == nil {
 		return false
 	}
 	withheld, err := w.Withholds(ctx, oid)
@@ -118,14 +117,25 @@ func (w *WithheldLFS) waitsLocked(oid string) bool {
 	})
 }
 
-func (w *WithheldLFS) current() (map[string][]string, error) {
+func (w *WithheldLFS) current(ctx context.Context) (map[string][]string, error) {
+	listed, _, err := w.look(ctx)
+	return listed, err
+}
+
+// look is the record now, and the reason of Waiting from the same moment.
+func (w *WithheldLFS) look(ctx context.Context) (listed map[string][]string, waits, err error) {
 	if w == nil || w.project == "" {
-		return nil, nil
+		return nil, nil, nil
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	listed, err = w.lookLocked(ctx)
+	return listed, w.unread.reason(), err
+}
+
+func (w *WithheldLFS) lookLocked(ctx context.Context) (map[string][]string, error) {
 	if time.Since(w.forks) >= forkLookInterval {
-		unread, err := recordForkPointers(context.Background(), w.repository)
+		unread, err := recordForkPointers(ctx, w.repository)
 		if err != nil {
 			return nil, err
 		}
@@ -175,8 +185,8 @@ func (w *WithheldLFS) Pointer(ctx context.Context, name, sum string) ([]byte, er
 // WithholdsAt reports whether the project commits or stages at name the pointer to a withheld payload of this
 // size.
 func (w *WithheldLFS) WithholdsAt(ctx context.Context, name string, size int64) (bool, error) {
-	listed, err := w.current()
-	if err != nil || len(listed) == 0 && w.Waiting() == nil {
+	listed, waits, err := w.look(ctx)
+	if err != nil || len(listed) == 0 && waits == nil {
 		return false, err
 	}
 	var failed error
@@ -265,11 +275,11 @@ type WithheldFiles struct {
 	at     map[string]string       // the folder in nested that a folder belongs to
 }
 
-func OpenWithheldFiles(folder string, git bool) (*WithheldFiles, error) {
+func OpenWithheldFiles(ctx context.Context, folder string, git bool) (*WithheldFiles, error) {
 	files := &WithheldFiles{folder: folder, nested: map[string]*WithheldLFS{}, at: map[string]string{".": "."}}
 	if git {
 		var err error
-		if files.own, err = OpenWithheldLFS(folder); err != nil {
+		if files.own, err = OpenWithheldLFS(ctx, folder); err != nil {
 			return nil, err
 		}
 	}
@@ -278,22 +288,22 @@ func OpenWithheldFiles(folder string, git bool) (*WithheldFiles, error) {
 }
 
 // owner is the repository that name belongs to, as a folder and its record.
-func (f *WithheldFiles) owner(name string) (string, *WithheldLFS, error) {
+func (f *WithheldFiles) owner(ctx context.Context, name string) (string, *WithheldLFS, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.ownerOf(filepath.Dir(name))
+	return f.ownerOf(ctx, filepath.Dir(name))
 }
 
-func (f *WithheldFiles) ownerOf(dir string) (string, *WithheldLFS, error) {
+func (f *WithheldFiles) ownerOf(ctx context.Context, dir string) (string, *WithheldLFS, error) {
 	if at, known := f.at[dir]; known {
 		return at, f.nested[at], nil
 	}
 	at, withheld := dir, (*WithheldLFS)(nil)
 	if _, err := os.Lstat(filepath.Join(f.folder, dir, ".git")); err == nil {
 		repository := filepath.Join(f.folder, dir)
-		withheld, err = OpenWithheldLFS(repository)
-		if errors.Is(err, ErrWithheldLFSUnreadable) {
-			return "", nil, err
+		withheld, err = OpenWithheldLFS(ctx, repository)
+		if errors.Is(err, ErrWithheldLFSUnreadable) || ctx.Err() != nil {
+			return "", nil, errors.Join(err, ctx.Err())
 		}
 		if err != nil {
 			// co:op runs no Git here, for example where the parent module's config is a link, so it never made
@@ -303,7 +313,7 @@ func (f *WithheldFiles) ownerOf(dir string) (string, *WithheldLFS, error) {
 		f.nested[dir] = withheld
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return "", nil, err
-	} else if at, withheld, err = f.ownerOf(filepath.Dir(dir)); err != nil {
+	} else if at, withheld, err = f.ownerOf(ctx, filepath.Dir(dir)); err != nil {
 		return "", nil, err
 	}
 	f.at[dir] = at
@@ -311,26 +321,25 @@ func (f *WithheldFiles) ownerOf(dir string) (string, *WithheldLFS, error) {
 }
 
 // Any reports whether a record that counts for name lists anything.
-func (f *WithheldFiles) Any(name string) (bool, error) {
-	_, owner, err := f.owner(name)
+func (f *WithheldFiles) Any(ctx context.Context, name string) (bool, error) {
+	_, owner, err := f.owner(ctx, name)
 	if err != nil {
 		return false, err
 	}
-	for _, record := range []*WithheldLFS{f.own, owner} {
-		if listed, err := record.current(); err != nil || len(listed) != 0 || record.Waiting() != nil {
-			return err == nil, err
-		}
+	listed, waits, err := f.own.look(ctx)
+	if err == nil && len(listed) == 0 && waits == nil && owner != f.own {
+		listed, waits, err = owner.look(ctx)
 	}
-	return false, nil
+	return err == nil && (len(listed) != 0 || waits != nil), err
 }
 
 // Waiting is the first WithheldLFS.Waiting of the folder's repositories.
-func (f *WithheldFiles) Waiting() error {
+func (f *WithheldFiles) Waiting(ctx context.Context) error {
 	f.mu.Lock()
 	records := slices.Collect(maps.Values(f.nested))
 	f.mu.Unlock()
 	for _, record := range records {
-		if reason := record.Waiting(); reason != nil {
+		if reason := record.Waiting(ctx); reason != nil {
 			return reason
 		}
 	}
@@ -339,7 +348,7 @@ func (f *WithheldFiles) Waiting() error {
 
 // Pointer is WithheldLFS.Pointer for a file of the folder.
 func (f *WithheldFiles) Pointer(ctx context.Context, name, sum string) ([]byte, error) {
-	dir, owner, err := f.owner(name)
+	dir, owner, err := f.owner(ctx, name)
 	if err != nil || owner == nil {
 		return nil, err
 	}
@@ -363,7 +372,7 @@ func (f *WithheldFiles) Pointer(ctx context.Context, name, sum string) ([]byte, 
 func (f *WithheldFiles) SettleIndex(ctx context.Context, dst string, names []string) error {
 	byRepository := map[string][]string{}
 	for _, name := range names {
-		dir, _, err := f.owner(name)
+		dir, _, err := f.owner(ctx, name)
 		if err != nil {
 			return err
 		}
@@ -415,15 +424,15 @@ func (s LFSSave) Names() bool { return looksLikeLFSPointer(s.Start) }
 // is at source. A file that is itself a listed payload shows that the box has it. A pointer with a
 // wrong size is an LFSSizeError, and must not reach the project.
 func (w *WithheldLFS) Save(ctx context.Context, source string, saves ...LFSSave) error {
-	listed, unread := w.current()
+	if w == nil {
+		return nil
+	}
+	listed, unread := w.current(ctx)
 	brought, absent := map[string]bool{}, map[string]int64{}
 	var stores []landedLFS
 	defer func() { closeLFSStores(stores) }()
-	var sizes lfsSizes
+	sizes := lfsSizes{project: w.repository}
 	for _, save := range saves {
-		if w == nil {
-			return nil
-		}
 		if !save.Names() {
 			if _, found := listed[save.Sum]; found {
 				brought[save.Sum] = true
@@ -431,12 +440,6 @@ func (w *WithheldLFS) Save(ctx context.Context, source string, saves ...LFSSave)
 			continue
 		}
 		if oid, size, ok := namedLFSSize(save.Start); ok {
-			if sizes.folders == nil {
-				var err error
-				if sizes, err = openLFSSizes(ctx, w.repository); err != nil {
-					return err
-				}
-			}
 			if err := sizes.check(ctx, save.Path, oid, size); err != nil {
 				return err
 			}
@@ -488,7 +491,7 @@ func SaveReviewed(ctx context.Context, repository, source string, saves ...LFSSa
 	if !slices.ContainsFunc(saves, LFSSave.Names) {
 		return nil
 	}
-	withheld, err := OpenWithheldLFS(repository)
+	withheld, err := OpenWithheldLFS(ctx, repository)
 	if errors.Is(err, errNoRepository) {
 		return nil
 	}
@@ -648,7 +651,7 @@ func earlierLFSCommits(ctx context.Context, project string, payloads map[string]
 			if had[use.oid] != nil || len(found[use.oid]) == kept {
 				continue
 			}
-			if err := visitSelectedLFSPointers(ctx, project, use.commit, map[string]bool{use.path: true}, func(p LFSPointer) error {
+			if err := visitSelectedLFSPointers(ctx, project, use.commit, map[string]bool{use.path: true}, nil, func(p LFSPointer) error {
 				if !slices.Contains(found[p.OID], use.commit) {
 					found[p.OID] = append(found[p.OID], use.commit)
 				}

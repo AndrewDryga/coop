@@ -66,32 +66,31 @@ func CopyRebaseTargetLFS(ctx context.Context, repository, commit string, sources
 
 // PublishChangedLFS transfers only payloads referenced by the changed
 // paths in this particular tree. Other paths can be deliberately unhydrated.
-// The real index can have different staged data on both sides.
-func PublishChangedLFS(ctx context.Context, source, repository, tree string, names map[string]bool) error {
+// The real index can have different staged data on both sides. pointers reports whether any of those paths may
+// be a pointer, whatever the attributes say.
+func PublishChangedLFS(ctx context.Context, source, repository, tree string, names map[string]bool) (pointers bool, err error) {
 	if !ValidObjectID(tree) {
-		return errors.New("invalid LFS publication tree")
+		return false, errors.New("invalid LFS publication tree")
 	}
 	if len(names) == 0 {
-		return nil
+		return false, nil
 	}
 	root, err := openLFSMetadata(repository)
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer root.Close()
 	from := newLFSSources([]LFSSource{OwnLFS(source)})
 	defer from.close()
-	sizes, err := openLFSSizes(ctx, repository)
-	if err != nil {
-		return err
-	}
-	return visitSelectedLFSPointers(ctx, source, tree, names, func(p LFSPointer) error {
+	sizes := lfsSizes{project: repository}
+	err = visitSelectedLFSPointers(ctx, source, tree, names, &pointers, func(p LFSPointer) error {
 		if err := sizes.check(ctx, p.Path, p.OID, p.Size); err != nil {
 			return err
 		}
 		_, err := ensureLFSObject(ctx, root, p, from)
 		return err
 	})
+	return pointers, err
 }
 
 // CopyLandedLFS gives repository its own copy of each Git LFS payload that the commits from..to add
@@ -117,10 +116,7 @@ func CopyLandedLFS(ctx context.Context, source, repository, history, from, to st
 			_ = store.root.Close()
 		}
 	}()
-	sizes, err := openLFSSizes(ctx, repository)
-	if err != nil {
-		return "", err
-	}
+	sizes := lfsSizes{project: repository}
 	brought, absent := map[string]bool{}, map[string]int64{}
 	if err := visitLandedLFSPointers(ctx, history, from, to, func(pointer LFSPointer) error {
 		if err := sizes.check(ctx, pointer.Path, pointer.OID, pointer.Size); err != nil {
@@ -153,10 +149,7 @@ func WithholdAbsentLFS(ctx context.Context, source, project, from, to string) er
 		return err
 	}
 	defer closeLFSStores(payloads)
-	sizes, err := openLFSSizes(ctx, project)
-	if err != nil {
-		return err
-	}
+	sizes := lfsSizes{project: project}
 	whole, absent := map[string]bool{}, map[string]int64{}
 	if err := visitLandedLFSPointers(ctx, source, from, to, func(pointer LFSPointer) error {
 		if err := sizes.check(ctx, pointer.Path, pointer.OID, pointer.Size); err != nil {
@@ -205,11 +198,12 @@ func visitLandedLFSPointers(ctx context.Context, repository, from, to string, vi
 // visitAddedLFSBlobs visits the start of each blob that Git LFS may take for a pointer in what the commits
 // that revisions selects add, once. input is for revisions that has --stdin.
 func visitAddedLFSBlobs(ctx context.Context, repository, input string, revisions []string, visit func(path string, data []byte) error) error {
-	blobs, err := startLFSReader(ctx, repository, "cat-file", "--batch")
-	if err != nil {
-		return err
-	}
-	defer blobs.close()
+	var blobs *lfsReader // most commits have no candidate
+	defer func() {
+		if blobs != nil {
+			blobs.close()
+		}
+	}()
 	// The root commit's files count whatever log.showRoot says.
 	stderr := &cappedOutput{left: 4 << 10}
 	log, err := GitCommand(ctx, repository, slices.Concat([]string{"log", "--root", "-m", "--raw", "-z", "--no-abbrev", "--no-renames", "--format="}, revisions, []string{"--"})...)
@@ -237,6 +231,11 @@ func visitAddedLFSBlobs(ctx context.Context, repository, input string, revisions
 			return nil
 		}
 		seen[blob] = true
+		if blobs == nil {
+			if blobs, err = startLFSReader(ctx, repository, "cat-file", "--batch"); err != nil {
+				return err
+			}
+		}
 		data, _, err := blobs.pointerCandidate(blob)
 		if err != nil || !looksLikeLFSPointer(data) {
 			return err
@@ -454,7 +453,7 @@ func visitUnhydratedLFS(ctx context.Context, repository, commit string, names ma
 	if names != nil && len(names) == 0 {
 		return nil
 	}
-	return visitSelectedLFSPointers(ctx, repository, commit, names, func(pointer LFSPointer) error {
+	return visitSelectedLFSPointers(ctx, repository, commit, names, nil, func(pointer LFSPointer) error {
 		info, err := files.Lstat(pointer.Path)
 		if err != nil || requireLFSPointer(files, pointer, info) != nil {
 			return nil
@@ -575,11 +574,11 @@ func DropViewLFSPayloads(repository string) error {
 }
 
 func visitTreeLFSPointers(ctx context.Context, repository, commit string, visit func(LFSPointer) error) error {
-	return visitSelectedLFSPointers(ctx, repository, commit, nil, visit)
+	return visitSelectedLFSPointers(ctx, repository, commit, nil, nil, visit)
 }
 
-func visitSelectedLFSPointers(ctx context.Context, repository, commit string, names map[string]bool, visit func(LFSPointer) error) error {
-	return visitLFSBlobs(ctx, repository, commit, names, func(pointer LFSPointer) error {
+func visitSelectedLFSPointers(ctx context.Context, repository, commit string, names map[string]bool, any *bool, visit func(LFSPointer) error) error {
+	return visitLFSBlobs(ctx, repository, commit, names, any, func(pointer LFSPointer) error {
 		if pointer.OID == "" {
 			return fmt.Errorf("unsupported LFS pointer at %q", pointer.Path)
 		}
@@ -588,7 +587,8 @@ func visitSelectedLFSPointers(ctx context.Context, repository, commit string, na
 }
 
 // visitLFSBlobs also visits each pointer in a form that only Git LFS reads, without its hash and size.
-func visitLFSBlobs(ctx context.Context, repository, commit string, names map[string]bool, visit func(LFSPointer) error) error {
+// any, if it is not nil, becomes true for a pointer in a file that is no Git LFS file too.
+func visitLFSBlobs(ctx context.Context, repository, commit string, names map[string]bool, any *bool, visit func(LFSPointer) error) error {
 	blobs, err := startLFSReader(ctx, repository, "cat-file", "--batch")
 	if err != nil {
 		return err
@@ -631,7 +631,8 @@ func visitLFSBlobs(ctx context.Context, repository, commit string, names map[str
 		if err != nil {
 			return err
 		}
-		if attribute != "lfs" {
+		filled := attribute == "lfs"
+		if !filled && (any == nil || *any) {
 			continue
 		}
 		data, length, err := blobs.pointerCandidate(fields[2])
@@ -642,6 +643,12 @@ func visitLFSBlobs(ctx context.Context, repository, commit string, names map[str
 			return errors.New("LFS source blob identity changed")
 		}
 		if !looksLikeLFSPointer(data) {
+			continue
+		}
+		if any != nil {
+			*any = true
+		}
+		if !filled {
 			continue
 		}
 		oid, payload, ok := ParseLFSPointer(data)
@@ -1160,7 +1167,7 @@ func MatchesHydratedLFS(ctx context.Context, repo, base, name, sum string) bool 
 		return false
 	}
 	match := false
-	err := visitSelectedLFSPointers(ctx, repo, base, map[string]bool{name: true}, func(p LFSPointer) error {
+	err := visitSelectedLFSPointers(ctx, repo, base, map[string]bool{name: true}, nil, func(p LFSPointer) error {
 		match = p.OID == sum
 		return nil
 	})

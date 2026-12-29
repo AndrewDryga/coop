@@ -123,6 +123,7 @@ type localPublication struct {
 	Parents                   hostFileParents
 	Inputs                    string
 	DeletionInputs            map[int]string `json:",omitempty"`
+	sized                     bool           // checkSizes ran just now
 }
 
 func (p localPublication) save(e *sourceEdits) error {
@@ -266,7 +267,7 @@ const (
 // may have unrelated work. No read-tree, checkout or reset touches its files.
 func (g *GateCheckout) prepareLocal(ctx context.Context, tip string, kind localUpdateKind, replay LocalReplay) (localPublication, error) {
 	e := g.draft.edits
-	p := localPublication{Base: e.Host, OriginalBase: e.Host.Head, Task: g.worker.task, Draft: g.draft.record.Name, Tip: tip, Phase: "prepared"}
+	p := localPublication{Base: e.Host, OriginalBase: e.Host.Head, Task: g.worker.task, Draft: g.draft.record.Name, Tip: tip, Phase: "prepared", sized: true}
 	if replay.tip != "" {
 		p.Base.Head, p.Tip = replay.parent, replay.tip
 	}
@@ -283,7 +284,7 @@ func (g *GateCheckout) prepareLocal(ctx context.Context, tip string, kind localU
 	if kind == localCommand {
 		// A failed command may have left intermediate commits. A later
 		// revert must not conceal an earlier startup file or gitlink.
-		if _, err := e.sessionChanges(ctx, tip, forkspace.ReviewedIndexUpdate{}); err != nil {
+		if _, _, err := e.sessionChanges(ctx, tip, forkspace.ReviewedIndexUpdate{}); err != nil {
 			return p, err
 		}
 	} else if err != nil || (kind != localRepair && !slices.Equal(strings.Fields(string(list)), []string{tip, e.Host.Head})) {
@@ -458,11 +459,26 @@ func (g *GateCheckout) publishLocal(ctx context.Context, tip string, kind localU
 	})
 }
 
+// checkSizes looks at the Git LFS pointers of a saved update again. The project can have got a payload since, and
+// git checkout would then delete it for a pointer with a wrong size.
+func (p localPublication) checkSizes(ctx context.Context, e *sourceEdits) error {
+	if p.sized || p.Base.Folder {
+		return nil
+	}
+	if err := forkspace.CheckLFSSizes(ctx, e.roots[0].Name(), p.Tip); err != nil || p.Staging == nil {
+		return err
+	}
+	return e.withheld.SaveStaged(ctx, e.roots[1].Name(), p.Staging.Before, p.Staging.After)
+}
+
 func (p localPublication) finish(ctx context.Context, e *sourceEdits) error {
 	host := e.roots[0].Name()
 	update := p.update()
 	if p.Phase == "prepared" {
 		if err := p.checked(ctx, e); err != nil {
+			return err
+		}
+		if err := p.checkSizes(ctx, e); err != nil {
 			return err
 		}
 		if err := p.verifyFiles(e, false); err != nil {

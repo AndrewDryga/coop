@@ -270,7 +270,7 @@ func copyAndVerifyCheckout(ctx context.Context, source, dst, head string, queues
 		return err
 	}
 	defer root.Close()
-	payloads, err := forkspace.OpenWithheldFiles(source, modules != folderFiles)
+	payloads, err := forkspace.OpenWithheldFiles(ctx, source, modules != folderFiles)
 	if err != nil {
 		return err
 	}
@@ -516,7 +516,7 @@ func copyAndVerifyCheckout(ctx context.Context, source, dst, head string, queues
 		return err
 	}
 	if len(pointers) > 0 {
-		shares.waiting = payloads.Waiting()
+		shares.waiting = payloads.Waiting(ctx)
 	}
 	for _, name := range symlinks {
 		if err := ctx.Err(); err != nil {
@@ -553,7 +553,7 @@ func (s *filesystemSnapshot) copyCheckoutFile(root *os.File, name, dst string) e
 // boxes. It looks at the copy, so a file that the person's Git LFS fills meanwhile is not missed.
 // pointed reports that it did.
 func pointWithheldFile(ctx context.Context, payloads *forkspace.WithheldFiles, dst, name string) (pointed bool, err error) {
-	if any, err := payloads.Any(name); err != nil || !any {
+	if any, err := payloads.Any(ctx, name); err != nil || !any {
 		return false, err
 	}
 	target := filepath.Join(dst, name)

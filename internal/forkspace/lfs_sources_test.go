@@ -185,7 +185,7 @@ func TestProjectLFSGivesOnlyWhatItsCommitsName(t *testing.T) {
 // A land adds to the record while a session holds it open.
 func TestOpenWithheldLFSSeesLaterChanges(t *testing.T) {
 	repo, _ := gitrepo.New(t)
-	open, err := OpenWithheldLFS(repo)
+	open, err := OpenWithheldLFS(t.Context(), repo)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
+	"time"
 	"unicode"
 
 	"github.com/AndrewDryga/coop/internal/safefile"
@@ -172,6 +174,12 @@ func gitErrorText(err error) string {
 // covers the forks of every worktree of the project, since they share one Git LFS store. unread is the forks
 // that it could not read.
 func recordForkPointers(ctx context.Context, repository string) (unreadable unreadForks, err error) {
+	return recordForkPointersWithin(ctx, repository, forkLookLimit)
+}
+
+// recordForkPointersWithin is recordForkPointers with another limit. A fork that it does not read in time is
+// unread.
+func recordForkPointersWithin(parent context.Context, repository string, limit time.Duration) (unreadable unreadForks, err error) {
 	var forks [][2]string
 	var unread error
 	for _, folder := range projectFolders(repository) {
@@ -187,13 +195,15 @@ func recordForkPointers(ctx context.Context, repository string) (unreadable unre
 	if unread != nil {
 		return nil, unread
 	}
+	ctx, cancel := context.WithTimeout(parent, limit)
+	defer cancel()
 	// What a fork fetched can be another fork's work, so that fork's own commits come first. While one is unread,
 	// every payload waits anyway, and the forks that fetched wait with it.
 	proven := map[string]bool{}
 	for _, fetched := range []fetchedUse{fetchedLater, fetchedProves} {
 		var later [][2]string
 		for _, fork := range forks {
-			err := readForkCommits(ctx, repository, fork[0], fork[1], "", fetched, proven)
+			err := lookAtFork(ctx, parent, limit, repository, fork[0], fork[1], "", fetched, proven)
 			var broken unreadFork
 			if errors.As(err, &broken) {
 				unreadable = append(unreadable, broken)
@@ -254,13 +264,18 @@ func RecordForkPointers(ctx context.Context, repo, name, onto string) error {
 	if !mayHoldLFS(repo) {
 		return nil
 	}
-	err := readForkCommits(ctx, repo, repo, name, onto, fetchedLater, map[string]bool{})
+	look := func(use fetchedUse) error {
+		limited, cancel := context.WithTimeout(ctx, PayloadTimeLimit)
+		defer cancel()
+		return lookAtFork(limited, ctx, PayloadTimeLimit, repo, repo, name, onto, use, map[string]bool{})
+	}
+	err := look(fetchedLater)
 	if errors.Is(err, errForkFetched) {
 		if _, err := recordForkPointers(ctx, repo); err != nil {
 			return err
 		}
 		// Only an unread fork has kept that from reading this one.
-		err = readForkCommits(ctx, repo, repo, name, onto, fetchedNoProof, map[string]bool{})
+		err = look(fetchedNoProof)
 	}
 	return err
 }
@@ -318,12 +333,77 @@ func projectFolders(repository string) []string {
 	return out
 }
 
+// forkLookLimit bounds one look at all forks of a project, since sessions wait for it. Only a person's coop lfs,
+// and a rebase, a land or a removal of that fork, take longer. Tests make it shorter.
+var forkLookLimit = 10 * time.Second
+
+// slowLook is the least time after which a look at an unread fork is not simply done again.
+const slowLook = time.Second
+
+// unreadLooks is the last look at each fork that was slow and left it unread, by its folder. The looks with
+// forkLookLimit then leave it alone for 3 times as long as that look took, and for 30 times while it has the same
+// tips. A box can make its fork slow to read, and every session of the project looks.
+var unreadLooks = struct {
+	sync.Mutex
+	at map[string]unreadLook
+}{at: map[string]unreadLook{}}
+
+type unreadLook struct {
+	tips string
+	took time.Duration
+	end  time.Time
+	err  unreadFork
+}
+
+func (l unreadLook) within(times int) bool {
+	return l.took > 0 && time.Since(l.end) < time.Duration(times)*l.took
+}
+
+// errSameTips ends a look at a fork that unreadLooks leaves alone.
+var errSameTips = errors.New("the fork is as unread as before")
+
+// lookAtFork is readForkCommits within limit, which ctx has and parent has not.
+func lookAtFork(ctx, parent context.Context, limit time.Duration, repository, folder, name, onto string, use fetchedUse, proven map[string]bool) error {
+	ws, brief := Workspace(folder, name), limit == forkLookLimit
+	unreadLooks.Lock()
+	last := unreadLooks.at[ws]
+	unreadLooks.Unlock()
+	if brief && last.within(3) {
+		return last.err
+	}
+	start, seen := time.Now(), ""
+	err := readForkCommits(ctx, repository, folder, name, onto, use, proven, func(tips string) bool {
+		seen = tips
+		return brief && last.tips == tips && last.within(30)
+	})
+	if errors.Is(err, errSameTips) {
+		return last.err
+	}
+	if err != nil && ctx.Err() != nil && parent.Err() == nil && !errors.Is(err, ErrWithheldLFSUnreadable) {
+		late := fmt.Errorf("reading its commits took longer than %s", limit)
+		if brief {
+			late = fmt.Errorf("%w; coop lfs takes more time for it", late)
+		}
+		err = unreadFork{folder, name, late}
+	}
+	unreadLooks.Lock()
+	defer unreadLooks.Unlock()
+	var broken unreadFork
+	if errors.As(err, &broken) && time.Since(start) >= min(slowLook, limit) {
+		unreadLooks.at[ws] = unreadLook{seen, time.Since(start), time.Now(), broken}
+	} else if err == nil {
+		delete(unreadLooks.at, ws)
+	}
+	return err
+}
+
 // readForkCommits puts on record the pointers in fork name's new commits whose payloads the fork does not
 // have. Only the project's commits that are older than the fork's can prove that such a payload is the
 // project's own file (listAbsentLFS): a newer one may be the fork's, pulled or squashed. The error is an
 // unreadFork for everything that a box can cause, or errForkFetched. proven is the payloads that got a proof from
-// the forks read just before.
-func readForkCommits(ctx context.Context, repository, folder, name, onto string, use fetchedUse, proven map[string]bool) error {
+// the forks read just before. same says that the look can stop at
+// these tips, with errSameTips.
+func readForkCommits(ctx context.Context, repository, folder, name, onto string, use fetchedUse, proven map[string]bool, same func(tips string) bool) error {
 	ws := Workspace(folder, name)
 	unread := func(err error) error {
 		if ctx.Err() != nil {
@@ -356,6 +436,9 @@ func readForkCommits(ctx context.Context, repository, folder, name, onto string,
 	}
 	if found && record.Tips == look && (onto == "" || slices.Contains(record.Seen, onto)) {
 		return nil
+	}
+	if same(look) {
+		return errSameTips
 	}
 	if !found {
 		// A fork from before this record. Its box could have moved these branches, but nothing else says
@@ -597,8 +680,6 @@ func fetchedCommits(ctx context.Context, repository, fork string, refs [][2]stri
 
 // revList is the lines of git rev-list for the revisions, of which some can be missing.
 func revList(ctx context.Context, repository string, revisions []string, options ...string) ([]string, error) {
-	ctx, cancel := context.WithTimeout(ctx, PayloadTimeLimit)
-	defer cancel()
 	list, err := GitCommand(ctx, repository, slices.Concat([]string{"rev-list", "--ignore-missing"}, options, []string{"--stdin"})...)
 	if err != nil {
 		return nil, err
@@ -678,8 +759,6 @@ type forkLook struct {
 
 // listForkPointers reads the pointers that the fork's commits add. proven is that of readForkCommits.
 func listForkPointers(ctx context.Context, repository string, look forkLook, proven map[string]bool) error {
-	ctx, cancel := context.WithTimeout(ctx, PayloadTimeLimit)
-	defer cancel()
 	stores, err := openForkLFSStores(look.ws)
 	if err != nil {
 		stores = nil // a box can break its own, and then shows no payload
@@ -731,7 +810,7 @@ func listForkPointers(ctx context.Context, repository string, look forkLook, pro
 	}
 	return changeLFSRecord(ctx, repository, func(record lfsRecord) error {
 		for _, commit := range own {
-			if err := visitLFSBlobs(ctx, repository, commit, nil, func(pointer LFSPointer) error {
+			if err := visitLFSBlobs(ctx, repository, commit, nil, nil, func(pointer LFSPointer) error {
 				for oid := range lfsPayloads(pointer.data) {
 					if _, listed := record.withheld[oid]; !listed {
 						delete(absent, oid) // the project's file, and the fork started with it

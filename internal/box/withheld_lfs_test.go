@@ -209,7 +209,7 @@ func TestApprovedPointerGivesNoPayloadItOnlyNames(t *testing.T) {
 	putHostFile(t, box.Source(), name, pointer, 0o755)
 	listed := func() bool {
 		t.Helper()
-		withheld, err := forkspace.OpenWithheldLFS(repo)
+		withheld, err := forkspace.OpenWithheldLFS(t.Context(), repo)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -467,7 +467,7 @@ func TestStagedPointerGivesNoPayloadItOnlyNames(t *testing.T) {
 	if localFixtureGit(t, host, "show", ":leak.bin")+"\n" != pointer {
 		t.Fatal("the pointer is not staged in the project")
 	}
-	withheld, err := forkspace.OpenWithheldLFS(host)
+	withheld, err := forkspace.OpenWithheldLFS(t.Context(), host)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -554,9 +554,9 @@ func TestBrokenForkHoldsOnlyLFSContents(t *testing.T) {
 	// An open session looks at the forks every two seconds.
 	waits := func(t *testing.T, e *sourceEdits, want bool) {
 		t.Helper()
-		for end := time.Now().Add(20 * time.Second); (e.withheld.Waiting() != nil) != want; time.Sleep(50 * time.Millisecond) {
+		for end := time.Now().Add(20 * time.Second); (e.withheld.Waiting(t.Context()) != nil) != want; time.Sleep(50 * time.Millisecond) {
 			if time.Now().After(end) {
-				t.Fatalf("the session waits: %v, want %t", e.withheld.Waiting(), want)
+				t.Fatalf("the session waits: %v, want %t", e.withheld.Waiting(t.Context()), want)
 			}
 		}
 	}
@@ -581,7 +581,7 @@ func TestBrokenForkHoldsOnlyLFSContents(t *testing.T) {
 		if result := sync(t, e, "kept.bin", "leak.bin", "new.bin", "source"); strings.Join(result.Sent, " ") != "new.bin source" || len(result.Received) != 0 {
 			t.Fatalf("%+v", result)
 		}
-		if ready := e.holdWaiting(); len(ready) != 0 {
+		if ready := e.holdWaiting(t.Context()); len(ready) != 0 {
 			t.Fatalf("%v do not wait", ready)
 		}
 		if reason := e.held.files["kept.bin"]; !strings.Contains(reason, "coop fork rm perf") || !strings.Contains(reason, ".git/config") {
@@ -592,7 +592,7 @@ func TestBrokenForkHoldsOnlyLFSContents(t *testing.T) {
 		}
 		turn(false)
 		waits(t, e, false)
-		ready := e.holdWaiting()
+		ready := e.holdWaiting(t.Context())
 		if strings.Join(ready, " ") != "kept.bin" {
 			t.Fatalf("%v are compared again", ready)
 		}

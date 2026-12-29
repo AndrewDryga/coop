@@ -89,7 +89,7 @@ func (g *GateCheckout) replayLocal(ctx context.Context, parent, original string,
 		return err
 	}
 	if kind == localCommand {
-		if _, err := e.sessionChanges(ctx, original, forkspace.ReviewedIndexUpdate{}); err != nil {
+		if _, _, err := e.sessionChanges(ctx, original, forkspace.ReviewedIndexUpdate{}); err != nil {
 			return r, err
 		}
 		if err := e.visitSessionTrees(ctx, original, forkspace.ReviewedIndexUpdate{}, apply); err != nil {

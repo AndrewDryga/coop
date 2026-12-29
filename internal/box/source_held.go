@@ -126,7 +126,7 @@ func (e *sourceEdits) holdFiles(ctx context.Context, names []string, result sour
 		e.held.set(name, heldConflict)
 	}
 	unlisted := ""
-	if err := e.withheld.Readable(); err != nil && len(result.Unlisted) != 0 {
+	if err := e.withheld.Readable(ctx); err != nil && len(result.Unlisted) != 0 {
 		unlisted = "is a Git LFS file, and " + err.Error()
 	}
 	budget := int64(sourceFileBudget)
@@ -171,14 +171,14 @@ func (w *waitingFiles) drop(name string) {
 
 // holdWaiting reports the waiting files. Once nothing keeps them, it returns their names, so that they are
 // compared again without a change.
-func (e *sourceEdits) holdWaiting() (ready []string) {
+func (e *sourceEdits) holdWaiting(ctx context.Context) (ready []string) {
 	e.waiting.mu.Lock()
 	names := slices.Collect(maps.Keys(e.waiting.names))
 	e.waiting.mu.Unlock()
 	if len(names) == 0 {
 		return nil
 	}
-	reason := e.withheld.Waiting()
+	reason := e.withheld.Waiting(ctx)
 	if reason == nil {
 		e.waiting.mu.Lock()
 		clear(e.waiting.names)

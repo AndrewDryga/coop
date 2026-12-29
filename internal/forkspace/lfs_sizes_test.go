@@ -53,10 +53,8 @@ func TestGitLFSRemovesAPayloadForAWrongSize(t *testing.T) {
 	for name, form := range forms {
 		t.Run(name, func(t *testing.T) {
 			storePayload(t, repo, payload)
-			sizes, err := openLFSSizes(t.Context(), repo)
-			if err != nil {
-				t.Fatal(err)
-			}
+			sizes := lfsSizes{project: repo}
+			var err error
 			if oid, size, ok := namedLFSSize([]byte(form.text)); ok {
 				err = sizes.check(t.Context(), "a.bin", oid, size)
 			}
@@ -122,10 +120,7 @@ func TestWrongLFSSizeInEachStore(t *testing.T) {
 			if err := os.WriteFile(object, []byte(stored), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			sizes, err := openLFSSizes(t.Context(), repo)
-			if err != nil {
-				t.Fatal(err)
-			}
+			sizes := lfsSizes{project: repo}
 			if err := sizes.check(t.Context(), "a.bin", pointer.OID, 99); (err != nil) != want {
 				t.Errorf("%s storage with %q: %v", scope, stored, err)
 			}
@@ -144,7 +139,7 @@ func TestUnreadableLFSStoreNamesTheFile(t *testing.T) {
 	if err := os.WriteFile(folder, nil, 0o600); err != nil { // no folder, for root too
 		t.Fatal(err)
 	}
-	if err := (lfsSizes{[]string{store}}).check(t.Context(), "art/a.bin", pointer.OID, 1); err == nil || !strings.Contains(err.Error(), `"art/a.bin"`) {
+	if err := (&lfsSizes{opened: true, folders: []string{store}}).check(t.Context(), "art/a.bin", pointer.OID, 1); err == nil || !strings.Contains(err.Error(), `"art/a.bin"`) {
 		t.Fatalf("check = %v", err)
 	}
 }

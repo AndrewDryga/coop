@@ -638,12 +638,12 @@ func TestSessionKeepsNamesOneDiskCannotHold(t *testing.T) {
 		return localFixtureGit(t, work, "commit-tree", tree, "-p", base, "-m", "names")
 	}
 	both := commit("100644,"+blob+",twin", "100644,"+blob+",Twin")
-	if _, err := e.sessionChanges(t.Context(), both, forkspace.ReviewedIndexUpdate{}); err == nil || !strings.Contains(err.Error(), "preserving an outside change") {
+	if _, _, err := e.sessionChanges(t.Context(), both, forkspace.ReviewedIndexUpdate{}); err == nil || !strings.Contains(err.Error(), "preserving an outside change") {
 		t.Fatalf("accepted two spellings: %v", err)
 	}
 	e.Original["mine"] = sourceVersion{"untracked", 0644}
 	e.Common["mine"] = e.Original["mine"]
-	if _, err := e.sessionChanges(t.Context(), commit("100644,"+blob+",mine"), forkspace.ReviewedIndexUpdate{}); err == nil || !strings.Contains(err.Error(), "preceded the session") {
+	if _, _, err := e.sessionChanges(t.Context(), commit("100644,"+blob+",mine"), forkspace.ReviewedIndexUpdate{}); err == nil || !strings.Contains(err.Error(), "preceded the session") {
 		t.Fatalf("claimed an untracked file: %v", err)
 	}
 }

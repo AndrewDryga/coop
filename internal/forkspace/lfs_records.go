@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"time"
 
 	"github.com/AndrewDryga/coop/internal/fsidentity"
 )
@@ -116,11 +117,15 @@ func (w withheldPayloads) has(oid string) bool { return len(w.unread) > 0 || w.l
 func (w withheldPayloads) any() bool { return len(w.unread) > 0 || len(w.listed) > 0 }
 
 func readWithheldLFS(ctx context.Context, repo string) (withheldPayloads, error) {
+	return readWithheldLFSWithin(ctx, repo, forkLookLimit)
+}
+
+func readWithheldLFSWithin(ctx context.Context, repo string, limit time.Duration) (withheldPayloads, error) {
 	project, err := withheldLFSProject(repo)
 	if err != nil {
 		return withheldPayloads{}, err
 	}
-	unread, err := recordForkPointers(ctx, repo)
+	unread, err := recordForkPointersWithin(ctx, repo, limit)
 	if err != nil {
 		return withheldPayloads{}, err
 	}

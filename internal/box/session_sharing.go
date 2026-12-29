@@ -315,7 +315,7 @@ func (g *GateCheckout) OfferCommits(ctx context.Context) error {
 		return err
 	}
 	for commit, names := range payloads {
-		if err := forkspace.PublishChangedLFS(ctx, work, g.parent, commit, names); err != nil {
+		if _, err := forkspace.PublishChangedLFS(ctx, work, g.parent, commit, names); err != nil {
 			return err
 		}
 	}
