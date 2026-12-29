@@ -183,6 +183,56 @@ func (e *Evidence) RemoveBuildsWithoutImages(ctx context.Context, daemon string,
 	return removed, errors.Join(failures...)
 }
 
+// RemoveOldBuildRefusals removes the refused builds of any project once the record is older than
+// ExecutionRetention. A project gets one for each client image a build of it was refused on, and no
+// launch reads those of an earlier client image again. A refusal only explains: a launch that would
+// have repeated one asks for a build instead, and that build says why. It reports how many it removed.
+func (e *Evidence) RemoveOldBuildRefusals(ctx context.Context, now time.Time) (int, error) {
+	s := e.files
+	names, err := s.recordNames()
+	if err != nil {
+		return 0, err
+	}
+	removed := 0
+	var failures []error
+	for _, name := range names {
+		if !refusalName.MatchString(name) || !s.recordExpired(name, now) {
+			continue
+		}
+		if err := ctx.Err(); err != nil {
+			return removed, err
+		}
+		var record projectBuildRefusalRecord
+		data, err := s.read(name)
+		if err != nil || json.Unmarshal(data, &record) != nil || name != projectBuildRefusalName(record.ID) {
+			continue
+		}
+		remove := func() error {
+			if !s.recordExpired(name, now) {
+				return nil
+			}
+			if err := s.root.Remove(name); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				return err
+			}
+			removed++
+			return nil
+		}
+		// Under the project's lock, as a build may be replacing this record: then it is recent. One
+		// from an older co:op names no project to lock.
+		if filepath.IsAbs(record.Project) {
+			err = s.lockFileMode(ctx, projectBuildLockName(record.Project), false, remove)
+		} else {
+			err = remove()
+		}
+		if !errors.Is(err, errLockBusy) {
+			failures = append(failures, err)
+		}
+	}
+	return removed, errors.Join(failures...)
+}
+
+var refusalName = regexp.MustCompile(`^projectrefusal-[0-9a-f]{64}\.json$`)
+
 var projectLockName = regexp.MustCompile(`^projectbuild-lock-[0-9a-f]{32}$`)
 
 // projectBuildFiles finds the build records each project owns. First comes one that names the

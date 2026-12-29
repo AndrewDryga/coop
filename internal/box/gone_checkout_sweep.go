@@ -194,9 +194,9 @@ func removeGoneServiceApproval(path string, now time.Time) (bool, error) {
 	return true, nil
 }
 
-// SweepGoneNetworkRecords removes the network store's build records of projects that no longer exist
-// and its build records and memos of images rt no longer has, all once networkstate.ExecutionRetention
-// has passed. A runtime that cannot list its images keeps every record of a live project and every memo.
+// SweepGoneNetworkRecords removes the network store's build records of projects that no longer exist,
+// its refused builds, and its build records and memos of images rt no longer has, all once
+// networkstate.ExecutionRetention has passed. A runtime that cannot list its images keeps every record of a live project and every memo.
 func SweepGoneNetworkRecords(ctx context.Context, rt runtime.Runtime, now time.Time) (int, error) {
 	root, err := NetworkStatePath()
 	if err != nil {
@@ -211,6 +211,8 @@ func SweepGoneNetworkRecords(ctx context.Context, rt runtime.Runtime, now time.T
 	}
 	defer evidence.Close()
 	removed, buildErr := evidence.RemoveGoneProjectBuilds(ctx, FilteredProjectImageName, now)
+	refusals, err := evidence.RemoveOldBuildRefusals(ctx, now)
+	removed, buildErr = removed+refusals, errors.Join(buildErr, err)
 	daemon, err := rt.DaemonID(ctx)
 	if err != nil {
 		return removed, errors.Join(buildErr, err)

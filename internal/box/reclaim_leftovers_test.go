@@ -162,10 +162,16 @@ func TestNetworkBuildRecordsGoWithTheirImageOrProject(t *testing.T) {
 	if err := store.ApproveBuildOf(networkstate.BuildOwner{Project: live, Daemon: "daemon-a"}, superseded, inputs, gone); err != nil {
 		t.Fatal(err)
 	}
+	if err := store.RecordProjectBuildRefusal(live, superseded, inputs, "refused"); err != nil {
+		t.Fatal(err)
+	}
 	later := time.Now().Add(networkstate.ExecutionRetention + time.Hour)
 	broken, _ := imageAnswersRuntime(t, map[string]string{"image ls --all --quiet --no-trunc": "!fail"})
-	if removed, err := SweepGoneNetworkRecords(t.Context(), broken, later); err == nil || removed != 1 {
-		t.Fatalf("with a runtime that cannot list = %d, %v, want the deleted project's records alone", removed, err)
+	if removed, err := SweepGoneNetworkRecords(t.Context(), broken, later); err == nil || removed != 2 {
+		t.Fatalf("with a runtime that cannot list = %d, %v, want the deleted project's records and the live one's old refusal alone", removed, err)
+	}
+	if store.ProjectBuildRefusal(superseded, inputs) != "" {
+		t.Error("the live project kept an old refused build")
 	}
 	if _, ok := store.ImageTreeDigest(gone, "/opt/client"); !ok {
 		t.Fatal("a memo went without a listing of the images")

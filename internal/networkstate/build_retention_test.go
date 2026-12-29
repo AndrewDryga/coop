@@ -281,6 +281,46 @@ func TestBuildRecordsOfALiveProjectGoWithTheirImage(t *testing.T) {
 	}
 }
 
+// Each co:op upgrade can leave a project one more refused build, and no launch asks about an earlier
+// client image again.
+func TestOldBuildRefusalsOfALiveProjectGo(t *testing.T) {
+	s := openStore(t)
+	evidence := retentionEvidence(t, s)
+	project, busy, inputs := t.TempDir(), t.TempDir(), strings.Repeat("a", 64)
+	records := []struct {
+		why, project string
+		old, kept    bool
+	}{
+		{"old", project, true, false},
+		{"recent", project, false, true},
+		{"old, from an older co:op", "", true, false},
+		{"project being built", busy, true, true},
+	}
+	tag := func(i int) string { return "coop-app-filtered:" + strings.Repeat("0", 15) + strconv.Itoa(i) }
+	for i, record := range records {
+		if err := s.RecordProjectBuildRefusal(record.project, tag(i), inputs, "refused"); err != nil {
+			t.Fatal(err)
+		}
+		if id, _ := s.projectBuildID(tag(i)); record.old {
+			ageRecord(t, s, projectBuildRefusalName(id))
+		}
+	}
+	err := s.LockProjectBuild(t.Context(), busy, nil, func() error {
+		if n, err := evidence.RemoveOldBuildRefusals(t.Context(), time.Now()); err != nil || n != 2 {
+			t.Errorf("RemoveOldBuildRefusals = %d, %v, want the two old ones", n, err)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, record := range records {
+		if kept := s.ProjectBuildRefusal(tag(i), inputs) != ""; kept != record.kept {
+			t.Errorf("%s: kept = %v, want %v", record.why, kept, record.kept)
+		}
+	}
+}
+
 func TestImageMemosGoOnlyWithAGoneImageAfterRetention(t *testing.T) {
 	s := openStore(t)
 	evidence := retentionEvidence(t, s)

@@ -229,7 +229,8 @@ project was deleted. A build or refusal names its project. One from an older co:
 a `projectreview-` by image name (`box.FilteredProjectImageName`), or stays when none or two match. A
 lock with no other record goes alone at that age. `apple-stock-`/`apple-smoke-` records stay. A
 live project has one build record per client image; one that names its Docker daemon goes when that
-daemon no longer has the image (`RemoveBuildsWithoutImages`). A
+daemon no longer has the image (`RemoveBuildsWithoutImages`). A refused build goes at that age too,
+its project alive or not (`RemoveOldBuildRefusals`): it only explains, and a repeated build says it again. A
 memo another daemon's image still needs may go too; that costs one read of the image.
 
 **What no rule removes** — build records that name no project and match none, unmarked
@@ -317,6 +318,7 @@ Test with a real lookup. Address-family discovery can fail before DNS when
 the guest has no non-loopback interface.
 
 ## Changelog
+- 2026-12-28 — refused builds are removed after 90 days, a live project's included.
 - 2026-12-28 — build records name their project and daemon; a lock left alone is removed after 90 days.
 - 2026-12-28 — image memos and the build records of deleted projects are removed after 90 days.
 - 2026-12-27 — Document controller model admission and the shared execution ID for filtered jobs.
