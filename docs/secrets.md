@@ -37,6 +37,12 @@ recognizes `ca-bundle.crt` and `ca-certificates.crt`. A file called `C2PA-TRUST-
 hidden even if it contains only certificates. A hidden folder or a `.coopignore` rule can
 still hide any of these files.
 
+The rules look at names, not at Git: a tracked file that matches is hidden too. A project image build
+leaves out every file that is hidden in the box, so `COPY` can't find it. It also leaves out `.git`,
+`.agent/project.yaml`, files Git ignores and what the build's `.dockerignore` excludes. No setting
+shows one tracked file that a built-in name hides. `coop approve --share-file` works only for
+[Git-ignored files](box.md#local-editor-settings) that no built-in name or `.coopignore` rule hides.
+
 co:op also hides [Git-ignored dotfiles and local editor settings](box.md#local-editor-settings).
 An ordinary ignored file such as `serviceAccount.json` can still be readable. Add it to
 `.coopignore` to keep it private regardless of Git's index or ignore rules.

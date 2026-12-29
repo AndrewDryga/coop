@@ -359,3 +359,36 @@ func TestHiddenTrackedEnvNamesEveryPathOrNone(t *testing.T) {
 		}
 	}
 }
+
+// docs/secrets.md: a name decides, not Git. A tracked public certificate under a built-in name is
+// hidden from the box, from the project's image build and from the sharing exception, while a
+// recognized bundle name is in all of them.
+func TestATrackedPublicCertificateIsHiddenByItsName(t *testing.T) {
+	repo, git := gitrepo.New(t)
+	const list, bundle = "marker/trust/C2PA-TRUST-LIST.pem", "marker/trust/ca-bundle.pem"
+	for _, rel := range []string{list, bundle} {
+		writeRepoFile(t, filepath.Join(repo, rel), "-----BEGIN CERTIFICATE-----\n")
+	}
+	writeRepoFile(t, filepath.Join(repo, ".dockerignore"), "!"+list+"\n")
+	git("add", "--", ".")
+	git("commit", "-qm", "fixture")
+
+	entries, err := buildContextSelection(t.Context(), repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decide := NewShadowDecider(repo)
+	for rel, want := range map[string]bool{list: true, bundle: false} {
+		hidden, err := decide(rel)
+		if err != nil || hidden != want {
+			t.Errorf("%s hidden from the box = %v, %v; want %v", rel, hidden, err, want)
+		}
+		inBuild := slices.ContainsFunc(entries, func(entry contextEntry) bool { return filepath.ToSlash(entry.rel) == rel })
+		if inBuild == want {
+			t.Errorf("%s in the image build = %v, want %v", rel, inBuild, !want)
+		}
+	}
+	if err := checkIgnoredShare(repo, list); err == nil {
+		t.Error("the exception for Git-ignored files takes a tracked secret name")
+	}
+}
