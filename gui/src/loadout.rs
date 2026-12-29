@@ -3,8 +3,7 @@
 //! `coop __desktop-mcp`, `-ssh` and `-skills` on standard input, since a token has no place in an
 //! argument.
 
-use std::io::Write;
-use std::process::{Command, Stdio};
+use std::process::Command;
 use std::time::SystemTime;
 
 use serde_json::Value;
@@ -324,29 +323,12 @@ impl Drop for Body {
 /// Runs one of coop's desktop commands with a form on its standard input, in `dir` when one is given.
 /// Blocking: call it on the background executor.
 pub fn ask(command: &str, what: &str, dir: Option<&str>, body: Option<Body>) -> Option<Value> {
-    use std::os::unix::process::CommandExt;
     let mut cmd = Command::new(live::find("coop"));
-    cmd.args([command, what])
-        .env("PATH", live::child_path())
-        .env("NO_COLOR", "1")
-        .stdin(if body.is_some() { Stdio::piped() } else { Stdio::null() })
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
+    cmd.args([command, what]);
     if let Some(dir) = dir {
         cmd.current_dir(dir);
     }
-    // SAFETY: only setsid runs between fork and exec, and it is async-signal-safe.
-    unsafe {
-        cmd.pre_exec(|| {
-            libc::setsid();
-            Ok(())
-        });
-    }
-    let mut child = cmd.spawn().ok()?;
-    if let Some(body) = body {
-        let _ = child.stdin.take()?.write_all(&body.0);
-    }
-    let out = child.wait_with_output().ok()?;
+    let out = live::pressed(cmd, &[command, what], body.as_ref().map(|b| b.0.as_slice())).ok()?;
     serde_json::from_slice(&out.stdout).ok()
 }
 

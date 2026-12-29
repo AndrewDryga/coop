@@ -1961,12 +1961,9 @@ impl Shell {
                 let text = cx
                     .background_executor()
                     .spawn(async move {
-                        std::process::Command::new(live::find("coop"))
-                            .args(["models", "--json"])
-                            .env("PATH", live::child_path())
-                            .env("NO_COLOR", "1")
-                            .stdin(std::process::Stdio::null())
-                            .output()
+                        let mut command = std::process::Command::new(live::find("coop"));
+                        command.args(["models", "--json"]);
+                        live::pressed(command, &["models"], None)
                             .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
                             .unwrap_or_default()
                     })
@@ -8076,24 +8073,9 @@ impl Shell {
                 let Ok(_log) = cache.reading_log.try_lock() else { return };
                 // coop's own review of a fork copies its branch; `--stat` keeps it to a summary.
                 for fork in stale {
-                    let _ = std::process::Command::new(live::find("coop"))
-                        .args(["fork", "review", &fork, "--stat", "--json"])
-                        .current_dir(&dir)
-                        .env("PATH", live::child_path())
-                        .env("NO_COLOR", "1")
-                        .stdin(std::process::Stdio::null())
-                        .stdout(std::process::Stdio::null())
-                        .stderr(std::process::Stdio::null())
-                        .status();
+                    let _ = run_coop(&["coop", "fork", "review", &fork, "--stat", "--json"].map(String::from), &dir);
                 }
-                let out = std::process::Command::new(live::find("coop"))
-                    .args(["status", "--json"])
-                    .current_dir(&dir)
-                    .env("PATH", live::child_path())
-                    .env("NO_COLOR", "1")
-                    .stdin(std::process::Stdio::null())
-                    .output()
-                    .ok();
+                let out = run_coop(&["coop", "status", "--json"].map(String::from), &dir).ok();
                 let log = out
                     .and_then(|o| serde_json::from_slice::<serde_json::Value>(&o.stdout).ok())
                     .and_then(|v| v.pointer("/loop/log").and_then(|l| l.as_str()).map(str::to_string));
@@ -10946,13 +10928,7 @@ impl Shell {
             let (review, files, pictures) = cx
                 .background_executor()
                 .spawn(async move {
-                    let text = std::process::Command::new(live::find("coop"))
-                        .args(["fork", "review", &name, "--json"])
-                        .current_dir(dir)
-                        .env("PATH", live::child_path())
-                        .env("NO_COLOR", "1")
-                        .stdin(std::process::Stdio::null())
-                        .output();
+                    let text = run_coop(&["coop", "fork", "review", &name, "--json"].map(String::from), &dir);
                     let review = match text {
                         Ok(out) if out.status.success() => parse_review_json(&String::from_utf8_lossy(&out.stdout)),
                         Ok(out) if let Some(review) = conflict_review_json(&String::from_utf8_lossy(&out.stdout)) => review,
@@ -12914,19 +12890,20 @@ impl Shell {
             let text = cx
                 .background_executor()
                 .spawn(async move {
-                    std::process::Command::new(live::find("coop"))
-                        .args(["presets", "--json"])
-                        .current_dir(&run)
-                        .env("PATH", live::child_path())
-                        .env("NO_COLOR", "1")
-                        .stdin(std::process::Stdio::null())
-                        .output().ok().filter(|o| o.status.success())
-                        .and_then(|o| String::from_utf8(o.stdout).ok())
+                    let out = run_coop(&["coop", "presets", "--json"].map(String::from), &run).ok()?;
+                    let failed = (out.status.code() == Some(live::TIMED_OUT)).then(|| String::from_utf8_lossy(&out.stderr).into_owned());
+                    match failed {
+                        Some(why) => Some(Err(why)),
+                        None => out.status.success().then(|| String::from_utf8(out.stdout).ok()).flatten().map(Ok),
+                    }
                 })
                 .await;
-            let Some(text) = text else { return };
-            let presets = parse_presets_json(&text);
+            let Some(read) = text else { return };
             let _ = this.update(cx, |this, cx| {
+                let presets = match read {
+                    Ok(text) => parse_presets_json(&text),
+                    Err(why) => return this.warn_as("List presets", why, cx),
+                };
                 if this.preset_cache.get(&dir) != Some(&presets) {
                     this.preset_cache.insert(dir, presets);
                     cx.notify();
@@ -15063,13 +15040,9 @@ pub(crate) fn action_project<'a>(world: &'a World, origin: &str, dir: &str) -> O
 
 /// Runs `coop` with `argv`'s arguments in `dir`, and what it printed and its exit status.
 pub(crate) fn run_coop(argv: &[String], dir: &str) -> std::io::Result<std::process::Output> {
-    std::process::Command::new(live::find("coop"))
-        .args(&argv[1..])
-        .current_dir(dir)
-        .env("PATH", live::child_path())
-        .env("NO_COLOR", "1")
-        .stdin(std::process::Stdio::null())
-        .output()
+    let mut command = std::process::Command::new(live::find("coop"));
+    command.args(&argv[1..]).current_dir(dir);
+    live::pressed(command, &argv[1..], None)
 }
 
 /// The task.md of a task folder inside the project at `dir`: `path` names the folder or its task.md.

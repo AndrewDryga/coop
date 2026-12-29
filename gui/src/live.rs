@@ -120,6 +120,102 @@ pub(crate) fn printed_lines(pipe: impl std::io::Read) -> impl Iterator<Item = St
 const SHORT_READ: Duration = Duration::from_secs(if cfg!(test) { 3 } else { 30 });
 const LONG_READ: Duration = Duration::from_secs(180);
 
+/// The longest a command a person started may take, by what it does: a quick change of the queue
+/// or of a form; one that reads a whole fork or its files, or asks a server; and one that merges,
+/// removes or builds. A command stopped too early is worse than one waited for too long.
+fn press_limit(args: &[impl AsRef<str>]) -> Duration {
+    let word = |at: usize| args.get(at).map_or("", |a| a.as_ref());
+    let minutes = match (word(0), word(1)) {
+        ("fork", "review") | ("approve" | "init", _) | ("__desktop-skills" | "__desktop-saved-changes" | "__desktop-approval-files", _) => 10,
+        ("tasks" | "backlog" | "presets" | "models" | "status", _) => 3,
+        (command, _) if command.starts_with("__desktop-") => 3,
+        _ => 60,
+    };
+    Duration::from_secs(minutes * if cfg!(test) { 2 } else { 60 })
+}
+
+/// The exit status of a command `pressed` stopped, as `timeout` gives it.
+pub(crate) const TIMED_OUT: i32 = 124;
+
+/// Runs a coop command a person started, `args` being its own arguments, with `input` on its
+/// standard input. Blocking. One that never ends is stopped at `press_limit`, and then fails like
+/// any other: the reason is on its stderr and, for the forms, in the JSON it would have printed.
+/// The command gets a session of its own, so it has no terminal and its children stop with it.
+pub(crate) fn pressed(cmd: Command, args: &[impl AsRef<str>], input: Option<&[u8]>) -> std::io::Result<std::process::Output> {
+    pressed_within(cmd, input, press_limit(args))
+}
+
+fn pressed_within(mut cmd: Command, input: Option<&[u8]>, limit: Duration) -> std::io::Result<std::process::Output> {
+    use std::io::{Read, Write};
+    use std::os::unix::process::{CommandExt, ExitStatusExt};
+    cmd.env("PATH", child_path())
+        .env("NO_COLOR", "1")
+        .stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    // SAFETY: only setsid runs between fork and exec, and it is async-signal-safe.
+    unsafe {
+        cmd.pre_exec(|| {
+            libc::setsid();
+            Ok(())
+        });
+    }
+    let mut child = cmd.spawn()?;
+    let started = Instant::now();
+    // Each pipe on a thread of its own: a full one would stop the command. They are not joined,
+    // since a process the command left behind can hold a pipe open.
+    fn read_all(mut pipe: impl Read + Send + 'static) -> std::sync::mpsc::Receiver<Vec<u8>> {
+        let (send, recv) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut all = Vec::new();
+            let _ = pipe.read_to_end(&mut all);
+            let _ = send.send(all);
+        });
+        recv
+    }
+    let stdout = read_all(child.stdout.take().expect("piped stdout"));
+    let stderr = read_all(child.stderr.take().expect("piped stderr"));
+    let pipe = child.stdin.take();
+    std::thread::scope(|scope| {
+        let wrote = scope.spawn(move || match (pipe, input) {
+            (Some(mut pipe), Some(input)) => pipe.write_all(input).is_ok(),
+            _ => true,
+        });
+        let left = || limit.saturating_sub(started.elapsed());
+        if let (Ok(stdout), Ok(stderr)) = (stdout.recv_timeout(left()), stderr.recv_timeout(left())) {
+            loop {
+                if let Some(status) = child.try_wait()? {
+                    // A form the command did not take whole was not saved as typed.
+                    let whole = wrote.join().unwrap_or(false);
+                    let status = if whole || !status.success() { status } else { std::process::ExitStatus::from_raw(1 << 8) };
+                    return Ok(std::process::Output { status, stdout, stderr });
+                }
+                if left().is_zero() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+        // Asked first, so coop removes what it made for this.
+        let group = -(child.id() as libc::pid_t);
+        // SAFETY: kill only sends a signal, to the group of a child not waited for yet.
+        unsafe { libc::kill(group, libc::SIGTERM) };
+        let asked = Instant::now();
+        while asked.elapsed() < Duration::from_secs(3) && matches!(child.try_wait(), Ok(None)) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        // SAFETY: as above. A group outlives its leader while a child of it runs.
+        unsafe { libc::kill(group, libc::SIGKILL) };
+        let _ = child.wait();
+        let why = format!("co:op did not finish in {} minutes, so the app stopped it. Check the current state, then try again.", limit.as_secs().div_ceil(60));
+        Ok(std::process::Output {
+            status: std::process::ExitStatus::from_raw(TIMED_OUT << 8),
+            stdout: serde_json::json!({ "error": why }).to_string().into_bytes(),
+            stderr: why.into_bytes(),
+        })
+    })
+}
+
 fn run(program: &Path, args: &[&str], cwd: Option<&str>) -> Option<String> {
     run_within(program, args, cwd, if args.first() == Some(&STATUS) { SHORT_READ } else { LONG_READ })
 }
@@ -3737,7 +3833,8 @@ fn runs_seen(runs: &NetRuns) -> (usize, String) {
 }
 
 /// Whether the last day's runs are read again, `age` after the last read. The reader looks at every
-/// record coop keeps and opens the last day's, and only a live run, a start or an end adds to them; the long wait is for what neither says.
+/// record coop keeps and opens the last day's, and only a live run, a start or an end adds to them;
+/// the long wait is for what neither says.
 fn day_due(age: Option<Duration>, moved: bool, live: bool, front: bool) -> bool {
     age.is_none_or(|age| {
         age > Duration::from_secs(match (moved, live, front) {
@@ -7410,6 +7507,9 @@ pub fn output_for(dir: &str, argv: &[String]) -> std::io::Result<std::process::O
         }
         Err(err) => return Err(err),
     };
+    if argv.first().is_some_and(|p| p == "coop") {
+        return pressed(run.command, &argv[1..], None);
+    }
     run.command.env("PATH", child_path()).env("NO_COLOR", "1").stdin(Stdio::null()).output()
 }
 
@@ -10183,6 +10283,46 @@ mod tests {
         assert!(!route_moved(&notice(libc::RTM_GET)));
         assert!(route_moved(&notice(libc::RTM_DELETE)) && route_moved(&notice(libc::RTM_NEWADDR)));
         assert!(!route_moved(&[]));
+    }
+
+    #[test]
+    fn a_pressed_command_that_hangs_is_stopped_with_its_children_and_says_so() {
+        let script = |text: &str| {
+            let mut cmd = Command::new("/bin/sh");
+            cmd.args(["-c", text]);
+            cmd
+        };
+        let mark = std::env::temp_dir().join(format!("coop gui pressed é {}", std::process::id()));
+        let mut hung = script("(sleep 4; touch \"$MARK\") & echo half; sleep 30");
+        hung.env("MARK", &mark);
+        let asked = Instant::now();
+        let out = pressed_within(hung, None, Duration::from_secs(1)).unwrap();
+        assert!(asked.elapsed() < Duration::from_secs(10), "the page waited for a command that hung");
+        assert_eq!(out.status.code(), Some(TIMED_OUT));
+        // A form reads the JSON, everything else what a failed command says.
+        let said = crate::model::command_failure(&out.stdout, &out.stderr).unwrap();
+        assert!(said.contains("did not finish"), "{said}");
+        assert_eq!(serde_json::from_slice::<Value>(&out.stdout).unwrap()["error"], said);
+        std::thread::sleep(Duration::from_secs(4).saturating_sub(asked.elapsed()) + Duration::from_millis(500));
+        assert!(!mark.exists(), "a child of the stopped command went on");
+
+        // More than a pipe holds in each direction, and both streams kept apart.
+        let long = "x".repeat(300_000);
+        let out = pressed_within(script("cat; echo why >&2; exit 3"), Some(long.as_bytes()), Duration::from_secs(20)).unwrap();
+        assert_eq!((out.status.code(), out.stdout.len(), out.stderr.as_slice()), (Some(3), long.len(), &b"why\n"[..]));
+        // A form the command did not take whole is no success.
+        assert!(!pressed_within(script("exit 0"), Some(long.as_bytes()), Duration::from_secs(20)).unwrap().status.success());
+        // It has no terminal: coop refuses some saves to anyone who could type them.
+        assert!(!pressed_within(script(": </dev/tty"), None, Duration::from_secs(20)).unwrap().status.success());
+    }
+
+    #[test]
+    fn a_long_command_gets_a_long_limit() {
+        let limit = |args: &str| press_limit(&args.split(' ').collect::<Vec<_>>());
+        assert!(limit("tasks add x") < limit("fork review x --json"));
+        for long in ["fork merge x", "fork rework x", "fork rm x", "build", "up", "login codex", "loop"] {
+            assert!(limit(long) > limit("fork review x"), "{long}");
+        }
     }
 
     #[test]

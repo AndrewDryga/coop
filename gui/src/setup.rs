@@ -1,7 +1,7 @@
 //! Setting a project up for co:op: what `coop init --plan`, `--check` and `--apply` print, read
 //! into the facts the setup page shows. co:op decides what a project needs and makes every
 //! change; this file only asks and reads the answers.
-use std::process::{Command, Stdio};
+use std::process::Command;
 
 use serde_json::Value;
 
@@ -491,14 +491,9 @@ fn init_json(dir: &str, args: &[String]) -> Result<(Value, bool), String> {
 
 /// `init_json` with the coop to run, which a test replaces.
 fn init_json_with(coop: &std::path::Path, dir: &str, args: &[String]) -> Result<(Value, bool), String> {
-    let out = Command::new(coop)
-        .arg("init")
-        .args(args)
-        .current_dir(dir)
-        .env("PATH", live::child_path())
-        .env("NO_COLOR", "1")
-        .stdin(Stdio::null())
-        .output()
+    let mut command = Command::new(coop);
+    command.arg("init").args(args).current_dir(dir);
+    let out = live::pressed(command, &["init"], None)
         .map_err(|err| format!("Could not run coop: {err}"))?;
     let stderr = String::from_utf8_lossy(&out.stderr);
     let v: Value = serde_json::from_slice(&out.stdout).map_err(|_| failure(&Value::Null, &stderr))?;

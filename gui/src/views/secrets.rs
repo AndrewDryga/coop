@@ -6,9 +6,8 @@
 //! is coop's own review of the project (`secrets` in `coop status --json`); an agent's reason is the
 //! one piece of agent text, drawn as a plain labelled line under coop's facts.
 
-use std::io::Write;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Command;
 
 use gpui::{Context, Div, FocusHandle, FontWeight, KeyDownEvent, div, prelude::*, px};
 
@@ -388,16 +387,9 @@ const JOIN_MENU: &str = "secret-join";
 /// the secret, or coop's own sentence for why it does not. No value is involved.
 fn list_in_project(program: &Path, dir: &str, name: &str, requests: &[String]) -> Result<(), String> {
     const FAILED: &str = "co:op could not add the secret. Nothing was written.";
-    let out = Command::new(program)
-        .args(["__desktop-secrets", "list", name])
-        .args(requests)
-        .current_dir(dir)
-        .env("PATH", live::child_path())
-        .env("NO_COLOR", "1")
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-        .map_err(|_| FAILED.to_string())?;
+    let requests = requests.iter().map(String::as_str);
+    let args: Vec<&str> = ["__desktop-secrets", "list", name].into_iter().chain(requests).collect();
+    let out = output(program, dir, &args).map_err(|_| FAILED.to_string())?;
     listed(&out.stdout, "listed").map_err(|why| why.unwrap_or_else(|| FAILED.to_string()))
 }
 
@@ -405,16 +397,9 @@ fn list_in_project(program: &Path, dir: &str, name: &str, requests: &[String]) -
 /// secret with exactly these requests, or coop's own sentence for why it does not.
 fn relist_in_project(program: &Path, dir: &str, name: &str, requests: &[String]) -> Result<(), String> {
     const FAILED: &str = "co:op could not change the requests. Nothing was written.";
-    let out = Command::new(program)
-        .args(["__desktop-secrets", "relist", name])
-        .args(requests)
-        .current_dir(dir)
-        .env("PATH", live::child_path())
-        .env("NO_COLOR", "1")
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-        .map_err(|_| FAILED.to_string())?;
+    let requests = requests.iter().map(String::as_str);
+    let args: Vec<&str> = ["__desktop-secrets", "relist", name].into_iter().chain(requests).collect();
+    let out = output(program, dir, &args).map_err(|_| FAILED.to_string())?;
     listed(&out.stdout, "listed").map_err(|why| why.unwrap_or_else(|| FAILED.to_string()))
 }
 
@@ -422,22 +407,14 @@ fn relist_in_project(program: &Path, dir: &str, name: &str, requests: &[String])
 /// lists the secret, or coop's own sentence for why it still does.
 pub(crate) fn unlist_in_project(program: &Path, dir: &str, name: &str) -> Result<(), String> {
     const FAILED: &str = "co:op could not take the secret off the project. Nothing was written.";
-    let out = Command::new(program)
-        .args(["__desktop-secrets", "unlist", name])
-        .current_dir(dir)
-        .env("PATH", live::child_path())
-        .env("NO_COLOR", "1")
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-        .map_err(|_| FAILED.to_string())?;
+    let out = output(program, dir, &["__desktop-secrets", "unlist", name]).map_err(|_| FAILED.to_string())?;
     listed(&out.stdout, "unlisted").map_err(|why| why.unwrap_or_else(|| FAILED.to_string()))
 }
 
 /// Deletes the value of `name` the project uses, for every project on it: `coop __desktop-secrets
 /// drop`, bound to the review that named those projects. The project files keep their entries.
 fn drop_value(program: &Path, dir: &str, name: &str, digest: &str) -> Result<(), String> {
-    coop(program, dir, &["__desktop-secrets", "drop", name, digest]).then_some(()).ok_or_else(|| format!("co:op did not delete {name}: its projects changed. Look at the row again."))
+    coop(program, dir, &["__desktop-secrets", "drop", name, digest], format!("co:op did not delete {name}: its projects changed. Look at the row again."))
 }
 
 /// coop's answer to a change of the list, done being the field it sets: done, its own sentence for
@@ -466,7 +443,6 @@ pub enum Saved {
 /// so it has no terminal: coop refuses the save to anyone who could have typed it in a shell. The
 /// value is in no argument and no environment variable.
 fn save(program: &Path, dir: &str, name: &str, digest: &str, hosts: &[String], also: &[(String, String)], leave: &[(String, String)], value: Option<&SecretValue>) -> Saved {
-    use std::os::unix::process::CommandExt;
     const FAILED: &str = "co:op could not save the change. Nothing was saved.";
     let mut command = Command::new(program);
     command.args(["__desktop-secrets", if value.is_some() { "save" } else { "hosts" }, name, digest]).args(hosts);
@@ -477,31 +453,14 @@ fn save(program: &Path, dir: &str, name: &str, digest: &str, hosts: &[String], a
     for (dir, digest) in leave {
         command.args(["--leave", dir, digest]);
     }
-    command
-        .current_dir(dir)
-        .env("PATH", live::child_path())
-        .env("NO_COLOR", "1")
-        .stdin(if value.is_some() { Stdio::piped() } else { Stdio::null() })
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
-    // SAFETY: only setsid runs between fork and exec, and it is async-signal-safe.
-    unsafe {
-        command.pre_exec(|| {
-            libc::setsid();
-            Ok(())
-        });
-    }
-    let Ok(mut child) = command.spawn() else { return Saved::Refused(FAILED.into()) };
-    // No trailing newline: coop refuses a value with a line break.
-    let wrote = match value {
-        Some(value) => child.stdin.take().is_some_and(|mut pipe| pipe.write_all(&value.0).is_ok()),
-        None => true,
-    };
-    let Ok(out) = child.wait_with_output() else { return Saved::Refused(FAILED.into()) };
+    command.current_dir(dir);
+    // No trailing newline: coop refuses a value with a line break. A value it did not take whole
+    // is no success.
+    let Ok(out) = live::pressed(command, &["__desktop-secrets"], value.map(|v| &v.0[..])) else { return Saved::Refused(FAILED.into()) };
     let answer: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap_or_default();
     let flag = |key: &str| answer.get(key).and_then(serde_json::Value::as_bool).unwrap_or(false);
     match () {
-        _ if wrote && out.status.success() && flag("saved") => Saved::Done { replaced: flag("replaced") },
+        _ if out.status.success() && flag("saved") => Saved::Done { replaced: flag("replaced") },
         _ if flag("changed") => Saved::Changed,
         _ => Saved::Refused(answer.get("error").and_then(serde_json::Value::as_str).filter(|e| !e.is_empty()).unwrap_or(FAILED).to_string()),
     }
@@ -511,7 +470,7 @@ fn save(program: &Path, dir: &str, name: &str, digest: &str, hosts: &[String], a
 /// Read straight from coop, so a save can go on after it changed a file without waiting for the
 /// window's own next read.
 fn reviewed(program: &Path, dir: &str, name: &str) -> Option<(String, Vec<String>)> {
-    let out = Command::new(program).args(["__desktop-secrets", "review"]).current_dir(dir).env("PATH", live::child_path()).env("NO_COLOR", "1").stdin(Stdio::null()).stderr(Stdio::null()).output().ok()?;
+    let out = output(program, dir, &["__desktop-secrets", "review"]).ok()?;
     let review: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
     let entry = review.get("secrets")?.as_array()?.iter().find(|e| e["name"].as_str() == Some(name))?;
     let lines = entry["lines"].as_array().map(|lines| lines.iter().filter_map(|l| l.as_str().map(String::from)).collect()).unwrap_or_default();
@@ -602,20 +561,21 @@ fn run(job: &Job, value: Option<SecretValue>) -> (Saved, Option<SecretValue>) {
     read_all(saved, value)
 }
 
-/// Runs a coop command that takes no value, in the project's folder: whether it succeeded.
-fn coop(program: &Path, dir: &str, args: &[&str]) -> bool {
-    use std::os::unix::process::CommandExt;
+/// Runs a coop command that takes no value, in the project's folder.
+fn output(program: &Path, dir: &str, args: &[&str]) -> std::io::Result<std::process::Output> {
     let mut command = Command::new(program);
-    command.args(args).current_dir(dir).env("PATH", live::child_path()).env("NO_COLOR", "1").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-    // A session of its own, so no terminal: coop refuses these to anyone who could type them.
-    // SAFETY: only setsid runs between fork and exec, and it is async-signal-safe.
-    unsafe {
-        command.pre_exec(|| {
-            libc::setsid();
-            Ok(())
-        });
+    command.args(args).current_dir(dir);
+    live::pressed(command, args, None)
+}
+
+/// `output` for a command that says nothing about why it failed: `failed` is the sentence then,
+/// unless it was stopped, when it may have made its change.
+fn coop(program: &Path, dir: &str, args: &[&str], failed: impl Into<String>) -> Result<(), String> {
+    match output(program, dir, args) {
+        Ok(out) if out.status.success() => Ok(()),
+        Ok(out) if out.status.code() == Some(live::TIMED_OUT) => Err(String::from_utf8_lossy(&out.stderr).into_owned()),
+        _ => Err(failed.into()),
     }
-    command.status().is_ok_and(|s| s.success())
 }
 
 /// One row of the page: one saved value of a name with the projects that use it, or the projects
@@ -2566,11 +2526,12 @@ impl Shell {
         let (name, folder) = (name.to_string(), folder.to_string());
         cx.spawn(async move |this, cx| {
             let said = Path::new(&folder).file_name().map_or(folder.clone(), |f| f.to_string_lossy().into_owned());
+            let failed = format!("co:op could not take {said} off the value. Nothing changed.");
             let done = cx
                 .background_executor()
                 .spawn(async move {
                     let hold = live::hold();
-                    let done = coop(&live::find("coop"), &folder, &["__desktop-secrets", "detach", &name]);
+                    let done = coop(&live::find("coop"), &folder, &["__desktop-secrets", "detach", &name], failed);
                     for dir in &around {
                         live::refresh_now(dir);
                     }
@@ -2578,8 +2539,8 @@ impl Shell {
                 })
                 .await;
             let _ = this.update(cx, |this, cx| match (done.1, drop(done.0)).0 {
-                true => this.say(format!("Took {said} off the value"), cx),
-                false => this.warn(format!("co:op could not take {said} off the value. Nothing changed."), cx),
+                Ok(()) => this.say(format!("Took {said} off the value"), cx),
+                Err(why) => this.warn(why, cx),
             });
         })
         .detach();
@@ -2596,14 +2557,14 @@ impl Shell {
             let done = cx
                 .background_executor()
                 .spawn(async move {
-                    let done = coop(&live::find("coop"), &dir, &["__desktop-secrets", "decline", &id]);
+                    let done = coop(&live::find("coop"), &dir, &["__desktop-secrets", "decline", &id], "co:op could not decline the request");
                     live::refresh_now(&dir);
                     done
                 })
                 .await;
             let _ = this.update(cx, |this, cx| match done {
-                true => this.say("Declined. Nothing was saved", cx),
-                false => this.warn("co:op could not decline the request", cx),
+                Ok(()) => this.say("Declined. Nothing was saved", cx),
+                Err(why) => this.warn(why, cx),
             });
         })
         .detach();

@@ -654,8 +654,11 @@ activation observer, because a window behind another app may draw no frame for m
 adding a timed poll of `coop`, look for a file time or a change in what is already read that says
 the answer changed: `coop net runs --all-projects` every ten seconds was 9% of a core.
 The last day's reader leaves records unopened that were last written before that day
-(`VisitExecutions`' `skip`), and still looks at every file's time, so `day_due` reads them again only after a run started, ended or went on. `RouteChanges` hears routing changes from
-macOS in place of a `/sbin/route` every two seconds. Measure before changing any of this:
+(`VisitExecutions`' `skip`), and still looks at every file's time, so `day_due`
+reads them again only after a run started, ended or went on. `RouteChanges` hears routing changes
+from macOS in place of a `/sbin/route` every two seconds. A press or a form runs coop
+through `live::pressed` (`run_coop` for most), never a bare `output()`: it stops a command that hangs at
+`press_limit` and answers like a failed command, so each caller's own error line shows the reason. Measure before changing any of this:
 `COOP_GUI_PERF=<frames>` with `--shot` prints the cost of one frame of that page, and
 `COOP_GUI_FPS=<seconds>` opens a real window behind the others and prints how many times it built
 its page each second (`COOP_GUI_FPS_FRONT=1` makes it the active window). A command that follows
@@ -1559,3 +1562,4 @@ live together in the options menu for leads and Codex helpers.
 - 2026-12-28 — an open task can take the Tasks page (`Shell::task_wide`, `task_page`, `TaskFile`): Review's `nav-list` button and `ToggleList` hide the board, Escape restores it before it closes the task. Task text hands a fence, a line of pictures and a `$$` equation to `rich_view` as `Prose::Markdown`, after `document::plain` makes `ask`/`actions`/`review` fences text; `rich_view` must keep its name, because `theme::tests` allows the mono face by function name. `diagram::states` reads a state diagram into the flowchart's `Flow`.
 - 2026-12-28 — the Timeline groups by state, fork or label (`Shell::timeline_by`, the Tasks header's second control; the board keeps its own grouping in `task_group`, and `board_by` is what the Board button returns to). `timeline::sets` turns the chart's tasks into `Line::Set` rows; a folded group draws all its tasks on one lane and stands in `bars` for each of them, so an arrow between two folded groups runs row to row. A group's row is a `ListStep::Set` on the board's cursor and Return folds it (`timeline_fold`). A task with two labels has a row under both: the second is not a keyboard step (`repeats`), because two equal steps would send Down from the second back to the row after the first. Shot hooks: `rows=label|state|forks|project`, `unfold=<group>`.
 - 2026-12-29 — idle polling: the day's runs follow the run list (`day_due`), the route follows `PF_ROUTE` notices, accounts slow down behind another app.
+- 2026-12-29 — `live::pressed` limits the commands of presses and forms; `VisitExecutions` can skip old records.

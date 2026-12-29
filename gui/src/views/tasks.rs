@@ -10729,14 +10729,7 @@ impl Shell {
                 .background_executor()
                 .spawn(async move {
                     // The answer is one argument. No shell reads it.
-                    let mut command = std::process::Command::new(live::find("coop"));
-                    command.args(&bound_answer_command(&id, &answer, &binding)[1..]);
-                    let out = command
-                        .current_dir(dir)
-                        .env("PATH", live::child_path())
-                        .env("NO_COLOR", "1")
-                        .stdin(std::process::Stdio::null())
-                        .output();
+                    let out = run_coop(&bound_answer_command(&id, &answer, &binding), &dir);
                     if out.as_ref().is_ok_and(|out| out.status.success()) {
                         live::refresh_now(&root);
                     }
@@ -11226,14 +11219,7 @@ impl Shell {
                     if checkout.canonicalize().as_deref().ok() != Some(checkout) {
                         return Err("That checkout is no longer available.".to_owned());
                     }
-                    let out = std::process::Command::new(live::find("coop"))
-                        .args(&argv[1..])
-                        .current_dir(&dir)
-                        .env("PATH", live::child_path())
-                        .env("NO_COLOR", "1")
-                        .stdin(std::process::Stdio::null())
-                        .output()
-                        .map_err(|e| e.to_string())?;
+                    let out = run_coop(&argv, &dir).map_err(|e| e.to_string())?;
                     if !out.status.success() {
                         return Err(String::from_utf8_lossy(&out.stderr)
                             .lines()
@@ -11444,14 +11430,7 @@ impl Shell {
             let failed = cx
                 .background_executor()
                 .spawn(async move {
-                    let out = std::process::Command::new(live::find("coop"))
-                        .args(&argv[1..])
-                        .current_dir(dir)
-                        .env("PATH", live::child_path())
-                        .env("NO_COLOR", "1")
-                        .stdin(std::process::Stdio::null())
-                        .output()
-                        .map_err(|e| e.to_string())?;
+                    let out = run_coop(&argv, &dir).map_err(|e| e.to_string())?;
                     if out.status.success() {
                         return Ok(());
                     }

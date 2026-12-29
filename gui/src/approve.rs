@@ -1511,13 +1511,9 @@ impl Session {
 
     /// Runs coop in the project's folder with no terminal: (success, stdout, stderr).
     fn coop(&self, args: &[&str]) -> std::io::Result<(bool, String, String)> {
-        let out = Command::new(&self.program)
-            .args(args)
-            .current_dir(&self.dir)
-            .env("PATH", live::child_path())
-            .env("NO_COLOR", "1")
-            .stdin(Stdio::null())
-            .output()?;
+        let mut command = Command::new(&self.program);
+        command.args(args).current_dir(&self.dir);
+        let out = live::pressed(command, args, None)?;
         Ok((out.status.success(), String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned()))
     }
 }

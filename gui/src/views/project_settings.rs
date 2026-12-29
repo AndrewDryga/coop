@@ -3,9 +3,8 @@
 //! input of `coop __desktop-project`, which changes only the setting's own lines.
 
 use super::loadout::hint;
-use std::io::Write;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Command;
 use std::sync::atomic::Ordering;
 
 use gpui::{Context, Div, Entity, FontWeight, Stateful, div, prelude::*, px};
@@ -254,29 +253,11 @@ enum Saved {
 
 /// Runs `coop __desktop-project <what>` in the project's folder, the form on its standard input.
 fn coop(program: &Path, dir: &str, what: &str, form: Option<&Value>) -> Option<Value> {
-    use std::os::unix::process::CommandExt;
+    let args = ["__desktop-project", what];
     let mut command = Command::new(program);
-    command
-        .args(["__desktop-project", what])
-        .current_dir(dir)
-        .env("PATH", live::child_path())
-        .env("NO_COLOR", "1")
-        .stdin(if form.is_some() { Stdio::piped() } else { Stdio::null() })
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
-    // SAFETY: only setsid runs between fork and exec, and it is async-signal-safe.
-    unsafe {
-        command.pre_exec(|| {
-            libc::setsid();
-            Ok(())
-        });
-    }
-    let mut child = command.spawn().ok()?;
-    if let Some(form) = form {
-        let mut pipe = child.stdin.take()?;
-        let _ = pipe.write_all(form.to_string().as_bytes());
-    }
-    let out = child.wait_with_output().ok()?;
+    command.args(args).current_dir(dir);
+    let form = form.map(Value::to_string);
+    let out = live::pressed(command, &args, form.as_ref().map(|f| f.as_bytes())).ok()?;
     serde_json::from_slice(&out.stdout).ok()
 }
 
@@ -623,10 +604,11 @@ impl Shell {
                     return;
                 }
                 match now {
-                    Some(now) => this.fill_project_form(now, error, cx),
-                    None => {
+                    Some(now) if now["error"].is_null() => this.fill_project_form(now, error, cx),
+                    now => {
                         let project = this.project_form.take().map(|f| f.project).unwrap_or_default();
-                        this.warn(format!("co:op could not read the settings of {project}"), cx);
+                        let why = now.as_ref().and_then(|now| now["error"].as_str()).map(|why| format!(". {why}")).unwrap_or_default();
+                        this.warn(format!("co:op could not read the settings of {project}{why}"), cx);
                     }
                 }
             });
@@ -733,6 +715,20 @@ impl Shell {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_save_that_hangs_ends_with_a_reason() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("coop gui save é {}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let program = dir.join("coop");
+        std::fs::write(&program, "#!/bin/sh\nsleep 30\n").unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let asked = std::time::Instant::now();
+        let saved = save(&program, &dir.to_string_lossy(), "save", &json!({"digest": "x"}));
+        assert!(matches!(&saved, Saved::Refused(why) if why.contains("did not finish")) && asked.elapsed().as_secs() < 20);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn the_process_limit_shows_coops_own_and_does_not_save_it() {

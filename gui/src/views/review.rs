@@ -6964,14 +6964,8 @@ impl Shell {
                         std::thread::sleep(Duration::from_millis(250));
                     }
                     let coop = |args: &[&str]| {
-                        std::process::Command::new(live::find("coop"))
-                            .args(args)
-                            .current_dir(&dir)
-                            .env("PATH", live::child_path())
-                            .env("NO_COLOR", "1")
-                            .stdin(std::process::Stdio::null())
-                            .output()
-                            .ok()
+                        let argv: Vec<String> = std::iter::once("coop").chain(args.iter().copied()).map(String::from).collect();
+                        run_coop(&argv, &dir).ok()
                     };
                     let rm = || coop(&["fork", "rm", &name, "--force", "--yes"]);
                     let out = rm()?;
