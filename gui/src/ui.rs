@@ -1136,8 +1136,8 @@ pub struct Shell {
     saved_drafts: String,
     /// The project the last window was narrowed to, until coop lists it: (name, when asked).
     restore_project: Option<(String, f64)>,
-    /// The project the window is narrowed to, once it was listed, and since when it is not.
-    scope_listed: Option<(String, Option<f64>)>,
+    /// The project the window is narrowed to, once it was listed.
+    scope_listed: Option<ScopeListed>,
     /// Selected project waiting to warm, and whether we already requested its presets.
     warm_project: Option<(String, bool)>,
     window_at: Cell<(f32, f32, f32, f32)>,
@@ -1914,34 +1914,49 @@ pub struct Shell {
     pub ticks: u64,
 }
 
+/// The project in view as it was last listed.
+struct ScopeListed {
+    name: String,
+    /// The project a worktree belongs to.
+    parent: Option<String>,
+    /// Since when it is not listed.
+    since: Option<f64>,
+}
+
 /// The project in view that was listed before and has not been for five seconds, so a list that is
-/// read again changes nothing. `seen` keeps the one last listed, and since when it is missing.
-fn left_the_list(seen: &mut Option<(String, Option<f64>)>, project: Option<&str>, listed: bool, at: f64) -> Option<String> {
+/// read again changes nothing, and the project it was a worktree of. `listed` holds that parent
+/// while the project is on the list, and `seen` keeps the one last listed.
+fn left_the_list(seen: &mut Option<ScopeListed>, project: Option<&str>, listed: Option<Option<String>>, at: f64) -> Option<(String, Option<String>)> {
     let Some(project) = project else {
         *seen = None;
         return None;
     };
-    if listed {
-        *seen = Some((project.to_string(), None));
+    if let Some(parent) = listed {
+        *seen = Some(ScopeListed { name: project.to_string(), parent, since: None });
         return None;
     }
-    let (_, since) = seen.as_mut().filter(|(name, _)| name == project)?;
-    (at - *since.get_or_insert(at) > 5.).then(|| project.to_string())
+    let last = seen.as_mut().filter(|last| last.name == project)?;
+    (at - *last.since.get_or_insert(at) > 5.).then(|| (project.to_string(), last.parent.clone()))
 }
 
 #[test]
 fn a_project_leaves_the_window_only_after_it_was_listed_and_stays_gone() {
     let mut seen = None;
-    assert_eq!(left_the_list(&mut seen, Some("api"), false, 0.), None);
-    assert_eq!(left_the_list(&mut seen, Some("api"), false, 60.), None, "not listed yet");
-    left_the_list(&mut seen, Some("api"), true, 61.);
-    assert_eq!(left_the_list(&mut seen, Some("api"), false, 62.), None);
-    left_the_list(&mut seen, Some("api"), true, 66.);
-    assert_eq!(left_the_list(&mut seen, Some("api"), false, 68.), None, "it came back in between");
-    assert_eq!(left_the_list(&mut seen, Some("web"), false, 90.), None, "another project was chosen");
-    left_the_list(&mut seen, Some("api"), true, 91.);
-    left_the_list(&mut seen, Some("api"), false, 92.);
-    assert_eq!(left_the_list(&mut seen, Some("api"), false, 98.).as_deref(), Some("api"));
+    let (on, off) = (|| Some(None), None);
+    assert_eq!(left_the_list(&mut seen, Some("api"), off.clone(), 0.), None);
+    assert_eq!(left_the_list(&mut seen, Some("api"), off.clone(), 60.), None, "not listed yet");
+    left_the_list(&mut seen, Some("api"), on(), 61.);
+    assert_eq!(left_the_list(&mut seen, Some("api"), off.clone(), 62.), None);
+    left_the_list(&mut seen, Some("api"), on(), 66.);
+    assert_eq!(left_the_list(&mut seen, Some("api"), off.clone(), 68.), None, "it came back in between");
+    assert_eq!(left_the_list(&mut seen, Some("web"), off.clone(), 90.), None, "another project was chosen");
+    left_the_list(&mut seen, Some("api"), on(), 91.);
+    left_the_list(&mut seen, Some("api"), off.clone(), 92.);
+    assert_eq!(left_the_list(&mut seen, Some("api"), off.clone(), 98.), Some(("api".into(), None)));
+    // The list no longer says whose worktree it was.
+    left_the_list(&mut seen, Some("api-fix"), Some(Some("api".into())), 100.);
+    left_the_list(&mut seen, Some("api-fix"), off.clone(), 101.);
+    assert_eq!(left_the_list(&mut seen, Some("api-fix"), off, 107.), Some(("api-fix".into(), Some("api".into()))));
 }
 
 /// Stop was pressed and coop did not answer whether a loop runs.
@@ -4555,19 +4570,19 @@ impl Shell {
         }
     }
 
-    /// Shows all projects when the one in view was moved or deleted while the window was open. Its
-    /// pages would say there is no project yet, beside a list of the others.
+    /// Leaves the project in view when it was moved or deleted while the window was open: a worktree
+    /// for its project, any other for all projects. Its pages would say there is no project yet,
+    /// beside a list of the others.
     fn leave_gone_project(&mut self, cx: &mut Context<Self>) {
         if self.mode != Mode::Live || self.setup.is_some() {
             return;
         }
-        let gone = {
-            let world = self.live.world.lock().unwrap_or_else(|e| e.into_inner());
-            let project = self.scope.project.as_deref();
-            left_the_list(&mut self.scope_listed, project, project.is_some_and(|p| world.project(p).is_some()), now())
-        };
-        if let Some(project) = gone {
-            self.leave_project(&project, None, cx);
+        let listed = |shell: &Self, name: &str| shell.live.world.lock().unwrap_or_else(|e| e.into_inner()).project(name).is_some();
+        let project = self.scope.project.clone();
+        let now_listed = project.as_deref().filter(|p| listed(self, p)).map(|p| self.worktree_parent(p));
+        if let Some((project, parent)) = left_the_list(&mut self.scope_listed, project.as_deref(), now_listed, now()) {
+            let parent = parent.filter(|p| listed(self, p));
+            self.leave_project(&project, parent, cx);
             self.warn(format!("{project} is no longer listed. Its folder was moved or deleted."), cx);
         }
     }
