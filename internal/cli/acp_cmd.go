@@ -64,6 +64,7 @@ func acpHost() acpctl.Host {
 		ExpandLadder:        expandLadder,
 		AccountsFor:         accountsFor,
 		WriteModelsCache:    writeModelsCacheFrom,
+		Timezone:            box.Timezone,
 	}
 }
 

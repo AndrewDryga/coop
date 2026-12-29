@@ -258,7 +258,7 @@ its row:
 |---|---|---|
 | `dockerfile` | The box image's Dockerfile, `.agent/Dockerfile` by default. See [your own image](box.md#your-own-image-agentdockerfile). | none |
 | `compose` | The project services' Compose file, `.agent/compose.yml` by default. | none |
-| `env` | Literal environment defaults for the box. See [box-only environment](box.md#box-only-environment-boxenv). | none |
+| `env` | Literal environment defaults for the box. A `TZ` here replaces the host's timezone. See [box-only environment](box.md#box-only-environment-boxenv). | none |
 | `private` | Checkout folders, such as `node_modules`, that each box keeps in a volume of the checkout's own. See [private folders](box.md#private-folders-boxprivate). | none |
 | `egress` | The network mode. See [which setting wins](#box-and-runtime). | `COOP_EGRESS` |
 | `egress_rules` | What a filtered box may reach after `coop approve`. See [networking](networking.md). | none |

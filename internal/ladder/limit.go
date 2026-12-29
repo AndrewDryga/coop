@@ -159,7 +159,8 @@ func LimitNotice(s string) bool {
 // ParseResetTime reads the "resets <when>" clause of a subscription-limit notice
 // — "resets Jun 18, 8pm (UTC)", Codex's "try again at Sep 15th, 2026 4:32 PM" or a
 // bare "resets 11am" — into an absolute time. A stated year is used as is; otherwise
-// `now` supplies the year (and the date, for a time-only reset). A zero
+// `now` supplies the year (and the date, for a time-only reset). A clause that names no
+// zone is read in now's: the one the box that printed it runs in (box.Timezone). A zero
 // return means "not stated / unrecognized" — the caller then backs off instead.
 func ParseResetTime(output string, now time.Time) time.Time {
 	m := resetsRe.FindStringSubmatch(output)
@@ -167,7 +168,7 @@ func ParseResetTime(output string, now time.Time) time.Time {
 		return time.Time{}
 	}
 	s := strings.TrimSpace(m[1])
-	loc := time.Local
+	loc := now.Location()
 	if tz := tzParenRe.FindStringSubmatch(s); tz != nil {
 		zone := tz[1]
 		switch strings.ToUpper(zone) {

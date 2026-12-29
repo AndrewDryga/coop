@@ -1118,8 +1118,12 @@ box:
 
 Values are literal strings, so quote values that look like numbers. Your
 `~/.config/coop/agents/env` overrides these defaults. Variables that start with `COOP_` are
-reserved for co:op. For an API token your app needs, use [API secrets](secrets.md#api-secrets),
-which keep the real value outside the box.
+reserved for co:op. A box runs in the host's timezone unless `TZ` is set here, such as `TZ: UTC`, or
+in `agents/env`. Loops and editor sessions read a usage limit's reset time in the same zone. Remote
+sessions read a reset time that names no zone in the host's timezone.
+
+For an API token your app needs, use [API secrets](secrets.md#api-secrets), which keep the real
+value outside the box.
 
 ### The box contract
 

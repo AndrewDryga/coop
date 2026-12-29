@@ -4,6 +4,7 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- **Choose the box's timezone.** A `TZ` under `box.env` in `.agent/project.yaml`, or in `agents/env`, now wins over the timezone of your computer. co:op reads a usage limit's reset time in the same timezone. Without a `TZ`, a box still uses your computer's timezone.
 - **Stop at once on services that can never start.** `coop loop` no longer retries a service image reference that cannot name an image, or service settings that Compose cannot read. It stops and says why. It still retries a registry that did not answer.
 - **Take your time at an approval.** A filtered box that waits more than an hour to start, such as at an approval prompt, no longer loses the file it starts its project services from.
 - **Amend or rebase while `coop loop` has a task in progress.** The task now follows your rewritten commit, also when co:op signed it again. It used to be set aside in every later run. A task also follows while its update waits for `coop approve`, and when you keep editing a file you just committed.

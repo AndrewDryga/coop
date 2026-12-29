@@ -1444,7 +1444,7 @@ func TestAssembleArgsHostTimezone(t *testing.T) {
 	}
 }
 
-func TestControllerJobEnvironmentOverridesHostTimezone(t *testing.T) {
+func TestBoxEnvironmentTimezoneWinsOverTheHosts(t *testing.T) {
 	t.Setenv("TZ", "Europe/Kyiv")
 	envFile := filepath.Join(t.TempDir(), "env")
 	if err := os.WriteFile(envFile, []byte("TZ=UTC\n"), 0o600); err != nil {
@@ -1460,8 +1460,55 @@ func TestControllerJobEnvironmentOverridesHostTimezone(t *testing.T) {
 	local := assembleArgs(cfg, true, RunSpec{Image: "i", Repo: "/r"},
 		[]Mount{{Kind: Bind, Source: "/r", Target: "/workspace"}},
 		"/d", "/dd", "/workspace", ttyNone, false, nil, nil, nil, nil, nil, "", envFile)
-	if !containsSeq(local, []string{"-e", "TZ=Europe/Kyiv"}) {
-		t.Fatalf("local box lost its host timezone: %v", local)
+	if !containsSeq(local, []string{"--env-file", envFile}) || slices.ContainsFunc(local, func(arg string) bool { return strings.HasPrefix(arg, "TZ=") }) {
+		t.Fatalf("the box.env timezone was overwritten: %v", local)
+	}
+	if err := os.WriteFile(envFile, []byte("PGHOST=db\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	other := assembleArgs(cfg, true, RunSpec{Image: "i", Repo: "/r"},
+		[]Mount{{Kind: Bind, Source: "/r", Target: "/workspace"}},
+		"/d", "/dd", "/workspace", ttyNone, false, nil, nil, nil, nil, nil, "", envFile)
+	if !containsSeq(other, []string{"-e", "TZ=Europe/Kyiv"}) {
+		t.Fatalf("a box with no TZ of its own lost the host timezone: %v", other)
+	}
+}
+
+// A clock time an agent printed is read in the zone its box ran in: agents/env over box.env, as the
+// box gets them, else the host's. A box without the agent homes gets no agents/env, and an unknown
+// name is UTC in the box.
+func TestTimezoneIsTheOneTheBoxRunsIn(t *testing.T) {
+	repo := t.TempDir()
+	cfg := &config.Config{ConfigDir: t.TempDir(), Homes: true}
+	if got := Timezone(cfg, repo); got != time.Local {
+		t.Fatalf("no TZ set = %v, want the host's", got)
+	}
+	write := func(path, body string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	project := filepath.Join(repo, ".agent", "project.yaml")
+	write(project, "box:\n  env:\n    TZ: Asia/Tokyo\n")
+	if got := Timezone(cfg, repo); got.String() != "Asia/Tokyo" {
+		t.Fatalf("box.env TZ = %v", got)
+	}
+	write(cfg.EnvFile(), "TZ=America/Merida\n")
+	if got := Timezone(cfg, repo); got.String() != "America/Merida" {
+		t.Fatalf("agents/env TZ over box.env = %v", got)
+	}
+	cfg.Homes = false
+	if got := Timezone(cfg, repo); got.String() != "Asia/Tokyo" {
+		t.Fatalf("a box without the agent homes = %v, want box.env's TZ", got)
+	}
+	cfg.Homes = true
+	write(cfg.EnvFile(), "TZ=../../etc/passwd\n")
+	if got := Timezone(cfg, repo); got != time.UTC {
+		t.Fatalf("an unknown zone = %v, want UTC", got)
 	}
 }
 

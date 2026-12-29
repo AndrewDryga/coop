@@ -1363,8 +1363,11 @@ the project:</p>
 </code></pre></div>
 <p>Values are literal strings, so quote values that look like numbers. Your
 <code>~/.config/coop/agents/env</code> overrides these defaults. Variables that start with <code>COOP_</code> are
-reserved for co:op. For an API token your app needs, use <a href="secrets.html#api-secrets">API secrets</a>,
-which keep the real value outside the box.</p>
+reserved for co:op. A box runs in the host&#39;s timezone unless <code>TZ</code> is set here, such as <code>TZ: UTC</code>, or
+in <code>agents/env</code>. Loops and editor sessions read a usage limit&#39;s reset time in the same zone. Remote
+sessions read a reset time that names no zone in the host&#39;s timezone.</p>
+<p>For an API token your app needs, use <a href="secrets.html#api-secrets">API secrets</a>, which keep the real
+value outside the box.</p>
 <h3 id="the-box-contract">The box contract</h3>
 <p>With open or offline networking, an <code>.agent/Dockerfile</code> can start from your own base image.
 A filtered run&#39;s image must be built on co:op&#39;s client image. A box image needs the following:</p>

@@ -400,7 +400,7 @@ func (c *Control) runIterationWithMode(ctx context.Context, repo, img, agent, fo
 	if windowMode == completionWindowReview {
 		output, _ = normalizeAgentReviewOutput(agent, output)
 	}
-	classification = classifyIteration(agent, code, err, diagnostic.String(), streamOutcome, time.Now())
+	classification = classifyIteration(agent, code, err, diagnostic.String(), streamOutcome, time.Now().In(box.Timezone(c.cfg, repo)))
 	// A watchdog kill owns the classification only when the attempt actually died and the
 	// parent was not interrupted: parent cancellation wins and remains "interrupted", and a
 	// provider that finished before a racing fire keeps its real outcome.

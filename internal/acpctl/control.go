@@ -1169,7 +1169,7 @@ func (c *Control) maybeRotate(line []byte) (out []byte, rotated bool) {
 		}
 	}
 	c.mu.Unlock()
-	hint := ladder.ACPErrorLimitHint(h.Error, now, ladder.ACPRateSignals(provider))
+	hint := ladder.ACPErrorLimitHint(h.Error, now.In(c.host.Timezone(c.cfg, c.repo)), ladder.ACPRateSignals(provider))
 	if !hint.Limited || hint.OutputLimited {
 		return nil, false
 	}

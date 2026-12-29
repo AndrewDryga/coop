@@ -237,11 +237,17 @@ func TestParseResetTime(t *testing.T) {
 		{"unknown IANA tz falls back to backoff", base, "resets Jun 18, 8pm (America/Unknown)", time.Time{}},
 		{"IANA path traversal falls back to backoff", base, "resets Jun 18, 8pm (America/../Merida)", time.Time{}},
 		{"try again at am time",
-			base, "try again at 1:26 AM",
+			base.In(time.Local), "try again at 1:26 AM",
 			time.Date(2026, time.June, 17, 1, 26, 0, 0, time.Local)},
 		{"try again at pm time with space",
-			base, "try again at 8:30 PM",
+			base.In(time.Local), "try again at 8:30 PM",
 			time.Date(2026, time.June, 16, 20, 30, 0, 0, time.Local)},
+		{"no zone stated reads in the box's own",
+			base.In(merida), "try again at 8:30 PM",
+			time.Date(2026, time.June, 16, 20, 30, 0, 0, merida)},
+		{"no zone stated, dated, reads in the box's own",
+			base.In(merida), "resets Jun 18, 8pm",
+			time.Date(2026, time.June, 18, 20, 0, 0, 0, merida)},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

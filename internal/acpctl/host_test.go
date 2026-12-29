@@ -5,6 +5,7 @@ import (
 	"reflect"
 	"slices"
 	"testing"
+	"time"
 
 	agents "github.com/AndrewDryga/coop/internal/agent"
 	"github.com/AndrewDryga/coop/internal/config"
@@ -18,6 +19,7 @@ func testHost() Host {
 			return nil, fmt.Errorf("no ladder fixture configured")
 		},
 		WriteModelsCache: func(*config.Config, string, string, []agents.Model) error { return nil },
+		Timezone:         func(*config.Config, string) *time.Location { return time.Local },
 	}
 }
 

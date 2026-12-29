@@ -5219,15 +5219,11 @@ func assembleOptions(cfg *config.Config, initProcess bool, spec RunSpec, mounts 
 		args = append(args, "-i")
 	}
 	// The image's clock is UTC; hand every box the HOST's timezone so agents render
-	// clock times on the user's wall clock. Coop parses that prose back host-local when
-	// scheduling a rate-limit wait ("try again at 4:28 PM"), so a UTC render would land
-	// the wait hours off.
-	if tz := hostTimezone(); tz != "" {
-		jobTimezone := false
-		if spec.ControllerJob {
-			_, jobTimezone = EnvFileValues(envFile)["TZ"]
-		}
-		if !jobTimezone {
+	// clock times on the user's wall clock, unless the project's box.env, agents/env or a
+	// controller job sets TZ. Coop parses that prose back when scheduling a rate-limit
+	// wait ("try again at 4:28 PM"), on the same clock (Timezone).
+	if _, chosen := EnvFileValues(envFile)["TZ"]; !chosen {
+		if tz := hostTimezone(); tz != "" {
 			args = append(args, "-e", "TZ="+tz)
 		}
 	}
@@ -5491,6 +5487,30 @@ func hostTimezone() string {
 		}
 	}
 	return ""
+}
+
+// Timezone is the zone repo's agent boxes run in, to read a clock time one of them printed with no
+// zone: the TZ their env file sets, as prepareBoxEnvFile composes it (agents/env, which only a box
+// with the agent homes gets, over box.env), else the host's. An unknown name is UTC, as in the box.
+func Timezone(cfg *config.Config, repo string) *time.Location {
+	var name string
+	var chosen bool
+	if cfg.Homes {
+		name, chosen = EnvFileValues(cfg.EnvFile())["TZ"]
+	}
+	if !chosen {
+		if p, err := project.Load(repo); err == nil {
+			name, chosen = p.Box.Env["TZ"]
+		}
+	}
+	if !chosen {
+		return time.Local
+	}
+	zone, err := time.LoadLocation(name)
+	if err != nil {
+		return time.UTC
+	}
+	return zone
 }
 
 func writeTempFile(parent, content string) (string, error) {

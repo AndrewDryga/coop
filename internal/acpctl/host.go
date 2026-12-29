@@ -1,6 +1,8 @@
 package acpctl
 
 import (
+	"time"
+
 	agents "github.com/AndrewDryga/coop/internal/agent"
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/preset"
@@ -26,4 +28,7 @@ type Host struct {
 	// WriteModelsCache persists a freshly-observed model list to the per-agent cache `coop models`
 	// reads (internal/cli/modelscache.go). Best-effort — the control ignores its error.
 	WriteModelsCache func(cfg *config.Config, agent, account string, models []agents.Model) error
+	// Timezone is the zone a repo's boxes run in (box.Timezone), to read a rate-limit reset an
+	// adapter printed with no zone.
+	Timezone func(cfg *config.Config, repo string) *time.Location
 }
