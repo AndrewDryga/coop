@@ -1108,7 +1108,7 @@ fn option_row(ix: usize, option: &str, recommended: bool, on: bool) -> gpui::Sta
                 .flex_1()
                 .min_w_0()
                 // Above the option's words, so they keep the row's whole width.
-                .when(recommended, |d| d.child(div().type_sm().line_height(px(theme::LINE_LG)).font_weight(FontWeight::MEDIUM).text_color(theme::cyan()).child("Recommended")))
+                .when(recommended, |d| d.child(div().type_sm().line_height(px(theme::LINE_LG)).font_weight(FontWeight::MEDIUM).text_color(theme::cyan()).child("Recommended"))) // shares the first line with the letter and check mark
                 .child(div().type_md().line_height(px(theme::LINE_LG)).text_color(theme::text()).child(text)), // looser: an option may wrap to two lines
         )
         // Chosen is said by a mark as well as by the row's look.
