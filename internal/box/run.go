@@ -2566,6 +2566,9 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 	if err != nil {
 		return -1, err
 	}
+	if rt.AppleReady() {
+		daemon = appleInstallation(context.Background(), rt)
+	}
 	// Recorded before any service, broker or box of this run can start, and again as the box starts.
 	if err := recordRunDaemon(artifacts.runDir, daemon); err != nil {
 		return -1, err

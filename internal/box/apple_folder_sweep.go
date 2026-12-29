@@ -1,16 +1,20 @@
 package box
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
 	hostruntime "runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
+	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/processidentity"
+	"github.com/AndrewDryga/coop/internal/runtime"
 )
 
 // appleSocketRoot is where Apple Container boxes get their host sockets. A macOS socket path has a
@@ -78,4 +82,57 @@ func reapAppleFolders(root string, judge runJudge, now time.Time) (int, error) {
 		removed++
 	}
 	return removed, errors.Join(errs...)
+}
+
+// ReapAppleRunFolders is ReapOrphanRunfiles for the run folders of Apple Container, which cannot list
+// what its boxes mount. A box carries the same owner as its run's folder, so a folder is in use while a
+// listed box names its owner. The folder must also name this Apple installation: the runfiles root is
+// shared with Docker, whose boxes this listing never shows. A folder with no owner, or a box with none,
+// proves nothing, so then only a reboot since does.
+func ReapAppleRunFolders(ctx context.Context, rt runtime.Runtime, cfg *config.Config, now time.Time) (int, error) {
+	host, _ := thisHost()
+	boot, _ := processidentity.BootTime()
+	return reapAppleRunFolders(ctx, rt, cfg, now, host, boot)
+}
+
+func reapAppleRunFolders(ctx context.Context, rt runtime.Runtime, cfg *config.Config, now time.Time, host string, boot time.Time) (int, error) {
+	root, exists, err := config.ExistingRunfiles(cfg)
+	if err != nil || !exists {
+		return 0, err
+	}
+	// Before the listing, so a run that starts meanwhile is not judged by it.
+	runs, err := filepath.Glob(filepath.Join(root, runDirPrefix+"*"))
+	if err != nil || len(runs) == 0 {
+		return 0, err
+	}
+	boxes, err := rt.ContainerLabels(ctx, LabelKey, LabelBox, LabelHost)
+	if err != nil {
+		return 0, err
+	}
+	unnamed := false
+	owners := map[string]string{} // a box by its owner's process
+	process := func(ref supervisorRef) string { return strconv.Itoa(ref.pid) + ":" + ref.token }
+	for _, box := range boxes {
+		if ref, ok := parseSupervisorLabel(box.Labels[LabelHost]); ok {
+			owners[process(ref)] = box.ID
+		} else {
+			unnamed = true
+		}
+	}
+	judge := runJudge{daemon: appleInstallation(ctx, rt), host: host, boot: boot}
+	inUse := map[string]runtime.MountHolder{}
+	for _, run := range runs {
+		info, err := os.Lstat(run)
+		if err != nil {
+			continue
+		}
+		owner, _, ok := runOwner(run)
+		if box := owners[process(owner)]; ok && box != "" {
+			inUse[run] = runtime.MountHolder{Container: box}
+		} else if rebooted := (runJudge{host: host, boot: boot}); (!ok || unnamed) && !rebooted.runFolderUnused(run, info.ModTime()) {
+			inUse[run] = runtime.MountHolder{}
+		}
+	}
+	removed, _, err := reapOrphanEntries(root, []string{runDirPrefix}, judge, inUse, now)
+	return removed, err
 }

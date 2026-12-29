@@ -2,7 +2,7 @@
 name: box-private-folders
 description: box.private volumes are per checkout, chowned by a root helper, mounted after secret protection plans its mounts, and refused on hidden folders under both backends
 subsystem: box
-sources: [internal/box/reap.go, internal/box/launch_sections.go, internal/box/rebase_checkout.go, internal/box/session_list.go, internal/box/worker_draft.go, internal/applevm/init/main_linux.go, internal/box/apple.go, internal/box/private_folders.go, internal/box/private_folder_review.go, internal/cli/private_folders_approve.go, internal/box/fork_approvals.go, internal/box/gone_checkouts.go, internal/cli/doctor.go, internal/box/run.go, internal/box/mounts.go, internal/box/authority_mounts.go, internal/project/project.go, internal/scaffold/privatefolders.go, internal/forkctl/rm.go, internal/box/private_folders_live_test.go]
+sources: [internal/box/reap.go, internal/box/launch_sections.go, internal/box/apple_folder_sweep.go, internal/box/rebase_checkout.go, internal/box/session_list.go, internal/box/worker_draft.go, internal/applevm/init/main_linux.go, internal/box/apple.go, internal/box/private_folders.go, internal/box/private_folder_review.go, internal/cli/private_folders_approve.go, internal/box/fork_approvals.go, internal/box/gone_checkouts.go, internal/cli/doctor.go, internal/box/run.go, internal/box/mounts.go, internal/box/authority_mounts.go, internal/project/project.go, internal/scaffold/privatefolders.go, internal/forkctl/rm.go, internal/box/private_folders_live_test.go]
 updated: 2026-12-29
 ---
 
@@ -116,7 +116,13 @@ each one (`.<folder>.checkout`, `recordAppleOwner`), where no box can reach it, 
 `ReapGoneAppleCaches` removes a folder on the same 30 days. It trusts a record only when the path gives
 the folder's own name, and keeps a folder a listed box has (`coop.apple.cache`, `coop.private.checkout`).
 
+A killed Apple run's own folder (`coop-run-*`) goes in the daily pass too (`ReapAppleRunFolders`).
+Apple cannot list mounts, so a listed box with the same owner process stands in for them. Docker runs share the
+runfiles root, so an Apple run names its installation in the folder's `daemon` file, and a folder that
+names anything else stays. Personal drafts are rescued first, by the same `reapOrphanEntries`.
+
 ## Changelog
+- 2026-12-29 — the daily pass removes the run folders of killed Apple runs.
 - 2026-12-29 — the daily pass removes Apple caches and private folders of gone checkouts.
 - 2026-12-29 — on Apple Container one box at a time has the shared Cargo and Go downloads.
 - 2026-12-28 — crates that are workspaces of their own, or in none, are listed.

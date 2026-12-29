@@ -448,3 +448,93 @@ func TestReapGoneAppleCaches(t *testing.T) {
 		t.Fatalf("a linked cache root: removed %d, %v", n, err)
 	}
 }
+
+// Nothing removed what a killed Apple Container run left in its run folder. The daily pass does, once
+// the run's process and its box are gone, and keeps the personal drafts in it first, as on Docker.
+func TestAppleSweepRemovesAKilledRunsFolder(t *testing.T) {
+	cfg, root := newRunfiles(t)
+	rt, list := appleListing(t)
+	started := t.TempDir()
+	if _, err := recordDaemonAtStart(t.Context(), rt, started); err != nil {
+		t.Fatal(err)
+	}
+	record, err := os.ReadFile(filepath.Join(started, runDaemonFile))
+	installation := strings.TrimSpace(string(record))
+	if err != nil || installation == "" {
+		t.Fatalf("a run on Apple Container does not name its installation: %q %v", record, err)
+	}
+	gone := goneSupervisorLabel(t, t.TempDir())
+	live := supervisorLabelValue(workspaceScope(t.TempDir()), os.Getpid())
+	const old = 3 * time.Hour
+	outside := t.TempDir()
+	writeCopyFixture(t, filepath.Join(outside, "keep"), "x")
+	add := func(name, owner, daemon string, age time.Duration) string {
+		dir := runFolderBy(t, root, name, owner, true, daemon, age)
+		module := filepath.Join(dir, cachePrivatePrefix+"go-mod-1", "m@v1.0.0")
+		if err := os.MkdirAll(module, 0700); err != nil {
+			t.Fatal(err)
+		}
+		for _, link := range []string{filepath.Join(module, "link"), filepath.Join(dir, "link")} {
+			if err := os.Symlink(outside, link); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.Chmod(module, 0555); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(module, 0700) })
+		draft := filepath.Join(dir, "coop-skills-claude-draft-"+name)
+		if err := os.Mkdir(draft, 0700); err != nil {
+			t.Fatal(err)
+		}
+		writeCopyFixture(t, filepath.Join(draft, "work"), "draft")
+		when := time.Now().Add(-age)
+		if err := os.Chtimes(dir, when, when); err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+	killed := add("coop-run-killed", gone, installation, old)
+	kept := map[string]string{
+		"a run just killed":           add("coop-run-recent", gone, installation, 0),
+		"a live run":                  add("coop-run-live", live, installation, old),
+		"a run of a Docker daemon":    add("coop-run-docker", gone, "daemon-a", old),
+		"a run on an unnamed runtime": add("coop-run-unknown", gone, "", old),
+		"a run that names no owner":   add("coop-run-unnamed", "", installation, old),
+	}
+	linked := filepath.Join(root, "coop-run-linked")
+	if err := os.Symlink(outside, linked); err != nil {
+		t.Fatal(err)
+	}
+	pass := func(when, boxes string, booted time.Time, want int) {
+		t.Helper()
+		if err := os.WriteFile(list, []byte(boxes), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if n, err := reapAppleRunFolders(t.Context(), rt, cfg, time.Now(), localHost(), booted); err != nil || n != want {
+			t.Fatalf("%s: removed %d, %v; want %d", when, n, err, want)
+		}
+	}
+	box := func(owner string) string {
+		return fmt.Sprintf(`[{"id":"left","configuration":{"id":"left","labels":{%q:%q,%q:%q}}}]`, LabelKey, LabelBox, LabelHost, owner)
+	}
+	booted := time.Now().Add(-24 * time.Hour)
+	pass("beside the killed run's box", box(gone), booted, 0)
+	pass("beside a box that names no owner", box(""), booted, 0)
+	pass("after the box ended", "[]", booted, 1)
+	if exists(killed) {
+		t.Error("the killed run's folder stays")
+	}
+	draft := filepath.Join(root, "personal-recovery-coop-skills-claude-draft-coop-run-killed", "draft", "work")
+	if data, err := os.ReadFile(draft); err != nil || string(data) != "draft" {
+		t.Errorf("the draft was lost: %q %v", data, err)
+	}
+	for what, dir := range kept {
+		if !exists(filepath.Join(dir, "env")) {
+			t.Errorf("the pass removed the folder of %s", what)
+		}
+	}
+	if !exists(filepath.Join(outside, "keep")) {
+		t.Error("the pass followed a link out of the run folder")
+	}
+}

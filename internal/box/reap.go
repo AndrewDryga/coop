@@ -339,7 +339,20 @@ func recordDaemonAtStart(ctx context.Context, rt runtime.Runtime, runDir string)
 	if err != nil {
 		machine = runtime.Machine{}
 	}
+	if rt.AppleReady() {
+		return machine, recordRunDaemon(runDir, appleInstallation(ctx, rt))
+	}
 	return machine, recordRunDaemon(runDir, machine.ID)
+}
+
+// appleInstallation is what an Apple Container run's folder names in place of a daemon
+// (ReapAppleRunFolders); "" when the tool cannot say, which keeps the folder.
+func appleInstallation(ctx context.Context, rt runtime.Runtime) string {
+	id, _, err := rt.AppleIdentity(ctx)
+	if err != nil {
+		return ""
+	}
+	return id
 }
 
 // runJudge holds what a pass knows when it judges a run folder: the daemon it pinned and listed
