@@ -261,11 +261,11 @@ func (g *GateCheckout) PublishedSession() (SessionCommits, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.draft == nil || g.draft.record.Session == nil || g.draft.edits == nil {
-		return SessionCommits{}, ErrHostFilesChanged
+		return SessionCommits{}, errNoSavedSession
 	}
 	p, err := g.draft.edits.readPublication()
 	if err != nil || p.Phase != "installed" || p.Staging == nil || !p.tasksFinished() {
-		return SessionCommits{}, errors.Join(err, ErrHostFilesChanged)
+		return SessionCommits{}, causeOr(err, errSavedUpdate)
 	}
 	return p.sessionCommits(g.draft.edits), nil
 }
@@ -372,7 +372,7 @@ func (g *GateCheckout) PublishSession(ctx context.Context) (err error) {
 		return err
 	}
 	if p.Staging == nil || p.Staging.Before != d.record.InitialIndex || p.Base != e.Host || p.OriginalBase != d.record.Base {
-		return ErrHostFilesChanged
+		return errSavedUpdate
 	}
 	if p.Request != "" {
 		return g.requestSessionApproval(ctx, p)

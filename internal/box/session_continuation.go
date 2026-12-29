@@ -38,7 +38,7 @@ func (d *workerDraft) seedSessionSettings(ctx context.Context, repo, dir string)
 	path := filepath.Join(dir, ".git", "config")
 	initial, ok := readBoxGitConfig(dir)
 	if !ok {
-		return ErrHostFilesChanged
+		return errPrivateConfig
 	}
 	tree := hostFileTree{root: dir}
 	seed, err := forkspace.SessionConfig(ctx, host, initial, func(value string) bool {
@@ -90,7 +90,7 @@ func (g *GateCheckout) ContinueSession(ctx context.Context) error {
 	defer g.mu.Unlock()
 	d := g.draft
 	if d == nil || d.record.Session == nil || d.edits == nil || d.record.Owner != [2]string{} {
-		return ErrHostFilesChanged
+		return errNoSavedSession
 	}
 	if err := g.validateLocked(); err != nil {
 		return err
@@ -108,12 +108,12 @@ func (g *GateCheckout) ContinueSession(ctx context.Context) error {
 		return err
 	}
 	if p.Staging == nil || p.Staging.Before != d.record.InitialIndex || p.Base != e.Host {
-		return ErrHostFilesChanged
+		return errSavedUpdate
 	}
 	switch p.Phase {
 	case "declined":
 		if p.Authorized || p.Attempted != 0 {
-			return ErrHostFilesChanged
+			return errSavedUpdate
 		}
 		d.record.DeclinedProposal = p.sessionProposal()
 		if editorKind(d.record.Session.Kind) {
@@ -154,11 +154,11 @@ func (g *GateCheckout) ContinueSession(ctx context.Context) error {
 	if !e.Host.Folder {
 		owner, err = observeLocalBase(ctx, g.dir)
 		if err != nil || owner.Branch != p.Base.Branch || owner.Head != p.Tip {
-			return errors.Join(err, ErrHostFilesChanged)
+			return causeOr(err, errPrivateMoved)
 		}
 		index, err = forkspace.PrivateIndexTree(ctx, g.dir)
 		if err != nil || index != p.Staging.After {
-			return errors.Join(err, ErrHostFilesChanged)
+			return causeOr(err, errPrivateMoved)
 		}
 	}
 	next := d.record
@@ -183,7 +183,7 @@ func (g *GateCheckout) ContinueSession(ctx context.Context) error {
 	}
 	if err != nil || fresh.Host.Head != p.Tip || fresh.Host.Branch != owner.Branch || fresh.Host.Checkout != p.Base.Checkout {
 		fresh.close()
-		return errors.Join(err, ErrHostFilesChanged)
+		return causeOr(err, ErrHostFilesChanged)
 	}
 	if next.Settings != nil {
 		if data, ok := readBoxGitConfig(g.dir); ok {
@@ -243,7 +243,7 @@ func (s SessionCommits) PrepareSigning(old, signed string) error {
 		return nil
 	}
 	if old != s.Tip || !forkspace.ValidObjectID(old) || !forkspace.ValidObjectID(signed) {
-		return ErrHostFilesChanged
+		return errSigningCommit
 	}
 	return config.WriteFileAtomicMode(filepath.Join(s.stage, "signed-"+old), []byte(signed), 0600)
 }
@@ -296,7 +296,7 @@ func refreshModuleSetting(ctx context.Context, e *sourceEdits, paths []localPath
 		}
 		src, ok := readSource(draft, change.Name)
 		if !ok || !src.matches(change.After.Sum, change.After.Mode) {
-			return ErrHostFilesChanged
+			return errPrivateMoved
 		}
 		data, err := setting.Project(ctx, draft.Name(), src.data, func(rel string) bool {
 			key := fsfilter.NormalizeName(rel, e.authority.profile)

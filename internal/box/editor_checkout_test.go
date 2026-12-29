@@ -221,7 +221,7 @@ func TestEditorCheckoutRequiresRetirement(t *testing.T) {
 	if g, err := editor.Stop(context.Background(), nil); err == nil || g != nil {
 		t.Fatal("published with live child")
 	}
-	if _, err := editor.Stop(t.Context(), nil); !errors.Is(err, ErrHostFilesChanged) {
+	if _, err := editor.Stop(t.Context(), nil); !errors.Is(err, errCheckoutStopped) {
 		t.Fatal("stopped twice")
 	}
 }

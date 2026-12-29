@@ -52,3 +52,47 @@ func TestCheckoutBlockNamesTheKnownReason(t *testing.T) {
 		}
 	}
 }
+
+// A mismatch in co:op's own records or in the private checkout must not tell
+// the person that the project's files changed.
+func TestCheckoutMismatchIsNoFileChange(t *testing.T) {
+	cfg, rt, spec := editorFixture(t)
+	ctx := t.Context()
+	unknown := func(what string, err error) {
+		t.Helper()
+		if err == nil || CheckoutBlockOf(err) != CheckoutBlockUnknown {
+			t.Errorf("%s: block %v for %v", what, CheckoutBlockOf(err), err)
+		}
+	}
+	e, err := OpenEditorCheckout(cfg, rt, spec, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	work, key := e.Workspace(), e.Key()
+	putHostFile(t, work, "source", "published", 0644)
+	localFixtureGit(t, work, "commit", "-qm", "work", "--only", "source")
+	g, err := e.Stop(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = e.Stop(ctx, nil)
+	unknown("stopped twice", err)
+	_, err = e.PolicyChanged(ctx)
+	unknown("checked after the stop", err)
+	if err := g.PublishSession(ctx); err != nil {
+		t.Fatal(err)
+	}
+	_, err = g.EditorReviewID()
+	unknown("no review", err)
+	if err := g.Close(); err != nil {
+		t.Fatal(err)
+	}
+	other := spec
+	other.ActivityKind = forkspace.ExecutionForkACP
+	_, err = OpenEditorCheckout(cfg, rt, other, key)
+	unknown("another kind of session", err)
+	// A commit no session command made leaves the checkout past its update.
+	localFixtureGit(t, work, "commit", "-qm", "later", "--allow-empty")
+	_, err = OpenEditorCheckout(cfg, rt, spec, key)
+	unknown("the private branch moved", err)
+}

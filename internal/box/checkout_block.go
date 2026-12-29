@@ -29,6 +29,28 @@ var (
 	errProjectBranch = errors.New("the project is on another branch than this session")
 )
 
+// These are about co:op's own records and the private checkout. No project
+// file changed, so none of them is ErrHostFilesChanged.
+var (
+	errNoEditorSession = errors.New("this is not an editor session with a private checkout")
+	errOtherSession    = errors.New("the saved private checkout belongs to another session")
+	errCheckoutStopped = errors.New("the private checkout is already stopped")
+	errNoSavedSession  = errors.New("the private checkout has no saved session")
+	errSavedUpdate     = errors.New("the saved session update does not match its private checkout")
+	errPrivateMoved    = errors.New("the private checkout changed after its saved update")
+	errPrivateConfig   = errors.New("the session Git config could not be read")
+	errNoReview        = errors.New("the saved session update has no review")
+	errSigningCommit   = errors.New("the signed commit does not replace the session's commit")
+)
+
+// causeOr is err, or the mismatch when nothing failed.
+func causeOr(err, mismatch error) error {
+	if err != nil {
+		return err
+	}
+	return mismatch
+}
+
 // CheckoutBlockOf names the reason err holds. ErrHostFilesChanged comes last, since it is also
 // joined to the errors that say more.
 func CheckoutBlockOf(err error) CheckoutBlock {

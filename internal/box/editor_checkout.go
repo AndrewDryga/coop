@@ -33,14 +33,14 @@ type EditorCheckout struct {
 // Only after verifying the old generation is idle may its owner change.
 func OpenEditorCheckout(cfg *config.Config, rt runtime.Runtime, spec RunSpec, key string) (owner *EditorCheckout, result error) {
 	if !editorKind(spec.ActivityKind) || spec.ActivitySession == "" || spec.Ctx == nil {
-		return nil, ErrHostFilesChanged
+		return nil, errNoEditorSession
 	}
 	active := spec.ActivitySession
 	var checkpoint SessionCheckpoint
 	if key != "" {
 		saved, prior, err := readSavedSession(spec.Repo, key)
 		if err != nil || prior.Kind != spec.ActivityKind {
-			return nil, errors.Join(err, ErrHostFilesChanged)
+			return nil, causeOr(err, errOtherSession)
 		}
 		checkpoint, spec.ActivitySession = saved, prior.Session
 	}
@@ -130,7 +130,7 @@ func (e *EditorCheckout) Lend() (*os.File, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.stop == nil {
-		return nil, ErrHostFilesChanged
+		return nil, errCheckoutStopped
 	}
 	if s := e.g.worker.session; s.Fork.Project != "" {
 		release, err := s.lockWorkspace(e.g.parent)
@@ -155,7 +155,7 @@ func (e *EditorCheckout) Stop(ctx context.Context, cleanup error) (*GateCheckout
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.stop == nil {
-		return nil, ErrHostFilesChanged
+		return nil, errCheckoutStopped
 	}
 	g := e.g
 	stopCancel := context.AfterFunc(ctx, e.cancel)
@@ -180,11 +180,11 @@ func (e *EditorCheckout) Stop(ctx context.Context, cleanup error) (*GateCheckout
 // keep it open until after closing its child checkout.
 func AttachEditorCheckout(cfg *config.Config, rt runtime.Runtime, spec RunSpec, key string, lease *os.File) (*GateCheckout, RunSpec, error) {
 	if !editorKind(spec.ActivityKind) || spec.ActivitySession == "" || spec.PolicyRepo != "" || lease == nil || spec.Ctx == nil {
-		return nil, RunSpec{}, ErrHostFilesChanged
+		return nil, RunSpec{}, errNoEditorSession
 	}
 	saved, s, err := readSavedSession(spec.Repo, key)
 	if err != nil || s.Kind != spec.ActivityKind || s.Session != spec.ActivitySession {
-		return nil, RunSpec{}, errors.Join(err, ErrHostFilesChanged)
+		return nil, RunSpec{}, causeOr(err, errOtherSession)
 	}
 	worker := workerAssignment{session: s, localQueues: s.Queues, editorLease: lease}
 	g, run, err := newWorkerCheckout(cfg, spec, saved.Base, "", &workerRequest{worker, rt, saved.Name}, forkspace.Identity{}, false)
@@ -301,7 +301,7 @@ func (edits *sourceEdits) editorVersion(ctx context.Context) (string, bool) {
 func (g *GateCheckout) EditorReviewID() (string, error) {
 	p, err := g.draft.edits.readPublication()
 	if err != nil || p.Request == "" {
-		return "", errors.Join(err, ErrHostFilesChanged)
+		return "", causeOr(err, errNoReview)
 	}
 	return p.Request, nil
 }
@@ -327,7 +327,7 @@ func (e *EditorCheckout) PolicyChanged(ctx context.Context) (bool, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.stop == nil {
-		return false, ErrHostFilesChanged
+		return false, errCheckoutStopped
 	}
 	edits := e.g.draft.edits
 	snap, err := captureSourceSnapshot(ctx, e.g.parent, edits.authority.profile, edits.views...)

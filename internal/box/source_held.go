@@ -85,7 +85,7 @@ func (e *EditorCheckout) HeldFiles() ([]HeldFile, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.stop == nil {
-		return nil, ErrHostFilesChanged
+		return nil, errCheckoutStopped
 	}
 	held := &e.g.draft.edits.held
 	held.mu.Lock()
