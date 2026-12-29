@@ -421,14 +421,12 @@ print('guarded box works')`}})
 		t.Fatalf("no workload proof: %s", output.String())
 	}
 	t.Log(output.String())
-	if os.Getenv("COOP_RUNTIME") == "container" {
-		t.Run("read during host saves", checkAppleHostSaves)
-	}
+	t.Run("read during host saves", checkGuestHostSaves)
 }
 
 // Exercise the actual private checkout exchange. A successful final read alone
 // misses a stale cached file that was unreadable for most of the preceding second.
-func checkAppleHostSaves(t *testing.T) {
+func checkGuestHostSaves(t *testing.T) {
 	host, work, stage, _ := sourcePair(t)
 	edits := seedSourcePair(t, host, work, stage)
 	names := []string{"owner", "shared"}

@@ -897,8 +897,7 @@ type sourceChanges struct {
 // Reconcile a set of independent editor saves. A checkout or staging
 // transition is handled separately, as one operation. Names are hints,
 // never authority to publish a protected input.
-func (e *sourceEdits) reconcileAt(ctx context.Context, names []string, observed [2]string) (sourceChanges, error) {
-	var result sourceChanges
+func (e *sourceEdits) reconcileAt(ctx context.Context, names []string, observed [2]string) (result sourceChanges, err error) {
 	if len(names) == 0 {
 		return result, nil
 	}
@@ -922,6 +921,16 @@ func (e *sourceEdits) reconcileAt(ctx context.Context, names []string, observed 
 	now, err := sourceRules(s, e.private)
 	if err != nil {
 		return result, err
+	}
+	var guest *guestReplacements
+	if runtime.GOOS == "darwin" {
+		guest = &guestReplacements{}
+		defer func() {
+			guest.finish(e.stage)
+			if guest.err != nil {
+				err = errors.Join(err, guest.err)
+			}
+		}()
 	}
 	next := maps.Clone(e.Common)
 	outside, received := maps.Clone(e.Outside), cloneReceived(e.Received)
@@ -1025,7 +1034,7 @@ func (e *sourceEdits) reconcileAt(ctx context.Context, names []string, observed 
 			// Keep the old common version until both exchanges finish.
 			// A second save can still come from either original buffer.
 			if !merged.matches(b.sha256, b.mode) {
-				err := e.transferContent(ctx, 1, name, a, b, merged, nil, func(ctx context.Context) bool { return e.matchesGit(ctx, observed) })
+				err := e.transferContent(ctx, 1, name, a, b, merged, nil, guest, func(ctx context.Context) bool { return e.matchesGit(ctx, observed) })
 				if err == errHostFileSuperseded || errors.Is(err, ErrHostFilesChanged) {
 					result.Conflicts = append(result.Conflicts, name)
 					continue
@@ -1042,7 +1051,7 @@ func (e *sourceEdits) reconcileAt(ctx context.Context, names []string, observed 
 			names = append(names, name)
 			continue
 		}
-		err := e.transfer(ctx, dst, name, from, to, nil, func(ctx context.Context) bool { return e.matchesGit(ctx, observed) })
+		err := e.transferContent(ctx, dst, name, from, to, from, nil, guest, func(ctx context.Context) bool { return e.matchesGit(ctx, observed) })
 		if errors.Is(err, ErrHostFilesChanged) {
 			result.Conflicts = append(result.Conflicts, name)
 			continue
@@ -1173,12 +1182,12 @@ func (e *sourceEdits) saveVersions(next map[string]sourceVersion, outside map[st
 var errSourceTransition = errors.New("the checkout changed during a live edit")
 
 func (e *sourceEdits) transfer(ctx context.Context, dst int, name string, from, to hostFileState, parents hostFileParents, valid func(context.Context) bool) error {
-	return e.transferContent(ctx, dst, name, from, to, from, parents, valid)
+	return e.transferContent(ctx, dst, name, from, to, from, parents, nil, valid)
 }
 
 // The source and destination must still be the files we read, even when
 // a clean editor merge supplies new bytes for the private copy.
-func (e *sourceEdits) transferContent(ctx context.Context, dst int, name string, from, to, content hostFileState, parents hostFileParents, valid func(context.Context) bool) error {
+func (e *sourceEdits) transferContent(ctx context.Context, dst int, name string, from, to, content hostFileState, parents hostFileParents, guest *guestReplacements, valid func(context.Context) bool) error {
 	root := e.roots[dst]
 	op := checkParent
 	if parents == nil {
@@ -1291,6 +1300,9 @@ func (e *sourceEdits) transferContent(ctx context.Context, dst int, name string,
 			}
 			return err
 		}}
+	if dst == 1 {
+		install.guest = guest
+	}
 	if from.filled == "" && (e.service != nil || from.stamp.size > maxHostFileBytes) {
 		install.sourceHash = from.sha256
 		install.writeSource = func(file *os.File) error {

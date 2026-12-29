@@ -221,3 +221,31 @@ func TestEditorReplyKeepsOtherChanges(t *testing.T) {
 		t.Fatal("handled a new alias without a full scan")
 	}
 }
+
+func TestGuestReplacementKeepsALateWrite(t *testing.T) {
+	stage := t.TempDir()
+	dir, err := os.Open(stage)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dir.Close()
+	var g guestReplacements
+	for _, name := range []string{"saved", "changed"} {
+		putHostFile(t, stage, name, "old", 0644)
+		file, ok := readSource(dir, name)
+		if !ok {
+			t.Fatal(name)
+		}
+		g.keep(dir, name, file.stamp)
+	}
+	assertSource(t, stage, "saved", "old")
+	putHostFile(t, stage, "changed", "late write", 0644)
+	g.finish(dir)
+	if g.err == nil {
+		t.Fatal("lost a late write to the displaced file")
+	}
+	assertSource(t, stage, "changed", "late write")
+	if _, err := os.Stat(filepath.Join(stage, "saved")); !os.IsNotExist(err) {
+		t.Fatalf("old copy left behind: %v", err)
+	}
+}

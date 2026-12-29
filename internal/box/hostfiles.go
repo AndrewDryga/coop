@@ -1831,6 +1831,7 @@ var errHostFileSuperseded = errors.New("the file was saved again immediately aft
 var errHostFileAliased = errors.New("the new file got a second name while it was written, so it was removed")
 
 type hostFileInstall struct {
+	guest        *guestReplacements
 	writeSource  func(*os.File) error
 	sourceHash   string
 	expected     string
@@ -1966,7 +1967,7 @@ func replaceFileAt(root, stage *os.File, staging *hostFileStaging, rel string, d
 		return err == nil && bytes.Equal(data, saved) && sameNamedFile(stage, held, fd)
 	}
 	if install.expected != "" {
-		if err := checkDisplaced(stage, held, dir, name, install.expected, install.expectedMode); err != nil {
+		if err := checkDisplaced(stage, held, dir, name, install.expected, install.expectedMode, install.guest); err != nil {
 			if sameNamedFile(dir, name, fd) {
 				removed, cleanup := holdAndRemove(stage, dir, rel, ours)
 				err = errors.Join(err, cleanup)
