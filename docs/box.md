@@ -102,8 +102,9 @@ Two common tools need an entry when Git ignores their folder:
 
 `coop init` lists them in the file it writes for a project with a `Cargo.toml`, or with a
 `pyproject.toml`, `requirements.txt`, `setup.py` or `Pipfile`, at its root. When the root has none,
-it lists the folder beside the topmost ones below it, such as `api/target`. A crate that a Cargo
-workspace excludes gets its own entry. For a file that exists, `coop init` and `coop doctor` show
+it lists the folder beside the topmost ones below it, such as `api/target`. A crate with a
+`target` folder of its own, such as one the Cargo workspace excludes or one with its own
+`[workspace]` table, gets its own entry. For a file that exists, `coop init` and `coop doctor` show
 the line to add.
 
 `coop init` doesn't list a folder that Git tracks files in. The box would see those files as deleted,

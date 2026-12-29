@@ -37,9 +37,13 @@ func TestInitListsBuildFoldersAsPrivate(t *testing.T) {
 		"a linked folder":            {map[string]string{"Cargo.toml": "", "target": "->/tmp"}, nil},
 		"a file in its place":        {map[string]string{"Cargo.toml": "", "target": "x"}, nil},
 		"below the root":             {map[string]string{"package.json": "", "api/Cargo.toml": "", "ml/jobs/pyproject.toml": ""}, []string{"ml/jobs/.venv", "api/target"}},
-		"a workspace below the root": {map[string]string{"api/Cargo.toml": "", "api/crates/core/Cargo.toml": "", "worker/Cargo.toml": ""}, []string{"api/target", "worker/target"}},
-		"a member of the root":       {map[string]string{"Cargo.toml": "", "api/Cargo.toml": ""}, []string{"target"}},
-		"a crate the root leaves out": {map[string]string{"Cargo.toml": "[workspace]\nmembers = [\"crates/*\"]\nexclude = [\"./fuzz/\", \"tools\"]\n", "fuzz/Cargo.toml": "", "fuzz/sub/Cargo.toml": "", "crates/a/Cargo.toml": "", "tools/gen/Cargo.toml": "", "tools2/Cargo.toml": ""},
+		"a workspace below the root": {map[string]string{"api/Cargo.toml": "[workspace]\n", "api/crates/core/Cargo.toml": "", "worker/Cargo.toml": ""}, []string{"api/target", "worker/target"}},
+		"a member of the root":       {map[string]string{"Cargo.toml": "[workspace]\n", "api/Cargo.toml": ""}, []string{"target"}},
+		"a crate below a plain one":  {map[string]string{"Cargo.toml": "[package]\nname = \"x\"\n", "api/Cargo.toml": "", "api/fuzz/Cargo.toml": ""}, []string{"target", "api/target", "api/fuzz/target"}},
+		"a workspace in a workspace": {map[string]string{"Cargo.toml": "[workspace]\n", "fuzz/Cargo.toml": "[package]\nname = \"fuzz\"\n[workspace]\n", "fuzz/sub/Cargo.toml": ""}, []string{"target", "fuzz/target"}},
+		"a member below a plain one": {map[string]string{"Cargo.toml": "[workspace]\nmembers = [\"a/b\"]\n", "a/Cargo.toml": "", "a/b/Cargo.toml": ""}, []string{"target"}},
+		"the root names itself":      {map[string]string{"Cargo.toml": "[workspace]\nmembers = [\".\"]\nexclude = [\"api\"]\n", "api/Cargo.toml": ""}, []string{"target"}},
+		"a crate the root leaves out": {map[string]string{"Cargo.toml": "[workspace]\nmembers = [\"crates/*\"]\nexclude = [\"./fuzz/\", \"tools\"]\n", "fuzz/Cargo.toml": "[workspace]\n", "fuzz/sub/Cargo.toml": "", "crates/a/Cargo.toml": "", "tools/gen/Cargo.toml": "", "tools2/Cargo.toml": ""},
 			[]string{"target", "fuzz/target", "tools/gen/target"}},
 		"a member in a left out folder": {map[string]string{"Cargo.toml": "[workspace]\nmembers = [\"tools/a\", \"tools/*\"]\nexclude = [\"tools\"]\n", "tools/a/Cargo.toml": "", "tools/b/Cargo.toml": ""},
 			[]string{"target", "tools/b/target"}},
@@ -50,11 +54,18 @@ func TestInitListsBuildFoldersAsPrivate(t *testing.T) {
 		"a test's sample project":     {map[string]string{"testdata/a/Cargo.toml": "", "api/fixtures/setup.py": ""}, nil},
 		"a name YAML would misread":   {map[string]string{"a, b/Cargo.toml": "", "-x/setup.py": ""}, nil},
 		"more than the file takes":    {manyCrates(project.MaxPrivateFolders + 1), nil},
+		"too many below one":          {map[string]string{"ml/setup.py": "", "api/Cargo.toml": "", "api/*/Cargo.toml": ""}, []string{"ml/.venv", "api/target"}},
 		"as many as the file takes":   {manyCrates(2), []string{"crate00/target", "crate01/target"}},
 		"hidden by .coopignore":       {map[string]string{"Cargo.toml": "", ".coopignore": "target/\n"}, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			repo := t.TempDir()
+			if _, ok := tc.files["api/*/Cargo.toml"]; ok { // more crates than the file takes
+				delete(tc.files, "api/*/Cargo.toml")
+				for rel := range manyCrates(project.MaxPrivateFolders) {
+					tc.files["api/"+rel] = ""
+				}
+			}
 			for rel, body := range tc.files {
 				path := filepath.Join(repo, rel)
 				err := os.MkdirAll(filepath.Dir(path), 0o755)

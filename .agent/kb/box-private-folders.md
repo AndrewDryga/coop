@@ -68,9 +68,11 @@ A new project.yaml lists the build folders its languages need private (`buildFol
 internal/scaffold/privatefolders.go): Cargo hard-links what it builds, and the sync refuses a file
 with a second link, and a box cannot create Python's `.venv` when Git ignores it. A language with no
 manifest at the root is looked for below it (`languageRoots`): only the topmost folder that has one, never
-one in `testdata` or `fixtures`, and none at all when the list would pass `project.MaxPrivateFolders`.
-A crate that the workspace above it excludes builds in its own folder, so it counts as one more
-(`cargoExcludes`, Cargo's own rule). Of two names that differ only by letter case the first is listed
+one in `testdata` or `fixtures`, and only the ones at the root when the list would pass
+`project.MaxPrivateFolders`. For Rust, Cargo's own rule decides instead (`cargoRoots`): a crate with a
+`[workspace]` table, one the workspace above it excludes, and one with no workspace above it each build
+in their own folder, and a plain `[package]` manifest above changes nothing. When those are too many,
+only the topmost crates are listed. Of two names that differ only by letter case the first is listed
 (`overlap`): `NormalizePrivate` refuses both together. Setup never edits an
 existing file for this, so `coop init` and `coop doctor` show the line to add. A folder
 `preparePrivateFolder` would refuse is never listed, nor one Git tracks files in: the box would see them
@@ -96,6 +98,7 @@ Keep the other children of an ignored parent hidden, including when one
 private folder is shared again.
 
 ## Changelog
+- 2026-12-28 — crates that are workspaces of their own, or in none, are listed.
 - 2026-12-28 — crates a workspace excludes are listed; names that differ only by letter case are not.
 - 2026-12-28 — `coop init` and `coop doctor` look below the root for a Cargo or Python project.
 - 2026-12-28 — `coop init` lists Cargo's `target` and Python's `.venv` in the project.yaml it writes.

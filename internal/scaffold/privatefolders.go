@@ -51,10 +51,9 @@ func marksBuildFolder(name string) bool {
 var plainFolder = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]*(/[A-Za-z0-9_][A-Za-z0-9._-]*)*$`)
 
 // languageRoots are the folders of repo where lang's tools write, "" for the root: each folder with one
-// of the markers, unless a folder above it has one too. A Cargo workspace and most Python projects
-// build at the top one, for their members too; Cargo builds a crate the workspace excludes in the
-// crate's own folder. manifests are repo-relative.
-func languageRoots(repo, lang string, manifests []string) []string {
+// of the markers, unless a folder above it builds it too. Most Python projects build at the top one;
+// cargoRoots decides for Cargo, unless only the topmost crates are asked for. manifests are repo-relative.
+func languageRoots(repo, lang string, manifests []string, topmost bool) []string {
 	markers := languageMarkers(lang)
 	var dirs, roots []string
 	if slices.ContainsFunc(markers, func(name string) bool { return regularFile(repo, name) }) {
@@ -69,21 +68,12 @@ func languageRoots(repo, lang string, manifests []string) []string {
 		}
 	}
 	slices.Sort(dirs) // a folder comes before the ones inside it
-	excludes := map[string]func(string) bool{}
-	for _, dir := range slices.Compact(dirs) {
-		inside := slices.ContainsFunc(roots, func(root string) bool {
-			rel, below := dir, true
-			if root != "" {
-				rel, below = strings.CutPrefix(dir, root+"/")
-			}
-			if !below || lang != "rust" {
-				return below
-			}
-			if excludes[root] == nil {
-				excludes[root] = cargoExcludes(repo, root)
-			}
-			return !excludes[root](rel)
-		})
+	dirs = slices.Compact(dirs)
+	if lang == "rust" {
+		dirs = cargoRoots(repo, dirs)
+	}
+	for _, dir := range dirs {
+		inside := (lang != "rust" || topmost) && slices.ContainsFunc(roots, func(root string) bool { return root == "" || strings.HasPrefix(dir, root+"/") })
 		// A test's sample project is input, and one repository can hold hundreds.
 		sample := slices.ContainsFunc(strings.Split(dir, "/"), func(name string) bool { return name == "testdata" || name == "fixtures" })
 		if !inside && !sample && (dir == "" || plainFolder.MatchString(dir)) {
@@ -93,36 +83,69 @@ func languageRoots(repo, lang string, manifests []string) []string {
 	return roots
 }
 
-// cargoExcludes reports, as Cargo decides it, whether the workspace in the folder root of repo leaves
-// out the crate in the folder rel below it: exclude names the crate's folder or one above it, and
-// members does not name one as it is written, with no pattern.
-func cargoExcludes(repo, root string) func(rel string) bool {
-	var manifest struct {
-		Workspace struct {
-			Members []string `toml:"members"`
-			Exclude []string `toml:"exclude"`
-		} `toml:"workspace"`
+// cargoRoots are the ones of crates, folders of repo with a Cargo.toml, that Cargo builds in the
+// crate's own target folder. A crate with a [workspace] table is a workspace of its own. Any other is
+// built in the nearest workspace above it that does not exclude it, or on its own when there is none:
+// a Cargo.toml above it with no [workspace] changes nothing.
+func cargoRoots(repo string, crates []string) []string {
+	root, err := os.OpenRoot(repo)
+	if err != nil {
+		return nil
 	}
-	if dir, err := os.OpenRoot(repo); err == nil {
-		defer dir.Close()
-		name := path.Join(root, "Cargo.toml")
-		if data, err := readRegular(dir, name, name); err != nil || toml.Unmarshal(data, &manifest) != nil {
-			manifest.Workspace.Exclude = nil // Cargo cannot build this workspace either
-		}
+	defer root.Close()
+	manifests := map[string]cargoManifest{}
+	for _, crate := range crates {
+		manifests[crate] = readCargoManifest(root, crate)
 	}
-	names := func(list []string) func(rel string) bool {
-		named := map[string]bool{}
-		for _, name := range list {
-			named[path.Clean(name)] = true
+	return slices.DeleteFunc(slices.Clone(crates), func(crate string) bool {
+		if manifests[crate].Workspace != nil {
+			return false
 		}
-		return func(rel string) bool {
-			for ; rel != "." && !named[rel]; rel = path.Dir(rel) {
+		for above := crate; above != ""; {
+			if above = path.Dir(above); above == "." {
+				above = ""
 			}
-			return named[rel]
+			if m, ok := manifests[above]; ok && m.takes(strings.TrimPrefix(strings.TrimPrefix(crate, above), "/")) {
+				return true
+			}
 		}
+		return false
+	})
+}
+
+// cargoManifest is what a Cargo.toml says about its workspace. broken is one that cannot be read, which
+// stops Cargo in every folder below it too.
+type cargoManifest struct {
+	Workspace *struct {
+		Members []string `toml:"members"`
+		Exclude []string `toml:"exclude"`
+	} `toml:"workspace"`
+	broken bool
+}
+
+func readCargoManifest(root *os.Root, crate string) cargoManifest {
+	var m cargoManifest
+	name := path.Join(crate, "Cargo.toml")
+	if data, err := readRegular(root, name, name); err != nil || toml.Unmarshal(data, &m) != nil {
+		return cargoManifest{broken: true}
 	}
-	excluded, member := names(manifest.Workspace.Exclude), names(manifest.Workspace.Members)
-	return func(rel string) bool { return excluded(rel) && !member(rel) }
+	return m
+}
+
+// takes reports, as Cargo decides it, whether the crate in the folder rel below this manifest is built
+// in its workspace, or in none because it is broken. A workspace leaves out a crate when exclude names
+// the crate's folder or one above it, and members does not name one as it is written, with no pattern.
+func (m cargoManifest) takes(rel string) bool {
+	if m.Workspace == nil {
+		return m.broken
+	}
+	named := func(list []string) bool {
+		return slices.ContainsFunc(list, func(name string) bool {
+			name = path.Clean(name)
+			return name == "." || rel == name || strings.HasPrefix(rel, name+"/")
+		})
+	}
+	return !named(m.Workspace.Exclude) || named(m.Workspace.Members)
 }
 
 // overlap reports whether two box.private folders are the same one, or one is inside the other.
@@ -143,12 +166,25 @@ func privateFolderCandidates(repo string) []string {
 	return buildFoldersOf(repo, folders.Manifests)
 }
 
-// buildFoldersOf is privateFolderCandidates for manifests as SurveyFolders finds them.
+// buildFoldersOf is privateFolderCandidates for manifests as SurveyFolders finds them. Many crates can
+// each build on their own below one that uses them, so when those are too many the topmost are tried.
 func buildFoldersOf(repo string, manifests []string) []string {
-	var out, atRoot []string
+	out, _ := listBuildFolders(repo, manifests, false)
+	if len(out) <= project.MaxPrivateFolders {
+		return out
+	}
+	out, atRoot := listBuildFolders(repo, manifests, true)
+	if len(out) <= project.MaxPrivateFolders {
+		return out
+	}
+	return atRoot
+}
+
+// listBuildFolders is every build folder, or one more than project.yaml takes, and the ones at the root.
+func listBuildFolders(repo string, manifests []string, topmost bool) (out, atRoot []string) {
 	hidden := shadowpath.NewDecider(repo)
 	for _, folder := range buildFolders {
-		for _, dir := range languageRoots(repo, folder.lang, manifests) {
+		for _, dir := range languageRoots(repo, folder.lang, manifests, topmost) {
 			if dir != "" && len(out) > project.MaxPrivateFolders {
 				continue // only the ones at the root are listed now
 			}
@@ -169,10 +205,7 @@ func buildFoldersOf(repo string, manifests []string) []string {
 			}
 		}
 	}
-	if len(out) > project.MaxPrivateFolders {
-		return atRoot
-	}
-	return out
+	return out, atRoot
 }
 
 // neededPrivateFolders splits the candidates into the ones setup lists and the ones Git tracks files
