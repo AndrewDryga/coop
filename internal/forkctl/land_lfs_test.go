@@ -37,12 +37,15 @@ func installLFSFilterIn(t *testing.T, repo, scope string) {
 	t.Helper()
 	dir := t.TempDir()
 	clean := `#!/bin/sh
+set -e
 f=$(mktemp); trap 'rm -f "$f"' EXIT; cat >"$f"
 if head -c 256 "$f" | grep -q '^version '; then cat "$f"; exit; fi
-sum=$( (sha256sum "$f" 2>/dev/null || shasum -a 256 "$f") | cut -d' ' -f1)
+pointer=$(git-lfs pointer --file="$f" 2>/dev/null)
+sum=$(printf '%s\n' "$pointer" | sed -n 's/^oid sha256://p')
+test -n "$sum"
 store=$(git rev-parse --git-dir)/lfs/objects/$(echo "$sum" | cut -c1-2)/$(echo "$sum" | cut -c3-4)
 mkdir -p "$store"; cp "$f" "$store/$sum"
-printf 'version https://git-lfs.github.com/spec/v1\noid sha256:%s\nsize %d\n' "$sum" "$(wc -c <"$f")"
+printf '%s\n' "$pointer"
 `
 	smudge := "#!/bin/sh\n[ -n \"$GIT_LFS_SKIP_SMUDGE\" ] || { echo 'no such object' >&2; exit 2; }\nexec cat\n"
 	for name, script := range map[string]string{"clean": clean, "smudge": smudge} {
