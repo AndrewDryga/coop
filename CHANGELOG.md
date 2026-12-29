@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+<!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
+
 ## 20.2.0
 
 - **Reach a secret's value with Tab in the Mac app.** Tab went past the value field of a secret, a server's token, an account's API key and a sign-in code. It now stops there.
