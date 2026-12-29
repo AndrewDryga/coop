@@ -4,7 +4,7 @@ description: project configuration requests access; one host approval grants it,
 scope: security
 sources: [internal/cli/net_approve.go, internal/cli/fork_cmd.go, internal/forkctl/merge.go, internal/box/run.go, internal/box/network_approval.go, internal/networkstate/approval_review.go, internal/networkstate/admission.go, internal/box/filtered_services.go, internal/box/serviceapproval.go, internal/box/serviceimages.go, internal/box/composecheck.go, internal/cli/acp_refresh.go, internal/sessionsvc/review_scan.go, internal/hostsurface/hostsurface.go]
 check: none
-updated: 2026-11-04
+updated: 2026-12-29
 ---
 
 # Approve added access, not ordinary development
@@ -34,7 +34,8 @@ bound what CI can do. The controller owns task scope, not this path scanner.
 
 **How to apply:** review actual startup dependencies, volume identity and read/write access, not
 just editable labels. Keep ordinary source/script/image changes, approved writes and project-owned
-storage automatic, except that a service receiving approved secret files or outside volumes
+storage automatic, except that a service receiving approved secret files, folders co:op cannot
+read or outside volumes
 keeps the exact reviewed image ID; see [[filtered-services-share-network-restrictions]]. Unused
 services stay stopped without triggering approval. Preserve the
 explicit restricted project-build boundary in [[restricted-project-builds-are-explicit]]:
@@ -48,6 +49,7 @@ denial from agent-controlled services. A command rename or UI warning is not enf
 
 ## Changelog
 
+- 2026-12-29 — the image-ID exception also covers a service with an approved folder co:op cannot read.
 - 2026-11-04 — the owner agreed `coop approve` may write the service rules a project is missing, since typing
   them decided nothing. It is still one reviewed host decision: terminal only, default no, and it refuses to approve
   anything but the rules and definitions it showed. Swept the other approval writers (`coop approve` itself,

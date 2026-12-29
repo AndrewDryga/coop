@@ -9,7 +9,7 @@ updated: 2026-12-29
 # A session follows the project branch
 
 A session publishes against the commit it was lent at (`sourceEdits.Host`,
-`draftRecord.Base`, `InitialIndex`). When the project branch has another
+`workerDraftRecord.Base`, `InitialIndex`). When the project branch has another
 tip, `followSession` moves the stopped private checkout there first. Then
 the ordinary publication runs unchanged. The rule is
 [[boxes-share-one-folder]].
@@ -236,6 +236,7 @@ session waits up to three seconds (`lockSession`).
 
 ## Changelog
 
+- 2026-12-29 — corrected the name of the draft record.
 - 2026-12-29 — A task close that failed for a passing reason is tried again, and a session goes on after its landed commit was amended away. A retry leaves work alone while anyone holds the task's lease.
 - 2026-12-28 — The draft record names the offered commits, and discarding the checkout removes their refs.
 - 2026-12-28 — Commits that a sharing change leaves behind are offered to the person.

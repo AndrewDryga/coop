@@ -4,14 +4,14 @@ description: require explicit coop approve --case-exposure for mount-fallback fi
 scope: security
 sources: [internal/box/caseapproval.go, internal/box/mounts.go, internal/cli/net_approve.go, internal/cli/services_cmd.go, internal/runtime/docker_objects.go, internal/runtime/docker_lifecycle.go]
 check: "go test ./internal/cli -run 'TestApproveDoesNotRequestCaseExposure|TestApproveExplicitCaseExposure|TestApproveDoesNotInspectMountPolicy|TestMountFallbackRemedyRequiresExplicitCaseApproval'"
-updated: 2026-12-18
+updated: 2026-12-29
 ---
 
 # Remember reviewed case exposure through coop approve
 
 A user who accepts secret-file exposure on a case-insensitive disk can save that decision
 with `coop approve --case-exposure`. Ordinary `coop approve` must neither compute mount
-exposure nor create or rewrite file-access approval. Qualified eBPF runs need no such permission;
+exposure nor create or rewrite a case-exposure approval. Qualified eBPF runs need no such permission;
 the explicit review describes mount fallback only. Do not predict all future launch backends
 from host capability: images and runtime options can also force mount protection. Actual mount
 refusals must direct the explicit command, so accepting fallback remains possible.
@@ -36,6 +36,7 @@ before presenting it as a supported solution.
 They explicitly requested removal of the feature or persistent approval via `coop approve`.
 
 ## Changelog
+- 2026-12-29 — ordinary `coop approve` now asks again about an approved tracked file that changed, so the rule names the case-exposure approval alone.
 - 2026-11-03 — user reported Emisar's approval prompt despite eBPF. Swept approval dispatch,
   agent/service refusal remedies, help/completion, box/configuration/networking docs and KB.
   Made mount exposure an explicit option; retained existing grants and runtime enforcement.

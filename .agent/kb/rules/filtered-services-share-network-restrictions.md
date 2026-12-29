@@ -4,7 +4,7 @@ description: agent-controlled services obey network restrictions while ordinary 
 scope: security
 sources: [internal/box/filtered.go, internal/box/filtered_services.go, internal/box/filtered_launch.go, internal/box/repo.go, internal/box/serviceapproval.go, internal/box/serviceimages.go, internal/networkgateway/controller.go, internal/networkgateway/events.go, internal/networkgateway/guard.go, internal/networkview/records.go, internal/networkreport/report.go]
 check: none
-updated: 2026-12-18
+updated: 2026-12-29
 ---
 
 # Enforce network restrictions for agent-controlled services too
@@ -13,7 +13,7 @@ Service-executed agent code must not provide an unrestricted network path around
 Enforce approved access at runtime before service startup and across restarts/failures. Preserve
 required service connections, live source/script mounts and normal image updates. Do not replace
 network isolation with approval of every edited script or every image update. The narrow exception
-is a service receiving human-approved secret files or outside Docker volumes: its host-data grant
+is a service receiving human-approved secret files, folders co:op cannot read or outside Docker volumes: its host-data grant
 must bind the exact local image ID, while services without that grant retain normal tag behavior.
 
 **Why:** the user explicitly approved "Apply the network restrictions to agent-controlled services
@@ -34,6 +34,7 @@ not expose new credentials or grant extra direct agent-to-service connections.
 
 ## Changelog
 
+- 2026-12-29 — the image pin also covers a service with an approved folder co:op cannot read.
 - 2026-09-23 — the human chose image pinning for elevated host-data grants. Swept Compose start,
   filtered preparation/final start, saved secret/volume approval and ordinary service behavior;
   only approved consumers get an immutable image override. Normal unprivileged image updates remain.

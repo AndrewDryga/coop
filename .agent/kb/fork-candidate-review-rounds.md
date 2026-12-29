@@ -3,7 +3,7 @@ name: fork-candidate-review-rounds
 description: immutable reviewed fork snapshots, the replayable current manifest, fresh candidate-wide signoff, and zero-ahead merge bookkeeping
 subsystem: fork
 sources: [internal/forkctl/candidate_drift.go, internal/tasks/candidate.go, internal/tasks/fork_feedback.go, internal/tasks/candidate_rounds.go, internal/tasks/candidate_rework.go, internal/tasks/projection.go, internal/cli/fork_cmd.go, internal/forkctl/merge.go, internal/forkctl/land.go, internal/loop/prompts.go, internal/loop/rebase.go, internal/box/rebase_checkout.go, internal/forkspace/check_copy.go, internal/tasks/candidate_rebase.go, internal/tasks/candidate_merges.go, internal/forkctl/candidate_merges.go, internal/forkctl/land_check.go, internal/loop/headcause.go, internal/forkctl/status.go, internal/forkctl/isolated_candidate.go, internal/forkctl/isolated_commands.go, internal/cli/fork_loop_report.go, internal/forkspace/gitcommand.go, internal/forkctl/review.go, internal/forkctl/host_rebase.go, internal/tasks/fork_own_base.go, internal/forkctl/own_range.go, internal/forkctl/automatic.go, internal/cli/fork_merge_conflict_test.go]
-updated: 2026-12-27
+updated: 2026-12-29
 ---
 
 A task fork's land authority is one exact candidate ID, HEAD, tree, assignment set and projection
@@ -96,7 +96,9 @@ check-only pass per request and rebased commit per run (`RebaseSpec.CheckOnly`, 
 agent works in a new disposable checkout on each attempt. Keep the original
 fork as the execution and policy identity and mount read-only queue snapshots.
 Copy the working bytes, index and reachable history separately. Omit hidden
-files and their aliases before cloning changes file identities. Only mark
+files and their aliases before cloning changes file identities. Omit too the
+folders co:op cannot read and the files that could be linked into one. Copy a
+hidden file only when a person approved it, with the approved bytes. Only mark
 the deliberately absent tracked files skipped in the private index. The
 normal review status check still sees any file created there. Keep the
 fork's approved private volumes. Exclude both source checkouts from extra
@@ -312,6 +314,7 @@ published candidate with the original task instances. No resume restores
 this consent.
 
 ## Changelog
+- 2026-12-29 — the disposable checkout also leaves out folders co:op cannot read, and carries an approved hidden file as approved.
 - 2026-12-27 — Followed a conflict through private resolution, repeat review,
   changed checkout, interruption and second conflict.
 

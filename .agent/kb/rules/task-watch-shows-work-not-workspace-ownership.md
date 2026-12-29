@@ -2,9 +2,9 @@
 name: task-watch-shows-work-not-workspace-ownership
 description: tasks watch renders task-affecting activity, never an idle workspace reservation by itself
 scope: cli-output
-sources: [internal/tasks/watch.go, internal/tasks/watch_test.go, internal/tasks/snapshot.go, internal/tasks/dir.go, internal/tasks/priority_test.go, internal/tasks/loop_note.go, internal/box/service_launch_wait.go, internal/tasks/owner.go, internal/tasks/session_claim.go, internal/cli/session_tasks.go, internal/tasks/lease.go, internal/forkctl/meta.go, internal/forkspace/gitcommand.go, internal/loop/rotation.go]
+sources: [internal/tasks/ended_claim.go, internal/tasks/watch.go, internal/tasks/watch_test.go, internal/tasks/snapshot.go, internal/tasks/dir.go, internal/tasks/priority_test.go, internal/tasks/loop_note.go, internal/box/service_launch_wait.go, internal/tasks/owner.go, internal/tasks/session_claim.go, internal/cli/session_tasks.go, internal/tasks/lease.go, internal/forkctl/meta.go, internal/forkspace/gitcommand.go, internal/loop/rotation.go]
 check: go test ./internal/tasks -run 'TestReservationOnlyForkIsNotTaskWatchActivity|TestReservedForkWithAssignmentRendersTaskActivity|TestTaskWatchKeepsForkWorkVisibleWithoutAnExecution|TestTaskWatchDropsTheStandaloneBoxInventory|TestTaskWatchHidesTodoClaims|TestTaskWatchOmitsClaimProcessIDs|TestTaskWatchCompactQueueLabels|TestTaskWatchSaysWhatAForkIsDoingWithItsTask|TestTaskWatchListsAForkOnceOnItsTaskRow|TestTaskWatchShowsDecisionsAndTodaysWork|TestTaskWatchCountsAPersonsClaimAsWork|TestTaskWatchBoardMatchesTheApprovedLayout|TestTaskWatchEdgeCaseRows|TestTaskWatchPlacesEveryFactByOneRule|TestTaskWatchCapsTheListsNeverTheWork|TestForkStopReasonReadsTheRecordThenTheLog|TestTaskWatchMultiQueueBoardMatchesTheApprovedLayout|TestTaskWatchNamesEveryRowsQueueOnlyWhenThereAreSeveral|TestTaskWatchShowsAForksMergeOnce|TestTaskWatchNamesTheFullTargetTheWorkerRecorded|TestTaskWatchFillsTheTerminalHeight|TestTaskWatchHeaderShortensInsteadOfBeingCut|TestTaskWatchTitleUsesAvailableTerminalWidth|TestTaskWatchLinksTitles|TestTaskWatchNamesEveryTaskOfAForkTheSameWay|TestTaskWatchShowsAForkLoopsErrorOnItsOwnLines|TestTaskWatchGroupsStoppedTasksByTheirFix|TestTaskWatchLiveFrameFitsTheTerminal|TestTaskWatchRowColors|TestLoopNoteSaysAStopOrAWaitOnlyWhileItIsTrue|TestTheSnapshotReadsTheNoteOfTheLoopThatHeldTheTask|TestTaskWatchSaysWhileATasksBoxWaitsToStartItsServices|TestTaskWatchShowsAForksRecordedLoopFailure|TestASessionClaimNamesTheSessionsTarget|TestTaskWatchListsUpNextInTheOrderTheLoopClaims|TestTheListingAndTheBoardSayWhenATaskCanStart|TestTaskWatchCapsTheForksAndProblemsUnderTheSections|TestTaskWatchMoreLinesNameTheCommandThatListsTheRest'
-updated: 2026-12-28
+updated: 2026-12-29
 ---
 
 # Show work in tasks watch, not idle workspace ownership
@@ -46,6 +46,8 @@ and Stopped are what the header counts as working and stopped.
 TODO rows never show a claim or fork attribution. Watch labels omit process IDs; an active task
 still names its owner and reports when that owner's process has stopped. Keep diagnostic ownership
 in `--json` and retain stored claims: a claim can exist in TODO while claim/release is transitioning.
+The one claim co:op lets go by itself is that of a session whose process provably ended
+(`ReleaseEndedClaims`); it stays while a lease or the session's saved work holds the task.
 
 A queue is named by the folder that holds it: omit the word `queue` and the `.agent` folder
 (`portal/.agent/tasks` reads `portal`, `portal/.agent/tasks-b` reads `portal/tasks-b`). On a board
@@ -77,6 +79,7 @@ and keep standalone fork rows only for lifecycle states that affect task progres
 
 ## Changelog
 
+- 2026-12-29 — `coop tasks` releases the claim of a session whose process ended (`ReleaseEndedClaims`), which the card denied.
 - 2026-12-28 — `QueueState` and `TaskTreeCounts` stopped choosing a task: only tests read their
   choice. `QueueState` is gone and `TaskTreeCounts` returns counts, so the board's order comes from
   `claimOrder` alone.

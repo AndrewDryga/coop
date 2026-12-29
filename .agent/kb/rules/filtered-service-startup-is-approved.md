@@ -4,7 +4,7 @@ description: filtered auto-start runs only reviewed services and dependencies, w
 scope: security
 sources: [internal/box/filtered_services.go, internal/box/filtered.go, internal/box/services.go, internal/box/serviceapproval.go, internal/box/serviceimages.go, internal/box/composecheck.go, internal/box/serviceports.go, internal/networkstate/approval_review.go]
 check: none
-updated: 2026-09-23
+updated: 2026-12-29
 ---
 
 # Start only reviewed services and dependencies in filtered runs
@@ -19,7 +19,7 @@ An empty approved set starts nothing. Scope generated overrides to that set. Do 
 unrelated containers, start unrelated additions, or demand renewed approval just because an
 unrelated service was added. Added startup dependencies or network/data permissions need review,
 never unattended approval. Ordinary code/script/image changes within existing permissions do not,
-except image-ID changes for services with approved secret-file or outside-volume grants; see
+except image-ID changes for services with approved secret-file, unreadable-folder or outside-volume grants; see
 [[filtered-services-share-network-restrictions]].
 
 **Why:** the user approved a fix where `api` and its reviewed database start, but a later-added
@@ -35,6 +35,7 @@ startup. Configuration snapshots do not freeze bind-mounted contents; keep that 
 
 ## Changelog
 
+- 2026-12-29 — the image-ID exception also covers a service with an approved folder co:op cannot read.
 - 2026-09-23 — reconciled ordinary image updates with the human's exact-image decision for
   elevated Compose host-data grants; checked filtered preparation and final start use the same
   pinning path while unprivileged service images retain normal tag behavior.

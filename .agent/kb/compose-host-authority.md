@@ -3,7 +3,7 @@ name: compose-host-authority
 description: sibling Compose execution uses a validated private snapshot and explicit values rather than ambient host imports
 subsystem: box/services
 sources: [internal/box/apple_plan.go, internal/box/apple_services.go, internal/box/fork_service_files.go, internal/box/service_bind_sources.go, internal/cli/fork_cmd.go, internal/box/composecheck.go, internal/box/services.go, internal/box/serviceports.go, internal/box/service_observation.go, internal/box/filtered_services.go, internal/runtime/service_observation.go, internal/runtime/mounts.go, internal/runtime/compose.go, internal/runtime/runtime.go, internal/box/run.go, internal/box/serviceshadow.go, internal/box/serviceapproval.go, internal/box/service_launch_wait.go, internal/box/service_start_locks.go, internal/box/serviceimages.go, internal/box/serviceanchor.go, internal/box/gone_checkout_sweep.go, internal/box/sweep.go, internal/forkspace/execution.go, internal/forkspace/service_lock_sweep.go, internal/box/spellings.go, internal/cli/services_cmd.go]
-updated: 2026-12-28
+updated: 2026-12-29
 ---
 
 Session services carry the checkout root's device and inode in the definition digest.
@@ -49,7 +49,8 @@ Docker pins bind sources. For direct shares, `composeSourceSnapshot` generates a
 `v2_coop-workspace` local volume with driver options `type: none`, `o: bind,rw` and
 the canonical workspace as its device. Compose names it `<project>_v2_coop-workspace`.
 Writable private sources use `private_v2_coop-workspace` and retain the relay's
-physical volume name. Both use `nocopy` and a subpath below the root. New logical names
+physical volume name. Both use `nocopy` and a subpath below the root. An approved
+folder co:op cannot read is always mounted from the workspace volume, never the private one. New logical names
 replace old containers without asking to recreate project data volumes. See
 [upgrade behavior](filesystem-enforcement.md#compose-workspace-subdirectories). The subpath is the declared source's place in the
 workspace by spelling alone (relative to the compose file's folder, against the workspace as spelled or
@@ -193,7 +194,9 @@ directory and alias decoys plus public sibling writeback using synthetic files.
 
 Sidecar binds get the box's secret shadowing (`serviceShadowPlan` → decoys over every hidden
 source). Secret-file exemptions are a human approval of individual read-only files in the exact Compose bytes, relative file
-path, and repository identity (`serviceapproval.go`/`serviceanchor.go`). A public
+path, and repository identity (`serviceapproval.go`/`serviceanchor.go`). The same approval covers a Git-ignored folder
+co:op cannot read that a service's own volume names, read-only or writable, while the name leads to the folder the
+person saw (`folderIdentity`). A public
 `.coop-service-approval` marker is validated against a private hard link in host state, so copying
 the marker or Compose file to another checkout does not copy authority. Old content-only approvals
 fail closed. `coop up` at a TTY asks; box auto-up never asks, it warns through `ui.Warn` and keeps
@@ -229,7 +232,7 @@ filtered service digests are checked against their frozen launch snapshot too.
 
 An approved host-data consumer also runs by its local Docker `sha256:` image ID, not the mutable
 tag in Compose. The v5 host approval stores pins only for services actually receiving real secret
-files or outside volumes. Terminal review inspects the selected frozen daemon and may pull an
+files, outside volumes or an approved folder co:op cannot read. Terminal review inspects the selected frozen daemon and may pull an
 uncached image through the private registry-auth client; an unattended start never pulls to renew that
 approval. It does pull the missing image of a protected service (`pullServiceImage`), and a failed
 pull is services that did not start, not a refusal. A private
@@ -253,6 +256,7 @@ Compose 5.5, 2026-11-05; `TestRuntimeComposeTwoWorkspacesStartTheirServicesToget
 
 ## Changelog
 
+- 2026-12-29 — an approved folder co:op cannot read goes to a service like an outside volume: named in the approval, image pinned, mounted from the workspace volume.
 - 2026-12-28 — a box launch's `up -d --wait` stops at `serviceReadyLimit` (15 minutes, `upAndWait`); `coop up`
   has no limit. Trap: Compose 5.5.0 sometimes exits 0 when `--wait-timeout` ends the wait of a start
   that names services, so a start that took that long also checks that every one got ready. A service whose

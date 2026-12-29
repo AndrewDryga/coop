@@ -28,7 +28,7 @@ doesn't exist or doesn't actually fail on a violation — a `check:` you can't r
 
 `make rules-check` holds you to that, so the field takes one of three shapes: `none`, `make
 <target>`, or `go test <pkg> -run <Test>` — the last also as a quoted alternation,
-`go test ./internal/agent -run 'TestCodexCredentialRenewal|TestClaudeCredentialRenewal'`, when two
+`go test ./internal/cli -run 'TestForkApprovalSnapshot|TestForkApprovalSnapshotCopiesUsesAndMCP'`, when two
 test families gate one rule. Quote the alternation (the shell would eat a bare bar) and expect every
 alternative to be checked against real test functions.
 

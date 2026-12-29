@@ -2,8 +2,8 @@
 name: hidden-tracked-files-and-git
 description: a hidden file that Git tracks breaks worktree Git checks in the box (exit 128 under eBPF protection, an emptied file under mount protection); every launch lists those paths in the agent's instructions with pathspec-scoped commands
 subsystem: box
-sources: [internal/box/hidden_tracked.go, internal/forkctl/host_rebase.go, internal/cli/fork_cmd.go, internal/preset/wrapper.go, internal/box/run.go, internal/box/filesystem_snapshot.go, internal/loop/prompts.go, docs/secrets.md]
-updated: 2026-12-14
+sources: [internal/box/tracked_share.go, internal/box/hidden_tracked.go, internal/forkctl/host_rebase.go, internal/cli/fork_cmd.go, internal/preset/wrapper.go, internal/box/run.go, internal/box/filesystem_snapshot.go, internal/loop/prompts.go, docs/secrets.md]
+updated: 2026-12-29
 ---
 
 A project can track a file that protection hides, such as `.npmrc`. What the box's Git does with it
@@ -16,6 +16,10 @@ depends on the backend:
   `fatal: cannot hash <path>`, exit 128.
 - Mount protection puts an empty read-only file over it, so Git shows it as modified and nothing
   fails.
+
+A file a person approved (`coop approve --share-file`) is not hidden: under both protections the box
+gets a read-only copy of the approved bytes, and `withoutApproved` takes it off the hidden list. An edit
+to the file ends that until it is approved again.
 
 `git diff --cached` compares the index with HEAD and reads no file, so it works under both.
 
@@ -58,6 +62,7 @@ checked in a filtered box). A name tar would read as a pattern is not excluded, 
 fails there and the fallback stops.
 
 ## Changelog
+- 2026-12-29 — a file a person approved is shown as a read-only copy and is not listed as hidden.
 - 2026-12-14 — a fork's loop rebases such a fork on the host and sends a conflict to the person
   (task 2026-12-14-let-a-fork-s-rebase-pass-work-in-a-project-that).
 - 2026-12-14 — `COOP_HIDDEN_TRACKED` and the delegate wrapper's use of it (task
