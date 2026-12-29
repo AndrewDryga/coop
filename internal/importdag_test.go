@@ -94,6 +94,7 @@ var allowedEdges = map[string][]string{
 	"tasks":                 {"box", "config", "forkspace", "hostsurface", "networkstate", "processidentity", "project", "prose", "randid", "safefile", "safetext", "scaffold", "taskstate", "ui"},
 	"taskstate":             nil,
 	"testutil/gitrepo":      nil,
+	"testutil/lfsrepo":      {"forkspace", "testutil/gitrepo"},
 	"testutil/liveprovider": {"agent", "box", "config", "runfiles", "testutil/procharness", "testutil/teststate"},
 	"testutil/dockersock":   nil,
 	"testutil/nativeauth":   nil,

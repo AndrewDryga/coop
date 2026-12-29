@@ -120,7 +120,7 @@ func TestForkGitAdviceIsHardenedAtEverySite(t *testing.T) {
 		if err := os.Mkdir(filepath.Join(repo, ".git", "rebase-merge"), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		_, err := RebaseOnHost(repo, "main", onto, "coop fork main --loop")
+		_, err := RebaseOnHost(repo, repo, "main", onto, "coop fork main --loop")
 		want(t, rows(t, err), hardenedPrefix(repo)+"status", hardenedPrefix(repo)+"rebase --abort",
 			hardenedPrefix(repo)+"add -u && "+hardenedPrefix(repo)+"rebase --continue")
 		err = recoverInterruptedRebase(repo, repo, "main")
@@ -139,13 +139,13 @@ func TestForkGitAdviceIsHardenedAtEverySite(t *testing.T) {
 	t.Run("off its branch", func(t *testing.T) {
 		repo := initRepo(t)
 		git(t, repo, "branch", "f")
-		_, err := RebaseOnHost(repo, "f", onto, "coop fork f --loop")
+		_, err := RebaseOnHost(repo, repo, "f", onto, "coop fork f --loop")
 		want(t, rows(t, err), hardenedPrefix(repo)+"checkout f")
 	})
 	t.Run("uncommitted changes", func(t *testing.T) {
 		repo := initRepo(t)
 		writeTaskFile(t, filepath.Join(repo, "README.md"), "changed\n")
-		_, err := RebaseOnHost(repo, "main", onto, "coop fork main --loop")
+		_, err := RebaseOnHost(repo, repo, "main", onto, "coop fork main --loop")
 		want(t, rows(t, err), hardenedPrefix(repo)+"status")
 	})
 	t.Run("no branch named after the fork", func(t *testing.T) {

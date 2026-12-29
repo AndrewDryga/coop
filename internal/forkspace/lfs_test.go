@@ -131,7 +131,7 @@ func TestLFSCopiesCompleteObjectsOfflineIncludingEmptyFiles(t *testing.T) {
 		t.Fatal("hydrated without required objects")
 	}
 	for range 2 {
-		if err := HydrateLFS(ctx, workspace, commit, source); err != nil {
+		if err := HydrateLFS(ctx, workspace, commit, ProjectLFS(source, commit)); err != nil {
 			t.Fatal(err)
 		}
 		if err := VerifyLFS(ctx, workspace, commit); err != nil {
@@ -160,7 +160,7 @@ func TestLFSCopiesCompleteObjectsOfflineIncludingEmptyFiles(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(workspace, "empty.bin"), []byte("new model work"), 0755); err != nil {
 		t.Fatal(err)
 	}
-	if err := HydrateLFS(ctx, workspace, commit, source); err == nil || !strings.Contains(err.Error(), "refusing to overwrite") {
+	if err := HydrateLFS(ctx, workspace, commit, ProjectLFS(source, commit)); err == nil || !strings.Contains(err.Error(), "refusing to overwrite") {
 		t.Fatalf("overwrote changed LFS file: %v", err)
 	}
 	if err := VerifyLFS(ctx, workspace, commit); err == nil {
@@ -200,7 +200,7 @@ func TestLFSRefusesCorruptionRedirectsAndUnpinnedAttributes(t *testing.T) {
 			case "canceled":
 				cancel()
 			}
-			if err := HydrateLFS(ctx, workspace, commit, source); err == nil {
+			if err := HydrateLFS(ctx, workspace, commit, ProjectLFS(source, commit)); err == nil {
 				t.Fatalf("accepted %s", scenario)
 			}
 			if data, err := os.ReadFile(filepath.Join(workspace, "nested/large.bin")); err != nil || !bytes.HasPrefix(data, []byte("version https://git-lfs.github.com")) {
@@ -278,7 +278,7 @@ func TestLFSPublicationRestoresOnlyChangedPointers(t *testing.T) {
 	if err := GitDetach(ctx, workspace, before); err != nil {
 		t.Fatal(err)
 	}
-	if err := HydrateLFS(ctx, workspace, before, source); err != nil {
+	if err := HydrateLFS(ctx, workspace, before, ProjectLFS(source, before)); err != nil {
 		t.Fatal(err)
 	}
 	if err := PrepareIsolatedLFSCheckout(ctx, workspace, before, publication); err != nil {
@@ -308,10 +308,10 @@ func TestLFSRebaseTargetKeepsTheOriginalIndex(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := CopyLFSObjects(t.Context(), dir, target, source); err == nil {
+	if err := CopyLFSObjects(t.Context(), dir, target, ProjectLFS(source, target)); err == nil {
 		t.Fatal("ordinary publication accepted another tree's index")
 	}
-	if err := CopyRebaseTargetLFS(t.Context(), dir, target, source); err != nil {
+	if err := CopyRebaseTargetLFS(t.Context(), dir, target, ProjectLFS(source, target)); err != nil {
 		t.Fatal(err)
 	}
 	if after, err := os.ReadFile(index); err != nil || !bytes.Equal(before, after) {

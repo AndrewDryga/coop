@@ -137,12 +137,12 @@ func RefuseCandidateMergeCommits(repo string, identity forkspace.Identity, head 
 // commit held a change the rebase left out or undid. tip is the fork's branch before the rebase onto
 // parent and rebased after it, which is checked out. A refusal puts the branch back on tip, the only
 // commit that has the work.
-func refuseLostMergeWork(ws, name, parent, tip, rebased string) error {
+func refuseLostMergeWork(repo, ws, name, parent, tip, rebased string) error {
 	base, merges, err := lostMergeWork(ws, name, parent, tip, rebased)
 	if err == nil && len(merges) == 0 {
 		return nil
 	}
-	if resetErr := forkspace.GitRun(ws, "reset", "--hard", "--quiet", tip); resetErr != nil {
+	if resetErr := resetFork(repo, ws, parent, rebased, tip); resetErr != nil {
 		return errors.Join(fmt.Errorf("%s: the rebase changed what its merge commit holds, and its branch could not go back to %s: %w", name, tip, resetErr), err)
 	}
 	if err != nil {
@@ -209,7 +209,7 @@ func checkInterruptedRebase(repo, ws, name string) error {
 	}
 	if rebased != "" {
 		if branch == rebased && forkspace.GitOut(ws, "symbolic-ref", "--quiet", "HEAD") == "refs/heads/"+name {
-			if err := refuseLostMergeWork(ws, name, started.Onto, started.Tip, rebased); err != nil {
+			if err := refuseLostMergeWork(repo, ws, name, started.Onto, started.Tip, rebased); err != nil {
 				return err
 			}
 		} else if _, merges, lostErr := lostMergeWork(ws, name, started.Onto, started.Tip, rebased); lostErr != nil {
@@ -283,6 +283,15 @@ func refuseLostIsolatedMergeWork(name string, candidate isolatedCandidate) error
 func ownMergeCommits(dir, below, head string) ([]string, error) {
 	out, err := observed(dir, "rev-list", "--merges", below+".."+head)
 	return strings.Fields(out), err
+}
+
+// resetFork puts the fork's checked out branch and files back from one commit on another. onto is the
+// project's commit the fork was rebased onto.
+func resetFork(repo, ws, onto, from, to string) error {
+	if _, err := forkGitOut(ws, "reset", "--hard", "--quiet", to); err != nil {
+		return err
+	}
+	return movedFiles(repo, ws, onto, from, to).restore()
 }
 
 func lostMergeWorkError(name, base string, merges []string) error {

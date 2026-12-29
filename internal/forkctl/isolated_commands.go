@@ -282,7 +282,7 @@ func (c *Control) forkReviewIsolated(repo, ws, name string, identity forkspace.I
 		if err := forkspace.CheckoutIndependent(context.Background(), candidate.dir, candidate.head, ""); err != nil {
 			return 1, err
 		}
-		if err := forkspace.HydrateLFS(context.Background(), candidate.dir, candidate.head); err != nil {
+		if err := forkspace.HydrateLFS(context.Background(), candidate.dir, candidate.head, forkspace.ProjectLFS(repo)); err != nil {
 			return 1, err
 		}
 		preview := candidate.dir

@@ -627,7 +627,7 @@ func TestForkWhoseCreationWasKilledIsNoFork(t *testing.T) {
 	if err := os.MkdirAll(forkspace.Home(repo), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := forkspace.GitCloneContext(t.Context(), repo, ws); err != nil {
+	if err := forkspace.GitCloneContext(t.Context(), repo, ws, os.Environ()); err != nil {
 		t.Fatal(err)
 	}
 	const want = "Fork half was never finished being made"

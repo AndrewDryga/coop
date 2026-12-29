@@ -82,8 +82,8 @@ var personNoTransport = []string{
 
 // GitCloneContext keeps local clone behavior for ordinary forks, but the
 // parent must never lend a writable fork its loose objects or pack files.
-func GitCloneContext(ctx context.Context, src, dst string) error {
-	_, err := TrustedGitCommand(ctx, "", os.Environ(), "clone", "--quiet", "--no-hardlinks", "--", src, dst).Output()
+func GitCloneContext(ctx context.Context, src, dst string, env []string) error {
+	_, err := TrustedGitCommand(ctx, "", env, "clone", "--quiet", "--no-hardlinks", "--", src, dst).Output()
 	if ctx.Err() != nil {
 		return errors.Join(ctx.Err(), err)
 	}

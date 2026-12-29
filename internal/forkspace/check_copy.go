@@ -281,12 +281,19 @@ func seedWorkingStore(ctx context.Context, source, dst, common string, visible f
 	} else if err != nil {
 		return err
 	}
+	withheld, err := readWithheldLFS(source)
+	if err != nil {
+		return err
+	}
 	to, err := openLFSMetadata(dst)
 	if err != nil {
 		return err
 	}
 	defer to.Close()
 	return visitTreeLFSPointers(ctx, dst, head, func(p LFSPointer) error {
+		if withheld[p.OID] {
+			return nil
+		}
 		name := lfsMetadataObjectPath(p.OID)
 		if _, err := src.Stat(name); errors.Is(err, os.ErrNotExist) {
 			return nil

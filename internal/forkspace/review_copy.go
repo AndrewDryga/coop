@@ -12,11 +12,18 @@ import (
 // CopyReviewCheckout is only for an unpublished, host-created preview with
 // no other writers. Keep its exact refs and projected settings without
 // packing the entire history again. No writable inode crosses to the gate.
-func CopyReviewCheckout(ctx context.Context, preview, dst, head, branch string) error {
+// Git LFS files get the payloads that from allows. The rest stay pointers and are returned.
+func CopyReviewCheckout(ctx context.Context, preview, dst, head, branch string, from ForkLFS) (pointers []string, err error) {
 	if err := CopyReviewStore(ctx, preview, dst, head, branch); err != nil {
-		return err
+		return nil, err
 	}
-	return GitSwitchBranch(ctx, dst, branch)
+	if err := GitSwitchBranch(ctx, dst, branch, CheckoutEnv()); err != nil {
+		return nil, err
+	}
+	if !UsesLFS(from.Project) && !UsesLFS(from.Fork) {
+		return nil, nil
+	}
+	return HydrateForkLFSFiles(ctx, dst, head, nil, from)
 }
 
 // CopyReviewStore copies the same host-owned preview metadata without

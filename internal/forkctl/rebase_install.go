@@ -215,7 +215,7 @@ func (c *Control) installForkUpdate(ctx context.Context, repo string, controller
 	if err := forkspace.ImportIsolatedObjects(ctx, source, ws, head); err != nil {
 		return err
 	}
-	if err := forkspace.CopyRebaseTargetLFS(ctx, ws, head, source); err != nil {
+	if err := forkspace.CopyRebaseTargetLFS(ctx, ws, head, forkspace.OwnLFS(source), forkspace.ProjectLFS(repo)); err != nil {
 		return err
 	}
 	if err := checkRebaseModules(ctx, ws, before, head); err != nil {
@@ -405,7 +405,7 @@ func (i rebaseInstall) advance(ctx context.Context, repo string, controller fork
 		if err != nil || !matches(checked) || checked.Tree != i.Tree {
 			return errors.Join(changed, err)
 		}
-		if err := forkspace.PublishIsolatedLFS(ctx, ws, ws, i.Head); err != nil {
+		if err := forkspace.PublishIsolatedLFS(ctx, ws, i.Head, forkspace.OwnLFS(ws), forkspace.ProjectLFS(repo)); err != nil {
 			return err
 		}
 		if err := checkIsolatedRemovals(ws, original.Head, i.Head); err != nil {
@@ -515,7 +515,10 @@ func (c *Control) RestoreRebaseBranch(repo string, controller forkspace.Executio
 	if err := checkIsolatedIntroductions(ws, ws, request.Onto, candidate.Head); err != nil {
 		return false, err
 	}
-	if _, err := forkspace.GitOutErr(ws, "checkout", "--no-overwrite-ignore", "--no-guess", id.Name, "--"); err != nil {
+	if _, err := forkGitOut(ws, "checkout", "--no-overwrite-ignore", "--no-guess", id.Name, "--"); err != nil {
+		return false, err
+	}
+	if err := movedFiles(repo, ws, request.Onto, request.Onto, candidate.Head).restore(); err != nil {
 		return false, err
 	}
 	return true, VerifyRebasedTree(ws, id.Name, candidate.Head)

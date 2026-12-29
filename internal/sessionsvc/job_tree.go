@@ -15,8 +15,9 @@ import (
 
 // materializeSessionSubmodules is shared by primary, companion and review
 // checkouts. Only independently owned, credential-free Git directories cross
-// into a sandbox; Git never follows repository-supplied submodule URLs.
-func materializeSessionSubmodules(ctx context.Context, source, workspace, commit string, lfsSources ...string) error {
+// into a sandbox; Git never follows repository-supplied submodule URLs. commit can hold a box's work,
+// so lfs says where its LFS payloads may come from.
+func materializeSessionSubmodules(ctx context.Context, source, workspace, commit string, lfs ...forkspace.LFSSource) error {
 	sourceHead, err := sessionWorkspaceCommitContext(ctx, source, "HEAD")
 	if err != nil {
 		return err
@@ -29,7 +30,7 @@ func materializeSessionSubmodules(ctx context.Context, source, workspace, commit
 	if err != nil || !maps.Equal(pinned, links) {
 		return errors.New("changed submodules require separately authorized source and publication")
 	}
-	if err := forkspace.HydrateLFS(ctx, workspace, commit, append([]string{source}, lfsSources...)...); err != nil {
+	if err := forkspace.HydrateLFS(ctx, workspace, commit, lfs...); err != nil {
 		return err
 	}
 	for _, path := range slices.Sorted(maps.Keys(links)) {
@@ -57,7 +58,7 @@ func materializeSessionSubmodules(ctx context.Context, source, workspace, commit
 		if err := verifyPinnedSubmodule(ctx, child, links[path]); err != nil {
 			return fmt.Errorf("refusing to replace an existing submodule: %w", err)
 		}
-		if err := materializeSessionSubmodules(ctx, childSource, child, links[path]); err != nil {
+		if err := materializeSessionSubmodules(ctx, childSource, child, links[path], forkspace.ProjectLFS(childSource, links[path])); err != nil {
 			return err
 		}
 	}
@@ -83,7 +84,7 @@ func cloneSessionSubmodule(ctx context.Context, source, destination, commit stri
 		sessionCompanionCheckoutGitEnv(), "reset", "--hard", "--quiet", commit); err != nil {
 		return err
 	}
-	if err := materializeSessionSubmodules(ctx, source, stage, commit); err != nil {
+	if err := materializeSessionSubmodules(ctx, source, stage, commit, forkspace.ProjectLFS(source, commit)); err != nil {
 		return err
 	}
 	// Darwin does not replace even an empty directory with rename. Remove only

@@ -439,16 +439,17 @@ type forkJSONPhases struct {
 // uncommitted work there, in one Git call. It runs against an agent-controlled tree (post-work), so
 // it uses the hardened helpers: a plain status would fire a planted core.fsmonitor.
 func forkWorkTree(ws string) (branch string, dirty bool) {
-	out := forkspace.GitOut(ws, "status", "--porcelain=v2", "--branch", "--no-ahead-behind")
-	if out == "" {
-		return gitBranch(ws), false // no status, as with a damaged index, still leaves the branch to name
-	}
-	for line := range strings.SplitSeq(out, "\n") {
-		if name, ok := strings.CutPrefix(line, "# branch.head "); ok {
+	ctx, cancel := context.WithTimeout(context.Background(), forkspace.PayloadTimeLimit)
+	defer cancel()
+	if err := forkspace.VisitStatus(ctx, ws, func(entry string) error {
+		if name, ok := strings.CutPrefix(entry, "# branch.head "); ok {
 			branch = name
-		} else if !strings.HasPrefix(line, "# ") {
+		} else if !strings.HasPrefix(entry, "# ") {
 			dirty = true
 		}
+		return nil
+	}, "--branch", "--no-ahead-behind"); err != nil {
+		return gitBranch(ws), false // no status, as with a damaged index, still leaves the branch to name
 	}
 	if branch == "(detached)" {
 		branch = "HEAD"

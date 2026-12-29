@@ -25,7 +25,7 @@ func gitInteractive(dir string, args ...string) error {
 // which may have better words for it: a rebase's conflict hints name git commands for a rebase Coop
 // already undid.
 func gitSignQuiet(dir string, args ...string) ([]byte, error) {
-	cmd, err := forkspace.GitCommand(context.Background(), dir, args...)
+	cmd, err := forkspace.GitCommandWithEnv(context.Background(), dir, forkspace.CheckoutEnv(), args...)
 	if err != nil {
 		return nil, err
 	}
@@ -46,7 +46,10 @@ func gitGlobalOut(args ...string) string { return forkspace.GlobalGitConfig(args
 
 func gitBranch(dir string) string { return forkspace.GitOut(dir, "rev-parse", "--abbrev-ref", "HEAD") }
 
-func gitDirty(dir string) bool { return forkspace.GitOut(dir, "status", "--porcelain") != "" }
+func gitDirty(dir string) bool {
+	changed, _ := forkspace.HasChanges(dir)
+	return changed
+}
 
 // ExitCheckoutChanged is coop fork merge's exit code when it refuses before any step because your
 // checkout has uncommitted changes to tracked files. It is a contract (docs/configuration.md).
@@ -56,7 +59,8 @@ const ExitCheckoutChanged = 3
 // uses it, as the isolated merge does: the land is a fast-forward, and FastForwardParent refuses an
 // incoming file that would land on an untracked one, so an unrelated scratch file blocks nothing.
 func gitTrackedDirty(dir string) bool {
-	return forkspace.GitOut(dir, "status", "--porcelain", "--untracked-files=no") != ""
+	changed, _ := forkspace.HasChanges(dir, "--untracked-files=no")
+	return changed
 }
 
 // untrackedCollisions lists the untracked, not ignored files in dir that the commit ref changes from

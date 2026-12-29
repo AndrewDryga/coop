@@ -62,13 +62,14 @@ func CheckoutIndependent(ctx context.Context, repository, commit, branch string)
 
 // MaterializeIndependentTree copies only exact committed, unchanged gitlinks
 // from initialized local children of the trusted source. It never reads a URL
-// from .gitmodules or copies a child's executable Git metadata into the box.
-func MaterializeIndependentTree(ctx context.Context, source, workspace, sourceCommit, commit string, lfsSources ...string) error {
+// from .gitmodules or copies a child's executable Git metadata into the box. sourceCommit is the source's
+// own; own names the fork or private copy that commit's other LFS payloads come from.
+func MaterializeIndependentTree(ctx context.Context, source, workspace, sourceCommit, commit string, own ...string) error {
 	remaining := 1024
-	return materializeIndependentTree(ctx, source, workspace, sourceCommit, commit, 0, &remaining, lfsSources...)
+	return materializeIndependentTree(ctx, source, workspace, sourceCommit, commit, 0, &remaining, own...)
 }
 
-func materializeIndependentTree(ctx context.Context, source, workspace, sourceCommit, commit string, depth int, remaining *int, lfsSources ...string) error {
+func materializeIndependentTree(ctx context.Context, source, workspace, sourceCommit, commit string, depth int, remaining *int, own ...string) error {
 	pinned, err := Gitlinks(ctx, source, sourceCommit)
 	if err != nil {
 		return err
@@ -92,7 +93,12 @@ func materializeIndependentTree(ctx context.Context, source, workspace, sourceCo
 		return errors.New("isolated submodules exceed the supported total count")
 	}
 	*remaining -= len(links)
-	if err := HydrateLFS(ctx, workspace, commit, append([]string{source}, lfsSources...)...); err != nil {
+	// commit can be a fork's, so the project gives only what its own commit names.
+	sources := []LFSSource{ProjectLFS(source, sourceCommit)}
+	for _, repository := range own {
+		sources = append(sources, OwnLFS(repository))
+	}
+	if err := HydrateLFS(ctx, workspace, commit, sources...); err != nil {
 		return err
 	}
 	for _, path := range slices.Sorted(maps.Keys(links)) {
@@ -157,7 +163,7 @@ func materializeIndependentTree(ctx context.Context, source, workspace, sourceCo
 			if err := index.Run(); err != nil {
 				return fmt.Errorf("isolated child index changed before installation: %w", err)
 			}
-			if err := VerifyLFS(ctx, stage, links[path]); err != nil {
+			if err := VerifyLFS(ctx, stage, links[path], ProjectLFS(childSource)); err != nil {
 				return err
 			}
 			// Darwin cannot rename over an empty directory. Remove refuses any

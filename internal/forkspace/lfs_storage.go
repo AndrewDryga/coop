@@ -91,6 +91,78 @@ func openLandedLFS(ctx context.Context, repository string) (landedLFS, error) {
 	return store, err
 }
 
+// openLFSStores opens the default storage in the git dir of the project at repository and the one the
+// person's Git LFS uses there when that is another.
+func openLFSStores(ctx context.Context, repository string) ([]landedLFS, error) {
+	stores, err := openDefaultLFSStore(repository)
+	if err != nil {
+		return nil, err
+	}
+	used, err := openLandedLFS(ctx, repository)
+	if err != nil {
+		closeLFSStores(stores)
+		return nil, err
+	}
+	return append(stores, used), nil
+}
+
+func openDefaultLFSStore(repository string) ([]landedLFS, error) {
+	root, err := openLFSMetadata(repository)
+	if err != nil {
+		return nil, err
+	}
+	return []landedLFS{{root: root, storage: "lfs"}}, nil
+}
+
+// openForkLFSStores opens the storage inside the fork's own .git folder, and nothing outside it: an
+// absolute lfs.storage in the person's config holds the payloads of every project, and a box can write
+// a gitdir: or commondir there that names the project's.
+func openForkLFSStores(fork string) ([]landedLFS, error) {
+	checkout, err := os.OpenRoot(fork)
+	if err != nil {
+		return nil, err
+	}
+	defer checkout.Close()
+	metadata, err := checkout.Lstat(".git")
+	if err != nil {
+		return nil, err
+	}
+	if !metadata.IsDir() {
+		return nil, fmt.Errorf("%s is not a folder", filepath.Join(fork, ".git"))
+	}
+	storages := []string{"lfs"}
+	if used := GlobalGitConfig("--get", "lfs.storage"); used != "" && filepath.IsLocal(used) && filepath.Clean(used) != "lfs" {
+		storages = append(storages, used)
+	}
+	var stores []landedLFS
+	for _, storage := range storages {
+		root, err := checkout.OpenRoot(".git")
+		if err != nil {
+			closeLFSStores(stores)
+			return nil, err
+		}
+		stores = append(stores, landedLFS{root: root, storage: storage})
+		if opened, err := root.Stat("."); err != nil || !os.SameFile(metadata, opened) {
+			closeLFSStores(stores)
+			return nil, errors.Join(fmt.Errorf("%s changed while co:op opened it", filepath.Join(fork, ".git")), err)
+		}
+	}
+	return stores, nil
+}
+
+func closeLFSStores(stores []landedLFS) {
+	for _, store := range stores {
+		_ = store.root.Close()
+	}
+}
+
+// UsesLFS reports whether the person's own Git runs Git LFS in repository: its filter is in their
+// config or in the project's. The value is only read, never run.
+func UsesLFS(repository string) bool {
+	clean, _, err := gitConfigContext(context.Background(), repository, "filter.lfs.clean")
+	return err == nil && clean != ""
+}
+
 type lfsConfigOutput struct{ bytes.Buffer }
 
 func (output *lfsConfigOutput) Write(data []byte) (int, error) {

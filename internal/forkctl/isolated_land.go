@@ -271,7 +271,7 @@ func (c *Control) advanceIsolatedLand(repo string, intent isolatedLandIntent, jo
 	if err != nil || tree != intent.PublicationTree {
 		return false, errors.Join(errors.New("retained isolated candidate tree changed"), err)
 	}
-	if err := forkspace.VerifyLFS(context.Background(), candidate.dir, intent.PublicationHead); err != nil {
+	if err := forkspace.VerifyLFS(context.Background(), candidate.dir, intent.PublicationHead, forkspace.ProjectLFS(repo)); err != nil {
 		return false, fmt.Errorf("preserved isolated LFS custody is invalid: %w", err)
 	}
 	unlock, err := tasks.LockRefAuthority(c.cfg, repo)
@@ -297,7 +297,7 @@ func (c *Control) advanceIsolatedLand(repo string, intent isolatedLandIntent, jo
 			if !journaled || intent.Phase != "checkout_verified" || checked.Head != intent.Parent.Head {
 				return false, parentChangedRefusal(journaled, nil)
 			}
-			if err := forkspace.VerifyLFS(ctx, repo, intent.PublicationHead); err != nil {
+			if err := forkspace.VerifyLFS(ctx, repo, intent.PublicationHead, forkspace.ProjectLFS(repo)); err != nil {
 				return false, parentChangedRefusal(true, err)
 			}
 			if err := checkIsolatedRemovals(repo, intent.Parent.Head, intent.PublicationHead); err != nil {
@@ -311,6 +311,10 @@ func (c *Control) advanceIsolatedLand(repo string, intent isolatedLandIntent, jo
 		}
 		if err := checkIsolatedIntroductions(repo, candidate.dir, intent.Parent.Head, intent.PublicationHead); err != nil {
 			return false, err
+		}
+		// Before the journal: it can refuse the commits, and changes no file or branch of the project.
+		if _, err := forkspace.CopyLandedLFS(ctx, candidate.dir, repo, candidate.dir, intent.Parent.Head, intent.PublicationHead); err != nil {
+			return false, fmt.Errorf("could not copy the fork's Git LFS files into %s — nothing landed: %w", repo, err)
 		}
 		if intent.Candidate != nil {
 			if err := tasks.ValidateForkCandidateLocked(repo, *intent.Candidate, intent.SourceHead, intent.SourceTree); err != nil {
@@ -331,7 +335,7 @@ func (c *Control) advanceIsolatedLand(repo string, intent isolatedLandIntent, jo
 		if err := forkspace.CheckoutIsolatedTree(ctx, repo, intent.Parent.Head, intent.PublicationHead); err != nil {
 			return false, fmt.Errorf("isolated publication interrupted; do not reset or remove locks; journal/custody retained: %w", err)
 		}
-		if err := forkspace.PublishIsolatedLFS(ctx, candidate.dir, repo, intent.PublicationHead); err != nil {
+		if err := forkspace.PublishIsolatedLFS(ctx, repo, intent.PublicationHead, forkspace.OwnLFS(candidate.dir), forkspace.ProjectLFS(repo)); err != nil {
 			return false, fmt.Errorf("isolated LFS publication interrupted; preserve checkout and journal: %w", err)
 		}
 		checked, err := captureIsolatedCheckoutTree(repo, false, 0, intent.PublicationHead)
@@ -390,7 +394,7 @@ func (c *Control) advanceIsolatedLand(repo string, intent isolatedLandIntent, jo
 		}
 		landed = true
 	}
-	if err := forkspace.VerifyLFS(context.Background(), repo, intent.PublicationHead); err != nil {
+	if err := forkspace.VerifyLFS(context.Background(), repo, intent.PublicationHead, forkspace.ProjectLFS(repo)); err != nil {
 		return landed, fmt.Errorf("isolated published payload is incomplete or changed; preserve journal/custody and reconcile: %w", err)
 	}
 	intent.Phase = "landed"
@@ -563,7 +567,7 @@ func (c *Control) mergeIsolatedLocked(repo string, plan gatePlan, name string, i
 		PublicationHead: candidate.head, PublicationTree: candidate.tree, Custody: filepath.Base(candidate.dir),
 		Candidate: original, Phase: "started", CreatedAt: time.Now().UTC()}
 	if candidate.head == candidate.parent.Head && candidate.tree == candidate.parent.Tree &&
-		forkspace.VerifyLFS(context.Background(), repo, candidate.head) == nil {
+		forkspace.VerifyLFS(context.Background(), repo, candidate.head, forkspace.ProjectLFS(repo)) == nil {
 		intent.PublicationContent = candidate.parent.Content // exact no-effect publication
 	}
 	if err := validateIsolatedIntent(candidate.parent.Repo, identity, intent); err != nil {

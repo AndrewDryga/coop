@@ -1,0 +1,260 @@
+package forkctl
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/AndrewDryga/coop/internal/config"
+	"github.com/AndrewDryga/coop/internal/forkspace"
+	"github.com/AndrewDryga/coop/internal/tasks"
+	"github.com/AndrewDryga/coop/internal/testutil/lfsrepo"
+)
+
+// The project may have no Git LFS store when a fork's pointer lands: the payload the pointer names can
+// arrive later, with git lfs fetch --all or another branch.
+func TestLandedPointerIsOnRecordBeforeItsPayloadArrives(t *testing.T) {
+	repo := initRepo(t)
+	writeTaskFile(t, filepath.Join(repo, ".gitattributes"), lfsrepo.Attributes)
+	git(t, repo, "add", ".gitattributes")
+	git(t, repo, "commit", "-qm", "attributes")
+	ws, err := forkspace.Setup(repo, "art")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pointer, object := lfsrepo.Pointer(lfsrepo.Secret)
+	writeTaskFile(t, filepath.Join(ws, "leak.bin"), pointer)
+	git(t, ws, "add", "leak.bin")
+	git(t, ws, "commit", "-qm", "leak")
+	installLFSFilter(t, repo)
+	if landed, err := mergeOneForTest(t, &Control{cfg: &config.Config{}}, repo, "", "art", false); err != nil || !landed {
+		t.Fatalf("merge = %v, %v", landed, err)
+	}
+	if pathExists(filepath.Join(repo, ".git", "lfs", "objects")) {
+		t.Fatal("the fixture's project has a Git LFS store")
+	}
+	writeTaskFile(t, filepath.Join(repo, object), lfsrepo.Secret)
+
+	later, err := forkspace.Setup(repo, "later")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, head := t.TempDir(), forkspace.GitOut(later, "rev-parse", "HEAD")
+	from := forkspace.ForkLFS{Fork: later, Project: repo, Onto: forkspace.GitOut(repo, "rev-parse", "HEAD")}
+	if pointers, err := forkspace.CopyReviewCheckout(t.Context(), later, dir, head, "later", from); err != nil || strings.Join(pointers, " ") != "leak.bin" {
+		t.Fatalf("copy leaves %q, %v", pointers, err)
+	}
+	for _, copied := range []string{later, dir} {
+		wantLFSFiles(t, copied, map[string]string{"leak.bin": pointer})
+		if pathExists(filepath.Join(copied, object)) {
+			t.Errorf("%s holds the payload", copied)
+		}
+	}
+}
+
+// Git LFS also reads pointers that co:op does not, and fills the file. co:op cannot tell which payload such
+// a file names, so it refuses to land one, also from a commit whose file a later one replaced.
+func TestMergeRefusesPointersInFormsCoopDoesNotRead(t *testing.T) {
+	repo, ws := lfsFork(t, "--global")
+	pointer := stolenPointer(t, repo, ws)
+	git(t, ws, "reset", "-q", "--soft", "HEAD~1")
+	head, base := forkspace.GitOut(repo, "rev-parse", "HEAD"), forkspace.GitOut(ws, "rev-parse", "HEAD")
+	for name, form := range map[string]string{
+		"no final newline":    strings.TrimSuffix(pointer, "\n"),
+		"extra blank line":    pointer + "\n",
+		"CRLF":                strings.ReplaceAll(pointer, "\n", "\r\n"),
+		"hawser version":      strings.Replace(pointer, "git-lfs.github.com", "hawser.github.com", 1),
+		"leading blank line":  "\n" + pointer,
+		"space after size":    strings.TrimSuffix(pointer, "\n") + " \n",
+		"in an older version": strings.TrimSuffix(pointer, "\n"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			git(t, ws, "update-ref", "refs/heads/art", base)
+			writeTaskFile(t, filepath.Join(ws, "leak.bin"), form)
+			// As a box can: git add would take some of these forms as a payload.
+			blob := nativeGitOut(t, ws, "hash-object", "-w", "--no-filters", "leak.bin")
+			git(t, ws, "update-index", "--add", "--cacheinfo", "100644,"+blob+",leak.bin")
+			git(t, ws, "commit", "-qm", "leak")
+			if name == "in an older version" {
+				writeTaskFile(t, filepath.Join(ws, "leak.bin"), "replaced\n")
+				git(t, ws, "add", "leak.bin")
+				git(t, ws, "commit", "-qm", "replaced")
+			}
+			landed, err := mergeOneForTest(t, &Control{cfg: &config.Config{}}, repo, "", "art", false)
+			if landed || err == nil || !strings.Contains(err.Error(), "nothing landed") || !strings.Contains(err.Error(), `"leak.bin"`) {
+				t.Errorf("merge = %v, %v", landed, err)
+			}
+			if got := forkspace.GitOut(repo, "rev-parse", "HEAD"); got != head {
+				t.Fatalf("the project moved to %s", got)
+			}
+		})
+	}
+}
+
+// Git LFS writes an empty file for a pointer with size 0, whatever hash it names. The hash still goes on
+// record, since another commit can name it with its real size.
+func TestLandedPointerWithSizeZeroGivesNoPayload(t *testing.T) {
+	repo, ws := lfsFork(t, "--global")
+	real := stolenPointer(t, repo, ws)
+	git(t, ws, "reset", "-q", "--soft", "HEAD~1")
+	zero := real[:strings.LastIndex(real, "size ")] + "size 0\n"
+	writeTaskFile(t, filepath.Join(ws, "leak.bin"), zero)
+	git(t, ws, "add", "leak.bin")
+	git(t, ws, "commit", "-qm", "leak")
+	c := &Control{cfg: &config.Config{}}
+	if landed, err := mergeOneForTest(t, c, repo, "", "art", false); err != nil || !landed {
+		t.Fatalf("merge = %v, %v", landed, err)
+	}
+	// The next land names the hash with its size, and its project already has a commit that names it.
+	writeTaskFile(t, filepath.Join(ws, "leak.bin"), real)
+	git(t, ws, "add", "leak.bin")
+	git(t, ws, "commit", "-qm", "real size")
+	if landed, err := mergeOneForTest(t, c, repo, "", "art", false); err != nil || !landed {
+		t.Fatalf("second merge = %v, %v", landed, err)
+	}
+	later, err := forkspace.Setup(repo, "later")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantLFSFiles(t, later, map[string]string{"leak.bin": real, "project.bin": "the project's new picture"})
+	wantLFSFiles(t, repo, map[string]string{"leak.bin": real})
+}
+
+// Git LFS itself copies the payloads into a clone of a local project. The stand-in filter of the other
+// tests cannot, so only the real one shows what a new fork gets.
+func TestNewForkGetsNoWithheldPayloadFromGitLFS(t *testing.T) {
+	program, err := exec.LookPath("git-lfs")
+	if err != nil {
+		t.Skip("git-lfs is not on PATH: what the real Git LFS copies into a new fork is not checked")
+	}
+	for _, storage := range []string{"default", "shared"} {
+		t.Run(storage, func(t *testing.T) {
+			repo, ws := lfsFork(t, "--global")
+			for name, args := range map[string]string{"clean": "clean -- %f", "smudge": "smudge -- %f", "process": "filter-process"} {
+				git(t, repo, "config", "--global", "filter.lfs."+name, "'"+program+"' "+args)
+			}
+			pointer := stolenPointer(t, repo, ws)
+			if storage == "shared" {
+				moved := filepath.Join(t.TempDir(), "lfs")
+				if err := os.CopyFS(moved, os.DirFS(filepath.Join(repo, ".git", "lfs"))); err != nil {
+					t.Fatal(err)
+				}
+				git(t, repo, "config", "--global", "lfs.storage", moved)
+			}
+			if landed, err := mergeOneForTest(t, &Control{cfg: &config.Config{}}, repo, "", "art", false); err != nil || !landed {
+				t.Fatalf("merge = %v, %v", landed, err)
+			}
+			later, err := forkspace.Setup(repo, "later")
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantLFSFiles(t, later, map[string]string{"leak.bin": pointer, "project.bin": "the project's new picture"})
+			if _, object := lfsPointer("not the fork's to read"); pathExists(filepath.Join(later, object)) {
+				t.Error("the new fork's store holds the payload")
+			}
+			// Without the record Git LFS does give it, so the check above is about the record.
+			if err := os.Remove(filepath.Join(forkspace.StateDir(repo), ".lfs-withheld.json")); err != nil {
+				t.Fatal(err)
+			}
+			control, err := forkspace.Setup(repo, "control")
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantLFSFiles(t, control, map[string]string{"leak.bin": "not the fork's to read"})
+		})
+	}
+}
+
+// An isolated fork starts, is reviewed and lands while the project's commit names a withheld payload, and
+// none of its copies holds that payload.
+func TestIsolatedForkGetsNoWithheldPayload(t *testing.T) {
+	repo := initRepo(t)
+	lfsrepo.CommitWithheld(t, repo)
+	repo, ws, _, c := isolatedTestForkFromRepo(t, repo)
+	lfsrepo.CheckWithheld(t, ws, true)
+	writeTaskFile(t, filepath.Join(ws, "feature.txt"), "feature\n")
+	git(t, ws, "add", "feature.txt")
+	git(t, ws, "commit", "-qm", "feature")
+	result, err := c.mergeOne(repo, gatePlan{}, "isolated", false)
+	defer result.approval.close()
+	if err != nil || !result.landed {
+		t.Fatalf("merge: %+v, %v", result, err)
+	}
+	pointer, _ := lfsrepo.Pointer(lfsrepo.Secret)
+	wantLFSFiles(t, repo, map[string]string{"kept.bin": lfsrepo.Kept, "leak.bin": pointer, "feature.txt": "feature\n"})
+}
+
+// An isolated fork that commits a pointer gets no payload of the project for it in the copy that co:op
+// checks. One that only an older version names goes on record when the fork lands.
+func TestIsolatedForkGetsNoPayloadItOnlyNames(t *testing.T) {
+	repo := initRepo(t)
+	writeTaskFile(t, filepath.Join(repo, ".gitattributes"), lfsrepo.Attributes)
+	git(t, repo, "add", ".gitattributes")
+	git(t, repo, "commit", "-qm", "attributes")
+	repo, ws, identity, c := isolatedTestForkFromRepo(t, repo)
+	pointer, object := lfsrepo.Pointer(lfsrepo.Secret)
+	writeTaskFile(t, filepath.Join(repo, object), lfsrepo.Secret)
+	writeTaskFile(t, filepath.Join(ws, "leak.bin"), pointer)
+	git(t, ws, "add", "leak.bin")
+	git(t, ws, "commit", "-qm", "leak")
+	if candidate, err := prepareIsolatedCandidate(repo, "isolated", identity, false); err == nil || !strings.Contains(err.Error(), "missing verified LFS object") {
+		candidate.cleanup()
+		t.Fatalf("candidate: %v", err)
+	}
+	writeTaskFile(t, filepath.Join(ws, "leak.bin"), "replaced\n")
+	git(t, ws, "add", "leak.bin")
+	git(t, ws, "commit", "-qm", "replaced")
+	result, err := c.mergeOne(repo, gatePlan{}, "isolated", false)
+	defer result.approval.close()
+	if err != nil || !result.landed {
+		t.Fatalf("merge: %+v, %v", result, err)
+	}
+	// The project goes back to the version that names it.
+	writeTaskFile(t, filepath.Join(repo, "leak.bin"), pointer)
+	git(t, repo, "add", "leak.bin")
+	git(t, repo, "commit", "-qm", "back")
+	later, err := forkspace.SetupIsolatedContext(t.Context(), repo, "later", forkspace.GitOut(repo, "rev-parse", "HEAD"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantLFSFiles(t, later, map[string]string{"leak.bin": pointer})
+}
+
+// A resolved rebase goes from its private copy into the fork, also when the project's commit under it
+// names a withheld payload.
+func TestInstalledRebaseGetsNoWithheldPayload(t *testing.T) {
+	repo, ws, identity, c := reviewedForkForGate(t, "resolved")
+	lfsrepo.CommitWithheld(t, repo)
+	request := mergeConflictRecorded(t, c, repo, identity)
+	candidate, current, err := tasks.ReadForkCandidate(repo, identity)
+	if err != nil || !current {
+		t.Fatalf("candidate: %v", err)
+	}
+	private := filepath.Join(t.TempDir(), "private")
+	git(t, ws, "clone", "-q", "--no-local", ws, private)
+	git(t, private, "fetch", "-q", repo, request.Onto)
+	git(t, private, "checkout", "-q", "-B", identity.Name, request.Onto)
+	writeTaskFile(t, filepath.Join(private, "feature.txt"), "resolved\n")
+	git(t, private, "add", "feature.txt")
+	git(t, private, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "resolved")
+	_, kept := lfsrepo.Pointer(lfsrepo.Kept)
+	writeTaskFile(t, filepath.Join(private, kept), lfsrepo.Kept)
+	controller, err := forkspace.BeginExecution(repo, forkspace.ExecutionSpec{
+		Kind: forkspace.ExecutionForkLoop, Role: forkspace.ExecutionRoleController, Workspace: ws, Fork: &identity, SourceID: "loop-test",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := forkspace.EndExecution(repo, controller); err != nil {
+			t.Error(err)
+		}
+	}()
+	head := forkspace.GitOut(private, "rev-parse", "HEAD")
+	if err := c.InstallRebase(t.Context(), repo, controller, candidate, request, candidate.Head, private, head); err != nil {
+		t.Fatal(err)
+	}
+	lfsrepo.CheckWithheld(t, ws, true)
+}

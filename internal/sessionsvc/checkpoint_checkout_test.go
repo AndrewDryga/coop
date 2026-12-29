@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/tasks"
 	"github.com/AndrewDryga/coop/internal/testutil/gitrepo"
 )
@@ -77,7 +78,7 @@ func TestFleetCheckoutUsesPinnedObjectsFromEditedSubmodule(t *testing.T) {
 	if _, _, err := runSessionCompanionGitContext(t.Context(), target, sessionWorkspaceGitOutputLimit, "reset", "--hard", base); err != nil {
 		t.Fatal(err)
 	}
-	if err := materializeFleetResultTree(t.Context(), donor, target, base); err != nil {
+	if err := materializeFleetResultTree(t.Context(), donor, target, base, forkspace.ProjectLFS(donor, base)); err != nil {
 		t.Fatal(err)
 	}
 	for dir, text := range map[string]string{donor: "uncommitted operator edit\n", target: "saved by worker\n"} {

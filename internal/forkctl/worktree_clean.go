@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -126,13 +127,15 @@ func forkWorktreeClean(ws string, depth int, remaining *int, branch, head string
 	// Each populated child was checked through its own trusted view above. Let Git
 	// compare gitlink HEADs, but never run child status using box-written config.
 	if head != "" {
-		return checkMergeStatus(context.Background(), ws, branch, head)
+		ctx, cancel := context.WithTimeout(context.Background(), forkspace.PayloadTimeLimit)
+		defer cancel()
+		return checkMergeStatus(ctx, ws, branch, head)
 	}
-	status, err := forkspace.GitOutErr(ws, "status", "--porcelain", "--untracked-files=all", "--ignore-submodules=dirty")
+	changed, err := forkspace.HasChanges(ws, "--untracked-files=all", "--ignore-submodules=dirty")
 	if err != nil {
 		return fmt.Errorf("inspect fork worktree: %w", err)
 	}
-	if status != "" {
+	if changed {
 		return errors.New("fork has uncommitted changes; keeping its workspace")
 	}
 	return nil
@@ -148,7 +151,19 @@ func checkMergeStatus(ctx context.Context, ws, branch, head string) error {
 	}
 	defer closeView()
 	var status mergeStatus
-	err = forkspace.RunLFSStatus(ctx, ws, cmd, &status, func(limit int, args ...string) ([]byte, error) {
+	if err := runTrackedStatus(ctx, ws, cmd, &status); err != nil {
+		return err
+	}
+	if status.tip != head || branch != "" && status.branch != branch {
+		return errors.New("the checked branch or commit changed")
+	}
+	return nil
+}
+
+// runTrackedStatus runs a ReviewStatusCommand and leaves out Git LFS files that hold the payload their
+// staged pointer names.
+func runTrackedStatus(ctx context.Context, ws string, cmd *exec.Cmd, output io.Writer) error {
+	return forkspace.RunLFSStatus(ctx, ws, cmd, output, func(limit int, args ...string) ([]byte, error) {
 		read := forkspace.TrustedGitCommand(ctx, ws, cmd.Env, args...)
 		data := newGateTail(limit, nil)
 		read.Stdout = data
@@ -160,13 +175,6 @@ func checkMergeStatus(ctx context.Context, ws, branch, head string) error {
 		}
 		return data.buf, nil
 	})
-	if err != nil {
-		return err
-	}
-	if status.tip != head || branch != "" && status.branch != branch {
-		return errors.New("the checked branch or commit changed")
-	}
-	return nil
 }
 
 type mergeStatus struct{ tip, branch string }

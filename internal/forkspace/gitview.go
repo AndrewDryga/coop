@@ -831,12 +831,13 @@ func selectBranch(ctx context.Context, dir, branch string, env []string) error {
 
 // GitSwitchBranch puts dir on branch: HEAD is rewritten on the real git dir (a view would keep the
 // rewrite to itself), then the index and files reset under the view, where the repository's config
-// can name no filter for the checkout to run. The tree must be clean; nothing is discarded.
-func GitSwitchBranch(ctx context.Context, dir, branch string) error {
+// can name no filter for the checkout to run. The tree must be clean; nothing is discarded. env is the
+// checkout's environment, such as CheckoutEnv.
+func GitSwitchBranch(ctx context.Context, dir, branch string, env []string) error {
 	if err := selectBranch(ctx, dir, branch, nil); err != nil {
 		return err
 	}
-	cmd, err := GitCommand(ctx, dir, "reset", "--hard", "--quiet", "refs/heads/"+branch)
+	cmd, err := GitCommandWithEnv(ctx, dir, env, "reset", "--hard", "--quiet", "refs/heads/"+branch)
 	if err != nil {
 		return err
 	}

@@ -10,8 +10,8 @@ import (
 	"github.com/AndrewDryga/coop/internal/ui"
 )
 
-// RebaseOnHost rebases the fork's branch name onto the commit onto in the fork's own clone ws, on
-// the host, for a fork whose box cannot: Git there sees a tracked file the box hides as modified
+// RebaseOnHost rebases the fork's branch name onto the commit onto in the fork's own clone ws of repo,
+// on the host, for a fork whose box cannot: Git there sees a tracked file the box hides as modified
 // and refuses to start. It runs under Coop's trusted Git view, like the merge's own rebase, so the
 // fork's hooks and the filter, merge and diff drivers its config names never run, and it signs
 // nothing: the merge signs what lands. The fork's loop holds the fork, so nothing else rebases it.
@@ -21,7 +21,7 @@ import (
 // another reason. A fork off its own branch, with uncommitted changes to tracked files or with a
 // rebase in progress in its own git dir, a person's, is refused and left as it is; continueCmd is
 // the command that runs its loop again.
-func RebaseOnHost(ws, name, onto, continueCmd string) (conflicts []string, err error) {
+func RebaseOnHost(repo, ws, name, onto, continueCmd string) (conflicts []string, err error) {
 	if dir := untrustedRebaseState(ws); dir != "" {
 		return nil, ui.CommandFailed("Fork "+name+" has a rebase in progress",
 			"Its state ("+filepath.Base(dir)+") is in the fork's own git dir, which co:op does not run Git against. Nothing was rebased, reviewed or merged.",
@@ -33,7 +33,7 @@ func RebaseOnHost(ws, name, onto, continueCmd string) (conflicts []string, err e
 	// Only Coop's trusted view holds this state, and only a host rebase of this kind or a merge's left
 	// it: neither can still be running while the fork's loop holds the fork.
 	if leftoverRebaseState(ws) != "" {
-		if _, err := forkspace.GitOutErr(ws, "rebase", "--abort"); err != nil {
+		if _, err := forkGitOut(ws, "rebase", "--abort"); err != nil {
 			return nil, fmt.Errorf("%s: abort the unfinished rebase co:op left in the fork: %w", name, err)
 		}
 	}
@@ -67,7 +67,12 @@ func RebaseOnHost(ws, name, onto, continueCmd string) (conflicts []string, err e
 	if err := checkForkOperation(ws, name); err != nil {
 		return nil, err
 	}
-	_, rebaseErr := forkspace.GitOutErr(ws, "rebase", onto, name)
+	files, err := beforeRebase(repo, ws, before, onto)
+	if err != nil {
+		return nil, fmt.Errorf("%s: prepare its Git LFS files for a rebase: %w", name, err)
+	}
+	defer func() { err = errors.Join(err, files.restore()) }()
+	_, rebaseErr := forkGitOut(ws, "rebase", onto, name)
 	if rebaseErr == nil {
 		return nil, nil
 	}
@@ -80,7 +85,7 @@ func RebaseOnHost(ws, name, onto, continueCmd string) (conflicts []string, err e
 		return nil, err
 	}
 	conflicts = unmergedPaths(ws)
-	if _, err := forkspace.GitOutErr(ws, "rebase", "--abort"); err != nil {
+	if _, err := forkGitOut(ws, "rebase", "--abort"); err != nil {
 		return conflicts, fmt.Errorf("%s: the rebase onto %s stopped (%v), and aborting it failed: %w", name, onto, rebaseErr, err)
 	}
 	if after := forkspace.GitOut(ws, "rev-parse", "--verify", "--quiet", "refs/heads/"+name); after != before {

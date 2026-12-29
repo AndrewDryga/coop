@@ -107,7 +107,16 @@ func setupContext(ctx context.Context, repo, name, commit string, kind checkoutK
 	if err := ensureForkHome(repo); err != nil {
 		return ws, err
 	}
-	clone := GitCloneContext
+	// Git LFS copies every payload a clone checks out from the project's store, withheld ones too.
+	withheld, err := readWithheldLFS(repo)
+	if err != nil {
+		return ws, err
+	}
+	env := os.Environ()
+	if len(withheld) > 0 {
+		env = CheckoutEnv()
+	}
+	clone := func(ctx context.Context, src, dst string) error { return GitCloneContext(ctx, src, dst, env) }
 	if commit != "" {
 		clone = func(ctx context.Context, src, dst string) error {
 			return GitClonePinnedContext(ctx, src, dst, commit)
@@ -136,7 +145,7 @@ func setupContext(ctx context.Context, repo, name, commit string, kind checkoutK
 				return ws, fmt.Errorf("check out staged workspace: %w", err)
 			}
 		} else {
-			checkoutErr = GitSwitchBranch(ctx, ws, name)
+			checkoutErr = GitSwitchBranch(ctx, ws, name, env)
 		}
 	}
 	if ctx.Err() != nil {
@@ -180,6 +189,17 @@ func setupContext(ctx context.Context, repo, name, commit string, kind checkoutK
 	}
 	if err := Exclude(ws, "/"+GenerationMarkerName); err != nil {
 		return ws, fmt.Errorf("exclude fork identity marker: %w", err)
+	}
+	if kind == ordinaryFork && len(withheld) > 0 && UsesLFS(ws) {
+		if err := fillNewFork(ctx, repo, ws); err != nil {
+			return ws, fmt.Errorf("copy the project's Git LFS files into the fork: %w", err)
+		}
+	}
+	if kind == ordinaryFork {
+		// Before the first box, which can move the branch. An isolated or staged fork gets its own payloads.
+		if err := startForkBases(ctx, repo, name, ws); err != nil {
+			return ws, fmt.Errorf("record the fork's base commit: %w", err)
+		}
 	}
 	complete = true
 	return ws, nil

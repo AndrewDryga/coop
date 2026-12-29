@@ -167,7 +167,7 @@ func ensureSessionCompanionContext(
 	if err := verifySessionSubmodules(ctx, binding.Workspace, binding.BaseCommit); err != nil {
 		return session.CompanionRepository{}, err
 	}
-	if err := materializeSessionSubmodules(ctx, binding.Repository, binding.Workspace, binding.BaseCommit); err != nil {
+	if err := materializeSessionSubmodules(ctx, binding.Repository, binding.Workspace, binding.BaseCommit, forkspace.ProjectLFS(binding.Repository, binding.BaseCommit)); err != nil {
 		return session.CompanionRepository{}, err
 	}
 	return binding, nil
@@ -213,7 +213,7 @@ func createSessionCompanionContext(ctx context.Context, binding session.Companio
 		sessionCompanionCheckoutGitEnv(), "reset", "--hard", "--quiet", binding.BaseCommit); err != nil {
 		return fmt.Errorf("checkout companion commit: %w", err)
 	}
-	if err := materializeSessionSubmodules(ctx, binding.Repository, stage, binding.BaseCommit); err != nil {
+	if err := materializeSessionSubmodules(ctx, binding.Repository, stage, binding.BaseCommit, forkspace.ProjectLFS(binding.Repository, binding.BaseCommit)); err != nil {
 		return fmt.Errorf("materialize companion submodules: %w", err)
 	}
 

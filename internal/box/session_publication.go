@@ -377,6 +377,11 @@ func (e *sourceEdits) prepareSession(ctx context.Context, initial, declined stri
 		p.Paths = append(p.Paths, item)
 	}
 	slices.SortStableFunc(p.Paths, func(a, b localPath) int { return removalsFirst(a.After, b.After) })
+	if !e.Host.Folder {
+		if err := forkspace.WithholdAbsentLFS(ctx, draft, host, p.Base.Head, p.Tip); err != nil {
+			return p, err
+		}
+	}
 	imported := map[string]bool{p.Base.Head: true}
 	for _, oid := range []string{p.Tip, initial, index} {
 		if !imported[oid] {

@@ -1055,7 +1055,7 @@ func (c *Control) mergeOneMode(repo string, plan gatePlan, name string, force, s
 	if err != nil {
 		return mergeOutcome{}, fmt.Errorf("inspect candidate before land: %w", err)
 	}
-	if err := refuseLostMergeWork(ws, name, parentHead, tip, landedHead); err != nil {
+	if err := refuseLostMergeWork(repo, ws, name, parentHead, tip, landedHead); err != nil {
 		return mergeOutcome{}, err
 	}
 	if err := forkspace.RemoveUncheckedRebase(repo, name); err != nil {
@@ -1083,7 +1083,7 @@ func (c *Control) mergeOneMode(repo string, plan gatePlan, name string, force, s
 	}
 	hydrateLanded(repo, parentHead, landedHead)
 	// The parent has the fork's work, so a fork kept after the merge has changed nothing yet.
-	_ = forkspace.SetWorkspaceBase(ws, landedHead)
+	SetForkBase(repo, ws, landedHead)
 	// A fork with no task candidate lands Git only. Canonical task completion is never inferred from
 	// a trailer; generation candidates above carry exact task and projection authority.
 	return finishLand(true, landedHead, nil)
@@ -1128,7 +1128,7 @@ func noReviewedWorkError(repo, name string, identity forkspace.Identity) error {
 // A fork landing a reviewed candidate passes it: its copies of commits the branch has rewritten
 // (tasks.ForkOwnBase) are then left out of the rebase itself, so none of them can land, whatever
 // git's own matching of changes would have skipped or kept.
-func (c *Control) rebaseForkOntoParent(repo, ws, name, head string, candidate *tasks.ForkCandidate) error {
+func (c *Control) rebaseForkOntoParent(repo, ws, name, head string, candidate *tasks.ForkCandidate) (err error) {
 	// A rebase that FAILS is aborted below, but a coop killed mid-rebase (a host crash, a SIGKILL)
 	// leaves git's state dir behind, and every later merge then dies on the leftover state instead of
 	// recovering it. Clear it first — under the same ownership rule as every other destructive path.
@@ -1173,8 +1173,12 @@ func (c *Control) rebaseForkOntoParent(repo, ws, name, head string, candidate *t
 		if err := checkForkOperation(ws, name); err != nil {
 			return err
 		}
-		if err := forkspace.GitSwitchBranch(context.Background(), ws, name); err != nil {
+		from := forkspace.GitOut(ws, "rev-parse", "HEAD")
+		if err := forkspace.GitSwitchBranch(context.Background(), ws, name, forkspace.CheckoutEnv()); err != nil {
 			return fmt.Errorf("%s: switching the fork to its own branch: %w", name, err)
+		}
+		if err := movedFiles(repo, ws, head, from, forkspace.GitOut(ws, "rev-parse", "HEAD")).restore(); err != nil {
+			return err
 		}
 	}
 	// Git replays the commits above upstream. With copies under the fork's work that is the newest
@@ -1208,11 +1212,16 @@ func (c *Control) rebaseForkOntoParent(repo, ws, name, head string, candidate *t
 	if err := checkForkOperation(ws, name); err != nil {
 		return err
 	}
+	files, err := beforeRebase(repo, ws, forkspace.GitOut(ws, "rev-parse", "--verify", "refs/heads/"+name), head)
+	if err != nil {
+		return fmt.Errorf("%s: prepare its Git LFS files for the rebase: %w", name, err)
+	}
+	defer func() { err = errors.Join(err, files.restore()) }()
 	if signing {
 		args := append(forkspace.TrustedSignArgs(), "rebase", "-f", "--gpg-sign")
 		signOutput, rebaseErr = gitSignQuiet(ws, append(append(args, upstream...), name)...)
 	} else {
-		_, rebaseErr = forkspace.GitOutErr(ws, append(append([]string{"rebase"}, upstream...), name)...) // its error carries git's own words
+		_, rebaseErr = forkGitOut(ws, append(append([]string{"rebase"}, upstream...), name)...) // its error carries git's own words
 	}
 	if rebaseErr != nil {
 		// Unmerged paths tell a conflict from any other refusal, such as signing, which leave none.
@@ -1223,13 +1232,12 @@ func (c *Control) rebaseForkOntoParent(repo, ws, name, head string, candidate *t
 		if err := checkForkOperation(ws, name); err != nil {
 			return err
 		}
-		_ = forkspace.GitRun(ws, "rebase", "--abort")
+		_, _ = forkGitOut(ws, "rebase", "--abort")
 		return &rebaseFailedError{name: name, branch: gitBranch(repo), ws: ws, onto: head, conflicts: conflicts, signing: signing, cause: rebaseErr}
 	}
 	// The fork stands on head now, so the parent's commits up to it are no changes of the fork's, even
-	// if the checks below fail and leave it rebased. Only a display (coop fork ls) reads the base, so
-	// failing to move it never fails a merge.
-	_ = forkspace.SetWorkspaceBase(ws, head)
+	// if the checks below fail and leave it rebased.
+	SetForkBase(repo, ws, head)
 	return nil
 }
 
@@ -1365,8 +1373,8 @@ func recoverInterruptedRebase(repo, ws, name string) error {
 		return fmt.Errorf("%s: the fork worktree has an unfinished rebase (%s) from an interrupted land, but its lifecycle state is still held by %s — stop it first: coop fork stop %s", name, filepath.Base(dir), owner, name)
 	}
 	ui.Warn("fork %s has an unfinished rebase (%s) from an interrupted land — aborting it to recover the worktree", name, filepath.Base(dir))
-	// forkspace.GitOutErr, not forkspace.GitRun: git's own stderr is the only explanation a human gets for a failed abort.
-	if _, err := forkspace.GitOutErr(ws, "rebase", "--abort"); err != nil {
+	// forkGitOut, not forkspace.GitRun: git's own stderr is the only explanation a human gets for a failed abort.
+	if _, err := forkGitOut(ws, "rebase", "--abort"); err != nil {
 		return &forkGitError{cause: err, block: ui.CommandFailed("co:op could not abort fork "+name+"'s interrupted rebase",
 			ui.SafeInline(err.Error()),
 			[2]string{"See where it stopped:", ForkGitCommand(ws, "status")},
@@ -1465,19 +1473,43 @@ func (c *Control) FastForwardParent(repo, ws, name string, update ForkUpdate) er
 // at from.
 func fastForward(repo, ws, name, from, head string) error {
 	ctx := context.Background()
-	elsewhere, err := forkspace.CopyLandedLFS(ctx, ws, repo, from, head)
-	if err != nil {
+	var elsewhere string
+	if err := withPayloads(func(ctx context.Context) (err error) {
+		elsewhere, err = forkspace.CopyLandedLFS(ctx, ws, repo, repo, from, head)
+		return err
+	}); err != nil {
 		return fmt.Errorf("%s: could not copy the fork's Git LFS files into %s — nothing landed: %w", name, repo, err)
 	}
 	// Under the trusted view Git LFS finds no payload and fails the checkout partway, so it leaves the
 	// pointers and hydrateLanded writes the files. Git overwrites an ignored file, such as your local
 	// .env, unless told not to. LANGUAGE keeps the words matched below in English.
-	merge, err := forkspace.GitCommandWithEnv(ctx, repo, append(os.Environ(), "GIT_LFS_SKIP_SMUDGE=1", "LANGUAGE=en"), "merge", "--ff-only", "--no-overwrite-ignore", head)
+	merge, err := forkspace.GitCommandWithEnv(ctx, repo, append(forkspace.CheckoutEnv(), "LANGUAGE=en"), "merge", "--ff-only", "--no-overwrite-ignore", head)
 	if err != nil {
 		return err
 	}
+	incoming, err := forkspace.ChangedFiles(ctx, repo, from, head)
+	if err != nil {
+		return err
+	}
+	// The record comes before the first file changes, so interruptedCheckoutRefusal knows each of them.
 	if err := forkspace.WriteMergeCheckout(repo, name, forkspace.MergeCheckout{From: from, To: head}); err != nil {
 		return err
+	}
+	// With Git LFS set up only in the project's config, the view calls a hydrated file changed, and the
+	// merge would not replace it.
+	var pointers map[string]bool
+	// The record goes only once the files are back, or Git's own error says what it left.
+	putBack := func() {
+		if len(pointers) == 0 || hydrateProject(repo, from, pointers, forkspace.HydrateLFSFiles) {
+			_ = forkspace.RemoveMergeCheckout(repo, name)
+		}
+	}
+	if err := withPayloads(func(ctx context.Context) (err error) {
+		pointers, err = forkspace.DehydrateLFSFiles(ctx, repo, incoming)
+		return err
+	}); err != nil {
+		putBack()
+		return fmt.Errorf("%s: prepare the Git LFS files of %s — nothing landed: %w", name, repo, err)
 	}
 	out, err := merge.CombinedOutput()
 	if err = forkspace.GitStalled(merge, err); err == nil {
@@ -1493,7 +1525,7 @@ func fastForward(repo, ws, name, from, head string) error {
 	}
 	if merge.ProcessState == nil || merge.ProcessState.Exited() {
 		// Git gave up by itself and says why below. Only a killed one leaves its record to the next merge.
-		_ = forkspace.RemoveMergeCheckout(repo, name)
+		putBack()
 	}
 	if said := string(out); strings.Contains(said, "untracked working tree files would be") || strings.Contains(said, "would lose untracked files") {
 		// git status does not list an ignored file, so only git's own list names it.
@@ -1504,19 +1536,37 @@ func fastForward(repo, ws, name, from, head string) error {
 
 // hydrateLanded writes the Git LFS files a land left as pointers in the parent checkout, as the
 // person's own Git would have. The commits are already in the branch, so a file it cannot write is
-// named with the command that does, and never fails the land. Without an lfs filter in the global or
-// system config the trusted view would count the written files as changes, so they stay pointers.
+// named with the command that does, and never fails the land. Where neither your config nor the
+// project's sets up Git LFS they stay pointers, since your own Git would call the payloads changes.
 func hydrateLanded(repo, from, head string) {
-	if forkspace.GitOut(repo, "config", "--get", "filter.lfs.clean") == "" {
+	if !forkspace.UsesLFS(repo) {
 		return
 	}
-	left, err := forkspace.HydrateLandedLFS(context.Background(), repo, from, head)
+	names, err := forkspace.ChangedFiles(context.Background(), repo, from, head)
+	if err != nil {
+		ui.Warn("could not list the Git LFS files the merge changed (%v) — run git lfs checkout in %s", err, repo)
+		return
+	}
+	hydrateProject(repo, head, names, forkspace.HydrateLandedLFSFiles)
+}
+
+// hydrateProject writes the payloads of the named files of commit, which the project has checked out,
+// with write, says which it could not write and the command that does, and reports whether it got
+// through them all.
+func hydrateProject(repo, commit string, names map[string]bool, write func(context.Context, string, string, map[string]bool) ([]string, error)) bool {
+	var left []string
+	err := withPayloads(func(ctx context.Context) (err error) {
+		left, err = write(ctx, repo, commit, names)
+		return err
+	})
 	_ = forkspace.DropViewLFSPayloads(repo) // only disk space, which the next merge frees
 	if err != nil {
-		ui.Warn("could not write every Git LFS file the merge changed (%v) — run git lfs checkout in %s", err, repo)
-	} else if len(left) > 0 {
-		ui.Warn("%s still Git LFS pointers — run git lfs pull in %s: %s", ui.Count(len(left), "merged file is", "merged files are"), repo, fileList(left))
+		ui.Warn("could not write every Git LFS file the merge changed (%s) — run git lfs checkout in %s", ui.SafeInline(err.Error()), repo)
 	}
+	if len(left) > 0 {
+		ui.Warn("%s still Git LFS pointers — run git lfs pull in %s: %s", ui.Count(len(left), "file is", "files are"), repo, fileList(left))
+	}
+	return err == nil
 }
 
 // mergeNeedsConfirmation refuses a merge nothing could confirm, as ui.ConfirmationRequired refuses
@@ -1621,10 +1671,10 @@ func (c *Control) mergeSelected(repo, name string, all, force, yes bool, gate se
 	}
 	// Exit 3 (ExitCheckoutChanged) tells a tool that nothing ran and the person's checkout, not the
 	// fork, must change: the desktop app offers Merge again here rather than sending the fork back.
+	if refusal := interruptedCheckoutRefusal(repo); refusal != nil {
+		return ExitCheckoutChanged, refusal
+	}
 	if gitTrackedDirty(repo) {
-		if refusal := interruptedCheckoutRefusal(repo); refusal != nil {
-			return ExitCheckoutChanged, refusal
-		}
 		refusal := ui.CommandFailed("Your working tree has uncommitted changes",
 			"Merging needs a clean working tree.", [2]string{"", "Commit or stash them, then merge again."})
 		refusal.ExitCode = ExitCheckoutChanged

@@ -443,7 +443,7 @@ func statusWorktreeOf(repo string) *statusWorktree {
 	if filepath.Base(common) == ".git" {
 		worktree.WorktreeOf = filepath.Dir(common)
 	}
-	worktree.Dirty = forkspace.GitOut(repo, "status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=all") != ""
+	worktree.Dirty, _ = forkspace.HasChanges(repo, "--untracked-files=normal", "--ignore-submodules=all")
 	head := forkspace.GitOut(repo, "rev-parse", "--verify", "-q", "HEAD")
 	base := forkspace.GitOut(repo, "rev-parse", "--verify", "-q", "@{upstream}")
 	if base == "" {

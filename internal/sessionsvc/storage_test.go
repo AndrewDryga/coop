@@ -738,7 +738,7 @@ func TestStorageForkDirtyIgnoresHydratedLFS(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := forkspace.HydrateLFS(context.Background(), workspace, gitOut(repo, "rev-parse", "HEAD"), repo); err != nil {
+	if err := forkspace.HydrateLFS(context.Background(), workspace, gitOut(repo, "rev-parse", "HEAD"), forkspace.ProjectLFS(repo, gitOut(repo, "rev-parse", "HEAD"))); err != nil {
 		t.Fatal(err)
 	}
 	service := &Service{}

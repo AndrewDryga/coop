@@ -332,6 +332,9 @@ func (g *GateCheckout) prepareLocal(ctx context.Context, tip string, kind localU
 		return p, err
 	}
 	slices.SortStableFunc(p.Paths, func(a, b localPath) int { return removalsFirst(a.After, b.After) })
+	if err := forkspace.WithholdAbsentLFS(ctx, g.dir, host, e.Host.Head, tip); err != nil {
+		return p, err
+	}
 	if err := forkspace.ImportIsolatedObjects(ctx, g.dir, host, tip); err != nil {
 		return p, err
 	}

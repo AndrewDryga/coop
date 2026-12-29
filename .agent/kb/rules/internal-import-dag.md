@@ -4,7 +4,7 @@ description: "a new internal import edge is an architecture decision — the all
 scope: architecture
 sources: [internal, internal/importdag_test.go]
 check: "go test ./internal -run TestInternalImportDAG"
-updated: 2026-12-26
+updated: 2026-12-28
 ---
 
 # A new internal import edge is an architecture decision, not a convenience
@@ -47,6 +47,8 @@ this one has it.
 
 ## Changelog
 
+- 2026-12-28 — Added the test-only `testutil/lfsrepo`, which imports forkspace and `testutil/gitrepo`. The box,
+  forkctl and sessionsvc tests share its project with a withheld Git LFS payload, and forkspace writes the record.
 - 2026-12-26 — The live provider harness imports runfiles for the existing bounded macOS
   unmount wait when removing an isolated credential home after the supervisor stops.
 

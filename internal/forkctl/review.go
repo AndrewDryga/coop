@@ -307,10 +307,10 @@ func prepareForkReviewCandidate(cfg *config.Config, repo, ws, name string) (c fo
 		c.tip == forkspace.GitOut(repo, "rev-parse", "--verify", "--quiet", "refs/heads/review/"+name) {
 		upstream = []string{"--onto", c.base, own}
 	}
-	if err = forkspace.GitRun(c.dir, append(append([]string{"rebase"}, upstream...), name)...); err != nil {
+	if _, err = forkGitOut(c.dir, append(append([]string{"rebase"}, upstream...), name)...); err != nil {
 		// The abort forgets which paths did not merge, so they are read first.
 		c.conflictFiles = isolatedConflictFiles(context.Background(), c.dir)
-		if abortErr := forkspace.GitRun(c.dir, "rebase", "--abort"); abortErr != nil {
+		if _, abortErr := forkGitOut(c.dir, "rebase", "--abort"); abortErr != nil {
 			return c, fmt.Errorf("rebase review scratch failed and abort failed: %v; %w", err, abortErr)
 		}
 		c.conflict = true
@@ -601,9 +601,13 @@ func (c *Control) ForkReview(args []string) (int, error) {
 // check copy. Keep the preview’s parent tags, remote refs and identity.
 func (c *Control) checkReviewCopy(repo, ws string, plan gatePlan, subject checkSubject, head, tree string) (run checkRun, mutated bool, files []string, err error) {
 	preview := subject.preview
-	ctx := context.Background()
 	gate, err := box.NewReviewGateCheckout(c.cfg, repo, ws, preview.dir, func(dir string) error {
-		return forkspace.CopyReviewCheckout(ctx, preview.dir, dir, head, preview.name)
+		return withPayloads(func(ctx context.Context) error {
+			pointers, err := forkspace.CopyReviewCheckout(ctx, preview.dir, dir, head, preview.name,
+				forkspace.ForkLFS{Fork: ws, Project: repo, Onto: preview.base})
+			warnForkPointers("the copy the checks run on", pointers)
+			return err
+		})
 	})
 	if err != nil {
 		return run, false, nil, err

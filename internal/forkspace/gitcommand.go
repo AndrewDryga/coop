@@ -104,12 +104,27 @@ func GitOutErr(dir string, args ...string) (string, error) {
 // The error names the command and carries git's own stderr (os/exec caps that capture at 32 KB),
 // because a caller surfacing it to a person has nothing else to explain the failure with.
 func GitOutput(dir string, args ...string) (string, error) {
-	cmd, err := GitCommand(context.Background(), dir, args...)
+	return gitOutputWithEnv(dir, os.Environ(), args...)
+}
+
+// GitOutErrWithEnv is GitOutErr with a base environment of the caller's.
+func GitOutErrWithEnv(dir string, env []string, args ...string) (string, error) {
+	out, err := gitOutputWithEnv(dir, env, args...)
+	return strings.TrimSpace(out), err
+}
+
+func gitOutputWithEnv(dir string, env []string, args ...string) (string, error) {
+	cmd, err := GitCommandWithEnv(context.Background(), dir, env, args...)
 	if err != nil {
 		return "", err
 	}
 	return gitCommandOutput(cmd, args...)
 }
+
+// CheckoutEnv is the environment of a host Git command that writes files whose Git LFS payloads may be
+// only in the repository's own store. Under a view Git LFS does not find that store, and its filter
+// stops the command partway, so it leaves the pointers; HydrateLFSFiles then writes the payloads.
+func CheckoutEnv() []string { return append(os.Environ(), "GIT_LFS_SKIP_SMUDGE=1") }
 
 func gitCommandOutput(cmd *exec.Cmd, args ...string) (string, error) {
 	out, err := cmd.Output()

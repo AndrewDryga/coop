@@ -42,7 +42,7 @@ func TestHeadWritersKeepTheirBranchesWhenTheWriteChangesNothing(t *testing.T) {
 			return CheckoutIndependent(ctx, repo, start, "main")
 		}},
 		{name: "GitSwitchBranch", head: "main", write: func(_ *testing.T, repo, _ string) error {
-			return GitSwitchBranch(ctx, repo, "main")
+			return GitSwitchBranch(ctx, repo, "main", os.Environ())
 		}},
 		{name: "checkoutStagedWritable", head: "main", write: func(t *testing.T, repo, start string) error {
 			return stagedCheckoutOfMain(t, repo, start)
@@ -212,13 +212,13 @@ func TestBranchSelectionAcrossClockAdjustment(t *testing.T) {
 		selectMain func(*testing.T, string, string) error
 	}{
 		{"staged", stagedCheckoutOfMain},
-		{"switch", func(_ *testing.T, repo, _ string) error { return GitSwitchBranch(ctx, repo, "main") }},
+		{"switch", func(_ *testing.T, repo, _ string) error { return GitSwitchBranch(ctx, repo, "main", os.Environ()) }},
 		{"independent", func(_ *testing.T, repo, start string) error { return CheckoutIndependent(ctx, repo, start, "main") }},
 	} {
 		for _, delta := range []time.Duration{-time.Minute, time.Minute} {
 			t.Run(tc.name+"/"+delta.String(), func(t *testing.T) {
 				repo, start, tip := repoWithWorkBranch(t)
-				if err := GitSwitchBranch(ctx, repo, "work"); err != nil {
+				if err := GitSwitchBranch(ctx, repo, "work", os.Environ()); err != nil {
 					t.Fatal(err)
 				}
 				other := filepath.Join(repo, "untracked")

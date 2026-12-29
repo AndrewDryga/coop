@@ -3381,8 +3381,8 @@ func cleanCredentialRetryCanReuseServices(repo, beforeHead, afterHead, outcome s
 	if (outcome != "authentication" && outcome != "rate_limit") || beforeHead == "" || beforeHead != afterHead {
 		return false
 	}
-	status, err := forkspace.GitOutErr(repo, "status", "--porcelain=v1", "--untracked-files=all")
-	return err == nil && status == ""
+	changed, err := forkspace.HasChanges(repo, "--untracked-files=all")
+	return err == nil && !changed
 }
 
 func loopServiceFingerprint(workspace, policyRepo string) string {

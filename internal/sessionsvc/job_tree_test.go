@@ -43,7 +43,7 @@ func nestedSessionSource(t *testing.T, lfsPayload ...[]byte) string {
 			t.Fatal(err)
 		}
 		parentGit("clone", "--quiet", "--no-local", leaf, path)
-		if err := forkspace.HydrateLFS(context.Background(), filepath.Join(parent, path), gitOut(leaf, "rev-parse", "HEAD"), leaf); err != nil {
+		if err := forkspace.HydrateLFS(context.Background(), filepath.Join(parent, path), gitOut(leaf, "rev-parse", "HEAD"), forkspace.ProjectLFS(leaf, gitOut(leaf, "rev-parse", "HEAD"))); err != nil {
 			t.Fatal(err)
 		}
 		if path == "vendor/child" {

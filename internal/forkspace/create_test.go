@@ -36,7 +36,7 @@ func TestForkCloneDiskSpaceDiagnostic(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(dir, "git"), []byte("#!/bin/sh\necho 'private-location: "+why+"' >&2\nexit 128\n"), 0700); err != nil {
 			t.Fatal(err)
 		}
-		err := GitCloneContext(t.Context(), "source", "target")
+		err := GitCloneContext(t.Context(), "source", "target", os.Environ())
 		var exit *exec.ExitError
 		if !errors.As(err, &exit) || exit.ExitCode() != 128 || strings.Contains(err.Error(), "private-location") || strings.Contains(err.Error(), "Free space") != (why != "unrelated") {
 			t.Errorf("diagnostic for %q: %v", why, err)

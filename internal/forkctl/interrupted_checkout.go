@@ -1,6 +1,7 @@
 package forkctl
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"slices"
@@ -26,6 +27,11 @@ func interruptedCheckoutRefusal(repo string) *ui.UsageError {
 			continue
 		}
 		files, err := interruptedCheckoutFiles(repo, move)
+		if err == nil && len(files.merged) == 0 {
+			if refusal := interruptedPointersRefusal(repo, name, move); refusal != nil {
+				return refusal
+			}
+		}
 		if err != nil || len(files.merged) == 0 {
 			continue
 		}
@@ -60,6 +66,32 @@ func interruptedCheckoutRefusal(repo string) *ui.UsageError {
 		return refusal
 	}
 	return nil
+}
+
+// interruptedPointersRefusal is the refusal of a merge killed before Git moved anything: with Git LFS set
+// up only in the project's config, co:op first puts the pointers of the files that Git will replace in
+// their place (fastForward). Git calls those files unchanged, so nothing else would name them.
+func interruptedPointersRefusal(repo, name string, move forkspace.MergeCheckout) *ui.UsageError {
+	if !forkspace.UsesLFS(repo) {
+		return nil
+	}
+	names, err := forkspace.ChangedFiles(context.Background(), repo, move.From, move.To)
+	if err != nil {
+		return nil
+	}
+	var pointers []string
+	if withPayloads(func(ctx context.Context) (err error) {
+		pointers, err = forkspace.UnhydratedLFSFiles(ctx, repo, move.From, names)
+		return err
+	}) != nil || len(pointers) == 0 {
+		return nil
+	}
+	refusal := ui.CommandFailed("An interrupted merge left files in your project",
+		"co:op was interrupted while it merged fork "+name+". These files hold Git LFS pointers instead of their contents: "+fileList(pointers)+".",
+		[2]string{"Put the contents back:", "git lfs checkout"},
+		[2]string{"Then finish the merge:", "coop fork merge " + name})
+	refusal.ExitCode = ExitCheckoutChanged
+	return refusal
 }
 
 // interruptedFiles are the files of a project that finishing an interrupted move would write over.

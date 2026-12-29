@@ -457,7 +457,7 @@ func ensureSessionWorkspaceForJobContext(ctx context.Context, guard forkAllocati
 
 	shared, materializeErr := verifyPrimarySnapshotProjection(ctx, primary, repo, ws)
 	if materializeErr == nil && !shared {
-		materializeErr = materializeSessionSubmodules(ctx, repo, ws, base)
+		materializeErr = materializeSessionSubmodules(ctx, repo, ws, base, forkspace.ProjectLFS(repo, base))
 	}
 	if materializeErr != nil {
 		if created {

@@ -987,7 +987,7 @@ func TestReviewCopyOwnedObjects(t *testing.T) {
 			git(t, preview.dir, "repack", "-ad")
 		}
 		dst := t.TempDir()
-		if err := forkspace.CopyReviewCheckout(t.Context(), preview.dir, dst, head, "perf"); err != nil {
+		if _, err := forkspace.CopyReviewCheckout(t.Context(), preview.dir, dst, head, "perf", forkspace.ForkLFS{Fork: ws, Project: repo, Onto: preview.base}); err != nil {
 			t.Fatal(err)
 		}
 		objects := filepath.Join(preview.dir, ".git", "objects")
@@ -1023,7 +1023,7 @@ func TestReviewCopyOwnedObjects(t *testing.T) {
 			t.Fatal(value)
 		}
 	}
-	if err := forkspace.CopyReviewCheckout(t.Context(), preview.dir, t.TempDir(), preview.base, "perf"); err == nil {
+	if _, err := forkspace.CopyReviewCheckout(t.Context(), preview.dir, t.TempDir(), preview.base, "perf", forkspace.ForkLFS{Fork: ws, Project: repo, Onto: preview.base}); err == nil {
 		t.Fatal("wrong head accepted")
 	}
 }

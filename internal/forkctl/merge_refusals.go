@@ -49,11 +49,11 @@ func requireTrackedClean(ws, name string) error {
 	if leftoverRebaseState(ws) != "" || untrustedRebaseState(ws) != "" {
 		return nil
 	}
-	changes, err := forkspace.GitOutErr(ws, "status", "--porcelain", "--untracked-files=no")
+	changed, err := forkspace.HasChanges(ws, "--untracked-files=no")
 	if err != nil {
 		return fmt.Errorf("inspect fork %s worktree: %w", name, err)
 	}
-	if changes != "" {
+	if changed {
 		return &forkTrackedChangesError{name: name}
 	}
 	return nil

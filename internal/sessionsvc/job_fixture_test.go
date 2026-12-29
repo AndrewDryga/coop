@@ -167,7 +167,7 @@ func stageTestJobBinding(t *testing.T, stateRoot, upstream string, source worker
 			t.Fatalf("select fixture source: %s %v", output, err)
 		}
 		copyTestJobSubmodules(t, upstream, repository, source.Submodules)
-		if err := forkspace.HydrateLFS(context.Background(), repository, source.Binding.SelectedCommit, upstream); err != nil {
+		if err := forkspace.HydrateLFS(context.Background(), repository, source.Binding.SelectedCommit, forkspace.ProjectLFS(upstream, source.Binding.SelectedCommit)); err != nil {
 			t.Fatal(err)
 		}
 		if err := os.Chmod(repository, 0700); err != nil {
@@ -221,7 +221,7 @@ func copyTestJobSubmodules(t *testing.T, source, destination string, modules []w
 			t.Fatalf("pin fixture child: %s %v", output, err)
 		}
 		copyTestJobSubmodules(t, filepath.Join(source, module.Path), child, module.Submodules)
-		if err := forkspace.HydrateLFS(context.Background(), child, module.Commit, filepath.Join(source, module.Path)); err != nil {
+		if err := forkspace.HydrateLFS(context.Background(), child, module.Commit, forkspace.ProjectLFS(filepath.Join(source, module.Path), module.Commit)); err != nil {
 			t.Fatal(err)
 		}
 	}

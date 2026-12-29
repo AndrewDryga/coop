@@ -2310,7 +2310,7 @@ func (a *app) rebaseForkCandidate(repo, ws, name string, candidate tasks.ForkCan
 	if hides, err := box.TracksHiddenPath(ws, rebase.Onto); err != nil {
 		return 1, fmt.Errorf("fork %s: list the tracked files its box hides: %w", name, err)
 	} else if hides {
-		return rebaseForkOnHost(ws, name, rebase, spec.Continue)
+		return rebaseForkOnHost(repo, ws, name, rebase, spec.Continue)
 	}
 	branch, err := a.prepareForkRebasePass(repo, ws, candidate, rebase, &spec)
 	if err != nil {
@@ -2351,7 +2351,7 @@ func (a *app) rebaseForkCandidate(repo, ws, name string, candidate tasks.ForkCan
 			return 1, fmt.Errorf("fork %s: keep the rebase pass's checks for its review: %w", name, err)
 		}
 	}
-	_ = forkspace.SetWorkspaceBase(ws, rebase.Onto) // display only, as after a merge's own rebase
+	forkctl.SetForkBase(repo, ws, rebase.Onto) // as after a merge's own rebase
 	ui.Note("Fork %s is rebased onto %s; its work is reviewed again before it can merge.", name, branch)
 	return 0, nil
 }
@@ -2359,13 +2359,13 @@ func (a *app) rebaseForkCandidate(repo, ws, name string, candidate tasks.ForkCan
 // rebaseForkOnHost rebases a fork whose box hides a file Git tracks onto rebase.Onto on the host
 // (forkctl.RebaseOnHost), so no agent runs. A conflict goes to the person: the rebase is aborted and
 // the fork stays as it was, with its rebase request open.
-func rebaseForkOnHost(ws, name string, rebase tasks.ForkCandidateRebase, continueCmd string) (int, error) {
+func rebaseForkOnHost(repo, ws, name string, rebase tasks.ForkCandidateRebase, continueCmd string) (int, error) {
 	branch := rebase.Branch
 	if branch == "" || branch == "HEAD" {
 		branch = "the parent branch"
 	}
 	branch = ui.SafeInline(branch)
-	conflicts, err := forkctl.RebaseOnHost(ws, name, rebase.Onto, continueCmd)
+	conflicts, err := forkctl.RebaseOnHost(repo, ws, name, rebase.Onto, continueCmd)
 	var refusal *ui.UsageError
 	if errors.As(err, &refusal) {
 		return 1, err // drawn as it is
@@ -2375,7 +2375,7 @@ func rebaseForkOnHost(ws, name string, rebase tasks.ForkCandidateRebase, continu
 	if len(conflicts) > 0 {
 		return 1, forkctl.HostRebaseConflictError(ws, name, branch, rebase.Onto, conflicts, continueCmd)
 	}
-	_ = forkspace.SetWorkspaceBase(ws, rebase.Onto) // display only, as after a merge's own rebase
+	forkctl.SetForkBase(repo, ws, rebase.Onto) // as after a merge's own rebase
 	ui.Note("")
 	ui.Note("Fork %s's box hides files Git tracks, so co:op rebased it onto %s (%s) on the host; no agent ran.", name, branch, rebase.Onto[:12])
 	return 0, nil

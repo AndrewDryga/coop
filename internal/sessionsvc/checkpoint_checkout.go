@@ -98,8 +98,8 @@ func checkoutFleetResult(ctx context.Context, offer, source, parent string, wire
 // The operator's clone is an object donor. Its index, checked out revisions and
 // uncommitted files are independent of the pinned job result. The archive has
 // already proved the top-level gitlinks match the approved base.
-func materializeFleetResultTree(ctx context.Context, source, destination, tree string, objects ...string) error {
-	if err := forkspace.HydrateLFS(ctx, destination, tree, append([]string{source}, objects...)...); err != nil {
+func materializeFleetResultTree(ctx context.Context, source, destination, tree string, lfs ...forkspace.LFSSource) error {
+	if err := forkspace.HydrateLFS(ctx, destination, tree, lfs...); err != nil {
 		return err
 	}
 	return checkoutFleetSubmodules(ctx, source, destination, tree, 0)
@@ -132,7 +132,7 @@ func checkoutFleetSubmodules(ctx context.Context, source, destination, tree stri
 		if _, _, err := runSessionCompanionGitContext(ctx, child, sessionWorkspaceGitOutputLimit, "reset", "--hard", commit); err != nil {
 			return err
 		}
-		if err := forkspace.HydrateLFS(ctx, child, commit, donor); err != nil {
+		if err := forkspace.HydrateLFS(ctx, child, commit, forkspace.ProjectLFS(donor, commit)); err != nil {
 			return err
 		}
 		if err := checkoutFleetSubmodules(ctx, donor, child, commit, depth+1); err != nil {

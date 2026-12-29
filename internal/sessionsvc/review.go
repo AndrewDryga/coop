@@ -627,7 +627,8 @@ func (s *Service) executeReviewIntent(ctx context.Context, op session.Operation,
 	if err != nil {
 		return ReviewDossier{}, s.failServiceOperation(ctx, op.ID, fmt.Errorf("pin review candidate: %w", err))
 	}
-	if err := materializeSessionSubmodules(ctx, intent.Repository, candidate.dir, candidateHead, intent.Workspace); err != nil {
+	if err := materializeSessionSubmodules(ctx, intent.Repository, candidate.dir, candidateHead,
+		forkspace.OwnLFS(intent.Workspace), forkspace.ProjectLFS(intent.Repository, intent.ParentHead)); err != nil {
 		return ReviewDossier{}, s.failServiceOperation(ctx, op.ID, err)
 	}
 	candidateParentHead, candidateParentTree, err := ReviewGitIdentity(candidate.dir, candidate.base)
@@ -643,7 +644,7 @@ func (s *Service) executeReviewIntent(ctx context.Context, op session.Operation,
 	if s.reviewGate != nil {
 		// Only the second checkout reaches the worker. Scanning, rendering
 		// and retention must never read a store the check could write.
-		check, copyErr := s.copyReviewForGate(ctx, op.ID, candidate, candidateHead, candidateTree)
+		check, copyErr := s.copyReviewForGate(ctx, op.ID, intent.Repository, candidate, candidateHead, candidateTree)
 		if copyErr != nil {
 			return ReviewDossier{}, s.failServiceOperation(ctx, op.ID, fmt.Errorf("prepare review gate: %w", copyErr))
 		}
@@ -733,7 +734,7 @@ func (s *Service) executeReviewIntent(ctx context.Context, op session.Operation,
 	}
 	dossier.Publishable = dossier.CandidateRetained && dossier.Gate == ReviewGatePassed && len(dossier.NotPublishableReasons) == 0
 	if dossier.CandidateRetained {
-		if err := s.retainReviewCandidate(ctx, candidate.dir, dossier); err != nil {
+		if err := s.retainReviewCandidate(ctx, intent.Repository, candidate.dir, dossier); err != nil {
 			return ReviewDossier{}, s.failServiceOperation(ctx, op.ID, fmt.Errorf("retain reviewed candidate: %w", err))
 		}
 	}
@@ -797,7 +798,7 @@ func (s *Service) allocateReviewScratch(operationID string) (reviewScratch, erro
 	return reviewScratch{dir: dir}, nil
 }
 
-func (s *Service) copyReviewForGate(ctx context.Context, operationID string, source reviewScratch, head, tree string) (reviewScratch, error) {
+func (s *Service) copyReviewForGate(ctx context.Context, operationID, repository string, source reviewScratch, head, tree string) (reviewScratch, error) {
 	check, err := s.allocateReviewScratch(operationID)
 	if err != nil {
 		return reviewScratch{}, err
@@ -808,7 +809,7 @@ func (s *Service) copyReviewForGate(ctx context.Context, operationID string, sou
 		err = forkspace.CheckoutIndependent(ctx, check.dir, head, check.name)
 	}
 	if err == nil {
-		err = materializeSessionSubmodules(ctx, source.dir, check.dir, head)
+		err = materializeSessionSubmodules(ctx, source.dir, check.dir, head, forkspace.OwnLFS(source.dir), forkspace.ProjectLFS(repository))
 	}
 	if err != nil {
 		check.cleanup()

@@ -261,12 +261,17 @@ func forkFilesMatchIndex(ctx context.Context, ws string) error {
 		return err
 	}
 	defer closeView()
-	return forkspace.VisitGitRecords(cmd, func(row string) error {
-		if len(row) < 4 || row[0] != '1' || row[3] != '.' {
-			return errors.New("the fork has uncommitted work")
-		}
-		return nil
-	})
+	return runTrackedStatus(ctx, ws, cmd, stagedOnly{})
+}
+
+// stagedOnly refuses a status entry whose file differs from the index.
+type stagedOnly struct{}
+
+func (stagedOnly) Write(row []byte) (int, error) {
+	if len(row) < 4 || row[0] != '1' || row[3] != '.' {
+		return 0, errors.New("the fork has uncommitted work")
+	}
+	return len(row), nil
 }
 
 // A failed gate can outlive a pause and a resolution in the fork. Only
@@ -313,6 +318,12 @@ func restoreCandidateWorkspace(repo, ws, name string, intent landIntent) error {
 		if !stagedAt(before) {
 			return changed
 		}
+		// It runs no filter, so it takes pointers, not the payloads the rebase left.
+		if err := withPayloads(func(ctx context.Context) error {
+			return forkspace.PrepareIsolatedLFSCheckout(ctx, ws, before, target)
+		}); err != nil {
+			return fmt.Errorf("%s: restore reviewed candidate after interrupted land: %w", name, err)
+		}
 		// The two-tree checkout also refuses to overwrite a new save
 		// or an untracked file where the reviewed tree needs to write.
 		if err := forkspace.CheckoutIsolatedTree(ctx, ws, before, target); err != nil {
@@ -331,7 +342,7 @@ func restoreCandidateWorkspace(repo, ws, name string, intent landIntent) error {
 	if err := forkspace.GitRefCommand(ctx, ws, "update-ref", ref, target, head).Run(); err != nil {
 		return fmt.Errorf("%s: restore reviewed candidate after interrupted land: %w", name, err)
 	}
-	return nil
+	return movedFiles(repo, ws, intent.ParentBefore, before, target).restore()
 }
 
 // candidateWorkspaceIntact reports that an aborted rebase left the fork exactly on its reviewed
@@ -623,7 +634,7 @@ func (c *Control) advanceTaskLand(repo, ws, name string, plan gatePlan, intent l
 			}
 			return intent, false, errors.New("land journal says landed but parent does not contain its exact commit")
 		}
-		_ = forkspace.SetWorkspaceBase(ws, intent.RebasedHead) // the parent has the fork's work: see mergeOneMode
+		SetForkBase(repo, ws, intent.RebasedHead) // the parent has the fork's work: see mergeOneMode
 		for _, assignment := range intent.Candidate.Assignments {
 			if err := tasks.FinalizeForkCandidateTask(repo, intent.Candidate, assignment); err != nil {
 				return intent, true, fmt.Errorf("finalize canonical task %s after land: %w", assignment.Index.Task.Ref.ID, err)

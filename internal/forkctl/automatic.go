@@ -73,8 +73,11 @@ func (a *AutoMerge) Selected() map[string]tasks.TaskInstance {
 }
 
 func autoClean(repo string) error {
-	status, err := forkspace.GitOutput(repo, "status", "--porcelain", "--untracked-files=no")
-	if err != nil || status != "" {
+	if refusal := interruptedCheckoutRefusal(repo); refusal != nil {
+		return refusal
+	}
+	changed, err := forkspace.HasChanges(repo, "--untracked-files=no")
+	if err != nil || changed {
 		return errors.Join(errors.New("commit or set aside project changes before automatic merge"), err)
 	}
 	return nil

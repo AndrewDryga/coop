@@ -174,10 +174,10 @@ func newWorkerCheckout(cfg *config.Config, spec RunSpec, head, onto string, work
 		if err := forkspace.GitFetchPinnedContext(spec.Ctx, ws, dir, onto); err != nil {
 			return fmt.Errorf("copy pinned rebase target: %w", err)
 		}
-		if err := forkspace.CopyLFSObjects(spec.Ctx, dir, head, ws); err != nil {
+		if err := forkspace.CopyLFSObjects(spec.Ctx, dir, head, forkspace.OwnLFS(ws), forkspace.ProjectLFS(parent)); err != nil {
 			return err
 		}
-		return forkspace.CopyRebaseTargetLFS(spec.Ctx, dir, onto, parent, ws)
+		return forkspace.CopyRebaseTargetLFS(spec.Ctx, dir, onto, forkspace.OwnLFS(ws), forkspace.ProjectLFS(parent, onto))
 	}
 	var g *GateCheckout
 	if worker != nil {

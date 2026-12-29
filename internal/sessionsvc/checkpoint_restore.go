@@ -422,7 +422,7 @@ func materializePortableTree(ctx context.Context, source, objects, workspace, ba
 			if _, _, err := runSessionCompanionGitContext(ctx, workspace, 128, "read-tree", commit); err != nil {
 				return err
 			}
-			return forkspace.CopyLFSObjects(ctx, workspace, commit, objects)
+			return forkspace.CopyLFSObjects(ctx, workspace, commit, forkspace.OwnLFS(objects))
 		}); err != nil {
 			return err
 		}
@@ -436,10 +436,11 @@ func materializePortableTree(ctx context.Context, source, objects, workspace, ba
 			return err
 		}
 	}
+	lfs := []forkspace.LFSSource{forkspace.OwnLFS(objects), forkspace.ProjectLFS(source, base)}
 	if sourceKind == operatorCheckoutSource {
-		return materializeFleetResultTree(ctx, source, workspace, tree, objects)
+		return materializeFleetResultTree(ctx, source, workspace, tree, lfs...)
 	}
-	return materializeSessionSubmodules(ctx, source, workspace, tree, objects)
+	return materializeSessionSubmodules(ctx, source, workspace, tree, lfs...)
 }
 
 // restoreTaskStateDirs puts back the empty state folders the clean above removed: the bundle

@@ -46,7 +46,7 @@ func (s *Service) reviewCandidatePath(operationID string) (string, error) {
 	return filepath.Join(s.stateRoot, "review-candidates", operationID), nil
 }
 
-func (s *Service) retainReviewCandidate(ctx context.Context, source string, dossier ReviewDossier) error {
+func (s *Service) retainReviewCandidate(ctx context.Context, repository, source string, dossier ReviewDossier) error {
 	destination, err := s.reviewCandidatePath(dossier.OperationID)
 	if err != nil {
 		return err
@@ -95,7 +95,7 @@ func (s *Service) retainReviewCandidate(ctx context.Context, source string, doss
 	if _, _, err := runSessionCompanionGitContext(ctx, stage, 4096, "read-tree", dossier.CandidateHead); err != nil {
 		return err
 	}
-	if err := forkspace.CopyLFSObjects(ctx, stage, dossier.CandidateHead, source); err != nil {
+	if err := forkspace.CopyLFSObjects(ctx, stage, dossier.CandidateHead, forkspace.OwnLFS(source), forkspace.ProjectLFS(repository)); err != nil {
 		return err
 	}
 	data, err := json.Marshal(dossier)
@@ -220,7 +220,11 @@ func (s *Service) retainedReviewCandidate(ctx context.Context, operationID strin
 	if err != nil || strings.TrimSpace(string(parents)) != head+" "+dossier.ParentHead {
 		return "", ReviewDossier{}, errors.New("retained review parent changed")
 	}
-	if err := forkspace.CopyLFSObjects(ctx, directory, head); err != nil {
+	var project []forkspace.LFSSource
+	if bound, err := s.store.GetSession(ctx, dossier.SessionID); err == nil {
+		project = append(project, forkspace.ProjectLFS(bound.Repository))
+	}
+	if err := forkspace.CopyLFSObjects(ctx, directory, head, project...); err != nil {
 		return "", ReviewDossier{}, err
 	}
 	return directory, dossier, nil

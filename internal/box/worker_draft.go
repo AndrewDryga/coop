@@ -358,7 +358,11 @@ func (d *workerDraft) open(ctx context.Context, parent string, id forkspace.Iden
 		if err := forkspace.GitFetchPinnedContext(ctx, ws, dir, head); err != nil {
 			return nil, err
 		}
-		if err := forkspace.CopyRebaseTargetLFS(ctx, dir, head, ws); err != nil {
+		sources := []forkspace.LFSSource{forkspace.ProjectLFS(parent, head)}
+		if ws != parent {
+			sources = []forkspace.LFSSource{forkspace.OwnLFS(ws), forkspace.ProjectLFS(parent)}
+		}
+		if err := forkspace.CopyRebaseTargetLFS(ctx, dir, head, sources...); err != nil {
 			return nil, err
 		}
 		if d.edits != nil {
