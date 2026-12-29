@@ -102,8 +102,14 @@ func (a *app) collectOrphanBoxes(repo string) loop.Preparation {
 // reapRepoOrphans removes the boxes and services killed runs left in repo, each only on proof that its
 // supervisor is gone. The services go second: a dead box still holds their network.
 func (a *app) reapRepoOrphans(repo string) loop.Preparation {
-	boxes := sweepStep(func(ctx context.Context) (int, error) { return box.ReapOrphanBoxes(ctx, a.rt, repo) })
-	services := sweepStep(func(ctx context.Context) (int, error) { return box.ReapOrphanServices(ctx, a.rt, repo) })
+	var listing *box.CoopListing // one listing answers for both
+	boxes := sweepStep(func(ctx context.Context) (removed int, err error) {
+		removed, listing, err = box.ReapOrphanBoxes(ctx, a.rt, repo)
+		return removed, err
+	})
+	services := sweepStep(func(ctx context.Context) (int, error) {
+		return box.ReapListedOrphanServices(ctx, a.rt, repo, listing)
+	})
 	return loop.Preparation{RemovedBoxes: boxes, RemovedServices: services}
 }
 

@@ -237,7 +237,7 @@ func readProcessTrace(t *testing.T, path string) []*processTrace {
 // One box run's whole trace: four runtime invocations (image probe, daemon probe, the daemon named
 // again at the box's start, run), the parsed run contract, provider start and exit, and the
 // runtime's exit. A command that reaps orphaned boxes on its way in (loop, fork, build) adds exactly
-// two runtime `ps` listings (boxes, then a dead run's own project services), one `volume` listing
+// one runtime `ps` listing (boxes and a dead run's own project services), one `volume` listing
 // (dead runs' task channels) and one `network` listing. A box that serves task tools — a loop WORK box, or an agent session in a project with a
 // task queue — adds its task channel on top (box/taskchannel.go): the run-private volume is
 // created, coop's helper container is started on it, the host checks the volume's backing exposure
@@ -245,7 +245,7 @@ func readProcessTrace(t *testing.T, path string) []*processTrace {
 type traceShape int
 
 const (
-	noOrphanBoxSweep  traceShape = iota // a direct provider run: only the two listings of a launch sweep on its way in
+	noOrphanBoxSweep  traceShape = iota // a direct provider run: only the one listing of a launch sweep on its way in
 	sweepsOrphanBoxes                   // this command reaps orphaned boxes and networks before it starts
 	loopWorkBox                         // sweeps, then carries the task channel around the box run
 	sessionTaskBox                      // a direct provider run that carries the task channel around its box
@@ -253,8 +253,8 @@ const (
 
 const (
 	baseTraceEvents        = 8
-	directTraceEvents      = baseTraceEvents + 1 // two launch listings, one fewer probe on the pinned daemon
-	sweptTraceEvents       = baseTraceEvents + 4
+	directTraceEvents      = baseTraceEvents // one launch listing, one fewer probe on the pinned daemon
+	sweptTraceEvents       = baseTraceEvents + 3
 	loopWorkTraceEvents    = sweptTraceEvents + 2 // private worker pins the daemon before starting
 	sessionTaskTraceEvents = directTraceEvents + 3
 )
@@ -310,14 +310,14 @@ func assertDirectRuntimeInvocations(t *testing.T, trace []*processTrace, shape t
 	}
 	wantPrefix := [][]string{{"image", "inspect", "fixture-image"}}
 	if shape.sweeps() {
-		// The orphan sweep, before the box work begins: label-filtered container listings for boxes and
+		// The orphan sweep, before the box work begins: one label-filtered container listing for boxes and
 		// for a dead run's own project services, the task-channel volumes dead runs left, then one for
 		// the compose networks a dead session leaves holding a subnet.
-		wantPrefix = append(wantPrefix, []string{"ps", "<validated>"}, []string{"ps", "<validated>"}, []string{"volume", "<validated>"}, []string{"network", "<validated>"})
+		wantPrefix = append(wantPrefix, []string{"ps", "<validated>"}, []string{"volume", "<validated>"}, []string{"network", "<validated>"})
 	}
 	if !shape.sweeps() {
-		// A direct launch removes what a killed session left: containers for boxes, and for services.
-		wantPrefix = append(wantPrefix, []string{"ps", "<validated>"}, []string{"ps", "<validated>"})
+		// A direct launch removes what a killed session left: one listing finds its boxes and its services.
+		wantPrefix = append(wantPrefix, []string{"ps", "<validated>"})
 	}
 	// The daemon probe also names the daemon, which the run records for the daily temp sweep.
 	wantPrefix = append(wantPrefix, []string{"info", "--format", "{{.ID}}"})

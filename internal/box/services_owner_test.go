@@ -361,3 +361,32 @@ func TestRunServicesStartWithTheLabelOverride(t *testing.T) {
 		}
 	}
 }
+
+// The service sweep can judge the listing the box sweep took: it removes the same dead run without
+// a second one, and lists for itself when there is none.
+func TestReapListedOrphanServicesUsesTheBoxSweepsListing(t *testing.T) {
+	for _, listed := range []bool{true, false} {
+		rt, boxes := fakeRuntime(t)
+		workspace := t.TempDir()
+		dead, live := ComposeProjectFor(workspace, "dead-loop"), ComposeProjectFor(workspace, "live-loop")
+		addFakeService(t, boxes, "dead-db", dead, goneSupervisorLabel(t, workspace))
+		addFakeService(t, boxes, "live-db", live, liveSupervisorLabel(t, workspace))
+		addFakeService(t, boxes, "dev-db", ComposeProjectFor(workspace, ""), goneSupervisorLabel(t, workspace))
+		_, listing, err := ReapOrphanBoxes(t.Context(), rt, workspace)
+		if err != nil || listing == nil {
+			t.Fatal(listing, err)
+		}
+		if !listed {
+			listing = nil
+		}
+		if removed, err := ReapListedOrphanServices(t.Context(), rt, workspace, listing); err != nil || removed != 1 {
+			t.Fatalf("removed %d, %v; want the dead run's one container", removed, err)
+		}
+		if got := remainingFakeEntries(t, boxes); !slices.Equal(got, []string{"dev-db", "live-db"}) {
+			t.Fatalf("containers left = %v", got)
+		}
+		if again := strings.Contains(fakeRuntimeEvents(t), "label=coop=service --format"); again == listed {
+			t.Fatalf("listed the services again = %v with a listing = %v", again, listed)
+		}
+	}
+}

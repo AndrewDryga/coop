@@ -297,7 +297,7 @@ func (a *app) runInCheckout(cmd []string, agent string, peers []agents.Target, s
 	// so a dirty tree is safe. A session started inside a fork's folder leaves its commits for the
 	// merge to sign.
 	if !spec.Login && !private {
-		a.signOnBoxExit(repo, pre, forkIdentity != nil)
+		a.signOnBoxExit(repo, pre.commit, forkIdentity != nil)
 	}
 	// A runtime refusal can return 125–127 without an error. In those cases a
 	// shared history write cannot establish that the agent actually ran.

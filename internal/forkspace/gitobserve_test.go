@@ -4,9 +4,12 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -616,5 +619,121 @@ func TestSourceIndexChangeBeforeFirstCommit(t *testing.T) {
 	}
 	if got, err := ObserveSourceBase(ctx, repo); err != nil || got != after {
 		t.Fatalf("transfer fingerprint: %q, %v", got, err)
+	}
+}
+
+// gitRuns puts a git first on PATH that logs each run and then runs the real one. The function it
+// returns counts the logged runs that hold every one of parts.
+func gitRuns(t *testing.T) func(parts ...string) int {
+	t.Helper()
+	real, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	log := filepath.Join(dir, "runs.log")
+	if err := os.WriteFile(filepath.Join(dir, "git"), fmt.Appendf(nil, "#!/bin/sh\nprintf '%%s\\n' \"$*\" >> %q\nexec %q \"$@\"\n", log, real), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	return func(parts ...string) int {
+		data, err := os.ReadFile(log)
+		if err != nil {
+			t.Fatal(err)
+		}
+		n := 0
+		for line := range strings.Lines(string(data)) {
+			if !slices.ContainsFunc(parts, func(part string) bool { return !strings.Contains(line, part) }) {
+				n++
+			}
+		}
+		return n
+	}
+}
+
+// Each observation lists the index once: the listing it hashes also gives the flagged names, the
+// same ones ls-files -v names, whatever the flag.
+func TestObserveSourceIndexListsTheIndexOnce(t *testing.T) {
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	for _, key := range []string{"GIT_AUTHOR_NAME", "GIT_COMMITTER_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_EMAIL"} {
+		t.Setenv(key, "test@example.com")
+	}
+	repo := t.TempDir()
+	gitIn(t, repo, "init", "-q")
+	for _, name := range []string{"plain", "skipped", "assumed", "both", "tab\tand\nline"} {
+		if err := os.WriteFile(filepath.Join(repo, name), []byte("base\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	gitIn(t, repo, "add", "-A")
+	gitIn(t, repo, "commit", "-qm", "base")
+	// "both" conflicts, so the index holds three stages of it.
+	gitIn(t, repo, "checkout", "-qb", "other")
+	if err := os.WriteFile(filepath.Join(repo, "both"), []byte("theirs\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gitIn(t, repo, "commit", "-qam", "theirs")
+	gitIn(t, repo, "checkout", "-q", "-")
+	if err := os.WriteFile(filepath.Join(repo, "both"), []byte("ours\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gitIn(t, repo, "commit", "-qam", "ours")
+	_ = exec.Command("git", "-C", repo, "merge", "-q", "other").Run() // it stops on the conflict
+	if err := os.Remove(filepath.Join(repo, ".git", "MERGE_HEAD")); err != nil {
+		t.Fatal(err)
+	}
+	gitIn(t, repo, "update-index", "--skip-worktree", "skipped", "tab\tand\nline")
+	gitIn(t, repo, "update-index", "--assume-unchanged", "assumed")
+	if err := os.WriteFile(filepath.Join(repo, "added"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gitIn(t, repo, "add", "-N", "added")
+	var skipped, flagged []string
+	for row := range strings.SplitSeq(strings.TrimSuffix(string(readOut(t, repo, "ls-files", "-v", "-z")), "\x00"), "\x00") {
+		switch row[0] {
+		case 'H':
+		case 'S', 's':
+			skipped = append(skipped, row[2:])
+		default:
+			flagged = append(flagged, row[2:])
+		}
+	}
+	runs := gitRuns(t)
+	_, index, err := ObserveSourceIndex(t.Context(), repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(skipped) != 2 || len(flagged) != 4 || !slices.Equal(index.Skipped, skipped) || !slices.Equal(index.Flagged, flagged) {
+		t.Fatalf("skipped %q flagged %q; git names %q and %q", index.Skipped, index.Flagged, skipped, flagged)
+	}
+	for _, name := range append(append([]string{"added"}, skipped...), flagged...) {
+		if !slices.Contains(index.Staged, name) {
+			t.Fatalf("%q is missing from the staged names %q", name, index.Staged)
+		}
+	}
+	if n := runs(" ls-files "); n != 1 {
+		t.Fatalf("an observation listed the index %d times, want once", n)
+	}
+}
+
+// Git's output arrives in pieces cut anywhere.
+func TestIndexFlagsAcrossWrites(t *testing.T) {
+	oid := strings.Repeat("a", 40)
+	in := "H 100644 " + oid + " 0\tplain\x00S 100644 " + oid + " 0\ta b\x00h 100644 " + oid + " 0\tc\td\x00H 100644 " + oid + " 0\tlast\x00"
+	for size := 1; size <= len(in); size++ {
+		var f indexFlags
+		for piece := range slices.Chunk([]byte(in), size) {
+			if n, err := f.Write(piece); err != nil || n != len(piece) {
+				t.Fatal(n, err)
+			}
+		}
+		if f.err != nil || len(f.partial) != 0 || !slices.Equal(f.rows, []string{"S a b", "h c\td"}) {
+			t.Fatalf("in pieces of %d: %q %q %v", size, f.rows, f.partial, f.err)
+		}
+	}
+	var f indexFlags
+	if _, _ = f.Write([]byte("S 100644 no name\x00")); f.err == nil {
+		t.Fatal("accepted a row with no name")
 	}
 }

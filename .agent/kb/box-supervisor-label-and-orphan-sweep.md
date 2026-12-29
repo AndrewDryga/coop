@@ -3,7 +3,7 @@ name: box-supervisor-label-and-orphan-sweep
 description: Every box records the host process supervising it, and only a provably dead one authorizes a reap — scoped to the workspace that launched it
 subsystem: box
 sources: [internal/box/gone_checkouts.go, internal/cli/acp_cmd.go, internal/cli/build_cmd.go, internal/cli/modelscache.go, internal/config/runfiles.go, internal/testutil/dockersock/dockersock.go, internal/box/sweep.go, internal/box/services_owner.go, internal/box/services.go, internal/box/filtered_services.go, internal/forkctl/rm.go, internal/box/run.go, internal/box/open_broker.go, internal/box/reap.go, internal/box/mcp_broker.go, internal/cli/boxsweep.go, internal/cli/tempreap.go, internal/cli/doctor.go, internal/runtime/runtime.go, internal/runtime/mounts.go, internal/runtime/docker.go, internal/box/native_open.go, internal/cli/testdata/providerfixture/main.go, internal/runtime/compose.go, internal/box/hostid.go, internal/box/main_test.go, internal/processidentity/identity.go, internal/box/network_recover.go, internal/box/lifeline.go, main.go]
-updated: 2026-12-28
+updated: 2026-12-29
 ---
 A box outlives the coop that started it whenever that coop dies by SIGKILL: `--rm` is the docker
 CLIENT's promise, no Go `defer` runs, and no PID 1 inside the box can help (that limit, and why a
@@ -269,8 +269,9 @@ process whose exit ends the run, scoped to the workspace that names the project
 children that come and go while the session's project stays. The override is merged last, so a label
 the project's file planted is replaced, with an empty host when the process has no stable identity
 (checked with real Compose, map and list forms; Compose also replaces a planted
-`com.docker.compose.project`). The loop/fork/build start sweep's `ReapOrphanServices` lists every
-`coop=service` container in ONE `ps --format` call (each line a JSON array, so a label value cannot
+`com.docker.compose.project`). `reapRepoOrphans` hands the box sweep's listing to `ReapListedOrphanServices`, so a launch lists coop's
+containers once; `ReapOrphanServices` alone lists every `coop=service` container itself, in ONE
+`ps --format` call (each line a JSON array, so a label value cannot
 forge a line) and removes a project only when its label's scope is this workspace, its supervisor is
 provably dead and its name is exactly one of this workspace's per-run names (`runProject`), by exact
 labels, then the project's volumes; `ReapOrphanNetworks` takes the network once nothing is attached.
@@ -327,11 +328,12 @@ Traps:
   cloned disk) share the id, so only the PID namespace still tells their containers apart; two such
   hosts in their initial namespaces collide, as their task leases already do.
 - `thisHost` runs once per process, so a test cannot swap its id; the sweeps take the host as an
-  argument (`surveyOrphanBoxes`, `reapOrphanServices`, `supervisorLabelFor`) for the no-id tests.
+  argument (`judgeOrphanBoxes`, `reapOrphanServices`, `supervisorLabelFor`) for the no-id tests.
   Test binaries keep the id under `ServiceStateRootEnv`, which the box, cli and forkctl `TestMain`s
   point at a fresh temp root.
 
 ## Changelog
+- 2026-12-29 — One container listing serves the box sweep and the service sweep of a launch.
 - 2026-12-28 — a zombie supervisor is provably dead: a client killed by a parent that never reaps it kept
   its run listed as running and its boxes unswept for as long as that parent lived.
 - 2026-12-28 — `coop-filtered-services-*` names its owner: a filtered launch reads it long after it

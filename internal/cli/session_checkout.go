@@ -50,25 +50,34 @@ func takeSessionResume(args []string) (string, []string, error) {
 	return key, rest, nil
 }
 
-func sessionLaunch(spec box.RunSpec, base, resume string) (bool, error) {
+func sessionLaunch(spec box.RunSpec, base sessionHead, resume string) (bool, error) {
 	if spec.Repo == "" || (spec.ActivityKind != forkspace.ExecutionForkInteractive && (spec.Repo != spec.ActivityRepo || spec.ActivityKind != forkspace.ExecutionInteractive || spec.ForkName != "")) || spec.Login || spec.RepoReadOnly || spec.ControllerJob || spec.HandshakeOnly {
 		return false, nil
 	}
 	return projectCheckout(spec.Repo, base, resume)
 }
 
-func sessionRevision(repo string) string {
+// sessionHead is the commit a session starts from and the branch it is on, "HEAD" when detached.
+// Both are empty for a folder without Git, a branch with no commit and a read that failed.
+type sessionHead struct{ commit, branch string }
+
+// sessionRevision reads both in one Git call. box.OpenSessionCheckout reads them again when it copies the project.
+func sessionRevision(repo string) sessionHead {
 	if _, err := os.Lstat(filepath.Join(repo, ".git")); err != nil {
-		return ""
+		return sessionHead{}
 	}
-	head, err := forkspace.ObserveGit(context.Background(), repo, "rev-parse", "--verify", "HEAD^{commit}")
+	out, err := forkspace.ObserveGit(context.Background(), repo, "rev-parse", "--revs-only", "HEAD^{commit}", "--symbolic-full-name", "HEAD")
 	if err != nil {
-		return ""
+		return sessionHead{}
 	}
-	return strings.TrimSpace(string(head))
+	commit, branch, _ := strings.Cut(strings.TrimSpace(string(out)), "\n")
+	if !forkspace.ValidObjectID(commit) {
+		return sessionHead{}
+	}
+	return sessionHead{commit, branch}
 }
 
-func projectCheckout(repo, base, resume string) (bool, error) {
+func projectCheckout(repo string, base sessionHead, resume string) (bool, error) {
 	if resume != "" {
 		return true, nil
 	}
@@ -77,7 +86,7 @@ func projectCheckout(repo, base, resume string) (bool, error) {
 	} else if err != nil {
 		return false, err
 	}
-	if !forkspace.ValidObjectID(base) {
+	if !forkspace.ValidObjectID(base.commit) {
 		head, err := forkspace.ObserveGit(context.Background(), repo, "rev-parse", "--revs-only", "HEAD")
 		if err != nil || len(head) != 0 {
 			return false, errors.Join(errors.New("could not confirm the project Git revision"), err)
@@ -85,12 +94,7 @@ func projectCheckout(repo, base, resume string) (bool, error) {
 		_, _, err = forkspace.UnbornBranch(context.Background(), repo)
 		return err == nil, err
 	}
-	observed, err := forkspace.ObserveGit(context.Background(), repo, "rev-parse", "--symbolic-full-name", "HEAD")
-	branch := strings.TrimSpace(string(observed))
-	if err != nil {
-		return false, err
-	}
-	if branch != "HEAD" && !strings.HasPrefix(branch, "refs/heads/") {
+	if base.branch != "HEAD" && !strings.HasPrefix(base.branch, "refs/heads/") {
 		return false, errors.New("could not confirm the checked out branch")
 	}
 	return true, nil

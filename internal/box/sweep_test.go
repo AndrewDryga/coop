@@ -462,7 +462,7 @@ func TestReapOrphanBoxesRemovesOnlyProvablyDeadOwnScope(t *testing.T) {
 	addFakeContainer(t, boxes, "orphan-broker", LabelBroker, map[string]string{LabelHost: dead})
 	addFakeContainer(t, boxes, "live-broker", LabelBroker, map[string]string{LabelHost: liveSupervisorLabel(t, workspace)})
 
-	n, err := ReapOrphanBoxes(context.Background(), rt, workspace)
+	n, _, err := ReapOrphanBoxes(context.Background(), rt, workspace)
 	if err != nil || n != 2 {
 		t.Fatalf("ReapOrphanBoxes = (%d, %v), want (2, nil): the brokers are removed but not counted as boxes", n, err)
 	}
@@ -519,7 +519,7 @@ func TestReapOrphanBoxesRemovesADeadSessionRunsContainersFromAnyWorkspace(t *tes
 	addFakeContainer(t, boxes, "session-broker-other-host", LabelBroker, with(supervisorLabelOn(otherHost, gone, gonePID(t)), session))
 	addFakeContainer(t, boxes, "plain-broker-other-workspace", LabelBroker, with(goneSupervisorLabel(t, gone), nil))
 
-	n, err := ReapOrphanBoxes(context.Background(), rt, workspace)
+	n, _, err := ReapOrphanBoxes(context.Background(), rt, workspace)
 	if err != nil || n != 1 {
 		t.Fatalf("ReapOrphanBoxes = (%d, %v), want the dead session run's one box", n, err)
 	}
@@ -568,7 +568,7 @@ func TestSweepsJudgeOnlyThisHostsSupervisors(t *testing.T) {
 		if want := []string{"other-host", "other-host-broker"}; !slices.Equal(reported, want) {
 			t.Fatalf("survey reports %v as another host's, want %v", reported, want)
 		}
-		if n, err := ReapOrphanBoxes(context.Background(), rt, workspace); err != nil || n != 1 {
+		if n, _, err := ReapOrphanBoxes(context.Background(), rt, workspace); err != nil || n != 1 {
 			t.Fatalf("ReapOrphanBoxes = (%d, %v), want only this host's box", n, err)
 		}
 		want := []string{"old-v1", "old-v1-broker", "old-v1-other-platform", "old-v1-other-platform-broker", "other-host", "other-host-broker"}
@@ -619,10 +619,11 @@ func TestSweepsWithoutAHostJudgeNothing(t *testing.T) {
 			addFakeBox(t, boxes, name, map[string]string{LabelHost: label})
 			addFakeContainer(t, boxes, name+"-broker", LabelBroker, map[string]string{LabelHost: label})
 		}
-		survey, err := surveyOrphanBoxes(context.Background(), rt, workspace, "")
+		containers, err := listCoopContainers(context.Background(), rt)
 		if err != nil {
 			t.Fatal(err)
 		}
+		survey := judgeOrphanBoxes(containers, workspace, "")
 		slices.Sort(survey.Unattributed)
 		if len(survey.Orphans) != 0 || len(survey.Brokers) != 0 || len(survey.OtherHost) != 0 ||
 			!slices.Equal(survey.Unattributed, []string{"old-v1", "old-v1-other-platform", "v2-other-host", "v2-this-host"}) {
@@ -679,7 +680,7 @@ func TestReapOrphanBoxesWithNothingToRemoveIsOneListing(t *testing.T) {
 	addFakeContainer(t, boxes, "live-broker", LabelBroker, map[string]string{LabelHost: live})
 	addFakeContainer(t, boxes, "task-channel", LabelTaskChannel, map[string]string{})
 
-	if n, err := ReapOrphanBoxes(context.Background(), rt, workspace); err != nil || n != 0 {
+	if n, _, err := ReapOrphanBoxes(context.Background(), rt, workspace); err != nil || n != 0 {
 		t.Fatalf("ReapOrphanBoxes = (%d, %v), want (0, nil)", n, err)
 	}
 	events := strings.Split(strings.TrimSpace(fakeRuntimeEvents(t)), "\n")
@@ -699,7 +700,7 @@ func TestReapOrphanBoxesFailsClosed(t *testing.T) {
 			addFakeBox(t, boxes, "orphan", map[string]string{LabelHost: deadSupervisorLabel(workspace)})
 			t.Setenv("COOP_TEST_FAILURE", failure)
 
-			n, err := ReapOrphanBoxes(context.Background(), rt, workspace)
+			n, _, err := ReapOrphanBoxes(context.Background(), rt, workspace)
 			if n != 0 || err == nil {
 				t.Fatalf("ReapOrphanBoxes = (%d, %v), want (0, error)", n, err)
 			}

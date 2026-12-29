@@ -73,21 +73,30 @@ type OrphanSurvey struct {
 // A query failure is an error, never an empty survey: a runtime that cannot be asked what is
 // running must not read as "nothing is running" to a caller that removes what it doesn't see.
 func SurveyOrphanBoxes(ctx context.Context, rt runtime.Runtime, workspace string) (OrphanSurvey, error) {
-	host, hostErr := thisHost()
-	survey, err := surveyOrphanBoxes(ctx, rt, workspace, host)
-	if err != nil {
-		return OrphanSurvey{}, err
-	}
-	survey.HostError = hostErr
-	return survey, nil
+	survey, _, err := surveyThisHost(ctx, rt, workspace)
+	return survey, err
 }
 
-// surveyOrphanBoxes is SurveyOrphanBoxes for a coop on host, which is "" when it cannot name it.
-func surveyOrphanBoxes(ctx context.Context, rt runtime.Runtime, workspace, host string) (OrphanSurvey, error) {
-	containers, err := rt.ContainerLabels(ctx, LabelKey, "", LabelKey, LabelHost, composeProjectLabel, LabelRun)
+// surveyThisHost is SurveyOrphanBoxes with the listing it judged.
+func surveyThisHost(ctx context.Context, rt runtime.Runtime, workspace string) (OrphanSurvey, []runtime.Container, error) {
+	host, hostErr := thisHost()
+	containers, err := listCoopContainers(ctx, rt)
 	if err != nil {
-		return OrphanSurvey{}, err
+		return OrphanSurvey{}, nil, err
 	}
+	survey := judgeOrphanBoxes(containers, workspace, host)
+	survey.HostError = hostErr
+	return survey, containers, nil
+}
+
+// listCoopContainers lists every container coop labeled, with the labels the sweeps judge by.
+func listCoopContainers(ctx context.Context, rt runtime.Runtime) ([]runtime.Container, error) {
+	return rt.ContainerLabels(ctx, LabelKey, "", LabelKey, LabelHost, composeProjectLabel, LabelRun)
+}
+
+// judgeOrphanBoxes sorts containers, listCoopContainers' listing, for a coop on host, which is ""
+// when it cannot name it.
+func judgeOrphanBoxes(containers []runtime.Container, workspace, host string) OrphanSurvey {
 	scope := workspaceScope(workspace)
 	var survey OrphanSurvey
 	for _, container := range containers {
@@ -152,7 +161,7 @@ func surveyOrphanBoxes(ctx context.Context, rt runtime.Runtime, workspace, host 
 			survey.Brokers = append(survey.Brokers, orphan)
 		}
 	}
-	return survey, nil
+	return survey
 }
 
 // ReapOrphanBoxes removes exactly the boxes and broker helpers SurveyOrphanBoxes finds orphaned for
@@ -162,17 +171,20 @@ func surveyOrphanBoxes(ctx context.Context, rt runtime.Runtime, workspace, host 
 // It removes by the orphan's own LabelHost value — the same exact-label reap `coop fork stop` uses
 // — so the removal can only ever reach containers that carry the dead supervisor's identity, and
 // with it that supervisor's scope, even if the runtime's view changed since the survey.
-func ReapOrphanBoxes(ctx context.Context, rt runtime.Runtime, workspace string) (int, error) {
-	survey, err := SurveyOrphanBoxes(ctx, rt, workspace)
+//
+// It also returns the listing it judged, for ReapListedOrphanServices: nil when the runtime gave none.
+func ReapOrphanBoxes(ctx context.Context, rt runtime.Runtime, workspace string) (int, *CoopListing, error) {
+	survey, containers, err := surveyThisHost(ctx, rt, workspace)
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
+	listing := &CoopListing{containers}
 	removed, err := removeBySupervisor(ctx, rt, LabelBox, survey.Orphans)
 	if err != nil {
-		return removed, err
+		return removed, listing, err
 	}
 	_, err = removeBySupervisor(ctx, rt, LabelBroker, survey.Brokers)
-	return removed, err
+	return removed, listing, err
 }
 
 // removeBySupervisor removes the containers of kind that each orphan's dead supervisor labeled, one
@@ -352,13 +364,32 @@ func ReapOrphanServices(ctx context.Context, rt runtime.Runtime, workspace strin
 	return reapOrphanServices(ctx, rt, workspace, host, "")
 }
 
+// CoopListing is one listing of coop's containers, for the sweep that follows the one that took it.
+type CoopListing struct{ containers []runtime.Container }
+
+// ReapListedOrphanServices is ReapOrphanServices over a listing just taken; nil lists again. Whether
+// a supervisor is dead is still asked now, and the removal still goes by the exact labels.
+func ReapListedOrphanServices(ctx context.Context, rt runtime.Runtime, workspace string, listing *CoopListing) (int, error) {
+	if listing == nil {
+		return ReapOrphanServices(ctx, rt, workspace)
+	}
+	host, _ := thisHost()
+	services := slices.DeleteFunc(slices.Clone(listing.containers), func(c runtime.Container) bool { return c.Labels[LabelKey] != LabelService })
+	return removeDeadRuns(ctx, rt, services, host, "", ownRuns(workspace))
+}
+
 // reapOrphanServices is ReapOrphanServices for a coop on host, which is "" when it cannot name it.
 // A non-empty only narrows it to the services that one supervisor label names (a box's lifeline).
 func reapOrphanServices(ctx context.Context, rt runtime.Runtime, workspace, host, only string) (int, error) {
+	return reapRunServices(ctx, rt, host, only, ownRuns(workspace))
+}
+
+// ownRuns says whether a service belongs to a per-run project of workspace.
+func ownRuns(workspace string) func(ref supervisorRef, project string) bool {
 	scope := workspaceScope(workspace)
-	return reapRunServices(ctx, rt, host, only, func(ref supervisorRef, project string) bool {
+	return func(ref supervisorRef, project string) bool {
 		return ref.scope == scope && runProject(workspace, project)
-	})
+	}
 }
 
 // reapRunServices removes the per-run services, networks and volumes of every run whose supervisor
@@ -368,6 +399,11 @@ func reapRunServices(ctx context.Context, rt runtime.Runtime, host, only string,
 	if err != nil {
 		return 0, err
 	}
+	return removeDeadRuns(ctx, rt, containers, host, only, belongs)
+}
+
+// removeDeadRuns is reapRunServices for the service containers already listed.
+func removeDeadRuns(ctx context.Context, rt runtime.Runtime, containers []runtime.Container, host, only string, belongs func(ref supervisorRef, project string) bool) (int, error) {
 	type run struct{ project, label string }
 	var dead []run
 	for _, container := range containers {

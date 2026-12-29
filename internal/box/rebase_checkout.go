@@ -349,7 +349,7 @@ func copyAndVerifyCheckout(ctx context.Context, source, dst, head string, queues
 			visible := func(rel string) bool {
 				return !skip[key(rel)] && !privateServicePath(rel)
 			}
-			if err := forkspace.SeedWorkingGit(ctx, source, dst, visible); err != nil {
+			if err := forkspace.SeedWorkingGit(ctx, source, dst, head, visible); err != nil {
 				return err
 			}
 			if err := forkspace.Exclude(dst, ".coop/"); err != nil {
@@ -415,7 +415,7 @@ func copyAndVerifyCheckout(ctx context.Context, source, dst, head string, queues
 					if err := forkspace.CopyCheckGit(ctx, child, target, base.Head, func(rel string) bool { return omitted(filepath.Join(name, rel)) }); err != nil {
 						return err
 					}
-					if err := forkspace.SeedWorkingGit(ctx, child, target, nil); err != nil {
+					if err := forkspace.SeedWorkingGit(ctx, child, target, base.Head, nil); err != nil {
 						return err
 					}
 				}

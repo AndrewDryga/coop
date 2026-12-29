@@ -3,6 +3,8 @@ package forkspace
 import (
 	"bytes"
 	"context"
+	"crypto/sha1"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -223,24 +225,32 @@ func CopyCheckFile(root *os.File, rel, dst string, admitted func(os.FileInfo) bo
 // SeedWorkingGit restores local ignores and available LFS payloads to a
 // fresh working copy. A partial cache is normal. Verify every payload
 // against a pointer in the actual checkout before making it available.
-func SeedWorkingGit(ctx context.Context, source, dst string, visible func(string) bool) error {
+// head is the revision CopyCheckGit has just confirmed dst is on: the
+// empty tree for a branch with no commit.
+func SeedWorkingGit(ctx context.Context, source, dst, head string, visible func(string) bool) error {
 	_, common, err := gitDirsOf(source)
 	if err != nil {
 		return err
 	}
-	return seedWorkingStore(ctx, source, dst, common, visible, source)
+	return seedWorkingStore(ctx, source, dst, common, head, visible, source)
 }
 
-func seedWorkingStore(ctx context.Context, source, dst, common string, visible func(string) bool, records ...string) error {
-	id, err := ObserveGit(ctx, dst, "rev-parse", "--verify", "HEAD^{commit}")
-	head := strings.TrimSuffix(string(id), "\n")
-	if err != nil {
-		_, empty, confirm := UnbornBranch(ctx, dst)
-		if confirm != nil {
-			return errors.Join(err, confirm)
+// isEmptyTree reports whether id is the empty tree in either object format.
+func isEmptyTree(id string) bool {
+	return id == fmt.Sprintf("%x", sha1.Sum([]byte("tree 0\x00"))) || id == fmt.Sprintf("%x", sha256.Sum256([]byte("tree 0\x00")))
+}
+
+// seedWorkingStore is SeedWorkingGit with the source's common Git folder given. An empty head asks
+// dst for its own.
+func seedWorkingStore(ctx context.Context, source, dst, common, head string, visible func(string) bool, records ...string) error {
+	if head == "" {
+		id, err := ObserveGit(ctx, dst, "rev-parse", "--verify", "HEAD^{commit}")
+		if err != nil {
+			return err
 		}
-		head = empty
-	} else {
+		head = strings.TrimSuffix(string(id), "\n")
+	}
+	if !isEmptyTree(head) {
 		// A delegate checks that HEAD matches the last local reflog entry,
 		// including before its first command. Start an independent log. Copying
 		// host entries would disclose other work and name unreachable objects.

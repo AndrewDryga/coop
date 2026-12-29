@@ -1,6 +1,7 @@
 package forkspace
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -36,7 +37,7 @@ func TestCopyCheckGit(t *testing.T) {
 			if err := CopyCheckGit(t.Context(), repo, t.TempDir(), base, nil); err == nil {
 				t.Fatal("accepted changed head")
 			}
-			if err := SeedWorkingGit(t.Context(), repo, dst, nil); err != nil {
+			if err := SeedWorkingGit(t.Context(), repo, dst, head, nil); err != nil {
 				t.Fatal(err)
 			}
 			gitIn(t, dst, "rev-parse", "--verify", "HEAD@{0}^{commit}")
@@ -139,5 +140,37 @@ func TestServiceGitSubmodule(t *testing.T) {
 	}
 	if _, err := GitOutErr(module, "rev-parse", "HEAD"); err != nil {
 		t.Error(err)
+	}
+}
+
+// The copy has just been confirmed on its revision, so seeding it does not ask git again. A branch
+// with no commit gets no history.
+func TestSeedWorkingGitUsesTheConfirmedRevision(t *testing.T) {
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	for _, key := range []string{"GIT_AUTHOR_NAME", "GIT_COMMITTER_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_EMAIL"} {
+		t.Setenv(key, "test@example.com")
+	}
+	repo := t.TempDir()
+	gitIn(t, repo, "init", "-q")
+	_, empty, err := UnbornBranch(t.Context(), repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fresh := t.TempDir()
+	if err := errors.Join(CopyCheckGit(t.Context(), repo, fresh, empty, nil), SeedWorkingGit(t.Context(), repo, fresh, empty, nil)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(fresh, ".git", "logs")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a branch with no commit has a history: %v", err)
+	}
+	head := commitFile(t, repo, "a", []byte("a"))
+	dst := t.TempDir()
+	runs := gitRuns(t)
+	if err := errors.Join(CopyCheckGit(t.Context(), repo, dst, head, nil), SeedWorkingGit(t.Context(), repo, dst, head, nil)); err != nil {
+		t.Fatal(err)
+	}
+	if n := runs(" rev-parse "); n != 1 {
+		t.Fatalf("copying and seeding resolved the revision %d times, want once", n)
 	}
 }

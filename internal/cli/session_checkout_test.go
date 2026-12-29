@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -46,11 +47,14 @@ func TestTakeSessionResume(t *testing.T) {
 func TestSessionCheckoutLaunch(t *testing.T) {
 	repo, git := gitRepo(t)
 	spec := box.RunSpec{Repo: repo, ActivityRepo: repo, ActivityKind: forkspace.ExecutionInteractive}
-	if ok, err := sessionLaunch(spec, "", ""); !ok || err != nil {
+	if ok, err := sessionLaunch(spec, sessionHead{}, ""); !ok || err != nil {
 		t.Fatalf("new branch bypass: %v", err)
 	}
 	git("commit", "-qm", "start", "--allow-empty")
-	head := forkspace.GitOut(repo, "rev-parse", "HEAD")
+	head := sessionRevision(repo)
+	if head.commit != forkspace.GitOut(repo, "rev-parse", "HEAD") || !strings.HasPrefix(head.branch, "refs/heads/") {
+		t.Fatalf("the session starts at %+v", head)
+	}
 	if ok, err := sessionLaunch(spec, head, ""); !ok || err != nil {
 		t.Fatalf("regular session bypassed checkout: %v", err)
 	}
@@ -59,7 +63,7 @@ func TestSessionCheckoutLaunch(t *testing.T) {
 	if ok, err := sessionLaunch(agent, head, ""); !ok || err != nil {
 		t.Fatalf("agent bypassed checkout: %v", err)
 	}
-	if _, err := sessionLaunch(spec, "", ""); err == nil {
+	if _, err := sessionLaunch(spec, sessionHead{}, ""); err == nil {
 		t.Fatal("missing initial observation silently downgraded")
 	}
 	for _, change := range []func(*box.RunSpec){func(s *box.RunSpec) { s.Login = true }, func(s *box.RunSpec) { s.ForkName = "work" }, func(s *box.RunSpec) { s.ControllerJob = true }, func(s *box.RunSpec) { s.HandshakeOnly = true }} {
@@ -70,13 +74,13 @@ func TestSessionCheckoutLaunch(t *testing.T) {
 		}
 	}
 	git("checkout", "-q", "--detach")
-	if ok, err := sessionLaunch(spec, head, ""); !ok || err != nil {
+	if ok, err := sessionLaunch(spec, sessionRevision(repo), ""); !ok || err != nil {
 		t.Fatalf("detached checkout bypass: %v", err)
 	}
 	if err := os.WriteFile(filepath.Join(repo, ".git", "HEAD"), []byte("unreadable\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	if ok, err := sessionLaunch(spec, head, ""); ok || err == nil {
+	if ok, err := sessionLaunch(spec, sessionRevision(repo), ""); ok || err == nil {
 		t.Fatalf("ambiguous Git directory: %v %v", ok, err)
 	}
 }
@@ -394,5 +398,37 @@ func TestListCheckoutsWithoutRuntime(t *testing.T) {
 	}
 	if code, err := a.dispatch([]string{"shell", "--discard-checkout", "../"}); code != 1 || err == nil || !strings.Contains(err.Error(), "invalid session checkout key") {
 		t.Fatalf("local discard: %d, %v", code, err)
+	}
+}
+
+// One git call gives a launch its starting commit and its branch, and one runtime listing serves
+// the sweeps for dead boxes and for dead services.
+func TestALaunchReadsItsRevisionAndContainersOnce(t *testing.T) {
+	repo, git := gitRepo(t)
+	git("commit", "-qm", "start", "--allow-empty")
+	dir := t.TempDir()
+	log := filepath.Join(dir, "runs.log")
+	real, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, body := range map[string]string{"git": fmt.Sprintf("exec %q \"$@\"", real), "docker": "exit 0"} {
+		script := fmt.Sprintf("#!/bin/sh\nprintf '%s %%s\\n' \"$*\" >> %q\n%s\n", name, log, body)
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	if ok, err := projectCheckout(repo, sessionRevision(repo), ""); !ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	a := &app{cfg: &config.Config{}, rt: runtime.Runtime{Name: filepath.Join(dir, "docker")}, rtSet: true}
+	a.reapRepoOrphans(repo)
+	data, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runs := string(data); strings.Count(runs, " rev-parse ") != 1 || strings.Count(runs, "docker ps ") != 1 {
+		t.Fatalf("want one revision read and one container listing:\n%s", runs)
 	}
 }

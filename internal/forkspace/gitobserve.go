@@ -461,47 +461,88 @@ func ObserveSourceIndexChange(ctx context.Context, repo, previous, editorBase st
 	return full, index.SourceIndex, err
 }
 
-func (index *SourceIndex) capture(ctx context.Context, repo string, env []string, base string) error {
-	budget := 8 << 20
+// maxSourceIndexNames bounds the bytes of the names a SourceIndex lists.
+const maxSourceIndexNames = 8 << 20
+
+// indexFlags picks the entries with a flag out of ls-files -v --stage -z as the bytes pass by: the
+// flag, a space and the name, which is what ls-files -v -z prints for them.
+type indexFlags struct {
+	partial []byte
+	rows    []string
+	bytes   int
+	err     error
+}
+
+func (f *indexFlags) Write(data []byte) (int, error) {
+	n := len(data)
+	for {
+		record, rest, ended := bytes.Cut(data, []byte{0})
+		// An unflagged entry is skipped in place. So is the rest once the names exceed the budget:
+		// capture then lists none of them.
+		if ended && len(f.partial) == 0 {
+			f.add(record)
+		} else if f.partial = append(f.partial, record...); ended {
+			f.add(f.partial)
+			f.partial = f.partial[:0]
+		}
+		if !ended {
+			return n, nil
+		}
+		data = rest
+	}
+}
+
+func (f *indexFlags) add(record []byte) {
+	if bytes.HasPrefix(record, []byte("H ")) || f.err != nil || f.bytes > maxSourceIndexNames {
+		return
+	}
+	entry, name, ok := bytes.Cut(record, []byte{'\t'})
+	if !ok || len(name) == 0 || len(entry) < 3 || entry[1] != ' ' {
+		f.err = errors.New("invalid index flags")
+		return
+	}
+	f.rows = append(f.rows, string(entry[:2])+string(name))
+	f.bytes += len(name)
+}
+
+// capture fills index from a view observeBase has just fingerprinted. flags holds the flagged
+// entries of that same private index, which the fingerprint listed already.
+func (index *SourceIndex) capture(ctx context.Context, repo string, env []string, base string, flags *indexFlags) error {
+	if err := flags.err; err != nil {
+		return err
+	}
+	if len(flags.partial) != 0 {
+		return errors.New("invalid index flags")
+	}
+	budget := maxSourceIndexNames
+	add := func(name string) {
+		if index.Checkout == "" {
+			return
+		}
+		budget -= len(name)
+		if len(index.Staged) >= 100000 || budget < 0 || !utf8.ValidString(name) || !filepath.IsLocal(name) || name == "." || filepath.Clean(name) != name {
+			// Large sparse indexes can flag every omitted file. Keep
+			// the full fingerprint and skip only the per-path shortcut.
+			*index = SourceIndex{}
+			return
+		}
+		index.Staged = append(index.Staged, name)
+	}
 	// Include intent-to-add (even an empty blob), unmerged rows, skip-
 	// worktree and assume-unchanged flags. Use literal NUL-delimited names.
-	for _, args := range [][]string{
-		{"diff-index", "--cached", "--no-ext-diff", "--no-textconv", "--no-renames", "--name-only", "-z", base, "--"},
-		{"ls-files", "-v", "-z", "--"},
-	} {
-		cmd := TrustedGitCommand(ctx, repo, env, args...)
-		if err := VisitGitRecords(cmd, func(row string) error {
-			if args[0] == "ls-files" {
-				if strings.HasPrefix(row, "H ") {
-					return nil
-				}
-				if len(row) < 3 || row[1] != ' ' {
-					return errors.New("invalid index flags")
-				}
-				if index.Checkout != "" {
-					if row[0] == 'S' || row[0] == 's' {
-						index.Skipped = append(index.Skipped, row[2:])
-					} else {
-						index.Flagged = append(index.Flagged, row[2:])
-					}
-				}
-				row = row[2:]
+	staged := TrustedGitCommand(ctx, repo, env, "diff-index", "--cached", "--no-ext-diff", "--no-textconv", "--no-renames", "--name-only", "-z", base, "--")
+	if err := VisitGitRecords(staged, func(name string) error { add(name); return nil }); err != nil {
+		return err
+	}
+	for _, row := range flags.rows {
+		if index.Checkout != "" {
+			if row[0] == 'S' || row[0] == 's' {
+				index.Skipped = append(index.Skipped, row[2:])
+			} else {
+				index.Flagged = append(index.Flagged, row[2:])
 			}
-			if index.Checkout == "" {
-				return nil
-			}
-			budget -= len(row)
-			if len(index.Staged) >= 100000 || budget < 0 || !utf8.ValidString(row) || !filepath.IsLocal(row) || row == "." || filepath.Clean(row) != row {
-				// Large sparse indexes can flag every omitted file. Keep
-				// the full fingerprint and skip only the per-path shortcut.
-				*index = SourceIndex{}
-				return nil
-			}
-			index.Staged = append(index.Staged, row)
-			return nil
-		}); err != nil {
-			return err
 		}
+		add(row[2:])
 	}
 	return nil
 }
@@ -618,6 +659,7 @@ func observeBase(ctx context.Context, repo string, paths []string, linkedConfig 
 	if whole {
 		batches = slices.Values([][]string{nil})
 	}
+	var flags indexFlags
 	for batch := range batches {
 		var names []string
 		for _, path := range batch {
@@ -642,6 +684,9 @@ func observeBase(ctx context.Context, repo string, paths []string, linkedConfig 
 				cmd := TrustedGitCommand(ctx, repo, env, append(args, names...)...)
 				hash := sha256.New()
 				cmd.Stdout = hash
+				if i == 0 && index != nil {
+					cmd.Stdout = io.MultiWriter(hash, &flags)
+				}
 				failures[i] = cmd.Run()
 				hashes[i] = hash.Sum(nil)
 			})
@@ -677,7 +722,7 @@ func observeBase(ctx context.Context, repo string, paths []string, linkedConfig 
 				return "", errors.Join(err, errors.New("cannot identify unstaged paths on a new branch"))
 			}
 		}
-		if err := index.capture(ctx, repo, env, base); err != nil {
+		if err := index.capture(ctx, repo, env, base, &flags); err != nil {
 			return "", err
 		}
 	}
