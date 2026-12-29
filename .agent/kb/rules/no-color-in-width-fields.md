@@ -2,9 +2,9 @@
 name: no-color-in-width-fields
 description: "pad plain text to the column width, then style; never style inside a `%-16s`"
 scope: cli-output
-sources: [internal/ui/ui.go, internal/cli/util.go]
+sources: [internal/ui/ui.go, internal/ui/usage.go]
 check: "none"
-updated: 2026-10-17
+updated: 2026-12-29
 ---
 
 # Never style a string inside a width-padded format field
@@ -43,6 +43,7 @@ when output.
   non-width `%s` uses or whole-line wrapping.
 
 ## Changelog
+- 2026-12-29 — the padding helper is `ui.PadRight` now, shared by the CLI and the task lists.
 - 2026-10-17 — the guard grep also covers `Magenta` and `Link` (a hyperlink's escape bytes break a
   `%-Ns` field too).
 - 2026-06-17 — created

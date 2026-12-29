@@ -92,7 +92,7 @@ func parseListArgs(args []string) (listRequest, error) {
 		case lsStateFlags[a] != "":
 			states = append(states, a)
 		case strings.HasPrefix(a, "-") && a != "-":
-			return r, unknownOptionErr(a, command, lsFlags)
+			return r, ui.UnknownOptionAmong(a, command, lsFlags)
 		case r.text != "":
 			return r, ui.UnexpectedArgument(a, command, lsUsage)
 		default:
@@ -195,7 +195,7 @@ func validateArgs(cmd string, args []string, spec taskArgSpec) error {
 	for _, a := range args {
 		if strings.HasPrefix(a, "-") && a != "-" {
 			if !slices.Contains(spec.flags, a) {
-				return unknownOptionErr(a, "coop "+cmd, spec.flags)
+				return ui.UnknownOptionAmong(a, "coop "+cmd, spec.flags)
 			}
 			continue
 		}
@@ -312,7 +312,7 @@ func cmdTasksFolder(repo, root string, rest []string) (int, error) {
 	case "decisions":
 		return tasksFolderDecisions(repo, root, args)
 	default:
-		return 2, unknownSubcommandErr("tasks", sub, TasksVerbs)
+		return 2, ui.UnknownSubcommand("tasks", sub, TasksVerbs)
 	}
 }
 
@@ -675,7 +675,7 @@ func tasksFolderAddWithProject(root string, args []string, state, cmdLabel, proj
 			flag, val, hasEq = flag[:eq], flag[eq+1:], true
 		}
 		if !slices.Contains(options, "--"+flag) {
-			return 2, unknownOptionErr(a, "coop "+cmdLabel, options)
+			return 2, ui.UnknownOptionAmong(a, "coop "+cmdLabel, options)
 		}
 		example := `"<text>"`
 		switch flag {
@@ -1257,7 +1257,7 @@ func parseClaimArgs(args []string) (string, claimOptions, error) {
 			opts.force = true
 		default:
 			if strings.HasPrefix(args[i], "-") && args[i] != "-" {
-				return "", opts, unknownOptionErr(key, "coop tasks claim", []string{"--as", "--pid", "--force"})
+				return "", opts, ui.UnknownOptionAmong(key, "coop tasks claim", []string{"--as", "--pid", "--force"})
 			}
 			if id != "" {
 				return "", opts, ui.UnexpectedArgument(args[i], "coop tasks claim", "coop tasks claim <task-id>")
@@ -1847,7 +1847,7 @@ func parseTaskUnblockArgs(args []string) (unblockRequest, error) {
 			continue
 		}
 		if arg != "-" && strings.HasPrefix(arg, "-") {
-			return req, unknownOptionErr(arg, command, []string{"--question"})
+			return req, ui.UnknownOptionAmong(arg, command, []string{"--question"})
 		}
 		if req.id == "" {
 			req.id = arg
@@ -1884,7 +1884,7 @@ func parseTaskParkArgs(args []string) (id, reason string, err error) {
 	}
 	for _, arg := range args[1:] {
 		if arg != "-" && strings.HasPrefix(arg, "-") {
-			return "", "", unknownOptionErr(arg, "coop tasks park", nil)
+			return "", "", ui.UnknownOptionAmong(arg, "coop tasks park", nil)
 		}
 	}
 	return args[0], strings.TrimSpace(strings.Join(args[1:], " ")), nil
@@ -3368,7 +3368,7 @@ func parseBlockArgs(args []string) (blockRequest, error) {
 		}
 		flag, value, hasValue := strings.Cut(arg, "=")
 		if !slices.Contains(blockTextFlags, flag) {
-			return req, unknownOptionErr(flag, "coop tasks block", blockTextFlags)
+			return req, ui.UnknownOptionAmong(flag, "coop tasks block", blockTextFlags)
 		}
 		if !hasValue {
 			if i+1 >= len(args) {
@@ -3614,24 +3614,15 @@ func displayPath(abs string) string {
 	if err != nil {
 		return abs
 	}
-	if rel, ok := relativeTo(cwd, abs); ok {
+	if rel, ok := pathBelow(cwd, abs); ok {
 		return rel
 	}
 	if resolved, err := filepath.EvalSymlinks(cwd); err == nil && resolved != cwd {
-		if rel, ok := relativeTo(resolved, abs); ok {
+		if rel, ok := pathBelow(resolved, abs); ok {
 			return rel
 		}
 	}
 	return abs
-}
-
-// relativeTo reports path relative to base, and whether it actually sits beneath it.
-func relativeTo(base, path string) (string, bool) {
-	rel, err := filepath.Rel(base, path)
-	if err != nil || !filepath.IsLocal(rel) {
-		return "", false
-	}
-	return rel, true
 }
 
 type taskRemoveArgs struct {
@@ -4503,7 +4494,7 @@ func decisionRefs(root, label string, decisions []Item) []decisionRef {
 // decisionsArgumentErr refuses an argument coop tasks decisions does not take.
 func decisionsArgumentErr(arg string) error {
 	if strings.HasPrefix(arg, "-") {
-		return unknownOptionErr(arg, "coop tasks decisions", []string{"-i", "--interactive"})
+		return ui.UnknownOptionAmong(arg, "coop tasks decisions", []string{"-i", "--interactive"})
 	}
 	return ui.UnexpectedArgument(arg, "coop tasks decisions", "coop tasks decisions [-i]")
 }

@@ -456,7 +456,7 @@ func helpRowsAt(rows [][2]string, column int) string {
 func alignedRows(rows [][2]string, width int, gap string) string {
 	var b strings.Builder
 	for _, r := range rows {
-		fmt.Fprintf(&b, "  %s%s%s\n", padRight(r[0], width), gap, r[1])
+		fmt.Fprintf(&b, "  %s%s%s\n", ui.PadRight(r[0], width), gap, r[1])
 	}
 	return b.String()
 }

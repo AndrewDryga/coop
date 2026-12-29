@@ -116,7 +116,7 @@ func parseNetDiagnosticArgs(verb string, args []string) (netDiagnosticOptions, e
 			if verb == "blocked" {
 				valid = valid[:2]
 			}
-			return opts, unknownOptionErr(args[i], command, valid)
+			return opts, ui.UnknownOptionAmong(args[i], command, valid)
 		case opts.query != "":
 			return opts, ui.UnexpectedArgument(args[i], command, command+" "+netDiagnosticUsage(verb))
 		default:

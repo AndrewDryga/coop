@@ -1,5 +1,10 @@
 package acpproxy
 
+import (
+	"maps"
+	"slices"
+)
+
 // cancelPrompt runs under controlMu, just like admission and replay publication.
 // A queued prompt belongs to Coop, so Coop must finish it; an active prompt still
 // belongs to the adapter, which receives the notification and supplies its result.
@@ -43,7 +48,7 @@ func (p *proxy) cancelPrompt(editorID string, line []byte) {
 			local[id] = true
 		}
 	}
-	for _, id := range sortedKeys(local) {
+	for _, id := range slices.Sorted(maps.Keys(local)) {
 		if id != "" && !active[id] {
 			p.writeControllerResponse(cancelledPromptResponse(id))
 		}

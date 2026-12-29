@@ -86,18 +86,4 @@ func TestQueueProgress(t *testing.T) {
 	}
 }
 
-func TestPadRight(t *testing.T) {
-	if got := padRight("ab", 5); got != "ab   " {
-		t.Errorf("padRight = %q, want %q", got, "ab   ")
-	}
-	// Already at/over width → unchanged (never truncates).
-	if got := padRight("abcde", 3); got != "abcde" {
-		t.Errorf("over-width padRight = %q, want unchanged", got)
-	}
-	// Pads by RUNES: "ab…" is 3 runes (5 bytes) — to width 5 it gets 2 spaces, not 0.
-	if got := padRight("ab…", 5); got != "ab…  " {
-		t.Errorf("multibyte padRight = %q, want 2 trailing spaces", got)
-	}
-}
-
 func gitDirty(dir string) bool { return forkspace.GitOut(dir, "status", "--porcelain") != "" }

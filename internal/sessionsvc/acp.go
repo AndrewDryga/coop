@@ -623,7 +623,7 @@ func (r *sessionTurnRunner) Run(ctx context.Context, bound session.Session, leas
 		// so failover and initial rung selection cannot silently remove tools.
 		// A nil turn binding deliberately leaves the session binding intact.
 		if leased.ControllerTools != nil {
-			bound.ControllerTools = cloneControllerTools(leased.ControllerTools)
+			bound.ControllerTools = session.CloneControllerTools(leased.ControllerTools)
 		}
 		target, err := agents.ParseTarget(bound.Target)
 		if err != nil || len(target.Accounts) > 1 {
@@ -2842,7 +2842,7 @@ func (p *sessionACPProcess) stopProcess() error {
 	}
 	if p.cmd.Process != nil && processidentity.GroupAlive(p.cmd.Process.Pid) {
 		signalSessionACPGroup(p.cmd.Process.Pid, syscall.SIGKILL)
-		if !waitSessionACPGroupGone(p.cmd.Process.Pid, sessionACPKillGrace) {
+		if !processidentity.WaitGroupGone(p.cmd.Process.Pid, sessionACPKillGrace) {
 			return acpFailure(sessionACPCleanupError, "ACP process group survived cleanup")
 		}
 	}
@@ -2883,14 +2883,6 @@ func signalSessionACPGroup(pid int, signal syscall.Signal) {
 	if syscall.Kill(-pid, signal) != nil {
 		_ = syscall.Kill(pid, signal)
 	}
-}
-
-func waitSessionACPGroupGone(pid int, timeout time.Duration) bool {
-	deadline := time.Now().Add(timeout)
-	for processidentity.GroupAlive(pid) && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
-	}
-	return !processidentity.GroupAlive(pid)
 }
 
 type sessionACPFrame struct {

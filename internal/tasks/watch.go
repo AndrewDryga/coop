@@ -1251,7 +1251,7 @@ func progressBar(p ui.Palette, c TaskCounts, width int) string {
 // (done cyan, in-progress yellow, blocked red), done/total, and the blocked count when any — so
 // several queues/forks each fit on one line under the overall header and live/parked work is visible.
 func sourceLine(p ui.Palette, label string, w int, c TaskCounts) string {
-	line := fmt.Sprintf("  %s  %s%s/%d", p.Bold(padRight(label, w)), progressBar(p, c, 14), p.Green(fmt.Sprintf("%d", c.Done)), c.Total())
+	line := fmt.Sprintf("  %s  %s%s/%d", p.Bold(ui.PadRight(label, w)), progressBar(p, c, 14), p.Green(fmt.Sprintf("%d", c.Done)), c.Total())
 	if c.Blocked > 0 {
 		line += p.Dim(" · ") + p.Red(fmt.Sprintf("%d blocked", c.Blocked))
 	}

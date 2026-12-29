@@ -7,7 +7,6 @@ import (
 	"os"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/ui"
@@ -45,29 +44,6 @@ func rejectArgs(cmd string, args []string) error {
 // argument shown with usage, the syntax line of the command's own help page.
 func extraArgErr(arg, command, usage string, options []string) error {
 	return ui.ExtraArgument(arg, command, usage, options)
-}
-
-// padRight right-pads s to w columns counted in RUNES — unlike fmt's %-Ns, which counts bytes and
-// so mis-pads a value carrying a multibyte glyph (e.g. a truncated name's "…").
-func padRight(s string, w int) string {
-	if n := utf8.RuneCountInString(s); n < w {
-		return s + strings.Repeat(" ", w-n)
-	}
-	return s
-}
-
-// unknownSubcommandErr refuses a verb a command family does not have, correcting a near miss from
-// that family's OWN verb list and otherwise pointing at the family's help.
-func unknownSubcommandErr(family, verb string, valid []string) error {
-	guess, _ := nearestCommand(verb, valid)
-	return ui.UnknownCommandPath([]string{family, verb}, guess, false)
-}
-
-// unknownOptionErr refuses an option its command does not accept (ui.UnknownOptionAmong). command
-// is the full owning path ("coop models"); valid is that command's real option list, so a suggested
-// correction can never name an option the command would refuse.
-func unknownOptionErr(option, command string, valid []string) error {
-	return ui.UnknownOptionAmong(option, command, valid)
 }
 
 // gitOutputBytes is forkspace.GitOutErr for NUL-separated or whitespace-significant output: the raw bytes,

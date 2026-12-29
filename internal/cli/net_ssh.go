@@ -284,13 +284,6 @@ func netSSHGroups(lines []sshagent.LogLine) (refused, signed []*netSSHGroup) {
 	return refused, signed
 }
 
-func netTimes(row string, count int) string {
-	if count > 1 {
-		return row + " ×" + strconv.Itoa(count)
-	}
-	return row
-}
-
 // writeNetSSH is a run's SSH section: what its SSH agent refused, each with why, then the sign-ins
 // it signed, counted by server, user and key.
 func writeNetSSH(w io.Writer, p ui.Palette, log sshagent.RunLogFile) {
@@ -303,7 +296,7 @@ func writeNetSSH(w io.Writer, p ui.Palette, log sshagent.RunLogFile) {
 		}
 		fmt.Fprintf(w, "    %s %s\n", p.Yellow("⚠"), p.Yellow(ui.Count(total, "request")+" refused"))
 		for _, group := range refused {
-			fmt.Fprintf(w, "      %s\n        %s\n", netTimes(group.label, group.count), netSSHSentence(group.line))
+			fmt.Fprintf(w, "      %s\n        %s\n", networkreport.Times(group.label, group.count), netSSHSentence(group.line))
 		}
 	}
 	total := 0
@@ -314,7 +307,7 @@ func writeNetSSH(w io.Writer, p ui.Palette, log sshagent.RunLogFile) {
 	case total != 0:
 		fmt.Fprintf(w, "    %s\n", ui.Count(total, "sign-in"))
 		for _, group := range signed {
-			fmt.Fprintf(w, "      %s\n", netTimes(group.label, group.count))
+			fmt.Fprintf(w, "      %s\n", networkreport.Times(group.label, group.count))
 		}
 	case len(refused) == 0:
 		fmt.Fprintln(w, "    no sign-ins")

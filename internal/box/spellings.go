@@ -7,6 +7,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/AndrewDryga/coop/internal/fsidentity"
 )
 
 // A Mac's disk ignores letter case, so a box that opens .ENV reads the .env a decoy covers under
@@ -64,7 +66,7 @@ func (b *spellingBudget) covers(p, target string) ([]string, bool) {
 // no other spelling.
 func foldsCase(path string) bool {
 	name := filepath.Base(path)
-	swapped := swapCase(name)
+	swapped := fsidentity.SwapCase(name)
 	if swapped == name {
 		return false
 	}
@@ -110,17 +112,4 @@ func otherSpellings(name string) ([]string, bool) {
 		}
 	}
 	return spellings, true
-}
-
-func swapCase(name string) string {
-	swapped := []byte(name)
-	for i, c := range swapped {
-		switch {
-		case 'a' <= c && c <= 'z':
-			swapped[i] = c - 'a' + 'A'
-		case 'A' <= c && c <= 'Z':
-			swapped[i] = c - 'A' + 'a'
-		}
-	}
-	return string(swapped)
 }

@@ -230,9 +230,9 @@ func taskProjectError(command, name string, choices []taskProjectChoice) error {
 		refusal.Cause = "Choose one of this repository's task queues."
 	}
 	for i, ch := range choices {
-		row := padRight(names[i], nameWidth) + "  " + rels[i]
+		row := ui.PadRight(names[i], nameWidth) + "  " + rels[i]
 		if ch.Note != "" {
-			row = padRight(names[i], nameWidth) + "  " + padRight(rels[i], relWidth) + "  " + ch.Note
+			row = ui.PadRight(names[i], nameWidth) + "  " + ui.PadRight(rels[i], relWidth) + "  " + ch.Note
 		}
 		refusal.Choices = append(refusal.Choices, row)
 	}
@@ -321,7 +321,7 @@ func CmdTasks(host Host, cfg *config.Config, args []string) (int, error) {
 	}
 	// A mistyped verb is the answer wherever it is typed, before the project check below.
 	if len(rest) > 0 && !isTasksSubcommand(rest[0]) {
-		return 2, unknownSubcommandErr("tasks", rest[0], TasksVerbs)
+		return 2, ui.UnknownSubcommand("tasks", rest[0], TasksVerbs)
 	}
 	if len(rest) > 0 && rest[0] == "rm" {
 		// A mistyped option is refused before the project check below.
@@ -436,7 +436,7 @@ func CmdTasks(host Host, cfg *config.Config, args []string) (int, error) {
 			case arg == "--json":
 				jsonOutput = true
 			case strings.HasPrefix(arg, "-"):
-				return 2, unknownOptionErr(arg, "coop tasks watch", []string{"--json"})
+				return 2, ui.UnknownOptionAmong(arg, "coop tasks watch", []string{"--json"})
 			default:
 				return 2, ui.UnexpectedArgument(arg, "coop tasks watch", "coop tasks watch [--json]")
 			}
@@ -453,7 +453,7 @@ func CmdTasks(host Host, cfg *config.Config, args []string) (int, error) {
 		if len(extra) > 0 {
 			// A second listing is not an unknown option: suggesting it back would explain nothing.
 			if strings.HasPrefix(extra[0], "-") && !slices.Contains(listings, extra[0]) {
-				return 2, unknownOptionErr(extra[0], "coop tasks queues", listings)
+				return 2, ui.UnknownOptionAmong(extra[0], "coop tasks queues", listings)
 			}
 			return 2, ui.UnexpectedArgument(extra[0], "coop tasks queues", "coop tasks queues [--held | --waiting]")
 		}
@@ -924,7 +924,7 @@ func findTaskAcrossQueuesWith(repo string, rels []string, id, listCommand string
 		Rows:     [][2]string{{"", "Pick the queue with --tasks <path>."}},
 	}
 	for _, h := range pick {
-		refusal.Choices = append(refusal.Choices, padRight(ui.SafeInline(h.rel), width)+"  "+ui.SafeInline(h.task.ID))
+		refusal.Choices = append(refusal.Choices, ui.PadRight(ui.SafeInline(h.rel), width)+"  "+ui.SafeInline(h.task.ID))
 	}
 	return queueTask{}, refusal
 }

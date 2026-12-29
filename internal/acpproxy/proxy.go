@@ -27,6 +27,7 @@ import (
 	"io"
 	"maps"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -2973,7 +2974,7 @@ func (p *proxy) replayAt(c *Child, br *bufio.Reader, epoch uint64) error {
 	keepSessions := map[string]string{}
 	p.controlMu.Lock()
 	if p.hooks != nil && p.hooks.ResumePrompt != nil {
-		for _, eid := range sortedKeys(ready) {
+		for _, eid := range slices.Sorted(maps.Keys(ready)) {
 			if line := p.hooks.ResumePrompt(eid); len(line) > 0 {
 				if id := parse(line).ID; len(id) > 0 {
 					keep[string(id)] = true
@@ -3545,15 +3546,6 @@ func authenticationMethodIDs(result json.RawMessage) map[string]bool {
 		}
 	}
 	return methods
-}
-
-func sortedKeys(src map[string]bool) []string {
-	keys := make([]string, 0, len(src))
-	for key := range src {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
-	return keys
 }
 
 func sortedReplayBindings(src map[string]replayBinding) []string {

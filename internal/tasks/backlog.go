@@ -48,7 +48,7 @@ func CmdBacklog(cfg *config.Config, args []string) (int, error) {
 	}
 	// A mistyped verb is the answer wherever it is typed, before the project check below.
 	if len(rest) > 0 && !slices.Contains(BacklogVerbs, rest[0]) {
-		return 2, unknownSubcommandErr("backlog", rest[0], BacklogVerbs)
+		return 2, ui.UnknownSubcommand("backlog", rest[0], BacklogVerbs)
 	}
 	repo, err := box.ResolveRepo(cfg.RepoOverride)
 	if err != nil {
@@ -133,7 +133,7 @@ func CmdBacklog(cfg *config.Config, args []string) (int, error) {
 				},
 			}
 		default:
-			return 2, unknownSubcommandErr("backlog", sub, BacklogVerbs)
+			return 2, ui.UnknownSubcommand("backlog", sub, BacklogVerbs)
 		}
 	}
 	if len(rels) == 0 {
@@ -178,7 +178,7 @@ func cmdBacklogFolder(project, root string, rest []string) (int, error) {
 	case "promote":
 		return backlogFolderPromote(root, args)
 	default:
-		return 2, unknownSubcommandErr("backlog", sub, BacklogVerbs)
+		return 2, ui.UnknownSubcommand("backlog", sub, BacklogVerbs)
 	}
 }
 
@@ -207,7 +207,7 @@ func parseBacklogListArgs(args []string) (string, error) {
 	for i, a := range args {
 		switch {
 		case strings.HasPrefix(a, "-") && a != "-":
-			return "", unknownOptionErr(a, command, []string{"--project"})
+			return "", ui.UnknownOptionAmong(a, command, []string{"--project"})
 		case i > 0:
 			return "", ui.UnexpectedArgument(a, command, usage)
 		}

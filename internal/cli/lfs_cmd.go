@@ -112,7 +112,7 @@ func lfsReleaseArgs(args []string) (target, digest string, code int, err error) 
 		case args[i] == "--yes":
 			yes = true
 		case strings.HasPrefix(args[i], "-"):
-			return "", "", 2, unknownOptionErr(args[i], command, []string{"--digest", "--yes"})
+			return "", "", 2, ui.UnknownOptionAmong(args[i], command, []string{"--digest", "--yes"})
 		case target != "":
 			return "", "", 2, ui.UnexpectedArgument(args[i], command, lfsUsage)
 		default:

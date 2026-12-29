@@ -46,7 +46,7 @@ func (a *app) cmdSecrets(args []string) (int, error) {
 	case "rm":
 		return a.removeSecret(rest)
 	default:
-		return 2, unknownSubcommandErr("secrets", verb, secretsCommands)
+		return 2, ui.UnknownSubcommand("secrets", verb, secretsCommands)
 	}
 }
 
@@ -76,8 +76,8 @@ func (a *app) listSecrets(asJSON bool) (int, error) {
 	// One row per saved value: a name with two values has two rows, each with its projects.
 	fmt.Println("Secrets")
 	for _, secret := range secrets {
-		fmt.Printf("  %s  %s  %s  %s\n", padRight(secret.Name, nameWidth), padRight(secretHosts(secret.Hosts), hostWidth),
-			padRight(secretProjects(secret.Projects), projectWidth), usageText(secret.Usage))
+		fmt.Printf("  %s  %s  %s  %s\n", ui.PadRight(secret.Name, nameWidth), ui.PadRight(secretHosts(secret.Hosts), hostWidth),
+			ui.PadRight(secretProjects(secret.Projects), projectWidth), usageText(secret.Usage))
 	}
 	if capped {
 		fmt.Println("\nEvery host and project: coop secrets ls --json")
@@ -160,7 +160,7 @@ func (a *app) addSecret(args []string) (int, error) {
 	})
 	for _, arg := range args {
 		if strings.HasPrefix(arg, "-") {
-			return 2, unknownOptionErr(arg, "coop secrets add", []string{"--own"})
+			return 2, ui.UnknownOptionAmong(arg, "coop secrets add", []string{"--own"})
 		}
 	}
 	switch len(args) {
@@ -228,7 +228,7 @@ func (a *app) useSecret(args []string) (int, error) {
 	const command, usage = "coop secrets use", "coop secrets use <NAME> [<project folder>]"
 	for _, arg := range args {
 		if strings.HasPrefix(arg, "-") {
-			return 2, unknownOptionErr(arg, command, nil)
+			return 2, ui.UnknownOptionAmong(arg, command, nil)
 		}
 	}
 	switch {
@@ -269,7 +269,7 @@ func (a *app) removeSecret(args []string) (int, error) {
 		case arg == "--all":
 			all = true
 		case strings.HasPrefix(arg, "-"):
-			return 2, unknownOptionErr(arg, command, []string{"--all", "--yes"})
+			return 2, ui.UnknownOptionAmong(arg, command, []string{"--all", "--yes"})
 		case name != "":
 			return 2, extraArgErr(arg, command, usage, nil)
 		default:

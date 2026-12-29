@@ -152,7 +152,7 @@ func listConsumers(w io.Writer, pal ui.Palette, repo string) (int, error) {
 			width = max(width, len(row[0]))
 		}
 		for _, row := range rows {
-			fmt.Fprintln(w, strings.TrimRight("  "+padRight(row[0], width)+"  "+row[1], " "))
+			fmt.Fprintln(w, strings.TrimRight("  "+ui.PadRight(row[0], width)+"  "+row[1], " "))
 		}
 	}
 	return 0, nil
@@ -193,7 +193,7 @@ func listDependencies(ctx context.Context, w io.Writer, pal ui.Palette, repo str
 			width = max(width, len(row[0]))
 		}
 		for _, row := range rows {
-			fmt.Fprintf(w, "  %s  %s\n", padRight(row[0], width), row[1])
+			fmt.Fprintf(w, "  %s  %s\n", ui.PadRight(row[0], width), row[1])
 		}
 		for _, warning := range use.Warnings {
 			fmt.Fprintf(w, "  %s\n", pal.Yellow(ui.SafeInline(warning)))

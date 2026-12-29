@@ -234,7 +234,7 @@ func (a *app) cmdStatus(args []string) (int, error) {
 			all = true
 		default:
 			if strings.HasPrefix(arg, "-") {
-				return 2, unknownOptionErr(arg, "coop status", options)
+				return 2, ui.UnknownOptionAmong(arg, "coop status", options)
 			}
 			return 2, ui.UnexpectedArgument(arg, "coop status", statusSyntax)
 		}

@@ -293,7 +293,7 @@ func checkHelpArgs(args []string) error {
 			if i > 0 { // --all is help's option, not the topic's: never suggest it after one
 				valid = nil
 			}
-			return unknownOptionErr(arg, "coop help", valid)
+			return ui.UnknownOptionAmong(arg, "coop help", valid)
 		case args[0] == "--all": // the manual has no topic
 			return extraArgErr(arg, "coop help", "coop help --all", nil)
 		default: // the topic: what follows belongs to its command

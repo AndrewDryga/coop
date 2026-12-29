@@ -157,7 +157,7 @@ func parseEditArgs(args []string) (editArgs, error) {
 		}
 		flag, val, hasEq := strings.Cut(a, "=")
 		if !slices.Contains(editOptions, flag) || flag == "--json" || flag == "--no-waits-on" {
-			return e, unknownOptionErr(a, cmd, editOptions)
+			return e, ui.UnknownOptionAmong(a, cmd, editOptions)
 		}
 		example := "coop tasks edit login-retries " + flag + " " + map[string]string{"--priority": "high", "--before": "cache-warmup", "--after": "cache-warmup", "--label": "ui", "--no-label": "ui", "--waits-on": "cache-warmup"}[flag]
 		if !hasEq {

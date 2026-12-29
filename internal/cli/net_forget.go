@@ -23,7 +23,7 @@ func parseNetForgetArgs(args []string) (string, error) {
 			if !strings.HasPrefix(args[i], "-") {
 				return "", ui.UnexpectedArgument(args[i], command, usage)
 			}
-			return "", unknownOptionErr(args[i], command, []string{"--project"})
+			return "", ui.UnknownOptionAmong(args[i], command, []string{"--project"})
 		}
 		if project != "" {
 			return "", ui.RepeatedOption("--project", command)

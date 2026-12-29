@@ -231,7 +231,7 @@ func (a *app) cmdACPRun(args []string) (int, error) {
 	}
 	if len(args) > 0 {
 		if strings.HasPrefix(args[0], "-") {
-			return 2, unknownOptionErr(args[0], "coop acp", acpOptions)
+			return 2, ui.UnknownOptionAmong(args[0], "coop acp", acpOptions)
 		}
 		if terr := takeWho(args[0]); terr != nil {
 			return 2, terr
@@ -1849,7 +1849,7 @@ func (a *app) spawnBox(ctx context.Context, self string, inner []string, superID
 			stopACPChild(pid, grace)
 			inW.Close()
 			outR.Close()
-			groupGone := waitACPProcessGroupGone(pid, acpCleanupTimeout)
+			groupGone := processidentity.WaitGroupGone(pid, acpCleanupTimeout)
 			if groupGone {
 				a.acpChildren.remove(pid, childGroup)
 			}
@@ -2018,17 +2018,9 @@ func (a *app) reapACPChildBoxes(repo, superID string, pid int, timeout time.Dura
 func stopACPChild(pgid int, grace time.Duration) {
 	if grace > 0 {
 		_ = syscall.Kill(-pgid, syscall.SIGTERM)
-		if waitACPProcessGroupGone(pgid, grace) {
+		if processidentity.WaitGroupGone(pgid, grace) {
 			return
 		}
 	}
 	_ = syscall.Kill(-pgid, syscall.SIGKILL)
-}
-
-func waitACPProcessGroupGone(pgid int, timeout time.Duration) bool {
-	deadline := time.Now().Add(timeout)
-	for processidentity.GroupAlive(pgid) && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
-	}
-	return !processidentity.GroupAlive(pgid)
 }

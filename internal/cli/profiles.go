@@ -37,7 +37,7 @@ func (a *app) cmdCredentials(args []string) (int, error) {
 	// --yes after rm, which profilePath checks.
 	for i, arg := range args {
 		if strings.HasPrefix(arg, "-") && (i < 3 || args[2] != "rm") {
-			return 2, unknownOptionErr(arg, "coop credentials", []string{"--json"})
+			return 2, ui.UnknownOptionAmong(arg, "coop credentials", []string{"--json"})
 		}
 	}
 	if len(args) > 0 {
@@ -97,11 +97,11 @@ func (a *app) cmdCredentials(args []string) (int, error) {
 			if row.isDefault {
 				tag = pal.Dim("default")
 			}
-			fact := padRight(row.fact, factW)
+			fact := ui.PadRight(row.fact, factW)
 			if row.issue {
 				fact = pal.Yellow(fact)
 			}
-			line := fmt.Sprintf("  %s   %s  %s", padRight(row.profile, profileW), fact, tag)
+			line := fmt.Sprintf("  %s   %s  %s", ui.PadRight(row.profile, profileW), fact, tag)
 			fmt.Println(strings.TrimRight(line, " ")) // a row with no tag ends at its last word
 			if row.remedy != "" {
 				// Aligned under the warning's TEXT, not under its glyph, so the remedy reads as
@@ -343,7 +343,7 @@ func (a *app) showProfile(agent, profile string) (int, error) {
 		width = max(width, utf8.RuneCountInString(row[0]))
 	}
 	for _, row := range rows {
-		fmt.Printf("%s %s\n", pal.Bold(padRight(row[0], width)), pal.Cyan(row[1]))
+		fmt.Printf("%s %s\n", pal.Bold(ui.PadRight(row[0], width)), pal.Cyan(row[1]))
 	}
 	return 0, nil
 }
@@ -395,7 +395,7 @@ func warnRows(headline string, rows ...[2]string) {
 	}
 	ui.Note("")
 	for _, r := range rows {
-		ui.Note("  %s %s", padRight(r[0], w), r[1])
+		ui.Note("  %s %s", ui.PadRight(r[0], w), r[1])
 	}
 }
 

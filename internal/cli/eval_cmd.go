@@ -51,7 +51,7 @@ func (a *app) cmdEval(args []string) (int, error) {
 	case "init":
 		return a.evalInit(rest)
 	default:
-		return 2, unknownSubcommandErr("eval", verb, evalCommands)
+		return 2, ui.UnknownSubcommand("eval", verb, evalCommands)
 	}
 }
 
@@ -707,7 +707,7 @@ func evalTable(indent string, rows [][]string, header bool, paint func(row, col 
 		cells := make([]string, len(row))
 		for i, cell := range row {
 			if i < len(row)-1 {
-				cell = padRight(cell, widths[i])
+				cell = ui.PadRight(cell, widths[i])
 			}
 			if paint != nil {
 				cell = paint(n, i, cell)
@@ -817,7 +817,7 @@ func parseEvalRunArgs(args []string) (suite string, positionals []string, opts e
 				return "", nil, opts, err
 			}
 		case strings.HasPrefix(arg, "-"):
-			return "", nil, opts, unknownOptionErr(arg, "coop eval run", evalRunOptions)
+			return "", nil, opts, ui.UnknownOptionAmong(arg, "coop eval run", evalRunOptions)
 		case suite == "":
 			suite = arg
 		default:

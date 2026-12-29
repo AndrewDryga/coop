@@ -4,6 +4,8 @@
 package prose
 
 import (
+	"errors"
+	"os"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -20,4 +22,22 @@ func Start(s string) string {
 	}
 	r, size := utf8.DecodeRuneInString(s)
 	return string(unicode.ToUpper(r)) + s[size:]
+}
+
+// FileReason turns a filesystem error into the one sentence a person can act on: the bare reason
+// ("Permission denied."), without the operation and path the message around it already shows.
+func FileReason(err error) string {
+	var perr *os.PathError
+	if errors.As(err, &perr) {
+		err = perr.Err
+	}
+	msg := err.Error()
+	if msg == "" {
+		return "It could not be read."
+	}
+	msg = Start(msg)
+	if !strings.HasSuffix(msg, ".") {
+		msg += "."
+	}
+	return msg
 }

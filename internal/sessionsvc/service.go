@@ -266,14 +266,6 @@ func (s *Service) executeEnsureWorkspaceTask(
 	return bound, nil
 }
 
-func cloneControllerTools(value *session.ControllerTools) *session.ControllerTools {
-	if value == nil {
-		return nil
-	}
-	clone := *value
-	return &clone
-}
-
 type Runner interface {
 	Run(context.Context, session.Session, session.Turn) (session.Turn, error)
 }
@@ -1945,7 +1937,7 @@ func (s *Service) captureCreateIntent(ctx context.Context, op session.Operation,
 		OperationID: op.ID, OwnerStoreID: s.store.ID(), Task: req.Task,
 		JobDocument: append(json.RawMessage(nil), req.Job...), JobDigest: req.ExpectedJobDigest,
 		SessionID: deterministicSessionID(op.ID), ForkName: deterministicForkName(op.ID),
-		ControllerTools: cloneControllerTools(req.ControllerTools), Secrets: maps.Clone(req.Secrets), SecretsDigest: secretsDigest(req.Secrets),
+		ControllerTools: session.CloneControllerTools(req.ControllerTools), Secrets: maps.Clone(req.Secrets), SecretsDigest: secretsDigest(req.Secrets),
 	}, nil
 }
 
@@ -1999,7 +1991,7 @@ func (s *Service) executeCreateIntent(ctx context.Context, op session.Operation,
 		ID: intent.SessionID, ExternalRef: intent.Task, Target: execution.Targets[0].String(),
 		JobDocument: append(json.RawMessage(nil), intent.JobDocument...), JobDigest: intent.JobDigest,
 		Mode: job.Mode, OmitEnv: execution.OmitEnv, OmitMCP: execution.OmitMCP,
-		ControllerTools: cloneControllerTools(intent.ControllerTools), RepositoryReadOnly: execution.RepositoryReadOnly,
+		ControllerTools: session.CloneControllerTools(intent.ControllerTools), RepositoryReadOnly: execution.RepositoryReadOnly,
 		MaxTurns: execution.MaxTurns, MaxQueuedTurns: execution.MaxQueuedTurns, MaxQueuedBytes: execution.MaxQueuedBytes,
 		TurnTimeout: execution.TurnTimeout, MaxPatchBytes: execution.MaxPatchBytes,
 	}

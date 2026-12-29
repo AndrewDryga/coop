@@ -5,7 +5,7 @@ import (
 	"os"
 	"time"
 
-	"golang.org/x/sys/unix"
+	"github.com/AndrewDryga/coop/internal/ui"
 )
 
 // readerGoneEvery is how often a watch checks that someone still reads it.
@@ -25,7 +25,7 @@ func untilReaderGone(ctx context.Context) (context.Context, context.CancelFunc) 
 			case <-ctx.Done():
 				return
 			case <-tick.C:
-				if os.Getppid() != parent || readerClosed(int(os.Stdout.Fd())) {
+				if os.Getppid() != parent || ui.ReaderClosed(os.Stdout) {
 					cancel()
 					return
 				}
@@ -33,14 +33,4 @@ func untilReaderGone(ctx context.Context) (context.Context, context.CancelFunc) 
 		}
 	}()
 	return ctx, cancel
-}
-
-// readerClosed reports that fd is a pipe or socket whose other end has closed. poll reports
-// POLLERR or POLLHUP on such a write end without anything being written.
-func readerClosed(fd int) bool {
-	fds := []unix.PollFd{{Fd: int32(fd), Events: unix.POLLOUT}}
-	if n, err := unix.Poll(fds, 0); err != nil || n == 0 {
-		return false
-	}
-	return fds[0].Revents&(unix.POLLERR|unix.POLLHUP|unix.POLLNVAL) != 0
 }

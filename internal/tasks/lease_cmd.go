@@ -119,7 +119,7 @@ func parseLeaseArgs(args []string) (leaseRequest, error) {
 			req.actor.PID = n
 		default:
 			if strings.HasPrefix(args[i], "-") && args[i] != "-" {
-				return req, unknownOptionErr(key, "coop tasks lease", []string{"--as", "--pid"})
+				return req, ui.UnknownOptionAmong(key, "coop tasks lease", []string{"--as", "--pid"})
 			}
 			if req.id != "" {
 				return req, ui.UnexpectedArgument(args[i], "coop tasks lease", leaseUsage)

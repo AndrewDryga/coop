@@ -31,7 +31,7 @@ func (a *app) cmdMCP(args []string) (int, error) {
 	case "projects":
 		return a.setMCPProjects(rest)
 	default:
-		return 2, unknownSubcommandErr("mcp", verb, mcpCommands)
+		return 2, ui.UnknownSubcommand("mcp", verb, mcpCommands)
 	}
 }
 
@@ -65,7 +65,7 @@ func (a *app) listMCP(asJSON bool) (int, error) {
 		if !server.All {
 			projects = secretProjects(server.Projects)
 		}
-		fmt.Printf("  %s  %s\n", padRight(ui.SafeInline(server.Name), width), projects)
+		fmt.Printf("  %s  %s\n", ui.PadRight(ui.SafeInline(server.Name), width), projects)
 	}
 	return 0, nil
 }
@@ -82,7 +82,7 @@ func (a *app) setMCPProjects(args []string) (int, error) {
 		case arg == "--none":
 			none = true
 		case strings.HasPrefix(arg, "-"):
-			return 2, unknownOptionErr(arg, command, options)
+			return 2, ui.UnknownOptionAmong(arg, command, options)
 		case name == "":
 			name = arg
 		default:

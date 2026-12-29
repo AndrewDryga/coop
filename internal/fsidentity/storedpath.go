@@ -41,7 +41,7 @@ func StoredPath(path string) (string, error) {
 
 // storedName is the spelling dir's listing holds for name.
 func storedName(dir, name string) (string, error) {
-	swapped := swapCase(name)
+	swapped := SwapCase(name)
 	if swapped == name {
 		return name, nil
 	}
@@ -71,7 +71,9 @@ func storedName(dir, name string) (string, error) {
 	return name, nil
 }
 
-func swapCase(name string) string {
+// SwapCase is name with the case of every ASCII letter turned around: the other spelling to try to
+// learn whether a disk ignores letter case. A name without such a letter comes back as it is.
+func SwapCase(name string) string {
 	swapped := []byte(name)
 	for i, c := range swapped {
 		switch {

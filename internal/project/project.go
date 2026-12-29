@@ -297,24 +297,6 @@ func (e *FileError) Error() string { return "read " + File + ": " + e.Cause }
 
 func readError(cause string) error { return &FileError{Cause: cause} }
 
-// fileReason turns a filesystem error into the one sentence a person can act on: the bare reason
-// ("Permission denied."), without the operation and path the headline already carries.
-func fileReason(err error) string {
-	var perr *os.PathError
-	if errors.As(err, &perr) {
-		err = perr.Err
-	}
-	msg := err.Error()
-	if msg == "" {
-		return "It could not be read."
-	}
-	msg = prose.Start(msg)
-	if !strings.HasSuffix(msg, ".") {
-		msg += "."
-	}
-	return msg
-}
-
 // Load reads <repo>/.agent/project.yaml. A missing file is not an error — it returns an empty Project,
 // the common single-repo case. A present-but-invalid file (bad YAML, an unknown key, an out-of-range
 // port, a bad box value, or a subproject path that escapes the repo) IS an error, so a typo surfaces
@@ -386,7 +368,7 @@ func readProject(repo string) ([]byte, error) {
 		return nil, nil
 	}
 	if err != nil {
-		return nil, readError(fileReason(err))
+		return nil, readError(prose.FileReason(err))
 	}
 	if dirInfo.Mode()&os.ModeSymlink != 0 {
 		return nil, readError("Its " + filepath.Base(agentDir) + " folder is a symbolic link. co:op reads project config without following links.")
@@ -399,7 +381,7 @@ func readProject(repo string) ([]byte, error) {
 		return nil, nil
 	}
 	if err != nil {
-		return nil, readError(fileReason(err))
+		return nil, readError(prose.FileReason(err))
 	}
 	if info.Mode()&os.ModeSymlink != 0 {
 		return nil, readError("The file is a symbolic link. co:op requires a regular project file.")
@@ -409,7 +391,7 @@ func readProject(repo string) ([]byte, error) {
 	}
 	data, err := readProjectFile(path, dirInfo, info)
 	if err != nil {
-		return nil, readError(fileReason(err))
+		return nil, readError(prose.FileReason(err))
 	}
 	if data == nil {
 		data = []byte{}

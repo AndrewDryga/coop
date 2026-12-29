@@ -132,7 +132,7 @@ func parseTaskReopenArgs(args []string) (reopenRequest, error) {
 		case arg == "--json":
 			req.json = true
 		case arg != "-" && strings.HasPrefix(arg, "-") && req.id == "":
-			return req, unknownOptionErr(arg, command, []string{"--json"})
+			return req, ui.UnknownOptionAmong(arg, command, []string{"--json"})
 		case req.id == "":
 			req.id = arg
 		default:

@@ -92,9 +92,9 @@ func (a *app) cmdNet(args []string) (int, error) {
 		return a.cmdNetRecover(rest)
 	default:
 		if strings.HasPrefix(verb, "-") { // bare `coop net` takes only --json
-			return 2, unknownOptionErr(verb, "coop net", []string{"--json"})
+			return 2, ui.UnknownOptionAmong(verb, "coop net", []string{"--json"})
 		}
-		return 2, unknownSubcommandErr("net", verb, netCommands)
+		return 2, ui.UnknownSubcommand("net", verb, netCommands)
 	}
 }
 
@@ -109,7 +109,7 @@ func (a *app) cmdNetRecover(args []string) (int, error) {
 	for _, arg := range args {
 		switch {
 		case strings.HasPrefix(arg, "-"):
-			return 2, unknownOptionErr(arg, command, nil)
+			return 2, ui.UnknownOptionAmong(arg, command, nil)
 		case ref != "":
 			return 2, ui.UnexpectedArgument(arg, command, usage)
 		default:
@@ -619,7 +619,7 @@ func writeNetRuleRows(w io.Writer, p ui.Palette, rows []netRuleRow, indent int) 
 	for _, r := range rows {
 		line := pad + r.marker + " " + r.text
 		if r.label != "" {
-			line = pad + r.marker + " " + padRight(r.text, width+2) + r.label
+			line = pad + r.marker + " " + ui.PadRight(r.text, width+2) + r.label
 		}
 		switch r.marker {
 		case "+":
@@ -823,10 +823,10 @@ func writeNetRunRows(w io.Writer, p ui.Palette, now time.Time, runs []netRun, he
 		width = max(width, utf8.RuneCountInString(networkreport.When(now, run.StartedAt)))
 	}
 	if header {
-		fmt.Fprintf(w, "  %s%s%s\n", padRight("RUN", networkreport.ShortIDLen+2), padRight("WHEN", width+2), "ACTIVITY")
+		fmt.Fprintf(w, "  %s%s%s\n", ui.PadRight("RUN", networkreport.ShortIDLen+2), ui.PadRight("WHEN", width+2), "ACTIVITY")
 	}
 	for _, run := range runs {
-		line := "  " + p.Bold(p.Cyan(networkreport.ShortID(run.ID))) + "  " + padRight(networkreport.When(now, run.StartedAt), width+2) + run.Outcome
+		line := "  " + p.Bold(p.Cyan(networkreport.ShortID(run.ID))) + "  " + ui.PadRight(networkreport.When(now, run.StartedAt), width+2) + run.Outcome
 		if run.SSH != nil {
 			line += " · " + run.SSH.text()
 		}
@@ -1304,7 +1304,7 @@ func parseNetRunArgs(verb string, args []string) (netRunOptions, error) {
 		case arg == "--json":
 			opts.json = true
 		case strings.HasPrefix(arg, "-"):
-			return opts, unknownOptionErr(arg, command, options)
+			return opts, ui.UnknownOptionAmong(arg, command, options)
 		case opts.id != "":
 			return opts, ui.UnexpectedArgument(arg, command, command+" [<run>] [--json]")
 		default:
@@ -1479,7 +1479,7 @@ func (a *app) cmdNetExport(args []string) (int, error) {
 		case arg == "--include-addresses":
 			include = true
 		case strings.HasPrefix(arg, "-"):
-			return 2, unknownOptionErr(arg, command, []string{"--include-addresses"})
+			return 2, ui.UnknownOptionAmong(arg, command, []string{"--include-addresses"})
 		case ref != "":
 			return 2, ui.UnexpectedArgument(arg, command, usage)
 		default:

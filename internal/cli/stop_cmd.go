@@ -71,7 +71,7 @@ func (a *app) cmdStop(args []string) (int, error) {
 		case arg == "--json":
 			asJSON = true
 		case strings.HasPrefix(arg, "-"):
-			return 2, unknownOptionErr(arg, "coop stop", options)
+			return 2, ui.UnknownOptionAmong(arg, "coop stop", options)
 		case ref != "":
 			return 2, ui.UnexpectedArgument(arg, "coop stop", stopSyntax)
 		default:
@@ -173,7 +173,7 @@ func stopRows(boxes, all []forkspace.ExecutionObservation) []string {
 	for i, row := range cells {
 		var line strings.Builder
 		for j, cell := range row {
-			line.WriteString(padRight(cell, widths[j]+2))
+			line.WriteString(ui.PadRight(cell, widths[j]+2))
 		}
 		rows = append(rows, fit(strings.TrimRight(line.String(), " ")))
 		if task := boxes[i].Record.Task; task != nil {

@@ -1872,7 +1872,7 @@ func TestCmdTasksFolderDispatch(t *testing.T) {
 // flagship `watch` is suggestable and every canonical verb is recognized — no drift between the two.
 func TestTasksVerbsIncludeWatch(t *testing.T) {
 	// a mistype of watch suggests it — only possible if watch is in the derived candidate list.
-	if err := unknownSubcommandErr("tasks", "watxh", TasksVerbs); !strings.Contains(err.Error(), "watch") {
+	if err := ui.UnknownSubcommand("tasks", "watxh", TasksVerbs); !strings.Contains(err.Error(), "watch") {
 		t.Errorf("expected a watch suggestion, got: %v", err)
 	}
 	for _, s := range []string{"watch", "ls", "rm", "decisions"} {

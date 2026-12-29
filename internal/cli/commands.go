@@ -393,7 +393,7 @@ func (a *app) cmdRun(args []string) (int, error) {
 		}
 		// An option Coop did not take is a typo, not a program: refuse it HERE, before the box is
 		// checked or built. From the command on, the same token is the command's own.
-		return 2, unknownOptionErr(options[0], "coop run", runOptions)
+		return 2, ui.UnknownOptionAmong(options[0], "coop run", runOptions)
 	}
 	command := args[start:]
 	if len(command) > 0 && command[0] == "--" {
@@ -819,7 +819,7 @@ func (a *app) cmdLogin(args []string) (int, error) {
 	}
 	for _, arg := range args {
 		if strings.HasPrefix(arg, "-") {
-			return 2, unknownOptionErr(arg, "coop login", serverLoginOptions)
+			return 2, ui.UnknownOptionAmong(arg, "coop login", serverLoginOptions)
 		}
 	}
 	if len(args) > 1 {

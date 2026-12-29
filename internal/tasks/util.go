@@ -7,7 +7,6 @@ import (
 
 	"github.com/AndrewDryga/coop/internal/randid"
 	"github.com/AndrewDryga/coop/internal/safetext"
-	"github.com/AndrewDryga/coop/internal/ui"
 )
 
 // newSupervisorID mints a fresh random id to embed in a completion window's lock name, so nothing
@@ -89,25 +88,4 @@ func truncate(s string, n int) string {
 		return string(r[:n])
 	}
 	return string(r[:n-1]) + "…"
-}
-
-// padRight right-pads s to w columns counted in RUNES — unlike fmt's %-Ns, which counts bytes and
-// so mis-pads a value carrying a multibyte glyph (e.g. a truncated name's "…"). internal/cli/util.go
-// keeps its own copy, used well beyond the task views.
-func padRight(s string, w int) string {
-	if n := utf8.RuneCountInString(s); n < w {
-		return s + strings.Repeat(" ", w-n)
-	}
-	return s
-}
-
-// unknownSubcommandErr refuses a verb a task family does not have, correcting a near miss from that
-// family's own verb list.
-func unknownSubcommandErr(family, verb string, valid []string) error {
-	guess, _ := ui.Nearest(verb, valid)
-	return ui.UnknownCommandPath([]string{family, verb}, guess, false)
-}
-
-func unknownOptionErr(option, command string, valid []string) error {
-	return ui.UnknownOptionAmong(option, command, valid)
 }

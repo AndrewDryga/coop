@@ -792,12 +792,12 @@ func blockedWarning(p ui.Palette, view View, observed networkview.Snapshot) *war
 		if same := reasons[destination]; len(same) > 1 {
 			out.rows = append(out.rows, destination)
 			for _, group := range same {
-				out.rows = append(out.rows, "  "+times(group.Detail, group.Count))
+				out.rows = append(out.rows, "  "+Times(group.Detail, group.Count))
 			}
 			continue
 		}
 		group := reasons[destination][0]
-		out.rows = append(out.rows, times(group.Label, group.Count))
+		out.rows = append(out.rows, Times(group.Label, group.Count))
 	}
 	if more := moreRow(p, len(destinations), view.ID); more != "" {
 		out.rows = append(out.rows, more)
@@ -879,10 +879,10 @@ func gatewayRefusalWarning(observed networkview.Snapshot) *warning {
 	}
 	out := &warning{headline: "co:op's own gateway refused " + ui.Count(total, "request") + " from inside the box"}
 	if dialed != 0 {
-		out.rows = append(out.rows, times("TLS — a connection made straight to the gateway's own port", dialed))
+		out.rows = append(out.rows, Times("TLS — a connection made straight to the gateway's own port", dialed))
 	}
 	if unreadable != 0 {
-		out.rows = append(out.rows, times("DNS — a message the gateway could not read as a query", unreadable))
+		out.rows = append(out.rows, Times("DNS — a message the gateway could not read as a query", unreadable))
 	}
 	// The only handle on WHICH client: the port it sent from, inside the box. It
 	// comes BEFORE the line about rules — it is the one thing a reader can act on,
@@ -909,8 +909,8 @@ func gatewayRefusalWarning(observed networkview.Snapshot) *warning {
 // MaxRefusalSources is exported so a test can build the overflow case from it.
 const MaxRefusalSources = 6
 
-// times is one row with its repeat count, the way a refusal row carries it.
-func times(row string, count int) string {
+// Times is one row with its repeat count, the way a refusal row carries it.
+func Times(row string, count int) string {
 	if count > 1 {
 		return row + " ×" + strconv.Itoa(count)
 	}

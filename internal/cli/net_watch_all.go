@@ -31,7 +31,7 @@ func (a *app) cmdNetWatchAll(args []string) (int, error) {
 		case arg == "--json":
 			asJSON = true
 		case strings.HasPrefix(arg, "-"):
-			return 2, unknownOptionErr(arg, command, []string{"--all-projects", "--json"})
+			return 2, ui.UnknownOptionAmong(arg, command, []string{"--all-projects", "--json"})
 		default:
 			return 2, ui.UnexpectedArgument(arg, command, netWatchAllUsage)
 		}

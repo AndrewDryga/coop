@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/AndrewDryga/coop/internal/gitdiff"
+	"github.com/AndrewDryga/coop/internal/hostsurface"
 	"github.com/AndrewDryga/coop/internal/ui"
 )
 
@@ -82,15 +83,10 @@ func dossierCategory(path string) string {
 		return dossierConfig
 	case isTestPath(p, base):
 		return dossierTests
-	case strings.HasSuffix(base, ".md") || hasSegment(p, "docs") || hasSegment(p, "man"):
+	case strings.HasSuffix(base, ".md") || hostsurface.HasSegment(p, "docs") || hostsurface.HasSegment(p, "man"):
 		return dossierDocs
 	}
 	return dossierCode
-}
-
-// hasSegment reports whether p contains seg as a whole path segment (any depth).
-func hasSegment(p, seg string) bool {
-	return strings.HasPrefix(p, seg+"/") || strings.Contains(p, "/"+seg+"/")
 }
 
 // isInstructionPath: files that steer agents — in coop, a fork editing its own
@@ -100,7 +96,7 @@ func isInstructionPath(p, base string) bool {
 		return true
 	}
 	for _, d := range []string{".agent", ".agents", ".claude", ".codex", ".gemini", ".grok"} {
-		if hasSegment(p, d) {
+		if hostsurface.HasSegment(p, d) {
 			return true
 		}
 	}
@@ -127,7 +123,7 @@ func isTestPath(p, base string) bool {
 		return true
 	}
 	for _, d := range []string{"test", "tests", "__tests__", "spec"} {
-		if hasSegment(p, d) {
+		if hostsurface.HasSegment(p, d) {
 			return true
 		}
 	}

@@ -69,7 +69,7 @@ func parseFleetArgs(args []string) error {
 		if strings.HasPrefix(args[0], "-") {
 			return ui.UnknownOption(args[0], "coop sessions fleet", "")
 		}
-		return unknownSubcommandErr("sessions fleet", args[0], fleetCommands)
+		return ui.UnknownSubcommand("sessions fleet", args[0], fleetCommands)
 	}
 	if len(args) != count && !(args[0] == "snapshot" && len(args) >= 5) && !(args[0] == "artifacts" && len(args) >= 3) && !(args[0] == "serve" && len(args) == 6) && !(args[0] == "events" && len(args) == 4) && !(args[0] == "invite" && len(args) == 5 && args[4] == "--slots-only") {
 		return &ui.UsageError{Headline: "Invalid arguments for coop sessions fleet " + args[0], Rows: [][2]string{{"Help:", "coop sessions fleet --help"}}}

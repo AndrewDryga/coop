@@ -3,6 +3,7 @@ package processidentity
 import (
 	"errors"
 	"syscall"
+	"time"
 )
 
 // GroupAlive reports whether any process of group pgid still runs. Only the kernel's "no such
@@ -16,4 +17,14 @@ func GroupAlive(pgid int) bool {
 		return false
 	}
 	return platformGroupRuns(pgid)
+}
+
+// WaitGroupGone waits up to timeout for every process of group pgid to end, and reports whether
+// they did.
+func WaitGroupGone(pgid int, timeout time.Duration) bool {
+	deadline := time.Now().Add(timeout)
+	for GroupAlive(pgid) && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	return !GroupAlive(pgid)
 }

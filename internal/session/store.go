@@ -878,7 +878,7 @@ func (s *Store) initialSession(req CreateSessionRequest) Session {
 		JobDigest:             req.JobDigest,
 		ProjectEnv:            !req.OmitEnv,
 		ProjectMCP:            !req.OmitMCP,
-		ControllerTools:       cloneControllerTools(req.ControllerTools),
+		ControllerTools:       CloneControllerTools(req.ControllerTools),
 		ControllerToolsDigest: ControllerToolsDigest(req.ControllerTools),
 		Mode:                  normalizedMode(req.Mode),
 		RepositoryReadOnly:    req.RepositoryReadOnly,
@@ -1540,7 +1540,8 @@ func encodeSourceBinding(value *SourceBinding) (string, error) {
 	return string(encoded), nil
 }
 
-func cloneControllerTools(value *ControllerTools) *ControllerTools {
+// CloneControllerTools copies value, so a later change to one copy cannot reach the other.
+func CloneControllerTools(value *ControllerTools) *ControllerTools {
 	if value == nil {
 		return nil
 	}
@@ -1679,7 +1680,7 @@ func (s *Store) SubmitTurn(ctx context.Context, key string, req SubmitTurnReques
 		MinTargetIndex:  req.MinTargetIndex,
 		RewindTarget:    req.RewindTarget,
 		OutputContract:  cloneOutputContract(req.OutputContract),
-		ControllerTools: cloneControllerTools(req.ControllerTools),
+		ControllerTools: CloneControllerTools(req.ControllerTools),
 	}
 	outputSchema := []byte{}
 	var outputSchemaSHA256 string

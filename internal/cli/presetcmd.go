@@ -193,9 +193,9 @@ func (a *app) listPresets(repo string) (int, error) {
 		}
 		// Pad the plain header, then bold the finished line — ANSI never counts toward a width.
 		fmt.Println(pal.Bold(fmt.Sprintf("%s  %s  %s  %s",
-			padRight("PRESET", nameW), padRight("FIRST LEAD MODEL", leadW), padRight("ROLES", rolesW), "SOURCE")))
+			ui.PadRight("PRESET", nameW), ui.PadRight("FIRST LEAD MODEL", leadW), ui.PadRight("ROLES", rolesW), "SOURCE")))
 		for _, r := range rows {
-			fmt.Printf("%s  %s  %s  %s\n", padRight(r.name, nameW), padRight(r.lead, leadW), padRight(r.roles, rolesW), r.source)
+			fmt.Printf("%s  %s  %s  %s\n", ui.PadRight(r.name, nameW), ui.PadRight(r.lead, leadW), ui.PadRight(r.roles, rolesW), r.source)
 		}
 	} else {
 		fmt.Println(pal.Bold("Presets"))
@@ -233,7 +233,7 @@ func (a *app) listPresets(repo string) (int, error) {
 		example := rows[0].name
 		fmt.Printf("\n%s\n", pal.Bold("Use a preset:"))
 		w := utf8.RuneCountInString("coop presets " + example)
-		fmt.Printf("  %s  %s\n", pal.Cyan(padRight("coop "+example, w)), "start the lead agent with its team")
+		fmt.Printf("  %s  %s\n", pal.Cyan(ui.PadRight("coop "+example, w)), "start the lead agent with its team")
 		fmt.Printf("  %s  %s\n", pal.Cyan("coop presets "+example), "show its agents, roles, and prompts")
 	}
 	fmt.Printf("\n%s\n  %s\n", pal.Bold("Create a preset:"), pal.Cyan("coop presets init"))
@@ -497,7 +497,7 @@ func presetDetail(p *preset.Preset, repo string, pal ui.Palette) string {
 	// not unlabeled model rows someone has to guess the meaning of. Agent and Prompt share one
 	// gutter, so their values start at the same column.
 	for i, row := range wrapValues(targets, ui.TermWidth(os.Stdout)-leadFieldIndent, 1) {
-		label := pal.Dim(padRight("Agent:", leadFieldIndent-3))
+		label := pal.Dim(ui.PadRight("Agent:", leadFieldIndent-3))
 		if i > 0 {
 			label = strings.Repeat(" ", leadFieldIndent-3)
 		}
@@ -526,7 +526,7 @@ func presetDetail(p *preset.Preset, repo string, pal ui.Palette) string {
 			if meaning := presetModeMeaning(r.Mode); meaning != "" {
 				mode += pal.Dim(" — " + meaning)
 			}
-			fmt.Fprintf(&b, "  %s   %s\n", pal.Bold(padRight(safe(r.Name), gutter)), mode)
+			fmt.Fprintf(&b, "  %s   %s\n", pal.Bold(ui.PadRight(safe(r.Name), gutter)), mode)
 			roleTargets := make([]string, len(r.Targets))
 			for j, t := range r.Targets {
 				roleTargets[j] = safe(t.String())
@@ -565,7 +565,7 @@ func presetRunRows(name string, pal ui.Palette) string {
 	}
 	var b strings.Builder
 	for _, r := range runs {
-		fmt.Fprintf(&b, "  %s  %s\n", pal.Cyan(padRight(r[0], w)), r[1])
+		fmt.Fprintf(&b, "  %s  %s\n", pal.Cyan(ui.PadRight(r[0], w)), r[1])
 	}
 	return b.String()
 }

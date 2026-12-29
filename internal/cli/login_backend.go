@@ -280,7 +280,7 @@ func (a *app) loginServer(login serverLogin) (int, error) {
 		width = max(width, utf8.RuneCountInString(row[0]))
 	}
 	for _, row := range rows {
-		ui.Note("  %s %s", padRight(row[0], width), row[1])
+		ui.Note("  %s %s", ui.PadRight(row[0], width), row[1])
 	}
 	return 0, nil
 }

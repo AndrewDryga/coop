@@ -1316,7 +1316,7 @@ func loadMainConf(path string, explicit bool) (map[string]string, error) {
 			return nil, settingsError(path, lineNumber+1, "This line is too long to read.",
 				fmt.Sprintf("Keep each setting under %d characters.", maxMainConfLineBytes))
 		}
-		return nil, settingsError(path, lineNumber+1, "This line could not be read.", fileReason(err))
+		return nil, settingsError(path, lineNumber+1, "This line could not be read.", prose.FileReason(err))
 	}
 	return out, nil
 }
@@ -1342,25 +1342,7 @@ func mainConfFileError(path string, explicit bool, err error) error {
 		// XDG_CONFIG_HOME that names one.
 		action = "A folder on this path is a file. Move that file, or set XDG_CONFIG_HOME to a folder."
 	}
-	return settingsError(path, 0, fileReason(err), action)
-}
-
-// fileReason turns a filesystem error into the one sentence a person can act on: the bare reason
-// ("Permission denied."), without the operation and path the block already shows.
-func fileReason(err error) string {
-	var perr *os.PathError
-	if errors.As(err, &perr) {
-		err = perr.Err
-	}
-	msg := err.Error()
-	if msg == "" {
-		return "It could not be read."
-	}
-	msg = prose.Start(msg)
-	if !strings.HasSuffix(msg, ".") {
-		msg += "."
-	}
-	return msg
+	return settingsError(path, 0, prose.FileReason(err), action)
 }
 
 // validateMainConfigKey answers with the problem and the fix, or two empty strings when the setting
@@ -1575,7 +1557,7 @@ func loadDefaultsFile(path string) (map[string]string, error) {
 		return out, nil
 	}
 	if err != nil {
-		return nil, settingsError(path, 0, fileReason(err), "Make that file readable. It names the default account of each agent.")
+		return nil, settingsError(path, 0, prose.FileReason(err), "Make that file readable. It names the default account of each agent.")
 	}
 	for line := range strings.Lines(string(data)) {
 		if key, val, ok := defaultsEntry(line); ok {

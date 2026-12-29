@@ -72,18 +72,7 @@ func ReadLoopExit(repo string) (exit LoopExit, ok bool, err error) {
 
 // RemoveLoopExit removes the note when a new background loop starts; none is no error.
 func RemoveLoopExit(repo string) error {
-	dir, err := openExistingStateDir(repo)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	defer dir.Close()
-	if err := unix.Unlinkat(int(dir.Fd()), loopExitName, 0); err != nil && !errors.Is(err, unix.ENOENT) {
-		return &os.PathError{Op: "remove", Path: filepath.Join(StateDir(repo), loopExitName), Err: err}
-	}
-	return nil
+	return removeStateFile(repo, loopExitName)
 }
 
 // BackgroundLoops returns the background loop records of the checkout repo: the worker that runs

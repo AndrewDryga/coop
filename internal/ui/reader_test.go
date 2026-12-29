@@ -1,4 +1,4 @@
-package cli
+package ui
 
 import (
 	"os"
@@ -11,11 +11,11 @@ func TestReaderClosedSeesAPipeWhoseReaderLeft(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer w.Close()
-	if readerClosed(int(w.Fd())) {
+	if ReaderClosed(w) {
 		t.Fatal("an open pipe was reported closed")
 	}
 	_ = r.Close()
-	if !readerClosed(int(w.Fd())) {
+	if !ReaderClosed(w) {
 		t.Fatal("a pipe whose reader closed was not reported")
 	}
 }

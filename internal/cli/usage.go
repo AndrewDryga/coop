@@ -48,7 +48,7 @@ func usageSelector(args []string) (agents.Target, error) {
 		return agents.Target{}, nil
 	}
 	if strings.HasPrefix(args[0], "-") {
-		return agents.Target{}, unknownOptionErr(args[0], "coop usage", nil)
+		return agents.Target{}, ui.UnknownOptionAmong(args[0], "coop usage", nil)
 	}
 	target, err := agents.ParseTarget(args[0])
 	if err != nil {
@@ -543,7 +543,7 @@ func renderUsage(w io.Writer, pal ui.Palette, width int, now time.Time, names []
 				room = width - prefixWidth
 			}
 			texts := values(value, suffix, room)
-			fmt.Fprintf(w, "    %s%s%s\n", padRight(label, cols.labelWidth), slot, texts[0])
+			fmt.Fprintf(w, "    %s%s%s\n", ui.PadRight(label, cols.labelWidth), slot, texts[0])
 			for _, more := range texts[1:] {
 				fmt.Fprintf(w, "%s%s\n", strings.Repeat(" ", prefixWidth), more)
 			}

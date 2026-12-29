@@ -67,7 +67,7 @@ func (a *app) cmdContext(args []string) (int, error) {
 				taskID = strings.TrimPrefix(arg, "--task=")
 			}
 		case strings.HasPrefix(arg, "-") && arg != "-":
-			return 2, unknownOptionErr(arg, "coop context", []string{"--changed", "--task", "--tasks", "--json", "--rendered"})
+			return 2, ui.UnknownOptionAmong(arg, "coop context", []string{"--changed", "--task", "--tasks", "--json", "--rendered"})
 		default:
 			paths = append(paths, arg)
 		}

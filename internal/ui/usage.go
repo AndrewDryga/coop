@@ -5,6 +5,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"unicode/utf8"
 )
 
 // UsageError is coop's ONE shape for a command that could not proceed: a red headline naming
@@ -438,4 +439,20 @@ func levenshtein(a, b string) int {
 		prev = cur
 	}
 	return prev[len(rb)]
+}
+
+// PadRight right-pads s to w columns counted in RUNES — unlike fmt's %-Ns, which counts bytes and
+// so mis-pads a value carrying a multibyte glyph (e.g. a truncated name's "…").
+func PadRight(s string, w int) string {
+	if n := utf8.RuneCountInString(s); n < w {
+		return s + strings.Repeat(" ", w-n)
+	}
+	return s
+}
+
+// UnknownSubcommand refuses a verb a command family does not have, correcting a near miss from
+// that family's OWN verb list and otherwise pointing at the family's help.
+func UnknownSubcommand(family, verb string, valid []string) error {
+	guess, _ := Nearest(verb, valid)
+	return UnknownCommandPath([]string{family, verb}, guess, false)
 }

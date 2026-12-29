@@ -55,7 +55,7 @@ func (a *app) cmdModels(args []string) (int, error) {
 		case strings.HasPrefix(arg, "-"):
 			// A dash-led token is an OPTION this command doesn't have, not an agent name —
 			// classifying it here is what makes the correction point at --refresh.
-			return 2, unknownOptionErr(arg, "coop models", modelsOptions)
+			return 2, ui.UnknownOptionAmong(arg, "coop models", modelsOptions)
 		default:
 			rest = append(rest, arg)
 		}

@@ -152,7 +152,7 @@ func classify(status, relPath string, includeCI bool) surface {
 		return surface{"Changes sources fetched by git submodule update.", "Git submodule", true}
 	case base == ".pre-commit-config.yaml":
 		return surface{"Runs on Git commits through pre-commit.", whenGitHook, true}
-	case hasSegment(p, ".githooks") || hasSegment(p, ".husky") || hasSegment(p, ".git-hooks") || hasSegment(p, "githooks"):
+	case HasSegment(p, ".githooks") || HasSegment(p, ".husky") || HasSegment(p, ".git-hooks") || HasSegment(p, "githooks"):
 		return surface{hookReason, whenGitHook, true}
 	case dir == ".github/hooks" && strings.HasSuffix(base, ".json"),
 		p == ".github/copilot/settings.json", p == ".github/copilot/settings.local.json":
@@ -167,16 +167,16 @@ func classify(status, relPath string, includeCI bool) surface {
 		return surface{justTaskReason, "task", false}
 	case strings.HasSuffix(base, ".mcp.json") || base == "mcp.json":
 		return surface{"Starts MCP server commands in your host agent session.", "MCP server", true}
-	case hasSegment(p, ".claude"):
-		if base == "settings.json" || base == "settings.local.json" || hasSegment(p, "hooks") {
+	case HasSegment(p, ".claude"):
+		if base == "settings.json" || base == "settings.local.json" || HasSegment(p, "hooks") {
 			return surface{"Runs Claude Code hooks in your host session.", whenAgent, true}
 		}
 		return surface{"Provides commands or skills to your host Claude session.", whenAgent, true}
-	case slices.ContainsFunc(agentFolders, func(dir string) bool { return hasSegment(p, dir) }):
+	case slices.ContainsFunc(agentFolders, func(dir string) bool { return HasSegment(p, dir) }):
 		return surface{agentConfigReason, whenAgent, true}
-	case hasSegment(p, ".agent"):
+	case HasSegment(p, ".agent"):
 		switch {
-		case hasSegment(p, "skills"):
+		case HasSegment(p, "skills"):
 			return surface{"Runs when your host agent uses the skill.", "agent skill", true}
 		case base == "compose.yml" || base == "compose.yaml" || base == "docker-compose.yml":
 			return surface{composeReason, whenCompose, true}
@@ -185,11 +185,11 @@ func classify(status, relPath string, includeCI bool) surface {
 		case base == "project.yaml" || base == "loop.yaml":
 			return surface{"Changes co:op settings used on your machine.", "co:op settings", true}
 		}
-	case hasSegment(p, ".vscode") && (base == "tasks.json" || base == "launch.json" || base == "settings.json"):
+	case HasSegment(p, ".vscode") && (base == "tasks.json" || base == "launch.json" || base == "settings.json"):
 		return surface{"Can run commands in your VS Code session.", whenEditor, true}
-	case hasSegment(p, ".zed") && (base == "tasks.json" || base == "settings.json"):
+	case HasSegment(p, ".zed") && (base == "tasks.json" || base == "settings.json"):
 		return surface{"Can run commands in your Zed session.", whenEditor, true}
-	case hasSegment(p, ".idea") && strings.HasSuffix(base, ".xml"):
+	case HasSegment(p, ".idea") && strings.HasSuffix(base, ".xml"):
 		return surface{"Defines commands run by your IDE.", whenEditor, true}
 	case dir == ".github/workflows" || strings.HasPrefix(p, ".github/workflows/"):
 		if includeCI {
@@ -301,6 +301,7 @@ func antigravityStartup(p string) bool {
 	}
 }
 
-func hasSegment(p, seg string) bool {
+// HasSegment reports whether the slash path p lies in a folder named seg, at any depth.
+func HasSegment(p, seg string) bool {
 	return strings.HasPrefix(p, seg+"/") || strings.Contains(p, "/"+seg+"/")
 }

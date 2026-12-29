@@ -665,7 +665,7 @@ func killGroup(pid int, done <-chan error) error {
 					return fmt.Errorf("runtime process group leader %d did not reap after SIGKILL", pid)
 				}
 			}
-			if !waitProcessGroupGone(pid, time.Second) {
+			if !processidentity.WaitGroupGone(pid, time.Second) {
 				return fmt.Errorf("runtime process group %d survived SIGKILL", pid)
 			}
 			return nil
@@ -690,14 +690,6 @@ func signalGroup(pid int, sig syscall.Signal) {
 	if syscall.Kill(-pid, sig) != nil {
 		_ = syscall.Kill(pid, sig)
 	}
-}
-
-func waitProcessGroupGone(pid int, timeout time.Duration) bool {
-	deadline := time.Now().Add(timeout)
-	for processidentity.GroupAlive(pid) && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
-	}
-	return !processidentity.GroupAlive(pid)
 }
 
 // exitCode maps a cmd.Run/Wait error to coop's convention: a clean exit is (0, nil), a non-zero

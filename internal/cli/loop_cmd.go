@@ -91,7 +91,7 @@ func parseLoopArgs(args []string, def bool) (t agents.Target, hasTarget bool, pr
 			maxTasks = n
 		default:
 			if strings.HasPrefix(x, "-") {
-				return t, hasTarget, presetName, debugOnFail, preflight, noMCP, maxTasks, reviewOnly, unknownOptionErr(x, loopCommand, loopOptions)
+				return t, hasTarget, presetName, debugOnFail, preflight, noMCP, maxTasks, reviewOnly, ui.UnknownOptionAmong(x, loopCommand, loopOptions)
 			}
 			return t, hasTarget, presetName, debugOnFail, preflight, noMCP, maxTasks, reviewOnly, ui.UnexpectedArgument(x, loopCommand, loopUsage)
 		}

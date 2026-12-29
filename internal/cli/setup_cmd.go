@@ -23,7 +23,7 @@ func (a *app) cmdSetup(args []string) (int, error) {
 		}
 		return a.cmdSetupAppArmor()
 	default:
-		return 2, unknownSubcommandErr("setup", verb, setupCommands)
+		return 2, ui.UnknownSubcommand("setup", verb, setupCommands)
 	}
 }
 

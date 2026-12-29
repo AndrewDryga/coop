@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/AndrewDryga/coop/internal/processidentity"
 	"github.com/AndrewDryga/coop/internal/testutil/zombiegroup"
 )
 
@@ -32,7 +33,7 @@ func TestACPChildGroupIgnoresAnUnreapedZombie(t *testing.T) {
 
 	stopACPChild(pgid, 0)
 	_ = cmd.Wait()
-	if !waitACPProcessGroupGone(pgid, 5*time.Second) {
+	if !processidentity.WaitGroupGone(pgid, 5*time.Second) {
 		t.Fatal("a group of only a zombie never read as gone")
 	}
 	zombiegroup.RequireZombie(t, memberPID, pgid)
