@@ -89,3 +89,41 @@ func TestWorkspaceChangesCountFromTheForksBase(t *testing.T) {
 		t.Errorf("a refused base moved origin/HEAD to %s", got)
 	}
 }
+
+// Git's own --merge-base refuses two histories that meet in several places or nowhere. The count is
+// then taken from the commit merge-base names, or from the base itself.
+func TestWorkspaceChangesWithoutOneMergeBase(t *testing.T) {
+	repo := committedSetupRepo(t)
+	ws, err := Setup(repo, "perf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	branch := GitOut(ws, "rev-parse", "--abbrev-ref", "HEAD")
+	base := GitOut(ws, "rev-parse", "HEAD")
+	gitIn(t, ws, "checkout", "-q", "--orphan", "apart")
+	writeLines(t, filepath.Join(ws, "apart.txt"), 4)
+	gitIn(t, ws, "add", "apart.txt")
+	gitIn(t, ws, "commit", "-qm", "unrelated")
+	wantChanges(t, ws, "with no common commit", 4, 0)
+
+	// Each side merges the other's commit, so both commits are best common ancestors.
+	gitIn(t, ws, "checkout", "-q", branch)
+	for _, side := range []string{"left", "right"} {
+		gitIn(t, ws, "checkout", "-q", "-b", side, base)
+		writeLines(t, filepath.Join(ws, side+".txt"), 2)
+		gitIn(t, ws, "add", side+".txt")
+		gitIn(t, ws, "commit", "-qm", side)
+	}
+	left, right := GitOut(ws, "rev-parse", "left"), GitOut(ws, "rev-parse", "right")
+	gitIn(t, ws, "merge", "-q", "--no-edit", left)
+	if err := SetWorkspaceBase(ws, GitOut(ws, "rev-parse", "HEAD")); err != nil {
+		t.Fatal(err)
+	}
+	gitIn(t, ws, "checkout", "-q", "left")
+	gitIn(t, ws, "merge", "-q", "--no-edit", right)
+	writeLines(t, filepath.Join(ws, "own.txt"), 1)
+	gitIn(t, ws, "add", "own.txt")
+	gitIn(t, ws, "commit", "-qm", "own work")
+	// From either ancestor the fork added the other side's two lines and its own one.
+	wantChanges(t, ws, "with two merge bases", 3, 0)
+}

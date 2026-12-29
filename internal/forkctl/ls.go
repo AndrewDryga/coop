@@ -481,10 +481,9 @@ func forkUpdatedAt(repo, base, ws string) time.Time {
 		}
 	}
 	if base != "" {
-		if n := forkspace.GitOut(ws, "rev-list", "--count", base+"..HEAD"); n != "" && n != "0" {
-			if at, err := strconv.ParseInt(forkspace.GitOut(ws, "log", "-1", "--format=%ct"), 10, 64); err == nil {
-				later(time.Unix(at, 0))
-			}
+		// The newest commit the base does not have is HEAD, or there is none.
+		if at, err := strconv.ParseInt(forkspace.GitOut(ws, "log", "-1", "--format=%ct", base+"..HEAD"), 10, 64); err == nil {
+			later(time.Unix(at, 0))
 		}
 	}
 	if fi, err := os.Stat(ws); err == nil {

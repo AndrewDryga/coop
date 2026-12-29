@@ -854,6 +854,36 @@ func TestForkUpdatedShowsOwnActivityNotInheritedBase(t *testing.T) {
 	}
 }
 
+// A listing asks Git once for a fork's changes and once for its newest own commit. A clock that ran
+// backwards between two commits does not make the older one the newest.
+func TestForkListingRunsFewGitCommandsPerFork(t *testing.T) {
+	repo := initRepo(t)
+	ws, err := forkspace.Setup(repo, "work")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, commit := range []struct{ name, date string }{{"first", "2030-01-01T00:00:00Z"}, {"second", "2029-01-01T00:00:00Z"}} {
+		if err := os.WriteFile(filepath.Join(ws, commit.name), []byte("w\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("GIT_COMMITTER_DATE", commit.date)
+		git(t, ws, "add", "-A")
+		git(t, ws, "commit", "-qm", commit.name)
+	}
+	head := forkspace.GitOut(repo, "rev-parse", "HEAD")
+	runs := countGit(t)
+	if ins, del := forkspace.WorkspaceChanges(ws); ins != 2 || del != 0 {
+		t.Errorf("changes = +%d −%d, want +2 −0", ins, del)
+	}
+	if got, want := forkUpdatedAt(repo, head, ws), time.Date(2029, 1, 1, 0, 0, 0, 0, time.UTC); !got.Equal(want) {
+		t.Errorf("updated at %s, want the newest commit's %s", got.UTC(), want)
+	}
+	got := slices.DeleteFunc(runs(), func(run string) bool { return !strings.Contains(run, " -C ") }) // the view's own config read
+	if len(got) != 2 {
+		t.Errorf("the changes and the update time took %d git runs, want 2:\n%s", len(got), strings.Join(got, "\n"))
+	}
+}
+
 // A chat that commits nothing is still the fork's latest activity, and the listing names the target
 // the fork runs, account included, not only its provider.
 func TestForkLsShowsLastSessionAndSavedTarget(t *testing.T) {

@@ -55,6 +55,11 @@ func GitOut(dir string, args ...string) string {
 // The count reads file contents, so a file whose index entry is only out of date adds nothing, and
 // git need not rewrite the fork's index to drop it: coop fork rm may be deleting the fork right then.
 func WorkspaceChanges(ws string) (ins, del int) {
+	// One call answers for almost every fork. Git refuses it when the two share no commit, or meet in
+	// several places, or it is older than 2.30; merge-base then names the commit to count from.
+	if out, err := GitOutErr(ws, "-c", "diff.autoRefreshIndex=false", "diff", "--shortstat", "--merge-base", "origin/HEAD"); err == nil {
+		return ParseShortstat(out)
+	}
 	base := GitOut(ws, "merge-base", "origin/HEAD", "HEAD")
 	if base == "" {
 		base = "origin/HEAD"
