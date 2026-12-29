@@ -182,6 +182,38 @@ func TestThreadsHearWhyABoxThatReadsNothingIsReplaced(t *testing.T) {
 	_ = h.shutdown()
 }
 
+// One prompt can hold more than the limit, so a box that is still reading it must not look stuck.
+func TestBoxThatReadsOneBigMessageSlowlyKeepsRunning(t *testing.T) {
+	shrinkQueuedInput(t, 200)
+	const window = 300 * time.Millisecond
+	r, w := io.Pipe()
+	q := newInputQueue(w)
+	t.Cleanup(func() { _ = q.Close() })
+	stopped := make(chan struct{})
+	child := &Child{Stop: func() { close(stopped) }}
+	child.answered.Store(true)
+	waiting, done := context.WithCancel(context.Background())
+	defer done()
+	_, _ = q.Write([]byte(strings.Repeat("x", 12*inputChunk)))
+	go q.stopUnread(waiting, child, maxQueuedInput, window)
+	for range 10 { // over three windows, and nowhere near the end of the message
+		time.Sleep(window / 3)
+		if _, err := io.CopyN(io.Discard, r, inputChunk); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-stopped:
+			t.Fatal("a box that was still reading was stopped")
+		default:
+		}
+	}
+	select { // now it reads nothing
+	case <-stopped:
+	case <-time.After(20 * window):
+		t.Fatal("a box that stopped in the middle of a message kept running")
+	}
+}
+
 func TestBoxThatReadsSlowlyKeepsRunning(t *testing.T) {
 	shrinkQueuedInput(t, 200)
 	shrinkChildReadWindow(t, time.Second)

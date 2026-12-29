@@ -19,6 +19,10 @@ var maxQueuedInput = 64 << 20
 // more than the proxy holds. A var, so tests can shrink it.
 var childReadWindow = time.Minute
 
+// inputChunk is how much of a frame goes to the child in one write. A frame has no size limit, so a child
+// that reads a large one slowly is seen to read it.
+const inputChunk = 1 << 20
+
 // inputQueue is a child's In with the wait taken out. An adapter that writes its output synchronously,
 // as Node does on a pipe, reads nothing while that output waits to be read. The proxy writes to it under
 // controlMu, which every line of that output needs too, so one prompt larger than the pipe, such as a
@@ -29,9 +33,9 @@ type inputQueue struct {
 	mu     sync.Mutex
 	change *sync.Cond // frames, size or err changed
 	frames []inputFrame
-	size   int   // bytes not yet taken by the child, the frame being written included
+	size   int   // bytes not yet taken by the child, the chunk being written included
 	owed   int   // the part of size that answers the child's own requests
-	taken  int   // frames the child has read
+	taken  int   // chunks the child has read
 	err    error // the write that failed, or io.ErrClosedPipe once closed; nothing is written after it
 }
 
@@ -103,18 +107,23 @@ func (q *inputQueue) deliver() {
 		q.frames[0] = inputFrame{}
 		q.frames = q.frames[1:]
 		q.mu.Unlock()
-		_, err := q.in.Write(frame.data)
-		q.mu.Lock()
-		q.size -= len(frame.data)
-		q.taken++
-		if frame.answer {
-			q.owed -= len(frame.data)
+		for rest := frame.data; len(rest) > 0; {
+			chunk := rest[:min(len(rest), inputChunk)]
+			rest = rest[len(chunk):]
+			_, err := q.in.Write(chunk)
+			q.mu.Lock()
+			q.size -= len(chunk)
+			q.taken++
+			if frame.answer {
+				q.owed -= len(chunk)
+			}
+			if err != nil {
+				q.failLocked(err)
+				rest = nil
+			}
+			q.change.Broadcast()
+			q.mu.Unlock()
 		}
-		if err != nil {
-			q.failLocked(err)
-		}
-		q.change.Broadcast()
-		q.mu.Unlock()
 	}
 }
 
