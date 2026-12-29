@@ -512,10 +512,7 @@ func (e *sourceEdits) retargetTasks(commits map[string]string) error {
 	if err != nil {
 		return err
 	}
-	if err := config.WriteFileAtomicMode(filepath.Join(e.stage.Name(), sessionTasksFile), data, 0600); err != nil {
-		return err
-	}
-	return e.stage.Sync()
+	return config.WriteFileAtomicMode(filepath.Join(e.stage.Name(), sessionTasksFile), data, 0600)
 }
 
 func workingVersion(file hostFileState) sourceVersion {

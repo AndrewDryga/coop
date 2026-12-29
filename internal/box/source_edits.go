@@ -304,10 +304,7 @@ func (e *sourceEdits) save() error {
 		// Never write a record that a later resume would refuse.
 		return fmt.Errorf("the project's file list is over %d MiB, too large for a private checkout; list generated folders under box.private in .agent/project.yaml", sourceRecordLimit>>20)
 	}
-	if err := config.WriteFileAtomicMode(filepath.Join(e.stage.Name(), "common.json"), body, 0600); err != nil {
-		return err
-	}
-	return e.stage.Sync()
+	return config.WriteFileAtomicMode(filepath.Join(e.stage.Name(), "common.json"), body, 0600)
 }
 
 var errSharingChanged = errors.New("the project or sharing rules changed, keeping both working copies")
