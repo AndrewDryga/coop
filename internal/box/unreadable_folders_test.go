@@ -1364,6 +1364,32 @@ func TestSourceBaselineRecordsOnlyAnUnchangedCopyOfALinkedFile(t *testing.T) {
 	}
 }
 
+// Several readers look up the earlier baseline at once, and the first lookup
+// builds its index of names.
+func TestSourceBaselineCarriesLinkedFilesToTheNextOne(t *testing.T) {
+	host, work, stage, _ := sourcePair(t)
+	var names []string
+	for i := range 20 {
+		name, twin := fmt.Sprintf("src/%d", i), fmt.Sprintf("src/%d-twin", i)
+		putHostFile(t, host, name, "one file", 0644)
+		linkFile(t, host, name, twin)
+		names = append(names, name, twin)
+	}
+	previous := seedSourcePair(t, host, work, stage)
+	previous.authority.profile.Fold = true // the index exists only on a disk that folds letter case
+	previous.folded = nil
+	e, err := openSourceBaseline(t.Context(), host, work, t.TempDir(), nil, nil, false, previous, false, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer e.close()
+	for _, name := range names {
+		if was := previous.Unshared[name]; was.Sum == "" || e.Unshared[name] != was {
+			t.Errorf("%s: carried %v, want %v", name, e.Unshared[name], was)
+		}
+	}
+}
+
 // Nobody changed the project's file, so the refusal must name what keeps the
 // agent's change back, whether it was committed or not.
 func TestEditorNamesTheHardLinkThatKeepsAChange(t *testing.T) {

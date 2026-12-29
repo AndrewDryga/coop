@@ -641,7 +641,9 @@ func openSourceBaseline(ctx context.Context, host, work, stage string, views, pr
 					}
 				}
 			} else if previous.Roots == e.Roots {
+				mu.Lock() // sharedName builds its index on first use
 				made = previous.Common[previous.sharedName(name)]
+				mu.Unlock()
 				if made.Sum == "" {
 					made = previous.Unshared[name]
 				}
