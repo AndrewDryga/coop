@@ -588,7 +588,7 @@ func helpPath(argv []string) []string {
 
 // projectCommands are the commands that work on the project they are run in. The others (login,
 // usage, doctor, update, prompt…) are about this computer and say nothing of where they ran.
-var projectCommands = []string{"run", "shell", "acp", "fork", "tasks", "backlog", "loop", "stop", "up", "down", "init", "approve", "net", "sign", "build", "status", "context", "uses"}
+var projectCommands = []string{"run", "shell", "acp", "fork", "tasks", "backlog", "loop", "stop", "up", "down", "init", "approve", "net", "sign", "build", "status", "context", "uses", "lfs"}
 
 // detachedWorkerReexec identifies the private child form before ordinary process housekeeping.
 // Its parent already ran that housekeeping, while the child must not change anything before it
@@ -782,6 +782,8 @@ func (a *app) dispatch(argv []string) (int, error) {
 		return a.cmdDown(rest)
 	case "uses":
 		return a.cmdUses(rest)
+	case "lfs": // host-local: a release is answered at a terminal only
+		return a.cmdLFS(rest)
 	case "init":
 		return a.cmdInit(rest)
 	case "doctor":
@@ -861,7 +863,7 @@ func (a *app) cmdBacklog(args []string) (int, error) {
 // completion menu, and the manual's coverage list. Keep in sync with the dispatch switch above.
 var topLevelCommands = []string{
 	"run", "shell", "login", "credentials", "presets", "models", "usage", "acp", "fork", "tasks", "context", "backlog",
-	"loop", "stop", "up", "down", "uses", "init", "doctor", "approve", "net", "secrets", "mcp", "eval", "sign", "build", "update", "setup", "completion", "prompt", "status", "sessions", "help", "version",
+	"loop", "stop", "up", "down", "uses", "lfs", "init", "doctor", "approve", "net", "secrets", "mcp", "eval", "sign", "build", "update", "setup", "completion", "prompt", "status", "sessions", "help", "version",
 }
 
 // helpForPath prints the page for one command PATH, so `coop help tasks add` and
@@ -1014,6 +1016,8 @@ func familyVerbs(cmd string) ([]string, bool) {
 		return sessionCommands, true
 	case "uses":
 		return usesCommands, true
+	case "lfs":
+		return lfsCommands, true
 	}
 	return nil, false
 }

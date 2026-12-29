@@ -58,6 +58,11 @@ var lfsStoreReaders = map[string]struct {
 	"gitcommand.go:nonRecursiveGitArgs":                                     {1, "The name of a Git command."},
 	"internal/sessionsvc/checkpoint_repository.go:writePortableRepository":  {2, "Names members of a saved session. It reads the session's own copy, or the project's store for what the person sends to a worker, and refuses what the record withholds."},
 	"internal/sessionsvc/checkpoint_repository.go:readCheckpointRepository": {1, "The name of a member of a saved session."},
+	"internal/cli/cli.go:package-level":                                     {2, "The name of a coop command."},
+	"internal/cli/cli.go:dispatch":                                          {1, "The name of a coop command."},
+	"internal/cli/cli.go:familyVerbs":                                       {1, "The name of a coop command."},
+	"internal/cli/completion.go:completionCandidatesFor":                    {1, "The name of a coop command."},
+	"internal/cli/help.go:package-level":                                    {2, "The name of a coop command."},
 	"lfs.go:visitSelectedLFSPointers":                                       {1, "The value of an attribute."},
 }
 

@@ -170,6 +170,7 @@
 <li><a href="#coop-up-start-this-projects-services-and-dev-server">coop up</a></li>
 <li><a href="#coop-down-stop-this-projects-services">coop down</a></li>
 <li><a href="#coop-uses-list-the-other-projects-dev-servers-this-project-uses">coop uses</a></li>
+<li><a href="#coop-lfs-list-the-git-lfs-files-whose-contents-boxes-do-not-get">coop lfs</a></li>
 <li><a href="#coop-doctor-check-that-the-boxs-isolation-works">coop doctor</a></li>
 <li><a href="#coop-approve-review-and-approve-this-projects-requested-access">coop approve</a></li>
 <li><a href="#coop-net-control-network-access-and-see-what-happened">coop net</a></li>
@@ -1880,7 +1881,26 @@ DEPENDENCIES: .agent/project.yaml
   any change to where one resolves, its start or in_loops policy or ports.
 
 Approve: coop approve
-Guide:   https://coop.dryga.com/box.html#using-another-projects-dev-server</code></pre></div></section><section class="doc-section reference-section" id="coop-doctor-check-that-the-boxs-isolation-works"><h2>coop doctor: check that the box&#39;s isolation works</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop doctor: check that the box&#39;s isolation works code example" tabindex="0"><code>Usage:
+Guide:   https://coop.dryga.com/box.html#using-another-projects-dev-server</code></pre></div></section><section class="doc-section reference-section" id="coop-lfs-list-the-git-lfs-files-whose-contents-boxes-do-not-get"><h2>coop lfs: list the Git LFS files whose contents boxes do not get</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop lfs: list the Git LFS files whose contents boxes do not get code example" tabindex="0"><code>Usage:
+  coop lfs [--json]
+  coop lfs release &lt;file|sha256&gt;
+
+  An agent can write a Git LFS pointer to contents it never had, such as a
+  file of another branch. co:op gives boxes only the pointer, until a box
+  brings the contents or your branch has an older commit with that pointer.
+
+COMMANDS
+  release &lt;file|sha256&gt;  give new boxes the contents. co:op asks you to
+                         confirm in a terminal, and no option skips that
+
+OPTIONS
+  --json                 print the hashes with their files for scripts
+
+EXAMPLES
+  coop lfs
+  coop lfs release art/logo.png
+
+Guide: https://coop.dryga.com/forks.html#git-lfs-files-that-boxes-do-not-get</code></pre></div></section><section class="doc-section reference-section" id="coop-doctor-check-that-the-boxs-isolation-works"><h2>coop doctor: check that the box&#39;s isolation works</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop doctor: check that the box&#39;s isolation works code example" tabindex="0"><code>Usage:
   coop doctor
 
   Runs checks in a temporary project and reports what passed, failed, or

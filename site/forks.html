@@ -125,6 +125,7 @@
 <li><a href="#review">Review</a></li>
 <li class="reference-subsection"><a href="#request-changes">Request changes</a></li>
 <li><a href="#land-it">Land it</a></li>
+<li class="reference-subsection"><a href="#git-lfs-files-that-boxes-do-not-get">Git LFS files that boxes do not get</a></li>
 <li class="reference-subsection"><a href="#merge-into-a-sparse-checkout">Merge into a sparse checkout</a></li>
 <li class="reference-subsection"><a href="#files-that-run-on-your-computer">Files that run on your computer</a></li>
 <li class="reference-subsection"><a href="#run-your-checks-before-a-merge">Run your checks before a merge</a></li>
@@ -849,6 +850,21 @@ made while resolving a conflict, the merge stops and says how to keep it.</p>
 checkout&#39;s <code>.git/lfs</code>, so <code>git lfs push</code> can send them. If your global Git config sets
 <code>lfs.storage</code>, they go there. co:op doesn&#39;t write to an <code>lfs.storage</code> set in the project&#39;s own config,
 because a box can change that file. The merge names the folder, and you copy the files there.</p>
+<h3 id="git-lfs-files-that-boxes-do-not-get">Git LFS files that boxes do not get</h3>
+<p>An agent can write a Git LFS pointer to contents it never had, such as a file of another branch. The
+pointer reaches your project at once, as part of a merge or as an ordinary file edit. New boxes get that
+file as a pointer too, even after you fill it in your project with <code>git lfs pull</code>.</p>
+<p>co:op gives boxes the contents when:</p>
+<ul>
+<li>an older commit of your current branch has the same pointer, so an agent can restore a picture you deleted</li>
+<li>your current branch contains a commit of another local branch that already had the pointer when the agent
+wrote it, for example after you merge that branch</li>
+<li>a box brings the contents</li>
+</ul>
+<p><code>coop lfs</code> lists the files that boxes get as pointers. To give boxes the contents of one, run
+<code>coop lfs release &lt;file&gt;</code> in a terminal and confirm it.</p>
+<p>co:op recognizes such a file only where your project&#39;s current commit or index has the pointer. If you
+copy the filled file to another name and don&#39;t commit the copy, boxes get the copy with its contents.</p>
 <h3 id="merge-into-a-sparse-checkout">Merge into a sparse checkout</h3>
 <p>If your project uses <code>git sparse-checkout</code>, a merge writes only the files your selection includes and
 names the changed files it left out. The commits hold them all. <code>coop fork review</code>, your checks and

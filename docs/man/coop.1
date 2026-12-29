@@ -2055,6 +2055,31 @@ Guide:   https://coop.dryga.com/box.html#using-another-projects-dev-server
 
 ==============================================================================
 
+coop lfs: list the Git LFS files whose contents boxes do not get
+
+Usage:
+  coop lfs [--json]
+  coop lfs release <file|sha256>
+
+  An agent can write a Git LFS pointer to contents it never had, such as a
+  file of another branch. co:op gives boxes only the pointer, until a box
+  brings the contents or your branch has an older commit with that pointer.
+
+COMMANDS
+  release <file|sha256>  give new boxes the contents. co:op asks you to
+                         confirm in a terminal, and no option skips that
+
+OPTIONS
+  --json                 print the hashes with their files for scripts
+
+EXAMPLES
+  coop lfs
+  coop lfs release art/logo.png
+
+Guide: https://coop.dryga.com/forks.html#git-lfs-files-that-boxes-do-not-get
+
+==============================================================================
+
 coop doctor: check that the box's isolation works
 
 Usage:

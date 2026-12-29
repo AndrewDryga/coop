@@ -269,7 +269,7 @@ var manualOrder = append(append([]string{"run", "shell"}, agents.Names()...),
 	"eval", "eval run", "eval runs", "eval inspect", "eval compare", "eval ls", "eval init",
 	"fork", "fork acp", "fork ls", "fork review", "fork rework", "fork merge", "fork rm",
 	"fork stop", "fork logs", "fork path", "fork open",
-	"up", "down", "uses",
+	"up", "down", "uses", "lfs",
 	"doctor", "approve", "net", "net settings", "net runs", "net inspect", "net check", "net blocked",
 	"net watch", "net export", "net forget", "net setup", "net recover",
 	"secrets", "secrets find", "secrets ls", "secrets add", "secrets use", "secrets rm", "mcp", "mcp ls", "mcp projects", "sign",
@@ -2341,6 +2341,29 @@ DEPENDENCIES: .agent/project.yaml
 
 Approve: coop approve
 Guide:   https://coop.dryga.com/box.html#using-another-projects-dev-server`,
+
+	"lfs": `coop lfs: list the Git LFS files whose contents boxes do not get
+
+Usage:
+  coop lfs [--json]
+  coop lfs release <file|sha256>
+
+  An agent can write a Git LFS pointer to contents it never had, such as a
+  file of another branch. co:op gives boxes only the pointer, until a box
+  brings the contents or your branch has an older commit with that pointer.
+
+COMMANDS
+  release <file|sha256>  give new boxes the contents. co:op asks you to
+                         confirm in a terminal, and no option skips that
+
+OPTIONS
+  --json                 print the hashes with their files for scripts
+
+EXAMPLES
+  coop lfs
+  coop lfs release art/logo.png
+
+Guide: https://coop.dryga.com/forks.html#git-lfs-files-that-boxes-do-not-get`,
 
 	"down": `coop down: stop this project's services
 

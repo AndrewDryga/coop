@@ -121,10 +121,18 @@ func TestFleetWorkspaceSendsNoWithheldPayload(t *testing.T) {
 	var wire bytes.Buffer
 	_, err := captureFleetWorkspace(t.Context(), repo, "job", "project", base, nil, &wire, fixtureCheckpointReserve)
 	// The person's own copy of the file has the same hash, so committing it would not help.
-	if err == nil || !strings.Contains(err.Error(), `"leak.bin"`) || !strings.Contains(err.Error(), "commit different contents") {
+	if err == nil || !strings.Contains(err.Error(), `"leak.bin"`) || !strings.Contains(err.Error(), "commit different contents") || !strings.Contains(err.Error(), "coop lfs release") {
 		t.Fatalf("capture: %v", err)
 	}
 	if bytes.Contains(wire.Bytes(), []byte(lfsrepo.Secret)) {
 		t.Fatal("the archive holds the payload")
+	}
+	_, object := lfsrepo.Pointer(lfsrepo.Secret)
+	if err := forkspace.ReleaseWithheldLFS(t.Context(), repo, filepath.Base(object)); err != nil {
+		t.Fatal(err)
+	}
+	wire.Reset()
+	if _, err := captureFleetWorkspace(t.Context(), repo, "job", "project", base, nil, &wire, fixtureCheckpointReserve); err != nil || !bytes.Contains(wire.Bytes(), []byte(lfsrepo.Secret)) {
+		t.Fatalf("after a person released the payload: %v", err)
 	}
 }

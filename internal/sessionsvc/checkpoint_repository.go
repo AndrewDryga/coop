@@ -179,7 +179,7 @@ func writePortableRepository(ctx context.Context, workspace, base, upstream, hea
 			if withheld, err := payloads.Withholds(ctx, pointer.OID); err != nil {
 				return err
 			} else if withheld {
-				return fmt.Errorf("%q is a Git LFS pointer from a box that did not have its contents, so co:op does not send them. Remove the file or commit different contents, then try again", pointer.Path)
+				return fmt.Errorf("%q is a Git LFS pointer from a box that did not have its contents, so co:op does not send them. Remove the file or commit different contents, then try again. If the project may share the contents, run coop lfs release", pointer.Path)
 			}
 			mark, err := os.OpenFile(filepath.Join(seen, pointer.OID), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 			if errors.Is(err, os.ErrExist) {

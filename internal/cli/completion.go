@@ -338,6 +338,11 @@ func (a *app) completionCandidatesFor(prev []string, cur string) []string {
 			return setupCommands
 		}
 		return nil
+	case "lfs":
+		if len(prev) == 1 {
+			return append([]string{"--json"}, lfsCommands...)
+		}
+		return nil
 	case "secrets":
 		if len(prev) == 1 {
 			return secretsCommands

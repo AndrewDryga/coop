@@ -767,6 +767,25 @@ checkout's `.git/lfs`, so `git lfs push` can send them. If your global Git confi
 `lfs.storage`, they go there. co:op doesn't write to an `lfs.storage` set in the project's own config,
 because a box can change that file. The merge names the folder, and you copy the files there.
 
+### Git LFS files that boxes do not get
+
+An agent can write a Git LFS pointer to contents it never had, such as a file of another branch. The
+pointer reaches your project at once, as part of a merge or as an ordinary file edit. New boxes get that
+file as a pointer too, even after you fill it in your project with `git lfs pull`.
+
+co:op gives boxes the contents when:
+
+- an older commit of your current branch has the same pointer, so an agent can restore a picture you deleted
+- your current branch contains a commit of another local branch that already had the pointer when the agent
+  wrote it, for example after you merge that branch
+- a box brings the contents
+
+`coop lfs` lists the files that boxes get as pointers. To give boxes the contents of one, run
+`coop lfs release <file>` in a terminal and confirm it.
+
+co:op recognizes such a file only where your project's current commit or index has the pointer. If you
+copy the filled file to another name and don't commit the copy, boxes get the copy with its contents.
+
 ### Merge into a sparse checkout
 
 If your project uses `git sparse-checkout`, a merge writes only the files your selection includes and
