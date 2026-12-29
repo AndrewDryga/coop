@@ -362,7 +362,9 @@ func TestHiddenTrackedEnvNamesEveryPathOrNone(t *testing.T) {
 
 // docs/secrets.md: a name decides, not Git. A tracked public certificate under a built-in name is
 // hidden from the box, from the project's image build and from the sharing exception, while a
-// recognized bundle name is in all of them.
+// recognized bundle name is in all of them. This pins what happens today, not a settled rule: whether a
+// tracked public certificate should stay hidden waits for the owner's decision in task
+// 2026-12-28-a-tracked-public-pem-file-is-hidden-from-the-box.
 func TestATrackedPublicCertificateIsHiddenByItsName(t *testing.T) {
 	repo, git := gitrepo.New(t)
 	const list, bundle = "marker/trust/C2PA-TRUST-LIST.pem", "marker/trust/ca-bundle.pem"
