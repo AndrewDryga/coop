@@ -290,7 +290,7 @@ func composeSourceSnapshot(workspace, file string, data []byte, inspect bool, vi
 				// Connecting to a Unix socket needs no mount write access.
 				writable = false
 			}
-			if view != nil && writable {
+			if view != nil && writable && !slices.Contains(view.opened[name], filepath.ToSlash(rel)) {
 				volume = serviceSourceVolume
 				private = true
 			} else {

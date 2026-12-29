@@ -982,8 +982,8 @@ func TestVersionFourServiceApprovalIsNotRead(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if paths, ok := lastApprovalFor(repo, rel); ok || len(paths) != 0 {
-		t.Fatalf("lastApprovalFor read a version 4 approval: %v", paths)
+	if last, ok := lastApprovalFor(repo, rel); ok || len(last.Paths) != 0 {
+		t.Fatalf("lastApprovalFor read a version 4 approval: %v", last.Paths)
 	}
 	if _, ok := ApprovedServiceSecrets(repo, compose, body); ok {
 		t.Fatal("a version 4 approval granted access")

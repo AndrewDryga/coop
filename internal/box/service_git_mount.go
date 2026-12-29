@@ -231,8 +231,8 @@ func privateGitDefinition(ctx context.Context, base, repo, file string, raw []by
 		return "", err
 	}
 	decoys := plan.decoys
-	if paths := plans.approval(repo, file, raw).Paths; len(paths) > 0 {
-		decoys, _ = keepDecoysOutside(decoys, paths)
+	if approval := plans.approval(repo, file, raw); approval.uncovers() {
+		decoys, _ = keepDecoysOutside(decoys, approval)
 	}
 	inputs := map[string]string{}
 	for _, name := range services {

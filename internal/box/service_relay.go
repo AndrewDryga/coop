@@ -52,6 +52,9 @@ type serviceView struct {
 	dir          string
 	launch       *os.File
 	legacyVolume bool
+	// opened are the project folders that services get themselves. No copy has
+	// them (shadowPlans.opened).
+	opened map[string][]string
 }
 
 func (v *serviceView) close() {
@@ -72,6 +75,11 @@ func prepareServiceView(ctx context.Context, rt runtime.Runtime, repo, file, own
 	if err != nil {
 		return nil, err
 	}
+	opened, err := shadowPlansFrom(ctx).opened(repo, file, data)
+	if err != nil {
+		return nil, err
+	}
+	sources = sources.without(opened)
 	if sources.empty() {
 		if len(sources.Sockets) > 0 {
 			return &serviceView{serviceRelay: serviceRelay{Sources: sources}}, nil
@@ -125,7 +133,7 @@ func prepareServiceView(ctx context.Context, rt runtime.Runtime, repo, file, own
 	if err != nil {
 		return nil, err
 	}
-	v := &serviceView{serviceRelay: r, dir: dir, launch: lock}
+	v := &serviceView{serviceRelay: r, dir: dir, launch: lock, opened: opened}
 	v.shares = checkShares{source: host, dir: v.workspace(), paths: snap.shared}
 	defer func() {
 		if err != nil {

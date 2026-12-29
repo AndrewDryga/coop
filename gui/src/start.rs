@@ -758,14 +758,27 @@ fn parts(doc: &Value) -> Vec<Part> {
         let mut rows = Vec::new();
         for file in files {
             rows.push(row('+', 0, text(file, "path")));
-            let listed =
-                if flag(file, "requested") { "Requested in .agent/project.yaml." } else { "Not requested in .agent/project.yaml." };
-            rows.push(row(' ', 1, listed.into()));
+            let uses = list(file, "folder");
+            for used in uses {
+                let access = if flag(used, "writable") { "read/write" } else { "read-only" };
+                let service = text(used, "service");
+                rows.push(row(' ', 1, format!("Folder co:op cannot read. Service {service} gets it {access}.")));
+            }
+            if uses.is_empty() {
+                let listed =
+                    if flag(file, "requested") { "Requested in .agent/project.yaml." } else { "Not requested in .agent/project.yaml." };
+                rows.push(row(' ', 1, listed.into()));
+            } else {
+                rows.push(row(' ', 1, "co:op does not hide secret files in it.".into()));
+            }
+            if flag(file, "changed") {
+                rows.push(row(' ', 1, "You approved another folder with this name.".into()));
+            }
             if flag(file, "new") {
                 rows.push(row(' ', 1, "Added since your last approval.".into()));
             }
         }
-        rows.push(row(' ', 0, "These files stay hidden unless you approve access.".into()));
+        rows.push(row(' ', 0, "These stay hidden unless you approve access.".into()));
         parts.push(Part { title: "Secret files".into(), legend: String::new(), rows });
     }
     let images = list(doc, "images");
@@ -915,6 +928,18 @@ mod tests {
         assert!(review[0].rows.iter().any(|row| row.text == "Apple Container: fixture-daemon"));
         assert!(!review[0].title.contains("Docker"));
         assert_eq!(questions(&doc)[0], Ask::Volumes);
+    }
+
+    #[test]
+    fn a_folder_co_op_cannot_read_names_the_service_that_gets_it() {
+        let mut doc = review_doc();
+        doc["secret_files"] = json!([{"path": "pgdata", "requested": false, "changed": true, "folder": [{"service": "db", "writable": true}]}]);
+        let review = parts(&doc);
+        let rows: Vec<&str> = review.iter().flat_map(|part| &part.rows).map(|row| row.text.as_str()).collect();
+        assert!(rows.contains(&"Folder co:op cannot read. Service db gets it read/write."), "{rows:?}");
+        assert!(rows.contains(&"co:op does not hide secret files in it."), "{rows:?}");
+        assert!(rows.contains(&"You approved another folder with this name."), "{rows:?}");
+        assert!(!rows.contains(&"Not requested in .agent/project.yaml."), "{rows:?}");
     }
 
     #[test]

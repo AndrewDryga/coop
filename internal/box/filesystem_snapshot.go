@@ -168,6 +168,8 @@ type snapshotScope struct {
 	live             bool
 	service          bool
 	unmountedService bool
+	// opened are the unreadable folders the owner approved for this service.
+	opened []string
 }
 
 type filesystemSnapshot struct {
@@ -311,6 +313,9 @@ func (scope snapshotScope) capture(root string, profile fsfilter.Profile, grants
 		if !own && !scope.sourceOnly {
 			s.apart = map[string]bool{}
 			for _, rel := range s.unreadable {
+				if slices.Contains(scope.opened, rel) {
+					continue
+				}
 				if flags[rel]&fsfilter.Secret == 0 {
 					// The runtime mounts an empty folder over it.
 					flags[rel], s.apart[rel] = fsfilter.Secret|fsfilter.LocalFolder, true

@@ -57,6 +57,11 @@ func pinsForServiceGrant(plans *shadowPlans, workspace, file string, data []byte
 	return pins, nil
 }
 
+// revealable reports whether an approval can replace this cover with its source.
+func (d serviceDecoy) revealable() bool {
+	return d.named || !d.dir && !d.writable && d.bindSource == ""
+}
+
 // elevatedServiceNames is the exact set that can receive approved host data.
 // A blocked secret bind remains a decoy and does not elevate its service.
 func elevatedServiceNames(plans *shadowPlans, workspace, file string, data []byte, volumes []ServiceVolumeAccess) ([]string, error) {
@@ -67,7 +72,7 @@ func elevatedServiceNames(plans *shadowPlans, workspace, file string, data []byt
 	names := map[string]bool{}
 	for service, entries := range decoys {
 		for _, entry := range entries {
-			if entry.source != "" && !entry.dir && !entry.writable && entry.bindSource == "" {
+			if entry.source != "" && entry.revealable() {
 				names[service] = true
 			}
 		}
@@ -155,14 +160,10 @@ func activeElevatedServiceNames(plans *shadowPlans, workspace, file string, data
 	if err != nil {
 		return nil, err
 	}
-	approvedPaths := map[string]bool{}
-	for _, path := range approval.Paths {
-		approvedPaths[path] = true
-	}
 	names := map[string]bool{}
 	for service, entries := range decoys {
 		for _, entry := range entries {
-			if approvedPaths[entry.source] && !entry.dir && !entry.writable && entry.bindSource == "" {
+			if approval.allows(entry) && entry.revealable() {
 				names[service] = true
 			}
 		}

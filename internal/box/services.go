@@ -245,6 +245,9 @@ func startServicesFileOnce(ctx context.Context, rt runtime.Runtime, workspace, f
 	if err := checkout.check(workspace); err != nil {
 		return started, err
 	}
+	if err := shadowPlansFrom(ctx).checkOpened(workspace, file, data); err != nil {
+		return started, err
+	}
 	failed, err := upAndWait(ctx, rt, ComposeProjectFor(workspace, owner), services, upArgs, stdout, stderr)
 	if err != nil && len(failed) == 0 && composeConfigInvalid(ctx, rt, args) {
 		return started, err // Compose never got to the services, and a retry reads the same files
@@ -253,6 +256,9 @@ func startServicesFileOnce(ctx context.Context, rt runtime.Runtime, workspace, f
 		observed, observeErr := observedServicePorts(ctx, rt, workspace, file, owner, network, ports)
 		started.ports = observed
 		return started, &ServicesNotStarted{Err: errors.Join(err, observeErr), Failed: failed}
+	}
+	if err := shadowPlansFrom(ctx).checkOpened(workspace, file, data); err != nil {
+		return started, err
 	}
 	if err := filesystem.retain(); err != nil {
 		return started, err
@@ -505,9 +511,9 @@ func snapshotComposeArgsForStartDataMode(plans *shadowPlans, view *serviceView, 
 		return nil, nil, nil, fmt.Errorf("project secret shadowing into sibling services: %w", err)
 	}
 	if len(hidden) > 0 {
-		if paths := plans.approval(workspace, abs, data).Paths; len(paths) > 0 {
+		if approval := plans.approval(workspace, abs, data); approval.uncovers() {
 			// Only the files the human actually saw and approved come out from behind a decoy.
-			decoys, hidden = keepDecoysOutside(decoys, paths)
+			decoys, hidden = keepDecoysOutside(decoys, approval)
 		}
 	}
 	shadow, needed, err := writeServiceShadowOverride(plans, workspace, decoys, dir)

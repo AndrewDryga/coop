@@ -507,12 +507,18 @@ func (s *preparedFilteredServices) startOnce(ctx context.Context) (result error)
 	if err := s.checkout.check(s.repo); err != nil {
 		return err
 	}
+	if err := shadowPlansFrom(ctx).checkOpened(s.repo, s.file, s.data); err != nil {
+		return err
+	}
 	if failed, err := upAndWait(ctx, s.runtime, ComposeProjectFor(s.repo, s.owner), names, upArgs, io.Discard, &stderr); err != nil {
 		err = composeFailure("a filtered box needs this project's approved sidecars running, and starting them failed", err, stderr.String())
 		if s.owner == "" { // coop up starts these same services; a loop's or editor session's own stack it does not
 			err = fmt.Errorf("%w (run 'coop up' to retry)", err)
 		}
 		return &ServicesNotStarted{Err: err, Failed: failed}
+	}
+	if err := shadowPlansFrom(ctx).checkOpened(s.repo, s.file, s.data); err != nil {
+		return err
 	}
 	if err := filesystem.retain(); err != nil {
 		return err

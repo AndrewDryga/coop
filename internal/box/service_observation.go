@@ -197,8 +197,8 @@ func (c serviceCheckout) dockerDefinition(plans *shadowPlans, repo, file string,
 		return "", plan.err
 	}
 	covers := plan.decoys
-	if len(approval.Paths) > 0 {
-		covers, _ = keepDecoysOutside(covers, approval.Paths)
+	if approval.uncovers() {
+		covers, _ = keepDecoysOutside(covers, approval)
 	}
 	h := sha256.New()
 	fmt.Fprint(h, base)

@@ -30,6 +30,7 @@ type appleAdmission struct {
 	appleBoundary
 	execution                  *appleExecution
 	reviewVolumes              func(context.Context) error
+	checkFolders               func() error // after the guest opened the service mounts
 	dir                        string
 	options                    []string
 	initID                     string
@@ -52,7 +53,7 @@ func appleGuardPlan(spec RunSpec, restricted bool, mounts []Mount) (bool, []Moun
 	return true, mounts
 }
 
-func prepareAppleGuest(ctx context.Context, rt runtime.Runtime, cfg *config.Config, parent string, mounts []Mount, progress func(string), rules string, service bool, grants []string, taskViews ...string) (*appleAdmission, error) {
+func prepareAppleGuest(ctx context.Context, rt runtime.Runtime, cfg *config.Config, parent string, mounts []Mount, progress func(string), rules string, scope snapshotScope, grants []string, taskViews ...string) (*appleAdmission, error) {
 	boot, err := applevm.Ensure(ctx, rt, cfg.LocalDir, io.Discard)
 	if err != nil {
 		return nil, fmt.Errorf("prepare Apple Container protection: %w", err)
@@ -64,7 +65,7 @@ func prepareAppleGuest(ctx context.Context, rt runtime.Runtime, cfg *config.Conf
 			targets = append(targets, m.Target)
 		}
 	}
-	if len(sources) == 0 && !service {
+	if len(sources) == 0 && !scope.service {
 		return nil, errors.New("missing Apple Container workload root")
 	}
 	if err = nonoverlappingFilesystemRoots(sources); err != nil {
@@ -89,10 +90,10 @@ func prepareAppleGuest(ctx context.Context, rt runtime.Runtime, cfg *config.Conf
 			return nil, err
 		}
 		allowed := grants
-		if service && targets[i] == runtime.AppleServiceSource {
+		if scope.service && targets[i] == runtime.AppleServiceSource {
 			allowed = nil
 		}
-		snapshot, err := snapshotScope{service: service}.remembered(ctx, root, profile, allowed, taskViews...)
+		snapshot, err := scope.remembered(ctx, root, profile, allowed, taskViews...)
 		if err != nil {
 			return nil, err
 		}
@@ -245,6 +246,11 @@ func (a *appleAdmission) admit(ctx context.Context, stopWorkload context.CancelF
 			}
 			if err := ctx.Err(); err != nil {
 				return err
+			}
+			if a.checkFolders != nil {
+				if err := a.checkFolders(); err != nil {
+					return err
+				}
 			}
 			if a.reviewVolumes != nil {
 				if err := a.reviewVolumes(ctx); err != nil {

@@ -167,7 +167,7 @@ func quoted(s string) string { return `"` + s + `"` }
 func TestServiceSecretApprovalKeepsPolicyReadOnly(t *testing.T) {
 	policy := serviceDecoy{target: "/repo/.coopignore", source: ".coopignore", bindSource: "/repo/.coopignore"}
 	secret := serviceDecoy{target: "/repo/.env", source: ".env"}
-	kept, hidden := keepDecoysOutside(map[string][]serviceDecoy{"app": {policy, secret}}, []string{".coopignore", ".env"})
+	kept, hidden := keepDecoysOutside(map[string][]serviceDecoy{"app": {policy, secret}}, ServiceApproval{Paths: []string{".coopignore", ".env"}})
 	if len(hidden) != 0 || len(kept["app"]) != 1 || kept["app"][0] != policy {
 		t.Fatalf("kept=%+v hidden=%v, want only the policy mount", kept, hidden)
 	}

@@ -113,6 +113,15 @@ type upSecretFileJSON struct {
 	Path      string `json:"path"`
 	Requested bool   `json:"requested"`
 	New       bool   `json:"new,omitempty"`
+	// Folder says who gets a folder co:op cannot read. Path is a file without it.
+	Folder []upFolderUseJSON `json:"folder,omitempty"`
+	// Changed says that the last approval was for another folder with this name.
+	Changed bool `json:"changed,omitempty"`
+}
+
+type upFolderUseJSON struct {
+	Service  string `json:"service"`
+	Writable bool   `json:"writable"`
 }
 
 type upHiddenFileJSON struct {
@@ -230,7 +239,11 @@ func upReviewValues(repo, rel string, review *box.ServiceStartReview, text func(
 	}
 	if secrets := review.Secrets; secrets != nil {
 		for _, f := range secrets.Files {
-			doc.SecretFiles = append(doc.SecretFiles, upSecretFileJSON{Path: text(f.Path), Requested: f.Requested, New: f.New})
+			row := upSecretFileJSON{Path: text(f.Path), Requested: f.Requested, New: f.New, Changed: f.Changed}
+			for _, use := range f.Folder {
+				row.Folder = append(row.Folder, upFolderUseJSON{Service: text(use.Service), Writable: use.Writable})
+			}
+			doc.SecretFiles = append(doc.SecretFiles, row)
 			raw = append(raw, f.Path)
 		}
 		for _, f := range secrets.Blocked {

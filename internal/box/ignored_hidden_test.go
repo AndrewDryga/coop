@@ -392,7 +392,7 @@ func TestIgnoredHiddenServiceVisibility(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		kept, _ := keepDecoysOutside(decoys, []string{".zed/user.json"})
+		kept, _ := keepDecoysOutside(decoys, ServiceApproval{Paths: []string{".zed/user.json"}})
 		seen := 0
 		for _, d := range kept["dev"] {
 			if d.target == "/work/.zed/user.json" || d.target == "/config" {

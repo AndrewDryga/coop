@@ -101,6 +101,16 @@ func (e *sourceEdits) refreshMountedFile(dir *os.File, name string, from, to hos
 	return nil
 }
 
+// without leaves out the folders that services get themselves.
+func (s serviceSources) without(opened map[string][]string) serviceSources {
+	for _, folders := range opened {
+		for _, folder := range folders {
+			s.Dirs = slices.DeleteFunc(slices.Clone(s.Dirs), func(dir string) bool { return dir == fsfilter.NormalizeName(folder, s.Profile) })
+		}
+	}
+	return s
+}
+
 func (s serviceSources) covers(name string) bool {
 	if !fs.ValidPath(name) {
 		return false

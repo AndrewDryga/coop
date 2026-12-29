@@ -250,7 +250,7 @@ func ProviderHomeScope(repo string, identity Identity) (private bool, importSinc
 		importSince = record.CreatedAt
 		// A recovered record dates from recovery, but the anchor predates
 		// the first launch. Never use the writable marker's mtime here.
-		if created := anchorCreated(filepath.Join(StateDir(repo), record.WorkspaceAnchor)); !created.IsZero() && created.Before(importSince) {
+		if created := Created(filepath.Join(StateDir(repo), record.WorkspaceAnchor)); !created.IsZero() && created.Before(importSince) {
 			importSince = created
 		}
 	}

@@ -31,7 +31,8 @@ type appleStack struct {
 	review                                         *ServiceStartReview
 	scope                                          *appleServiceScope
 	controller                                     bool
-	grants                                         map[string][]string
+	grants, opened                                 map[string][]string
+	approval                                       ServiceApproval
 	shadows                                        map[string][]serviceDecoy
 	policyCopies                                   map[string][]byte
 	pins                                           map[string]string
@@ -173,7 +174,7 @@ func (a *appleStack) mounts(ctx context.Context, p appleStep, entries *[]runtime
 				if !ok || !filepath.IsLocal(rel) || target == runtime.AppleWorkspace {
 					return nil, nil, errors.New("service path escapes workspace")
 				}
-				private := a.view != nil && !ro
+				private := a.view != nil && !ro && !slices.Contains(a.opened[p.name], filepath.ToSlash(rel))
 				*entries = append(*entries, runtime.AppleSubpath{Path: rel, Target: target, ReadOnly: ro, Private: private})
 				destination := runtime.AppleWorkspace
 				if private {
@@ -363,7 +364,7 @@ func (a *appleStack) launchStep(ctx context.Context, p appleStep, id string) (re
 	}
 	args = append(args, appleVMResources(cfg.Memory, cfg.CPUs)...)
 	if p.service.Restart != "" || a.controller || cfg.CPUs != "" || cfg.Memory != "" || len(volumes) > 0 || a.filtered || len(p.service.Ports) > 0 || len(a.ports) > 0 {
-		guard, err := prepareAppleGuest(ctx, a.rt, cfg, a.dir, binds, func(string) {}, a.rules, true, a.grants[p.name])
+		guard, err := prepareAppleGuest(ctx, a.rt, cfg, a.dir, binds, func(string) {}, a.rules, snapshotScope{service: true, opened: a.opened[p.name]}, a.grants[p.name])
 		if err != nil {
 			return err
 		}
@@ -373,6 +374,11 @@ func (a *appleStack) launchStep(ctx context.Context, p appleStep, id string) (re
 				result = errors.Join(result, err)
 			}
 		}()
+		if folders := a.opened[p.name]; len(folders) != 0 {
+			guard.checkFolders = func() error {
+				return checkOpenedFolders(a.workspace, map[string][]string{p.name: folders}, a.approval)
+			}
+		}
 		if a.review != nil && len(a.review.Volumes) > 0 {
 			guard.reviewVolumes = func(ctx context.Context) error {
 				return a.review.verify(ctx, a.rt, a.workspace, a.file, a.review.data)
@@ -385,9 +391,7 @@ func (a *appleStack) launchStep(ctx context.Context, p appleStep, id string) (re
 	return a.startContainer(ctx, p, id, append(args, volumes...), nil)
 }
 
-func (a *appleStack) planProtection(ctx context.Context, data []byte) ([]string, error) {
-	var hidden []string
-	var err error
+func (a *appleStack) planProtection(ctx context.Context, data []byte) (hidden []string, err error) {
 	plans := shadowPlansFrom(ctx)
 	if plans == nil {
 		plans = &shadowPlans{}
@@ -397,7 +401,11 @@ func (a *appleStack) planProtection(ctx context.Context, data []byte) ([]string,
 		return nil, err
 	}
 	found := plans.lookup(a.workspace, a.file, data)
-	warnSkippedFiles(a.workspace, found.unreadable, found.unlinked)
+	defer func() {
+		if err == nil {
+			warnServiceFolders(a.workspace, found.unreadable, found.unlinked, a.opened)
+		}
+	}()
 	if grant, ok := ApprovedServiceSecrets(a.workspace, a.file, data); ok {
 		names, e := activeElevatedServiceNames(plans, a.workspace, a.file, data, grant)
 		if e != nil {
@@ -411,8 +419,9 @@ func (a *appleStack) planProtection(ctx context.Context, data []byte) ([]string,
 			a.pins[name] = grant.Images[name]
 		}
 		decoys := a.shadows
-		a.shadows, hidden = keepDecoysOutside(decoys, grant.Paths)
+		a.shadows, hidden = keepDecoysOutside(decoys, grant)
 		a.grants = grantedFilesystemPaths(decoys, a.shadows)
+		a.opened, a.approval = openedFolders(decoys, grant), grant
 	}
 	return hidden, nil
 }
@@ -449,6 +458,10 @@ func (a *appleStack) policyCopy(d serviceDecoy) ([]byte, error) {
 func (a *appleStack) protection(name string, guard *appleAdmission) (string, error) {
 	var privateRoots []bool
 	parts := []string{a.pins[name]}
+	spelled, host, err := workspaceRoots(a.workspace)
+	if err != nil {
+		return "", err
+	}
 volumes:
 	for _, v := range a.doc.Services[name].Volumes {
 		source, target := bindSourceTarget(v)
@@ -477,7 +490,8 @@ volumes:
 			continue volumes
 		}
 		_, write := serviceVolumeTargetAccess(v)
-		private := a.view != nil && write
+		rel, _ := workspaceSubpath(serviceBindPath(a.file, source), spelled, host)
+		private := a.view != nil && write && !slices.Contains(a.opened[name], filepath.ToSlash(rel))
 		if !slices.Contains(privateRoots, private) {
 			privateRoots = append(privateRoots, private)
 		}
@@ -487,10 +501,6 @@ volumes:
 	}
 	if guard != nil && len(guard.snapshots) != len(privateRoots) {
 		return "", errors.New("missing service workspace admission")
-	}
-	_, host, err := workspaceRoots(a.workspace)
-	if err != nil {
-		return "", err
 	}
 	var snapshots []*filesystemSnapshot
 	for i, private := range privateRoots {
@@ -511,7 +521,7 @@ volumes:
 		if err != nil {
 			return "", err
 		}
-		snapshot, err := snapshotScope{service: true, shares: shares}.capture(root, profile, grants, nil)
+		snapshot, err := snapshotScope{service: true, shares: shares, opened: a.opened[name]}.capture(root, profile, grants, nil)
 		if err != nil {
 			return "", err
 		}

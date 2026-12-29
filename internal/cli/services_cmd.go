@@ -587,11 +587,37 @@ func askServiceSecrets(review *box.ServiceSecretReview, rel string, ask *bufio.S
 
 // askSecretsAtTerminal shows the secret files and asks whether the services may read them.
 func askSecretsAtTerminal(review *box.ServiceSecretReview, rel string, ask *bufio.Scanner) bool {
-	ui.Note("Services in %s ask to read %s.", ui.SafeInline(rel), ui.Count(len(review.Files), "secret file"))
+	folders := 0
+	for _, f := range review.Files {
+		if len(f.Folder) != 0 {
+			folders++
+		}
+	}
+	var asked []string
+	if files := len(review.Files) - folders; files != 0 {
+		asked = append(asked, "read "+ui.Count(files, "secret file"))
+	}
+	if folders != 0 {
+		asked = append(asked, "use "+ui.Count(folders, "folder")+" co:op cannot read")
+	}
+	ui.Note("Services in %s ask to %s.", ui.SafeInline(rel), strings.Join(asked, " and "))
 	for _, f := range review.Files {
 		ui.Note("")
 		ui.Note("  %s", ui.SafeInline(f.Path))
-		if f.Requested {
+		for _, use := range f.Folder {
+			access := "read-only"
+			if use.Writable {
+				access = "read/write"
+			}
+			ui.Note("    Folder co:op cannot read. Service %s gets it %s.", ui.SafeInline(use.Service), access)
+		}
+		if len(f.Folder) != 0 {
+			// Only files are listed in the project's settings.
+			ui.Note("    co:op does not hide secret files in it.")
+			if f.Changed {
+				ui.Note("    You approved another folder with this name.")
+			}
+		} else if f.Requested {
 			ui.Note("    Requested in %s.", project.File)
 		} else {
 			ui.Note("    Not requested in %s.", project.File)
@@ -604,10 +630,18 @@ func askSecretsAtTerminal(review *box.ServiceSecretReview, rel string, ask *bufi
 	}
 	noteServiceImagePins(review.Images(), review.ImageRefs(), review.PreviousImages())
 	ui.Note("")
-	ui.Note("These files stay hidden unless you approve access.")
+	what, question := "files", "Allow services to read these files? [y/N]: "
+	if folders != 0 {
+		what = "files and folders"
+		if folders == len(review.Files) {
+			what = "folders"
+		}
+		question = "Allow services to use these " + what + "? [y/N]: "
+	}
+	ui.Note("These %s stay hidden unless you approve access.", what)
 	ui.Note("Approval applies to this Compose file and the image IDs above; changing either requires review.")
 	ui.Note("")
-	answer, _ := askOneOK(ask, "Allow services to read these files? [y/N]: ")
+	answer, _ := askOneOK(ask, question)
 	ui.Note("")
 	return ui.ConfirmationResponse(answer, false)
 }

@@ -204,9 +204,19 @@ three and how hiding works.
 A data folder of a database container is often readable only by another user. When Git ignores
 such a folder and tracks no file in it, boxes and services start without it. An empty read-only
 folder covers it, and the launch names it. Editor sessions leave it out of their
-[private copy](integrations.md#what-runs-in-the-box). A service that mounts such a folder itself,
-such as `./pgdata:/var/lib/postgresql/data`, gets the empty folder too, so its database does not
-start until your user can read the folder. A service that mounts a folder or file inside it is refused.
+[private copy](integrations.md#what-runs-in-the-box).
+
+A service whose own volume names the folder, such as `./pgdata:/var/lib/postgresql/data`, can use the
+real one. co:op asks you, because it cannot list what is in the folder. Run `coop up` in a terminal, or
+press Start services in the desktop app. After your yes, that service gets the folder with the
+access in the Compose file. Boxes, other services and any other path to the folder keep the empty
+one. The start names the service. co:op does not hide secret files in a folder you open this way.
+
+Your approval is for that folder. If another folder takes its name, or the Compose file changes, the
+service gets the empty folder until you approve again, as for a
+[secret file](#secret-files-in-services). If the folder changes while services start, the start stops.
+co:op does not check it when Docker restarts a container by itself. A service that mounts a folder
+or file inside it is refused.
 
 A service can also close a folder in its own copy of the project, as a database does with its data
 folder. When your project ignores the folder, the service keeps it and starts again. Files in it no
@@ -1684,7 +1694,7 @@ rebuilds the box, as `coop build --egress open` does, when the box's build files
 | `volume_kind` | `external`, `custom-named`, or both, as the Compose file declares them. |
 | `ask_volumes` | Whether the yes approves the volumes. It is false when you approved them before. |
 | `images` | The exact local image of each service: `service`, `image`, `id`, and `previous` when it changed since the last approval. |
-| `secret_files` | The hidden files the services ask to read: `path`, `requested` when `.agent/project.yaml` lists it, and `new` since your last approval. |
+| `secret_files` | The hidden files the services ask to read: `path`, `requested` when `.agent/project.yaml` lists it, and `new` since your last approval. An entry with `folder` is a [folder co:op cannot read](#folders-coop-cannot-read): each `service` that gets it, and whether it is `writable`. |
 | `hidden` | The files that stay hidden whatever the answer, each with its `reason`. |
 | `renewal` | A service image changed since the secret files were approved. Declining them then stops the start, as it does at a terminal. |
 | `restart_uses` | The `uses:` dependencies that `coop up` started before `coop approve` changed the ports this project uses from them. Only `--restart-uses` restarts them. At a terminal, `coop up` asks about each. |

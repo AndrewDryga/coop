@@ -174,7 +174,22 @@ mount there. Mount protection walks first as always, and only a permission
 error starts the second walk around a full listing (`folderGap`). No launch
 remembers these paths as hidden, but while such a folder exists it keeps
 every identity it cannot find: a box can `chmod` a folder for one launch
-and back for the next. In a service's private view a folder that the
+and back for the next. A service whose own volume line names the folder exactly (`serviceDecoy.named`)
+gets the real one after the secret-file approval of that Compose file
+(owner decision, 2026-12-29). The approval records the folder's inode and
+creation time (`folderIdentity`), not the device, which a reboot
+renumbers. So another folder under that name
+keeps the cover and is asked about again. `checkOpened` compares it once
+more, with no link followed, right before the containers start and again
+after. Docker resolves a mount by path, so a swap that is undone between the
+two checks is not seen, and a restart by Docker alone has no check. Without
+kernel rules the start holds the workspace barrier, so no box can swap then.
+With them, the service's rules still deny the project's hidden files. An
+Apple guest pins the folder without following links before `checkFolders`
+runs, and a restart in the VM keeps that mount. `shadowPlans.opened` is the one answer for the
+source copy, the Compose snapshot, the kernel rules (`snapshotScope.opened`)
+and Apple. The mount comes from the project, never from the private view.
+In a service's private view a folder that the
 project's Git ignores stays as it is, with no cover and no rule: only a
 service can have closed it, and it holds the service's own data. The relay
 moves nothing in or out of it (`sourceEdits.kept`). Any other closed folder

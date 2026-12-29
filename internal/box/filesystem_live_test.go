@@ -2759,7 +2759,7 @@ func TestFilesystemWarmedPublicAliasesRuntime(t *testing.T) {
 	rt := fixtureRuntime(t, cfg)
 	var launch func(string, io.Writer) (int, error)
 	if rt.AppleReady() {
-		guard, err := prepareAppleGuest(ctx, rt, cfg, t.TempDir(), []Mount{{Kind: Bind, Source: repo, Target: "/workspace"}}, func(string) {}, "", false, grants)
+		guard, err := prepareAppleGuest(ctx, rt, cfg, t.TempDir(), []Mount{{Kind: Bind, Source: repo, Target: "/workspace"}}, func(string) {}, "", snapshotScope{}, grants)
 		if err != nil {
 			t.Fatal(err)
 		}

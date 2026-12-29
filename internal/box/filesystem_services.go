@@ -287,15 +287,15 @@ func (s *serviceFilesystemStart) retain() error {
 // A grant is a source the service reads, so the spelling covers in the plan add nothing: each one
 // carries its decoy's source and is kept or dropped with it.
 func serviceFilesystemGrants(plans *shadowPlans, repo, file string, data []byte) (map[string][]string, error) {
-	paths := plans.approval(repo, file, data).Paths
-	if len(paths) == 0 {
+	approval := plans.approval(repo, file, data)
+	if len(approval.Paths) == 0 {
 		return map[string][]string{}, nil
 	}
 	decoys, _, _, err := plans.plan(repo, file, data)
 	if err != nil {
 		return nil, err
 	}
-	kept, _ := keepDecoysOutside(decoys, paths)
+	kept, _ := keepDecoysOutside(decoys, approval)
 	return grantedFilesystemPaths(decoys, kept), nil
 }
 
@@ -303,7 +303,7 @@ func grantedFilesystemPaths(decoys, kept map[string][]serviceDecoy) map[string][
 	grants := map[string][]string{}
 	for name, entries := range decoys {
 		for _, entry := range entries {
-			if !slices.Contains(kept[name], entry) && !slices.Contains(grants[name], entry.source) {
+			if !entry.dir && !slices.Contains(kept[name], entry) && !slices.Contains(grants[name], entry.source) {
 				grants[name] = append(grants[name], entry.source)
 			}
 		}
@@ -356,12 +356,16 @@ func prepareServiceFilesystemStart(ctx context.Context, rt runtime.Runtime, repo
 			ui.Warn("Accepted case exposure: %d hidden files may be read by your services under another letter case.", len(uncovered))
 		}
 		plan := shadowPlansFrom(ctx).lookup(repo, file, data)
-		warnSkippedFiles(repo, plan.unreadable, plan.unlinked)
+		opened, err := shadowPlansFrom(ctx).opened(repo, file, data)
+		if err != nil {
+			return nil, err
+		}
+		warnServiceFolders(repo, plan.unreadable, plan.unlinked, opened)
 		if !deferred && (!rt.IsDocker() || len(plan.gitMounts) == 0) {
 			return s, nil
 		}
-		if paths := shadowPlansFrom(ctx).approval(repo, file, data).Paths; len(paths) > 0 {
-			decoys, _ = keepDecoysOutside(decoys, paths)
+		if approval := shadowPlansFrom(ctx).approval(repo, file, data); approval.uncovers() {
+			decoys, _ = keepDecoysOutside(decoys, approval)
 		}
 		dir, err := privateWorkspaceTempDir(repo, "coop-service-filesystem-")
 		if err != nil {
@@ -414,6 +418,10 @@ func prepareServiceFilesystemStart(ctx context.Context, rt runtime.Runtime, repo
 		return nil, err
 	}
 	grants, err := serviceFilesystemGrants(shadowPlansFrom(ctx), repo, file, data)
+	if err != nil {
+		return nil, err
+	}
+	opened, err := shadowPlansFrom(ctx).opened(repo, file, data)
 	if err != nil {
 		return nil, err
 	}
@@ -472,7 +480,7 @@ func prepareServiceFilesystemStart(ctx context.Context, rt runtime.Runtime, repo
 		if err != nil {
 			return nil, err
 		}
-		scope := snapshotScope{service: true}
+		scope := snapshotScope{service: true, opened: opened[name]}
 		if plans := shadowPlansFrom(ctx); len(grants[name]) == 0 && (plans == nil || plans.view == nil) {
 			scope.unmountedService = serviceWithoutWorkspace(raw, name, svc, doc)
 		}
@@ -504,12 +512,15 @@ func prepareServiceFilesystemStart(ctx context.Context, rt runtime.Runtime, repo
 		s.admissions = append(s.admissions, a)
 		a.workloadImage = image
 		if snapshot := a.snapshots[0]; len(snapshot.unreadable) != 0 {
-			warnSkippedFiles(repo, snapshot.unreadable, snapshot.unlinked)
+			warnServiceFolders(repo, snapshot.unreadable, snapshot.unlinked, opened)
 			plan := shadowPlansFrom(ctx).lookup(repo, file, data)
 			if plan.err != nil {
 				return nil, plan.err
 			}
-			if volumes, err = withEmptyFolders(volumes, plan.decoys[name], snapshot.emptyFolders()); err != nil {
+			// A service that names a folder can also have a parent of it. The
+			// folder stays empty there, as with mounts.
+			covers, _ := keepDecoysOutside(plan.decoys, shadowPlansFrom(ctx).approval(repo, file, data))
+			if volumes, err = withEmptyFolders(volumes, covers[name], slices.Concat(snapshot.emptyFolders(), opened[name])); err != nil {
 				return nil, err
 			}
 		}

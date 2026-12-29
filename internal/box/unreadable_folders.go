@@ -232,22 +232,138 @@ func outsideFolders(names, folders []string) []string {
 	return slices.DeleteFunc(slices.Clone(names), func(name string) bool { return covers(folders, name) })
 }
 
-var warnedSkipped sync.Map
+// opened returns, for each service, the unreadable folders its own volumes
+// name and the owner approved for this Compose file. It gets the real ones.
+func (p *shadowPlans) opened(repo, file string, data []byte) (map[string][]string, error) {
+	approval := p.approval(repo, file, data)
+	if len(approval.Folders) == 0 {
+		return nil, nil
+	}
+	plan := p.lookup(repo, file, data)
+	if plan.err != nil {
+		return nil, plan.err
+	}
+	return openedFolders(plan.decoys, approval), nil
+}
 
-// warnSkippedFiles names once per process what the boxes and services of the
-// project at root go without.
+func openedFolders(decoys map[string][]serviceDecoy, approval ServiceApproval) map[string][]string {
+	opened := map[string][]string{}
+	for name, list := range decoys {
+		for _, d := range list {
+			if d.named && approval.allows(d) && !slices.Contains(opened[name], d.source) {
+				opened[name] = append(opened[name], d.source)
+			}
+		}
+	}
+	return opened
+}
+
+// folderIdentity is which folder an approval is for. A box can give another
+// folder the same name. Created tells apart two folders with one inode number,
+// which a disk can use again. The device is left out: a reboot renumbers it.
+type folderIdentity struct {
+	Inode   uint64 `json:"inode"`
+	Created int64  `json:"created,omitempty"`
+}
+
+// identifyFolder follows no link, not even in a folder above the last one.
+func identifyFolder(root, name string) (folderIdentity, error) {
+	var id folderIdentity
+	var info os.FileInfo
+	at := root
+	for part := range strings.SplitSeq(name, "/") {
+		at = filepath.Join(at, part)
+		var err error
+		if info, err = os.Lstat(at); err != nil {
+			return id, err
+		}
+		if !info.IsDir() {
+			return id, fmt.Errorf("%q is not a folder", at)
+		}
+	}
+	found, ok := identityOf(info)
+	if !ok {
+		return id, fmt.Errorf("cannot identify the folder %q", at)
+	}
+	id.Inode = found.ino
+	if created := forkspace.Created(at); !created.IsZero() {
+		id.Created = created.UnixNano()
+	}
+	return id, nil
+}
+
+// checkOpened is checkOpenedFolders for the plan of this start.
+func (p *shadowPlans) checkOpened(repo, file string, data []byte) error {
+	opened, err := p.opened(repo, file, data)
+	if err != nil {
+		return err
+	}
+	return checkOpenedFolders(repo, opened, p.approval(repo, file, data))
+}
+
+// checkOpenedFolders refuses to go on when a folder that a service gets is no
+// longer the approved one. A runtime finds it by its path, so a start asks
+// right before the containers start and once more after.
+func checkOpenedFolders(repo string, opened map[string][]string, approval ServiceApproval) error {
+	if len(opened) == 0 {
+		return nil
+	}
+	root, err := resolveExisting(repo)
+	if err != nil {
+		return err
+	}
+	for _, folders := range opened {
+		for _, folder := range folders {
+			if now, err := identifyFolder(root, folder); err != nil || now != approval.Folders[folder] {
+				return errors.Join(fmt.Errorf("the folder %q is not the one you approved. Run coop up to review it", folder), err)
+			}
+		}
+	}
+	return nil
+}
+
+// warned holds the notices this process gave.
+var warned sync.Map
+
+func warnOnce(parts ...string) bool {
+	_, again := warned.LoadOrStore(strings.Join(parts, "\x00"), true)
+	return !again
+}
+
+// warnSkippedFiles names once per process what the boxes of the project at
+// root go without.
 func warnSkippedFiles(root string, folders, files []string) {
-	if len(folders) == 0 {
-		return
-	}
-	key := strings.Join(slices.Concat([]string{root}, folders, []string{""}, files), "\x00")
-	if _, warned := warnedSkipped.LoadOrStore(key, true); warned {
-		return
-	}
 	for _, folder := range folders {
-		ui.Warn("Boxes and services run without %s. co:op cannot read this folder, and Git ignores it.", ui.SafeInline(folder))
+		if warnOnce(root, "box", folder) {
+			ui.Warn("Boxes run without %s. co:op cannot read this folder, and Git ignores it.", ui.SafeInline(folder))
+		}
 	}
-	if len(files) == 0 {
+	warnUnlinked(root, files)
+}
+
+// warnServiceFolders is warnSkippedFiles for services. opened is what
+// shadowPlans.opened says.
+func warnServiceFolders(root string, folders, files []string, opened map[string][]string) {
+	for _, folder := range folders {
+		real := false
+		for _, name := range slices.Sorted(maps.Keys(opened)) {
+			if !slices.Contains(opened[name], folder) {
+				continue
+			}
+			real = true
+			if warnOnce(root, "opened", name, folder) {
+				ui.Warn("Service %s uses the real folder %s, as you approved. co:op cannot read this folder. Other services run without it.", ui.SafeInline(name), ui.SafeInline(folder))
+			}
+		}
+		if !real && warnOnce(root, "service", folder) {
+			ui.Warn("Services run without %s. co:op cannot read this folder, and Git ignores it.", ui.SafeInline(folder))
+		}
+	}
+	warnUnlinked(root, files)
+}
+
+func warnUnlinked(root string, files []string) {
+	if len(files) == 0 || !warnOnce(append([]string{root, "files"}, files...)...) {
 		return
 	}
 	ui.Warn("Files that boxes and services run without: %d. Each has another hard link, which may be a hidden file in a folder co:op cannot read.", len(files))

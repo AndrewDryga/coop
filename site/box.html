@@ -332,9 +332,17 @@ three and how hiding works.</p>
 <p>A data folder of a database container is often readable only by another user. When Git ignores
 such a folder and tracks no file in it, boxes and services start without it. An empty read-only
 folder covers it, and the launch names it. Editor sessions leave it out of their
-<a href="integrations.html#what-runs-in-the-box">private copy</a>. A service that mounts such a folder itself,
-such as <code>./pgdata:/var/lib/postgresql/data</code>, gets the empty folder too, so its database does not
-start until your user can read the folder. A service that mounts a folder or file inside it is refused.</p>
+<a href="integrations.html#what-runs-in-the-box">private copy</a>.</p>
+<p>A service whose own volume names the folder, such as <code>./pgdata:/var/lib/postgresql/data</code>, can use the
+real one. co:op asks you, because it cannot list what is in the folder. Run <code>coop up</code> in a terminal, or
+press Start services in the desktop app. After your yes, that service gets the folder with the
+access in the Compose file. Boxes, other services and any other path to the folder keep the empty
+one. The start names the service. co:op does not hide secret files in a folder you open this way.</p>
+<p>Your approval is for that folder. If another folder takes its name, or the Compose file changes, the
+service gets the empty folder until you approve again, as for a
+<a href="#secret-files-in-services">secret file</a>. If the folder changes while services start, the start stops.
+co:op does not check it when Docker restarts a container by itself. A service that mounts a folder
+or file inside it is refused.</p>
 <p>A service can also close a folder in its own copy of the project, as a database does with its data
 folder. When your project ignores the folder, the service keeps it and starts again. Files in it no
 longer sync with your project.</p>
@@ -2015,7 +2023,7 @@ rebuilds the box, as <code>coop build --egress open</code> does, when the box&#3
 </tr>
 <tr>
 <td><code>secret_<wbr/>files</code></td>
-<td>The hidden files the services ask to read: <code>path</code>, <code>requested</code> when <code>.agent/project.yaml</code> lists it, and <code>new</code> since your last approval.</td>
+<td>The hidden files the services ask to read: <code>path</code>, <code>requested</code> when <code>.agent/project.yaml</code> lists it, and <code>new</code> since your last approval. An entry with <code>folder</code> is a <a href="#folders-coop-cannot-read">folder co:op cannot read</a>: each <code>service</code> that gets it, and whether it is <code>writable</code>.</td>
 </tr>
 <tr>
 <td><code>hidden</code></td>

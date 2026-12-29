@@ -32,6 +32,8 @@ type serviceDecoy struct {
 	bindSource string // non-empty for a readable, read-only policy bind
 	private    bool   // An ignored local file is not a request for service secret access.
 	writable   bool   // the original bind or its ancestor lets the service modify this source
+	named      bool   // an unreadable folder this service's own volume names (unreadable_folders.go)
+	folder     folderIdentity
 }
 
 // serviceCoverLimit bounds the spelling covers one service gets: each is a bind mount, and 8,192
@@ -334,8 +336,18 @@ func (plan *shadowPlan) walkAround(gap *folderGap, repo, composeFile string, dat
 					return nil, nil, nil, err
 				}
 				if secret || private {
-					decoys[name] = append(decoys[name], serviceDecoy{target: target, dir: info.IsDir(), source: filepath.ToSlash(rel), writable: writable, private: private})
-					if secret {
+					// Only the folder itself, by its own name: a link in the
+					// project can lead to another folder later.
+					spelledRel, ok := workspaceSubpath(abs, repo, realRepo)
+					own := !secret && ok && spelledRel == rel && slices.Contains(plan.unreadable, filepath.ToSlash(rel))
+					var folder folderIdentity
+					if own {
+						if folder, err = identifyFolder(realRepo, filepath.ToSlash(rel)); err != nil {
+							return nil, nil, nil, err
+						}
+					}
+					decoys[name] = append(decoys[name], serviceDecoy{target: target, dir: info.IsDir(), source: filepath.ToSlash(rel), writable: writable, private: private, named: own, folder: folder})
+					if secret || own {
 						hidden[filepath.ToSlash(rel)] = true
 					}
 					continue
@@ -418,15 +430,11 @@ func sortedKeys(set map[string]bool) []string {
 // keepDecoysOutside drops the decoys whose source a human approved, and reports the sources still
 // hidden. An approval names exact files, so a secret that appears LATER under an approved
 // directory bind keeps its decoy — the human never saw it.
-func keepDecoysOutside(decoys map[string][]serviceDecoy, approved []string) (map[string][]serviceDecoy, []string) {
-	allow := make(map[string]bool, len(approved))
-	for _, p := range approved {
-		allow[p] = true
-	}
+func keepDecoysOutside(decoys map[string][]serviceDecoy, approval ServiceApproval) (map[string][]serviceDecoy, []string) {
 	unsafe := make(map[string]bool)
 	for _, list := range decoys {
 		for _, d := range list {
-			if d.dir || d.writable || d.private {
+			if !d.named && (d.dir || d.writable || d.private) {
 				unsafe[d.source] = true
 			}
 		}
@@ -435,11 +443,11 @@ func keepDecoysOutside(decoys map[string][]serviceDecoy, approved []string) (map
 	hidden := map[string]bool{}
 	for name, list := range decoys {
 		for _, d := range list {
-			if d.bindSource == "" && allow[d.source] && !unsafe[d.source] {
+			if d.bindSource == "" && approval.allows(d) && (d.named || !unsafe[d.source]) {
 				continue
 			}
 			kept[name] = append(kept[name], d)
-			if d.bindSource == "" && !d.private {
+			if d.bindSource == "" && (!d.private || d.named) {
 				hidden[d.source] = true
 			}
 		}

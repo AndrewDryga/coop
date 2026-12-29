@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -285,6 +286,24 @@ func TestAppleBootReleasesTagsBeforeAdmission(t *testing.T) {
 			t.Fatal(err)
 		}
 	})
+}
+
+func TestAppleNeverAdmitsAChangedServiceFolder(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "ready"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	changed := errors.New("another folder")
+	nothing := func() error { return nil }
+	a := &appleAdmission{dir: dir, releaseInit: nothing, releaseClient: nothing, checkFolders: func() error { return changed }}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	if err := a.admit(ctx, cancel); !errors.Is(err, changed) {
+		t.Fatalf("admission: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "admit")); !os.IsNotExist(err) {
+		t.Fatal("the guest was admitted")
+	}
 }
 
 func TestApplePolicyDigestCoversFinalPlan(t *testing.T) {

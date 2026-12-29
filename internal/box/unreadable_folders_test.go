@@ -1,8 +1,11 @@
 package box
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -13,6 +16,8 @@ import (
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/fsfilter"
+	"github.com/AndrewDryga/coop/internal/runtime"
+	"go.yaml.in/yaml/v3"
 )
 
 func lockFolder(t *testing.T, repo, name string, mode os.FileMode) func() {
@@ -691,13 +696,18 @@ func TestServiceShadowCoversUnreadableIgnoredFolders(t *testing.T) {
 			}
 		}
 	}
-	if !slices.Equal(hidden, []string{".env"}) {
+	if !slices.Equal(hidden, []string{".env", "pgdata"}) {
 		t.Errorf("asks to approve %q", hidden)
 	}
-	// Approving every secret still uncovers nothing here.
-	kept, _ := keepDecoysOutside(decoys, []string{"pgdata", "docs/notes"})
-	if len(kept["db"]) != len(decoys["db"]) || len(kept["web"]) != len(decoys["web"]) {
-		t.Error("an approval removed a cover")
+	// An approval uncovers the folder for the service that names it, and no
+	// more.
+	folder, err := identifyFolder(repo, "pgdata")
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept, _ := keepDecoysOutside(decoys, ServiceApproval{Paths: []string{"docs/notes"}, Folders: map[string]folderIdentity{"pgdata": folder}})
+	if len(kept["db"]) != 0 || len(kept["app"]) != len(decoys["app"]) || len(kept["web"]) != len(decoys["web"]) {
+		t.Errorf("covers after an approval: %v", kept)
 	}
 	if found := plans.lookup(repo, file, data); !slices.Equal(found.unreadable, []string{"pgdata", "src/redis"}) || !slices.Contains(found.unlinked, "docs/notes") {
 		t.Errorf("named %q and %q", found.unreadable, found.unlinked)
@@ -714,6 +724,123 @@ func TestServiceShadowCoversUnreadableIgnoredFolders(t *testing.T) {
 	last := volumes[len(volumes)-1].(map[string]any)
 	if len(volumes) != 2 || last["target"] != "/var/lib/data" || last["type"] != "bind" || last["read_only"] != true {
 		t.Errorf("volumes %v", volumes)
+	}
+}
+
+// An approval is for one folder and not for its name. A box can move the
+// approved one aside, or a folder above it, and put its own there.
+func TestServiceFolderApprovalIsForOneFolder(t *testing.T) {
+	for _, scenario := range []string{"unchanged", "another folder", "a parent moved", "a link", "a parent that is a link"} {
+		t.Run(scenario, func(t *testing.T) {
+			repo, _, _, _ := sourcePair(t)
+			t.Setenv(ServiceStateRootEnv, t.TempDir())
+			putHostFile(t, repo, ".gitignore", "pgdata/\naside/\n", 0644)
+			putHostFile(t, repo, "data/pgdata/rows", "rows", 0600)
+			body := "services: {db: {image: db, volumes: ['./data/pgdata:/data']}}\n"
+			putHostFile(t, repo, "compose.yml", body, 0644)
+			lockFolder(t, repo, "data/pgdata", 0311)
+			file := filepath.Join(repo, "compose.yml")
+			if err := serviceSecretReviewForApproval(t, repo, file).Approve(); err != nil {
+				t.Fatal(err)
+			}
+			move := func(from, to string) {
+				t.Helper()
+				if err := os.Rename(filepath.Join(repo, from), filepath.Join(repo, to)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			t.Cleanup(func() {
+				for _, name := range []string{"data/aside", "aside/pgdata"} {
+					_ = os.Chmod(filepath.Join(repo, name), 0700)
+				}
+			})
+			recorder := filepath.Join(t.TempDir(), "calls")
+			rt := serviceReviewRuntime(t, recorder)
+			previous := serviceFilesystemPrepare
+			t.Cleanup(func() { serviceFilesystemPrepare = previous })
+			// Every swap comes after the plan of this start.
+			serviceFilesystemPrepare = func(_ context.Context, _ runtime.Runtime, _, _ string, _ []byte, args, _ []string, _, _ bool) (*serviceFilesystemStart, error) {
+				switch scenario {
+				case "another folder":
+					move("data/pgdata", "data/aside")
+				case "a parent moved":
+					move("data", "aside")
+				case "a link":
+					move("data/pgdata", "data/aside")
+					putHostFile(t, repo, "other/file", "x", 0644)
+					if err := os.Symlink("../other", filepath.Join(repo, "data/pgdata")); err != nil {
+						t.Fatal(err)
+					}
+				case "a parent that is a link":
+					move("data", "aside")
+					if err := os.Symlink("aside", filepath.Join(repo, "data")); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if scenario == "another folder" || scenario == "a parent moved" {
+					putHostFile(t, repo, "data/pgdata/conf/.env", "token", 0600)
+					lockFolder(t, repo, "data/pgdata", 0311)
+				}
+				return &serviceFilesystemStart{args: args}, nil
+			}
+			_, err := startServicesFileContext(t.Context(), rt, repo, file, "", "", nil, io.Discard, io.Discard, false, false, nil, nil)
+			calls, readErr := os.ReadFile(recorder)
+			if readErr != nil {
+				t.Fatal(readErr)
+			}
+			up := strings.Contains(string(calls), " up ")
+			if scenario == "unchanged" {
+				if err != nil || !up {
+					t.Fatalf("the approved folder: %v\n%s", err, calls)
+				}
+			} else if err == nil || !strings.Contains(err.Error(), "data/pgdata") || up {
+				t.Errorf("started on it: %v\n%s", err, calls)
+			}
+
+			// The next start keeps the empty folder and asks again.
+			data := []byte(body)
+			opened, err := (*shadowPlans)(nil).opened(repo, file, data)
+			again, reviewErr := ReviewServiceSecrets(repo, file)
+			if scenario == "unchanged" {
+				if err != nil || len(opened["db"]) != 1 || again != nil || reviewErr != nil {
+					t.Errorf("opened %v %v, asks %+v %v", opened, err, again, reviewErr)
+				}
+				return
+			}
+			if err != nil || len(opened) != 0 {
+				t.Errorf("opened %v %v", opened, err)
+			}
+			if scenario != "another folder" && scenario != "a parent moved" {
+				return
+			}
+			if reviewErr != nil || again == nil || !slices.Equal(again.Paths(), []string{"data/pgdata"}) {
+				t.Fatalf("asks %+v %v", again, reviewErr)
+			}
+			if !again.Files[0].Changed || again.Files[0].New {
+				t.Errorf("does not say that the folder changed: %+v", again.Files[0])
+			}
+			if err := serviceSecretReviewForApproval(t, repo, file).Approve(); err != nil {
+				t.Fatal(err)
+			}
+			if opened, err = (*shadowPlans)(nil).opened(repo, file, data); err != nil || len(opened["db"]) != 1 {
+				t.Errorf("after a new yes: %v %v", opened, err)
+			}
+		})
+	}
+}
+
+// A disk can give a new folder the inode number of a removed one.
+func TestFolderIdentityHasTheTimeItWasMade(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, "data"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	made := forkspace.Created(filepath.Join(root, "data"))
+	if made.IsZero() {
+		t.Skip("this disk does not say when a folder was made")
+	}
+	if id, err := identifyFolder(root, "data"); err != nil || id.Created != made.UnixNano() || id.Inode == 0 {
+		t.Fatalf("identity %+v %v", id, err)
 	}
 }
 
@@ -803,6 +930,120 @@ func TestServiceNeverMountsBelowUnreadableFolder(t *testing.T) {
 	decoys, _, _, err := serviceShadowPlan(repo, file, []byte("services: {db: {volumes: ['./pgdata:/data']}}"))
 	if err != nil || len(decoys["db"]) != 1 || decoys["db"][0].target != "/data" || !decoys["db"][0].dir {
 		t.Errorf("the folder itself: %v %v", decoys["db"], err)
+	}
+}
+
+// The owner may give a database the unreadable folder its own volume names.
+// The approval is the one for a secret file: of this exact Compose file.
+func TestServiceGetsTheUnreadableFolderItNames(t *testing.T) {
+	repo, _ := unreadableProject(t)
+	t.Setenv(ServiceStateRootEnv, t.TempDir())
+	if err := os.Remove(filepath.Join(repo, ".env")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("pgdata", filepath.Join(repo, "ln")); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(repo, "compose.yml")
+	body := `services:
+  app: {image: app, volumes: [".:/app:ro"]}
+  db: {image: db, volumes: ["./pgdata:/data", ".:/project:ro"]}
+  linked: {image: linked, volumes: ["./ln:/data"]}
+`
+	putHostFile(t, repo, "compose.yml", body, 0644)
+	covered := func(when string, want map[string]bool) {
+		t.Helper()
+		data, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		plans := &shadowPlans{}
+		decoys, _, _, err := plans.plan(repo, file, data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		decoys, _ = keepDecoysOutside(decoys, plans.approval(repo, file, data))
+		for at, want := range want {
+			service, target, _ := strings.Cut(at, " ")
+			if got := slices.ContainsFunc(decoys[service], func(d serviceDecoy) bool { return d.target == target }); got != want {
+				t.Errorf("%s: empty folder at %s: %t", when, at, got)
+			}
+		}
+	}
+	all := map[string]bool{"app /app/pgdata": true, "db /data": true, "db /project/pgdata": true, "linked /data": true}
+	covered("before the approval", all)
+	review := serviceSecretReviewForApproval(t, repo, file)
+	if review == nil || len(review.Files) != 1 {
+		t.Fatalf("review %+v", review)
+	}
+	if f := review.Files[0]; f.Path != "pgdata" || !slices.Equal(f.Folder, []ServiceFolderUse{{"db", true}}) || len(review.Blocked) != 0 || review.Images()["db"] == "" {
+		t.Fatalf("asked for %+v, pins %v", review, review.Images())
+	}
+	if err := review.Approve(); err != nil {
+		t.Fatal(err)
+	}
+	approved := maps.Clone(all)
+	approved["db /data"] = false
+	covered("after the approval", approved)
+	if again, err := ReviewServiceSecrets(repo, file); err != nil || again != nil {
+		t.Errorf("asks again: %+v %v", again, err)
+	}
+
+	// The start mounts the project's own folder there with the declared mode,
+	// not the private copy, which lacks it.
+	data := []byte(body)
+	opened, err := (*shadowPlans)(nil).opened(repo, file, data)
+	if err != nil || len(opened) != 1 || !slices.Equal(opened["db"], []string{"pgdata"}) {
+		t.Fatalf("opened %v %v", opened, err)
+	}
+	view := &serviceView{serviceRelay: serviceRelay{Project: "demo"}, dir: t.TempDir(), opened: opened}
+	snapshot, err := composeSourceSnapshot(repo, file, data, false, view)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Services map[string]struct{ Volumes []map[string]any }
+	}
+	if err := yaml.Unmarshal(snapshot, &doc); err != nil {
+		t.Fatal(err)
+	}
+	if got := doc.Services["db"].Volumes[0]; got["source"] != serviceWorkspaceVolume || got["read_only"] != false {
+		t.Errorf("the database's volume: %v", got)
+	}
+	if got := doc.Services["linked"].Volumes[0]; got["source"] != serviceSourceVolume {
+		t.Errorf("a link writes to the project: %v", got)
+	}
+	sources, err := writableServiceSources(repo, file, []byte("services: {db: {volumes: ['./pgdata:/data']}}"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sources = sources.without(opened); !sources.empty() {
+		t.Errorf("still copies %+v", sources)
+	}
+	// Kernel rules open the folder for that service alone.
+	for name, denied := range map[string]bool{"db": false, "app": true} {
+		s, err := (snapshotScope{service: true, opened: opened[name]}).capture(repo, ignoredProfile(repo), nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := s.secretPaths(); got["pgdata"] != denied || !got["src/redis"] || !got["docs/notes"] {
+			t.Errorf("%s: denied %v", name, got)
+		}
+	}
+	// The box goes without it as before.
+	mounts, _, err := (&mountAdmission{}).prepare(&config.Config{AllowCaseExposedSecrets: true}, repo, "/work", nil)
+	if err != nil || !slices.Contains(mountHiddenPaths(mounts, "/work"), "pgdata") {
+		t.Errorf("the box sees the folder: %v", err)
+	}
+	// Any change of the volume line needs an answer again.
+	putHostFile(t, repo, "compose.yml", strings.Replace(body, "./pgdata:/data", "./pgdata:/elsewhere", 1), 0644)
+	covered("after an edit", map[string]bool{"db /elsewhere": true, "app /app/pgdata": true})
+	if again, err := ReviewServiceSecrets(repo, file); err != nil || again == nil || !slices.Equal(again.Paths(), []string{"pgdata"}) {
+		t.Errorf("no new question: %+v %v", again, err)
+	}
+	said := captureStderr(t, func() { warnServiceFolders(repo, []string{"pgdata", "src/redis"}, nil, opened) })
+	if !strings.Contains(said, "Service db uses the real folder pgdata") || strings.Contains(said, "without pgdata") || !strings.Contains(said, "Services run without src/redis.") {
+		t.Errorf("notice:\n%s", said)
 	}
 }
 

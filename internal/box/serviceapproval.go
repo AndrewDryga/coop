@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -38,18 +39,32 @@ const ServiceStateRootEnv = forkspace.PrivateStateRootEnv
 // digest. Approval of one repository's secret never grants the same Compose text in another.
 // It lives on the host under ~/.local/state, where no box can write.
 type ServiceApproval struct {
-	Version       int                   `json:"version"`
-	Anchor        string                `json:"anchor"`
-	Digest        string                `json:"digest"`
-	File          string                `json:"file"`              // repo-relative compose path at approval time
-	Workspace     string                `json:"workspace"`         // path shown at approval time; identity is the private anchor
-	Paths         []string              `json:"paths"`             // the secret-looking bind sources the approver saw
-	Volumes       []ServiceVolumeAccess `json:"volumes,omitempty"` // actual external/custom volume capabilities
-	VolumeBinding ServiceVolumeBinding  `json:"volume_binding,omitempty"`
-	Images        map[string]string     `json:"images"` // local immutable image IDs for elevated consumers
-	ApprovedAt    time.Time             `json:"approved_at"`
-	ApprovedBy    string                `json:"approved_by"`
+	Version   int      `json:"version"`
+	Anchor    string   `json:"anchor"`
+	Digest    string   `json:"digest"`
+	File      string   `json:"file"`      // repo-relative compose path at approval time
+	Workspace string   `json:"workspace"` // path shown at approval time; identity is the private anchor
+	Paths     []string `json:"paths"`     // the secret-looking bind sources the approver saw
+	// Folders are the folders co:op cannot read that the services which name them get, by path.
+	Folders       map[string]folderIdentity `json:"folders,omitempty"`
+	Volumes       []ServiceVolumeAccess     `json:"volumes,omitempty"` // actual external/custom volume capabilities
+	VolumeBinding ServiceVolumeBinding      `json:"volume_binding,omitempty"`
+	Images        map[string]string         `json:"images"` // local immutable image IDs for elevated consumers
+	ApprovedAt    time.Time                 `json:"approved_at"`
+	ApprovedBy    string                    `json:"approved_by"`
 }
+
+// allows reports whether the approval uncovers d: a file by its name, and an unreadable folder only
+// while its name leads to the folder the approver saw.
+func (a ServiceApproval) allows(d serviceDecoy) bool {
+	if d.named {
+		folder, ok := a.Folders[d.source]
+		return ok && folder == d.folder
+	}
+	return slices.Contains(a.Paths, d.source)
+}
+
+func (a ServiceApproval) uncovers() bool { return len(a.Paths)+len(a.Folders) > 0 }
 
 type ServiceVolumeBinding struct {
 	Endpoint string                        `json:"endpoint,omitempty"`
@@ -213,9 +228,21 @@ type ReviewFile struct {
 	Requested   bool   // .agent/project.yaml lists it under services.require_real_files
 	New         bool   // this workspace approved this compose file before, and this path was not in it
 	BlockReason string // non-empty when approval cannot safely reveal this source
+	// Folder is set for a folder co:op cannot read, which approval gives to the
+	// services whose own volumes name it.
+	Folder []ServiceFolderUse
+	// Changed says that the last approval was for another folder with this name.
+	Changed bool
+	folder  folderIdentity
 }
 
-// Paths is the review's files, in order — what Approve records and what the caller prints.
+// ServiceFolderUse is one service that names an unreadable folder.
+type ServiceFolderUse struct {
+	Service  string
+	Writable bool
+}
+
+// Paths is the review's files, in order — what the caller prints.
 func (r *ServiceSecretReview) Paths() []string {
 	if r == nil {
 		return nil
@@ -225,6 +252,19 @@ func (r *ServiceSecretReview) Paths() []string {
 		out = append(out, f.Path)
 	}
 	return out
+}
+
+// approved is what a yes to this review uncovers.
+func (r *ServiceSecretReview) approved() (paths []string, folders map[string]folderIdentity) {
+	folders = map[string]folderIdentity{}
+	for _, f := range r.Files {
+		if len(f.Folder) != 0 {
+			folders[f.Path] = f.folder
+		} else {
+			paths = append(paths, f.Path)
+		}
+	}
+	return paths, folders
 }
 
 func reviewServiceSecretsData(plans *shadowPlans, workspace, file string, data []byte, force bool) (*ServiceSecretReview, error) {
@@ -240,8 +280,16 @@ func reviewServiceSecretsData(plans *shadowPlans, workspace, file string, data [
 		return nil, nil
 	}
 	blocked := map[string]string{}
-	for _, list := range decoys {
-		for _, d := range list {
+	folders, seenAs := map[string][]ServiceFolderUse{}, map[string]folderIdentity{}
+	for _, name := range slices.Sorted(maps.Keys(decoys)) {
+		for _, d := range decoys[name] {
+			if use := (ServiceFolderUse{name, d.writable}); d.named && !slices.Contains(folders[d.source], use) {
+				folders[d.source], seenAs[d.source] = append(folders[d.source], use), d.folder
+			}
+			// No approval is asked for a private one, unless a service names it.
+			if d.private {
+				continue
+			}
 			if d.dir {
 				blocked[d.source] = "directory — bind individual files read-only to approve them"
 			} else if d.writable && blocked[d.source] == "" {
@@ -255,12 +303,8 @@ func reviewServiceSecretsData(plans *shadowPlans, workspace, file string, data [
 	}
 	if approval, ok := ApprovedServiceSecrets(canonical, file, data); ok && !force {
 		remaining := make([]string, 0, len(hidden))
-		approved := make(map[string]bool, len(approval.Paths))
-		for _, p := range approval.Paths {
-			approved[p] = true
-		}
 		for _, p := range hidden {
-			if !approved[p] || blocked[p] != "" {
+			if !approval.allows(serviceDecoy{source: p, named: len(folders[p]) != 0, folder: seenAs[p]}) || blocked[p] != "" {
 				remaining = append(remaining, p)
 			}
 		}
@@ -282,14 +326,15 @@ func reviewServiceSecretsData(plans *shadowPlans, workspace, file string, data [
 	}
 	// "New" only means something once this workspace has approved this compose file at least once.
 	previous, hadPrevious := lastApprovalFor(canonical, rel)
-	seen := make(map[string]bool, len(previous))
-	for _, p := range previous {
-		seen[p] = true
-	}
 	files := make([]ReviewFile, 0, len(hidden))
 	var blockedFiles []ReviewFile
 	for _, p := range hidden {
-		item := ReviewFile{Path: p, Requested: requested[p], New: hadPrevious && !seen[p], BlockReason: blocked[p]}
+		item := ReviewFile{Path: p, Requested: requested[p], New: hadPrevious && !slices.Contains(previous.Paths, p), BlockReason: blocked[p]}
+		if uses := folders[p]; len(uses) != 0 {
+			last, known := previous.Folders[p]
+			item.Folder, item.folder = uses, seenAs[p]
+			item.New, item.Changed = hadPrevious && !known, known && last != item.folder
+		}
 		if item.BlockReason != "" {
 			blockedFiles = append(blockedFiles, item)
 		} else {
@@ -303,21 +348,21 @@ func reviewServiceSecretsData(plans *shadowPlans, workspace, file string, data [
 	return &ServiceSecretReview{File: rel, Files: files, Blocked: blockedFiles, workspace: canonical, data: data}, nil
 }
 
-// lastApprovalFor returns the paths approved most recently for this workspace and compose path,
+// lastApprovalFor returns the most recent approval for this workspace and compose path,
 // across every version of that file. Approvals are keyed by content, so an edited compose file
 // starts from nothing; this is what still lets the prompt say which of the paths are new.
-func lastApprovalFor(workspace, file string) ([]string, bool) {
+func lastApprovalFor(workspace, file string) (ServiceApproval, bool) {
 	anchor, err := serviceApprovalAnchor(workspace, false)
 	if err != nil {
-		return nil, false
+		return ServiceApproval{}, false
 	}
 	root, err := serviceApprovalRoot()
 	if err != nil {
-		return nil, false
+		return ServiceApproval{}, false
 	}
 	entries, err := os.ReadDir(root)
 	if err != nil {
-		return nil, false
+		return ServiceApproval{}, false
 	}
 	var newest ServiceApproval
 	found := false
@@ -337,7 +382,7 @@ func lastApprovalFor(workspace, file string) ([]string, bool) {
 			newest, found = approval, true
 		}
 	}
-	return newest.Paths, found
+	return newest, found
 }
 
 // Approve records the human's decision for the reviewed content. It is written atomically, so a
@@ -358,11 +403,16 @@ func (r *ServiceSecretReview) Approve() error {
 	}
 	// Everything hidden for this content is approved together: the review already excludes anything an
 	// earlier approval of the same content covered, so re-approving adds the new files to it.
-	paths := r.Paths()
+	paths, folders := r.approved()
 	file := filepath.Join(r.workspace, filepath.FromSlash(r.File))
 	if prior, ok := ApprovedServiceSecrets(r.workspace, file, r.data); ok && approvedServiceImagesMatch(prior.Images, r.images) {
 		paths = append(append([]string(nil), prior.Paths...), paths...)
 		sort.Strings(paths)
+		for name, folder := range prior.Folders {
+			if _, again := folders[name]; !again {
+				folders[name] = folder
+			}
+		}
 	}
 	unlock, create, err := lockFirstServiceAnchor(r.workspace, r.holdsWorkspace)
 	if err != nil {
@@ -373,7 +423,7 @@ func (r *ServiceSecretReview) Approve() error {
 	if err != nil {
 		return err
 	}
-	approval := ServiceApproval{Version: serviceApprovalVersion, Anchor: anchor, Digest: composeDigest(r.data), File: r.File, Workspace: r.workspace, Paths: paths, ApprovedAt: time.Now().UTC(), ApprovedBy: approverName()}
+	approval := ServiceApproval{Version: serviceApprovalVersion, Anchor: anchor, Digest: composeDigest(r.data), File: r.File, Workspace: r.workspace, Paths: paths, Folders: folders, ApprovedAt: time.Now().UTC(), ApprovedBy: approverName()}
 	if prior, ok := ApprovedServiceSecrets(r.workspace, file, r.data); ok && approvedServiceImagesMatch(prior.Images, r.images) {
 		approval.Volumes = prior.Volumes
 		approval.VolumeBinding = prior.VolumeBinding
@@ -604,7 +654,7 @@ func (r *ServiceStartReview) ApproveVolumes() error {
 	approval := ServiceApproval{Version: serviceApprovalVersion, Anchor: anchor, Digest: composeDigest(r.data), File: rel,
 		Workspace: canonical, Volumes: r.Volumes, VolumeBinding: r.binding, ApprovedAt: time.Now().UTC(), ApprovedBy: approverName()}
 	if prior, ok := ApprovedServiceSecrets(r.workspace, r.file, r.data); ok && approvedServiceImagesMatch(prior.Images, r.images) {
-		approval.Paths = prior.Paths
+		approval.Paths, approval.Folders = prior.Paths, prior.Folders
 	}
 	approval.Images, err = pinsForServiceGrant(r.plans, r.workspace, r.file, r.data, approval, r.images)
 	if err != nil {
@@ -642,8 +692,9 @@ func (r *ServiceStartReview) ApproveRenewal() error {
 		return err
 	}
 	approval := ServiceApproval{Version: serviceApprovalVersion, Anchor: anchor, Digest: composeDigest(r.data), File: rel,
-		Workspace: canonical, Paths: r.Secrets.Paths(), Volumes: r.Volumes, VolumeBinding: r.binding,
+		Workspace: canonical, Volumes: r.Volumes, VolumeBinding: r.binding,
 		ApprovedAt: time.Now().UTC(), ApprovedBy: approverName()}
+	approval.Paths, approval.Folders = r.Secrets.approved()
 	approval.Images, err = pinsForServiceGrant(r.plans, r.workspace, r.file, r.data, approval, r.images)
 	if err != nil {
 		return err

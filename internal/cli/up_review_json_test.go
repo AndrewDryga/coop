@@ -1,12 +1,15 @@
 package cli
 
 import (
+	"bufio"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/AndrewDryga/coop/internal/box"
 	"github.com/AndrewDryga/coop/internal/config"
@@ -342,4 +345,73 @@ func TestUpUsageNamesEveryOption(t *testing.T) {
 		t.Fatalf("coop up extra = %v; want the usage line %q", err, upSyntax)
 	}
 	checkUsageNamesEveryOption(t, "up", upSyntax, upOptions)
+}
+
+// The person must see that it is a folder co:op cannot list, and who gets it.
+func TestUpAsksAboutTheUnreadableFolderAServiceNames(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root can read permission-restricted folders")
+	}
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_SYSTEM", os.DevNull)
+	repo, compose, _ := upReviewProject(t)
+	if out, err := exec.Command("git", "-C", repo, "init", "-q").CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	for name, body := range map[string]string{".gitignore": "pgdata/\n", ".agent/compose.yml": "services:\n  db:\n    image: postgres:18\n    volumes: [\"../pgdata:/data\"]\n"} {
+		if err := os.WriteFile(filepath.Join(repo, name), []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	data := filepath.Join(repo, "pgdata")
+	if err := os.Mkdir(data, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(data, 0700) })
+	a := upApp(repo, composeShim{services: []string{"db"}}, t)
+	doc := upReview(t, a)
+	if len(doc.SecretFiles) != 1 || doc.SecretFiles[0].Path != "pgdata" || !slices.Equal(doc.SecretFiles[0].Folder, []upFolderUseJSON{{"db", true}}) {
+		t.Fatalf("secret files = %+v", doc.SecretFiles)
+	}
+	review, err := box.ReviewServiceStart(repo, compose, a.rt, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var yes bool
+	said := captureTerminal(t, func() {
+		yes = askSecretsAtTerminal(review.Secrets, ".agent/compose.yml", bufio.NewScanner(strings.NewReader("y\n")))
+	})
+	if !yes {
+		t.Error("a yes was not taken")
+	}
+	for _, want := range []string{"ask to use 1 folder co:op cannot read.", "pgdata", "Service db gets it read/write.", "co:op does not hide secret files in it.", "These folders stay hidden", "use these folders?"} {
+		if !strings.Contains(said, want) {
+			t.Errorf("no %q in:\n%s", want, said)
+		}
+	}
+	if strings.Contains(said, "1 secret file") || strings.Contains(said, "these files") || strings.Contains(said, "project.yaml") {
+		t.Errorf("called the folder a file:\n%s", said)
+	}
+	if err := review.Secrets.Approve(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(data); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(20 * time.Millisecond) // the disk can give the next folder the same number
+	if err := os.Mkdir(data, 0); err != nil {
+		t.Fatal(err)
+	}
+	if doc = upReview(t, a); len(doc.SecretFiles) != 1 || !doc.SecretFiles[0].Changed {
+		t.Errorf("another folder: %+v", doc.SecretFiles)
+	}
+	if review, err = box.ReviewServiceStart(repo, compose, a.rt, true); err != nil {
+		t.Fatal(err)
+	}
+	said = captureTerminal(t, func() {
+		askSecretsAtTerminal(review.Secrets, ".agent/compose.yml", bufio.NewScanner(strings.NewReader("n\n")))
+	})
+	if !strings.Contains(said, "You approved another folder with this name.") {
+		t.Errorf("does not say that the folder changed:\n%s", said)
+	}
 }
