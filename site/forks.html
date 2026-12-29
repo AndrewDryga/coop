@@ -855,8 +855,9 @@ names the changed files it left out. The commits hold them all. <code>coop fork 
 the merge policy still read every file. A sparse checkout in the fork changes nothing in your
 project.</p>
 <p>A box in your project can change these settings, so co:op records your selection at the first review.
-If it changed since, the merge stops before it touches your files. <code>coop fork review &lt;name&gt;</code> says so,
-names the changed files the new selection leaves out and accepts it, so you can merge again. For a
+If it changed since, the merge stops before it touches your files. <code>coop fork review &lt;name&gt;</code> in a
+terminal says so, names the changed files the new selection leaves out and accepts it, so you can merge
+again. Without a terminal it accepts nothing. For a
 script, <code>coop fork review &lt;name&gt; --json</code> gives the selection&#39;s digest, and
 <code>coop fork merge &lt;name&gt; --sparse-checkout &lt;digest&gt;</code> accepts exactly that one. An <a href="#merging-an-isolated-fork">isolated fork</a> can&#39;t merge
 into a sparse checkout.</p>

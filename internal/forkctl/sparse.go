@@ -102,7 +102,7 @@ func RecordReviewedSparse(repo string, identity forkspace.Identity) {
 		var recorded bool
 		if reviewed, recorded, err = forkspace.ReadReviewedSparse(repo, name); recorded {
 			if reviewed.Sparse != sparse.ID() {
-				ui.Warn("%s. A merge stops until you accept it: coop fork review %s", sparseChangedSince(name), name)
+				ui.Warn("%s", sparseNotAccepted(name))
 			}
 			return
 		}
@@ -111,6 +111,13 @@ func RecordReviewedSparse(repo string, identity forkspace.Identity) {
 		err = forkspace.WriteReviewedSparse(repo, name, forkspace.ReviewedSparse{Generation: identity.Generation, Sparse: sparse.ID()})
 	}
 	warnSparseRecord(name, err)
+}
+
+// personReadsReview is whether a person can see what a review says, and not only a script; tests replace it.
+var personReadsReview = func() bool { return ui.IsTerminal(os.Stdin) && ui.IsTerminal(os.Stderr) }
+
+func sparseNotAccepted(name string) string {
+	return sparseChangedSince(name) + ". A merge stops until you accept it in a terminal: coop fork review " + name
 }
 
 func sparseChangedSince(name string) string {
@@ -147,11 +154,15 @@ func readSparseReview(repo, name, reviewRepo, ref string) (review sparseReview, 
 }
 
 // reviewSparse tells the person reading a review what the project's sparse checkout does to the merge,
-// and records that selection as reviewed. identity is the fork's from when the review began.
+// and records that selection as reviewed. Without a person at a terminal a record of another one stays.
+// identity is the fork's from when the review began.
 func reviewSparse(repo string, identity forkspace.Identity, name, reviewRepo, ref string) {
 	review, err := readSparseReview(repo, name, reviewRepo, ref)
 	if err == nil {
-		if review.changed {
+		accepted := !review.changed || personReadsReview()
+		if !accepted {
+			ui.Warn("%s", sparseNotAccepted(name))
+		} else if review.changed {
 			ui.Warn("%s", sparseChangedSince(name))
 		}
 		switch {
@@ -163,7 +174,9 @@ func reviewSparse(repo string, identity forkspace.Identity, name, reviewRepo, re
 		case review.changed:
 			ui.Note("  Sparse checkout is off: a merge writes every changed file to the project's folder")
 		}
-		err = forkspace.WriteReviewedSparse(repo, name, forkspace.ReviewedSparse{Generation: identity.Generation, Sparse: review.now.ID()})
+		if accepted {
+			err = forkspace.WriteReviewedSparse(repo, name, forkspace.ReviewedSparse{Generation: identity.Generation, Sparse: review.now.ID()})
+		}
 	}
 	warnSparseRecord(name, err)
 }
@@ -194,6 +207,26 @@ func noteLeftOut(repo, from, head string) {
 		ui.Note("%s outside the project's sparse checkout and not in its folder: %s",
 			ui.Count(len(left), "merged file is", "merged files are"), fileList(left))
 	}
+}
+
+// nameOnDisk is path, which exists in repo, as its folders list it: on a disk that ignores case the
+// fork can spell it another way.
+func nameOnDisk(repo, path string) string {
+	parts := strings.Split(path, "/")
+	for i, part := range parts {
+		// A folder it cannot list leaves the fork's spelling.
+		entries, _ := os.ReadDir(filepath.Join(repo, filepath.Join(parts[:i]...)))
+		for _, entry := range entries {
+			if entry.Name() == part {
+				parts[i] = part
+				break
+			}
+			if strings.EqualFold(entry.Name(), part) {
+				parts[i] = entry.Name()
+			}
+		}
+	}
+	return strings.Join(parts, "/")
 }
 
 // sparseOverwrites is the files in the project's folder that Git does not track and a fast-forward from
@@ -251,14 +284,14 @@ func sparseOverwrites(ctx context.Context, repo, from, head string, sparse forks
 				return nil, err
 			}
 			if !info.IsDir() {
-				take(path[:end])
+				take(nameOnDisk(repo, path[:end]))
 				break
 			}
 			if end < len(path) {
 				continue
 			}
 			// A folder where the file goes: whatever it holds beside the files that leave.
-			if err := filepath.WalkDir(filepath.Join(repo, path), func(file string, entry fs.DirEntry, err error) error {
+			if err := filepath.WalkDir(filepath.Join(repo, nameOnDisk(repo, path)), func(file string, entry fs.DirEntry, err error) error {
 				if err == nil && !entry.IsDir() {
 					file, err = filepath.Rel(repo, file)
 					take(filepath.ToSlash(file))

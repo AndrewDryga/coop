@@ -415,7 +415,7 @@ and `SparseCheckout.MergeCommand` passes them with `-c` and a copy of the patter
 stays there: without a pattern file Git writes everything. A box can write those files, so a review
 records the selection's hash with the fork's generation (`<name>.sparse.json`), and `checkSparse` in
 forkctl refuses a merge whose selection differs from it, or changed since the merge began. Only a
-person replaces a different record: `coop fork review` shows the selection and what it leaves out
+person replaces a different record: `coop fork review` at a terminal (`personReadsReview`) shows the selection and what it leaves out
 (`SparseCheckout.LeftOut`, computed by Git in an empty scratch repository), and
 `coop fork merge --sparse-checkout <digest>` takes the one the review JSON showed. `--json` and the loop
 only add a first record; `--stat --json`, which the desktop app runs unattended, records nothing.
@@ -666,6 +666,7 @@ after relay selection and before launching the workload, with diagnostics on std
 
 ## Changelog
 
+- 2026-12-29 — A text review without a terminal keeps a different sparse record and warns.
 - 2026-12-28 — Sparse merges: the record is per fork generation, and only a person accepts a changed selection.
 - 2026-12-28 — A merge honors the project's sparse checkout, as reviewed. It used to write every changed file.
 - 2026-12-28 — A view never finds the repository's Git LFS store. A command that writes files under one

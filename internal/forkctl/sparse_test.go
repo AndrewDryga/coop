@@ -34,6 +34,14 @@ func sparseProject(t *testing.T, set ...string) (repo, ws string, c *Control) {
 	return repo, ws, &Control{cfg: &config.Config{RepoOverride: repo, ConfigDir: t.TempDir()}}
 }
 
+// reviewAtTerminal is whether a person can read what reviews say.
+func reviewAtTerminal(t *testing.T, person bool) {
+	t.Helper()
+	before := personReadsReview
+	personReadsReview = func() bool { return person }
+	t.Cleanup(func() { personReadsReview = before })
+}
+
 // inFolder is which of the fork's three changed files are in the project's folder.
 func inFolder(repo string) string {
 	var present []string
@@ -190,6 +198,7 @@ func TestReviewsCoverFilesOutsideTheSparseCheckout(t *testing.T) {
 // A selection that changed after the fork's review, or while the merge ran, refuses the merge. A new
 // review accepts it.
 func TestMergeRefusesASparseCheckoutChangedAfterTheReview(t *testing.T) {
+	reviewAtTerminal(t, true)
 	review := func(t *testing.T, c *Control, args ...string) {
 		t.Helper()
 		captureStderr(t, func() {
@@ -240,6 +249,11 @@ func TestMergeRefusesASparseCheckoutChangedAfterTheReview(t *testing.T) {
 			// A review for a program accepts no other selection by itself.
 			review(t, c, "--json")
 			refused(t, c, repo)
+			// Nor does one that a script reads.
+			reviewAtTerminal(t, false)
+			review(t, c)
+			refused(t, c, repo)
+			reviewAtTerminal(t, true)
 			review(t, c)
 			mergePerf(t, c, repo, ws)
 			if got := inFolder(repo); got != tc.want {
@@ -383,6 +397,7 @@ func TestOnlyAPersonAcceptsAnotherSparseCheckout(t *testing.T) {
 	left := []string{"docs/guide.md", "docs/new.md"}
 
 	t.Run("in the review", func(t *testing.T) {
+		reviewAtTerminal(t, true)
 		repo, ws, c := changed(t)
 		refused(t, repo, c, "changed after fork perf was reviewed")
 		said := captureStderr(t, func() {
@@ -508,6 +523,27 @@ func TestSparseMergeKeepsFilesGitDoesNotTrack(t *testing.T) {
 			mergePerf(t, c, repo, ws)
 		})
 	}
+	t.Run("a name in another case", func(t *testing.T) {
+		repo, ws, c := sparseProject(t, "--cone", "app")
+		writeTaskFile(t, filepath.Join(repo, ".git/info/exclude"), "/app/Local\n")
+		writeTaskFile(t, filepath.Join(ws, "app/local/a.conf"), "from the fork\n")
+		git(t, ws, "add", "-f", "app/local/a.conf")
+		git(t, ws, "commit", "-qm", "more")
+		mine := filepath.Join(repo, "app/Local/A.conf")
+		writeTaskFile(t, mine, "mine\n")
+		if !pathExists(filepath.Join(repo, "app/local/a.conf")) {
+			t.Skip("names in another case are other files on this disk")
+		}
+		var code int
+		var err error
+		said := captureStderr(t, func() { code, err = c.ForkMerge([]string{"perf", "--yes"}) })
+		if err != nil {
+			said += err.Error()
+		}
+		if code == 0 || !strings.Contains(said, "app/Local/A.conf") || readLanded(t, mine) != "mine\n" {
+			t.Fatalf("merge = (%d, %v): %s", code, err, said)
+		}
+	})
 	t.Run("a tracked file that a folder replaces", func(t *testing.T) {
 		repo, ws, c := sparseProject(t, "--cone", "app")
 		git(t, ws, "rm", "-q", "app/main.txt")
