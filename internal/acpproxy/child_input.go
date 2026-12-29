@@ -33,7 +33,7 @@ type inputQueue struct {
 	mu     sync.Mutex
 	change *sync.Cond // frames, size or err changed
 	frames []inputFrame
-	size   int   // bytes not yet taken by the child, the chunk being written included
+	size   int   // bytes of queued frames, including the frame being written
 	owed   int   // the part of size that answers the child's own requests
 	taken  int   // chunks the child has read
 	err    error // the write that failed, or io.ErrClosedPipe once closed; nothing is written after it
@@ -112,10 +112,14 @@ func (q *inputQueue) deliver() {
 			rest = rest[len(chunk):]
 			_, err := q.in.Write(chunk)
 			q.mu.Lock()
-			q.size -= len(chunk)
+			// Count progress per chunk, but the frame holds memory and
+			// blocks a cancellation behind it until its last byte.
 			q.taken++
-			if frame.answer {
-				q.owed -= len(chunk)
+			if len(rest) == 0 || err != nil {
+				q.size -= len(frame.data)
+				if frame.answer {
+					q.owed -= len(frame.data)
+				}
 			}
 			if err != nil {
 				q.failLocked(err)
@@ -148,11 +152,14 @@ func (q *inputQueue) Close() error {
 }
 
 // waitForRoom blocks while the child is more than maxQueuedInput behind and the editor is there.
-func (q *inputQueue) waitForRoom(editor context.Context) {
+func (q *inputQueue) waitForRoom(editor context.Context, blocked func()) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	if q.size <= maxQueuedInput {
+	if q.size <= maxQueuedInput || q.err != nil || editor.Err() != nil {
 		return
+	}
+	if blocked != nil {
+		blocked()
 	}
 	stop := context.AfterFunc(editor, func() {
 		q.mu.Lock()
@@ -166,8 +173,8 @@ func (q *inputQueue) waitForRoom(editor context.Context) {
 }
 
 // waitForChildInput holds the editor back from a child that is far behind. It runs without controlMu,
-// so the child's output still flows. Once full is done, a child that reads nothing at all is stopped.
-func (p *proxy) waitForChildInput(editor, full context.Context) {
+// so the child's output still flows. A single prompt can fill the queue, even with no further input.
+func (p *proxy) waitForChildInput(editor context.Context) {
 	p.mu.Lock()
 	child := p.child
 	p.mu.Unlock()
@@ -175,15 +182,20 @@ func (p *proxy) waitForChildInput(editor, full context.Context) {
 		return
 	}
 	if q, ok := child.In.(*inputQueue); ok {
-		waiting, done := context.WithCancel(context.Background())
-		defer done()
-		limit, window := maxQueuedInput, childReadWindow
-		defer context.AfterFunc(full, func() {
-			if q.stopUnread(waiting, child, limit, window) {
-				p.tellOpenThreads(unreadInputText)
-			}
-		})()
-		q.waitForRoom(editor)
+		var done context.CancelFunc
+		q.waitForRoom(editor, func() {
+			var waiting context.Context
+			waiting, done = context.WithCancel(editor)
+			limit, window := maxQueuedInput, childReadWindow
+			go func() {
+				if q.stopUnread(waiting, child, limit, window) {
+					p.tellOpenThreads(unreadInputText)
+				}
+			}()
+		})
+		if done != nil {
+			done()
+		}
 	}
 }
 
@@ -215,17 +227,15 @@ func (q *inputQueue) stopUnread(waiting context.Context, child *Child, limit int
 // readEditor hands each editor line to p and returns once the editor is gone and its lines are handed
 // on. A line is read only when the one before it is done, so a reload leaves the rest for the next
 // process. The exception is an editor held back from a child that is behind: it is read ahead, up to
-// maxQueuedInput, because its end shows only after everything it sent. An editor that sent
-// more than that may have left unseen, so then a child that reads nothing is stopped.
+// maxQueuedInput, because its end shows only after everything it sent.
 func (p *proxy) readEditor(in io.Reader) {
 	var (
 		mu     sync.Mutex
 		change = sync.NewCond(&mu)
 		ahead  [][]byte
 		size   int
-		busy   bool   // a line is being handed on
-		held   bool   // it is, and waits for the child
-		full   func() // ends the wait's patience with a child that reads nothing
+		busy   bool // a line is being handed on
+		held   bool // it is, and waits for the child
 	)
 	editor, gone := context.WithCancel(context.Background())
 	go func() {
@@ -235,9 +245,6 @@ func (p *proxy) readEditor(in io.Reader) {
 			ahead, size = append(ahead, line), size+len(line)
 			change.Broadcast()
 			for (busy || len(ahead) > 0) && (!held || size > maxQueuedInput) {
-				if held {
-					full()
-				}
 				change.Wait()
 			}
 			return nil
@@ -263,12 +270,10 @@ func (p *proxy) readEditor(in io.Reader) {
 		mu.Unlock()
 		p.fromClient(line)
 		mu.Lock()
-		isFull, markFull := context.WithCancel(context.Background())
-		held, full = true, markFull
+		held = true
 		change.Broadcast()
 		mu.Unlock()
-		p.waitForChildInput(editor, isFull)
-		markFull()
+		p.waitForChildInput(editor)
 		mu.Lock()
 		held, busy = false, false
 		change.Broadcast()

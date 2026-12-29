@@ -94,7 +94,7 @@ func TestInputQueueHoldsTheEditorBackWhenTheChildIsFarBehind(t *testing.T) {
 	q := newInputQueue(w)
 	_, _ = q.Write([]byte("12345\n"))
 	room := make(chan struct{})
-	go func() { q.waitForRoom(context.Background()); close(room) }()
+	go func() { q.waitForRoom(context.Background(), nil); close(room) }()
 	select {
 	case <-room:
 		t.Fatal("the editor was read on while the child was behind")
@@ -110,7 +110,7 @@ func TestInputQueueHoldsTheEditorBackWhenTheChildIsFarBehind(t *testing.T) {
 	}
 	_, _ = q.Write([]byte("12345\n"))
 	_ = q.Close()
-	q.waitForRoom(context.Background()) // a closed queue holds nobody
+	q.waitForRoom(context.Background(), nil) // a closed queue holds nobody
 }
 
 // shrinkQueuedInput sets the limit before a harness starts and restores it after the harness ended.
@@ -179,6 +179,36 @@ func TestThreadsHearWhyABoxThatReadsNothingIsReplaced(t *testing.T) {
 	wantThreadsTold(h, unreadInputText)
 	go func() { _, _ = io.Copy(io.Discard, h.clientOut) }()
 	<-sent
+	_ = h.shutdown()
+}
+
+func TestUnreadPromptDoesNotStrandSmallCancellation(t *testing.T) {
+	shrinkQueuedInput(t, 200)
+	shrinkChildReadWindow(t, 50*time.Millisecond)
+	h := newProxyHarness(t, 1, nil)
+	openTwoThreads(h)
+	go func() {
+		sendBigPrompts(h, 1)
+		writeLine(t, h.clientIn, `{"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":"S1"}}`)
+	}()
+	wantThreadsTold(h, unreadInputText)
+	go func() { _, _ = io.Copy(io.Discard, h.clientOut) }()
+	_ = h.shutdown()
+}
+
+func TestUnreadEndOfLargePrompt(t *testing.T) {
+	shrinkQueuedInput(t, 4096)
+	shrinkChildReadWindow(t, 500*time.Millisecond)
+	h := newProxyHarness(t, 1, nil)
+	openTwoThreads(h)
+	go func() {
+		writeLine(t, h.clientIn, fmt.Sprintf(`{"jsonrpc":"2.0","id":20,"method":"session/prompt","params":{"sessionId":"S1","prompt":[%q]}}`, strings.Repeat("x", inputChunk+200)))
+	}()
+	if _, err := io.CopyN(io.Discard, h.childIn[0], inputChunk); err != nil {
+		t.Fatal(err)
+	}
+	wantThreadsTold(h, unreadInputText)
+	go func() { _, _ = io.Copy(io.Discard, h.clientOut) }()
 	_ = h.shutdown()
 }
 
