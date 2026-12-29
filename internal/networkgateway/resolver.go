@@ -482,11 +482,15 @@ func answeredEmpty(kind dnsmessage.Type) bool {
 	return false
 }
 
-// admitsServiceName reports whether name is an approved host under leading underscore labels, as a
-// service lookup asks for it: apt wants _http._tcp.deb.debian.org before deb.debian.org.
+// admitsServiceName reports whether name is an approved host or a Compose service of the project
+// under leading underscore labels, as a service lookup asks for it: apt wants
+// _http._tcp.deb.debian.org before deb.debian.org, a database client _postgres._tcp.db.
 func (r *Resolver) admitsServiceName(name string) bool {
 	for strings.HasPrefix(name, "_") {
 		_, name, _ = strings.Cut(name, ".")
+	}
+	if _, ok := r.serviceAnswer(name); ok {
+		return true
 	}
 	host, err := egress.NormalizeDomain(name, false)
 	return err == nil && r.policy.AdmitsName(host)

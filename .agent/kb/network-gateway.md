@@ -289,8 +289,8 @@ Facts the code cannot say twice, all still true:
 - An admitted AAAA question gets a local NOERROR/NODATA answer, never REFUSED: refusing makes a
   dual-stack musl client (the Codex image) discard its valid A answer (`Resolver.Answer`). HTTPS,
   SVCB and SRV questions get the same (`answeredEmpty`), so an approved host is not listed as denied.
-  So does `_http._tcp.deb.debian.org`: those three types drop leading underscore labels before the
-  name check (`admitsServiceName`). A and AAAA questions for such a name stay REFUSED.
+  So do `_http._tcp.deb.debian.org` and, for a Compose service `db`, `_postgres._tcp.db`: those three
+  types drop leading underscore labels before the name check (`admitsServiceName`). A and AAAA questions for such a name stay REFUSED.
   An admitted A question whose upstream answer is NXDOMAIN or empty passes that answer on; every
   other failure is SERVFAIL. All of them record `dns_no_address` or their own reason.
 - A CNAME target may hold an underscore, as some CDN names do (`chainName` in resolver.go). The
@@ -558,6 +558,8 @@ and its separate liveness check.
 
 ## Changelog
 
+- 2026-12-28 — A service lookup under the project's own Compose service gets the empty answer too
+  (owner decision A).
 - 2026-12-28 — Envoy probes a quiet upstream connection, so a dead HTTP/1 path no longer waits an hour.
 - 2026-12-28 — A service lookup under an approved host (`_http._tcp.<host>`) gets the empty answer
   (owner decision A).

@@ -102,6 +102,12 @@ func TestResolverAnswersCompanionLookupsLocallyOnlyForAdmittedNames(t *testing.T
 			{"_https._tcp.api.example.com", "", dnsmessage.ClassINET, ""},
 			{"_HTTPS._tcp.API.example.com", "", dnsmessage.ClassINET, ""},
 			{"_8443._https.a.services.example.com", "", dnsmessage.ClassINET, ""},
+			{"_postgres._tcp.db", "", dnsmessage.ClassINET, ""},
+			{"_POSTGRES._tcp.DB", "", dnsmessage.ClassINET, ""},
+			{"_postgres._tcp.cache", "", dnsmessage.ClassINET, "dns_type_unsupported"},
+			{"_postgres._tcp.db.example.com", "", dnsmessage.ClassINET, "dns_type_unsupported"},
+			{"data._tcp.db", "", dnsmessage.ClassINET, "dns_type_unsupported"},
+			{"_postgres._tcp.db", "", dnsmessage.ClassCHAOS, "dns_type_unsupported"},
 			{"_https._tcp.other.example.com", "", dnsmessage.ClassINET, "dns_type_unsupported"},
 			{"_https._tcp.services.example.com", "", dnsmessage.ClassINET, "dns_type_unsupported"},
 			{"_https._tcp.api.example.com.attacker.test", "", dnsmessage.ClassINET, "dns_type_unsupported"},
@@ -147,14 +153,17 @@ func TestResolverRefusesAnAddressLookupOfAServiceName(t *testing.T) {
 		t.Error("a service name reached upstream")
 		return nil, errors.New("must not query")
 	})
-	for _, kind := range []dnsmessage.Type{dnsmessage.TypeA, dnsmessage.TypeAAAA} {
-		query, _ := makeQuery("_https._tcp.api.example.com")
-		query.Questions[0].Type = kind
-		wire, _ := query.Pack()
-		got, reason := r.Answer(context.Background(), wire)
-		var answer dnsmessage.Message
-		if err := answer.Unpack(got); err != nil || reason != "dns_name_invalid" || answer.RCode != dnsmessage.RCodeRefused || len(answer.Answers) != 0 {
-			t.Errorf("%v = %v %q %+v, want refused", kind, err, reason, answer)
+	r.services["db"] = netip.MustParseAddr("172.20.0.5")
+	for _, name := range []string{"_https._tcp.api.example.com", "_postgres._tcp.db"} {
+		for _, kind := range []dnsmessage.Type{dnsmessage.TypeA, dnsmessage.TypeAAAA} {
+			query, _ := makeQuery(name)
+			query.Questions[0].Type = kind
+			wire, _ := query.Pack()
+			got, reason := r.Answer(context.Background(), wire)
+			var answer dnsmessage.Message
+			if err := answer.Unpack(got); err != nil || reason != "dns_name_invalid" || answer.RCode != dnsmessage.RCodeRefused || len(answer.Answers) != 0 {
+				t.Errorf("%s %v = %v %q %+v, want refused", name, kind, err, reason, answer)
+			}
 		}
 	}
 }
