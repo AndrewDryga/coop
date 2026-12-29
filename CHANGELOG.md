@@ -4,6 +4,7 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- **See projects in a `tmp` or `private` folder of your own in the Mac app.** A project such as `~/tmp/api` or `~/work/private/api` was missing from the list, and one you added by hand never updated. The app now leaves out only the Mac's own temporary folders.
 - **Keep an agent's conversation when its output has bytes that are not UTF-8.** One such byte, for example from a package installer while the box is built, ended the conversation in the Mac app. The app now replaces the byte and goes on.
 - **See when the Mac app could not stop a loop.** If co:op did not answer, **Stop loop** said that no loop was running while the loop went on. It now says that co:op did not answer and that the loop was not stopped.
 - **Keep the Mac app up to date after Docker or co:op hangs.** One `docker ps` or co:op read that never ended, as when a container runtime stalls while the Mac wakes, stopped updates on its page until you opened the app again. The app now ends such a read and tries again.

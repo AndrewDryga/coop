@@ -1948,13 +1948,18 @@ pub fn has_tasks(path: &str) -> bool {
     agent.join("tasks").is_dir() || agent.join("project.yaml").is_file()
 }
 
+fn is_project(path: &str) -> bool {
+    lists(path) && has_tasks(path)
+}
+
 /// Skips the scratch repositories tests leave in coop's records, and fork
 /// checkouts, which their parent project already lists.
-fn is_project(path: &str) -> bool {
-    let p = Path::new(path);
-    let temp = ["/tmp/", "/private/", "/var/folders/", "/.cache/", "/.local/state/"].iter().any(|t| path.contains(t));
-    let fork = p.parent().and_then(|d| d.file_name()).is_some_and(|n| n.to_string_lossy().ends_with("-forks"));
-    !temp && !fork && has_tasks(path)
+fn lists(path: &str) -> bool {
+    // The Mac's own temporary folders, not a person's `~/tmp/api` or `~/work/private/api`.
+    let temp = ["/tmp/", "/private/", "/var/folders/"].iter().any(|t| path.starts_with(t))
+        || ["/.cache/", "/.local/state/"].iter().any(|t| path.contains(t));
+    let fork = Path::new(path).parent().and_then(|d| d.file_name()).is_some_and(|n| n.to_string_lossy().ends_with("-forks"));
+    !temp && !fork
 }
 
 fn mtime(path: &Path) -> u128 {
@@ -10026,6 +10031,16 @@ mod tests {
         assert!(docker_inventory("{\"Names\":\"web\"}\tnot json").is_none());
         assert!(docker_inventory("not json").is_none());
         assert!(docker_inventory("{\"Names\":\"web\"}\ntruncated").is_none());
+    }
+
+    #[test]
+    fn a_project_in_a_folder_named_tmp_or_private_is_listed() {
+        for path in ["/Users/me/tmp/api", "/Users/me/work/private/my app é", "/Users/me/var/folders/api"] {
+            assert!(lists(path), "{path}");
+        }
+        for path in ["/tmp/api", "/private/tmp/api", "/private/var/folders/x/T/api", "/var/folders/x/T/api", "/Users/me/.cache/api", "/Users/me/api-forks/fix"] {
+            assert!(!lists(path), "{path}");
+        }
     }
 
     #[test]
