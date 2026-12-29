@@ -252,7 +252,7 @@ func (edits *sourceEdits) holdVersion(ctx context.Context, version string, reque
 		// Only this ordinary file can resolve a dirty-file hold. Never
 		// consult the live watcher's mutable name or ignore caches here.
 		for _, root := range edits.roots {
-			file, ok := readSource(root, held)
+			file, ok := readWorkingSource(root, held, false)
 			parts = append(parts, ok, workingVersion(file))
 		}
 	}

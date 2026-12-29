@@ -728,7 +728,7 @@ func awaitSource(t *testing.T, dir, name, want string) {
 // work in a shared folder. The session continues from their commit.
 func TestEditorSessionFollowsTheProjectBranch(t *testing.T) {
 	const base = "one\ntwo\nthree\nfour\nfive\n"
-	scenarios := []string{"other-file", "re-sign", "same-file", "same-file-live", "same-file-later", "same-file-partly", "already-committed", "no-commit", "new-and-gone", "conflict", "moved-back", "unsaved-edit", "merge-rules", "stop-then-commit"}
+	scenarios := []string{"other-file", "re-sign", "same-file", "same-file-live", "same-file-later", "same-file-partly", "already-committed", "no-commit", "new-and-gone", "conflict", "moved-back", "unsaved-edit", "large-unsaved-edit", "merge-rules", "stop-then-commit"}
 	for _, step := range []string{"follow-files", "follow-index", "follow-branch", "follow-host", "follow-record"} {
 		scenarios = append(scenarios, "stop-at-"+step)
 	}
@@ -775,6 +775,10 @@ func TestEditorSessionFollowsTheProjectBranch(t *testing.T) {
 			}
 			want := map[string]string{"source": "private", "outside": "concurrent", "shared": base}
 			commits, held := "2", ""
+			heldBody := "ONE\ntwo\nthree\nfour\nfive\n"
+			if scenario == "large-unsaved-edit" {
+				heldBody += strings.Repeat("x", maxHostFileBytes)
+			}
 			switch scenario {
 			case "re-sign":
 				private("source", "private")
@@ -853,12 +857,12 @@ func TestEditorSessionFollowsTheProjectBranch(t *testing.T) {
 				localFixtureGit(t, work, "update-ref", "HEAD", "HEAD~2")
 				outside("outside", "concurrent")
 				held = "history"
-			case "unsaved-edit":
+			case "unsaved-edit", "large-unsaved-edit":
 				// Moving the index under this file would make the session's
 				// next commit undo the project's change.
 				private("source", "private")
-				putHostFile(t, work, "shared", "unsaved\ntwo\nthree\nfour\nfive\n", 0644)
-				putHostFile(t, host, "shared", "ONE\ntwo\nthree\nfour\nfive\n", 0644)
+				putHostFile(t, work, "shared", "own"+heldBody[3:], 0644)
+				putHostFile(t, host, "shared", heldBody, 0644)
 				localFixtureGit(t, host, "commit", "-qm", "top of shared", "--only", "shared")
 				held = "unsaved"
 			case "merge-rules":
@@ -999,7 +1003,7 @@ func TestEditorSessionFollowsTheProjectBranch(t *testing.T) {
 					if e.CheckpointDue(ctx) {
 						t.Fatal("unrelated file woke a held checkpoint")
 					}
-					putHostFile(t, work, "shared", "ONE\ntwo\nthree\nfour\nfive\n", 0644)
+					putHostFile(t, work, "shared", heldBody, 0644)
 					if !e.CheckpointDue(ctx) {
 						t.Fatal("resolving the unsaved file did not wake the checkpoint")
 					}
