@@ -912,7 +912,7 @@ func (e *sourceEdits) reconcileAt(ctx context.Context, names []string, observed 
 	e.saveBoxPointers(ctx, names)
 	host := e.roots[0].Name()
 	scope := snapshotScope{sourceOnly: true, live: true}
-	if e.editor && useDirectoryListings(host) {
+	if e.service == nil && useDirectoryListings(host) {
 		scope.listings = &e.listings
 	}
 	s, err := scope.remembered(ctx, host, e.authority.profile, nil, e.views...)

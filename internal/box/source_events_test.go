@@ -155,7 +155,12 @@ func TestEditorReplyWake(t *testing.T) {
 		if !w.wake() {
 			t.Fatal("probe consumed the edit before the scan")
 		}
-		scan()
+		if !w.queueReply() {
+			t.Fatal("failed to schedule one regular file")
+		}
+		if err := w.exchangePending(t.Context()); err != nil {
+			t.Fatal(err)
+		}
 		if w.until.IsZero() {
 			t.Fatal("reply window not renewed")
 		}
@@ -170,4 +175,49 @@ func TestEditorReplyWake(t *testing.T) {
 	}
 	scan()
 	assertSource(t, work, "source", "after")
+}
+
+func TestEditorReplyKeepsOtherChanges(t *testing.T) {
+	host, work, stage, _ := sourcePair(t)
+	e := seedSourcePair(t, host, work, stage)
+	e.editor, e.conflicts = true, map[string]bool{}
+	w := sourceWatch{edits: e, last: e.first, pending: map[string]bool{}}
+	scan := func() {
+		t.Helper()
+		if err := w.scan(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	putHostFile(t, host, "source", "hello", 0644)
+	scan()
+	putHostFile(t, host, "src/gone", "unrelated", 0644)
+	putHostFile(t, work, "atomic", "reply", 0644)
+	if err := os.Rename(filepath.Join(work, "atomic"), filepath.Join(work, "source")); err != nil {
+		t.Fatal(err)
+	}
+	if !w.queueReply() {
+		t.Fatal("missed an atomic save")
+	}
+	putHostFile(t, host, ".git/index.lock", "", 0644)
+	if err := w.exchangePending(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	assertSource(t, host, "source", "hello")
+	if !w.pending["source"] {
+		t.Fatal("lost save behind index lock")
+	}
+	if err := os.Remove(filepath.Join(host, ".git/index.lock")); err != nil {
+		t.Fatal(err)
+	}
+	scan()
+	assertSource(t, host, "source", "reply")
+	assertSource(t, work, "src/gone", "unrelated")
+	putHostFile(t, host, "source", "again", 0644)
+	scan()
+	if err := os.Link(filepath.Join(work, "source"), filepath.Join(work, "alias")); err != nil {
+		t.Fatal(err)
+	}
+	if w.queueReply() {
+		t.Fatal("handled a new alias without a full scan")
+	}
 }

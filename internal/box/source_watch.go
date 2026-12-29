@@ -478,11 +478,15 @@ func (w *sourceWatch) exchange(ctx context.Context) error {
 			w.pending[name] = true
 		}
 	}
-	first := !w.compared
 	if links != nil {
 		w.edits.holdLinks(w.links, *links)
 		w.links = *links
 	}
+	return w.exchangePending(ctx)
+}
+
+func (w *sourceWatch) exchangePending(ctx context.Context) error {
+	files, first := w.last, !w.compared
 	if w.pending[w.recent] {
 		w.until = time.Time{}
 	}
@@ -649,6 +653,44 @@ func (w *sourceWatch) retryFolders(name string) {
 	}
 }
 
+// An immediate reply only needs to schedule the last file. Leave the
+// other stamps and the next full scan alone. A rename, alias, removal
+// or uncertain spelling always goes through both complete listings.
+func (w *sourceWatch) queueReply() bool {
+	name, e := w.recent, w.edits
+	if !e.editor || !w.compared || len(w.pending) != 0 || name == "" || e.Common[name].Sum == "" || e.listedName(name) != name {
+		return false
+	}
+	var pair [2]sourceStamp
+	for i, root := range e.roots {
+		st, found, err := lstatSource(root, name)
+		if err != nil || !found || st.Mode&unix.S_IFMT != unix.S_IFREG || st.Nlink != 1 {
+			return false
+		}
+		pair[i] = stampOf(&st)
+	}
+	if pair == w.last[name] {
+		return false
+	}
+	if e.authority.profile.Fold || e.authority.profile.Normalize {
+		for _, root := range e.roots {
+			for at := name; at != "."; at = path.Dir(at) {
+				dir, leaf, err := openParentAt(root, at, false)
+				if err != nil {
+					return false
+				}
+				exact := e.entrySpelling(dir, leaf) == leaf
+				dir.Close()
+				if !exact {
+					return false
+				}
+			}
+		}
+	}
+	w.last[name], w.pending[name] = pair, true
+	return true
+}
+
 // A formatter or the other editor can reply in place without a directory
 // event. Probe just the last file for one second, even in polling mode.
 // A mismatch only wakes the normal scan. Never adopt a stamp here.
@@ -742,6 +784,7 @@ func (e *sourceEdits) watchChanges(ctx context.Context, ended chan struct{}, sub
 			defer close(ended)
 		}
 		next := time.Now().Add(150 * time.Millisecond)
+		full := next
 		timer := time.NewTimer(w.wait(next))
 		defer timer.Stop()
 		failures := 0
@@ -759,6 +802,16 @@ func (e *sourceEdits) watchChanges(ctx context.Context, ended chan struct{}, sub
 				if time.Now().Before(next) && !w.wake() {
 					timer.Reset(w.wait(next))
 					continue
+				}
+				// Repeated saves can arrive faster than a walk. The full
+				// scan still runs on schedule even during a long burst.
+				if time.Now().Before(full) && time.Now().Before(w.until) && w.queueReply() {
+					w.transferred = false
+					if err := w.exchangePending(ctx); err == nil && len(w.pending) == 0 {
+						next = full
+						timer.Reset(w.wait(next))
+						continue
+					}
 				}
 				w.disarm()
 				// Arm during the walk so a change behind the scanner wakes it.
@@ -798,6 +851,7 @@ func (e *sourceEdits) watchChanges(ctx context.Context, ended chan struct{}, sub
 					delay = max(sourceRecheck, delay)
 				}
 				next = time.Now().Add(delay)
+				full = time.Now().Add(150 * time.Millisecond)
 				wait := w.wait(next)
 				if !e.editor && w.events != nil {
 					wait = max(elapsed, wait)

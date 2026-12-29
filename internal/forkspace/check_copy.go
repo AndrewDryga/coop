@@ -64,7 +64,7 @@ func copyModule(ctx context.Context, super, source, dst, head string, withheld f
 }
 
 func copyCheckGit(ctx context.Context, super, source, dst, head string, withheld func(string) bool, linkedConfig []byte, module *moduleSnapshot) error {
-	view, err := snapshotGitSource(ctx, source, linkedConfig, module)
+	view, err := snapshotGitSource(ctx, source, linkedConfig, module, false)
 	if err != nil {
 		return err
 	}

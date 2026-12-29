@@ -422,9 +422,6 @@ func ObserveReviewBase(ctx context.Context, repo string, paths []string, linkedC
 // without considering an index refresh a change. A matching fingerprint
 // cannot identify operations that only update working files.
 func ObserveSourceBase(ctx context.Context, repo string) (string, error) {
-	if err := CheckGitPublication(repo); err != nil {
-		return "", err
-	}
 	return observeBase(ctx, repo, nil, nil, false, true, nil)
 }
 
@@ -454,9 +451,6 @@ type sourceObservation struct {
 // branch advanced. The full transfer fingerprint always uses the real tip.
 func ObserveSourceIndexChange(ctx context.Context, repo, previous, editorBase string) (string, SourceIndex, error) {
 	index := sourceObservation{previous: previous, editorBase: editorBase}
-	if err := CheckGitPublication(repo); err != nil {
-		return "", SourceIndex{}, err
-	}
 	full, err := observeBase(ctx, repo, nil, nil, false, true, &index)
 	return full, index.SourceIndex, err
 }
@@ -559,7 +553,7 @@ func gitInputRoot(repo, gitDir string) (base, rel string, err error) {
 }
 
 func observeBase(ctx context.Context, repo string, paths []string, linkedConfig []byte, fold, whole bool, index *sourceObservation) (string, error) {
-	view, err := snapshotGitView(ctx, repo, linkedConfig)
+	view, err := snapshotGitSource(ctx, repo, linkedConfig, nil, whole)
 	if err != nil {
 		return "", err
 	}

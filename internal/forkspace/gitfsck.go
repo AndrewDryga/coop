@@ -38,16 +38,22 @@ func fsckGitView(ctx context.Context, workTree string) (*gitView, error) {
 // Hook history and host-file review can supply a bounded, rooted copy
 // of a linked config. The same allowlist applies before Git reads the view.
 func snapshotGitView(ctx context.Context, workTree string, linkedConfig []byte) (*gitView, error) {
-	return snapshotGitSource(ctx, workTree, linkedConfig, nil)
+	return snapshotGitSource(ctx, workTree, linkedConfig, nil, false)
 }
 
-func snapshotGitSource(ctx context.Context, workTree string, linkedConfig []byte, module *moduleSnapshot) (_ *gitView, err error) {
+func snapshotGitSource(ctx context.Context, workTree string, linkedConfig []byte, module *moduleSnapshot, requireIdle bool) (_ *gitView, err error) {
 	if err := validateIsolatedGitAccess(workTree); err != nil {
 		return nil, err
 	}
 	gitDir, commonDir, err := resolveGitDirs(workTree, true, module.read)
 	if err != nil {
 		return nil, err
+	}
+	// Check the same store whose HEAD and refs we are about to copy.
+	if requireIdle {
+		if err := checkGitPublicationDir(gitDir); err != nil {
+			return nil, err
+		}
 	}
 	dir, err := GitScratchDir(workTree)
 	if err != nil {
