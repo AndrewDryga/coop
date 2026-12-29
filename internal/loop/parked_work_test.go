@@ -14,7 +14,6 @@ import (
 	"github.com/AndrewDryga/coop/internal/box"
 	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/tasks"
-	"github.com/AndrewDryga/coop/internal/ui"
 )
 
 // A person commits in the project while a task is in progress. The run undoes the task's private
@@ -32,7 +31,8 @@ func TestPersonsCommitMovesTheTasksChanges(t *testing.T) {
 		{name: "between runs", calls: []string{"subject", "subject", "zeta"}, done: true},
 		{name: "same file", calls: []string{"subject", "subject", "zeta"}, done: true},
 		{name: "same file, deleted", calls: []string{"subject", "zeta"}},
-		{name: "changed after its commit", calls: []string{"subject", "zeta"}},
+		{name: "changed after its commit", calls: []string{"subject", "subject", "zeta"}, done: true},
+		{name: "on other history", calls: []string{"subject", "zeta"}},
 		{name: "keeps moving", calls: []string{"subject", "subject", "subject", "subject", "zeta"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -46,6 +46,7 @@ func TestPersonsCommitMovesTheTasksChanges(t *testing.T) {
 				}
 			}
 			var calls, own []string
+			var private string // the subject's checkout
 			person := func() {
 				name := fmt.Sprintf("person%d.txt", len(calls))
 				if tc.name == "same file" {
@@ -102,7 +103,13 @@ func TestPersonsCommitMovesTheTasksChanges(t *testing.T) {
 					if forkspace.GitOut(s.Repo, "rev-parse", "HEAD") != forkspace.GitOut(repo, "rev-parse", "HEAD") || tc.name != "same file" && forkspace.GitOut(s.Repo, "show", ":"+name) != "subject" {
 						t.Error("the task's changes are not staged on the project's commit")
 					}
-					if tc.name != "changed after its commit" {
+					if tc.name == "changed after its commit" {
+						if body, err := os.ReadFile(filepath.Join(s.Repo, name)); err != nil || string(body) != "later\n" {
+							t.Errorf("the change after the commit is lost: %q %v", body, err)
+						}
+						writeTaskFile(t, filepath.Join(s.Repo, name), "subject\n")
+					}
+					if tc.name != "on other history" {
 						if prompt := strings.Join(s.Cmd, " "); !strings.Contains(prompt, "undid this task's earlier commit "+last) {
 							t.Errorf("the prompt does not say what happened to %s\n%s", last, prompt)
 						}
@@ -119,8 +126,12 @@ func TestPersonsCommitMovesTheTasksChanges(t *testing.T) {
 				}
 				runWorkerGit(git, s.Repo, "commit", "-qm", "work\n\nCoop-Task: "+id, "--only", "--", name)
 				if id == "subject" {
+					private = s.Repo
+					if tc.name == "on other history" && len(calls) == 1 {
+						runWorkerGit(git, s.Repo, "update-ref", "HEAD", forkspace.GitOut(s.Repo, "commit-tree", "HEAD^{tree}", "-m", "orphan"))
+					}
 					own = append(own, forkspace.GitOut(s.Repo, "rev-parse", "HEAD"))
-					if tc.name == "between runs" && len(calls) == 1 {
+					if (tc.name == "between runs" || tc.name == "on other history") && len(calls) == 1 {
 						return 1, &box.LaunchRefused{Err: errors.New("the computer went to sleep")}
 					}
 					if len(calls) == 1 || tc.name == "keeps moving" {
@@ -154,7 +165,7 @@ func TestPersonsCommitMovesTheTasksChanges(t *testing.T) {
 				}
 				return item.State
 			}
-			if tc.name == "between runs" {
+			if tc.name == "between runs" || tc.name == "on other history" {
 				if code, out, err := run(); code != 1 || len(calls) != 1 {
 					t.Fatalf("first run = (%d, %v), calls %v\n%s", code, err, calls, out)
 				}
@@ -204,7 +215,7 @@ func TestPersonsCommitMovesTheTasksChanges(t *testing.T) {
 				t.Errorf("the cause does not tell a lost race from a checkout that cannot follow\n%s", out)
 			}
 			_, rest, ok := strings.Cut(out, "Uncommit it:")
-			if ok != (tc.name == "changed after its commit") {
+			if ok != (tc.name == "on other history") {
 				t.Fatalf("the recovery command is shown: %v\n%s", ok, out)
 			}
 			if !ok {
@@ -214,9 +225,27 @@ func TestPersonsCommitMovesTheTasksChanges(t *testing.T) {
 			if !strings.Contains(string(log), command) {
 				t.Errorf("log.md lacks the recovery command %q\n%s", command, log)
 			}
-			if out, err := exec.Command("sh", "-c", command).CombinedOutput(); err != nil {
-				t.Fatalf("%s: %v\n%s", command, err, out)
+			// The box writes that checkout's Git settings and hooks. Pasting the command must not run them.
+			ran := filepath.Join(t.TempDir(), "ran")
+			for _, path := range []string{"hooks/reference-transaction", "hooks/post-index-change", "planted"} {
+				path = filepath.Join(private, ".git", path)
+				writeTaskFile(t, path, "#!/bin/sh\ntouch '"+ran+"'\n")
+				if err := os.Chmod(path, 0o755); err != nil {
+					t.Fatal(err)
+				}
 			}
+			git("-C", private, "config", "core.fsmonitor", filepath.Join(private, ".git", "planted"))
+			pasted, err := exec.Command("sh", "-c", command).CombinedOutput()
+			if err != nil {
+				t.Fatalf("%s: %v\n%s", command, err, pasted)
+			}
+			if _, err := os.Stat(ran); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("the command ran a program that the box chose: %v", err)
+			}
+			if err := os.RemoveAll(filepath.Join(private, ".git", "hooks")); err != nil {
+				t.Fatal(err)
+			}
+			git("-C", private, "config", "--unset", "core.fsmonitor")
 			if code, out, err := run(); state("subject") != tasks.StateDone || len(calls) != len(tc.calls)+1 {
 				t.Fatalf("after the command: run = (%d, %v), calls %v, subject is %s\n%s", code, err, calls, state("subject"), out)
 			}
@@ -225,9 +254,9 @@ func TestPersonsCommitMovesTheTasksChanges(t *testing.T) {
 }
 
 // An agent dies in the middle of a merge in its task's private checkout, and the project then gets a
-// commit. That checkout cannot follow, so its task is set aside with the command that gives the merge
-// up, and the other tasks run. After the command, the next run finishes the task.
-func TestAnUnfinishedMergeSetsOnlyItsTaskAside(t *testing.T) {
+// commit. That checkout cannot follow while the merge is open, and only its agent may end the merge:
+// the next attempt starts there, and its commit then moves onto the project's new one.
+func TestAnUnfinishedMergeIsLeftToItsAgent(t *testing.T) {
 	repo, queue, git := pendingReviewRepoWithGit(t, "prior", "subject", 0)
 	for _, id := range []string{"subject", "zeta"} {
 		dir := filepath.Join(queue, stateTodo, id)
@@ -251,8 +280,13 @@ func TestAnUnfinishedMergeSetsOnlyItsTaskAside(t *testing.T) {
 				runWorkerGit(git, s.Repo, "merge", "--no-ff", "--no-commit", side)
 				return 1, &box.LaunchRefused{Err: errors.New("the agent died")}
 			}
-			if len(calls) > 3 {
+			if len(calls) > 4 {
 				return 1, &box.LaunchRefused{Err: errors.New("too many attempts")}
+			}
+			if _, err := os.Stat(filepath.Join(s.Repo, ".git", "MERGE_HEAD")); (err == nil) != (len(calls) == 2) {
+				t.Errorf("attempt %d of %v sees an open merge: %v", len(calls), calls, err == nil)
+			} else if err == nil {
+				git("-C", s.Repo, "merge", "--abort")
 			}
 			writeTaskFile(t, filepath.Join(s.Repo, id+".txt"), id+"\n")
 			git("-C", s.Repo, "add", id+".txt")
@@ -288,23 +322,16 @@ func TestAnUnfinishedMergeSetsOnlyItsTaskAside(t *testing.T) {
 	git("commit", "-qm", "person")
 
 	code, out, err := run()
-	if code != 1 || !errors.Is(err, ui.ErrReported) || !slices.Equal(calls, []string{"subject", "zeta"}) ||
-		state("subject") != tasks.StateInProgress || state("zeta") != tasks.StateDone {
+	if code == 1 || err != nil || !slices.Equal(calls, []string{"subject", "subject", "subject", "zeta"}) ||
+		state("subject") != tasks.StateDone || state("zeta") != tasks.StateDone {
 		t.Fatalf("run = (%d, %v), calls %v, subject is %s\n%s", code, err, calls, state("subject"), out)
 	}
-	_, rest, ok := strings.Cut(out, "Undo it:")
-	if !ok || !strings.Contains(out, "a merge is in progress") || strings.Contains(out, "Uncommit it:") {
-		t.Fatalf("the run does not name the unfinished merge and its command\n%s", out)
+	if strings.Contains(out, "--abort") || strings.Contains(out, "Set aside") {
+		t.Errorf("the run leaves the merge to a person\n%s", out)
 	}
-	command, _, _ := strings.Cut(strings.TrimSpace(rest), "\n")
-	item, _, _ := tasks.CurrentTask(queue, "subject")
-	if log, err := os.ReadFile(filepath.Join(item.Dir, "log.md")); err != nil || !strings.Contains(string(log), command) {
-		t.Errorf("log.md lacks the command %q (%v)\n%s", command, err, log)
-	}
-	if out, err := exec.Command("sh", "-c", command).CombinedOutput(); err != nil {
-		t.Fatalf("%s: %v\n%s", command, err, out)
-	}
-	if _, out, err = run(); state("subject") != tasks.StateDone {
-		t.Fatalf("after the command: %v, calls %v, subject is %s\n%s", err, calls, state("subject"), out)
+	for file, want := range map[string]string{"subject.txt": "subject", "person.txt": "mine"} {
+		if got := forkspace.GitOut(repo, "show", "HEAD:"+file); got != want {
+			t.Errorf("%s = %q, want %q", file, got, want)
+		}
 	}
 }

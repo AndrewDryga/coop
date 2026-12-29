@@ -196,14 +196,16 @@ them. Live saves run during the task, so the person's edit is often already in
 the private file when they commit it. A draft that still has the version both
 folders last shared takes the project's file as it is. Nothing moves when markers cannot
 show the conflict (a binary file, or one that only one side deleted), when the
-person has a further uncommitted edit in the file, when an own path changed
-again after its commit, or when the private history does not descend from its
-base (`box.ParkedWork`). The loop
+person has a further uncommitted edit in the file, or when the private history
+does not descend from its base (`box.ParkedWork`). The loop
 then sets the task aside with its commit kept and works on others. It prints
 `git reset --soft` only where that lets the next run continue
-(`box.ErrOwnCommits`). A checkout an
-agent left in the middle of a Git operation (`box.ErrUnfinishedDraft`) is set
-aside too, with the command that gives the operation up.
+(`box.ErrOwnCommits`), with the flags of `forkspace.PersonGitArgs`: the box
+wrote that checkout's Git settings. Never print a command that writes files
+there, such as `merge --abort`. It runs filter drivers from those settings, and
+no flag turns them off. A checkout an agent left in the middle of a Git
+operation (`box.ErrUnfinishedDraft`) opens at its old commit instead, so the
+next agent ends the operation and its commit is then moved.
 
 While approval is pending, keep the assignment in progress. Skip it for
 this run, including when choosing an explicit list, and honor dependencies.
@@ -285,7 +287,7 @@ it only after continuation, while the editor still owns the checkout alone.
 ## Changelog
 
 - 2026-12-28 — A file that the person and the task both changed is merged, with conflict markers for the agent.
-- 2026-12-28 — An unfinished Git operation in a parked worker sets its task aside.
+- 2026-12-28 — An unfinished Git operation in a parked worker is left to its next agent. Printed commands turn off box-written settings.
 - 2026-12-28 — A person's commit now moves the task's changes instead of stranding them.
 - 2026-12-28 — Added what a run does when a person's commit strands a parked worker.
 

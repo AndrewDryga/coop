@@ -4,6 +4,7 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- **Paste recovery commands safely.** When `coop loop` prints a Git command for a task's private checkout, the command now ignores hooks and programs that the box put into that checkout. co:op also needs you less often there: a file changed again after the task's commit no longer sets the task aside.
 - **Stop a loop at any moment.** A `coop loop` run that stops while it brings a paused task to a new project commit no longer ends every later run with "the proposed host files changed" when the project got another commit in between.
 - **See that a provider is full.** `coop tasks watch` says "provider at capacity" while a loop waits for a provider that is full. It said "usage limit". In `--json` the reason is `at_capacity`.
 - **Lose one task, not the night.** When an agent ends without a commit and without closing its task, `coop loop` now sets that task aside, says why in its `log.md` and works on the others. It used to stop the whole run. Three such tasks in a row still stop it.
@@ -102,7 +103,7 @@
 - **Find out that Docker runs on another machine.** When `DOCKER_HOST` or a Docker context selects a remote Docker, the error names its address and the setting to change.
 - **See why Docker did not answer.** When your user may not use Docker, or Docker takes too long to answer, commands say so and name the fix instead of telling you to start it.
 - **Tell a busy provider from a used-up account.** When a provider is at capacity, `coop loop` now says the agent "is at capacity" as it switches or waits. It used to say the account had reached its usage limit.
-- **Get past a merge an agent left unfinished.** When a `coop loop` agent died in the middle of a merge and your branch then got a commit, every later run stopped with "the proposed host files changed after the review". co:op now sets that task aside, names its checkout and the command that undoes the merge, and works the other tasks.
+- **Get past a merge an agent left unfinished.** When a `coop loop` agent died in the middle of a merge and your branch then got a commit, every later run stopped with "the proposed host files changed after the review". The task's next agent now ends the merge itself, and its work then moves onto your commit.
 - **Finish the other tasks when one ends unconfirmed.** An agent that commits but never closes its task no longer stops the whole `coop loop`. co:op sets that task aside in progress, keeps its commit out of your branch, writes how to finish it in its `log.md`, and works the other tasks.
 - **Keep `coop loop` running through a short outage.** After a failed attempt the loop now waits 10 seconds, then 1, 5 and 15 minutes before it gives up. It used to stop after four waits of 10 seconds, so a router restart could end an overnight run.
 - **Build Gradle projects in the box.** Every build stopped because Gradle writes a `.gradle` folder that projects ignore in Git and the box refuses. A box that pins `java` now keeps that folder outside the project, and Gradle's and Maven's downloads between runs.

@@ -51,6 +51,13 @@ func (c *Control) beginLocalWorker(ctx context.Context, repo string, assigned ta
 	ref := instance.Ref
 	spec := box.RunSpec{Ctx: ctx, Repo: repo, ActivityRepo: repo, ActivityKind: forkspace.ExecutionLocalLoop, ActivityTask: &forkspace.ExecutionTaskRef{QueueID: ref.QueueID, TaskID: ref.TaskID, ID: ref.ID}, Batch: true, LoopQueues: hosts, Cache: c.cfg.Cache}
 	g, attempt, err := box.OpenLocalWorker(c.cfg, c.rt, spec, head, assigned.Root)
+	if parked := new(box.ParkedWork); errors.Is(err, box.ErrUnfinishedDraft) && errors.As(err, &parked) {
+		// Only its agent can finish that Git operation or give it up: undoing it from the host would
+		// run what the box wrote in its Git settings. The agent goes on from the old commit, and its
+		// result moves to the project's new one as after any other commit made meanwhile.
+		head = parked.Base
+		g, attempt, err = box.OpenLocalWorker(c.cfg, c.rt, spec, head, assigned.Root)
+	}
 	if err != nil {
 		return nil, err
 	}

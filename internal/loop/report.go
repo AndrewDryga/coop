@@ -887,12 +887,6 @@ func printParkedWork(assigned tasks.QueuedTask, title, repo string, parked *box.
 	if errors.Is(parked.Err, tasks.ErrRefAuthorityMoved) {
 		cause = fmt.Sprintf("The project moved from %s to %s before the task's own commit %s could be added. That commit is not in the project and stays in the private checkout. The next run moves its changes onto the project's new commit, and the agent checks them again.",
 			short(parked.Base), short(head), short(own))
-	} else if errors.Is(parked.Err, box.ErrUnfinishedDraft) {
-		// Its own commits cannot be undone before the operation is finished or given up.
-		cause += " Finish that or undo it in the private checkout first."
-		if fix := parked.UndoOperation(); fix != "" {
-			rows = append(rows, [2]string{"Undo it:", fix})
-		}
 	} else if _, err := forkspace.GitOutErr(repo, "merge-base", "--is-ancestor", parked.Base, head); err == nil && own != "" && own != parked.Base {
 		cause += fmt.Sprintf(" Its own commit %s is not in the project and stays in the private checkout.", short(own))
 		if fix := parked.Uncommit(); fix != "" && errors.Is(parked.Err, box.ErrOwnCommits) {

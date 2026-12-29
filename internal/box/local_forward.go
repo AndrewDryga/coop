@@ -20,12 +20,15 @@ import (
 	"github.com/AndrewDryga/coop/internal/hostsurface"
 	"github.com/AndrewDryga/coop/internal/safefile"
 	"github.com/AndrewDryga/coop/internal/shadowpath"
+	"github.com/AndrewDryga/coop/internal/ui"
 )
 
-// ErrUnfinishedDraft is a parked checkout whose agent stopped in the middle of a Git operation.
+// ErrUnfinishedDraft is a parked checkout whose agent stopped in the middle of a Git operation. It
+// cannot follow the project until its agent has finished that or given it up.
 var ErrUnfinishedDraft = errors.New("its Git work is unfinished")
 
-// ErrOwnCommits is a parked checkout whose own commits cannot be undone without losing part of them.
+// ErrOwnCommits is a parked checkout whose own commits do not start from the task's base, so undoing
+// them could also undo the project's.
 // Overlapping paths are not this: undoing the commits does not help there.
 var ErrOwnCommits = errors.New("its own commits cannot be moved onto the new commit")
 
@@ -49,27 +52,15 @@ func (e *ParkedWork) Error() string { return e.Err.Error() }
 func (e *ParkedWork) Unwrap() error { return e.Err }
 
 // Uncommit is the command that turns the checkout's own commits back into staged changes, so the
-// next run can bring the checkout to the project's new commit. It is empty for a path that cannot
-// be shown as one line of shell, or a Base that is no commit ID.
+// next run can bring the checkout to the project's new commit. The box wrote that checkout's Git
+// settings, so the command turns off what they could run. A soft reset reads no file through a
+// filter, the one kind of program the flags cannot turn off. It is empty for a path that cannot be
+// shown as one line of shell, or a Base that is no commit ID.
 func (e *ParkedWork) Uncommit() string {
 	if !shellPlain(e.Dir) || !forkspace.ValidObjectID(e.Base) {
 		return ""
 	}
-	return "git -C " + shellQuote(e.Dir) + " reset --soft " + e.Base
-}
-
-// UndoOperation is the command that gives up the Git operation an agent left unfinished in the
-// checkout. It is empty when none is the reason, or when the command cannot be shown.
-func (e *ParkedWork) UndoOperation() string {
-	var paused *forkspace.GitOperationError
-	if !errors.Is(e.Err, ErrUnfinishedDraft) || !errors.As(e.Err, &paused) || !shellPlain(e.Dir) {
-		return ""
-	}
-	switch paused.Name {
-	case "merge", "rebase", "cherry-pick", "revert":
-		return "git -C " + shellQuote(e.Dir) + " " + paused.Name + " --abort"
-	}
-	return ""
+	return ui.ShellLine(forkspace.PersonGitArgs(e.Dir, "reset", "--soft", e.Base))
 }
 
 // ReplayedCommit is the task's own private commit that was put back as staged changes on a new
@@ -89,8 +80,8 @@ func (g *GateCheckout) ReplayedCommit() (own string, moved bool) {
 // Record the exact incoming files before touching the private checkout. On
 // restart each path must still be at one of the two recorded versions.
 //
-// A draft with its own commits follows too when nothing would be lost. Its branch goes back to
-// before, so what it committed is staged on tip, and Replayed names the undone commit.
+// A draft with its own commits follows too. Its branch goes back to before, so what it committed is
+// staged on tip, its files keep any later change, and Replayed names the undone commit.
 func (e *sourceEdits) advanceLocal(ctx context.Context, before, tip string) error {
 	host, work := e.roots[0].Name(), e.roots[1].Name()
 	if _, err := e.readPublication(); !errors.Is(err, os.ErrNotExist) {
@@ -300,8 +291,8 @@ func (e *sourceEdits) incomingPaths(ctx context.Context, tip string, staged map[
 	}
 	if base.Head != e.Host.Head {
 		own, base.Head = base.Head, e.Host.Head
-		if err := e.checkOwnCommits(ctx, work, base.Head, own); err != nil {
-			return localPublication{}, fmt.Errorf("%w: %w", ErrOwnCommits, err)
+		if _, err := forkspace.ObserveGit(ctx, work, "merge-base", "--is-ancestor", base.Head, own); err != nil {
+			return localPublication{}, fmt.Errorf("%w: they do not descend from the commit the task started from", ErrOwnCommits)
 		}
 	}
 	p := localPublication{Base: base, Tip: tip, Own: own}
@@ -656,32 +647,4 @@ func (e *sourceEdits) installIncoming(ctx context.Context, tip string, item loca
 	}
 	return replaceFileAt(root, e.stage, nil, item.Name, data.Bytes(), item.After.Mode,
 		hostFileInstall{create: !dst.exists, expected: dst.sha256, expectedMode: dst.mode})
-}
-
-// checkOwnCommits refuses to undo the draft's commits when that would lose part of them: they must
-// descend from before, and the index and files must still hold every path as own committed it.
-func (e *sourceEdits) checkOwnCommits(ctx context.Context, work, before, own string) error {
-	if _, err := forkspace.ObserveGit(ctx, work, "merge-base", "--is-ancestor", before, own); err != nil {
-		return errors.New("they do not descend from the commit the task started from")
-	}
-	staged, err := localStaged(ctx, work, own)
-	if err != nil {
-		return err
-	}
-	budget, paths := sourceFileBudget, 0
-	return forkspace.VisitTreeDelta(ctx, work, before, own, func(header, name string) error {
-		fields := strings.Fields(header)
-		if paths++; len(fields) != 5 || paths > 100000 || !filepath.IsLocal(name) || filepath.Clean(name) != name {
-			return errors.New("they hold a path co:op cannot compare")
-		}
-		committed, err := checkoutVersion(ctx, work, fields[3], name, fields[1], &budget, false)
-		if err != nil {
-			return err
-		}
-		file, ok := readWorkingSource(e.roots[1], name, false)
-		if !ok || staged[hostsurface.Key(name)] || !workingVersion(file).matchesGit(committed) {
-			return fmt.Errorf("%q changed again after its commit", name)
-		}
-		return nil
-	})
 }

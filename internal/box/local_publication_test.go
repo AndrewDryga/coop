@@ -295,7 +295,7 @@ func TestLocalWorkerPublication(t *testing.T) {
 }
 
 func TestParkedLocalWorker(t *testing.T) {
-	for _, kind := range []string{"resume", "overlap", "staged", "interrupted", "rollback", "paused", "committed", "committed overlap", "committed then changed", "committed another branch", "unfinished merge", "host merge"} {
+	for _, kind := range []string{"resume", "overlap", "staged", "interrupted", "rollback", "paused", "committed", "committed overlap", "committed then changed", "committed another branch", "committed other history", "unfinished merge", "host merge"} {
 		t.Run(kind, func(t *testing.T) {
 			spec, head, server := localCheckoutFixture(t)
 			host := spec.Repo
@@ -357,6 +357,9 @@ func TestParkedLocalWorker(t *testing.T) {
 				}
 				localFixtureGit(t, work, "add", name)
 				localFixtureGit(t, work, "commit", "-qm", "private", "--only", name)
+				if kind == "committed other history" {
+					localFixtureGit(t, work, "update-ref", "HEAD", localFixtureGit(t, work, "commit-tree", "HEAD^{tree}", "-m", "orphan"))
+				}
 				own = localFixtureGit(t, work, "rev-parse", "HEAD")
 				if kind == "committed then changed" {
 					putHostFile(t, work, name, "later", 0644)
@@ -374,7 +377,7 @@ func TestParkedLocalWorker(t *testing.T) {
 			g, err = open(tip)
 			parked := new(ParkedWork)
 			switch kind {
-			case "committed": // its changes follow, and the caller learns that nobody checked them there
+			case "committed", "committed then changed": // its changes follow, and the caller learns that nobody checked them there
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -425,9 +428,9 @@ func TestParkedLocalWorker(t *testing.T) {
 				if left := marked(g); len(left) != 0 {
 					t.Fatalf("resolved files still count as unresolved: %v", left)
 				}
-			case "committed then changed", "committed another branch": // moving it would lose work
+			case "committed another branch", "committed other history": // moving it would lose work
 				if !errors.As(err, &parked) || parked.Dir != work || parked.Base != head || parked.Uncommit() == "" ||
-					errors.Is(err, ErrOwnCommits) != (kind == "committed then changed") {
+					errors.Is(err, ErrOwnCommits) != (kind == "committed other history") {
 					t.Fatalf("%s = %v (%+v), want ParkedWork", kind, err, parked)
 				}
 				if localFixtureGit(t, work, "rev-parse", "HEAD") != own {
@@ -435,10 +438,21 @@ func TestParkedLocalWorker(t *testing.T) {
 				}
 				return
 			case "unfinished merge": // the draft's own state sets its task aside
-				if !errors.As(err, &parked) || !errors.Is(err, ErrUnfinishedDraft) || errors.Is(err, ErrHostFilesChanged) || parked.UndoOperation() != "git -C '"+work+"' merge --abort" {
-					t.Fatalf("a draft in an unfinished merge = %v (%+v), want ParkedWork with a command", err, parked)
+				if !errors.As(err, &parked) || !errors.Is(err, ErrUnfinishedDraft) || errors.Is(err, ErrHostFilesChanged) || parked.Base != head {
+					t.Fatalf("a draft in an unfinished merge = %v (%+v), want ParkedWork", err, parked)
 				}
-				return
+				if g, err = open(parked.Base); err != nil { // where its agent can end the merge
+					t.Fatal(err)
+				}
+				if err := os.Remove(filepath.Join(work, ".git/MERGE_HEAD")); err != nil {
+					t.Fatal(err)
+				}
+				if err := g.ParkWorker(); err != nil {
+					t.Fatal(err)
+				}
+				if g, err = open(tip); err != nil {
+					t.Fatal(err)
+				}
 			case "host merge": // the project's own unfinished operation still ends the run
 				if !errors.Is(err, ErrHostFilesChanged) || errors.As(err, &parked) {
 					t.Fatalf("a project in an unfinished merge = %v, want ErrHostFilesChanged and no ParkedWork", err)
@@ -473,7 +487,11 @@ func TestParkedLocalWorker(t *testing.T) {
 					t.Fatal("unrelated edits lost", err)
 				}
 			}
-			if got, err := os.ReadFile(filepath.Join(work, "unsaved")); err != nil || string(got) != "private" {
+			unsaved := "private"
+			if kind == "committed then changed" {
+				unsaved = "later"
+			}
+			if got, err := os.ReadFile(filepath.Join(work, "unsaved")); err != nil || string(got) != unsaved {
 				t.Fatal("private work lost", err)
 			}
 			putHostFile(t, work, "dependency", "extended", 0644)
@@ -834,7 +852,7 @@ func TestAStoppedAdvanceIsNotParkedWork(t *testing.T) {
 func TestParkedWorkUncommitNeedsACommitIDAndAPlainPath(t *testing.T) {
 	id := strings.Repeat("a1", 20)
 	for _, tc := range []struct{ dir, base, want string }{
-		{"/work/it's", id, `git -C '/work/it'\''s' reset --soft ` + id},
+		{"/work/it's", id, `git -C '/work/it'\''s' ` + strings.Join(forkspace.PersonGitArgs("")[3:], " ") + ` reset --soft ` + id},
 		{"/work", "main; touch /tmp/x", ""},
 		{"/work", "--hard", ""},
 		{"/work", "", ""},
