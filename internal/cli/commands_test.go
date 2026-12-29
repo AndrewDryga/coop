@@ -1680,9 +1680,13 @@ func TestInitActionsReadTheDockerfileSetupWrote(t *testing.T) {
 		"a tool added later": {map[string]string{".tool-versions": "golang 1.26.5\nphp 8.4.1\nyarn 1.22.22\n"}, "golang 1.26.5\n", initAction{
 			title: "Write the box's Dockerfile again",
 			note:  ".agent/Dockerfile lacks packages or a setup step that php and yarn need. Write it again, then build this project's box:", actions: rewrite}},
-		"a step added later": {map[string]string{".tool-versions": "elixir 1.19.0\n"}, "golang 1.26.5\n", initAction{
+		"missing runtime": {map[string]string{".tool-versions": "elixir 1.19.0\n"}, "golang 1.26.5\n", initAction{
+			title: "Add Erlang to the box", note: "The box has no Erlang. Pin it, then build this project's box:",
+			actions: append([]string{`echo "erlang <version>" >> .tool-versions`}, rewrite...),
+			until:   "Until then, agents' commits skip the Elixir format check."}},
+		"a step added later": {map[string]string{".tool-versions": "erlang 28.0\nelixir 1.19.0\n"}, "golang 1.26.5\n", initAction{
 			title: "Write the box's Dockerfile again",
-			note:  ".agent/Dockerfile lacks packages or a setup step that elixir needs. Write it again, then build this project's box:", actions: rewrite}},
+			note:  ".agent/Dockerfile lacks packages or a setup step that elixir and erlang need. Write it again, then build this project's box:", actions: rewrite}},
 		"a tool removed later": {map[string]string{".tool-versions": "golang 1.26.5\n"}, "golang 1.26.5\nphp 8.4.1\n", initAction{
 			title: "Build the box", note: "Review .agent/Dockerfile, then run:", actions: []string{"coop build"}}},
 		"a language missing beside a tool added later": {map[string]string{"go.mod": "module x\n\ngo 1.26.5\n", ".tool-versions": "php 8.4.1\n"}, "yarn 1.22.22\n", initAction{
@@ -3013,6 +3017,18 @@ func TestLaunchRefusesAnArgumentLinuxCannotTake(t *testing.T) {
 		}
 		if after := directoryListing(t, repo, a.cfg.LocalDir); after != before {
 			t.Errorf("%q set something up:\n%s", tc.argv[:len(tc.argv)-1], after)
+		}
+	}
+}
+
+func TestSetupCompanionTools(t *testing.T) {
+	for _, tc := range []struct{ language, pin, name string }{{"Java", "maven 3.9.9", "Maven"}, {"Elixir", "erlang 28.0", "Erlang"}} {
+		missing := []scaffold.Toolchain{{Name: tc.language, Pins: []string{tc.pin}}}
+		if headline := lacksHeadline(missing); headline != "This project's box has no "+tc.name {
+			t.Error(headline)
+		}
+		if action := toolchainAction(missing); action.title != "Add "+tc.name+" to the box" {
+			t.Error(action.title)
 		}
 	}
 }

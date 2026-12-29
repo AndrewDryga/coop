@@ -921,12 +921,26 @@ func (a *app) planToolchains(repo string, plan *initPlanJSON, c *initChoices) *i
 	return nil
 }
 
+// A pinned language can still lack the tool it builds with. Keep the
+// language name for the format check and name only the missing tool here.
+func missingTool(tc scaffold.Toolchain) string {
+	if len(tc.Pins) == 1 {
+		switch {
+		case tc.Name == "Elixir" && strings.HasPrefix(tc.Pins[0], "erlang "):
+			return "Erlang"
+		case tc.Name == "Java" && strings.HasPrefix(tc.Pins[0], "maven "):
+			return "Maven"
+		}
+	}
+	return tc.Name
+}
+
 // lackedTools names what the box lacks, after "no": "Go or Rust toolchain", "pnpm".
 func lackedTools(missing []scaffold.Toolchain) string {
 	var languages, tools []string
 	for _, tc := range missing {
-		if tc.Tool {
-			tools = append(tools, tc.Name)
+		if name := missingTool(tc); tc.Tool || name != tc.Name {
+			tools = append(tools, name)
 		} else {
 			languages = append(languages, tc.Name)
 		}
@@ -941,7 +955,7 @@ func lackedTools(missing []scaffold.Toolchain) string {
 func lacksHeadline(missing []scaffold.Toolchain) string {
 	names := make([]string, 0, len(missing))
 	for _, tc := range missing {
-		if tc.Tool {
+		if tc.Tool || missingTool(tc) != tc.Name {
 			return "This project's box has no " + lackedTools(missing)
 		}
 		names = append(names, tc.Name)

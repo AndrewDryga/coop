@@ -903,7 +903,7 @@ func toolchainAction(missing []scaffold.Toolchain) initAction {
 	declared := ""
 	var checked []string
 	for _, tc := range missing {
-		names = append(names, tc.Name)
+		names = append(names, missingTool(tc))
 		if tc.CommitCheck() {
 			checked = append(checked, tc.Name)
 		}
