@@ -1224,6 +1224,10 @@ func tryTaskLeaseLocked(root string, item Item, owner TaskLeaseOwner, authority 
 	if !ok || current.State != item.State {
 		return reject(errLeaseCandidateGone)
 	}
+	// Whoever works the task now keeps it: an editor that starts again gets no claim back.
+	if err := dropReleasedClaim(root, item.ID); err != nil {
+		return reject(err)
+	}
 	var reopen *AuditReopenRecord
 	if record, reopened, err := ReadAuditReopenRecord(root, item.ID); err != nil {
 		return reject(fmt.Errorf("read audit reopen authority for task %s: %w", item.ID, err))

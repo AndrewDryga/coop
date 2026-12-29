@@ -2,7 +2,7 @@
 name: session-follows-project-branch
 description: how an editor or shell session's private checkout moves to a new project commit before it publishes, and the traps in that move
 subsystem: box
-sources: [internal/box/session_follow.go, internal/forkspace/mergetrees.go, internal/box/session_checkout.go, internal/box/session_continuation.go, internal/box/session_sharing.go, internal/box/editor_checkout.go, internal/box/worker_draft.go, internal/box/local_forward.go, internal/box/local_replay.go]
+sources: [internal/box/session_follow.go, internal/forkspace/mergetrees.go, internal/box/session_checkout.go, internal/box/session_continuation.go, internal/box/session_sharing.go, internal/box/editor_checkout.go, internal/box/worker_draft.go, internal/box/local_forward.go, internal/box/local_replay.go, internal/box/session_saved.go, internal/cli/session_saved.go]
 updated: 2026-12-28
 ---
 
@@ -134,6 +134,28 @@ points to the offered commit. Nothing else removes a record with offers:
   (`errFollowAgain`). After the branch moved, file copies are best effort
   and the watcher brings the rest.
 
+## After the session ended
+
+`PublishSession` leaves why it failed, and the tasks its commits name, in
+the draft record (`Held`). `box.SavedWorks` lists that without Git.
+Retiring the writers sets an empty `Held`, so a process killed before it
+published still leaves its commits listed. An attempt that was cancelled
+keeps the earlier reason.
+`retrySavedSessions` (cli) reopens each such checkout and publishes again
+with every check: at an editor start, after an editor's publication, after a
+terminal session and before a loop. It leaves alone a running session, one
+that waits for approval, and for two minutes one that nobody tried yet,
+because an editor reload parks its checkout for a moment. Fork sessions are
+not retried.
+
+Commits offered after a sharing change (`Held.Offer`) are the person's to
+settle: no retry, and no row once the branch has them. The patch for the Mac
+app's "Resolve with an agent" (`SavedSessionPatch`) comes from that offer. It
+is refused when a commit changes a file that the project hides by now.
+
+A reader takes the checkout's lock shared for a moment, so taking it for a
+session waits up to three seconds (`lockSession`).
+
 ## Traps
 
 - `merge-tree` chooses a merge driver from attributes. Git reads
@@ -208,6 +230,7 @@ points to the offered commit. Nothing else removes a record with offers:
 
 - 2026-12-28 — The draft record names the offered commits, and discarding the checkout removes their refs.
 - 2026-12-28 — Commits that a sharing change leaves behind are offered to the person.
+- 2026-12-28 — Saved checkouts are published again without a person.
 - 2026-12-28 — Task closes after an installed update no longer need the exact tip.
 - 2026-12-28 — `git gc` and `git worktree` no longer change the sharing digest.
 - 2026-12-28 — A landed update below other commits, a project reset during an advance, and typed replay errors.

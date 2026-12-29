@@ -334,7 +334,13 @@ func (g *GateCheckout) OfferCommits(ctx context.Context) error {
 		return err
 	}
 	s.offer = offer
-	return nil
+	if g.draft.record.Held == nil {
+		return nil
+	}
+	held := *g.draft.record.Held
+	held.Offer = tip
+	g.draft.record.Held = &held
+	return g.draft.write()
 }
 
 // checkOffer holds every commit up to tip to what a publication accepts. A

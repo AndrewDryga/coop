@@ -4288,8 +4288,8 @@ func inProgressMarker(t Item) string {
 	lease := observeTaskLease(t, time.Now())
 	if rec, owned, err := ReadTaskClaim(root, t.ID); err == nil && owned {
 		if rec.Kind == TaskOwnerHuman && rec.ActorPID != 0 && !ownerProcessLive(rec) {
-			if n := len(t.Subtasks); n > 0 && t.doneSubtasks() == n && len(CommitsForTask(root, "", t.ID)) > 0 {
-				return "⚠ Owner process has stopped · Work is committed · close it: coop tasks done " + ui.SafeInline(t.ID)
+			if committedUnclosed(root, t) {
+				return "⚠ Owner process has stopped · " + committedMarker(t)
 			}
 			return "⚠ Owner process has stopped"
 		}
@@ -4297,8 +4297,21 @@ func inProgressMarker(t Item) string {
 			return TaskOwnerLabel(rec) + " · " + leaseReservation(lease) // claimed AND actively held
 		}
 		return TaskOwnerLabel(rec)
+	} else if err == nil && lease.State == leaseUnleased {
+		if _, ended, err := readReleasedClaim(root, t); err == nil && ended && committedUnclosed(root, t) {
+			return committedMarker(t)
+		}
 	}
 	return leaseReservation(lease)
+}
+
+func committedUnclosed(root string, t Item) bool {
+	n := len(t.Subtasks)
+	return n > 0 && t.doneSubtasks() == n && len(CommitsForTask(root, "", t.ID)) > 0
+}
+
+func committedMarker(t Item) string {
+	return "Work is committed · close it: coop tasks done " + ui.SafeInline(t.ID)
 }
 
 // unacceptedCompletion reports a done task that a loop moved to done and then stopped before Coop

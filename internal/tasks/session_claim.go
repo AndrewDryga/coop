@@ -136,6 +136,9 @@ func adoptListedClaim(root string, t Item, from, to ClaimActor) (adopted, leased
 	// A cheap filter: adoptSessionClaim decides again under the locks. A record that cannot be read
 	// is not provably from's, so it stays.
 	record, owned, err := readTaskOwnerRecordOf(root, t)
+	if err == nil && !owned {
+		record, owned, err = readReleasedClaim(root, t)
+	}
 	if err != nil || !owned || !sameClaimant(record, from) {
 		return false, false, nil
 	}
@@ -177,6 +180,12 @@ func adoptSessionClaim(root, id string, from, to ClaimActor) (previous TaskOwner
 	}
 	// A claim made on an earlier folder of the task stays as it is: only a new claim names this one.
 	record, ok, earlier, err := lock.readClaim()
+	if err == nil && !ok {
+		var t Item
+		if t, ok, err = CurrentTask(root, id); err == nil && ok && t.State == StateInProgress {
+			record, ok, err = readReleasedClaim(root, t)
+		}
+	}
 	if err != nil || !ok || earlier {
 		return TaskOwnerRecord{}, false, unlock(err)
 	}
@@ -184,7 +193,7 @@ func adoptSessionClaim(root, id string, from, to ClaimActor) (previous TaskOwner
 		return TaskOwnerRecord{}, false, unlock(nil)
 	}
 	previous = record
-	record.ActorPID, record.ActorStart = to.PID, to.StartToken
+	record.ActorPID, record.ActorStart, record.Released = to.PID, to.StartToken, false
 	if err := lock.Write(record); err != nil {
 		return TaskOwnerRecord{}, false, unlock(err)
 	}

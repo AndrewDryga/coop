@@ -89,6 +89,11 @@ type TaskOwnerRecord struct {
 	TakenFromPID   int    `json:"taken_from_pid,omitempty"`
 	TakenFromStart string `json:"taken_from_start,omitempty"`
 
+	// Released: co:op let this claim go because its process ended (ReleaseEndedClaims). Every read
+	// says that the task has no owner. Only the claim's own editor, started again, gets it back
+	// (AdoptSessionClaims), and only while nobody else has claimed or leased the task.
+	Released bool `json:"released,omitempty"`
+
 	Fork *ForkTaskOwner `json:"fork,omitempty"`
 }
 
@@ -198,6 +203,39 @@ func validateTaskOwnerRecord(record TaskOwnerRecord, id string) error {
 }
 
 func readTaskOwnerRecordUnvalidated(root, id string) (TaskOwnerRecord, bool, error) {
+	record, ok, err := readTaskOwnerRecordFile(root, id)
+	if err != nil || !ok || record.Released {
+		return TaskOwnerRecord{}, false, err
+	}
+	return record, true, nil
+}
+
+// readReleasedClaim reads the claim ReleaseEndedClaims let go on item, the same folder of the task.
+func readReleasedClaim(root string, item Item) (TaskOwnerRecord, bool, error) {
+	record, ok, err := readTaskOwnerRecordFile(root, item.ID)
+	if err != nil || !ok || !record.Released || record.Kind != TaskOwnerHuman {
+		return TaskOwnerRecord{}, false, err
+	}
+	return ownerRecordOfInstance(root, item, record)
+}
+
+// dropReleasedClaim makes a release final. The caller holds no owner lock.
+func dropReleasedClaim(root, id string) error {
+	if record, ok, err := readTaskOwnerRecordFile(root, id); err != nil || !ok || !record.Released {
+		return nil // a record nobody can read is for the owner check to report
+	}
+	lock, err := lockTaskOwner(root, id)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	if record, ok, err := readTaskOwnerRecordFile(root, id); err != nil || !ok || !record.Released {
+		return err
+	}
+	return removeTaskOwnerRecordFile(root, id)
+}
+
+func readTaskOwnerRecordFile(root, id string) (TaskOwnerRecord, bool, error) {
 	name, err := taskOwnerRecordName(root, id)
 	if err != nil {
 		return TaskOwnerRecord{}, false, err
@@ -255,7 +293,7 @@ func taskOwnerRecordsOf(root string) func(Item) (TaskOwnerRecord, bool, error) {
 		if err != nil || !ok {
 			return TaskOwnerRecord{}, false, err
 		}
-		if err := validateTaskOwnerRecord(record, item.ID); err != nil {
+		if err := validateTaskOwnerRecord(record, item.ID); err != nil || record.Released {
 			return TaskOwnerRecord{}, false, err
 		}
 		return ownerRecordOfInstance(root, item, record)

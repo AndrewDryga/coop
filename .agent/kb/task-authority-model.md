@@ -2,7 +2,7 @@
 name: task-authority-model
 description: four separate authorities decide who may act on a task/checkout — durable owner, iteration lease, checkout lock, and ref window — never merge them
 subsystem: tasks
-sources: [internal/tasks/lease_cmd.go, internal/tasks/discard.go, internal/forkctl/rm.go, internal/tasks/claimactor.go, internal/tasks/lease.go, internal/tasks/refauthority.go, internal/tasks/audit.go, internal/tasks/cmd.go, internal/tasks/owner.go, internal/tasks/identity.go, internal/tasks/assignment.go, internal/tasks/candidate.go, internal/tasks/queue.go, internal/forkctl/land.go, internal/loop/lock.go, internal/loop/loop.go, internal/tasks/completion.go, internal/tasks/session_claim.go, internal/cli/commands.go, internal/config/private.go, internal/cli/session_tasks.go, internal/acpctl/bindings.go]
+sources: [internal/tasks/lease_cmd.go, internal/tasks/discard.go, internal/forkctl/rm.go, internal/tasks/claimactor.go, internal/tasks/lease.go, internal/tasks/refauthority.go, internal/tasks/audit.go, internal/tasks/cmd.go, internal/tasks/owner.go, internal/tasks/identity.go, internal/tasks/assignment.go, internal/tasks/candidate.go, internal/tasks/queue.go, internal/forkctl/land.go, internal/loop/lock.go, internal/loop/loop.go, internal/tasks/completion.go, internal/tasks/session_claim.go, internal/tasks/ended_claim.go, internal/cli/commands.go, internal/config/private.go, internal/cli/session_tasks.go, internal/acpctl/bindings.go]
 updated: 2026-12-28
 ---
 co:op has FOUR separate authorities over a task and its checkout. Each answers a different question,
@@ -12,7 +12,7 @@ own top-of-file comment (`audit.go`) points back here rather than repeating it.
 
 | # | Authority | Mechanism | Where | Held for | Kind |
 |---|-----------|-----------|-------|----------|------|
-| 1 | **Owner** | typed durable record, `<key>.owner.json` | `internal/tasks/owner.go`; human claim (bound to the claiming process — pid + start token, `internal/tasks/claimactor.go` — when made without a terminal) or exact fork assignment | until human release, exact land, journaled discard, or `coop loop --preflight` finding the bound process gone (`ReleaseGoneOwners`, `internal/tasks/audit.go`) | record |
+| 1 | **Owner** | typed durable record, `<key>.owner.json` | `internal/tasks/owner.go`; human claim (bound to the claiming process — pid + start token, `internal/tasks/claimactor.go` — when made without a terminal) or exact fork assignment | until human release, exact land, journaled discard, or a queue read or `coop loop --preflight` finding the bound process gone (`ReleaseEndedClaims`, `internal/tasks/ended_claim.go`; `ReleaseGoneOwners`, `internal/tasks/audit.go`) | record |
 | 2 | **Lease** | kernel flock, `<key>.lock` | `internal/tasks/lease.go` (`lockLeaseAuthority`, `TryTaskLease`); an outside agent holds the same lock through `coop tasks lease` (`internal/tasks/lease_cmd.go`) | one loop iteration, or one outside holder's command/process | process lock |
 | 3 | **Checkout** | kernel flock, `.locks/loop-<sha>.lock` | `lockLoopCheckout`, `internal/loop/lock.go` | one whole `coop loop` run | process lock |
 | 4 | **Ref** | kernel flock, `.locks/ref-<sha>.lock` | `LockRefAuthority`/`EnterRefAuthorityWindow`, `internal/tasks/refauthority.go` | validate→finalize→consume only (short) | process lock |
@@ -142,6 +142,12 @@ Owner decision (2026-11-29): no hold once the editor's process is gone, so a loo
 may take the task and continue from its notes; a reopened thread gets its claim back only if the
 task is still free.
 
+A queue read frees such a claim (`ReleaseEndedClaims`, called by `coop tasks` and `coop status`).
+The record stays, marked `Released`, and every reader says that the task has no owner. Only
+`AdoptSessionClaims` and a saved completion request of that same session still read it. A new claim
+replaces it, and a lease or a pre-flight deletes it. A task that a stopped session's checkout
+still holds work for keeps its claim (`box.SavedWorks`).
+
 ## Why checkout and ref are separate short-lived locks, not one big one
 
 `lockLoopCheckout` stops two `coop loop` processes from sharing a worktree at all — held for the
@@ -215,6 +221,7 @@ host command.
 
 ## Changelog
 
+- 2026-12-28 — a queue read frees the claim of an ended session (`ReleaseEndedClaims`).
 - 2026-12-28 — the read-only lease probe is `observeTaskLease`.
 - 2026-12-25 — Verified the assignment and interrupted completion entry points after private checkout migration.
 - 2026-12-23 — Kept loop assignments bound to their acquired folders through terminal validation and receipt publication.

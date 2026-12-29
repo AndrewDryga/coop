@@ -225,6 +225,9 @@ func (a *app) checkpointEditor(pool *acpctl.WarmPool, ctrl *acpctl.Control, chan
 	if s.fork == nil {
 		a.signSession(s.project, commits)
 	}
+	if s.retrySaved != nil {
+		s.retrySaved()
+	}
 	return notifyUnfinishedTasks(ctrl, g)
 }
 

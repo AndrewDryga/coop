@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -296,6 +297,9 @@ func (a *app) startLoop(args []string, detach bool, markLog func(string)) (int, 
 			Homes: a.cfg.Homes, Network: a.cfg.Network, Cache: a.cfg.Cache, NetworkAdmission: true,
 		}, workerArgs)
 	}
+	retry, stop := context.WithTimeout(context.Background(), savedSessionLimit)
+	a.retrySavedSessions(retry, repo, nil)
+	stop()
 	return a.loopctl().Run(loop.RunSpec{ // local loop: no fork label, no fork owner
 		Repo: repo, Image: img, Agent: agent,
 		Rotation: rot, Queues: queues, Preset: a.preset, Peers: peers,

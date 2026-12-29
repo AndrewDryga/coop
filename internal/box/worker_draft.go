@@ -47,6 +47,7 @@ type workerDraftRecord struct {
 	Settings                  *gitSettingsStart         `json:",omitempty"`
 	InitialIndex              string                    `json:",omitempty"`
 	Completion                json.RawMessage           `json:",omitempty"`
+	Held                      *sessionHeld              `json:",omitempty"`
 	Unfinished                []UnfinishedTask          `json:",omitempty"` // of earlier updates
 	ReplayParent              string                    `json:",omitempty"`
 	Version                   int
@@ -95,7 +96,11 @@ func lockDraft(parent string, id forkspace.Identity, w workerAssignment) (*worke
 	}
 	lock, err := state.Open(".")
 	if err == nil {
-		err = unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB)
+		if w.session != nil && w.editorLease == nil {
+			err = lockSession(lock)
+		} else {
+			err = unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB)
+		}
 		if w.editorLease != nil {
 			if !ownsEditorLease(lock, w.editorLease, err) {
 				err = ErrHostFilesChanged
@@ -616,6 +621,11 @@ func (d *workerDraft) retire() error {
 	}
 	if d.record.Owner == [2]string{} {
 		return nil
+	}
+	if d.record.Session != nil && d.record.Held == nil {
+		// Its commits wait until a publication ends. A stop before that must
+		// not make the checkout look published, see savedWork.
+		d.record.Held = &sessionHeld{}
 	}
 	return d.setOwner([2]string{})
 }

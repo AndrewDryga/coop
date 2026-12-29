@@ -609,6 +609,12 @@ process, so stopping one box keeps the session. `--json` prints `id`, `kind`, `r
 and it adds `ended_at`, `exit_code` (as listed in `coop help loop`) and, when it failed or was
 refused, `error`, the reason its log ends with.
 
+`saved_work` lists what stopped sessions could not put into the project, each with `checkout` (the
+key `coop shell --publish-checkout` takes), `updated_at`, `reason` (left out before the first
+attempt) and `tasks`, each with `id`, `queue` when known, and `finished` when the session asked to
+complete it. `approval` is true when it waits for `coop approve`. `landed` is true when the commits
+are in the project and only a task could not close.
+
 Each run also has `containers`: the containers co:op started for that box, each with `id`, `name`,
 `role` (`box`, `service`, `files`, `task-tools`, `gateway` or `ssh`), `published_ports` (as
 `host:port->container/protocol`), and `cpu_percent` and `memory_bytes` when the runtime reported

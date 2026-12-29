@@ -5390,7 +5390,13 @@ func ReleaseGoneOwners(hosts []string) ([]string, error) {
 				ui.Warn("pre-flight: could not read the owner of %s: %v — claim left in place", t.ID, err)
 				continue
 			}
-			if !owned || record.Kind != TaskOwnerHuman || record.ActorPID == 0 || ownerProcessLive(record) {
+			if !owned {
+				if err := dropReleasedClaim(host, t.ID); err != nil {
+					ui.Warn("pre-flight: could not forget the ended claim on %s: %v", t.ID, err)
+				}
+				continue
+			}
+			if record.Kind != TaskOwnerHuman || record.ActorPID == 0 || ownerProcessLive(record) {
 				continue
 			}
 			released, err := releaseGoneOwner(host, t.ID, record)

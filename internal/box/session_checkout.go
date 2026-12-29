@@ -281,7 +281,7 @@ func (g *GateCheckout) SessionNeedsReplay() bool {
 
 // PublishSession must run under the host ref authority window. A stopped
 // generation can only resume its original publication, never replace it.
-func (g *GateCheckout) PublishSession(ctx context.Context) (err error) {
+func (g *GateCheckout) PublishSession(ctx context.Context) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.draft == nil || g.worker == nil || g.worker.session == nil || g.draft.edits == nil {
@@ -301,9 +301,18 @@ func (g *GateCheckout) PublishSession(ctx context.Context) (err error) {
 	if err := g.validateLocked(); err != nil {
 		return err
 	}
-	defer func() { err = errors.Join(err, g.settleSharing()) }()
+	published := errors.Join(g.publishSession(ctx), g.settleSharing())
+	if err := g.draft.noteHeld(ctx, g.dir, published); err != nil {
+		return errors.Join(published, err)
+	}
+	return published
+}
+
+func (g *GateCheckout) publishSession(ctx context.Context) error {
 	d := g.draft
 	e := d.edits
+	// A shell or a retry can finish what an editor session left.
+	e.editor = e.editor || editorKind(d.record.Session.Kind)
 	p, err := e.readPublication()
 	if errors.Is(err, os.ErrNotExist) && !e.Host.Folder {
 		d.saveSessionSettings(g.parent, g.dir)

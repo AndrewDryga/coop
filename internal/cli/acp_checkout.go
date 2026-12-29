@@ -41,6 +41,7 @@ type editorSession struct {
 	initial                  *forkspace.GitFacts
 	resumed                  bool
 	closed                   bool
+	retrySaved, stopRetries  func() // set once before the first child, see startSavedRetries
 }
 
 func (a *app) prepareEditorSession(repo, supervisor string) error {
@@ -195,6 +196,9 @@ func (a *app) finishEditor(cleanup error, reload bool) (key string, err error) {
 	s := a.editor
 	if s == nil {
 		return "", cleanup
+	}
+	if s.stopRetries != nil {
+		s.stopRetries() // it may hold another checkout, and a reload replaces this process
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()

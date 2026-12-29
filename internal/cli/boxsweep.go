@@ -147,7 +147,13 @@ func (a *app) launchBox(spec box.RunSpec, checkout *sessionRun) (int, error) {
 		return a.runEditorChild(spec)
 	}
 	if checkout != nil {
-		return a.runSessionCheckout(spec, checkout)
+		code, err := a.runSessionCheckout(spec, checkout)
+		if checkout.published && spec.ForkName == "" {
+			ctx, cancel := context.WithTimeout(context.Background(), savedSessionLimit)
+			defer cancel()
+			a.retrySavedSessions(ctx, spec.Repo, func(key string) bool { return key == checkout.kept })
+		}
+		return code, err
 	}
 	return box.Run(a.cfg, a.rt, spec)
 }

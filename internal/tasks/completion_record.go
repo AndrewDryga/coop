@@ -75,7 +75,7 @@ var (
 		"Unblock lets the next worker close this task", "Unblock accepted the commits after ",
 		"completion rejected because ", "implementation completion rejected because ",
 		"completion restored: ", "final review could not resume: ", "candidate review: fail", reopenedBy,
-		"blocked: it waits for ", discardedWith, stateRewriteNote, claimFollowedRestart,
+		"blocked: it waits for ", discardedWith, stateRewriteNote, claimFollowedRestart, endedClaimReleased,
 		setToWaitFor, setToStartWithout,
 	}
 	// coopLogNotesAbout carry a task id, or a count, between or before their fixed words.

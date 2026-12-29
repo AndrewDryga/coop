@@ -675,6 +675,9 @@ func (a *app) dispatch(argv []string) (int, error) {
 			return -1, err
 		}
 	}
+	if sub == "shell" && len(rest) > 0 && rest[0] == "--publish-checkout" {
+		return a.publishCheckout(rest[1:])
+	}
 	switch sub {
 	case "__desktop-fork-commit":
 		if len(rest) != 2 {

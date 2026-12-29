@@ -1017,6 +1017,7 @@ func (a *app) cmdACPSupervise(rest []string, ctrl *acpctl.Control) (int, error) 
 	defer closeRefresh()
 	stopCheckpoints := a.watchEditor(ctx, ctrl, restarter)
 	defer stopCheckpoints()
+	a.startSavedRetries(ctx)
 	a.acpBoxWait.start()
 	// The parked boxes — and a replacement still waiting — are independent of the active one, so they
 	// stop while it does; the calls after Run then wait for that same teardown to finish.
@@ -1096,7 +1097,12 @@ func (a *app) cmdACPSupervise(rest []string, ctrl *acpctl.Control) (int, error) 
 			cleanupErr = serviceErr
 		}
 	}
-	_, cleanupErr = a.finishEditor(cleanupErr, false)
+	key, cleanupErr := a.finishEditor(cleanupErr, false)
+	if s := a.editor; s != nil && s.fork == nil && cleanupErr == nil {
+		ctx, cancel := context.WithTimeout(context.Background(), savedSessionLimit)
+		a.retrySavedSessions(ctx, s.project, func(saved string) bool { return saved == key })
+		cancel()
+	}
 	if err != nil && !errors.Is(err, context.Canceled) {
 		return 1, errors.Join(err, cleanupErr)
 	}

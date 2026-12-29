@@ -129,7 +129,7 @@ func DiscardSavedCheckout(repo, key string, confirm func(offered bool) error) (m
 		return nil, err
 	}
 	defer lock.Close()
-	if unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB) != nil {
+	if lockSession(lock) != nil {
 		return nil, errors.New("this checkout is in use")
 	}
 	r, err := readSessionRecord(state, repo, key)

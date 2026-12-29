@@ -1210,6 +1210,11 @@ process, so stopping one box keeps the session. <code>--json</code> prints <code
 <code>pid</code>, <code>started_at</code> and <code>log</code>, the file <code>coop loop logs</code> prints. Once it ended, <code>running</code> is false
 and it adds <code>ended_at</code>, <code>exit_code</code> (as listed in <code>coop help loop</code>) and, when it failed or was
 refused, <code>error</code>, the reason its log ends with.</p>
+<p><code>saved_work</code> lists what stopped sessions could not put into the project, each with <code>checkout</code> (the
+key <code>coop shell --publish-checkout</code> takes), <code>updated_at</code>, <code>reason</code> (left out before the first
+attempt) and <code>tasks</code>, each with <code>id</code>, <code>queue</code> when known, and <code>finished</code> when the session asked to
+complete it. <code>approval</code> is true when it waits for <code>coop approve</code>. <code>landed</code> is true when the commits
+are in the project and only a task could not close.</p>
 <p>Each run also has <code>containers</code>: the containers co:op started for that box, each with <code>id</code>, <code>name</code>,
 <code>role</code> (<code>box</code>, <code>service</code>, <code>files</code>, <code>task-tools</code>, <code>gateway</code> or <code>ssh</code>), <code>published_ports</code> (as
 <code>host:port-&gt;container/protocol</code>), and <code>cpu_percent</code> and <code>memory_bytes</code> when the runtime reported

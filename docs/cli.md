@@ -153,6 +153,7 @@ OPTIONS
                          SSH agent, after you confirm; repeatable
   --resume-checkout KEY  continue a stopped private Git operation here
   --list-checkouts       find saved checkout keys for this project
+  --publish-checkout ID  try again to publish a stopped checkout's work
   --discard-checkout ID  delete a stopped checkout after confirmation
   -y, --yes              skip confirmation with --discard-checkout
 

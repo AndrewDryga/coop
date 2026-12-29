@@ -1,6 +1,7 @@
 package tasks
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path"
@@ -398,6 +399,11 @@ func CmdTasks(host Host, cfg *config.Config, args []string) (int, error) {
 	if len(rest) > 0 {
 		sub = rest[0]
 	}
+	queues := make([]string, len(rels))
+	for i, rel := range rels {
+		queues[i] = filepath.Join(repo, rel)
+	}
+	ReleaseEndedClaims(context.Background(), repo, queues)
 	// A fork started with --tasks works a queue the project's task commands do not search, yet its
 	// decision.md says to answer with coop tasks unblock <id>, so unblock looks there too. Its host
 	// wait names coop tasks resume <id>, so resume does as well.

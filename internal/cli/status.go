@@ -44,6 +44,8 @@ type statusJSON struct {
 	Tasks  []tasks.ProjectTaskSnapshot  `json:"tasks"`
 	// Backlog is the ideas in each queue's backlog drawer.
 	Backlog []tasks.ProjectBacklogItem `json:"backlog"`
+	// SavedWork is what stopped sessions could not put into the project.
+	SavedWork []statusSavedWork `json:"saved_work,omitempty"`
 	// Forks is coop fork ls --json's, without Compose service URLs.
 	Forks any `json:"forks"`
 	// Desktop only. A fork can request different access from its parent.
@@ -613,6 +615,7 @@ func statusStampForBuild(repo string, roots []string, gitDir string, desktop boo
 	for _, path := range append([]string{state, filepath.Join(state, "executions"), filepath.Join(state, "execution-facts"), forkspace.Home(repo), filepath.Join(repo, ".agent", "project.yaml")}, box.ProjectBuildChangeFiles(repo, dockerfile)...) {
 		stamp(path)
 	}
+	b.WriteString(box.SavedWorkStamp(repo))
 	stampApprovals := func(dir string) {
 		for _, path := range append(box.NetworkApprovalFiles(dir), box.UsesApprovalFile(dir), box.PrivateFolderApprovalFile(dir), box.ProjectAccountApprovalFile(dir)) {
 			stamp(path)
@@ -781,6 +784,7 @@ func (a *app) readStatusProgressively(repo string, queues []string, queueErr err
 	if queueErr != nil {
 		problem("tasks", queueErr)
 	}
+	tasks.ReleaseEndedClaims(context.Background(), repo, queues)
 	readFull := func() tasks.ProjectSnapshot {
 		snapshot := tasks.ReadProjectSnapshot(repo, queues)
 		snapshot.FillStandings()
@@ -797,6 +801,11 @@ func (a *app) readStatusProgressively(repo string, queues []string, queueErr err
 	backlog, unread := tasks.ReadProjectBacklog(queues)
 	doc.Backlog = backlog
 	doc.Problems = append(doc.Problems, unread...)
+	if saved, err := statusSavedWorkOf(repo); err != nil {
+		problem("saved work", err)
+	} else {
+		doc.SavedWork = saved
+	}
 	if background, err := statusLoopOf(repo); err != nil {
 		problem("loop", err)
 	} else {

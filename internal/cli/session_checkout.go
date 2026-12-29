@@ -101,6 +101,7 @@ func projectCheckout(repo, base, resume string) (bool, error) {
 type sessionRun struct {
 	resume, kept     string
 	pending, started bool
+	published        bool // its commits reached the project
 }
 
 func (a *app) runSessionCheckout(spec box.RunSpec, launch *sessionRun) (code int, err error) {
@@ -165,6 +166,7 @@ func (a *app) runSessionCheckout(spec box.RunSpec, launch *sessionRun) (code int
 	// useful work. Keep its status and check publication independently.
 	commits, err := a.publishStoppedSession(spec.Ctx, spec.Repo, g)
 	if err == nil {
+		launch.published = commits.Base != commits.Tip
 		if resume != "" || g.HasSessionGitWork(before) {
 			if spec.ForkName != "" {
 				ui.Note("Run the next command from %s", ui.SafeInline(spec.Repo))

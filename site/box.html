@@ -471,6 +471,12 @@ in the same project or fork. The list shows available keys, newest first.</p>
 <p>When file sharing changes while a session&#39;s commits conflict with your
 project, co:op saves them in your project&#39;s Git without the files you no
 longer share. The list then also shows the commands that read and apply them.</p>
+<p>co:op also tries to publish what a stopped session left. It does so when an
+editor session starts in the project, after each update an editor session
+publishes, after a terminal session ends and before <code>coop loop</code> starts. The
+session&#39;s finished tasks then close too. A change that conflicts with the
+project or needs your approval keeps waiting. <code>coop shell --publish-checkout &lt;key&gt;</code>
+tries one checkout now and prints why it still waits.</p>
 <p>After recovering your work, run <code>coop shell --discard-checkout &lt;key&gt;</code>
 to delete that saved checkout. Confirm only if you can lose its unpublished
 files, commits and stashes, and the commits it saved in your project&#39;s Git.

@@ -349,6 +349,13 @@ When file sharing changes while a session's commits conflict with your
 project, co:op saves them in your project's Git without the files you no
 longer share. The list then also shows the commands that read and apply them.
 
+co:op also tries to publish what a stopped session left. It does so when an
+editor session starts in the project, after each update an editor session
+publishes, after a terminal session ends and before `coop loop` starts. The
+session's finished tasks then close too. A change that conflicts with the
+project or needs your approval keeps waiting. `coop shell --publish-checkout <key>`
+tries one checkout now and prints why it still waits.
+
 After recovering your work, run `coop shell --discard-checkout <key>`
 to delete that saved checkout. Confirm only if you can lose its unpublished
 files, commits and stashes, and the commits it saved in your project's Git.

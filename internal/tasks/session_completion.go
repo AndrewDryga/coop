@@ -83,6 +83,13 @@ func (c SessionCompletion) check(root string, current Item) error {
 	if err != nil {
 		return err
 	}
+	if !owned && c.Owned {
+		// The session ended before its work landed. Its own claim still counts until somebody
+		// takes the task.
+		if owner, owned, err = readReleasedClaim(root, current); err != nil {
+			return errors.Join(err, ErrSessionClaimChanged)
+		}
+	}
 	if owned != c.Owned || owned && (owner.ActorPID != c.OwnerPID || owner.ActorStart != c.OwnerStart || !owner.ClaimedAt.Equal(c.ClaimedAt)) {
 		return ErrSessionClaimChanged
 	}
