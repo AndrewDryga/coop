@@ -162,3 +162,32 @@ func TestProjectLFSGivesOnlyWhatItsCommitsName(t *testing.T) {
 		sources.close()
 	}
 }
+
+// A land adds to the record while a session holds it open.
+func TestOpenWithheldLFSSeesLaterChanges(t *testing.T) {
+	repo, _ := gitrepo.New(t)
+	open, err := OpenWithheldLFS(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, second := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	for _, step := range []struct {
+		change func(map[string]bool) error
+		want   [2]bool
+	}{
+		{func(withheld map[string]bool) error { return nil }, [2]bool{false, false}},
+		{func(withheld map[string]bool) error { withheld[first] = true; return nil }, [2]bool{true, false}},
+		{func(withheld map[string]bool) error { withheld[second] = true; return nil }, [2]bool{true, true}},
+		{func(withheld map[string]bool) error { delete(withheld, first); return nil }, [2]bool{false, true}},
+		{func(withheld map[string]bool) error { delete(withheld, second); return nil }, [2]bool{false, false}},
+	} {
+		if err := changeWithheldLFS(t.Context(), repo, step.change); err != nil {
+			t.Fatal(err)
+		}
+		for i, oid := range []string{first, second} {
+			if got, err := open.Withholds(oid); err != nil || got != step.want[i] {
+				t.Errorf("payload %d is withheld: %t, %v, want %t", i, got, err, step.want[i])
+			}
+		}
+	}
+}

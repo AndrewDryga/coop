@@ -390,7 +390,7 @@ func (e *sourceEdits) prepareSession(ctx context.Context, initial, declined stri
 			}
 			owners = append(owners, names[name]...)
 		}
-		live, ok := readWorkingSource(e.roots[0], name, review)
+		live, ok := e.readProject(name, review)
 		src, found := readWorkingSource(e.roots[1], name, review)
 		common := e.Common[name]
 		if !ok && hardLinked(e.roots[0], name) {

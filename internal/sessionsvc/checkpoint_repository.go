@@ -47,6 +47,15 @@ func writePortableRepository(ctx context.Context, workspace, base, upstream, hea
 	if !filepath.IsAbs(private) {
 		return errors.New("checkpoint snapshot has no private object store")
 	}
+	// Only a session's private copy is free of the project's withheld payloads. The project itself, which
+	// allowPath says that this is, can have them in its store.
+	var payloads *forkspace.WithheldLFS
+	if allowPath != nil {
+		var err error
+		if payloads, err = forkspace.OpenWithheldLFS(workspace); err != nil {
+			return err
+		}
+	}
 	wantLinks, err := forkspace.Gitlinks(ctx, workspace, base)
 	if err != nil {
 		return err
@@ -166,6 +175,11 @@ func writePortableRepository(ctx context.Context, workspace, base, upstream, hea
 				if err := allowPath(pointer.Path); err != nil {
 					return err
 				}
+			}
+			if withheld, err := payloads.Withholds(pointer.OID); err != nil {
+				return err
+			} else if withheld {
+				return fmt.Errorf("%q is a Git LFS pointer from a box that did not have its contents, so co:op does not send them. Remove the file or commit different contents, then try again", pointer.Path)
 			}
 			mark, err := os.OpenFile(filepath.Join(seen, pointer.OID), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 			if errors.Is(err, os.ErrExist) {

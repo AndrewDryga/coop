@@ -3,7 +3,7 @@ name: trusted-git-view
 description: host git runs under a coop-owned GIT_DIR view with an allowlisted config, so a repository's filter/textconv/merge drivers never execute on the host; what the view carries, what must run on the real git dir, and the recovery consequences
 subsystem: forkspace
 sources: [internal/forkspace/lfs.go, internal/forkspace/lfs_status.go, internal/forkspace/lfs_storage.go, internal/forkspace/lfs_records.go, internal/forkspace/lfs_sources.go, internal/forkctl/fork_files.go, internal/cli/acp_checkpoint.go, internal/forkspace/check_copy.go, internal/forkspace/maintenance.go, internal/box/gitenv.go, internal/box/gitsettings.go, internal/box/run.go, internal/forkspace/git_split_index_test.go, internal/box/local_publication.go, internal/box/session_publication.go, internal/box/source_edits.go, internal/box/hostfiles_test.go, internal/box/hostfiles.go, internal/forkspace/reviewed_index_test.go, internal/box/source_edits_test.go, internal/box/source_watch.go, internal/forkspace/gitfacts.go, internal/forkspace/execution.go, internal/forkspace/private_objects_test.go, internal/forkspace/private_objects.go, internal/forkctl/own_range.go, internal/forkctl/review.go, internal/forkspace/review_branch.go, internal/forkspace/git_split_index.go, gui/src/git.rs, gui/src/git/pull_request/publish.rs, gui/src/git/pull_request/sync.rs, internal/forkctl/desktop.go, gui/src/git/pull_request/evidence.rs, internal/forkspace/gitcommand.go, internal/forkspace/gitindex.go, internal/forkspace/reviewed_index.go, internal/forkspace/reviewed_recovery.go, internal/cli/init_recovery.go, internal/cli/init_commit.go, internal/forkspace/gitview_redirect_test.go, internal/forkspace/gitcommand_source_test.go, internal/forkspace/gitcommand_alias_test.go, tools/releasenotes/main.go, internal/forkctl/landed_cleanup_test.go, internal/sessionsvc/tracked_snapshot.go, internal/sessionsvc/storage.go, internal/forkspace/gitview.go, internal/forkspace/gitview_sweep.go, internal/box/authority_mounts.go, internal/cli/tempreap.go, internal/forkspace/gitview_config.go, internal/forkspace/sparse_checkout.go, internal/forkctl/sparse.go, internal/forkspace/gitfsck.go, internal/forkspace/git.go, internal/cli/util.go, internal/forkctl/git.go, internal/forkctl/merge.go, internal/forkctl/worktree_clean.go, internal/forkctl/rm.go, internal/cli/fork_cmd.go, internal/forkctl/land.go, internal/cli/sign.go, internal/sessionsvc/workspace.go, internal/sessionsvc/companion.go, internal/tasks/git.go, internal/tasks/audit.go, internal/tasks/pending_review_test.go, internal/loop/changes.go, internal/loop/review_packet.go, internal/loop/git_test.go, internal/loop/changes_submodule_test.go, internal/box/repo.go, internal/cli/net_cmd.go, internal/forkspace/exclude_unix.go, internal/forkspace/gitobserve.go, internal/forkspace/gitview_metadata_test.go, internal/shadowpath/shadowpath.go, internal/testutil/teststate/teststate.go, internal/forkspace/independent_tree.go, internal/forkspace/gitview_headwrite_test.go, internal/forkctl/candidate_drift.go, internal/forkctl/land_check.go, internal/loop/headcause.go, internal/applevm/kernel.sh, internal/box/filesystem_live_test.go]
-updated: 2026-12-28
+updated: 2026-12-29
 ---
 
 Every repository coop touches on the host is agent-writable (the box binds `.git` read-write), and
@@ -666,6 +666,14 @@ after relay selection and before launching the workload, with diagnostics on std
 
 ## Changelog
 
+- 2026-12-29 — The project's own file can hold a withheld payload: the person's `git lfs checkout` or `git lfs
+  pull` fills it. `WithheldLFS.Pointer` finds such a file by its content hash and by the pointer that HEAD or
+  the index has at its path. A private copy starts with the pointer (`pointWithheldFile`), and the live sync
+  reads the project's file as that pointer (`sourceEdits.sharedView`), so filling it is no edit and an edit
+  still travels. Read a project's file for sync only through `readProject`, `readEdit`, `checkEdit` or
+  `readReviewed`. The rule needs the path: a box can name the hash of any file it read. A file that the
+  person changed after filling it, and one inside a submodule, travel as they are. An upload to a fleet
+  worker refuses a withheld pointer.
 - 2026-12-29 — A text review without a terminal keeps a different sparse record and warns.
 - 2026-12-28 — Sparse merges: the record is per fork generation, and only a person accepts a changed selection.
 - 2026-12-28 — A merge honors the project's sparse checkout, as reviewed. It used to write every changed file.

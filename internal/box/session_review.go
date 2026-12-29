@@ -87,7 +87,7 @@ func (g *GateCheckout) sessionPreview(ctx context.Context, p localPublication) (
 			return empty, ErrHostFilesChanged
 		}
 		review := f.Review || helpers[hostsurface.Key(f.Name)]
-		a, ok := readWorkingSource(e.roots[0], f.Name, review)
+		a, ok := e.readProject(f.Name, review)
 		b, found := readWorkingSource(e.roots[1], f.Name, review)
 		if !ok || !found || !a.matches(f.Before.Sum, f.Before.Mode) || !b.matches(f.After.Sum, f.After.Mode) {
 			return empty, ErrHostFilesChanged
@@ -216,7 +216,7 @@ func (e *sourceEdits) checkSessionHelpers(ctx context.Context, p localPublicatio
 			if !e.authority.allows(h.Resolved) && !e.authority.eligible(h.Resolved, true) {
 				return ErrHostFilesChanged
 			}
-			state, ok := readSource(e.roots[0], h.Resolved)
+			state, ok := e.readReviewed(e.roots[0], h.Resolved)
 			if !ok || !state.matches(h.SHA256, h.Mode) || len(state.data) > budget {
 				return ErrHostFilesChanged
 			}

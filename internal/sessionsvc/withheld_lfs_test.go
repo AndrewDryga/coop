@@ -1,9 +1,11 @@
 package sessionsvc
 
 import (
+	"bytes"
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/AndrewDryga/coop/internal/forkspace"
@@ -107,5 +109,22 @@ func TestSessionReviewGetsNoPayloadTheSessionOnlyNames(t *testing.T) {
 	sessionWorkspaceGit(t, sess.Workspace, "commit", "-qm", "leak")
 	if _, err := service.RunReview(t.Context(), "named-review", RunReviewRequest{SessionID: sess.ID, ExpectedRevision: sess.Revision}); err == nil {
 		t.Fatal("the review went on")
+	}
+}
+
+// Sending the project's own checkout to a worker reads the project's store, which holds the payload.
+func TestFleetWorkspaceSendsNoWithheldPayload(t *testing.T) {
+	repo, git := gitrepo.New(t)
+	git("commit", "--allow-empty", "-qm", "base")
+	base := gitOut(repo, "rev-parse", "HEAD")
+	lfsrepo.CommitWithheld(t, repo)
+	var wire bytes.Buffer
+	_, err := captureFleetWorkspace(t.Context(), repo, "job", "project", base, nil, &wire, fixtureCheckpointReserve)
+	// The person's own copy of the file has the same hash, so committing it would not help.
+	if err == nil || !strings.Contains(err.Error(), `"leak.bin"`) || !strings.Contains(err.Error(), "commit different contents") {
+		t.Fatalf("capture: %v", err)
+	}
+	if bytes.Contains(wire.Bytes(), []byte(lfsrepo.Secret)) {
+		t.Fatal("the archive holds the payload")
 	}
 }

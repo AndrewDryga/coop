@@ -50,11 +50,13 @@ func (e *sourceEdits) refreshMountedFile(dir *os.File, name string, from, to hos
 	if err := os.Remove(staged.Name()); err != nil {
 		return err
 	}
-	got, err := copySourceInto(e.roots[0], name, staged)
-	if err != nil {
+	if from.filled != "" {
+		if _, err := staged.Write(from.data); err != nil {
+			return err
+		}
+	} else if got, err := copySourceInto(e.roots[0], name, staged); err != nil {
 		return err
-	}
-	if !got.matches(from.sha256, from.mode) {
+	} else if !got.matches(from.sha256, from.mode) {
 		return ErrHostFilesChanged
 	}
 	if _, err := staged.Seek(0, io.SeekStart); err != nil {

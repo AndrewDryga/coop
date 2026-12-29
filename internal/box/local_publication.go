@@ -212,7 +212,7 @@ func (p localPublication) checked(ctx context.Context, e *sourceEdits) error {
 
 func (p localPublication) verifyFiles(e *sourceEdits, finished bool) error {
 	for i, file := range p.Paths {
-		state, ok := readWorkingSource(e.roots[0], file.Name, file.Review)
+		state, ok := e.readProject(file.Name, file.Review)
 		if !ok || !state.matches(file.After.Sum, file.After.Mode) && (finished || i < p.Attempted || !state.matches(file.Before.Sum, file.Before.Mode)) {
 			return fmt.Errorf("%w: host edit at %q", ErrHostFilesChanged, file.Name)
 		}
@@ -352,7 +352,7 @@ func (g *GateCheckout) prepareLocal(ctx context.Context, tip string, kind localU
 		// An ordinary save may have reached the owner before the commit.
 		// Compare against the last common bytes, never a fresh host baseline.
 		common := e.Common[name]
-		live, ok := readWorkingSource(e.roots[0], name, review)
+		live, ok := e.readProject(name, review)
 		if !ok || !live.matches(common.Sum, common.Mode) {
 			return p, &PersonsEdit{name, "host file changed"}
 		}
@@ -512,7 +512,7 @@ func (p localPublication) finish(ctx context.Context, e *sourceEdits) error {
 			if err := p.checkHelpers(e.roots[0], item); err != nil {
 				return err
 			}
-			live, ok := readWorkingSource(e.roots[0], item.Name, item.Review)
+			live, ok := e.readProject(item.Name, item.Review)
 			if ok && live.matches(item.After.Sum, item.After.Mode) {
 				continue
 			}

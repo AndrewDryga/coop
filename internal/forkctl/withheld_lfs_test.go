@@ -36,6 +36,8 @@ func TestLandedPointerIsOnRecordBeforeItsPayloadArrives(t *testing.T) {
 		t.Fatal("the fixture's project has a Git LFS store")
 	}
 	writeTaskFile(t, filepath.Join(repo, object), lfsrepo.Secret)
+	// The person's git lfs checkout fills the project's own file. A new fork is made from the commit.
+	writeTaskFile(t, filepath.Join(repo, "leak.bin"), lfsrepo.Secret)
 
 	later, err := forkspace.Setup(repo, "later")
 	if err != nil {

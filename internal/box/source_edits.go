@@ -289,6 +289,7 @@ type sourceEdits struct {
 	skipped        skippedSource
 	kept           skippedSource // folders a service closed in its own copy
 	views, private []string
+	withheld       *forkspace.WithheldLFS // nil for a folder without Git
 }
 
 func (e *sourceEdits) close() {
@@ -464,6 +465,12 @@ func openSourceBaseline(ctx context.Context, host, work, stage string, views, pr
 	if err != nil {
 		return nil, err
 	}
+	if !folder {
+		e.withheld, err = forkspace.OpenWithheldLFS(host)
+		if err != nil {
+			return nil, err
+		}
+	}
 	// While the host is scanned, read the private copy or its saved baseline.
 	var s *filesystemSnapshot
 	var draft *filesystemInventory
@@ -620,7 +627,7 @@ func openSourceBaseline(ctx context.Context, host, work, stage string, views, pr
 	err = visitCheckoutFiles(ctx, names, func(name string) error {
 		read := e.checkEdit
 		if e.service == nil && reviews[name] {
-			read = readSource
+			read = e.readReviewed
 		}
 		a, ok := read(e.roots[0], name)
 		if !ok {
@@ -716,13 +723,46 @@ func readWorkingSource(root *os.File, name string, review bool) (hostFileState, 
 	return state, err == nil
 }
 
+// sharedView is what the sync and the box may see of the project's file. The person's own Git LFS can fill
+// a file whose payload the project withholds from boxes. The box has the pointer, so both sides are equal,
+// and an edit of either still travels. Every read of the project's file for its content goes through here.
+func (e *sourceEdits) sharedView(root *os.File, name string, state hostFileState, ok bool) (hostFileState, bool) {
+	if !ok || !state.exists || root != e.roots[0] {
+		return state, ok
+	}
+	pointer, err := e.withheld.Pointer(context.Background(), name, state.sha256)
+	if err != nil {
+		return hostFileState{}, false
+	}
+	if pointer != nil {
+		sum := sha256.Sum256(pointer)
+		state.filled, state.data, state.sha256 = state.sha256, pointer, hex.EncodeToString(sum[:])
+	}
+	return state, true
+}
+
+// readProject is readWorkingSource for the project's file.
+func (e *sourceEdits) readProject(name string, review bool) (hostFileState, bool) {
+	state, ok := readWorkingSource(e.roots[0], name, review)
+	return e.sharedView(e.roots[0], name, state, ok)
+}
+
+func (e *sourceEdits) readReviewed(root *os.File, name string) (hostFileState, bool) {
+	state, ok := readSource(root, name)
+	return e.sharedView(root, name, state, ok)
+}
+
 // Ordinary service output is not an approval proposal. Stream it and
 // compare the bytes actually copied without buffering bundles in memory.
 func (e *sourceEdits) readEdit(root *os.File, name string) (hostFileState, bool) {
+	var state hostFileState
+	var ok bool
 	if e.service != nil {
-		return readSourceInto(root, name, io.Discard)
+		state, ok = readSourceInto(root, name, io.Discard)
+	} else {
+		state, ok = readWorkingSource(root, name, false)
 	}
-	return readWorkingSource(root, name, false)
+	return e.sharedView(root, name, state, ok)
 }
 
 // Baselines and transfer checks only consume the digest and stamp.
@@ -731,7 +771,7 @@ func (e *sourceEdits) checkEdit(root *os.File, name string) (hostFileState, bool
 		return e.readEdit(root, name)
 	}
 	state, err := copySourceLimited(root, name, io.Discard, sourceFileBudget)
-	return state, err == nil
+	return e.sharedView(root, name, state, err == nil)
 }
 
 func readSourceInto(root *os.File, name string, out io.Writer) (hostFileState, bool) {
@@ -825,6 +865,10 @@ func (e *sourceEdits) reconcileAt(ctx context.Context, names []string, observed 
 		if !gateDirectoryMatches(root.Name(), root) {
 			return result, ErrHostFilesChanged
 		}
+	}
+	// One unreadable record would hold every file back. Stop with the reason instead.
+	if _, err := e.withheld.Any(); err != nil {
+		return result, err
 	}
 	host := e.roots[0].Name()
 	scope := snapshotScope{sourceOnly: true, live: true}
@@ -1099,10 +1143,10 @@ func (e *sourceEdits) transfer(ctx context.Context, dst int, name string, from, 
 		if err := stage.verify(dir, name); err != nil {
 			return err
 		}
-		return removeReviewed(temporary, dir, name, to.sha256, to.mode)
+		return removeReviewed(temporary, dir, name, to.onDisk(), to.mode)
 	}
 	putBack := func() {}
-	install := hostFileInstall{create: !to.exists, expected: to.sha256, expectedMode: to.mode,
+	install := hostFileInstall{create: !to.exists, expected: to.onDisk(), expectedMode: to.mode,
 		step: func(step string, _ *os.File, _ string) error {
 			if step != "staged" {
 				return nil
@@ -1113,7 +1157,7 @@ func (e *sourceEdits) transfer(ctx context.Context, dst int, name string, from, 
 			}
 			return err
 		}}
-	if e.service != nil || from.stamp.size > maxHostFileBytes {
+	if from.filled == "" && (e.service != nil || from.stamp.size > maxHostFileBytes) {
 		install.sourceHash = from.sha256
 		install.writeSource = func(file *os.File) error {
 			got, err := copySourceLimited(e.roots[1-dst], name, file, from.stamp.size)

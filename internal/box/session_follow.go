@@ -268,7 +268,7 @@ func (g *GateCheckout) planFollow(ctx context.Context, now localGitBase) error {
 					// folder shows, or the person's own edit not yet resent.
 					now, common, key := workingVersion(file), e.Common[name], hostsurface.Key(name)
 					outside := e.Outside[key] || e.Outside[name]
-					shared, ok := readWorkingSource(e.roots[0], name, review)
+					shared, ok := e.readProject(name, review)
 					same := ok && file.matches(shared.sha256, shared.mode) || outside && file.matches(common.Sum, common.Mode)
 					if !now.matchesGit(old) && !now.matchesGit(next) && (session[key] || !same) {
 						return rebase(name, followDirty)
@@ -345,7 +345,7 @@ func (g *GateCheckout) finishFollow(ctx context.Context) error {
 	}
 	hidden := shadowpath.NewDecider(host)
 	read := func(item followPath) (src, dst hostFileState, ok bool) {
-		src, found := readWorkingSource(e.roots[0], item.Name, item.Review)
+		src, found := e.readProject(item.Name, item.Review)
 		dst, ok = readWorkingSource(e.roots[1], item.Name, item.Review)
 		return src, dst, found && ok
 	}

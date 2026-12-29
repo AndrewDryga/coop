@@ -220,7 +220,7 @@ func (e *sourceEdits) applyIncoming(ctx context.Context, before string, staged m
 		}
 	}
 	for _, item := range p.Paths {
-		src, found := readWorkingSource(e.roots[0], item.Name, false)
+		src, found := e.readProject(item.Name, false)
 		dst, ok := readWorkingSource(e.roots[1], item.Name, false)
 		if !ok {
 			return ErrHostFilesChanged
@@ -378,7 +378,7 @@ func (e *sourceEdits) incomingPaths(ctx context.Context, tip string) (localPubli
 		if err != nil {
 			return err
 		}
-		src, found := readWorkingSource(e.roots[0], name, false)
+		src, found := e.readProject(name, false)
 		dst, ok := readWorkingSource(e.roots[1], name, false)
 		if !ok || !found {
 			return fmt.Errorf("preserving changes at %q while resuming the parked task", name)

@@ -2,6 +2,7 @@ package box
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -425,6 +426,7 @@ type hostFileState struct {
 	data    []byte
 	sha256  string
 	mode    fs.FileMode
+	filled  string // the hash of the file itself, where data and sha256 are its pointer (sharedView)
 	problem string // why it cannot be read as a small regular file
 	link    string // the first part of its path that is a link, when that is the problem
 }
@@ -435,6 +437,9 @@ func (host hostFileState) matches(sum string, mode fs.FileMode) bool {
 	}
 	return host.exists && host.problem == "" && host.sha256 == sum && host.mode == mode
 }
+
+// onDisk is the hash of the file's own bytes.
+func (host hostFileState) onDisk() string { return cmp.Or(host.filled, host.sha256) }
 
 // hostLinkConflict says why a change below a link is not applied: a link can lead out of the
 // project, so co:op writes a file only where none is in the way.

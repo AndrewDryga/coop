@@ -70,8 +70,17 @@ func CommitWithheld(t *testing.T, project string) {
 	}
 }
 
+// FillFiles does what git lfs checkout does in the project after CommitWithheld: it fills every pointer
+// whose payload the project's store holds, leak.bin too.
+func FillFiles(t *testing.T, project string) {
+	t.Helper()
+	write(t, filepath.Join(project, "kept.bin"), Kept)
+	write(t, filepath.Join(project, "leak.bin"), Secret)
+}
+
 // CheckWithheld fails the test unless the copy at dir has the payload of kept.bin and not that of leak.bin.
-// With files it checks the working files too.
+// It also checks the working files. Without files they may be absent or pointers, as in a copy whose files a
+// box or a later step writes.
 func CheckWithheld(t *testing.T, dir string, files bool) {
 	t.Helper()
 	leak, leakObject := Pointer(Secret)
@@ -82,6 +91,8 @@ func CheckWithheld(t *testing.T, dir string, files bool) {
 	want := map[string]string{keptObject: Kept}
 	if files {
 		want["kept.bin"], want["leak.bin"] = Kept, leak
+	} else if got, err := os.ReadFile(filepath.Join(dir, "leak.bin")); !errors.Is(err, os.ErrNotExist) && string(got) != leak {
+		t.Errorf("leak.bin in %s holds %.70q (%v), want no file or its pointer", dir, got, err)
 	}
 	for name, payload := range want {
 		if got, err := os.ReadFile(filepath.Join(dir, name)); string(got) != payload {

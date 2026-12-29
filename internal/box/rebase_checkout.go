@@ -3,8 +3,11 @@ package box
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -266,6 +269,12 @@ func copyAndVerifyCheckout(ctx context.Context, source, dst, head string, queues
 		return err
 	}
 	defer root.Close()
+	var payloads *forkspace.WithheldLFS
+	if modules != folderFiles {
+		if payloads, err = forkspace.OpenWithheldLFS(source); err != nil {
+			return err
+		}
+	}
 	shares.paths, shares.unreadable, shares.unlinked = slices.Clone(snap.shared), outsideFolders(snap.unreadable, private), outsideFolders(snap.unlinked, private)
 	key := func(name string) string { return fsfilter.NormalizeName(name, snap.policy.Profile) }
 	skip := map[string]bool{key(forkspace.GenerationMarkerName): true}
@@ -481,7 +490,11 @@ func copyAndVerifyCheckout(ctx context.Context, source, dst, head string, queues
 		git.Go(func() { gitErr = prepareGit() })
 	}
 	copyErr := visitCheckoutFiles(ctx, files, func(name string) error {
-		if err := snap.copyCheckoutFile(root, name, filepath.Join(dst, name)); err != nil || approved[name] == "" {
+		err := snap.copyCheckoutFile(root, name, filepath.Join(dst, name))
+		if err == nil {
+			err = pointWithheldFile(ctx, payloads, dst, name)
+		}
+		if err != nil || approved[name] == "" {
 			return err
 		}
 		if data, err := readTrackedShareAt(dst, name); err != nil || composeDigest(data) != approved[name] {
@@ -522,6 +535,39 @@ func (s *filesystemSnapshot) copyCheckoutFile(root *os.File, name, dst string) e
 		return fmt.Errorf("copy check input %q: %w", name, err)
 	}
 	return nil
+}
+
+// pointWithheldFile puts the committed pointer in the place of a payload that the project withholds from
+// boxes. It looks at the copy, so a file that the person's Git LFS fills meanwhile is not missed.
+func pointWithheldFile(ctx context.Context, payloads *forkspace.WithheldLFS, dst, name string) error {
+	if any, err := payloads.Any(); err != nil || !any {
+		return err
+	}
+	target := filepath.Join(dst, name)
+	file, err := os.Open(target)
+	if err != nil {
+		return err
+	}
+	hash := sha256.New()
+	_, err = io.Copy(hash, file)
+	if err := errors.Join(err, file.Close()); err != nil {
+		return err
+	}
+	pointer, err := payloads.Pointer(ctx, name, hex.EncodeToString(hash.Sum(nil)))
+	if err != nil || pointer == nil {
+		return err
+	}
+	info, err := os.Lstat(target)
+	if err != nil {
+		return err
+	}
+	if err := os.Remove(target); err != nil {
+		return err
+	}
+	if err := os.WriteFile(target, pointer, 0600); err != nil {
+		return err
+	}
+	return os.Chmod(target, info.Mode().Perm())
 }
 
 // Only regular files are independent. Limit simultaneous reads and join
