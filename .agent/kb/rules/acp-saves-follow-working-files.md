@@ -2,9 +2,9 @@
 name: acp-saves-follow-working-files
 description: keep ordinary editor saves live while protecting the user's staged work
 scope: box
-sources: [internal/box/source_watch.go, internal/box/source_edits.go, internal/box/source_names.go, internal/box/source_held.go, internal/box/source_edits_test.go, internal/box/editor_checkout.go, internal/box/editor_checkout_test.go, internal/box/local_publication.go, internal/box/session_publication.go, internal/forkspace/gitobserve.go, internal/cli/acp_checkpoint.go, internal/taskmcp/tools.go]
-check: go test ./internal/box -run 'TestEditorLiveSave|TestSourceHiddenFolderAuthority|TestSourceEditsResumeJournal|TestEditorSessionFollowsTheProjectBranch'
-updated: 2026-12-28
+sources: [internal/box/source_watch.go, internal/box/source_edits.go, internal/box/source_merge.go, internal/box/source_merge_test.go, internal/box/source_names.go, internal/box/source_held.go, internal/box/source_edits_test.go, internal/box/editor_checkout.go, internal/box/editor_checkout_test.go, internal/box/local_publication.go, internal/box/session_publication.go, internal/forkspace/gitobserve.go, internal/cli/acp_checkpoint.go, internal/taskmcp/tools.go]
+check: go test ./internal/box -run 'TestEditorLiveSave|TestEditorMerge|TestEditorFollowsCommitBesideUnsavedEdit|TestSourceHiddenFolderAuthority|TestSourceEditsResumeJournal|TestEditorSessionFollowsTheProjectBranch'
+updated: 2026-12-29
 ---
 
 # Keep ordinary ACP saves visible in the project
@@ -14,6 +14,11 @@ Staging a draft or committing a save before the next scan must leave
 later saves visible. Preserve both versions on overlapping edits and
 keep Git publication separate from file sync. Leave each index untouched.
 Unstaging loses the user's selected version when the working file differs.
+
+Combine independent text edits only against the exact shared bytes.
+Check each replacement again before it lands. A save racing the first
+replacement may still be based on the original file. Keep both versions
+when the base is unknown or Git cannot combine them cleanly.
 
 A commit of a file that also holds the person's work lands when both
 folders hold the same file (`sharedEdit`). An entry the person staged stays
@@ -49,6 +54,7 @@ withheld the agent's next save because the index had changed.
 
 ## Changelog
 
+- 2026-12-29 — Checked live exchanges, formatter replies and branch follow. Independent changes to one text file now travel together, including when a second save races either replacement.
 - 2026-12-28 — A commit of a file the person had staged or edited was held for the whole session, and its task completion with it (owner report). It now lands. `EditorGitHeld` is gone.
 
 - 2026-12-28 — `treeChanges` joins the two names for a loop task's commit (`prepareLocal`) and for a project commit that a session (`planFollow`) or a parked task (`incomingPaths`) follows. Every reader of a tree delta that looks up `Common` must use it.

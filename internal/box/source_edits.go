@@ -272,6 +272,7 @@ type sourceEdits struct {
 	following   bool
 	replayedNow bool // this process undid the Replayed commit
 	listings    directoryListings
+	bases       editorBases
 	nested      atomic.Bool
 	saveRecord
 	roots          [2]*os.File
@@ -992,11 +993,13 @@ func (e *sourceEdits) reconcileAt(ctx context.Context, names []string, observed 
 		}
 		base := e.Common[name]
 		dst := 0
+		combined := false
 		from, to := b, a
 		switch {
 		case a.matches(b.sha256, b.mode):
 			// Also completes a transfer interrupted after rename.
 			if !a.matches(base.Sum, base.Mode) {
+				e.rememberText(a)
 				outside[name] = true
 				received[name] = []sourceVersion{workingVersion(a)}
 			}
@@ -1009,8 +1012,30 @@ func (e *sourceEdits) reconcileAt(ctx context.Context, names []string, observed 
 		case b.matches(base.Sum, base.Mode):
 			dst, from, to = 1, a, b
 		default:
-			result.Conflicts = append(result.Conflicts, name)
-			continue
+			merged, ok := e.mergeSaves(ctx, name, a, b)
+			if !ok {
+				result.Conflicts = append(result.Conflicts, name)
+				continue
+			}
+			combined = true
+			if merged.matches(a.sha256, a.mode) {
+				dst, from, to = 1, a, b
+				break
+			}
+			// Keep the old common version until both exchanges finish.
+			// A second save can still come from either original buffer.
+			if !merged.matches(b.sha256, b.mode) {
+				err := e.transferContent(ctx, 1, name, a, b, merged, nil, func(ctx context.Context) bool { return e.matchesGit(ctx, observed) })
+				if err == errHostFileSuperseded || errors.Is(err, ErrHostFilesChanged) {
+					result.Conflicts = append(result.Conflicts, name)
+					continue
+				}
+				if err != nil {
+					return result, keep(err)
+				}
+				result.Received = append(result.Received, name)
+			}
+			from = merged
 		}
 		if i < last && from.exists && !to.exists && holdsFolder(e.roots[dst], name) {
 			// The files of the folder it replaces leave first.
@@ -1043,6 +1068,26 @@ func (e *sourceEdits) reconcileAt(ctx context.Context, names []string, observed 
 		if err != nil && err != errHostFileSuperseded {
 			return result, keep(err)
 		}
+		if combined {
+			if dst == 0 {
+				// The editor now carries the project's change. If the
+				// project saved again, compare its new save to that
+				// change, never to a merge it may not have seen.
+				outside[name] = true
+				received[name] = []sourceVersion{workingVersion(a)}
+				if err == errHostFileSuperseded {
+					if file, ok := e.checkEdit(e.roots[1], name); ok && file.matches(from.sha256, from.mode) {
+						e.rememberText(a)
+						next[name] = workingVersion(a)
+					}
+				}
+			}
+			if err == errHostFileSuperseded {
+				result.Conflicts = append(result.Conflicts, name)
+				continue
+			}
+		}
+		e.rememberText(from)
 		next[name] = sourceVersion{from.sha256, from.mode}
 		if !from.exists {
 			e.removed(name)
@@ -1128,6 +1173,12 @@ func (e *sourceEdits) saveVersions(next map[string]sourceVersion, outside map[st
 var errSourceTransition = errors.New("the checkout changed during a live edit")
 
 func (e *sourceEdits) transfer(ctx context.Context, dst int, name string, from, to hostFileState, parents hostFileParents, valid func(context.Context) bool) error {
+	return e.transferContent(ctx, dst, name, from, to, from, parents, valid)
+}
+
+// The source and destination must still be the files we read, even when
+// a clean editor merge supplies new bytes for the private copy.
+func (e *sourceEdits) transferContent(ctx context.Context, dst int, name string, from, to, content hostFileState, parents hostFileParents, valid func(context.Context) bool) error {
 	root := e.roots[dst]
 	op := checkParent
 	if parents == nil {
@@ -1253,7 +1304,7 @@ func (e *sourceEdits) transfer(ctx context.Context, dst int, name string, from, 
 			return nil
 		}
 	}
-	err = replaceFileAt(root, temporary, stage, name, from.data, from.mode, install)
+	err = replaceFileAt(root, temporary, stage, name, content.data, content.mode, install)
 	if err != nil && err != errHostFileSuperseded {
 		putBack()
 	}

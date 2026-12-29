@@ -422,6 +422,10 @@ func nonRecursiveGitArgs(args []string) ([]string, error) {
 		default:
 			return nil, fmt.Errorf("host Git LFS command %q has no safety policy", lfs[0])
 		}
+	case "merge-file":
+		if !slices.Equal(args[i+1:], []string{"-p", "project", "base", "editor"}) {
+			return nil, fmt.Errorf("host Git merge-file requires the three private save copies and output on stdout")
+		}
 	case "checkout-index":
 		if !slices.Equal(args[i+1:], []string{"--stdin", "-z"}) {
 			return nil, fmt.Errorf("host Git checkout-index requires a non-overwriting checkout of the private index")

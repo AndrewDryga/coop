@@ -105,6 +105,7 @@ func TestHostGitRejectsUnreviewedWorkerCommands(t *testing.T) {
 		{"lfs", "push", "--object-id", "--all", "--stdin"},
 		{"lfs", "push", "--object-id", "origin", "--stdin", "--all"},
 		{"lfs", "env", "--extra"}, {"var", "-l"}, {"var", "GIT_EDITOR"},
+		{"merge-file", "project", "base", "editor"}, {"merge-file", "-p", "project", "base", "other"},
 	} {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
 			if _, err := nonRecursiveGitArgs(args); err == nil {

@@ -857,7 +857,7 @@ func TestEditorSessionFollowsTheProjectBranch(t *testing.T) {
 				// Moving the index under this file would make the session's
 				// next commit undo the project's change.
 				private("source", "private")
-				putHostFile(t, work, "shared", "one\ntwo\nthree\nfour\nunsaved\n", 0644)
+				putHostFile(t, work, "shared", "unsaved\ntwo\nthree\nfour\nfive\n", 0644)
 				putHostFile(t, host, "shared", "ONE\ntwo\nthree\nfour\nfive\n", 0644)
 				localFixtureGit(t, host, "commit", "-qm", "top of shared", "--only", "shared")
 				held = "unsaved"
