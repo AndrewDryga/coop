@@ -2,11 +2,15 @@ package box
 
 import (
 	"errors"
+	"fmt"
 	"maps"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 // Run the editor and reference classifiers on the same files, including
@@ -166,5 +170,109 @@ func TestEditorInventoryLayoutChanges(t *testing.T) {
 		}
 		compare()
 		compare()
+	}
+}
+
+// A build that makes, fills and replaces folders must not stop the scan
+// each save waits for. The walk reads the changed folder again.
+func TestSourceInventoryDuringChurn(t *testing.T) {
+	host := hostFilesProject(t.TempDir())
+	for i := range 40 {
+		putHostFile(t, host, fmt.Sprintf("src/pkg%d/file", i), "steady", 0600)
+	}
+	putHostFile(t, host, "target/old/a", "x", 0600)
+	stop, stopped := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(stopped)
+		for i := 0; ; i++ {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			_ = os.RemoveAll(filepath.Join(host, "target"))
+			for j := range 6 {
+				dir := filepath.Join(host, "target", fmt.Sprint("unit", i%3), fmt.Sprint(j))
+				_ = os.MkdirAll(dir, 0700)
+				tmp := filepath.Join(dir, "tmp")
+				_ = os.WriteFile(tmp, nil, 0600)
+				_ = os.Rename(tmp, filepath.Join(dir, "out"))
+			}
+		}
+	}()
+	var cache directoryListings
+	failed, runs := 0, 200
+	var last error
+	start := time.Now()
+	for i := range runs {
+		reuse := &cache
+		if i%2 == 0 {
+			reuse = nil
+		}
+		inventory, err := inventorySource(host, reuse)
+		if err != nil {
+			failed, last = failed+1, err
+			continue
+		}
+		for i := range 40 {
+			if _, found := inventory.objects[fmt.Sprintf("src/pkg%d/file", i)]; !found {
+				t.Fatal("lost a file nobody touched")
+			}
+		}
+		for _, name := range inventory.paths {
+			if parent := path.Dir(name); name != "." && !inventory.objects[parent].mode.IsDir() {
+				t.Fatalf("%s has no folder", name)
+			}
+		}
+		if len(inventory.paths) != len(inventory.objects) {
+			t.Fatalf("%d paths for %d objects", len(inventory.paths), len(inventory.objects))
+		}
+	}
+	t.Logf("%d of %d scans failed in %v: %v", failed, runs, time.Since(start), last)
+	close(stop)
+	<-stopped
+	if failed != 0 {
+		t.Fatalf("%d of %d scans failed: %v", failed, runs, last)
+	}
+	for _, reuse := range []*directoryListings{&cache, &cache, nil} {
+		got, err := inventorySource(host, reuse)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want, err := filesystemObjects(host)
+		if err != nil || !maps.Equal(got.objects, want.objects) || !slices.Equal(got.paths, want.paths) {
+			t.Fatalf("the settled tree differs from a plain walk: %v", err)
+		}
+	}
+}
+
+// A folder replaced each time it is opened never settles. The walk gives up,
+// and only a live save reads such a folder more than once.
+func TestSourceInventoryGivesUpOnEndlessChurn(t *testing.T) {
+	host := hostFilesProject(t.TempDir())
+	busy := filepath.Join(host, "busy")
+	putHostFile(t, host, "busy/file", "x", 0600)
+	var opened atomic.Int64
+	inventoryOpenStep = func(name string) {
+		// Stop after far more than the limit, so a walk without one ends.
+		if name != busy || opened.Add(1) > 500 {
+			return
+		}
+		_ = os.RemoveAll(busy)
+		_ = os.Mkdir(filepath.Join(host, "next"), 0700) // a new object while the old one is still open elsewhere
+		_ = os.Rename(filepath.Join(host, "next"), busy)
+	}
+	t.Cleanup(func() { inventoryOpenStep = nil })
+	for name, tc := range map[string]struct {
+		live bool
+		most int64
+	}{"live save": {true, 2 * (maxInventoryRounds + 1)}, "copy or publication": {false, 1}} {
+		t.Run(name, func(t *testing.T) {
+			opened.Store(0)
+			_, err := (snapshotScope{sourceOnly: true, live: tc.live}).capture(host, ignoredProfile(host), nil, nil)
+			if !inventoryMoved(err) || opened.Load() > tc.most {
+				t.Fatalf("opened %d times, then %v", opened.Load(), err)
+			}
+		})
 	}
 }

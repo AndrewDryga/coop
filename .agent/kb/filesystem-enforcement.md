@@ -149,6 +149,18 @@ map and restores WalkDir ordering before policy classification. A complete fresh
 the decider skip searches for absent `.coopignore` files; policies that exist still use the safe
 reader. Built-in basename verdicts are memoized only within that decider.
 
+A box's admission refuses a tree that moves while it is read. The walk
+behind each live editor save (`inventorySource`) instead reads the changed
+folder and its parent again after the workers finish, for at most 20
+rounds. It never skips an entry: each folder in the result comes from one
+complete listing, as if the walk had reached it later. Anything else, such
+as an unreadable folder or a mount, still fails.
+
+Only the exchange of a running session (`snapshotScope.live`) walks this
+way. It checks each file again before it moves, and the next exchange finds
+what its listing missed. The first copy, a baseline and a publication are
+each decided by one listing, so they keep the strict walk.
+
 On qualified APFS, final validation lists every name/type and stats every directory plus every
 protected object, grant and ancestor. It reclassifies current names and refuses new protection
 or changed protected identities. Public leaf identities need not be fetched again: the loader
@@ -1553,6 +1565,10 @@ driver options to rewrite and no changed volume definition to prompt about.
 Check the exact target inside a real service, including a second session.
 
 ## Changelog
+
+- 2026-12-28 — A build that replaced folders failed the inventory behind
+  each live save. That walk now reads the changed folders again. Admission
+  keeps the strict walk (`TestSourceInventoryDuringChurn`).
 
 - 2026-12-28 — Reused the editor copy inventory for its first checks. Verified
   policy withdrawal, hidden hardlink replacement and renames at the same file count.

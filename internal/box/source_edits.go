@@ -660,7 +660,7 @@ func (e *sourceEdits) reconcileAt(ctx context.Context, names []string, observed 
 		}
 	}
 	host := e.roots[0].Name()
-	scope := snapshotScope{sourceOnly: true}
+	scope := snapshotScope{sourceOnly: true, live: true}
 	if e.editor && useDirectoryListings(host) {
 		scope.listings = &e.listings
 	}

@@ -4,13 +4,16 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
+	"path"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"sync"
 
 	"github.com/AndrewDryga/coop/internal/shadowpath"
+	"golang.org/x/sys/unix"
 )
 
 // Inventory every object, including hidden descendants and .git aliases. The
@@ -37,6 +40,29 @@ func filesystemObjects(root string) (*filesystemInventory, error) {
 // The APFS final check needs every name and every directory identity, but pinned
 // objects already protect new public aliases. Other backends use full metadata.
 func inventoryFilesystem(root string, fullMetadata bool, reuse *directoryListings) (*filesystemInventory, error) {
+	return walkInventory(root, fullMetadata, false, reuse)
+}
+
+// inventorySource is the walk behind each live save. A build changes folders
+// while it runs, so a folder that changed under the walk is read again. Every
+// other caller refuses a tree that moves: see snapshotScope.live.
+func inventorySource(root string, reuse *directoryListings) (*filesystemInventory, error) {
+	return walkInventory(root, true, true, reuse)
+}
+
+var (
+	errInventoryDirChanged    = errors.New("filesystem directory changed during inventory")
+	errInventoryMount         = errors.New("filesystem admission cannot cross a mounted filesystem")
+	errInventoryBounds        = errors.New("filesystem inventory exceeds admission bounds")
+	errInventoryObjectChanged = errors.New("filesystem object identity changed during inventory")
+)
+
+// maxInventoryRounds bounds how often one walk catches up with changes.
+const maxInventoryRounds = 20
+
+const maxInventoryObjects = 1_000_000
+
+func walkInventory(root string, fullMetadata, relist bool, reuse *directoryListings) (*filesystemInventory, error) {
 	var previous directoryListings
 	if reuse != nil {
 		if inventory := reuse.refresh(root); inventory != nil {
@@ -67,6 +93,8 @@ func inventoryFilesystem(root string, fullMetadata bool, reuse *directoryListing
 		err     error
 		last    bool
 		stamp   directoryStamp
+		// gone is set when dir, or an entry it lists, moved under the walk.
+		gone bool
 	}
 	jobs := make(chan entry)
 	results := make(chan result)
@@ -105,7 +133,7 @@ func inventoryFilesystem(root string, fullMetadata bool, reuse *directoryListing
 		}
 		f, err := openInventoryDir(name, directory.id)
 		if err != nil {
-			emit(result{dir: dir, err: err, last: true})
+			emit(result{dir: dir, err: err, last: true, gone: inventoryMoved(err)})
 			return
 		}
 		defer f.Close()
@@ -119,6 +147,7 @@ func inventoryFilesystem(root string, fullMetadata bool, reuse *directoryListing
 					r.stamp = stamp
 				}
 			} else if err != nil {
+				r.gone = inventoryMoved(err)
 				emit(r)
 				return
 			}
@@ -132,22 +161,12 @@ func inventoryFilesystem(root string, fullMetadata bool, reuse *directoryListing
 					r.entries = append(r.entries, entry{rel, filesystemObject{mode: d.Type()}})
 					continue
 				}
-				info, err := d.Info()
-				var identity fileIdentity
-				if err == nil {
-					var ok bool
-					if identity, ok = identityOf(info); !ok || info.Mode().Type() != d.Type() {
-						err = errors.New("filesystem object identity changed during inventory")
-					}
-				}
-				if errors.Is(err, os.ErrNotExist) && pathContains(desktopBrief, dir) {
-					err = ErrDesktopBriefChanged
-				}
+				object, err := inventoryObject(dir, d)
 				if err != nil {
-					r.err, r.last = err, true
+					r.err, r.last, r.gone = err, true, inventoryMoved(err)
 					break
 				}
-				r.entries = append(r.entries, entry{rel, filesystemObject{id: identity, mode: info.Mode().Type()}})
+				r.entries = append(r.entries, entry{rel, object})
 			}
 			if !emit(r) || r.last || r.err != nil {
 				return
@@ -175,7 +194,84 @@ func inventoryFilesystem(root string, fullMetadata bool, reuse *directoryListing
 	const maxCachedNames = 16 << 20
 	nameBytes := 0
 	cacheable := reuse != nil
-	for len(pending) > 0 || active > 0 {
+	changed := map[string]bool{}
+	rounds := 0
+	var moved error // the last failure that started a round
+	// forget drops a folder's contents, never the folder itself.
+	var forget func(string)
+	forget = func(dir string) {
+		for _, rel := range children[dir] {
+			forget(rel)
+			delete(objects, rel)
+			nameBytes -= len(rel)
+		}
+		delete(children, dir)
+		delete(dirs, dir)
+	}
+	// again replaces a folder's direct entries with a fresh listing. An entry
+	// that is still the same object keeps what the walk found below it.
+	again := func(dir string, queued map[string]bool) error {
+		fresh, stamp, err := listInventoryDir(root, dir, objects[dir].id, reuse != nil)
+		if err != nil {
+			return err
+		}
+		for _, rel := range children[dir] {
+			if now, found := fresh[rel]; !found || now != objects[rel] {
+				forget(rel)
+				delete(objects, rel)
+				nameBytes -= len(rel)
+			}
+		}
+		for rel, object := range fresh {
+			if _, kept := objects[rel]; kept {
+				continue
+			}
+			e := entry{rel, object}
+			if e.id.dev != id.dev {
+				return errInventoryMount
+			}
+			if len(objects) >= maxInventoryObjects {
+				return errInventoryBounds
+			}
+			nameBytes += len(rel)
+			objects[rel] = object
+			if object.mode.IsDir() {
+				pending, queued[rel] = append(pending, e), true
+			}
+		}
+		children[dir] = slices.Collect(maps.Keys(fresh))
+		if stamp == (directoryStamp{}) {
+			dirs, cacheable = nil, false
+		} else if cacheable {
+			dirs[dir] = directoryListing{stamp, children[dir]}
+		}
+		return nil
+	}
+	for len(pending) > 0 || active > 0 || len(changed) > 0 {
+		if len(pending) == 0 && active == 0 {
+			// No worker is reading, so the maps can be corrected in place.
+			// Parents sort first and settle which folders still exist.
+			batch := slices.Sorted(maps.Keys(changed))
+			clear(changed)
+			if rounds >= maxInventoryRounds {
+				return nil, moved
+			}
+			rounds++
+			queued := map[string]bool{}
+			for _, dir := range batch {
+				if _, exists := objects[dir]; !exists || queued[dir] {
+					continue
+				}
+				if err := again(dir, queued); err != nil {
+					if !inventoryMoved(err) {
+						return nil, err
+					}
+					moved = err
+					changed[dir], changed[path.Dir(dir)] = true, true
+				}
+			}
+			continue
+		}
 		var send chan entry
 		var next entry
 		if len(pending) > 0 {
@@ -186,9 +282,14 @@ func inventoryFilesystem(root string, fullMetadata bool, reuse *directoryListing
 			pending = pending[:len(pending)-1]
 			active++
 		case r := <-results:
+			retry := relist && r.gone
+			if retry {
+				moved = r.err
+				changed[r.dir], changed[path.Dir(r.dir)] = true, true
+			}
 			if r.last {
 				active--
-				if cacheable {
+				if cacheable && !retry {
 					if r.stamp == (directoryStamp{}) || len(objects) > maxCachedObjects || nameBytes > maxCachedNames {
 						dirs = nil
 						cacheable = false
@@ -197,15 +298,15 @@ func inventoryFilesystem(root string, fullMetadata bool, reuse *directoryListing
 					}
 				}
 			}
-			if r.err != nil {
+			if r.err != nil && !retry {
 				return nil, r.err
 			}
 			for _, e := range r.entries {
 				if (fullMetadata || e.mode.IsDir()) && e.id.dev != id.dev {
-					return nil, errors.New("filesystem admission cannot cross a mounted filesystem")
+					return nil, errInventoryMount
 				}
-				if len(objects) >= 1_000_000 {
-					return nil, errors.New("filesystem inventory exceeds admission bounds")
+				if len(objects) >= maxInventoryObjects {
+					return nil, errInventoryBounds
 				}
 				nameBytes += len(e.rel)
 				objects[e.rel] = e.filesystemObject
@@ -240,7 +341,65 @@ func inventoryFilesystem(root string, fullMetadata bool, reuse *directoryListing
 	return inventory, nil
 }
 
+// inventoryMoved reports a failure that says the tree changed, not that it
+// cannot be read.
+func inventoryMoved(err error) bool {
+	return errors.Is(err, os.ErrNotExist) || errors.Is(err, unix.ENOTDIR) || errors.Is(err, errInventoryDirChanged) || errors.Is(err, errInventoryObjectChanged)
+}
+
+func inventoryObject(dir string, d os.DirEntry) (filesystemObject, error) {
+	info, err := d.Info()
+	if errors.Is(err, os.ErrNotExist) && pathContains(desktopBrief, dir) {
+		return filesystemObject{}, ErrDesktopBriefChanged
+	}
+	if err != nil {
+		return filesystemObject{}, err
+	}
+	id, ok := identityOf(info)
+	if !ok || info.Mode().Type() != d.Type() {
+		return filesystemObject{}, errInventoryObjectChanged
+	}
+	return filesystemObject{id: id, mode: info.Mode().Type()}, nil
+}
+
+// listInventoryDir reads one folder in full. It returns nothing unless every
+// entry was still there, so its answer is one a walk could have had.
+func listInventoryDir(root, dir string, id fileIdentity, stamped bool) (map[string]filesystemObject, directoryStamp, error) {
+	var stamp directoryStamp
+	name := filepath.Join(root, dir)
+	if stamped {
+		stamp = readDirectoryStamp(name, id)
+	}
+	f, err := openInventoryDir(name, id)
+	if err != nil {
+		return nil, stamp, err
+	}
+	defer f.Close()
+	entries, err := f.ReadDir(-1)
+	if err != nil {
+		return nil, stamp, err
+	}
+	objects := make(map[string]filesystemObject, len(entries))
+	for _, d := range entries {
+		object, err := inventoryObject(dir, d)
+		if err != nil {
+			return nil, stamp, err
+		}
+		objects[path.Join(dir, d.Name())] = object
+	}
+	if stamped && stamp != readDirectoryStamp(name, id) {
+		stamp = directoryStamp{}
+	}
+	return objects, stamp, nil
+}
+
+// inventoryOpenStep is a test-only point before a folder is opened.
+var inventoryOpenStep func(name string)
+
 func openInventoryDir(name string, expected fileIdentity) (*os.File, error) {
+	if inventoryOpenStep != nil {
+		inventoryOpenStep(name)
+	}
 	f, err := os.Open(name)
 	if err != nil {
 		return nil, err
@@ -250,7 +409,7 @@ func openInventoryDir(name string, expected fileIdentity) (*os.File, error) {
 		if id, ok := identityOf(opened); ok && opened.IsDir() && id == expected {
 			return f, nil
 		}
-		err = errors.New("filesystem directory changed during inventory")
+		err = errInventoryDirChanged
 	}
 	f.Close()
 	return nil, err

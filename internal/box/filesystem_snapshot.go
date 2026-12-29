@@ -157,10 +157,15 @@ type filesystemObject struct {
 }
 
 type snapshotScope struct {
-	shares           *checkShares
-	gateCheckout     *GateCheckout
-	listings         *directoryListings
-	sourceOnly       bool
+	shares       *checkShares
+	gateCheckout *GateCheckout
+	listings     *directoryListings
+	sourceOnly   bool
+	// live is one exchange of a running session. It checks every file again
+	// before it moves, and the next one finds what its listing missed, so the
+	// walk may catch up with a tree that moves. A copy, a baseline and a
+	// publication are decided by one listing, and refuse such a tree.
+	live             bool
 	service          bool
 	unmountedService bool
 }
@@ -239,7 +244,16 @@ func (scope snapshotScope) capture(root string, profile fsfilter.Profile, grants
 	if s.protected == nil {
 		s.protected = map[fileIdentity]uint32{}
 	}
-	inventory, err := inventoryFilesystem(root, true, scope.listings)
+	walk := filesystemObjects
+	if scope.sourceOnly {
+		walk = func(root string) (*filesystemInventory, error) {
+			if scope.live {
+				return inventorySource(root, scope.listings)
+			}
+			return inventoryFilesystem(root, true, scope.listings)
+		}
+	}
+	inventory, err := walk(root)
 	if err != nil {
 		return nil, err
 	}
