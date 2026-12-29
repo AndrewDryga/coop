@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	goruntime "runtime"
 	"slices"
 	"sort"
@@ -35,6 +36,7 @@ const leaderReapTimeout = time.Second
 type Runtime struct {
 	appleReady, appleStopped       bool
 	appleRefusal                   string // why the status command of an Apple Container failed without a status
+	appleUnsupported               string // why a running Apple Container cannot do what needs a supported one (AppleUnsupported)
 	Name                           string
 	composeEndpoint, composeDaemon string  // frozen local Docker target for one service operation
 	composeVersion                 string  // that daemon's engine version, as it reported it
@@ -139,6 +141,29 @@ func DetectContext(ctx context.Context, override string) (Runtime, error) {
 	}
 	return Runtime{}, errors.New("no container runtime found — install Docker or Apple 'container' (macOS 26)")
 }
+
+// PodmanBehindDocker reports whether the docker command is Podman's, or is Docker's own client
+// talking to Podman's Docker API. Coop drives it with Docker's flags and is not tested on it. The
+// name the command prints can follow the file it was started as, so the engine is what decides.
+func (r Runtime) PodmanBehindDocker(ctx context.Context) bool {
+	if r.kind() != runtimeDocker {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(ctx, daemonProbeTimeout)
+	defer cancel()
+	for _, arg := range []string{"--version", "version"} {
+		// version exits non-zero when no engine answers, and still prints what the client is.
+		out, _ := contextCommand(ctx, r.Name, arg).CombinedOutput()
+		if podmanVersion.Match(out) {
+			return true
+		}
+	}
+	return false
+}
+
+// podmanVersion matches "podman version 5.2.1", the "Podman Engine" of a version listing and the
+// podman-docker package's "Emulate Docker CLI using podman". A Docker context named podman is none.
+var podmanVersion = regexp.MustCompile(`(?im)^podman version |\bpodman engine\b|\bdocker cli using podman\b`)
 
 // isKnownRuntime reports whether name is one of the container runtimes coop drives, by its base
 // name (so an absolute path like /usr/bin/docker still counts).

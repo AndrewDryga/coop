@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"regexp"
 	"runtime"
 	"time"
 )
@@ -24,12 +26,50 @@ func detectApple(ctx context.Context, name string) Runtime {
 	parsed := json.Unmarshal(data, &state) == nil
 	r.appleStopped = err != nil || !parsed || state.Status != "running"
 	r.appleReady = err == nil && appleSupported(data)
+	if !r.appleStopped && !r.appleReady {
+		r.appleUnsupported = appleShortfall(data)
+	}
 	// A release without this command or its JSON output refuses it. Starting that one, or one that
 	// already runs, would not help.
 	if err != nil && !parsed && probe.Err() == nil {
 		r.appleRefusal = commandOutputError(err, nil).Error()
 	}
 	return r
+}
+
+// ErrAppleUnsupported is a running Apple Container co:op does not support. An open box may still work
+// on it, so only what needs a supported one fails, with this error.
+var ErrAppleUnsupported = errors.New("co:op does not support the running Apple Container")
+
+// AppleUnsupported says why the running Apple Container cannot serve a launch that needs a supported
+// one, and what to install. It is nil for one that can, one that is not running, and for Docker.
+func (r Runtime) AppleUnsupported() error {
+	if r.appleUnsupported == "" {
+		return nil
+	}
+	return fmt.Errorf("%w %s", ErrAppleUnsupported, r.appleUnsupported)
+}
+
+var appleRelease = regexp.MustCompile(`^[0-9A-Za-z][0-9A-Za-z.+-]{0,39}$`)
+
+// appleShortfall explains the status appleSupported refused.
+func appleShortfall(data []byte) string {
+	var status struct {
+		Client, Server struct{ Version string }
+		Host           struct{ Architecture string }
+	}
+	_ = json.Unmarshal(data, &status)
+	if arch := status.Host.Architecture; arch != "arm64" && appleRelease.MatchString(arch) {
+		return "— it needs a Mac with Apple silicon, and this one is " + arch
+	}
+	release := func(version string) string {
+		if !appleRelease.MatchString(version) {
+			return "unknown"
+		}
+		return version
+	}
+	return fmt.Sprintf("(client %s, system %s) — install a 1.x release from 1.7.1, run 'container system stop' and 'container system start', and retry",
+		release(status.Client.Version), release(status.Server.Version))
 }
 
 func appleSupported(data []byte) bool {

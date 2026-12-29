@@ -59,6 +59,28 @@ func TestDoctorCountsNetworkRecordsNoRetentionRuleRemoves(t *testing.T) {
 	}
 }
 
+// Doctor names Podman behind the docker command before the checks Podman may fail, and goes on.
+func TestDoctorWarnsOfPodmanBehindDocker(t *testing.T) {
+	for _, tc := range []struct {
+		version string
+		warns   bool
+	}{{"podman version 5.2.1", true}, {"Docker version 28.0.1, build 068a01e", false}} {
+		docker := filepath.Join(t.TempDir(), "docker")
+		if err := os.WriteFile(docker, []byte("#!/bin/sh\n[ \"$1\" = --version ] && echo '"+tc.version+"' && exit 0\nexit 1\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		a := &app{cfg: &config.Config{ConfigDir: t.TempDir()}, rt: containerruntime.Runtime{Name: docker}, rtSet: true}
+		var err error
+		out := captureStderr(t, func() { _, err = a.cmdDoctor(nil) })
+		if err == nil || !strings.Contains(out, "Could not check the co:op box") {
+			t.Fatalf("%s: doctor did not go on to its daemon check: %v\n%s", tc.version, err, out)
+		}
+		if got := strings.Contains(out, "The docker command is Podman"); got != tc.warns {
+			t.Errorf("%s: doctor warned = %v, want %v:\n%s", tc.version, got, tc.warns, out)
+		}
+	}
+}
+
 // Doctor's probes skip launch admission and check the ordinary image, so they keep open networking
 // unless COOP_EGRESS chose a mode: the filtered default would refuse them before any check ran.
 func TestDoctorChecksEveryUpInterface(t *testing.T) {

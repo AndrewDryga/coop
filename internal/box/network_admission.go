@@ -707,6 +707,9 @@ func checkFilteredRuntime(rt runtime.Runtime) error {
 		if err := rt.EnsureDaemon(); err != nil {
 			return err
 		}
+		if err := rt.AppleUnsupported(); err != nil {
+			return err
+		}
 	}
 	return fmt.Errorf("filtered networking needs Docker or Apple Container. %s cannot enforce the network rules. Set COOP_RUNTIME=docker or COOP_RUNTIME=container, or choose another mode with --egress open, --egress offline or COOP_EGRESS", filepath.Base(rt.Name))
 }

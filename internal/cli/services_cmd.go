@@ -318,8 +318,8 @@ func (a *app) lockServicesStart(ctx context.Context, repo string, p *project.Pro
 	}
 	if !a.rt.SupportsCompose() {
 		return "", "", nil, 1, reported("Could not start services",
-			fmt.Sprintf("%s isn't ready to run project services.", runtimeTitle(a.rt.Name)),
-			"Run coop doctor to check the runtime.")
+			servicesUnsupportedReason(a.rt),
+			servicesUnsupportedAction(a.rt, "run coop up again"))
 	}
 	file = box.ComposeFileAt(repo, p.ComposeRel())
 	if file == "" {
@@ -834,8 +834,8 @@ func (a *app) downServices(args []string) (int, error) {
 	}
 	if !a.rt.SupportsCompose() {
 		return 1, reported("Could not stop services",
-			fmt.Sprintf("%s isn't ready to run project services.", runtimeTitle(a.rt.Name)),
-			"Run coop doctor to check the runtime.")
+			servicesUnsupportedReason(a.rt),
+			servicesUnsupportedAction(a.rt, "run coop down again"))
 	}
 	a.removeKilledRunServices(repo)
 	file := box.ComposeFileAt(repo, p.ComposeRel())

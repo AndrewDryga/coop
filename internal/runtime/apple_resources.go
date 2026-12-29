@@ -80,6 +80,9 @@ func (r Runtime) AppleResources(ctx context.Context, kind string, all bool, labe
 	default:
 		return nil, errors.New("unknown Apple Container resource")
 	}
+	if err := r.AppleUnsupported(); err != nil {
+		return nil, err
+	}
 	if !r.AppleReady() || ctx == nil {
 		return nil, errors.New("the Apple Container runtime is unavailable")
 	}

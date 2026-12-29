@@ -134,6 +134,12 @@ func (a *app) cmdDoctor(args []string) (int, error) {
 	if err := a.ensureRuntime(); err != nil {
 		return -1, err
 	}
+	// First, since Podman may fail any of the checks below, the daemon's own included.
+	if a.rt.PodmanBehindDocker(context.Background()) {
+		warnBlock("The docker command is Podman", "co:op is not tested on Podman. Boxes, services and filtered networking may fail with unclear errors.",
+			"Use Docker, or Apple Container on a Mac.")
+		ui.Note("")
+	}
 	original := a.cfg
 	a.cfg = doctorConfig(a.cfg)
 	defer func() { a.cfg = original }()

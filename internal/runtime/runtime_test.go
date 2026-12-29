@@ -210,6 +210,35 @@ func TestDaemonIDNamesTheDaemonThatAnswered(t *testing.T) {
 	}
 }
 
+// The docker command may be Podman's under any name it prints, or Docker's client on Podman's engine.
+// Docker itself, a Docker context that happens to be named podman included, is not.
+func TestPodmanBehindDocker(t *testing.T) {
+	docker := filepath.Join(t.TempDir(), "docker")
+	for _, tc := range []struct {
+		name, version, listing string
+		code                   int
+		want                   bool
+	}{
+		{"the podman-docker package", "podman version 5.2.1", "", 0, true},
+		{"a link that prints its own name", "docker version 5.2.1", "Client:       Podman Engine\nVersion:      5.2.1", 0, true},
+		{"the same with no engine running", "docker version 5.2.1", "Client:       Podman Engine", 125, true},
+		{"Docker's client on Podman's API", "Docker version 28.0.1, build 068a01e", "Client:\n Version: 28.0.1\nServer: linux/arm64/fedora-41\n Podman Engine:\n  Version: 5.2.1", 0, true},
+		{"Docker", "Docker version 28.0.1, build 068a01e", "Client:\n Context: podman\nServer: Docker Engine - Community", 0, false},
+		{"Docker, stopped", "Docker version 28.0.1, build 068a01e", "Client:\n Context: default", 1, false},
+	} {
+		script := fmt.Sprintf("#!/bin/sh\nif [ \"$1\" = --version ]; then echo '%s'; exit 0; fi\nprintf '%%b\\n' '%s'\nexit %d\n", tc.version, strings.ReplaceAll(tc.listing, "\n", "\\n"), tc.code)
+		if err := os.WriteFile(docker, []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if got := (Runtime{Name: docker}).PodmanBehindDocker(t.Context()); got != tc.want {
+			t.Errorf("%s: PodmanBehindDocker = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+	if (Runtime{Name: filepath.Join(t.TempDir(), "container")}).PodmanBehindDocker(t.Context()) {
+		t.Error("Apple Container reads as Podman")
+	}
+}
+
 // Only docker and container are runtimes. Podman and other look-alikes answer `--version`, so a
 // name check is the only thing that stops coop driving one with Docker's flags.
 func TestDetectRefusesEveryOtherRuntimeName(t *testing.T) {

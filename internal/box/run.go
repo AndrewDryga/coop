@@ -1201,6 +1201,9 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		exitCode, result = sections.ended(started, interrupt, teardownErr, exitCode, result)
 	}()
 	if rt.IsApple() && !rt.AppleReady() && (spec.CapturedEgress != nil || spec.native != nil || spec.TaskTools != nil) {
+		if err := rt.AppleUnsupported(); err != nil {
+			return -1, err
+		}
 		return -1, errors.New("start Apple Container 1.7.1 or newer in the 1.x series for protected workloads")
 	}
 	var appleNetwork *egress.Snapshot

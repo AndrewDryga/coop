@@ -159,6 +159,22 @@ func runtimeUnavailableAction(name string, err error, then string) string {
 	return "Start " + runtimeTitle(name) + ", then " + then + "."
 }
 
+// servicesUnsupportedReason and servicesUnsupportedAction are the block for a runtime that answers but
+// cannot run project services.
+func servicesUnsupportedReason(rt runtime.Runtime) string {
+	if err := rt.AppleUnsupported(); err != nil {
+		return sentence(firstLine(err))
+	}
+	return runtimeTitle(rt.Name) + " isn't ready to run project services."
+}
+
+func servicesUnsupportedAction(rt runtime.Runtime, then string) string {
+	if rt.AppleUnsupported() != nil {
+		return "Once that is done, " + then + "."
+	}
+	return "Run coop doctor to check the runtime."
+}
+
 // firstLine is the one sentence of a runtime/OS error worth putting in a reason slot: a bounded,
 // single line. A compose or Docker failure can arrive with a page of diagnostics attached — that
 // page is already on the terminal as the runtime's own output, and repeating its tail inside the

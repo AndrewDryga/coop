@@ -545,6 +545,11 @@ func (a *app) reportUnfilteredRuntime(repo string) {
 		return
 	}
 	ui.Note("")
+	if err := rt.AppleUnsupported(); err != nil {
+		warnBlock(runtimeTitle(rt.Name)+" isn't ready for filtered networking",
+			"This project filters network access. "+sentence(firstLine(err)))
+		return
+	}
 	warnBlock(runtimeTitle(rt.Name)+" isn't ready for filtered networking",
 		"This project filters network access.",
 		"Start Docker or run container system start on a supported Mac. Then run coop doctor.")

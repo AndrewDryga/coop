@@ -112,6 +112,50 @@ func TestAppleWithoutAStatusIsNotCalledStopped(t *testing.T) {
 	}
 }
 
+// A running release co:op does not support still passes the daemon check, since an open box may work
+// on it. What needs a supported one says which release runs and which to install.
+func TestAnUnsupportedAppleReleaseNamesTheOneToInstall(t *testing.T) {
+	if goruntime.GOOS != "darwin" {
+		t.Skip("Apple status is probed on macOS")
+	}
+	exe := filepath.Join(t.TempDir(), "container")
+	for _, tc := range []struct {
+		arch, client, server string
+		want                 []string // none: supported
+	}{
+		{"arm64", "1.7.0", "1.7.0", []string{"client 1.7.0, system 1.7.0", "1.x release from 1.7.1"}},
+		{"arm64", "2.0.0", "2.0.0", []string{"client 2.0.0", "1.x release from 1.7.1"}},
+		{"arm64", "1.7.1", "1.6.9", []string{"system 1.6.9", "container system stop"}},
+		{"arm64", "1 $(x)", "", []string{"client unknown, system unknown", "1.x release from 1.7.1"}},
+		{"amd64", "1.7.1", "1.7.1", []string{"Apple silicon", "amd64"}},
+		{"arm64", "1.7.1", "1.8.0", nil},
+	} {
+		script := fmt.Sprintf("#!/bin/sh\necho '{\"status\":\"running\",\"host\":{\"architecture\":\"%s\"},\"client\":{\"version\":\"%s\"},\"server\":{\"version\":\"%s\"}}'\n", tc.arch, tc.client, tc.server)
+		if err := os.WriteFile(exe, []byte(script), 0755); err != nil {
+			t.Fatal(err)
+		}
+		rt := detectApple(t.Context(), exe)
+		if err := rt.EnsureDaemonContext(t.Context()); err != nil {
+			t.Fatalf("%+v: the daemon check refused a running system: %v", tc, err)
+		}
+		if tc.want == nil {
+			if err := rt.AppleUnsupported(); err != nil || !rt.AppleReady() {
+				t.Fatalf("%+v: a supported release reads as %v", tc, err)
+			}
+			continue
+		}
+		_, err := rt.AppleResources(t.Context(), "container", true, nil)
+		if !errors.Is(err, ErrAppleUnsupported) {
+			t.Fatalf("%+v: list error = %v, want ErrAppleUnsupported", tc, err)
+		}
+		for _, want := range tc.want {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("%+v: %q does not say %q", tc, err, want)
+			}
+		}
+	}
+}
+
 func TestAppleRuntimeLabelsAndImage(t *testing.T) {
 	exe := filepath.Join(t.TempDir(), "container")
 	if err := os.WriteFile(exe, []byte(`#!/bin/sh
