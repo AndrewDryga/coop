@@ -781,7 +781,8 @@ co:op gives boxes the contents when:
   wrote it, for example after you merge that branch
 - a box brings the contents
 
-For a fork's commits that you pulled, only commits that your project had when co:op made the fork count.
+For a fork's commits that you pulled, only commits that your project had when co:op made the fork, or that the
+fork fetched from your project later, count.
 
 `coop lfs` lists the files that boxes get as pointers. To give boxes the contents of one, run
 `coop lfs release <file>` in a terminal and confirm it. In the desktop app, select the project, open

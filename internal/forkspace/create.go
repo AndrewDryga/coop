@@ -132,6 +132,8 @@ func setupContext(ctx context.Context, repo, name, commit string, kind checkoutK
 		}
 		if cleanupErr := os.RemoveAll(ws); cleanupErr != nil {
 			err = errors.Join(err, fmt.Errorf("remove incomplete fork workspace %s: %w", ws, cleanupErr))
+		} else if err != nil {
+			err = errors.Join(err, removeStateFile(repo, name+forkPointersSuffix))
 		}
 	}()
 	var checkoutErr error
@@ -190,6 +192,10 @@ func setupContext(ctx context.Context, repo, name, commit string, kind checkoutK
 	if err := Exclude(ws, "/"+GenerationMarkerName); err != nil {
 		return ws, fmt.Errorf("exclude fork identity marker: %w", err)
 	}
+	// Before any look at the forks: without the record, it takes what the clone came with for the fork's work.
+	if err := startForkPointers(ctx, repo, name, ws); err != nil {
+		return ws, fmt.Errorf("record the commits the fork starts with: %w", err)
+	}
 	if kind == ordinaryFork && !withheld.any() {
 		// A land records what it withholds before the branch moves. One that came after the first look can be
 		// in this clone, so its files are not to be trusted.
@@ -214,9 +220,6 @@ func setupContext(ctx context.Context, repo, name, commit string, kind checkoutK
 		if err := startForkBases(ctx, repo, name, ws); err != nil {
 			return ws, fmt.Errorf("record the fork's base commit: %w", err)
 		}
-	}
-	if err := startForkPointers(ctx, repo, name, ws); err != nil {
-		return ws, fmt.Errorf("record the commits the fork starts with: %w", err)
 	}
 	complete = true
 	return ws, nil

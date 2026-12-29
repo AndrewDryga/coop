@@ -2,6 +2,7 @@ package forkspace
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -326,15 +327,79 @@ func TestForkPointersAreReadOnceAndNeverPassedOver(t *testing.T) {
 			waitsFor(t, repo, "perf", ".git/"+name)
 		})
 	}
-	t.Run("no repository", func(t *testing.T) {
-		repo, fork, _, _, _, _ := pulledFork(t, pulledPayload)
-		if err := os.RemoveAll(filepath.Join(fork, ".git")); err != nil {
-			t.Fatal(err)
+	// A person can push such a commit by its name, or from the folder that has it checked out. No branch has it.
+	for name, keep := range map[string]func(t *testing.T, fork, commit string, git func(...string)){
+		"another ref": func(_ *testing.T, _, commit string, git func(...string)) { git("update-ref", "refs/x/h", commit) },
+		"remote-tracking ref": func(_ *testing.T, _, commit string, git func(...string)) {
+			git("update-ref", "refs/remotes/origin/zz", commit)
+		},
+		"tag": func(_ *testing.T, _, commit string, git func(...string)) { git("tag", "-m", "a tag", "v1", commit) },
+		"ref of the checkout": func(_ *testing.T, _, commit string, git func(...string)) {
+			git("update-ref", "refs/worktree/h", commit)
+		},
+		"linked worktree": func(t *testing.T, _, commit string, git func(...string)) {
+			git("worktree", "add", "-q", "--detach", filepath.Join(t.TempDir(), "wt"), commit)
+		},
+		"ref of a linked worktree": func(t *testing.T, _, commit string, git func(...string)) {
+			wt := filepath.Join(t.TempDir(), "wt")
+			git("worktree", "add", "-q", "--detach", wt, commit+"~1")
+			git("-C", wt, "update-ref", "refs/worktree/a/h", commit)
+		},
+		"HEAD of a linked worktree in capitals": func(t *testing.T, fork, commit string, git func(...string)) {
+			git("worktree", "add", "-q", "--detach", filepath.Join(t.TempDir(), "wt"), commit)
+			if err := os.WriteFile(filepath.Join(fork, ".git", "worktrees", "wt", "HEAD"), []byte(strings.ToUpper(commit)+"\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		for _, unborn := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, unborn HEAD %t", name, unborn), func(t *testing.T) {
+				repo, fork, _, forkGit, _, forkCommit := pulledFork(t, pulledPayload)
+				commit := forkCommit("a.bin", text)
+				forkGit("reset", "-q", "--hard", "HEAD~1")
+				keep(t, fork, commit, forkGit)
+				if unborn {
+					forkGit("symbolic-ref", "HEAD", "refs/heads/none")
+					forkGit("update-ref", "-d", "refs/heads/perf")
+				}
+				withheld, err := readWithheldLFS(t.Context(), repo)
+				if err != nil || len(withheld.unread) != 0 || !withheld.has(pointer.OID) {
+					t.Fatalf("%v, %v", withheld, err)
+				}
+			})
 		}
-		if withheld, err := readWithheldLFS(t.Context(), repo); err != nil || withheld.any() {
-			t.Fatalf("%v, %v", withheld, err)
-		}
-	})
+	}
+	// co:op made the fork with a repository. A box that moves it can still offer its commits from there.
+	for name, change := range map[string]func(fork string) error{
+		"moved down": func(fork string) error {
+			return errors.Join(os.Mkdir(filepath.Join(fork, "sub"), 0o755), os.Rename(filepath.Join(fork, ".git"), filepath.Join(fork, "sub", ".git")))
+		},
+		"removed": func(fork string) error { return os.RemoveAll(filepath.Join(fork, ".git")) },
+		"replaced by an empty one": func(fork string) error {
+			empty, _ := gitrepo.New(t)
+			return errors.Join(os.Rename(filepath.Join(fork, ".git"), filepath.Join(fork, "git")), os.Rename(filepath.Join(empty, ".git"), filepath.Join(fork, ".git")))
+		},
+	} {
+		t.Run("repository "+name, func(t *testing.T) {
+			repo, fork, _, _, _, forkCommit := pulledFork(t, pulledPayload)
+			forkCommit("a.bin", text)
+			if err := change(fork); err != nil {
+				t.Fatal(err)
+			}
+			waitsFor(t, repo, "perf")
+			newFork(t, repo, "next")
+			pinned, err := os.Lstat(fork)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := Destroy(repo, "perf", pinned); err != nil {
+				t.Fatalf("the fork cannot be removed: %v", err)
+			}
+			if withheld, err := readWithheldLFS(t.Context(), repo); err != nil || withheld.any() {
+				t.Fatalf("after the removal: %v, %v", withheld, err)
+			}
+		})
+	}
 	t.Run("a history that Git cannot read", func(t *testing.T) {
 		repo, fork, _, _, _, forkCommit := pulledFork(t, pulledPayload)
 		forkCommit("a.bin", text)
@@ -647,5 +712,195 @@ func TestReviewBranchesAreNoStart(t *testing.T) {
 	record, _, err := readForkPointers(repo, "perf")
 	if err != nil || slices.Contains(record.Start, reviewed) || !slices.Contains(record.Start, head) {
 		t.Fatalf("start %v, %v", record.Start, err)
+	}
+}
+
+// A clone also gets the project's tags and co:op's review branches. The fork did not write them, so what only they
+// name stays as it was, in a fork from before the record too.
+func TestRefsOfTheCloneAreNoWorkOfTheFork(t *testing.T) {
+	const tagged, reviewed = "a picture of an old release", "a picture in another fork's review"
+	for _, old := range []bool{false, true} {
+		repo, git, commit, _ := withheldProject(t)
+		storePayload(t, repo, tagged)
+		main := GitOut(repo, "symbolic-ref", "--short", "HEAD")
+		git("checkout", "-q", "--detach")
+		commit("a.bin", string(lfsTestPointer(tagged).data))
+		git("tag", "-m", "release", "v1")
+		git("tag", "blob", "HEAD:a.bin")
+		git("tag", "tree", "HEAD^{tree}")
+		if !old {
+			git("update-ref", "refs/heads/review/other", commit("b.bin", string(lfsTestPointer(reviewed).data)))
+		}
+		git("checkout", "-q", main)
+		_, forkGit, _ := newFork(t, repo, "perf")
+		if old {
+			if err := removeStateFile(repo, "perf"+forkPointersSuffix); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for range 2 { // the first look must not make the second one read them
+			if withheld, err := readWithheldLFS(t.Context(), repo); err != nil || withheld.any() {
+				t.Fatalf("a fork from before the record %t: %v, %v", old, withheld, err)
+			}
+			forkGit("commit", "-q", "--allow-empty", "-m", "more")
+		}
+	}
+}
+
+// What a fork fetches from the project is the project's work. Nothing in the fork is withheld for it.
+func TestFetchedProjectCommitsAreNoWorkOfTheFork(t *testing.T) {
+	text := string(lfsTestPointer(pulledPayload).data)
+	for name, bring := range map[string]func(fork string, git, forkGit func(...string), forkCommit func(name, data string) string){
+		"fetch": func(_ string, _, forkGit func(...string), _ func(name, data string) string) { forkGit("fetch", "-q") },
+		"fetch of a tag": func(_ string, git, forkGit func(...string), _ func(name, data string) string) {
+			git("tag", "-m", "release", "v2")
+			forkGit("fetch", "-q", "origin", "refs/tags/v2:refs/tags/v2")
+		},
+		"fetch of a tag that no branch has": func(_ string, git, forkGit func(...string), _ func(name, data string) string) {
+			git("tag", "v2")
+			git("reset", "-q", "--hard", "HEAD~1")
+			forkGit("fetch", "-q", "origin", "refs/tags/v2:refs/tags/v2")
+			git("merge", "-q", "--ff-only", "v2")
+		},
+		"fast-forward": func(_ string, _, forkGit func(...string), _ func(name, data string) string) {
+			forkGit("fetch", "-q")
+			forkGit("merge", "-q", "--ff-only", "origin/main")
+		},
+		"merge": func(_ string, _, forkGit func(...string), forkCommit func(name, data string) string) {
+			forkCommit("c.txt", "c")
+			forkGit("fetch", "-q")
+			forkGit("merge", "-q", "--no-edit", "origin/main")
+		},
+		"merge of a tag": func(_ string, git, forkGit func(...string), forkCommit func(name, data string) string) {
+			git("tag", "-m", "release", "v2")
+			forkCommit("c.txt", "c")
+			forkGit("fetch", "-q", "origin", "refs/tags/v2:refs/tags/v2")
+			forkGit("merge", "-q", "--no-edit", "v2")
+		},
+		"rebase, and a copy of the picture": func(_ string, _, forkGit func(...string), forkCommit func(name, data string) string) {
+			forkCommit("c.txt", "c")
+			forkGit("fetch", "-q")
+			forkGit("rebase", "-q", "origin/main")
+			forkCommit("d.bin", text)
+		},
+	} {
+		for _, old := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, a fork from before the record %t", name, old), func(t *testing.T) {
+				repo, fork, git, forkGit, commit, forkCommit := pulledFork(t, pulledPayload)
+				if old {
+					if err := removeStateFile(repo, "perf"+forkPointersSuffix); err != nil {
+						t.Fatal(err)
+					}
+				}
+				commit("a.bin", text)
+				bring(fork, git, forkGit, forkCommit)
+				if !givesPayload(t, repo, "next", pulledPayload) {
+					t.Fatal("the project's newer picture is withheld")
+				}
+				if old {
+					return
+				}
+				// The fork has the picture from the project now, so its own copy is one of the project's file.
+				if name != "fetch of a tag that no branch has" {
+					forkCommit("e.bin", text)
+				}
+				if !givesPayload(t, repo, "third", pulledPayload) {
+					t.Fatal("a copy of it in the fork withholds the picture")
+				}
+			})
+		}
+	}
+}
+
+// A fork's work stays its own after the project has it, and after the fork fetched it back.
+func TestPulledForkWorkStaysTheForks(t *testing.T) {
+	text := string(lfsTestPointer(pulledPayload).data)
+	for ref, looked := range map[string][]bool{
+		"refs/heads/perf": {false, true}, "refs/x/h": {false, true}, "refs/remotes/origin/zz": {false, true},
+		"refs/remotes/origin/perf": {false, true}, "refs/tags/v1": {false, true}, "refs/worktree/h": {false, true},
+		// Without a look before the pull, this is what a fetch looks like.
+		"refs/remotes/origin/main": {true},
+	} {
+		for _, look := range looked {
+			for _, squash := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s, a look before the pull %t, squash %t", ref, look, squash), func(t *testing.T) {
+					repo, fork, git, forkGit, _, forkCommit := pulledFork(t, pulledPayload)
+					bad := forkCommit("a.bin", text)
+					forkGit("reset", "-q", "--hard", "HEAD~1")
+					forkGit("update-ref", ref, bad)
+					if look {
+						if withheld, err := readWithheldLFS(t.Context(), repo); err != nil || !withheld.has(lfsTestPointer(pulledPayload).OID) {
+							t.Fatalf("%v, %v", withheld, err)
+						}
+					}
+					git("fetch", "-q", "--no-tags", fork, ref+":refs/heads/perf")
+					if squash {
+						git("merge", "-q", "--squash", "perf")
+						git("commit", "-qm", "the pull request")
+					} else {
+						git("merge", "-q", "--ff-only", "perf")
+					}
+					if look || squash && ref != "refs/remotes/origin/main" {
+						forkGit("fetch", "-q") // the squash commit, which has the pointer too
+					}
+					if givesPayload(t, repo, "next", pulledPayload) {
+						t.Fatal("a box gets a payload that a fork only named")
+					}
+					forkCommit("again.bin", text)
+					if givesPayload(t, repo, "third", pulledPayload) {
+						t.Fatal("a copy in the fork gives it")
+					}
+				})
+			}
+		}
+	}
+}
+
+// The project's own review branch, or a fetch without a merge, holds a fork's commit and not the project's work.
+func TestCommitOutsideTheProjectsBranchesIsTheForks(t *testing.T) {
+	repo, fork, git, forkGit, _, forkCommit := pulledFork(t, pulledPayload)
+	bad := forkCommit("a.bin", string(lfsTestPointer(pulledPayload).data))
+	forkGit("reset", "-q", "--hard", "HEAD~1")
+	forkGit("update-ref", "refs/remotes/origin/main", bad)
+	git("fetch", "-q", fork, "refs/remotes/origin/main:refs/heads/review/perf")
+	if withheld, err := readWithheldLFS(t.Context(), repo); err != nil || !withheld.has(lfsTestPointer(pulledPayload).OID) {
+		t.Fatalf("%v, %v", withheld, err)
+	}
+}
+
+// One fork's work is in the project, and another fork fetches it and copies the picture, all before one look. The
+// look at the first fork counts, whatever their names sort to, and nothing is decided while that fork is unread.
+func TestFetchedWorkOfAnotherForkProvesNothing(t *testing.T) {
+	text := string(lfsTestPointer(pulledPayload).data)
+	for _, other := range []string{"aaa", "zzz"} {
+		for _, state := range []string{"", "unread at first", "fetched before its work"} {
+			t.Run(other+", first fork "+state, func(t *testing.T) {
+				repo, fork, git, forkGit, commit, forkCommit := pulledFork(t, pulledPayload)
+				_, otherGit, otherCommit := newFork(t, repo, other)
+				if state == "fetched before its work" {
+					commit("c.txt", "c")
+					forkGit("pull", "-q", "--ff-only", "origin", "main")
+				}
+				forkCommit("a.bin", text)
+				git("fetch", "-q", fork, "perf")
+				git("merge", "-q", "--squash", "FETCH_HEAD")
+				git("commit", "-qm", "the pull request")
+				otherGit("pull", "-q", "--ff-only", "origin", "main")
+				otherCommit("b.bin", text)
+				if state == "unread at first" {
+					head := filepath.Join(fork, ".git", "HEAD")
+					if err := errors.Join(os.Rename(head, head+"2"), os.Symlink("HEAD2", head)); err != nil {
+						t.Fatal(err)
+					}
+					waitsFor(t, repo, "perf")
+					if err := errors.Join(os.Remove(head), os.Rename(head+"2", head)); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if givesPayload(t, repo, "next", pulledPayload) {
+					t.Fatal("a box gets a payload that a fork only named")
+				}
+			})
+		}
 	}
 }

@@ -61,12 +61,12 @@ func (s lfsSizes) check(ctx context.Context, path, oid string, size int64) error
 		if errors.Is(err, os.ErrNotExist) || err == nil && (!info.Mode().IsRegular() || info.Size() == size) {
 			continue
 		}
-		if err != nil {
-			return err
+		var root *os.Root
+		if err == nil {
+			root, err = os.OpenRoot(filepath.Dir(object))
 		}
-		root, err := os.OpenRoot(filepath.Dir(object))
 		if err != nil {
-			return err
+			return fmt.Errorf("check the size in the Git LFS pointer %q: %w", path, err)
 		}
 		whole := lfsFileMatches(ctx, root, oid, LFSPointer{OID: oid, Size: info.Size()})
 		_ = root.Close()

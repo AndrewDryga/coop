@@ -133,6 +133,22 @@ func TestWrongLFSSizeInEachStore(t *testing.T) {
 	}
 }
 
+// A store that cannot be read stops the pointer, and the reason names the file.
+func TestUnreadableLFSStoreNamesTheFile(t *testing.T) {
+	store := t.TempDir()
+	pointer := lfsTestPointer("a picture")
+	folder := filepath.Join(store, "objects", pointer.OID[:2])
+	if err := os.MkdirAll(filepath.Dir(folder), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(folder, nil, 0o600); err != nil { // no folder, for root too
+		t.Fatal(err)
+	}
+	if err := (lfsSizes{[]string{store}}).check(t.Context(), "art/a.bin", pointer.OID, 1); err == nil || !strings.Contains(err.Error(), `"art/a.bin"`) {
+		t.Fatalf("check = %v", err)
+	}
+}
+
 // Commits that go to the project's branch without a land are checked whole, also a version that a later commit
 // replaces.
 func TestPublishedCommitsWithAWrongLFSSize(t *testing.T) {

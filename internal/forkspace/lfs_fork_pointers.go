@@ -25,12 +25,14 @@ import (
 // forkPointersSuffix ends the name of the record of what co:op has read in fork <name>.
 const forkPointersSuffix = ".pointers.json"
 
-// forkPointersLimit bounds the record: forkStartsKept commits and forkSeenKept more fit in it.
+// forkPointersLimit bounds the record. All that the constants below keep fits in it.
 const forkPointersLimit = 512 << 10
 
 const (
 	forkStartsKept = 2000
+	forkCloneKept  = 2000
 	forkSeenKept   = 500
+	forkFetched    = 500
 )
 
 type forkPointers struct {
@@ -38,10 +40,16 @@ type forkPointers struct {
 	Start []string `json:"start,omitempty"`
 	// Untrusted says that co:op read Start later, in a fork that has no such record. It proves nothing then.
 	Untrusted bool `json:"untrusted,omitempty"`
+	// Clone is what else the clone came with: tags, and co:op's review branches. The fork did not write them, so
+	// their pointers need no look, but they prove nothing: a review branch holds another fork's commits.
+	Clone []string `json:"clone"`
+	// Fetched is the project's commits that the fork got later. A local branch of the project had each when co:op
+	// first saw it here, so they prove what the project's history does, for the looks after that one.
+	Fetched []string `json:"fetched,omitempty"`
 	// Seen is commits whose pointers need no other look: the fork's own at earlier looks, and the project's
 	// that a rebase puts it on.
 	Seen []string `json:"seen,omitempty"`
-	// Tips is a digest of the fork's branches at the last look. While they stay, there is nothing to read.
+	// Tips is a digest of forkTips at the last look. While they stay, there is nothing to read.
 	Tips string `json:"tips,omitempty"`
 }
 
@@ -54,7 +62,7 @@ func readForkPointers(repo, name string) (record forkPointers, found bool, err e
 	if err == nil {
 		err = json.Unmarshal(data, &record)
 	}
-	if err == nil && slices.ContainsFunc(slices.Concat(record.Start, record.Seen), func(commit string) bool { return !ValidObjectID(commit) }) {
+	if err == nil && slices.ContainsFunc(slices.Concat(record.Start, record.Clone, record.Fetched, record.Seen), func(commit string) bool { return !ValidObjectID(commit) }) {
 		err = errors.New("invalid commit")
 	}
 	if err != nil {
@@ -69,10 +77,22 @@ func startForkPointers(ctx context.Context, repo, name, ws string) error {
 	if err != nil {
 		return err
 	}
+	others := []string{"for-each-ref", "--format=%(objectname)", "--sort=-creatordate"}
 	if head, err := gitOutputContext(ctx, ws, "rev-parse", "--verify", "--quiet", "HEAD^{commit}"); err == nil {
 		start = distinct(append([]string{head}, start...))
+		others = append(others, "--no-merged="+head)
 	}
-	return writeMergeRecord(repo, name+forkPointersSuffix, forkPointers{Start: start})
+	refs, err := gitOutputContext(ctx, ws, others...)
+	if err != nil {
+		return err
+	}
+	clone := newTo(start, strings.Fields(refs))
+	return writeMergeRecord(repo, name+forkPointersSuffix, forkPointers{Start: start, Clone: clone[:min(len(clone), forkCloneKept)]})
+}
+
+// newTo is the objects that are not in seen, never nil.
+func newTo(seen, objects []string) []string {
+	return append([]string{}, distinct(slices.Concat(seen, objects))[len(distinct(seen)):]...)
 }
 
 // cloneStart is the last commits of the project's branches in a clone, without the branch except.
@@ -167,17 +187,40 @@ func recordForkPointers(ctx context.Context, repository string) (unreadable unre
 	if unread != nil {
 		return nil, unread
 	}
-	for _, fork := range forks {
-		err := readForkCommits(ctx, repository, fork[0], fork[1], "")
-		var broken unreadFork
-		if errors.As(err, &broken) {
-			unreadable = append(unreadable, broken)
-		} else if err != nil {
-			return nil, err
+	// What a fork fetched can be another fork's work, so that fork's own commits come first. While one is unread,
+	// every payload waits anyway, and the forks that fetched wait with it.
+	proven := map[string]bool{}
+	for _, fetched := range []fetchedUse{fetchedLater, fetchedProves} {
+		var later [][2]string
+		for _, fork := range forks {
+			err := readForkCommits(ctx, repository, fork[0], fork[1], "", fetched, proven)
+			var broken unreadFork
+			if errors.As(err, &broken) {
+				unreadable = append(unreadable, broken)
+			} else if errors.Is(err, errForkFetched) {
+				later = append(later, fork)
+			} else if err != nil {
+				return nil, err
+			}
 		}
+		if len(unreadable) > 0 {
+			break
+		}
+		forks = later
 	}
 	return unreadable, nil
 }
+
+// fetchedUse says what a look does in a fork that has new commits of the project.
+type fetchedUse int
+
+const (
+	fetchedLater  fetchedUse = iota // nothing, and return errForkFetched
+	fetchedProves                   // take them for proof
+	fetchedNoProof
+)
+
+var errForkFetched = errors.New("the fork has new commits of the project")
 
 // provenBefore is the only history of the project that can prove a payload while some forks are unread, for
 // listAbsentLFS: what the project had before each of them. A later commit can be such a fork's, pulled.
@@ -211,7 +254,15 @@ func RecordForkPointers(ctx context.Context, repo, name, onto string) error {
 	if !mayHoldLFS(repo) {
 		return nil
 	}
-	return readForkCommits(ctx, repo, repo, name, onto)
+	err := readForkCommits(ctx, repo, repo, name, onto, fetchedLater, map[string]bool{})
+	if errors.Is(err, errForkFetched) {
+		if _, err := recordForkPointers(ctx, repo); err != nil {
+			return err
+		}
+		// Only an unread fork has kept that from reading this one.
+		err = readForkCommits(ctx, repo, repo, name, onto, fetchedNoProof, map[string]bool{})
+	}
+	return err
 }
 
 // mayHoldLFS reports whether the project has a payload to give. Most have none, and then no fork is read.
@@ -268,10 +319,11 @@ func projectFolders(repository string) []string {
 }
 
 // readForkCommits puts on record the pointers in fork name's new commits whose payloads the fork does not
-// have. Only the project's commits from before the fork's first box can prove that such a payload is the
+// have. Only the project's commits that are older than the fork's can prove that such a payload is the
 // project's own file (listAbsentLFS): a newer one may be the fork's, pulled or squashed. The error is an
-// unreadFork for everything that a box can cause.
-func readForkCommits(ctx context.Context, repository, folder, name, onto string) error {
+// unreadFork for everything that a box can cause, or errForkFetched. proven is the payloads that got a proof from
+// the forks read just before.
+func readForkCommits(ctx context.Context, repository, folder, name, onto string, use fetchedUse, proven map[string]bool) error {
 	ws := Workspace(folder, name)
 	unread := func(err error) error {
 		if ctx.Err() != nil {
@@ -282,19 +334,25 @@ func readForkCommits(ctx context.Context, repository, folder, name, onto string)
 		}
 		return unreadFork{folder, name, err}
 	}
-	if !holdsRepository(ws) {
-		return ctx.Err()
+	record, found, err := readForkPointers(folder, name)
+	if err != nil {
+		return unread(err)
 	}
-	tips, look, err := forkTips(ctx, ws)
+	if !holdsRepository(ws) {
+		if found {
+			return unread(errors.New("its folder has no .git"))
+		}
+		return ctx.Err() // no fork of co:op's
+	}
+	refs, tips, look, err := forkTips(ctx, ws)
 	if err != nil {
 		return unread(err)
 	}
 	if len(tips) == 0 {
-		return nil // no commit
-	}
-	record, found, err := readForkPointers(folder, name)
-	if err != nil {
-		return unread(err)
+		if len(record.Start) > 0 {
+			return unread(errors.New("its repository lost all commits"))
+		}
+		return nil // no commit yet
 	}
 	if found && record.Tips == look && (onto == "" || slices.Contains(record.Seen, onto)) {
 		return nil
@@ -311,11 +369,33 @@ func readForkCommits(ctx context.Context, repository, folder, name, onto string)
 	if err != nil {
 		bases = nil // an unreadable record proves nothing
 	}
-	var known []string
-	if !record.Untrusted {
-		known = record.Start
+	shown := forkLook{ws: ws, bases: bases, known: record.Fetched}
+	seen := slices.Concat(bases, record.Clone, record.Fetched, record.Seen)
+	if found { // else co:op sees the start now, and what the project does not have of it proves nothing
+		seen = append(seen, record.Start...)
 	}
-	if err := listForkPointers(ctx, repository, ws, tips, slices.Concat(record.Start, bases, record.Seen), known, bases); err != nil {
+	if !record.Untrusted {
+		shown.known = append(slices.Clone(record.Start), record.Fetched...)
+	}
+	fetched, tags, err := fetchedCommits(ctx, repository, name, refs, seen)
+	if err != nil {
+		return unread(err)
+	}
+	if len(fetched) > 0 && use == fetchedLater {
+		return errForkFetched
+	}
+	record.Clone = append(record.Clone, newTo(record.Clone, tags)...)
+	record.Clone = record.Clone[:min(len(record.Clone), forkCloneKept)]
+	if shown.work, err = forkCommits(ctx, ws, tips, fetched, slices.Concat(seen, record.Start, tags), seen); err != nil {
+		return unread(err)
+	}
+	if use == fetchedNoProof {
+		fetched = nil
+		for i := range shown.work {
+			shown.work[i].from = nil
+		}
+	}
+	if err := listForkPointers(ctx, repository, shown, proven); err != nil {
 		return unread(err)
 	}
 	unlock, err := LockStateContext(ctx, folder, withheldLFSLock)
@@ -333,7 +413,9 @@ func readForkCommits(ctx context.Context, repository, folder, name, onto string)
 		record.Seen = append([]string{onto}, record.Seen...)
 	}
 	record.Tips = look
-	record.Seen = distinct(append(slices.Clone(tips), record.Seen...))
+	record.Fetched = distinct(append(fetched, record.Fetched...))
+	record.Fetched = record.Fetched[:min(len(record.Fetched), forkFetched)]
+	record.Seen = newTo(slices.Concat(record.Start, record.Clone, record.Fetched), append(tips, record.Seen...))
 	record.Seen = record.Seen[:min(len(record.Seen), forkSeenKept)]
 	return writeMergeRecord(folder, name+forkPointersSuffix, record)
 }
@@ -349,68 +431,293 @@ func holdsRepository(ws string) bool {
 	return false
 }
 
-// forkTips is the commits of the fork's branches and its checkout, and a digest of them. A repository without
-// a commit has none.
-func forkTips(ctx context.Context, ws string) (tips []string, digest string, err error) {
-	out, err := gitOutputContext(ctx, ws, "show-ref", "--head", "--heads")
+// forkTips is what every ref of the fork and every checkout of its repository names, with HEAD and the branches
+// among the first, and a digest of it. A person can push any of them. A repository without a commit has none. refs
+// is the refs with a name, as object and name.
+func forkTips(ctx context.Context, ws string) (refs [][2]string, tips []string, digest string, err error) {
+	out, err := gitOutputContext(ctx, ws, "show-ref", "--head")
 	var exit *exec.ExitError
 	if errors.As(err, &exit) && exit.ExitCode() == 1 && len(exit.Stderr) == 0 {
-		return nil, "", nil
+		err = nil // no ref
 	}
 	if err != nil {
-		return nil, "", err
+		return nil, nil, "", err
 	}
 	for line := range strings.Lines(out) {
-		if commit, _, _ := strings.Cut(line, " "); ValidObjectID(commit) {
+		if commit, name, _ := strings.Cut(strings.TrimSpace(line), " "); ValidObjectID(commit) {
+			refs = append(refs, [2]string{commit, name})
 			tips = append(tips, commit)
 		}
 	}
-	slices.Sort(tips)
-	tips = slices.Compact(tips)
-	return tips, fmt.Sprintf("%x", sha256.Sum256([]byte(strings.Join(tips, " ")))), nil
+	others, err := worktreeTips(ws)
+	if err != nil {
+		return nil, nil, "", fmt.Errorf("read its linked worktrees: %w", err)
+	}
+	tips = distinct(append(tips, others...))
+	return refs, tips, fmt.Sprintf("%x", sha256.Sum256([]byte(strings.Join(slices.Sorted(slices.Values(tips)), " ")))), nil
 }
 
-// listForkPointers reads the pointers that the commits of tips add to those of seen. known and bases are the
-// project's commits that the fork started from and was put on.
-func listForkPointers(ctx context.Context, repository, ws string, tips, seen, known, bases []string) error {
-	var revisions strings.Builder
-	for _, commit := range tips {
-		revisions.WriteString(commit + "\n")
+// worktreeFilesLimit bounds what a box can make co:op read in worktreeTips.
+const worktreeFilesLimit = 10_000
+
+// worktreeTips is what the linked worktrees of the repository at ws name on their own: a detached HEAD, and refs
+// such as refs/worktree and refs/bisect. The trusted Git view leaves them out.
+func worktreeTips(ws string) ([]string, error) {
+	_, common, err := gitDirsOf(ws)
+	if err != nil {
+		return nil, err
 	}
-	for _, commit := range distinct(seen) {
-		revisions.WriteString("^" + commit + "\n")
+	store, err := safefile.OpenRoot(common)
+	if err != nil {
+		return nil, err
 	}
+	defer store.Close()
+	var tips []string
+	files := 0
+	read := func(path string) error {
+		if files++; files > worktreeFilesLimit {
+			return errors.New("too many files")
+		}
+		data, err := safefile.ReadRegular(store, path, 4096)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		text := strings.TrimSpace(string(data))
+		if target, symbolic := strings.CutPrefix(text, "ref:"); symbolic && strings.HasPrefix(strings.TrimSpace(target), "refs/") {
+			return nil // that ref is read itself
+		}
+		text = strings.ToLower(text) // Git reads both
+		if !ValidObjectID(text) {
+			return fmt.Errorf("%q names no commit", path)
+		}
+		tips = append(tips, text)
+		return nil
+	}
+	list := func(path string) ([]os.DirEntry, error) {
+		folder, err := safefile.OpenDir(store, path)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		defer folder.Close()
+		return folder.ReadDir(-1)
+	}
+	var refs func(folder string) error
+	refs = func(folder string) error {
+		entries, err := list(folder)
+		for _, entry := range entries {
+			path := filepath.Join(folder, entry.Name())
+			switch {
+			case strings.HasPrefix(entry.Name(), ".") || strings.HasSuffix(entry.Name(), ".lock"):
+				// Git takes neither for a ref.
+			case entry.IsDir():
+				err = errors.Join(err, refs(path))
+			default:
+				err = errors.Join(err, read(path))
+			}
+		}
+		return err
+	}
+	trees, err := list("worktrees")
+	for _, tree := range trees {
+		if tree.IsDir() {
+			folder := filepath.Join("worktrees", tree.Name())
+			err = errors.Join(err, read(filepath.Join(folder, "HEAD")), refs(filepath.Join(folder, "refs")))
+		}
+	}
+	return tips, err
+}
+
+// fetchedCommits is the new commits that the fork shows as fetched from the project and that a local branch of the
+// project has, and the new tags that both have. The fork's own work can be in such a branch too, by a pull. It is
+// then on other refs of the fork, so only a remote-tracking branch with the name of a project branch or such a tag
+// counts. A box can write those refs itself, but the project gets its commit only later, and then it is seen.
+func fetchedCommits(ctx context.Context, repository, fork string, refs [][2]string, seen []string) (commits, tags []string, err error) {
+	old := map[string]bool{}
+	for _, commit := range seen {
+		old[commit] = true
+	}
+	candidates := map[string]string{} // project ref -> object in the fork
+	for _, ref := range refs {
+		object, name := ref[0], ref[1]
+		if old[object] {
+			continue
+		}
+		if remote, ok := strings.CutPrefix(name, "refs/remotes/"); ok {
+			// The fork's own branch gets there by a push.
+			if _, branch, _ := strings.Cut(remote, "/"); branch != fork && !strings.HasPrefix(branch, "review/") {
+				candidates["refs/heads/"+branch] = object
+			}
+		} else if strings.HasPrefix(name, "refs/tags/") {
+			candidates[name] = object
+		}
+	}
+	if len(candidates) == 0 {
+		return nil, nil, nil
+	}
+	out, err := gitOutputContext(ctx, repository, "for-each-ref", "--format=%(refname) %(objectname) %(*objectname)", "refs/heads", "refs/tags")
+	if err != nil {
+		return nil, nil, err
+	}
+	var branches []string
+	for line := range strings.Lines(out) {
+		fields := strings.Fields(line)
+		if strings.HasPrefix(fields[0], "refs/heads/") && !strings.HasPrefix(fields[0], "refs/heads/review/") {
+			branches = append(branches, "^"+fields[1])
+		}
+		object := candidates[fields[0]]
+		if object == "" {
+			continue
+		}
+		if strings.HasPrefix(fields[0], "refs/tags/") {
+			if object != fields[1] {
+				continue
+			}
+			tags = append(tags, object)
+			object = fields[len(fields)-1]
+		}
+		if !old[object] {
+			commits = append(commits, object)
+		}
+	}
+	if commits, err = existingCommits(ctx, repository, commits); err != nil || len(commits) == 0 {
+		return nil, tags, err
+	}
+	missing, err := revList(ctx, repository, append(slices.Clone(commits), branches...))
+	if err != nil {
+		return nil, nil, err
+	}
+	return slices.DeleteFunc(commits, func(commit string) bool { return slices.Contains(missing, commit) }), tags, nil
+}
+
+// revList is the lines of git rev-list for the revisions, of which some can be missing.
+func revList(ctx context.Context, repository string, revisions []string, options ...string) ([]string, error) {
 	ctx, cancel := context.WithTimeout(ctx, PayloadTimeLimit)
 	defer cancel()
-	stores, err := openForkLFSStores(ws)
+	list, err := GitCommand(ctx, repository, slices.Concat([]string{"rev-list", "--ignore-missing"}, options, []string{"--stdin"})...)
+	if err != nil {
+		return nil, err
+	}
+	list.Stdin = strings.NewReader(strings.Join(revisions, "\n") + "\n")
+	out, err := list.Output()
+	if err != nil {
+		return nil, errors.Join(err, ctx.Err())
+	}
+	return strings.Split(strings.TrimSpace(string(out)), "\n"), nil
+}
+
+func without(commits []string) []string {
+	out := make([]string, 0, len(commits))
+	for _, commit := range distinct(commits) {
+		out = append(out, "^"+commit)
+	}
+	return out
+}
+
+// forkWork is commits of a fork that go back to the same commits of the project, from, among those that it fetched.
+type forkWork struct{ commits, from []string }
+
+// forkWorkKept bounds the groups. The commits of further ones have no proof.
+const forkWorkKept = 32
+
+// forkCommits is the fork's own commits, without those of seen. The commits of fetched that no earlier look saw are
+// the ones not in before.
+func forkCommits(ctx context.Context, ws string, tips, fetched, seen, before []string) ([]forkWork, error) {
+	from := map[string][]string{}
+	if len(fetched) > 0 {
+		project, err := revList(ctx, ws, append(slices.Clone(fetched), without(before)...))
+		if err != nil {
+			return nil, err
+		}
+		for _, commit := range project {
+			from[commit] = []string{commit}
+		}
+	}
+	lines, err := revList(ctx, ws, slices.Concat(tips, without(slices.Concat(seen, fetched))), "--topo-order", "--reverse", "--parents")
+	if err != nil {
+		return nil, err
+	}
+	work := []forkWork{{}}
+	groups := map[string]int{"": 0}
+	for _, line := range lines {
+		commits := strings.Fields(line)
+		if len(commits) == 0 {
+			continue
+		}
+		var bases []string
+		for _, parent := range commits[1:] {
+			bases = append(bases, from[parent]...)
+		}
+		slices.Sort(bases)
+		bases = slices.Compact(bases)
+		from[commits[0]] = bases
+		key := strings.Join(bases, " ")
+		group, known := groups[key]
+		if !known && len(work) < forkWorkKept {
+			group = len(work)
+			groups[key] = group
+			work = append(work, forkWork{from: bases})
+		}
+		work[group].commits = append(work[group].commits, commits[0])
+	}
+	return work, nil
+}
+
+// forkLook is what one look at the fork at ws shows. known and bases are the project's commits that the fork started
+// from or fetched before, and was put on.
+type forkLook struct {
+	ws           string
+	work         []forkWork
+	known, bases []string
+}
+
+// listForkPointers reads the pointers that the fork's commits add. proven is that of readForkCommits.
+func listForkPointers(ctx context.Context, repository string, look forkLook, proven map[string]bool) error {
+	ctx, cancel := context.WithTimeout(ctx, PayloadTimeLimit)
+	defer cancel()
+	stores, err := openForkLFSStores(look.ws)
 	if err != nil {
 		stores = nil // a box can break its own, and then shows no payload
 	}
 	defer closeLFSStores(stores)
 	absent := map[string]int64{}
-	if err := visitAddedLFSBlobs(ctx, ws, revisions.String(), []string{"--ignore-missing", "--stdin"},
-		func(_ string, data []byte) error {
-			for oid, size := range lfsPayloads(data) {
-				if oid == emptyLFSPayload {
-					continue
-				}
-				if _, held := lfsStoreWith(ctx, stores, LFSPointer{OID: oid, Size: size}); size < 0 || !held {
-					absent[oid] = size
-				}
-			}
-			return ctx.Err()
-		}); err != nil || len(absent) == 0 {
-		return err
-	}
+	proof := map[string][]string{} // what every commit that names the payload goes back to
 	fork := map[string]bool{}
-	log, err := GitCommand(ctx, ws, "log", "-z", "--format=%H", "--ignore-missing", "--stdin", "--")
-	if err != nil {
-		return err
+	for _, work := range look.work {
+		if len(work.commits) == 0 {
+			continue // Git would show HEAD
+		}
+		for _, commit := range work.commits {
+			fork[commit] = true
+		}
+		if err := visitAddedLFSBlobs(ctx, look.ws, strings.Join(work.commits, "\n")+"\n", []string{"--no-walk=unsorted", "--stdin"},
+			func(_ string, data []byte) error {
+				for oid, size := range lfsPayloads(data) {
+					if oid == emptyLFSPayload {
+						continue
+					}
+					if _, held := lfsStoreWith(ctx, stores, LFSPointer{OID: oid, Size: size}); size < 0 || !held {
+						if _, again := absent[oid]; !again {
+							proof[oid] = work.from
+						}
+						proof[oid] = slices.DeleteFunc(slices.Clone(proof[oid]), func(commit string) bool { return !slices.Contains(work.from, commit) })
+						absent[oid] = size
+					}
+				}
+				return ctx.Err()
+			}); err != nil {
+			return err
+		}
 	}
-	log.Stdin = strings.NewReader(revisions.String())
-	if err := VisitGitRecords(log, func(commit string) error { fork[commit] = true; return nil }); err != nil {
-		return errors.Join(err, ctx.Err())
+	if len(absent) == 0 {
+		return nil
 	}
+	known, bases := look.known, look.bases
 	own := slices.Clone(bases)
 	if len(known) > 0 {
 		own = append(own, known[0])
@@ -440,7 +747,35 @@ func listForkPointers(ctx context.Context, repository, ws string, tips, seen, kn
 				record.unlanded[oid] = true
 			}
 		}
-		return listAbsentLFS(ctx, repository, record.withheld, nil, absent, fork, [][]string{own, known})
+		groups := map[string]map[string]int64{}
+		for oid, size := range absent {
+			key := strings.Join(proof[oid], " ")
+			if groups[key] == nil {
+				groups[key] = map[string]int64{}
+			}
+			groups[key][oid] = size
+		}
+		for from, group := range groups {
+			found := map[string][]string{}
+			if err := listAbsentLFS(ctx, repository, found, nil, group, fork, [][]string{own, slices.Concat(known, strings.Fields(from))}); err != nil {
+				return err
+			}
+			for oid, commits := range found {
+				earlier, listed := record.withheld[oid]
+				switch {
+				case !listed:
+					record.withheld[oid] = commits
+					proven[oid] = len(commits) > 0
+				case len(commits) == 0 && proven[oid]:
+					// The commit that proved it for the other fork can be this fork's, pulled.
+					record.withheld[oid] = nil
+				default:
+					// As listAbsentLFS does for one that is on the list.
+					record.withheld[oid] = slices.DeleteFunc(slices.Clone(earlier), func(commit string) bool { return fork[commit] })
+				}
+			}
+		}
+		return nil
 	})
 }
 
