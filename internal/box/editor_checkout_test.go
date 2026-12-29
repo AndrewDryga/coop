@@ -281,13 +281,36 @@ func TestEditorLiveSaves(t *testing.T) {
 	g := stop()
 	defer g.Close()
 	assertSource(t, host, "source", "final")
-	// Task completion waits for Git publication. The same pending request
-	// must not trigger a checkpoint after every message either.
+	// Both folders hold the same file, so the commit lands. What the
+	// person staged is theirs and stays staged.
 	requests := g.draft.edits.stage.Name()
 	putHostFile(t, requests, sessionTasksFile, `[{"task":"first"}]`, 0600)
-	var held *EditorGitHeld
-	if err := g.PublishSession(ctx); !errors.As(err, &held) || held.Path != "source" || !held.TasksPending {
-		t.Fatalf("expected a saved working file with Git changes held, got %v", err)
+	closed := 0
+	publish := func(g *GateCheckout) {
+		t.Helper()
+		if err := g.PublishSession(WithSessionCompletions(ctx, func(string, string, []string, json.RawMessage) error {
+			closed++
+			return nil
+		})); err != nil {
+			t.Fatal(err)
+		}
+	}
+	publish(g)
+	if closed != 1 {
+		t.Fatal("the commit landed without closing its task")
+	}
+	check := func(committed, staged, saved string) {
+		t.Helper()
+		for ref, want := range map[string]string{"HEAD:source": committed, ":source": staged, ":src/draft": "staged"} {
+			if got := localFixtureGit(t, host, "show", ref); got != want {
+				t.Fatalf("%s is %q in the project, want %q", ref, got, want)
+			}
+		}
+		assertSource(t, host, "source", saved)
+	}
+	check("polished", "my draft", "final")
+	if got := localFixtureGit(t, host, "rev-parse", "HEAD~1"); got != head {
+		t.Fatalf("published on %s, want %s", got, head)
 	}
 	if err := g.Close(); err != nil {
 		t.Fatal(err)
@@ -299,29 +322,110 @@ func TestEditorLiveSaves(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { stop().Close() }()
 	putHostFile(t, host, "source", "local after reconnect", 0644)
 	await(work, "local after reconnect")
 	putHostFile(t, work, "source", "another turn", 0644)
 	await(host, "another turn")
 	assertSource(t, work, log, "")
-	if localFixtureGit(t, host, "show", ":source") != "my draft" || localFixtureGit(t, host, "rev-parse", "HEAD") != head {
-		t.Fatal("live save changed the host index or branch")
-	}
-	if localFixtureGit(t, work, "show", "HEAD:source") != "polished" {
-		t.Fatal("lost the private commit")
-	}
+	check("polished", "my draft", "another turn")
 	if e.CheckpointDue(ctx) {
-		t.Fatal("an ordinary save would restart the adapter for the same held commit")
+		t.Fatal("an ordinary save would restart the adapter")
 	}
-	putHostFile(t, requests, sessionTasksFile, `[{"task":"first"},{"task":"next"}]`, 0600)
-	if !e.CheckpointDue(ctx) {
-		t.Fatal("missed a new task request")
-	}
-	putHostFile(t, requests, sessionTasksFile, `[{"task":"first"}]`, 0600)
+	draftBlob := localFixtureGit(t, host, "rev-parse", ":source")
+	// Once the person unstages the file, their index follows its commits again.
 	localFixtureGit(t, host, "restore", "--staged", "--", "source")
+	localFixtureGit(t, work, "commit", "-qm", "another turn", "--only", "source")
 	if !e.CheckpointDue(ctx) {
-		t.Fatal("did not reconsider the update after the host index changed")
+		t.Fatal("missed a new commit")
+	}
+	g = stop()
+	defer g.Close()
+	// Staging the file again at the last moment stops this update. The next
+	// one takes that into account.
+	hostFilePublishStep = func(step string, _ *os.File, _ string) error {
+		if step == "session-prepared" {
+			localFixtureGit(t, host, "update-index", "--cacheinfo", "100644,"+draftBlob+",source")
+		}
+		return nil
+	}
+	defer func() { hostFilePublishStep = nil }()
+	if err := g.PublishSession(ctx); err == nil {
+		t.Fatal("published over new staging")
+	}
+	check("polished", "my draft", "another turn")
+	hostFilePublishStep = nil
+	publish(g)
+	check("another turn", "my draft", "another turn")
+}
+
+// A conflict on the file is not a shared edit: the commit still waits.
+func TestEditorHoldsACommitOfAConflictingFile(t *testing.T) {
+	for _, staged := range []bool{false, true} {
+		cfg, rt, spec := editorFixture(t)
+		ctx, host := t.Context(), spec.Repo
+		e, err := OpenEditorCheckout(cfg, rt, spec, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		work := e.Workspace()
+		putHostFile(t, work, "source", "agent", 0644)
+		localFixtureGit(t, work, "commit", "-qm", "agent", "--only", "source")
+		g, err := e.Stop(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer g.Close()
+		// The writers have stopped, so no save carries this one across.
+		putHostFile(t, host, "source", "person", 0644)
+		if staged {
+			localFixtureGit(t, host, "add", "source")
+		}
+		head, index := localFixtureGit(t, host, "rev-parse", "HEAD"), localFixtureGit(t, host, "ls-files", "-s")
+		if err := g.PublishSession(ctx); err == nil {
+			t.Fatal("published over the person's own version")
+		}
+		assertSource(t, host, "source", "person")
+		assertSource(t, work, "source", "agent")
+		if localFixtureGit(t, host, "rev-parse", "HEAD") != head || localFixtureGit(t, host, "ls-files", "-s") != index {
+			t.Fatal("a held commit changed the project's Git")
+		}
+	}
+}
+
+// Work the project had before the session, staged, unstaged or untracked, is
+// in both folders too. A commit of such a file lands and leaves the rest.
+func TestEditorCommitsAFileThePersonAlreadyChanged(t *testing.T) {
+	cfg, rt, spec := editorFixture(t)
+	ctx, host := t.Context(), spec.Repo // src/draft is staged and edited
+	putHostFile(t, host, "source", "dirty", 0644)
+	putHostFile(t, host, "untracked", "new", 0644)
+	putHostFile(t, host, "added", "added", 0644)
+	localFixtureGit(t, host, "add", "added")
+	if err := os.Remove(filepath.Join(host, "src/gone")); err != nil {
+		t.Fatal(err)
+	}
+	e, err := OpenEditorCheckout(cfg, rt, spec, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	work := e.Workspace()
+	localFixtureGit(t, work, "add", "-A", "source", "untracked", "added", "src")
+	localFixtureGit(t, work, "commit", "-qm", "all of it")
+	g, err := e.Stop(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer g.Close()
+	if err := g.PublishSession(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for ref, want := range map[string]string{"HEAD:source": "dirty", ":source": "dirty", "HEAD:untracked": "new", ":untracked": "new", "HEAD:added": "added", ":added": "added", "HEAD:src/draft": "unstaged", ":src/draft": "staged"} {
+		if got := localFixtureGit(t, host, "show", ref); got != want {
+			t.Fatalf("%s is %q, want %q", ref, got, want)
+		}
+	}
+	if got := localFixtureGit(t, host, "status", "--porcelain"); got != "MM src/draft" {
+		t.Fatalf("the project has other changes: %q", got)
 	}
 }
 
@@ -481,6 +585,17 @@ func TestEditorCommitsCaseOnlyRename(t *testing.T) {
 				stop()
 			}
 			defer func() { g.Close() }()
+			if edits := g.draft.edits; !live && foldsCase(filepath.Join(host, "source")) {
+				// A rename can meet a scan that read the old name first.
+				putHostFile(t, host, "New", "new", 0644)
+				for _, name := range []string{"new", "New"} {
+					file, ok := readWorkingSource(edits.roots[1], name, false)
+					if !ok {
+						t.Fatal("cannot read the new file")
+					}
+					edits.Common[name] = workingVersion(file)
+				}
+			}
 			if err := g.PublishSession(ctx); err != nil {
 				t.Fatal(err)
 			}

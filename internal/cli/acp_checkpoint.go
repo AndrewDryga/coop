@@ -431,14 +431,11 @@ func editorCheckpointNotice(key string, err error) string {
 	}
 	var held *box.EditorGitHeld
 	if errors.As(err, &held) {
-		detail := fmt.Sprintf("“%s” is up to date in your project. Your staging area is unchanged. Review the file before committing.", ui.SafeInline(held.Path))
+		detail := fmt.Sprintf("Your last commit left out a part of your edit to “%s”, and the agent's commit has all of it. Commit the rest, or ask the agent to leave it out. The agent's commits follow after its next reply.", ui.SafeInline(held.Path))
 		if held.TasksPending {
 			detail += " Task completion is still pending."
 		}
-		return acpctl.ProblemText(acpctl.Problem{
-			Title:  "Git changes stayed in this session.",
-			Detail: detail,
-		})
+		return acpctl.ProblemText(acpctl.Problem{Title: "Git changes stayed in this session.", Detail: detail})
 	}
 	return acpctl.ProblemText(acpctl.Problem{
 		Title:  "Some changes stayed in this session.",

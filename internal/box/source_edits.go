@@ -249,8 +249,11 @@ type saveRecord struct {
 	// The last version of a file received from the project folder, then the
 	// ones the session's own saves made of it there. See ownersPart.
 	Received map[string][]sourceVersion `json:",omitempty"`
-	Replayed string                     `json:",omitempty"` // see GateCheckout.ReplayedCommit
-	Marked   []string                   `json:",omitempty"` // see GateCheckout.MarkedFiles
+	// Files the person committed without a part of their edit, while the
+	// session's own commit has all of it.
+	LeftOut  map[string]bool `json:",omitempty"`
+	Replayed string          `json:",omitempty"` // see GateCheckout.ReplayedCommit
+	Marked   []string        `json:",omitempty"` // see GateCheckout.MarkedFiles
 	// The last name both checkouts list for a file or folder whose spelling
 	// is no longer the one in Common. See sharedName.
 	Respelled map[string]string `json:",omitempty"`

@@ -457,7 +457,13 @@ func (g *GateCheckout) finishFollow(ctx context.Context) error {
 			for _, name := range []string{key, item.Name} {
 				delete(e.Outside, name)
 				delete(e.Received, name)
+				delete(e.LeftOut, name)
 			}
+		} else if item.Session && e.ownersPart(item) {
+			if e.LeftOut == nil {
+				e.LeftOut = map[string]bool{}
+			}
+			e.LeftOut[item.Name] = true
 		}
 		// A file that was clean when the session started, or whose earlier
 		// edit the person has now committed, is clean at the new base too.

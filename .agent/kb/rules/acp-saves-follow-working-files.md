@@ -15,6 +15,12 @@ later saves visible. Preserve both versions on overlapping edits and
 keep Git publication separate from file sync. Leave each index untouched.
 Unstaging loses the user's selected version when the working file differs.
 
+A commit of a file that also holds the person's work lands when both
+folders hold the same file (`sharedEdit`). An entry the person staged stays
+as it is (`localPath.Owner`, `Selected`); any other entry moves with the
+branch, or the index would show the old version as staged. A real conflict,
+or a protected file, still holds.
+
 Test saves in both directions through the editor's actual executable.
 Check consecutive replies as well as the first save after an idle period.
 Creating files inside an already hidden folder must leave the editor
@@ -42,6 +48,8 @@ A moved project branch does not hold it: see [[boxes-share-one-folder]].
 withheld the agent's next save because the index had changed.
 
 ## Changelog
+
+- 2026-12-28 — A commit of a file the person had staged or edited was held for the whole session, and its task completion with it (owner report). It now lands. `EditorGitHeld` is gone.
 
 - 2026-12-28 — `treeChanges` joins the two names for a loop task's commit (`prepareLocal`) and for a project commit that a session (`planFollow`) or a parked task (`incomingPaths`) follows. Every reader of a tree delta that looks up `Common` must use it.
 

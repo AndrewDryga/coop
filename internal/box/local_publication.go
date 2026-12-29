@@ -76,6 +76,7 @@ type localPath struct {
 	Name, Object, GitMode string
 	Before, After         sourceVersion
 	Review                bool
+	Owner                 bool `json:",omitempty"` // the person staged it: their index entry stays
 	Helpers               []hostHelper
 	Git                   []string `json:",omitempty"` // its names in Git, when Name is not the only one
 	// Set while a parked task follows the project: After joins the task's own
@@ -102,7 +103,10 @@ type localPublication struct {
 	TaskResults  []bool            `json:",omitempty"`
 	// A session can leave partially staged files. Task workers instead
 	// publish the accepted commit's tree as their entire index delta.
-	Staging                   *forkspace.ReviewedIndexUpdate `json:",omitempty"`
+	Staging *forkspace.ReviewedIndexUpdate `json:",omitempty"`
+	// Selected is what the project's index gets of Staging: all but the
+	// files the person staged.
+	Selected                  *forkspace.ReviewedIndexUpdate `json:",omitempty"`
 	Base                      localGitBase
 	Task                      forkspace.ExecutionTaskRef
 	Draft, Tip, Index         string
@@ -226,7 +230,16 @@ func (p localPublication) names() []string {
 	return names
 }
 
+// indexNames are the names whose index entry this update moves.
+func (p localPublication) indexNames() []string {
+	p.Paths = slices.DeleteFunc(slices.Clone(p.Paths), func(f localPath) bool { return f.Owner })
+	return p.names()
+}
+
 func (p localPublication) update() forkspace.ReviewedIndexUpdate {
+	if p.Selected != nil {
+		return *p.Selected
+	}
 	if p.Staging != nil {
 		return *p.Staging
 	}
@@ -473,7 +486,7 @@ func (p localPublication) finish(ctx context.Context, e *sourceEdits) error {
 			return err
 		}
 		for _, item := range p.Paths {
-			if staging[hostsurface.Key(item.Name)] {
+			if staging[hostsurface.Key(item.Name)] != item.Owner {
 				return fmt.Errorf("host staging changed at %q", item.Name)
 			}
 			src, ok := readWorkingSource(e.roots[1], item.Name, item.Review)
@@ -552,7 +565,7 @@ func (p localPublication) finish(ctx context.Context, e *sourceEdits) error {
 			return err
 		}
 		for _, item := range p.Paths {
-			if staged[hostsurface.Key(item.Name)] {
+			if staged[hostsurface.Key(item.Name)] != item.Owner {
 				return fmt.Errorf("host staging changed at %q", item.Name)
 			}
 		}
@@ -628,11 +641,12 @@ func (p localPublication) finish(ctx context.Context, e *sourceEdits) error {
 		}
 	}
 	// A verified decision commit may have the same tree as its parent.
-	if len(p.Paths) == 0 {
+	names := p.indexNames()
+	if len(names) == 0 {
 		p.Phase = "installed"
 		return p.save(e)
 	}
-	applied, err := update.Applied(ctx, host, p.names())
+	applied, err := update.Applied(ctx, host, names)
 	if err != nil {
 		return err
 	}

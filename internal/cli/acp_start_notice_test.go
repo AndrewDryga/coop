@@ -31,7 +31,7 @@ func TestEditorCheckpointNotice(t *testing.T) {
 	}
 	text := editorCheckpointNotice(key, fmt.Errorf("publish: %w", &box.EditorGitHeld{Path: "README.md"}))
 	threadtext.Check(t, text)
-	if !strings.Contains(text, acpctl.MarkdownText("README.md")) || !strings.Contains(text, "staging area is unchanged") || strings.Contains(text, key) || strings.Contains(text, "pending") {
+	if !strings.Contains(text, acpctl.MarkdownText("README.md")) || !strings.Contains(text, "Commit the rest") || strings.Contains(text, key) || strings.Contains(text, "pending") {
 		t.Fatal(text)
 	}
 	text = editorCheckpointNotice(key, &box.EditorGitHeld{Path: "README.md", TasksPending: true})

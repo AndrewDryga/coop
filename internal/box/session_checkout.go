@@ -358,9 +358,11 @@ func (g *GateCheckout) PublishSession(ctx context.Context) (err error) {
 		}
 		var held *EditorGitHeld
 		if errors.As(err, &held) {
-			held.TasksPending = len(p.TaskRequests) != 0
+			// Stay quiet until the session or the project changes.
+			requests, _ := e.sessionTasks()
+			held.TasksPending = len(requests) != 0
 			version, _ := e.editorVersion(ctx)
-			d.record.EditorHold = e.holdVersion(ctx, version, p.TaskRequests)
+			d.record.EditorHold = e.holdVersion(ctx, version, requests)
 			if saveErr := d.write(); saveErr != nil {
 				return saveErr
 			}
@@ -377,5 +379,13 @@ func (g *GateCheckout) PublishSession(ctx context.Context) (err error) {
 	if p.Request != "" {
 		return g.requestSessionApproval(ctx, p)
 	}
-	return p.finishSession(ctx, e)
+	err = p.finishSession(ctx, e)
+	if err != nil {
+		// Nothing reached the project yet. Plan anew next time instead of
+		// repeating a plan that the project no longer fits.
+		if now, readErr := e.readPublication(); readErr == nil && now.Phase == "prepared" && now.Attempted == 0 {
+			return errors.Join(err, os.Remove(filepath.Join(e.stage.Name(), localJournal)))
+		}
+	}
+	return err
 }

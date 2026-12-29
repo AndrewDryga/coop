@@ -234,11 +234,11 @@ func (a *app) finishEditor(cleanup error, reload bool) (key string, err error) {
 	var held *box.EditorGitHeld
 	var moved *box.SessionFollowHeld
 	switch {
+	case errors.As(err, &held):
+		ui.Note("%s. Commit the rest of the file and the session's commits follow", ui.SafeInline(held.Error()))
+		return key, nil
 	case errors.As(err, &moved):
 		ui.Note("%s. Rebase the session's commits with coop shell --resume-checkout %s", ui.SafeInline(moved.Error()), key)
-		return key, nil
-	case errors.As(err, &held):
-		ui.Note("%s. Reopen with coop shell --resume-checkout %s", ui.SafeInline(held.Error()), key)
 		return key, nil
 	case errors.Is(err, box.ErrSessionApproval):
 		ui.Note("%s. After your decision, reopen with coop shell --resume-checkout %s", box.ErrSessionApproval, key)

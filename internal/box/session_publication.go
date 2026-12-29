@@ -22,24 +22,27 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// EditorGitHeld means the working file is already in the project, but
-// applying the session's Git changes would also claim the owner's work.
+// EditorGitHeld means the working file is already in the project, but the
+// session's commit also has lines the person left out of theirs.
 type EditorGitHeld struct {
 	Path         string
 	TasksPending bool
 }
 
 func (err *EditorGitHeld) Error() string {
-	msg := fmt.Sprintf("%q is up to date in the project. Git changes stayed in the editor session", err.Path)
+	msg := fmt.Sprintf("%q is up to date in the project, but your commit left out a part of your edit. Git changes stayed in the editor session", err.Path)
 	if err.TasksPending {
 		msg += ". Task completion is still pending"
 	}
 	return msg
 }
 
-func (e *sourceEdits) preserveGit(name string, reason error) error {
+// sharedEdit allows a commit of a file that also holds the person's own
+// uncommitted work. It is safe when both working copies are the same file:
+// publication then writes nothing, and what the person staged stays staged.
+func (e *sourceEdits) sharedEdit(name string, reason error) error {
 	common := e.Common[name]
-	if !e.editor || len(e.conflicts) != 0 || common.Sum == "" || !e.authority.allows(name) {
+	if !e.editor || len(e.conflicts) != 0 || !e.authority.allows(name) {
 		return reason
 	}
 	for _, root := range e.roots {
@@ -48,7 +51,10 @@ func (e *sourceEdits) preserveGit(name string, reason error) error {
 			return reason
 		}
 	}
-	return &EditorGitHeld{Path: name}
+	if e.LeftOut[name] {
+		return &EditorGitHeld{Path: name}
+	}
+	return nil
 }
 
 // A session has three independent results: its commits, its staging
@@ -75,7 +81,9 @@ func (e *sourceEdits) sessionChanges(ctx context.Context, tip string, update for
 			}
 			shared := e.sharedName(name)
 			if e.Outside[hostsurface.Key(name)] || e.Outside[name] || e.Outside[shared] {
-				return e.preserveGit(shared, fmt.Errorf("preserving an outside change to %q", name))
+				if err := e.sharedEdit(shared, fmt.Errorf("preserving an outside change to %q", name)); err != nil {
+					return err
+				}
 			}
 			if _, seen := names[name]; !seen {
 				old, err := checkoutVersion(ctx, e.roots[0].Name(), fields[2], name, strings.TrimPrefix(fields[0], ":"), &budget, !e.authority.allows(name))
@@ -88,11 +96,12 @@ func (e *sourceEdits) sessionChanges(ctx context.Context, tip string, update for
 					if original.Sum == "" && hardLinked(e.roots[0], shared) {
 						reason = linkedInProject(shared)
 					}
-					if old.Sum != "" {
-						return e.preserveGit(shared, reason)
+					if old.Sum == "" {
+						// Git may record the file's earlier spelling as removed.
+						unborn[name] = reason
+					} else if err := e.sharedEdit(shared, reason); err != nil {
+						return err
 					}
-					// Git may record the file's earlier spelling as removed.
-					unborn[name] = reason
 				}
 				names[name] = old.Sum != ""
 			}
@@ -178,7 +187,9 @@ func (e *sourceEdits) sessionFiles(ctx context.Context, trees []string, names ma
 		for _, name := range group {
 			shared := e.sharedName(name)
 			if reason := unborn[name]; reason != nil && !slices.ContainsFunc(group, func(old string) bool { return names[old] && e.sharedName(old) == shared }) {
-				return nil, e.preserveGit(shared, reason)
+				if err := e.sharedEdit(shared, reason); err != nil {
+					return nil, err
+				}
 			}
 			// Two new spellings of one file have no shared name yet.
 			if e.authority.profile.Fold || e.authority.profile.Normalize {
@@ -286,6 +297,18 @@ func (e *sourceEdits) prepareSession(ctx context.Context, initial, declined stri
 	}
 	p.Tip = private.Head
 	p.Staging = &forkspace.ReviewedIndexUpdate{Before: initial, After: index}
+	staged, err := p.Base.staged(ctx, host)
+	if err != nil {
+		return p, err
+	}
+	// What the person no longer stages, and both folders share, is not an
+	// outside edit any more.
+	for name := range e.Outside {
+		if !staged[hostsurface.Key(name)] && e.sharedEdit(e.sharedName(name), ErrHostFilesChanged) == nil {
+			delete(e.Outside, name)
+			delete(e.Received, name)
+		}
+	}
 	names, err := e.sessionChanges(ctx, p.Tip, *p.Staging)
 	if err != nil {
 		return p, err
@@ -312,7 +335,12 @@ func (e *sourceEdits) prepareSession(ctx context.Context, initial, declined stri
 			if names[name] != nil || e.skipped.covers(name) || e.isStranded(name) {
 				continue
 			}
-			if paths[key] != "" {
+			if at := paths[key]; at != "" {
+				// The watcher saw one file under two names while it was
+				// being renamed.
+				if (e.authority.profile.Fold || e.authority.profile.Normalize) && sameEntry(e.roots[0], at, name) && sameEntry(e.roots[1], at, name) {
+					continue
+				}
 				return p, ErrHostFilesChanged
 			}
 			src, ok := readWorkingSource(e.roots[1], name, review)
@@ -349,17 +377,18 @@ func (e *sourceEdits) prepareSession(ctx context.Context, initial, declined stri
 	if err != nil {
 		return p, err
 	}
-	staged, err := p.Base.staged(ctx, host)
-	if err != nil {
-		return p, err
-	}
+	var owners []string
 	for _, name := range slices.Sorted(maps.Keys(names)) {
 		review := !e.authority.allows(name) || !now.allows(name)
 		if !e.authority.eligible(name, review) || !now.eligible(name, review) || hasNestedStore(e.roots[0], name) || hasNestedStore(e.roots[1], name) {
 			return p, fmt.Errorf("kept %q for session review", name)
 		}
-		if staged[hostsurface.Key(name)] {
-			return p, e.preserveGit(name, fmt.Errorf("kept %q for session review", name))
+		owner := staged[hostsurface.Key(name)]
+		if owner {
+			if err := e.sharedEdit(name, fmt.Errorf("kept %q for session review", name)); err != nil {
+				return p, err
+			}
+			owners = append(owners, names[name]...)
 		}
 		live, ok := readWorkingSource(e.roots[0], name, review)
 		src, found := readWorkingSource(e.roots[1], name, review)
@@ -370,7 +399,7 @@ func (e *sourceEdits) prepareSession(ctx context.Context, initial, declined stri
 		if !ok || !found || !live.matches(common.Sum, common.Mode) {
 			return p, fmt.Errorf("%w at %q", ErrHostFilesChanged, name)
 		}
-		item := localPath{Name: name, Review: review, Before: common, After: sourceVersion{src.sha256, src.mode}}
+		item := localPath{Name: name, Owner: owner, Review: review, Before: common, After: sourceVersion{src.sha256, src.mode}}
 		if spelled := names[name]; len(spelled) != 1 || spelled[0] != name {
 			item.Git = spelled
 		}
@@ -382,8 +411,17 @@ func (e *sourceEdits) prepareSession(ctx context.Context, initial, declined stri
 			return p, err
 		}
 	}
+	trees := []string{p.Tip, initial, index}
+	if len(owners) != 0 {
+		tree, err := treeWithout(ctx, draft, initial, index, owners)
+		if err != nil {
+			return p, err
+		}
+		p.Selected = &forkspace.ReviewedIndexUpdate{Before: initial, After: tree}
+		trees = append(trees, tree)
+	}
 	imported := map[string]bool{p.Base.Head: true}
-	for _, oid := range []string{p.Tip, initial, index} {
+	for _, oid := range trees {
 		if !imported[oid] {
 			if err := forkspace.ImportIsolatedObjects(ctx, draft, host, oid); err != nil {
 				return p, err
@@ -402,7 +440,37 @@ func (e *sourceEdits) prepareSession(ctx context.Context, initial, declined stri
 			return p, ErrDeclinedSession
 		}
 	}
-	return p, p.save(e)
+	if err := p.save(e); err != nil {
+		return p, err
+	}
+	return p, publishStep("session-prepared", nil, "")
+}
+
+// treeWithout is after with the entries before has at names. The update
+// between the two trees then leaves those names alone.
+func treeWithout(ctx context.Context, repo, before, after string, names []string) (string, error) {
+	var gone, rows strings.Builder
+	for _, name := range names {
+		gone.WriteString(gitFile{}.row(name, len(before)))
+	}
+	for batch := range slices.Chunk(names, 64) {
+		out, err := forkspace.ObserveGit(ctx, repo, append([]string{"ls-tree", "-z", before, "--"}, batch...)...)
+		if err != nil {
+			return "", err
+		}
+		for line := range strings.SplitSeq(string(out), "\x00") {
+			entry, name, found := strings.Cut(line, "\t")
+			fields := strings.Fields(entry)
+			if !found {
+				continue
+			}
+			if len(fields) != 3 || fields[1] != "blob" {
+				return "", fmt.Errorf("kept %q for session review", name)
+			}
+			rows.WriteString(gitFile{fields[0], fields[2]}.row(name, len(before)))
+		}
+	}
+	return forkspace.ReplaceTreeEntries(ctx, repo, after, []byte(gone.String()+rows.String()))
 }
 
 // Bind a decline to the proposed update, independent of the random request
