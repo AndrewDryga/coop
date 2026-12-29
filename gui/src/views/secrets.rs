@@ -434,14 +434,14 @@ pub(crate) fn unlist_in_project(program: &Path, dir: &str, name: &str) -> Result
     listed(&out.stdout, "unlisted").map_err(|why| why.unwrap_or_else(|| FAILED.to_string()))
 }
 
-/// coop's answer to a change of the list, done being the field it sets: done, its own sentence for
-/// a refusal, or nothing readable.
 /// Deletes the value of `name` the project uses, for every project on it: `coop __desktop-secrets
 /// drop`, bound to the review that named those projects. The project files keep their entries.
 fn drop_value(program: &Path, dir: &str, name: &str, digest: &str) -> Result<(), String> {
     coop(program, dir, &["__desktop-secrets", "drop", name, digest]).then_some(()).ok_or_else(|| format!("co:op did not delete {name}: its projects changed. Look at the row again."))
 }
 
+/// coop's answer to a change of the list, done being the field it sets: done, its own sentence for
+/// a refusal, or nothing readable.
 fn listed(answer: &[u8], done: &str) -> Result<(), Option<String>> {
     let answer: serde_json::Value = serde_json::from_slice(answer).map_err(|_| None)?;
     match (answer[done].as_bool(), answer["error"].as_str()) {

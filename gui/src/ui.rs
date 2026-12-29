@@ -2957,7 +2957,6 @@ impl Shell {
         self.say(format!("co:op reopened · {detail}"), cx);
     }
 
-    /// Active charts and conversations use their own animation rates.
     /// The window became the active one or stopped being it. A frame reads this too, but a window
     /// that goes behind another app may draw no frame for a long time, and the workers that
     /// poll less often then (`charts::window_active`) kept their front-window pace.
@@ -2967,6 +2966,7 @@ impl Shell {
         cx.notify();
     }
 
+    /// Active charts and conversations use their own animation rates.
     fn frame_interval(&self) -> Duration {
         Duration::from_millis(match (self.focused, self.page) {
             (false, _) => 200,
@@ -2980,8 +2980,6 @@ impl Shell {
         })
     }
 
-    /// Moves the value stored under `key` part of the way to `target` and returns it, so a figure
-    /// that arrives in steps changes smoothly. `speed` is the share of the way covered per second.
     /// Whether the window holds its motion: it is not the active window, or macOS asks to
     /// reduce motion. Every animation drawn from the clock has a still form for it.
     pub fn still(&self, cx: &App) -> bool {
@@ -8895,7 +8893,6 @@ impl Shell {
         }
     }
 
-    /// The drawer with a project's conversation: what was said, and where to write.
     /// The top edge of the bottom drawer, which is dragged to make it taller or shorter.
     fn dock_grip(&self, cx: &mut Context<Self>) -> impl IntoElement {
         div()
@@ -9004,6 +9001,7 @@ impl Shell {
 }
 
 impl Shell {
+    /// The drawer with a project's conversation: what was said, and where to write.
     fn agent_panel(&self, w: &World, window: &mut Window, cx: &mut Context<Self>) -> Option<Div> {
         let project = self.agent_open.clone()?;
         let thread = self.project_threads.get(&project)?.clone();

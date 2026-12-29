@@ -172,7 +172,6 @@ pub fn fetch_or_pull(dir: &str, project: &str, pull: bool) -> Result<String, (St
         .map_err(|(why, all)| (format!("Could not {verb} {project}: {}.", why.trim_end_matches('.')), all))
 }
 
-/// How far each running update's rebase is, by checkout: the commit it replays and how many.
 /// Whether another file now stands where this process's program was when it started.
 pub fn replaced_on_disk() -> bool {
     use std::os::unix::fs::MetadataExt;
@@ -186,6 +185,7 @@ pub fn replaced_on_disk() -> bool {
     started.as_ref().is_some_and(|(path, dev, ino)| file(path) != Some((*dev, *ino)))
 }
 
+/// How far each running update's rebase is, by checkout: the commit it replays and how many.
 static PULL_PROGRESS: Mutex<BTreeMap<String, (usize, usize)>> = Mutex::new(BTreeMap::new());
 
 /// The rebase step of the update running in `dir`, once git reported one.
@@ -1179,8 +1179,6 @@ fn build_projects(parts: &mut Parts, w: &mut World, now: SystemTime, history: bo
     Built { needs, until }
 }
 
-/// What waits for a person in the projects: hand-offs, open questions, forks to review,
-/// approvals and signatures.
 /// Since when a blocked task waits for its answer: the start of its open blocked period, else its
 /// standing's, else when the task last changed.
 fn asked_since(t: &Task) -> Option<SystemTime> {
@@ -1188,6 +1186,8 @@ fn asked_since(t: &Task) -> Option<SystemTime> {
     open.or(t.more.standing.as_ref().and_then(|s| s.since)).or(t.more.changed)
 }
 
+/// What waits for a person in the projects: hand-offs, open questions, forks to review,
+/// approvals and signatures.
 fn project_needs(parts: &Parts) -> Vec<Need> {
     let mut needs = Vec::new();
     for p in &parts.projects {
@@ -5389,8 +5389,6 @@ pub fn editor_name() -> String {
     "your editor".into()
 }
 
-/// Read both streams through one pipe to keep the order in which lines arrived.
-/// Polling a fixed-size tail loses the count as soon as it fills up.
 /// The commands that follow a log now, by process id: `coop fork logs --follow` and a container's
 /// log reader never end by themselves, and outlived the app by days when it quit.
 static FOLLOWERS: Mutex<Vec<u32>> = Mutex::new(Vec::new());
@@ -5404,6 +5402,8 @@ pub fn stop_followers() {
     }
 }
 
+/// Read both streams through one pipe to keep the order in which lines arrived.
+/// Polling a fixed-size tail loses the count as soon as it fills up.
 pub fn follow_log(mut command: Command, tail: &LogTail, limit: usize) {
     let spawn = move || -> std::io::Result<_> {
         let (read, write) = std::io::pipe()?;
@@ -6020,8 +6020,8 @@ fn document(path: &str, v: Value) -> Option<Document> {
     Some(Document { path: path.to_string(), generated, unavailable, preview, apply: Box::new(apply) })
 }
 
-/// Puts documents on their projects' rows in one update, and says which projects' it took.
-/// Puts status documents on their projects' rows in one change. A document with its line is a
+/// Puts status documents on their projects' rows in one change, and says which projects' it
+/// took. A document with its line is a
 /// live read, saved as the project's cache; one without is a replay of that cache.
 fn apply_documents(live: &Live, docs: Vec<(Document, Option<String>)>) -> HashSet<String> {
     // A slower read must not replace a newer one. Do the parsing and project file

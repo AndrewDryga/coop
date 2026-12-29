@@ -3741,6 +3741,8 @@ fn next_page(arrived: usize, total: usize) -> usize {
 }
 
 impl Shell {
+    /// Moves the value stored under `key` part of the way to `target` and returns it, so a figure
+    /// that arrives in steps changes smoothly. `speed` is the share of the way covered per second.
     pub fn ease_at(&self, key: impl Hash, target: f32, speed: f32) -> f32 {
         let mut hasher = DefaultHasher::new();
         key.hash(&mut hasher);
