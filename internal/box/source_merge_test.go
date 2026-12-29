@@ -107,7 +107,7 @@ func TestEditorFollowsCommitBesideUnsavedEdit(t *testing.T) {
 }
 
 func TestEditorMergeRacingSave(t *testing.T) {
-	for _, side := range []string{"editor", "project", "same draft"} {
+	for _, side := range []string{"editor", "project", "between", "same draft"} {
 		t.Run(side, func(t *testing.T) {
 			host, work, stage, git := sourcePair(t)
 			putHostFile(t, host, "shared", "one\ntwo\nthree\n", 0644)
@@ -144,7 +144,7 @@ func TestEditorMergeRacingSave(t *testing.T) {
 				case side == "editor" && steps == 1:
 					last = "THREE2\n"
 					dir, data = work, "one\n"+middle+last
-				case side == "project" && steps == 2:
+				case side == "project" && steps == 2, side == "between" && steps == 1:
 					first = "ONE2\n"
 					dir, data = host, first+middle+"three\n"
 				default:

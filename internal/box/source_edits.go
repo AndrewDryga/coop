@@ -1044,6 +1044,10 @@ func (e *sourceEdits) reconcileAt(ctx context.Context, names []string, observed 
 				}
 				result.Received = append(result.Received, name)
 			}
+			// The editor already carries this project version even if
+			// either side saves again before the return transfer.
+			outside[name] = true
+			received[name] = []sourceVersion{workingVersion(a)}
 			from = merged
 		}
 		if i < last && from.exists && !to.exists && holdsFolder(e.roots[dst], name) {
@@ -1052,7 +1056,16 @@ func (e *sourceEdits) reconcileAt(ctx context.Context, names []string, observed 
 			continue
 		}
 		err := e.transferContent(ctx, dst, name, from, to, from, nil, guest, func(ctx context.Context) bool { return e.matchesGit(ctx, observed) })
-		if errors.Is(err, ErrHostFilesChanged) {
+		if errors.Is(err, ErrHostFilesChanged) || combined && err == errHostFileSuperseded {
+			// The project may save again before or just after the return
+			// swap. Only advance to its earlier edit if the editor still
+			// holds the exact merge that incorporated that edit.
+			if combined && dst == 0 {
+				if file, ok := e.checkEdit(e.roots[1], name); ok && file.matches(from.sha256, from.mode) {
+					e.rememberText(a)
+					next[name] = workingVersion(a)
+				}
+			}
 			result.Conflicts = append(result.Conflicts, name)
 			continue
 		}
@@ -1076,25 +1089,6 @@ func (e *sourceEdits) reconcileAt(ctx context.Context, names []string, observed 
 		// we actually transferred as the base for the next comparison.
 		if err != nil && err != errHostFileSuperseded {
 			return result, keep(err)
-		}
-		if combined {
-			if dst == 0 {
-				// The editor now carries the project's change. If the
-				// project saved again, compare its new save to that
-				// change, never to a merge it may not have seen.
-				outside[name] = true
-				received[name] = []sourceVersion{workingVersion(a)}
-				if err == errHostFileSuperseded {
-					if file, ok := e.checkEdit(e.roots[1], name); ok && file.matches(from.sha256, from.mode) {
-						e.rememberText(a)
-						next[name] = workingVersion(a)
-					}
-				}
-			}
-			if err == errHostFileSuperseded {
-				result.Conflicts = append(result.Conflicts, name)
-				continue
-			}
 		}
 		e.rememberText(from)
 		next[name] = sourceVersion{from.sha256, from.mode}
