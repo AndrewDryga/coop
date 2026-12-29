@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 
 	"github.com/AndrewDryga/coop/internal/config"
@@ -22,10 +23,9 @@ func encodeWireJSON(value any) ([]byte, error) {
 }
 
 type receiptPage struct {
-	poll              workerproto.Poll
-	cursor            string
-	issue             error
-	settlementPending bool
+	poll   workerproto.Poll
+	cursor string
+	issue  error
 }
 
 func (j *journal) nextReceiptPage(base workerproto.Poll, entries []journalEntry) (receiptPage, error) {
@@ -78,20 +78,20 @@ func (j *journal) nextReceiptPage(base workerproto.Poll, entries []journalEntry)
 		remaining -= extra
 		page.poll, page.cursor = appendReceipt(page.poll, entry), entry.CommandID
 	}
-	page.settlementPending = len(page.poll.CommandResults) > 0
-	if !page.settlementPending {
-		// Received receipts may occupy this page while a completed result waits on
-		// the next. Only permanently unsendable custody may yield to activity.
-		for _, entry := range entries {
-			if entry.Result != nil {
-				if _, deliverable := receiptWireSize(base, entry); deliverable {
-					page.settlementPending = true
-					break
-				}
-			}
-		}
-	}
 	return page, nil
+}
+
+// settlementPending reports a result the controller has not been offered yet, on this page or a
+// later one. Activity waits for it. A result that can never be sent, or that the controller was
+// offered and did not take, may be there for good, so it must not hold every session's activity.
+func settlementPending(base workerproto.Poll, entries []journalEntry, untaken map[string]bool) bool {
+	return slices.ContainsFunc(entries, func(entry journalEntry) bool {
+		if entry.Result == nil || untaken[entry.CommandID] {
+			return false
+		}
+		_, deliverable := receiptWireSize(base, entry)
+		return deliverable
+	})
 }
 
 func receiptWireSize(base workerproto.Poll, entry journalEntry) (int, bool) {

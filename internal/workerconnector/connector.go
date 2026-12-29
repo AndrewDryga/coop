@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"sync"
@@ -46,6 +47,7 @@ type Connector struct {
 	transport    Transport
 	workerID     string
 	acknowledged acknowledgedResults
+	untaken      map[string]bool // results an answered poll carried and the controller did not acknowledge
 }
 
 func NewConnector(config ConnectorConfig) (*Connector, error) {
@@ -60,6 +62,7 @@ func NewConnector(config ConnectorConfig) (*Connector, error) {
 	return &Connector{
 		executor: config.Executor, hello: config.Hello, now: config.Now,
 		transport: config.Transport, workerID: hello.ID, acknowledged: make(acknowledgedResults),
+		untaken: map[string]bool{},
 	}, nil
 }
 
@@ -93,7 +96,12 @@ func (c *Connector) pollOnce(ctx context.Context, dispatch func(workerproto.Comm
 		AcknowledgedCommandIDs: []string{}, CommandResults: []workerproto.CommandResult{},
 		EventBatches: []workerproto.EventBatch{},
 	}
-	page, err := c.executor.journal.nextReceiptPage(poll, c.acknowledged.unsent(entries))
+	unsent := c.acknowledged.unsent(entries)
+	maps.DeleteFunc(c.untaken, func(id string, _ bool) bool {
+		return !slices.ContainsFunc(unsent, func(entry journalEntry) bool { return entry.CommandID == id })
+	})
+	settling := settlementPending(poll, unsent, c.untaken)
+	page, err := c.executor.journal.nextReceiptPage(poll, unsent)
 	if err != nil {
 		return err
 	}
@@ -101,7 +109,7 @@ func (c *Connector) pollOnce(ctx context.Context, dispatch func(workerproto.Comm
 	var activityErr error
 	// Never put best-effort narration on the critical path of command
 	// settlement. Its durable cursor makes deferring the read lossless.
-	if !page.settlementPending {
+	if !settling {
 		poll.EventBatches, activityErr = c.executor.collectActivity(ctx, eventBatchBudget(poll))
 	}
 	if !pollFits(poll) {
@@ -124,6 +132,11 @@ func (c *Connector) pollOnce(ctx context.Context, dispatch func(workerproto.Comm
 	}
 	if response.PollRef != pollRef {
 		return errors.New("worker response poll identity does not match")
+	}
+	for _, result := range poll.CommandResults {
+		if !slices.Contains(response.AcknowledgedResultCommandIDs, result.CommandID) {
+			c.untaken[result.CommandID] = true
+		}
 	}
 	// Fairness is not custody authority: a cursor write failure must not prevent
 	// acknowledged receipts from freeing space or discard newly delivered commands.

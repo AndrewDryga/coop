@@ -244,7 +244,9 @@ The traps the code does not make obvious:
   contradicts what it keeps (`reportConflict`) unacknowledged, records the others in the poll and still
   sends the next command. The reason crosses in the `X-Coop-Report-Conflict` response header, never in
   the body, because a worker refuses a response field it does not know. The worker sends that report
-  again on every poll and prints the reason; `fleet serve` prints it too, once per worker and reason
+  again on every poll and prints the reason. A result offered once and not taken (`Connector.untaken`)
+  no longer holds activity back (`settlementPending`); a result nobody has offered yet still does.
+  `fleet serve` prints the reason too, once per worker and reason
   (`Controller.ReportRefused`), because an older worker ignores the header. Later batches of a session
   whose batch was refused in the same poll are skipped, so no acknowledgement passes the conflict.
 - **One command the worker does not know holds nothing else.** `Response.Validate` skips commands; the
@@ -262,6 +264,7 @@ The traps the code does not make obvious:
 
 ## Changelog
 
+- 2026-12-28 — a result the controller refused no longer holds every session's activity.
 - 2026-12-28 — a token refused after a lost answer names the worker that may be left on the controller.
 - 2026-12-28 — an invalid command is answered outside the lanes.
 - 2026-12-28 — a conflicting report stays unacknowledged on its own; its reason moved from a 409 body to a response header.

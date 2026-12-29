@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -146,5 +147,65 @@ func TestARefusedReportIsReportedAndTheCommandsRun(t *testing.T) {
 	}
 	if len(api.requests) != 1 {
 		t.Fatalf("%d local requests, want the command run", len(api.requests))
+	}
+}
+
+// A result the controller refuses for good is offered again on every poll. It must not hold the
+// activity of every session on the worker, while a result nobody has offered yet still goes first.
+func TestARefusedResultYieldsToActivity(t *testing.T) {
+	now := time.Date(2026, 9, 5, 18, 0, 0, 0, time.UTC)
+	api := &eventAPI{fakeAPI: fakeAPI{response: json.RawMessage(`{"ok":true}`)}}
+	api.events = []workerproto.SessionEvent{{ID: "evt-1", SessionID: "coop-session-1", Sequence: 1, Type: "session.created", Version: 1, OccurredAt: now}}
+	executor, err := NewExecutor(ExecutorConfig{API: api, JournalDir: t.TempDir(), Now: func() time.Time { return now }, WorkerID: "worker-a"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bindStreamUnderOrigin(t, executor, eventStream{SessionRef: "watched", PlacementGeneration: 1, CoopSessionID: "coop-session-1"})
+	command := func(id string) workerproto.Command {
+		command := createCommand(now.Add(time.Minute))
+		command.CommandID, command.SessionRef, command.IdempotencyKey = id, "session-"+id, "key:"+id
+		command.Payload = apiPayload("POST", "/v1/sessions/"+id+"/turns", json.RawMessage(`{"expected_revision":1}`))
+		return command
+	}
+	polls := 0
+	connector, err := NewConnector(ConnectorConfig{Executor: executor, Now: func() time.Time { return now },
+		Hello: func(_ context.Context, clock time.Time) workerproto.WorkerHello { return hello(clock) },
+		Transport: pollTransportFunc(func(_ context.Context, poll workerproto.Poll) (workerproto.Response, error) {
+			polls++
+			response := workerproto.Response{Version: workerproto.Version, PollRef: poll.PollRef, ServerTime: now}
+			var results []string
+			for _, result := range poll.CommandResults {
+				results = append(results, result.CommandID)
+				if result.CommandID != "refused" {
+					response.AcknowledgedResultCommandIDs = append(response.AcknowledgedResultCommandIDs, result.CommandID)
+				}
+			}
+			switch polls {
+			case 1:
+				response.Commands = []workerproto.Command{command("refused")}
+			case 4:
+				response.Commands = []workerproto.Command{command("fresh")}
+			}
+			want := map[int][]string{1: nil, 5: {"fresh", "refused"}}
+			offered, listed := want[polls]
+			if !listed {
+				offered = []string{"refused"}
+			}
+			slices.Sort(results)
+			if !slices.Equal(results, offered) {
+				t.Errorf("poll %d offers %v, want %v", polls, results, offered)
+			}
+			if activity := polls != 2 && polls != 5; (len(poll.EventBatches) == 1) != activity {
+				t.Errorf("poll %d with results %v carries %d event batches, want activity %v", polls, results, len(poll.EventBatches), activity)
+			}
+			return response, nil
+		})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 6 {
+		if err := connector.PollOnce(t.Context()); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
