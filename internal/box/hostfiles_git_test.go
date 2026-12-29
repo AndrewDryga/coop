@@ -585,8 +585,8 @@ func TestHostFilesNoteNamesTheGitSettingsFiles(t *testing.T) {
 			t.Errorf("the note lacks %q:\n%s", want, note)
 		}
 	}
-	if strings.Contains(hostFilesNote, "Git") || hostFilesNoteFor(nil) != hostFilesNote {
-		t.Errorf("the note of a project whose Git settings name nothing:\n%s", hostFilesNote)
+	if note := hostFilesNoteFor(nil); strings.Contains(note, "Git") {
+		t.Errorf("the note of a project whose Git settings name nothing:\n%s", note)
 	}
 }
 

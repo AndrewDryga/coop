@@ -213,7 +213,7 @@ func planNativeAccounts(ctx context.Context, cfg *config.Config, rt runtime.Runt
 					return nil, fmt.Errorf("%s repository account state in %s (recovery custody: %s): %w", provider, home, filepath.Dir(home), err)
 				}
 			} else {
-				seed.StorageHostname, seed.StorageUsername = "coop-native-"+randid.Hex(12), "node"
+				seed.StorageHostname = "coop-native-" + randid.Hex(12)
 			}
 			selected := &nativeRunAccount{slot: slot, agent: ag, account: account, record: record, seed: seed, routes: routes, files: files, backend: state.Backend}
 			if state.Backend != nil && !state.Backend.Keyless {
@@ -367,7 +367,7 @@ func prepareNativeAuth(ctx context.Context, home string, native agents.NativeCre
 		if _, err := hex.DecodeString(strings.TrimPrefix(want.Hostname, "coop-native-")); err != nil {
 			return errors.New("invalid native auth storage identity")
 		}
-		seed.StorageHostname, seed.StorageUsername = want.Hostname, want.Username
+		seed.StorageHostname = want.Hostname
 		if native.Broker.Check == nil {
 			return errors.New("native credential divergence checker unavailable")
 		}
@@ -425,7 +425,7 @@ func prepareNativeAuth(ctx context.Context, home string, native agents.NativeCre
 		if err != nil {
 			return err
 		}
-		previous.StorageHostname, previous.StorageUsername = want.Hostname, want.Username
+		previous.StorageHostname = want.Hostname
 		if err := checkSeed(files, previous); err != nil {
 			return err
 		}
@@ -512,7 +512,7 @@ func prepareNativeAuth(ctx context.Context, home string, native agents.NativeCre
 		}
 		prepared[name] = data
 	}
-	seed.StorageHostname, seed.StorageUsername = want.Hostname, want.Username
+	seed.StorageHostname = want.Hostname
 	if native.Broker.Check == nil {
 		return errors.New("native credential divergence checker unavailable")
 	}

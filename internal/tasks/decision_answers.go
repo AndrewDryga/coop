@@ -265,9 +265,8 @@ func copyDecisionAnswers(from, to, id string) error {
 
 // ConfirmedAnswer is one answer coop tasks unblock found in decision.md and recorded as the person's.
 type ConfirmedAnswer struct {
-	Number   int // the question's number in decision.md, from 1
-	Question string
-	Answer   string
+	Number int // the question's number in decision.md, from 1
+	Answer string
 }
 
 // confirmFileAnswers records every answer the decision.md at decPath holds as one the person gave on
@@ -283,7 +282,7 @@ func confirmFileAnswers(root, id, decPath string) ([]ConfirmedAnswer, error) {
 	var answers []answeredQuestion
 	for i, s := range parseDecisions(string(body)) {
 		if s.Answered {
-			confirmed = append(confirmed, ConfirmedAnswer{Number: i + 1, Question: s.Question, Answer: s.Answer})
+			confirmed = append(confirmed, ConfirmedAnswer{Number: i + 1, Answer: s.Answer})
 			answers = append(answers, answeredQuestion{section: s.digest, answer: s.Answer})
 		}
 	}

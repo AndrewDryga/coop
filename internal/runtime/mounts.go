@@ -625,17 +625,3 @@ func (r Runtime) LabelledContainerBinds(ctx context.Context, labels map[string]s
 	}
 	return found, nil
 }
-
-// RemoveListedContainer removes a container LabelledContainerBinds found, from the same daemon.
-func (r Runtime) RemoveListedContainer(ctx context.Context, id string) error {
-	if r.composeEndpoint == "" {
-		return r.RemoveContainerContext(ctx, id)
-	}
-	docker, err := bindDocker(ctx, r, r.composeEndpoint, r.composeDaemon, false)
-	if err != nil {
-		return err
-	}
-	defer docker.Close()
-	_, err = docker.output(ctx, 1<<20, "rm", "-f", id)
-	return err
-}

@@ -521,7 +521,7 @@ func renderEvalComparison(c *eval.Comparison) {
 	// Passed and graded keep the REQUESTED denominator (never / covered): a pending or errored trial
 	// stays in it, so a run can't look better by not finishing. A status neither run has gets no row.
 	pal := ui.For(os.Stdout)
-	rows := newEvalRows(pal)
+	rows := newEvalRows()
 	rows.add("", nil, "Before", "After")
 	rows.add("Run", nil, evalDisplayText(c.BaseID), evalDisplayText(c.NewID))
 	rows.add("Passed", nil, evalFraction(c.Base.Passed, c.Base.Requested), evalFraction(c.New.Passed, c.New.Requested))
@@ -648,13 +648,12 @@ func evalSizeNote(measured, graded int) string {
 // evalRows collects the rows of a results table, with a color for the value cells of some rows: red
 // for failures, yellow for trials without a verdict. A zero is never colored.
 type evalRows struct {
-	pal   ui.Palette
 	rows  [][]string
 	tones map[int]func(string) string
 }
 
-func newEvalRows(pal ui.Palette) *evalRows {
-	return &evalRows{pal: pal, tones: map[int]func(string) string{}}
+func newEvalRows() *evalRows {
+	return &evalRows{tones: map[int]func(string) string{}}
 }
 
 func (r *evalRows) add(label string, tone func(string) string, cells ...string) {

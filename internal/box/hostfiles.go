@@ -2058,11 +2058,9 @@ func openParentAt(root *os.File, rel string, create bool) (*os.File, string, err
 	return dir, parts[len(parts)-1], nil
 }
 
-// hostFilesNote tells the agents in a box which files they cannot write and how to change them.
-var hostFilesNote = hostFilesNoteFor(nil)
-
-// hostFilesNoteFor is the note for a box of a project where Git's settings on the host lead to
-// git: which files those are is the project's own choice, so the note names them.
+// hostFilesNoteFor tells the agents in a box which files they cannot write and how to change them,
+// for a project where Git's settings on the host lead to git: which files those are is
+// the project's own choice, so the note names them.
 func hostFilesNoteFor(git []hostGitPath) string {
 	gitRuns := ""
 	if len(git) > 0 {

@@ -248,10 +248,9 @@ func netSSHSentence(line sshagent.LogLine) string {
 
 // netSSHGroup is identical decisions of one run, counted.
 type netSSHGroup struct {
-	line   sshagent.LogLine // the newest
-	label  string
-	reason string
-	count  int
+	line  sshagent.LogLine // the newest
+	label string
+	count int
 }
 
 // netSSHGroups groups a run's decisions: refusals by what was asked and why, sign-ins by server,
@@ -270,7 +269,7 @@ func netSSHGroups(lines []sshagent.LogLine) (refused, signed []*netSSHGroup) {
 		}
 		group := index[key]
 		if group == nil {
-			group = &netSSHGroup{label: netSSHLabel(line), reason: line.Reason}
+			group = &netSSHGroup{label: netSSHLabel(line)}
 			index[key] = group
 			if line.Allowed {
 				signed = append(signed, group)

@@ -81,7 +81,7 @@ func (a *app) evalInspect(args []string) (int, error) {
 	// run does not have gets no row. Change size sits below the counts with its own coverage: it is a
 	// review signal, not a score.
 	passed, failed := sum.Counts[eval.TrialPassed], sum.Counts[eval.TrialFailed]
-	results := newEvalRows(pal)
+	results := newEvalRows()
 	var allPassed func(string) string
 	if passed == sum.Requested && passed > 0 {
 		allPassed = pal.Green

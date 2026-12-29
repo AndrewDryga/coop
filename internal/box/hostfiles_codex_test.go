@@ -351,7 +351,7 @@ func TestHostFilesProposeAndPublishCodexFiles(t *testing.T) {
 // The note a box's agents read names the Codex files next to the Claude Code ones.
 func TestHostFilesNoteNamesTheCodexFiles(t *testing.T) {
 	for _, name := range []string{".codex/config.toml", ".codex/hooks.json", ".codex/hooks/", ".codex/rules/"} {
-		if !strings.Contains(hostFilesNote, name) {
+		if !strings.Contains(hostFilesNoteFor(nil), name) {
 			t.Errorf("the note does not name %s", name)
 		}
 	}

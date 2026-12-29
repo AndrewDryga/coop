@@ -204,11 +204,11 @@ func (w *serveWatch) run() (int, error) {
 	}
 }
 
-// watchEvent is what ended a wait: a signal, a change, the child's exit or, with none, the delay.
+// watchEvent is what ended a wait: a signal, a change or, with neither, the child's exit or the end
+// of the delay.
 type watchEvent struct {
 	sig    os.Signal
 	change serveChange
-	exited bool
 }
 
 // wait returns at the first signal, change to the watched inputs, exit of child (when not nil) or
@@ -237,7 +237,7 @@ func (w *serveWatch) wait(child *serveChild, delay time.Duration) watchEvent {
 				return watchEvent{sig: sig}
 			default:
 			}
-			return watchEvent{exited: true}
+			return watchEvent{}
 		case <-expired:
 			return watchEvent{}
 		case <-poll.C:

@@ -464,7 +464,7 @@ func portsReady(ctx context.Context, ports []box.UsePort) bool {
 		// The producer's own dev server on this computer's loopback, often with a development
 		// certificate: readiness checks that it answers, not who it is.
 		client := &http.Client{
-			Transport:     &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}, //nolint:gosec // loopback readiness only
+			Transport:     &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}},
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		}
 		resp, err := client.Do(req)

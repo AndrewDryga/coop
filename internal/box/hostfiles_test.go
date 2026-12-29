@@ -179,7 +179,7 @@ func TestHostFilesFolderIsTheOnlyStateSourceAdmitted(t *testing.T) {
 	if strings.Contains(strings.Join(options, " "), HostFilesPath) {
 		t.Fatal("a box without proposals got the folder")
 	}
-	if !strings.Contains(hostFilesNote, HostFilesPath+"/.claude/settings.json") || !strings.Contains(hostFilesNote, "the owner reviews the change in co:op") || strings.Contains(hostFilesNote, "terminal") {
+	if !strings.Contains(hostFilesNoteFor(nil), HostFilesPath+"/.claude/settings.json") || !strings.Contains(hostFilesNoteFor(nil), "the owner reviews the change in co:op") || strings.Contains(hostFilesNoteFor(nil), "terminal") {
 		t.Fatal("the agent is not told how to change a host file")
 	}
 }

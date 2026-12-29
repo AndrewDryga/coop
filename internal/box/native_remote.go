@@ -83,7 +83,7 @@ func planRemoteNativeAccounts(ctx context.Context, cfg *config.Config, spec RunS
 				return nil, err
 			}
 		} else {
-			seed.StorageHostname, seed.StorageUsername = "coop-native-"+randid.Hex(12), "node"
+			seed.StorageHostname = "coop-native-" + randid.Hex(12)
 		}
 		run.accounts = append(run.accounts, &nativeRunAccount{agent: ag, account: account, seed: seed, routes: routes,
 			remote: &remoteNativeAccount{grant: grant, epoch: grant.Epoch, selection: grant.Selection, accountID: grant.AccountID}})

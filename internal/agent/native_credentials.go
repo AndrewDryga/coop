@@ -102,12 +102,12 @@ type NativeBrokerSpec struct {
 	RefusedHosts []string
 }
 type NativeBrokerSeed struct {
-	StorageHostname, StorageUsername string
-	Family                           string // bounded, non-secret network family label
-	Files                            map[string][]byte
-	Env                              map[string]string
-	Helper                           []byte
-	Marker                           string
+	StorageHostname string
+	Family          string // bounded, non-secret network family label
+	Files           map[string][]byte
+	Env             map[string]string
+	Helper          []byte
+	Marker          string
 }
 type NativeBrokerRoute struct {
 	CredentialFree            bool

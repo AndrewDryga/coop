@@ -40,9 +40,8 @@ type Found struct {
 
 // Fetched is what an address held at one exact version.
 type Fetched struct {
-	Address string
-	Commit  string // "" for a single file outside GitHub: the files' digest is its version
-	Skills  []Found
+	Commit string // "" for a single file outside GitHub: the files' digest is its version
+	Skills []Found
 }
 
 type place struct {
@@ -130,7 +129,7 @@ func Fetch(ctx context.Context, address string) (Fetched, error) {
 		return Fetched{}, err
 	}
 	if at.file != "" {
-		return fetchFile(ctx, address, at.file)
+		return fetchFile(ctx, at.file)
 	}
 	commit, folder, err := at.resolve(ctx)
 	if err != nil {
@@ -150,7 +149,7 @@ func FetchAt(ctx context.Context, address, commit string, folders []string) (Fet
 		return Fetched{}, err
 	}
 	if at.file != "" {
-		return fetchFile(ctx, address, at.file)
+		return fetchFile(ctx, at.file)
 	}
 	if !isCommit(commit) {
 		return Fetched{}, errors.New("the version is not a commit")
@@ -163,13 +162,13 @@ func isCommit(s string) bool {
 	return err == nil && (len(raw) == 20 || len(raw) == 32) && strings.ToLower(s) == s
 }
 
-func fetchFile(ctx context.Context, address, file string) (Fetched, error) {
+func fetchFile(ctx context.Context, file string) (Fetched, error) {
 	data, err := get(ctx, file, "", maxFileBytes)
 	if err != nil {
 		return Fetched{}, err
 	}
 	name := path.Base(path.Dir(mustPath(file)))
-	return Fetched{Address: address, Skills: []Found{found("", name, Files{Main: {Data: data}})}}, nil
+	return Fetched{Skills: []Found{found("", name, Files{Main: {Data: data}})}}, nil
 }
 
 func mustPath(address string) string {
@@ -235,7 +234,7 @@ func (at place) archive(ctx context.Context, address, commit string, want func(f
 	}); err != nil {
 		return Fetched{}, err
 	}
-	out := Fetched{Address: address, Commit: commit, Skills: []Found{}}
+	out := Fetched{Commit: commit, Skills: []Found{}}
 	if len(folders) == 0 {
 		return out, errors.New("there is no " + Main + " at this address")
 	}
