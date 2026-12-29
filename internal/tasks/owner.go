@@ -2,7 +2,6 @@ package tasks
 
 import (
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -396,16 +395,7 @@ func writeTaskOwnerRecord(root string, record TaskOwnerRecord) error {
 	if err != nil {
 		return err
 	}
-	registry, err := OpenLeaseAuthorityRoot()
-	if err != nil {
-		return err
-	}
-	defer registry.Close()
-	data, err := json.Marshal(record)
-	if err != nil {
-		return err
-	}
-	return AtomicWriteTaskFile(registry, name, append(data, '\n'))
+	return writeLeaseRecord(name, record)
 }
 
 func removeTaskOwnerRecordFile(root, id string) error {

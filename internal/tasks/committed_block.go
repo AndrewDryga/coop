@@ -1,7 +1,6 @@
 package tasks
 
 import (
-	"encoding/json"
 	"fmt"
 	"strings"
 )
@@ -57,16 +56,7 @@ func writeCommittedBlock(root string, record committedBlockRecord) error {
 	if err != nil {
 		return err
 	}
-	registry, err := OpenLeaseAuthorityRoot()
-	if err != nil {
-		return err
-	}
-	defer registry.Close()
-	data, err := json.Marshal(record)
-	if err != nil {
-		return err
-	}
-	return AtomicWriteTaskFile(registry, name, append(data, '\n'))
+	return writeLeaseRecord(name, record)
 }
 
 func removeCommittedBlock(root, id string) error {

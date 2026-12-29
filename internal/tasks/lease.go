@@ -419,6 +419,20 @@ func readLeaseRecord(name string, v any) (bool, error) {
 	return config.ReadRecord(filepath.Join(dir, name), v)
 }
 
+// writeLeaseRecord replaces one of those records, one line of JSON.
+func writeLeaseRecord(name string, v any) error {
+	registry, err := OpenLeaseAuthorityRoot()
+	if err != nil {
+		return err
+	}
+	defer registry.Close()
+	data, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	return AtomicWriteTaskFile(registry, name, append(data, '\n'))
+}
+
 // leaseRelinkAttempts bounds how often a lock is taken again because its file was unlinked meanwhile.
 const leaseRelinkAttempts = 100
 
@@ -663,16 +677,7 @@ func writeTrustedDoneDeparture(root string, record trustedDoneDeparture) error {
 	if err != nil {
 		return err
 	}
-	registry, err := OpenLeaseAuthorityRoot()
-	if err != nil {
-		return err
-	}
-	defer registry.Close()
-	data, err := json.Marshal(record)
-	if err != nil {
-		return err
-	}
-	return AtomicWriteTaskFile(registry, name, append(data, '\n'))
+	return writeLeaseRecord(name, record)
 }
 
 func removeTrustedDoneDeparture(root, id string) error {
@@ -799,16 +804,7 @@ func WriteAuditReopenRecord(root string, record AuditReopenRecord) error {
 	if err != nil {
 		return err
 	}
-	registry, err := OpenLeaseAuthorityRoot()
-	if err != nil {
-		return err
-	}
-	defer registry.Close()
-	data, err := json.Marshal(record)
-	if err != nil {
-		return err
-	}
-	return AtomicWriteTaskFile(registry, name, append(data, '\n'))
+	return writeLeaseRecord(name, record)
 }
 
 func replaceAuditReopenRecordIfMatches(root string, previous, replacement AuditReopenRecord) error {
@@ -988,16 +984,7 @@ func writeLeaseAuthorityMetadata(root, id string, meta taskLeaseMetadata) error 
 	if err != nil {
 		return err
 	}
-	registry, err := OpenLeaseAuthorityRoot()
-	if err != nil {
-		return err
-	}
-	defer registry.Close()
-	data, err := json.Marshal(meta)
-	if err != nil {
-		return err
-	}
-	return AtomicWriteTaskFile(registry, key+".json", append(data, '\n'))
+	return writeLeaseRecord(key+".json", meta)
 }
 
 func readLeaseAuthorityMetadata(root, id string) (taskLeaseMetadata, bool) {
@@ -1023,16 +1010,7 @@ func writeLeaseHolderRecord(root, id string, meta taskLeaseMetadata) error {
 	if err != nil {
 		return err
 	}
-	registry, err := OpenLeaseAuthorityRoot()
-	if err != nil {
-		return err
-	}
-	defer registry.Close()
-	data, err := json.Marshal(meta)
-	if err != nil {
-		return err
-	}
-	return AtomicWriteTaskFile(registry, key+".holder.json", append(data, '\n'))
+	return writeLeaseRecord(key+".holder.json", meta)
 }
 
 // removeLeaseHolderRecord drops a deleted task's last-holder record, so the registry does not keep
@@ -1042,15 +1020,7 @@ func removeLeaseHolderRecord(root, id string) error {
 	if err != nil {
 		return err
 	}
-	registry, err := OpenLeaseAuthorityRoot()
-	if err != nil {
-		return err
-	}
-	defer registry.Close()
-	if err := registry.Remove(key + ".holder.json"); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	return nil
+	return removeLeaseAuthorityRecord(key + ".holder.json")
 }
 
 // lastLeaseHolder is the metadata of a task's current lease, else of the last one released: who
@@ -1081,15 +1051,7 @@ func removeLeaseAuthorityMetadata(root, id string) error {
 	if err != nil {
 		return err
 	}
-	registry, err := OpenLeaseAuthorityRoot()
-	if err != nil {
-		return err
-	}
-	defer registry.Close()
-	if err := registry.Remove(key + ".json"); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	return nil
+	return removeLeaseAuthorityRecord(key + ".json")
 }
 
 // removeLeaseAuthorityLock unlinks a completion-window lock. It runs only once the window's id has
@@ -1102,15 +1064,7 @@ func removeLeaseAuthorityLock(root, id string) error {
 	if err != nil {
 		return err
 	}
-	registry, err := OpenLeaseAuthorityRoot()
-	if err != nil {
-		return err
-	}
-	defer registry.Close()
-	if err := registry.Remove(key + ".lock"); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	return nil
+	return removeLeaseAuthorityRecord(key + ".lock")
 }
 
 type taskLeaseState uint8
@@ -1351,7 +1305,8 @@ func leaseProvider(provider string) string {
 	return truncate(p, 20)
 }
 
-// removeLeaseAuthorityRecord retires metadata, never a held lock inode.
+// removeLeaseAuthorityRecord removes one file of the registry; one that is not there is no error.
+// It must never name a lock another process can hold: see removeLeaseAuthorityLock.
 func removeLeaseAuthorityRecord(name string) error {
 	registry, err := OpenLeaseAuthorityRoot()
 	if err != nil {

@@ -3,7 +3,6 @@ package tasks
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -116,16 +115,7 @@ func writeTaskFeedbackRecord(root string, record taskFeedbackRecord) error {
 	if err != nil {
 		return err
 	}
-	registry, err := OpenLeaseAuthorityRoot()
-	if err != nil {
-		return err
-	}
-	defer registry.Close()
-	data, err := json.Marshal(record)
-	if err != nil {
-		return err
-	}
-	return AtomicWriteTaskFile(registry, name, append(data, '\n'))
+	return writeLeaseRecord(name, record)
 }
 
 func removeTaskFeedback(root, id string) error {
