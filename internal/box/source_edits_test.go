@@ -1,6 +1,7 @@
 package box
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -914,6 +915,83 @@ func TestSourceWatchKeepsFinishedPartOfBatch(t *testing.T) {
 	}
 	assertSource(t, host, "source", "second")
 	assertSource(t, host, "src/draft", "other")
+}
+
+// A session that ends in the middle of a batch keeps what it moved, too.
+func TestSourceBatchKeepsFinishedPartWhenCancelled(t *testing.T) {
+	host, work, stage, _ := sourcePair(t)
+	e := seedSourcePair(t, host, work, stage)
+	e.editor, e.conflicts = true, map[string]bool{}
+	putHostFile(t, work, "source", "first", 0644)
+	putHostFile(t, work, "src/draft", "other", 0644)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	hostFilePublishStep = func(step string, _ *os.File, name string) error {
+		if step == "displaced" && name == "source" {
+			cancel()
+		}
+		return nil
+	}
+	defer func() { hostFilePublishStep = nil }()
+	if _, err := e.reconcile(ctx, []string{"source", "src/draft"}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("the batch went on: %v", err)
+	}
+	hostFilePublishStep = nil
+	assertSource(t, host, "source", "first")
+	assertSource(t, host, "src/draft", "unstaged")
+	putHostFile(t, work, "source", "second", 0644)
+	result, err := e.reconcile(t.Context(), []string{"source", "src/draft"})
+	if err != nil || len(result.Conflicts) != 0 {
+		t.Fatalf("one-sided save held as a conflict: %v %v", result.Conflicts, err)
+	}
+	assertSource(t, host, "source", "second")
+}
+
+// The empty folders a file takes the place of go together or not at all.
+func TestSourceFolderIsReplacedWholeOrNotAtAll(t *testing.T) {
+	folders := []string{"plain", "plain/shut", "plain/shut/below", "plain/shut/below/deep"}
+	for _, stop := range []string{"removal", "installation"} {
+		t.Run(stop, func(t *testing.T) {
+			host, work, stage, _ := sourcePair(t)
+			e := seedSourcePair(t, host, work, stage)
+			for _, dir := range folders {
+				if err := os.Mkdir(filepath.Join(host, dir), 0750); err != nil {
+					t.Fatal(err)
+				}
+			}
+			shut := filepath.Join(host, "plain/shut")
+			t.Cleanup(func() { _ = os.Chmod(shut, 0700) })
+			modes := map[string]os.FileMode{}
+			if stop == "removal" {
+				modes["plain/shut"] = 0550 // its child cannot be removed
+			} else {
+				hostFilePublishStep = func(step string, _ *os.File, name string) error {
+					if step == "installing" && name == "plain" {
+						return ErrHostFilesChanged
+					}
+					return nil
+				}
+				t.Cleanup(func() { hostFilePublishStep = nil })
+			}
+			if modes["plain/shut"] != 0 {
+				if err := os.Chmod(shut, modes["plain/shut"]); err != nil {
+					t.Fatal(err)
+				}
+			}
+			putHostFile(t, work, "plain", "one file", 0644)
+			result, err := e.reconcile(t.Context(), []string{"plain"})
+			if err != nil || !slices.Equal(result.Conflicts, []string{"plain"}) {
+				t.Fatalf("not held: %v %v", result, err)
+			}
+			for _, dir := range folders {
+				want := cmp.Or(modes[dir], 0750)
+				info, err := os.Lstat(filepath.Join(host, dir))
+				if err != nil || info.Mode() != os.ModeDir|want {
+					t.Fatalf("%s: %v %v", dir, info, err)
+				}
+			}
+		})
+	}
 }
 
 func TestSourceEditsStagingKeepsOtherSideSkipped(t *testing.T) {

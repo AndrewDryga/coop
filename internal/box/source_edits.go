@@ -772,11 +772,14 @@ func (e *sourceEdits) reconcileAt(ctx context.Context, names []string, observed 
 		}
 	}
 	names = slices.Compact(slices.Sorted(slices.Values(names)))
+	// Keep the files a stopped batch already moved. A later save to one of
+	// them would otherwise look like a change on both sides.
+	keep := func(err error) error { return errors.Join(err, e.saveVersions(next, outside, names)) }
 	last := len(names)
 	for i := 0; i < len(names); i++ {
 		name := names[i]
 		if err := ctx.Err(); err != nil {
-			return result, err
+			return result, keep(err)
 		}
 		if !carried(name) {
 			result.Private = append(result.Private, name)
@@ -833,9 +836,7 @@ func (e *sourceEdits) reconcileAt(ctx context.Context, names []string, observed 
 		// Only live sync can accept an immediate reply. Keep the bytes
 		// we actually transferred as the base for the next comparison.
 		if err != nil && err != errHostFileSuperseded {
-			// Keep the files this batch already moved. A later save to one
-			// of them would otherwise look like a change on both sides.
-			return result, errors.Join(err, e.saveVersions(next, outside, names))
+			return result, keep(err)
 		}
 		next[name] = sourceVersion{from.sha256, from.mode}
 		if !from.exists {
@@ -973,15 +974,17 @@ func (e *sourceEdits) transfer(ctx context.Context, dst int, name string, from, 
 		}
 		return removeReviewed(temporary, dir, name, to.sha256, to.mode)
 	}
+	putBack := func() {}
 	install := hostFileInstall{create: !to.exists, expected: to.sha256, expectedMode: to.mode,
 		step: func(step string, _ *os.File, _ string) error {
 			if step != "staged" {
 				return nil
 			}
-			if err := check(); err != nil || to.exists {
-				return err
+			err := check()
+			if err == nil && !to.exists {
+				putBack, err = e.takeFolder(root, name)
 			}
-			return e.clearFolder(root, name)
+			return err
 		}}
 	if e.service != nil || from.stamp.size > maxHostFileBytes {
 		install.sourceHash = from.sha256
@@ -996,7 +999,11 @@ func (e *sourceEdits) transfer(ctx context.Context, dst int, name string, from, 
 			return nil
 		}
 	}
-	return replaceFileAt(root, temporary, stage, name, from.data, from.mode, install)
+	err = replaceFileAt(root, temporary, stage, name, from.data, from.mode, install)
+	if err != nil && err != errHostFileSuperseded {
+		putBack()
+	}
+	return err
 }
 
 func holdsFolder(root *os.File, name string) bool {
@@ -1037,25 +1044,64 @@ func (e *sourceEdits) emptyFolders(root *os.File, name string, gone map[string]b
 
 // clearFolder removes the empty folder a new file takes the place of.
 func (e *sourceEdits) clearFolder(root *os.File, name string) error {
+	_, err := e.takeFolder(root, name)
+	return err
+}
+
+// takeFolder removes the empty folder at name with the empty ones in it, or
+// none of them. putBack makes them again when no file took their place.
+func (e *sourceEdits) takeFolder(root *os.File, name string) (putBack func(), err error) {
+	type folder struct {
+		name string
+		mode fs.FileMode
+	}
+	var taken []folder
+	putBack = func() {
+		for _, at := range slices.Backward(taken) {
+			dir, leaf, err := openParentAt(root, at.name, false)
+			if err != nil {
+				return
+			}
+			err = unix.Mkdirat(int(dir.Fd()), leaf, 0700)
+			if err == nil {
+				var made *os.File
+				if made, err = safefile.OpenDir(dir, leaf); err == nil {
+					// A read-only folder must first take back its own.
+					defer made.Close()
+					defer func() { _ = made.Chmod(at.mode) }()
+				}
+			}
+			dir.Close()
+			if err != nil {
+				return
+			}
+		}
+	}
 	if !holdsFolder(root, name) {
-		return nil
+		return putBack, nil
 	}
 	folders, err := e.emptyFolders(root, name, nil)
 	if err != nil {
-		return err
+		return putBack, err
 	}
 	for _, at := range slices.Backward(folders) {
 		dir, leaf, err := openParentAt(root, at, false)
 		if err != nil {
-			return ErrHostFilesChanged
+			putBack()
+			return func() {}, ErrHostFilesChanged
 		}
-		err = unix.Unlinkat(int(dir.Fd()), leaf, unix.AT_REMOVEDIR)
+		var st unix.Stat_t
+		if err = unix.Fstatat(int(dir.Fd()), leaf, &st, unix.AT_SYMLINK_NOFOLLOW); err == nil {
+			err = unix.Unlinkat(int(dir.Fd()), leaf, unix.AT_REMOVEDIR)
+		}
 		dir.Close()
 		if err != nil {
-			return ErrHostFilesChanged
+			putBack()
+			return func() {}, ErrHostFilesChanged
 		}
+		taken = append(taken, folder{at, fs.FileMode(st.Mode).Perm()})
 	}
-	return nil
+	return putBack, nil
 }
 
 // removalsFirst orders a set of changes so that a folder's files are gone
