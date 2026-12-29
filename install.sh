@@ -71,6 +71,13 @@ atomic_install() {
     echo "Could not create $ai_dir. Set COOP_BIN_DIR to a folder you can write to, then try again." >&2
     return 1
   fi
+  # A killed install leaves its staged copy. One modified over a day ago is no install still running:
+  # find's +1 is two days on Linux and one on macOS, which count a part of a day differently.
+  for ai_old in "$ai_dir"/.coop.new.*; do
+    if [ -f "$ai_old" ] && [ -n "$(find "$ai_old" -prune -mtime +1 2>/dev/null)" ]; then
+      rm -f "$ai_old"
+    fi
+  done
   ai_tmp="$ai_dir/.coop.new.$$"
   if ! install -m 0755 "$ai_src" "$ai_tmp"; then
     rm -f "$ai_tmp"

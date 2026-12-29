@@ -9,14 +9,17 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 )
 
 // Exercise the actual installer, including verification and extraction, without reaching the
@@ -918,6 +921,47 @@ func TestInstallAtomicInstall(t *testing.T) {
 		if strings.HasPrefix(e.Name(), ".coop.new.") {
 			t.Errorf("staging file left behind: %s", e.Name())
 		}
+	}
+}
+
+// Power loss or SIGKILL leaves the staged copy beside the installed coop. A later
+// install removes one over a day old, and never one that another install may be writing.
+func TestInstallRemovesAnOldStagedCopy(t *testing.T) {
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("sh not available")
+	}
+	dir := t.TempDir()
+	src, bindir := filepath.Join(dir, "src"), filepath.Join(dir, "bin folder")
+	writeFixture(t, src, installStub, 0o755)
+	if err := os.Mkdir(bindir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	stay := map[string]time.Duration{".coop.new.2": time.Hour, ".coop.new.3": 23 * time.Hour, ".coop.newer": 96 * time.Hour, "other": 96 * time.Hour}
+	for name, age := range stay {
+		writeAged(t, filepath.Join(bindir, name), age)
+	}
+	writeAged(t, filepath.Join(bindir, ".coop.new.1"), 96*time.Hour)
+	cmd := exec.Command("sh", "-euc", `. ./install.sh; atomic_install "$1" "$2"`, "sh", src, filepath.Join(bindir, "coop"))
+	cmd.Env = append(os.Environ(), "COOP_INSTALL_LIB=1")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("atomic_install failed: %v\n%s", err, out)
+	}
+	if _, err := os.Lstat(filepath.Join(bindir, ".coop.new.1")); !os.IsNotExist(err) {
+		t.Errorf("the old staged copy stayed: %v", err)
+	}
+	for _, name := range append(slices.Collect(maps.Keys(stay)), "coop") {
+		if _, err := os.Lstat(filepath.Join(bindir, name)); err != nil {
+			t.Errorf("%s was removed: %v", name, err)
+		}
+	}
+}
+
+func writeAged(t *testing.T, path string, age time.Duration) {
+	t.Helper()
+	writeFixture(t, path, "partial", 0o755)
+	when := time.Now().Add(-age)
+	if err := os.Chtimes(path, when, when); err != nil {
+		t.Fatal(err)
 	}
 }
 

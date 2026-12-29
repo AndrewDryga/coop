@@ -55,6 +55,7 @@
 - **Keep a working `coop` when an update cannot run.** `install.sh` starts the new binary before it replaces the old one, and leaves the old one in place if the new one does not run on your system.
 - **Never install over an unchecked connection.** `install.sh` stops when the only download tool is a BusyBox `wget` that does not check HTTPS certificates, and asks you to install curl.
 - **Download only over HTTPS.** With `curl`, `install.sh` refuses a redirect to plain HTTP instead of following it.
+- **Leave no partial download beside `coop`.** An install killed at the last step left a `.coop.new.*` file in the bin folder. The next install now removes one more than a day or two old.
 - **See when `wget` is too limited to install with.** `install.sh` now asks you to install curl when `wget` has no time limits. It used to show the last line of `wget`'s help as the error.
 - **Learn that a download stalled.** `install.sh` stops with an error when the server sends nothing for a minute, or for three tries of a minute with `wget`. It used to wait forever.
 - **Install only a real release version.** `install.sh` refuses a version with characters no release tag has, whether it comes from `COOP_VERSION` or the release's checksums.
