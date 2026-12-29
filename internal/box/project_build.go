@@ -1,6 +1,7 @@
 package box
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -14,11 +15,13 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 
 	agents "github.com/AndrewDryga/coop/internal/agent"
 	"github.com/AndrewDryga/coop/internal/networkstate"
 	"github.com/AndrewDryga/coop/internal/project"
+	"github.com/AndrewDryga/coop/internal/runtime"
 	"github.com/AndrewDryga/coop/internal/ui"
 )
 
@@ -224,6 +227,50 @@ func withMissingCopy(err error, repo, dir, dfRel string) error {
 		}
 	}
 	return fmt.Errorf("%w; %s copies %s, which is not in the build because %s. %s", err, filepath.ToSlash(dfRel), ui.SafeInline(missing), why, fix)
+}
+
+// missingBase is Docker's error for an image a FROM or a COPY --from names that it found neither on
+// this computer nor in a registry: the name as the Dockerfile has it, then what the registry said.
+var missingBase = regexp.MustCompile(`(\S+): failed to resolve source metadata for \S+: (.+)`)
+
+// registryLacks is how registries say they have no such image, or none for this person. A network
+// failure is not in the list: the image may well be there.
+var registryLacks = regexp.MustCompile(`(?i)not found|does not exist|denied|unauthorized|forbidden`)
+
+// withMissingBase adds to err, a failed build that ran args, the image its Dockerfile starts from when
+// that image is on neither this computer nor a registry. The build's own output may go straight to a
+// terminal, so Docker is asked again with --check, which looks up the images and runs no instruction.
+// frozen asks the daemon a filtered build is bound to. A Docker without --check, and a build that failed for another reason, leave err as it is.
+func withMissingBase(ctx context.Context, err error, rt runtime.Runtime, dfRel string, args []string, frozen bool) error {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	said := &tailBuffer{max: 16 << 10}
+	out := &plainWriter{w: said}
+	check := append([]string{"build", "--check", "--progress=plain"}, args[1:]...)
+	var code int
+	var checkErr error
+	if frozen {
+		code, checkErr = rt.RunProjectBuild(ctx, nil, out, out, check...)
+	} else {
+		code, checkErr = rt.RunContext(ctx, nil, out, out, check...)
+	}
+	if code == 0 || checkErr != nil {
+		return err
+	}
+	found := missingBase.FindStringSubmatch(said.String())
+	if found == nil || rt.ImageIDContext(ctx, found[1]) != "" { // a builder of its own does not see this computer's images
+		return err
+	}
+	image, fix := ui.SafeInline(found[1]), ""
+	switch {
+	case strings.HasPrefix(found[1], "localhost/"): // no registry: the name local tools give their own images
+		fix = "which is not on this computer. Build that image locally first"
+	case registryLacks.MatchString(found[2]):
+		fix = "which is not on this computer, and its registry does not offer it. If you build that image yourself, build it locally first. Otherwise check its name and your registry sign-in"
+	default:
+		return err
+	}
+	return fmt.Errorf("%w; %s needs the image %s, %s", err, filepath.ToSlash(dfRel), image, fix)
 }
 
 // broadContextFiles is how many staged files a Dockerfile can leave uncopied before a build says so.

@@ -533,13 +533,14 @@ func BuildPlanned(ctx context.Context, rt runtime.Runtime, cfg *config.Config, r
 	repository, _, _ := strings.Cut(plan.Image, ":")
 	mark := derivedImageLabel + "=" + repository
 	previous := ownedImageID(ctx, rt, plan.Image, mark)
-	err = runBuild(ctx, rt, stdin, stdout, os.Stderr, projectBuildArgs(dir, plan.Dockerfile, plan.Image, cfg.BaseImage, plan.usesBase, fresh,
-		mark, LabelImageCheckout+"="+canonicalWorkspace(repo))...)
+	args := projectBuildArgs(dir, plan.Dockerfile, plan.Image, cfg.BaseImage, plan.usesBase, fresh, mark, LabelImageCheckout+"="+canonicalWorkspace(repo))
+	err = runBuild(ctx, rt, stdin, stdout, os.Stderr, args...)
 	if err == nil {
 		StampImageInputs(cfg, repo, plan.Image) // record inputs so a later run can flag drift
 		removeReplacedImages(ctx, rt, previous)
 	} else if ctx.Err() == nil {
 		err = withMissingCopy(err, repo, dir, plan.Dockerfile)
+		err = withMissingBase(ctx, err, rt, plan.Dockerfile, args, false)
 	}
 	return err
 }
@@ -597,7 +598,8 @@ func buildStagedProjectOnBase(ctx context.Context, rt runtime.Runtime, dir strin
 		return "", runErr
 	}
 	if code != 0 {
-		return "", fmt.Errorf("%s build exited with status %d", filepath.Base(rt.Name), code)
+		err := fmt.Errorf("%s build exited with status %d", filepath.Base(rt.Name), code)
+		return "", withMissingBase(ctx, err, rt, dfRel, args, true)
 	}
 	if image, err = readImageID(idFile.Name()); err != nil {
 		return "", err

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -739,5 +740,69 @@ func TestFailedBuildNamesTheCopiedFileCoopLeftOut(t *testing.T) {
 				t.Fatalf("build error = %v\nwant %s", err, want)
 			}
 		})
+	}
+}
+
+// Docker names a base image it cannot find in its own output only. The failed build's error names it
+// and what to do, on the open build and on the filtered one. An image Docker could not ask about, one
+// that is on this computer, and a build that failed later get no guess.
+func TestFailedBuildNamesTheBaseImageThatIsGone(t *testing.T) {
+	pinHome(t)
+	const lookup = "ERROR: failed to build: failed to solve: %[1]s: failed to resolve source metadata for %[1]s: %[2]s"
+	for name, tc := range map[string]struct{ image, said, want string }{
+		"an image built locally": {"localhost/marker:dev", `failed to do request: Head "https://localhost/v2/marker/manifests/dev": EOF`,
+			"localhost/marker:dev, which is not on this computer. Build that image locally first"},
+		"an image no registry has": {"marker:dev", "pull access denied, repository does not exist or may require authorization",
+			"marker:dev, which is not on this computer, and its registry does not offer it. If you build that image yourself, build it locally first. Otherwise check its name and your registry sign-in"},
+		"no network":                {"debian:13", "dial tcp: lookup registry-1.docker.io: no such host", ""},
+		"an image on this computer": {"localhost/present:dev", "EOF", ""},
+		"a failed step":             {"", "", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			repo, _ := gitProject(t, "FROM debian\n")
+			dir := t.TempDir()
+			calls, said := filepath.Join(dir, "calls"), filepath.Join(dir, "said")
+			check := "exit 0"
+			if tc.image != "" {
+				if err := os.WriteFile(said, fmt.Appendf(nil, "\x1b[31m"+lookup+"\x1b[0m\n", tc.image, tc.said), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				check = "cat '" + said + "' >&2; exit 1"
+			}
+			docker := filepath.Join(dir, "docker")
+			script := "#!/bin/sh\necho \"$*\" >> '" + calls + "'\ncase \"$*\" in\n" +
+				"*' --check '*) " + check + " ;;\nbuild*) exit 1 ;;\ninfo*) echo linux/arm64 ;;\n" +
+				"*localhost/present:dev) echo sha256:1 ;;\n*) exit 1 ;;\nesac\n"
+			if err := os.WriteFile(docker, []byte(script), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			want := "docker build exited with status 1"
+			if tc.want != "" {
+				want += "; .agent/Dockerfile needs the image " + tc.want
+			}
+			cfg := &config.Config{BaseImage: "coop-box", ConfigDir: t.TempDir()}
+			err := BuildPlanned(t.Context(), runtime.Runtime{Name: docker}, cfg, repo, BuildPlan{Project: true, Dockerfile: ".agent/Dockerfile", Image: "coop-x"}, false, "v", nil, io.Discard)
+			if err == nil || err.Error() != want {
+				t.Fatalf("build error = %v\nwant %s", err, want)
+			}
+			ran, _ := os.ReadFile(calls)
+			if n := strings.Count(string(ran), "build "); n != 2 {
+				t.Errorf("%d builds, want the build and one check:\n%s", n, ran)
+			}
+		})
+	}
+}
+
+func TestFailedFilteredBuildNamesTheBaseImageThatIsGone(t *testing.T) {
+	pinHome(t)
+	f, d, repo, _ := projectPreparationFixture(t)
+	docker := filepath.Join(t.TempDir(), "docker")
+	script := "#!/bin/sh\ncase \"$*\" in\n*' --check '*) echo 'ERROR: localhost/marker:dev: failed to resolve source metadata for localhost/marker:dev: EOF' >&2 ;;\nesac\nexit 1\n"
+	if err := os.WriteFile(docker, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	_, err := buildFilteredProject(t.Context(), frozenProjectRuntime(t, docker), &config.Config{BoxHome: t.TempDir()}, d, f.store, repo, fixtureCandidate(), io.Discard)
+	if err == nil || !strings.HasSuffix(err.Error(), "; .agent/Dockerfile needs the image localhost/marker:dev, which is not on this computer. Build that image locally first") {
+		t.Fatalf("filtered build error = %v", err)
 	}
 }
