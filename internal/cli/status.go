@@ -95,8 +95,9 @@ type statusServePort struct {
 	Name   string `json:"name,omitempty"`
 	Scheme string `json:"scheme"`
 	// Published: a running box of the project publishes Host now, as coop up --serve's does. An
-	// editor session forwards the port itself, so it publishes nothing here.
-	Published bool `json:"published"`
+	// editor session forwards the port itself, so it publishes nothing here. It is nil, and left out,
+	// when the containers could not be read: false would say that no box publishes it.
+	Published *bool `json:"published,omitempty"`
 }
 
 // statusBoxBuild distinguishes a rebuild from a request for new approval.
@@ -925,11 +926,12 @@ func (doc statusJSON) withTasks(snapshot tasks.ProjectSnapshot, read statusConta
 		doc.StrayContainers = strays
 		doc.ServePorts = slices.Clone(doc.ServePorts) // an earlier copy of the document may be printing
 		for i := range doc.ServePorts {
-			doc.ServePorts[i].Published = slices.ContainsFunc(doc.Runs, func(run statusRun) bool {
+			published := slices.ContainsFunc(doc.Runs, func(run statusRun) bool {
 				return slices.ContainsFunc(run.Containers, func(c statusContainer) bool {
 					return slices.ContainsFunc(c.PublishedPorts, func(entry string) bool { return publishesHostPort(entry, doc.ServePorts[i].Host) })
 				})
 			})
+			doc.ServePorts[i].Published = &published
 		}
 	}
 	return doc

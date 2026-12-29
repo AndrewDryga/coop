@@ -1153,7 +1153,7 @@ also has its <code>version</code>, 2, the project&#39;s folder as <code>project<
 in the box, its stable <code>host</code> port on this computer, its <code>name</code> and its <code>scheme</code>. <code>published</code> is
 true while a running box publishes that host port, as the box of <code>coop up --serve</code> does, so its URL is
 <code>&lt;scheme&gt;://localhost:&lt;host&gt;</code>. An editor session forwards the host port itself, so there <code>published</code>
-stays false.</p>
+stays false. When the containers cannot be read, <code>published</code> is left out and <code>problems</code> says why.</p>
 <p>When the Mac app reads the document, it also has <code>secrets</code> (the project&#39;s secrets and what an agent
 asked for, without values), <code>fork_approvals</code> (by fork folder, what waits for approval there: its
 <code>reason</code>, <code>refused</code>, and <code>runs_on_approval</code> when agents still start with the access approved before)

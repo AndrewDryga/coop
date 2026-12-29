@@ -23,7 +23,7 @@ The dev server owns the stable host ports. In a project with a `serve.command`, 
 the dev server like a box that publishes nothing (`servePublication.Beside`). A box is the dev server by
 its label (`DevServerLabel`) or by running the same command. A watch's `coop run` child gets the label
 through `COOP_SERVE_RUN`, since `serve.command` may change while the watch runs. `coop status --json`'s
-`serve_ports[].published` says whether a running box publishes the stable port.
+`serve_ports[].published` says whether a running box publishes the stable port; it is left out when the containers could not be read.
 
 `--watch` supervises child processes of the same binary, as `cmdACPSupervise` does for `coop acp`:
 `coop run -- <argv>` and, in an open project after a build-input change, `coop build --egress
@@ -44,6 +44,7 @@ the next change; anything else is a crash, restarted after 1 s doubling to 30 s,
 `serveStableRun`. A gateway liveness end exits 1, so it is restarted like a crash.
 
 ## Changelog
+- 2026-12-28 — `published` is left out when the container read failed.
 - 2026-12-28 — the dev server owns the stable ports; other boxes publish on private ones.
 - 2026-12-14 — the serve box serves the project's other boxes over its own serve network(s).
 - 2026-12-14 — the launch file a uses: consumer's ready timeout starts from.

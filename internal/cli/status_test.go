@@ -1299,12 +1299,17 @@ func TestStatusSaysWhichServePortsArePublished(t *testing.T) {
 	statusContainerCache.Lock()
 	statusContainerCache.at = time.Time{}
 	statusContainerCache.Unlock()
-	want := []statusServePort{
-		{Host: project.HostPort(repo, 3000), Port: 3000, Scheme: "http"},
-		{Host: host, Port: 4000, Scheme: "http", Published: true},
+	want := fmt.Sprintf(`[{"host":%d,"port":3000,"scheme":"http","published":false},{"host":%d,"port":4000,"scheme":"http","published":true}]`, project.HostPort(repo, 3000), host)
+	doc := a.statusDocument(repo)
+	if got, _ := json.Marshal(doc.ServePorts); string(got) != want {
+		t.Fatalf("serve_ports = %s, want %s (problems %v)", got, want, doc.Problems)
 	}
-	if doc := a.statusDocument(repo); !slices.Equal(doc.ServePorts, want) {
-		t.Fatalf("serve_ports = %+v, want %+v (problems %v)", doc.ServePorts, want, doc.Problems)
+	// A runtime that does not answer says nothing about the port, which is not the same as unpublished.
+	a.rt = runtime.Runtime{Name: filepath.Join(t.TempDir(), "gone")}
+	want = strings.NewReplacer(`,"published":false`, "", `,"published":true`, "").Replace(want)
+	doc = a.statusDocument(repo)
+	if got, _ := json.Marshal(doc.ServePorts); string(got) != want || !slices.ContainsFunc(doc.Problems, func(p string) bool { return strings.HasPrefix(p, "containers: ") }) {
+		t.Fatalf("with no runtime, serve_ports = %s, want %s (problems %v)", got, want, doc.Problems)
 	}
 	for entry, published := range map[string]bool{
 		"127.0.0.1:4000->4000/tcp": true, "[::1]:4000->80/tcp": true, "127.0.0.1:3999-4001->3999-4001/tcp": true,

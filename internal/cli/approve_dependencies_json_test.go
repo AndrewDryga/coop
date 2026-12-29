@@ -201,8 +201,8 @@ func TestStatusShowsAutomaticStartsEvenAfterApproval(t *testing.T) {
 		t.Fatalf("approved dependency: auto=%t, projects=%v", status.AutoServices, status.AutoServiceProjects)
 	}
 	writeProjectYAML(t, consumer, webUsesAPI+"    start: auto\nserve:\n  command: sh .agent/web-dev.sh\n  ports: [{port: 3000, name: web}]\n")
-	want := statusServePort{Host: project.HostPort(consumer, 3000), Port: 3000, Name: "web", Scheme: "http"}
-	if status := a.statusDocument(consumer); !status.DevServer || !status.AutoServices || !slices.Equal(status.ServePorts, []statusServePort{want}) {
+	want := statusServePort{Host: project.HostPort(consumer, 3000), Port: 3000, Name: "web", Scheme: "http", Published: new(false)}
+	if status := a.statusDocument(consumer); !status.DevServer || !status.AutoServices || !reflect.DeepEqual(status.ServePorts, []statusServePort{want}) {
 		t.Fatalf("dev server=%t, auto=%t, ports=%v", status.DevServer, status.AutoServices, status.ServePorts)
 	}
 	if err := box.SetUsesOverride(consumer, "api", "", "https://api.example.test"); err != nil {

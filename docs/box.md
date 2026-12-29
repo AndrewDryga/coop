@@ -1816,7 +1816,8 @@ a filtered project the box starts them and `coop up --serve` skips `coop up`. An
 starts no services.
 
 A program reads the published addresses from `coop status --json`: each entry of `serve_ports` has
-the `port` in the box, the `host` port, and `published`, which is true while the box publishes it.
+the `port` in the box, the `host` port, and `published`, which is true while the box publishes it. When
+co:op cannot read the containers, `published` is left out.
 
 A program starts the dev server with the digest of its review, as
 [Reviewed starts for programs](#reviewed-starts-for-programs) describes.

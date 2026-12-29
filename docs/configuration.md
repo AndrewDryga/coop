@@ -547,7 +547,7 @@ For what `coop up` can start, `auto_services` is true when a `uses:` dependency 
 in the box, its stable `host` port on this computer, its `name` and its `scheme`. `published` is
 true while a running box publishes that host port, as the box of `coop up --serve` does, so its URL is
 `<scheme>://localhost:<host>`. An editor session forwards the host port itself, so there `published`
-stays false.
+stays false. When the containers cannot be read, `published` is left out and `problems` says why.
 
 When the Mac app reads the document, it also has `secrets` (the project's secrets and what an agent
 asked for, without values), `fork_approvals` (by fork folder, what waits for approval there: its
