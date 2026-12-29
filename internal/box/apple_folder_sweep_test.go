@@ -65,6 +65,21 @@ func TestReapAppleFoldersTakesOnlyThoseOfAGoneProcess(t *testing.T) {
 	}
 }
 
+// The folder of a service start holds the services' env files. It must name its process, or the sweep
+// would keep what a killed `coop up` left for good.
+func TestAnAppleServiceStartOwnsItsFolder(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	for _, prefix := range []string{appleStartDirPrefix, appleJoinDirPrefix} {
+		dir, err := appleServiceTempDir(t.TempDir(), prefix)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if owner, _, ok := runOwner(dir); !ok || owner.pid != os.Getpid() {
+			t.Errorf("%s names %+v (readable: %v), want this process", filepath.Base(dir), owner, ok)
+		}
+	}
+}
+
 // `coop up` ends while its service keeps running, so the ports folder must name the publisher it
 // left behind, and must still go when the service's socket does.
 func TestADetachedPublisherOwnsItsPortsFolder(t *testing.T) {

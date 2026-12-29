@@ -243,7 +243,8 @@ func TestTempReapRetriesAPassThatCouldNotListMounts(t *testing.T) {
 }
 
 // Apple's container tool cannot list mounts. Its pass still clears what a killed command left in the
-// temp folder, except a folder a box may mount, and stamps nothing.
+// temp folder, except a folder a box may mount, and what co:op kept for repositories that are gone. It
+// runs once a day too, but never uses up the day of Docker's fuller pass.
 func TestTempReapClearsTheTempFolderOnAppleContainer(t *testing.T) {
 	tmp := t.TempDir()
 	t.Setenv("TMPDIR", tmp)
@@ -279,8 +280,23 @@ func TestTempReapClearsTheTempFolderOnAppleContainer(t *testing.T) {
 	if err := os.Chtimes(records[0], expired, expired); err != nil {
 		t.Fatal(err)
 	}
-	stamp := tempReapPath(cfg)
-	reapTemp(containerruntime.Runtime{Name: container}, cfg, stamp)
+	views := t.TempDir()
+	t.Setenv(forkspace.GitViewRootEnv, views)
+	view := filepath.Join(views, "0123456789abcdef")
+	if err := os.Mkdir(view, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(tmp, "gone-repo", "objects"), filepath.Join(view, "objects")); err != nil {
+		t.Fatal(err)
+	}
+	launch := func() {
+		(&app{cfg: cfg, rt: containerruntime.Runtime{Name: container}, rtSet: true, tempReapPending: true}).startTempReap()
+	}
+	launch()
+	wait.ForFile(t, appleReapPath(cfg))
+	if pathExists(view) {
+		t.Error("the pass left the view of a repository that is gone")
+	}
 	if pathExists(records[0]) {
 		t.Error("the pass kept the record of an earlier Apple image")
 	}
@@ -290,9 +306,22 @@ func TestTempReapClearsTheTempFolderOnAppleContainer(t *testing.T) {
 	if !pathExists(draft) || !pathExists(recent) {
 		t.Errorf("the pass removed a folder a box may mount (%v) or a recent handoff (%v)", !pathExists(draft), !pathExists(recent))
 	}
-	if pathExists(stamp) {
-		t.Error("a pass that could not list mounts used up the day")
+	if pathExists(tempReapPath(cfg)) {
+		t.Error("a pass that could not list mounts used up the day of one that can")
 	}
+	later := oldDir(t, filepath.Join(tmp, "coop-acp-resume-3"))
+	launch()
+	time.Sleep(200 * time.Millisecond) // a second pass would run in the background
+	if !pathExists(later) {
+		t.Error("a second launch on the same day swept again")
+	}
+	yesterday := time.Now().Add(-tempReapInterval)
+	if err := os.Chtimes(appleReapPath(cfg), yesterday, yesterday); err != nil {
+		t.Fatal(err)
+	}
+	launch()
+	wait.For(t, "the next day's pass", func() bool { return !pathExists(later) })
+	wait.For(t, "the next day's stamp", func() bool { return !tempReapDue(appleReapPath(cfg), time.Now()) })
 }
 
 // No workspace's own recovery can reach a filesystem helper whose workspace is gone, such as the one

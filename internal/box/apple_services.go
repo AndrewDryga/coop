@@ -522,6 +522,16 @@ volumes:
 	return serviceDefinition([]byte(digest), parts), nil
 }
 
+// appleServiceTempDir is privateWorkspaceTempDir for a folder that names this process as its owner, so
+// ReapAppleFolders takes what a killed one left.
+func appleServiceTempDir(workspace, prefix string, exposed ...string) (string, error) {
+	dir, err := privateWorkspaceTempDir(workspace, prefix, exposed...)
+	if err == nil {
+		recordRunOwner(dir, tempDirOwner(dir, os.Getpid()))
+	}
+	return dir, err
+}
+
 // Compute expectations separately from observation. A shared-lock join
 // may decline a stale VM but only an exclusive start may replace it.
 func (a *appleStack) joinProtections(ctx context.Context, data []byte, services, exposed []string) (map[string]string, error) {
@@ -538,7 +548,7 @@ func (a *appleStack) joinProtections(ctx context.Context, data []byte, services,
 			continue
 		}
 		if a.dir == "" {
-			dir, err := privateWorkspaceTempDir(a.workspace, "coop-apple-join-", exposed...)
+			dir, err := appleServiceTempDir(a.workspace, appleJoinDirPrefix, exposed...)
 			if err != nil {
 				return nil, err
 			}
@@ -849,7 +859,7 @@ func startAppleServices(ctx context.Context, rt runtime.Runtime, checkout servic
 	if err != nil {
 		return result, err
 	}
-	dir, err := privateWorkspaceTempDir(workspace, "coop-apple-services-", exposed...)
+	dir, err := appleServiceTempDir(workspace, appleStartDirPrefix, exposed...)
 	if err != nil {
 		return result, err
 	}

@@ -19,15 +19,19 @@ const appleSocketRoot = "/private/tmp"
 
 // appleFolderPrefixes are the folders a box on Apple Container uses on the host: its bridge and SSH
 // sockets, its published ports, a service's TLS proxy, and the empty folder mounted where the guest
-// makes its SSH socket. Each names the process that serves it (recordRunOwner).
+// makes its SSH socket. The last two hold what one service start or check needs, such as the services'
+// env files; a finished start removes its own even while the services run, so they do not need it.
+// Each names the process that serves or made it (recordRunOwner).
 const (
 	appleBridgeDirPrefix = "coop-socket-"
 	applePortsDirPrefix  = "coop-ports-"
 	appleTLSDirPrefix    = "coop-tls-"
 	appleSSHDirPrefix    = "coop-ssh-mount-"
+	appleStartDirPrefix  = "coop-apple-services-"
+	appleJoinDirPrefix   = "coop-apple-join-"
 )
 
-var appleFolderPrefixes = []string{appleBridgeDirPrefix, applePortsDirPrefix, appleTLSDirPrefix, appleSSHDirPrefix}
+var appleFolderPrefixes = []string{appleBridgeDirPrefix, applePortsDirPrefix, appleTLSDirPrefix, appleSSHDirPrefix, appleStartDirPrefix, appleJoinDirPrefix}
 
 // ReapAppleFolders removes the host folders killed Apple Container runs left, and reports how many.
 // It asks no runtime, since the tool cannot list mounts: the owner record alone decides. Without its

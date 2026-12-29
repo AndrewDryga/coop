@@ -42,6 +42,12 @@ func tempReapPath(cfg *config.Config) string {
 	return filepath.Join(cfg.LocalHome(), "temp-reap")
 }
 
+// appleReapPath stamps the day for the pass on Apple's container tool. It is a stamp of its own: that
+// pass does only part of the work, so on a Mac that uses Docker too it must not count as Docker's.
+func appleReapPath(cfg *config.Config) string {
+	return tempReapPath(cfg) + "-apple"
+}
+
 func tempReapDue(path string, now time.Time) bool {
 	fi, err := os.Stat(path)
 	return err != nil || now.Sub(fi.ModTime()) >= tempReapInterval
@@ -70,6 +76,9 @@ func (a *app) startTempReap() {
 	}
 	a.tempReapPending = false // once per process
 	stamp := tempReapPath(a.cfg)
+	if a.rt.IsApple() {
+		stamp = appleReapPath(a.cfg)
+	}
 	if !tempReapDue(stamp, time.Now()) {
 		return
 	}
@@ -88,8 +97,9 @@ func (a *app) startTempReap() {
 // keeps a Docker client folder in that root while it lists, so a host without one is not pinned.
 // Docker at an endpoint that is not a local socket (TCP, SSH) cannot be pinned, and a pass with no
 // pinned daemon keeps every run folder while it still clears the rest. Apple's container cannot
-// list mounts at all, so there the pass removes only its own leftover tags and socket folders, the
-// temp entries no box mounts and the network records that need no image listing, and stamps nothing.
+// list mounts at all, so there the pass removes only its own leftover tags and folders, the temp entries
+// no box mounts, the records of gone projects (sweepGoneRecords) and the network records that need no
+// image listing, and stamps a day of its own (appleReapPath).
 //
 // It stamps the day only after a pass in which the runtime said what is mounted. A process that
 // exits mid-pass — a launch that fails at once, a coop stopped — stamps nothing, and a pass that
@@ -108,6 +118,8 @@ func reapTemp(rt runtime.Runtime, cfg *config.Config, stamp string) {
 		_, _ = box.ReapUnmountedTempKinds(os.TempDir(), time.Now())
 		// What needs no image listing goes: the records of gone projects, refusals and earlier Apple images.
 		_, _ = box.SweepGoneNetworkRecords(ctx, rt, time.Now())
+		sweepGoneRecords()
+		stampReap(stamp, nil)
 		return
 	}
 	ambient := rt
@@ -136,18 +148,7 @@ func reapTemp(rt runtime.Runtime, cfg *config.Config, stamp string) {
 		}
 		_ = os.Remove(filepath.Join(cfg.BoxHome, "runfiles"))
 	}
-	// Views of repositories that are gone; the sweep keeps one it cannot judge or that holds an
-	// unfinished rebase or merge.
-	_, _ = forkspace.SweepGitViews()
-	// Service-launch locks of repositories that are gone; one held is never touched.
-	_, _ = forkspace.SweepServiceLaunchLocks(serviceLockSweepLimit)
-	// Fork records folders that hold no record, and lock files of forks that have none left.
-	_, _ = forkspace.SweepForkRecords(serviceLockSweepLimit, time.Now())
-	// Task lease records of queues whose repository is gone.
-	_, _ = tasks.SweepGoneLeaseRecords(serviceLockSweepLimit)
-	// Hidden-files records and service approvals of checkouts gone for a month, and empty records.
-	_, _ = box.SweepGoneHiddenFiles(serviceLockSweepLimit, time.Now())
-	_, _ = box.SweepGoneServiceApprovals(serviceLockSweepLimit, time.Now())
+	sweepGoneRecords()
 	// Filesystem helpers of every workspace, which a launch only recovers in its own: a timed-out
 	// host setup check's deleted scratch folder, a project nobody opened since a Docker restart.
 	_, _ = recoverFilesystemAdmissions(ctx, rt, "")
@@ -169,8 +170,29 @@ func reapTemp(rt runtime.Runtime, cfg *config.Config, stamp string) {
 	_, _ = box.SweepGoneNetworkRecords(ctx, ambient, time.Now())
 	// Agent homes of projects gone for 30 days; last, as removing one can take a while.
 	_, _ = box.SweepGoneProjectHomes(ctx, rt, cfg, time.Now())
+	stampReap(stamp, keptRunFoldersRecord(kept))
+}
+
+// sweepGoneRecords removes what co:op keeps on this host for repositories that are gone. It needs no
+// container runtime.
+func sweepGoneRecords() {
+	// Views of repositories that are gone; the sweep keeps one it cannot judge or that holds an
+	// unfinished rebase or merge.
+	_, _ = forkspace.SweepGitViews()
+	// Service-launch locks of repositories that are gone; one held is never touched.
+	_, _ = forkspace.SweepServiceLaunchLocks(serviceLockSweepLimit)
+	// Fork records folders that hold no record, and lock files of forks that have none left.
+	_, _ = forkspace.SweepForkRecords(serviceLockSweepLimit, time.Now())
+	// Task lease records of queues whose repository is gone.
+	_, _ = tasks.SweepGoneLeaseRecords(serviceLockSweepLimit)
+	// Hidden-files records and service approvals of checkouts gone for a month, and empty records.
+	_, _ = box.SweepGoneHiddenFiles(serviceLockSweepLimit, time.Now())
+	_, _ = box.SweepGoneServiceApprovals(serviceLockSweepLimit, time.Now())
+}
+
+func stampReap(stamp string, record []byte) {
 	if err := os.MkdirAll(filepath.Dir(stamp), 0o755); err == nil {
-		_ = os.WriteFile(stamp, keptRunFoldersRecord(kept), 0o644)
+		_ = os.WriteFile(stamp, record, 0o644)
 	}
 }
 

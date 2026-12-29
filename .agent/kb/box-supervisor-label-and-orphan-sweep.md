@@ -164,8 +164,11 @@ box starts through the bound endpoint. The record is never removed once written,
 fails stops the launch: an absent record means the run started no container.
 
 Apple's container tool cannot list mounts, so on it that pass ends early, after
-`box.ReapUnmountedTempKinds` took the old TMPDIR entries of kinds no box mounts. Its host folders
-(`coop-socket-*`, `coop-ports-*` and `coop-tls-*` in /private/tmp, `coop-ssh-mount-*` in TMPDIR) have
+`box.ReapUnmountedTempKinds` took the old TMPDIR entries of kinds no box mounts and `sweepGoneRecords`
+the records of gone repositories, which need no runtime. It stamps its own day, `temp-reap-apple`: on
+a Mac with both runtimes it must not use up the day of the full Docker pass. Its host folders
+(`coop-socket-*`, `coop-ports-*` and `coop-tls-*` in /private/tmp; `coop-ssh-mount-*` and a service
+start's `coop-apple-services-*` and `coop-apple-join-*` in TMPDIR) have
 a sweep of their own before it, `box.ReapAppleFolders`: only this user's private folders over an hour
 old whose owner record names a gone process. A service's ports folder changes owner when `coop up`
 hands its sockets to the publisher process (`applePublisher.detach`); a sweep would otherwise cut a
@@ -211,8 +214,7 @@ back. Only the frozen daemon's listing can prove a box gone, so with no pinned d
 goes only on its owner and boot evidence, though the rest is still swept: `bindDocker` binds only a
 local unix socket, so Docker over TCP or SSH never pins, and a `COOP_RUNTIME` co:op does not
 recognize names no daemon.
-On Apple's container the pass sweeps only its own tags and socket folders and the TMPDIR kinds no box
-mounts (above), and stamps nothing. The ID, not the endpoint: `default` and `orbstack` reach one daemon on the
+On Apple's container the pass sweeps only what is named above. The ID, not the endpoint: `default` and `orbstack` reach one daemon on the
 developer's Mac, and Docker Desktop and OrbStack take turns behind /var/run/docker.sock. The
 TMPDIR pass sweeps only kinds no box mounts, and two a box does mount by their owner record: a host network
 setup's folder and a commit draft's (audit snapshots, test leases, earlier versions' broker
