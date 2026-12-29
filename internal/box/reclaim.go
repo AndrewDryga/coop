@@ -30,8 +30,11 @@ import (
 // of the SAME tag is the other case: it leaves the image it replaced untagged, out of that rule's
 // sight, so removeReplacedImages takes that one when nothing uses it right after the build.
 const (
-	reclaimAfter    = 14 * 24 * time.Hour
-	reclaimTimeout  = 2 * time.Minute
+	reclaimAfter   = 14 * 24 * time.Hour
+	reclaimTimeout = 2 * time.Minute
+	// leftoverTimeout bounds the removal of what a build no longer needs, which runs even after the
+	// build itself was interrupted.
+	leftoverTimeout = time.Minute
 	imageUseDirName = "image-use"
 )
 
@@ -216,9 +219,12 @@ func familyTag(family, definition string) string {
 // from, read only where Coop's ownership of that tag is proven, and one a failed project build never
 // named. No tag-based reclaim will ever weigh either. Each goes once it really has no tag left (a cache
 // hit keeps the tag on it, and anyone who tagged it since wants it) and no container, running or
-// stopped, was created from it. It is best-effort and silent: the image had no name the user could
+// stopped, was created from it. An interrupted build removes its image too, since nothing finds that
+// image later. It is best-effort and silent: the image had no name the user could
 // see, and one that stays is no worse off than before.
 func removeReplacedImages(ctx context.Context, rt runtime.Runtime, ids ...string) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), leftoverTimeout)
+	defer cancel()
 	for _, id := range ids {
 		if id == "" {
 			continue

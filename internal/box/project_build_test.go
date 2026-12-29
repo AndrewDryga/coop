@@ -455,6 +455,55 @@ func TestFilteredProjectBuildCancellationCleansStaging(t *testing.T) {
 	}
 }
 
+// interruptedCheckDocker is a daemon whose user presses Ctrl-C while the new image's clients are read
+// back. Like Docker's own client, it refuses a call whose context is over.
+type interruptedCheckDocker struct {
+	*filteredDaemonFixture
+	interrupt context.CancelFunc
+}
+
+func (d interruptedCheckDocker) FileDigest(ctx context.Context, _ runtime.DockerRef, _ string, _ int64) (runtime.DockerFile, error) {
+	d.interrupt()
+	return runtime.DockerFile{}, ctx.Err()
+}
+
+func (d interruptedCheckDocker) RemoveContainer(ctx context.Context, ref runtime.DockerRef) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return d.filteredDaemonFixture.RemoveContainer(ctx, ref)
+}
+
+// A build interrupted during its last check has an image no tag names, which no later reclaim finds.
+// It removes that image and the container that holds it on its way out.
+func TestInterruptedProjectBuildRemovesItsImage(t *testing.T) {
+	pinHome(t)
+	f, d, repo, _ := projectPreparationFixture(t)
+	dir := t.TempDir()
+	script, removed := filepath.Join(dir, "docker"), filepath.Join(dir, "removed")
+	body := "#!/bin/sh\nfor arg do last=$arg; done\ncase \"$*\" in\n" +
+		"*--iidfile*) while [ $# -gt 0 ]; do if [ \"$1\" = --iidfile ]; then echo '" + fixtureBuiltImage + "' > \"$2\"; fi; shift; done ;;\n" +
+		"*'image inspect'*) echo 0 ;;\n" +
+		"*'image rm'*) echo \"$last\" >> " + strconv.Quote(removed) + " ;;\nesac\n"
+	if err := os.WriteFile(script, []byte(body), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	rt := frozenProjectRuntime(t, script)
+	if _, err := buildFilteredProject(ctx, rt, &config.Config{BoxHome: dir}, interruptedCheckDocker{d, cancel}, f.store, repo, fixtureCandidate(), io.Discard); err == nil || ctx.Err() == nil {
+		t.Fatalf("the build was not interrupted during its check: %v", err)
+	}
+	for name := range d.containers {
+		if strings.HasPrefix(name, "coop-image-proof-") {
+			t.Errorf("the interrupted check left its container %s", name)
+		}
+	}
+	if got, err := os.ReadFile(removed); err != nil || strings.TrimSpace(string(got)) != fixtureBuiltImage {
+		t.Errorf("images removed = %q, %v, want the unnamed build", got, err)
+	}
+}
+
 // Only an explicit build executes instructions. Every reuse proves the exact built image; changed
 // inputs, lost images and missing host authority stop rather than restoring build networking.
 func TestFilteredProjectImageReusesAnUnchangedBuild(t *testing.T) {

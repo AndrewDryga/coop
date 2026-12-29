@@ -628,7 +628,7 @@ func imageFileDigests(ctx context.Context, docker filteredDocker, store *network
 		// A removal that itself fails leaves one never-started container behind and
 		// is not worth failing an otherwise complete proof over: the next proof's
 		// prune takes it within the hour, though until then it keeps its image alive.
-		defer func() { _ = docker.RemoveContainer(ctx, ref) }()
+		defer removeImageProofContainer(ctx, docker, ref)
 	}
 	if err != nil {
 		return nil, err
@@ -651,8 +651,8 @@ func imageFileDigests(ctx context.Context, docker filteredDocker, store *network
 const imageProofLabel = "coop.image.proof"
 
 // staleImageProofAge is when a proof container is a leftover. A proof removes its container as it
-// ends, but the removal shares the proof's context, so an interrupted proof leaves the container
-// behind, and the container keeps its image alive past any rebuild that took the image's tag. A
+// ends, but a killed proof leaves the container behind, and the container keeps its image alive past
+// any rebuild that took the image's tag. A
 // proof reads its files within minutes; none is still reading an hour on.
 const staleImageProofAge = time.Hour
 
@@ -664,6 +664,14 @@ func createImageProofContainer(ctx context.Context, docker filteredDocker, image
 	id, err := docker.CreateContainer(ctx, runtime.DockerCreate{Ref: ref, Image: image, Command: []string{"true"}})
 	ref.ID = id
 	return ref, err
+}
+
+// removeImageProofContainer runs after an interrupt too: a proof container left behind would keep the
+// image that the interrupted build then tries to remove.
+func removeImageProofContainer(ctx context.Context, docker filteredDocker, ref runtime.DockerRef) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), leftoverTimeout)
+	defer cancel()
+	_ = docker.RemoveContainer(ctx, ref)
 }
 
 func imageTreeDigest(ctx context.Context, docker filteredDocker, store *networkstate.Store, image, root string) (runtime.DockerTree, error) {
@@ -683,7 +691,7 @@ func imageTreeDigest(ctx context.Context, docker filteredDocker, store *networks
 	}
 	ref, err := createImageProofContainer(ctx, docker, image)
 	if ref.ID != "" {
-		defer func() { _ = docker.RemoveContainer(ctx, ref) }()
+		defer removeImageProofContainer(ctx, docker, ref)
 	}
 	if err != nil {
 		return runtime.DockerTree{}, err
