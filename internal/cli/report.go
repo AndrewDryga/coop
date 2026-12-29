@@ -199,7 +199,7 @@ func pathReason(repo, verb string, err error) string {
 	var pathErr *fs.PathError
 	if errors.As(err, &pathErr) {
 		shown := pathErr.Path
-		if rel, relErr := filepath.Rel(repo, pathErr.Path); relErr == nil && !strings.HasPrefix(rel, "..") {
+		if rel, relErr := filepath.Rel(repo, pathErr.Path); relErr == nil && filepath.IsLocal(rel) {
 			shown = filepath.ToSlash(rel)
 		}
 		return fmt.Sprintf("Could not %s %s: %s.", verb, shown, pathErr.Err)

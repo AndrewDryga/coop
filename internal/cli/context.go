@@ -137,7 +137,7 @@ func (a *app) contextScope(repo string, p *project.Project, paths []string, chan
 	// the NEAREST one is the queue that path belongs to, and only it goes in scope. The shell's cwd
 	// may reach the repository through a link that repo never contains, so match it by folder.
 	here := "" // the working folder below the repository root, repo-relative
-	if rel, err := box.RepoRelative(repo, cwd); err == nil && !strings.HasPrefix(rel, "..") {
+	if rel, err := box.RepoRelative(repo, cwd); err == nil && filepath.IsLocal(rel) {
 		if sub, ok := project.NearestSubproject(p.Subprojects, rel); ok {
 			add(sub)
 		}

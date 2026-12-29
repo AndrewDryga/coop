@@ -394,7 +394,7 @@ func presetLoadErr(repo, name string, err error) error {
 // presetDisplayPath writes a preset file the way the reader can use it: relative to the project
 // inside the repo, ~-shortened for a global one.
 func presetDisplayPath(repo, path string) string {
-	if rel, err := filepath.Rel(repo, path); err == nil && !strings.HasPrefix(rel, "..") {
+	if rel, err := filepath.Rel(repo, path); err == nil && filepath.IsLocal(rel) {
 		return filepath.ToSlash(rel)
 	}
 	return tildeify(path)
@@ -637,7 +637,7 @@ func presetWhen(when []string) string {
 func presetPaths(repo, dir string) (path func(rel string) string, global bool) {
 	base := tildeify(dir)
 	global = true
-	if rel, err := filepath.Rel(repo, dir); err == nil && !strings.HasPrefix(rel, "..") {
+	if rel, err := filepath.Rel(repo, dir); err == nil && filepath.IsLocal(rel) {
 		base, global = filepath.ToSlash(rel), false
 	}
 	return func(rel string) string {
