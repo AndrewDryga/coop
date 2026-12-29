@@ -407,6 +407,9 @@ func sourceDigest(s *filesystemSnapshot, p sourcePolicy, format sourceDigestForm
 	if len(p.linkTargets) > 0 {
 		inputs = append(inputs, p.linkTargets)
 	}
+	if len(s.approved) > 0 {
+		inputs = append(inputs, s.approved)
+	}
 	body, _ := json.Marshal(inputs)
 	sum := sha256.Sum256(body)
 	return hex.EncodeToString(sum[:])

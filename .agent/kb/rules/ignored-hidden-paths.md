@@ -2,9 +2,9 @@
 name: ignored-hidden-paths
 description: keep tracked editor settings writable for Git review and isolate ignored hidden paths without opening their siblings
 scope: security
-sources: [internal/box/filesystem_snapshot.go, internal/box/source_edits_test.go, internal/box/source_edits.go, internal/fsfilter/policy.go, internal/box/ignored_patterns.go, internal/box/ignore_budget_test.go, internal/box/ignored_hidden.go, internal/box/ignored_share.go, internal/box/ignored_hidden_test.go, internal/box/filesystem_live_test.go, internal/fsfilter/assets/filter.c, internal/cli/net_approve.go]
+sources: [internal/box/filesystem_snapshot.go, internal/box/source_edits_test.go, internal/box/source_edits.go, internal/fsfilter/policy.go, internal/box/ignored_patterns.go, internal/box/ignore_budget_test.go, internal/box/ignored_hidden.go, internal/box/ignored_share.go, internal/box/tracked_share.go, internal/box/ignored_hidden_test.go, internal/box/filesystem_live_test.go, internal/fsfilter/assets/filter.c, internal/cli/net_approve.go]
 check: "go test ./internal/box -run 'TestIgnoredHidden|TestIgnoreBudgetLocation'"
-updated: 2026-12-27
+updated: 2026-12-28
 ---
 
 # Keep tracked edits in Git review
@@ -12,6 +12,10 @@ updated: 2026-12-27
 Apply Git ignore rules at the individual path. A tracked editor file stays writable alongside
 ignored local settings. Git, Claude, Codex, secret and `.coopignore` protections still apply.
 Only a person on the host can share one ignored file with `coop approve`.
+
+A tracked file that only a built-in secret name hides is approved by its exact content, never by
+its name alone. The box gets a read-only copy of the approved bytes. Any other content is hidden
+until a person approves it. The name rules stay as they are: never exempt a pattern such as `*.pem`.
 
 The earlier prototype left the previous branch's tracked settings in place even though Git
 returned success. The owner revised the task on December 24 to preserve tracked edits.
@@ -27,6 +31,10 @@ check hidden aliases, and reserve missing destinations against publication and s
 An ignored build directory must not prevent an independent checkout from opening.
 
 ## Changelog
+
+- 2026-12-28 — The owner chose approval by content for a tracked public `.pem` file ("A changed file
+  is hidden again until a person approves it"). Checked mounts, private checkouts, the live-save
+  digest, image builds and fork copies. Services keep their own approval.
 
 - 2026-12-27 — Traced editor, worker, service and review captures. Checked generated links,
   explicit secrets, direct mounts and retargeted files.

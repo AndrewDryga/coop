@@ -67,6 +67,7 @@ type statusJSON struct {
 	// Unapproved names what else coop approve reviews and nobody approved on this computer: "uses",
 	// the project's dependencies, which coop up refuses to start until then, and "mcp", its MCP
 	// servers, which runs start without until then. "private_folders" keeps previous folders private.
+	// "hidden_files" is an approved tracked file that changed, so boxes no longer see it.
 	Unapproved []string `json:"unapproved,omitempty"`
 	// HostFiles is each file that runs on this computer and that a box proposes to change, waiting
 	// for coop approve.

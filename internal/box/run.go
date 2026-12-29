@@ -526,6 +526,9 @@ func snapshotPolicyMounts(repo string, mounts []Mount, artifacts compositionArti
 		if err != nil {
 			return snapshots, fmt.Errorf("snapshot %s: %w", rel, err)
 		}
+		if mounts[i].Sum != "" && composeDigest(data) != mounts[i].Sum {
+			return snapshots, fmt.Errorf("%s changed while the box was starting, so it is hidden again. Start the box again", rel)
+		}
 		path, err := artifacts.writeFile(artifacts.parent, string(data))
 		if err != nil {
 			return snapshots, fmt.Errorf("snapshot %s: %w", rel, err)
@@ -1588,6 +1591,14 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 	var fallback *mountAdmission
 	secretCount, mountProtected := 0, false
 	var hiddenPaths []string // what this box hides in the repository, for hiddenTrackedNote
+	showKernelApproved := func(a *filesystemAdmission) {
+		rules, approved := spec.gateMounts().shares.approvedFor(spec.Repo)
+		shares.recordApproved(spec.Repo, approved)
+		before := len(hiddenPaths)
+		mounts = a.withApprovedFiles(mounts, spec.Repo, visibleShares(spec.Repo, rules, approved))
+		hiddenPaths = withoutApproved(hiddenPaths, mounts, workdir)
+		secretCount -= before - len(hiddenPaths)
+	}
 	if spec.filesystem != nil {
 		for _, snapshot := range spec.filesystem.snapshots {
 			shares.record(snapshot.root, snapshot.shared)
@@ -1606,6 +1617,7 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		}
 		hiddenPaths = spec.filesystem.hiddenPaths(spec.Repo)
 		mounts = spec.filesystem.withHiddenFileCovers(slices.DeleteFunc(mounts, func(m Mount) bool { return m.Kind != Bind }))
+		showKernelApproved(spec.filesystem)
 	} else if appleGuard != nil {
 		for _, s := range appleGuard.snapshots {
 			shares.record(s.root, s.shared)
@@ -1613,6 +1625,7 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		}
 		hiddenPaths = appleGuard.hiddenPaths(spec.Repo)
 		mounts = appleGuard.withHiddenFileCovers(mounts)
+		showKernelApproved(&appleGuard.filesystemAdmission)
 	} else if !spec.Login && !spec.GradeSnapshot && !spec.FormatCorrection {
 		// launchMounts remembers what it hid before spelling expansion can refuse the launch.
 		fallback = &mountAdmission{shares: spec.gateMounts().shares}
@@ -1765,6 +1778,12 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 	} else if secretCount > 0 && !spec.Quiet {
 		ui.Note("Hidden secret paths: %d", secretCount)
 	}
+	if !spec.Login && !spec.GradeSnapshot && !spec.FormatCorrection && !spec.Quiet {
+		source, _ := spec.gateMounts().shares.approvedFor(spec.Repo)
+		for _, f := range ChangedTrackedFiles(source) {
+			ui.Note("Hidden because it changed after you approved it: %s. Review it: coop approve", ui.SafeInline(f.Path))
+		}
+	}
 	sections.caseExposed(caseExposed, spec.Quiet)
 	policySnapshots, err := snapshotPolicyMounts(spec.Repo, mounts, artifacts)
 	if err != nil {
@@ -1905,7 +1924,7 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		// the guest to verify exactly the covers in the final mount plan.
 		for _, m := range mounts {
 			switch m.Kind {
-			case Decoy:
+			case Decoy, Policy:
 				appleGuard.policy.Covers = append(appleGuard.policy.Covers, m.Target)
 			case Private:
 				appleGuard.policy.PrivateFolders = append(appleGuard.policy.PrivateFolders, m.Target)

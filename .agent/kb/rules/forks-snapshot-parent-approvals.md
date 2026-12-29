@@ -2,9 +2,9 @@
 name: forks-snapshot-parent-approvals
 description: new forks snapshot existing host approvals with fresh identities and unchanged reviewed inputs; later parent approvals never carry over
 scope: security
-sources: [internal/cli/fork_isolated.go, internal/cli/fork_cmd.go, internal/box/fork_approvals.go, internal/box/caseapproval.go, internal/networkstate/fork_approvals.go, internal/box/project_build.go, internal/forkctl/rm.go, internal/forkctl/merge.go, internal/cli/fork_approval_snapshot_test.go, internal/box/fork_approvals_test.go, internal/networkstate/fork_approvals_test.go, internal/box/uses.go, internal/box/project_mcp.go]
+sources: [internal/cli/fork_isolated.go, internal/cli/fork_cmd.go, internal/box/fork_approvals.go, internal/box/caseapproval.go, internal/box/tracked_share.go, internal/networkstate/fork_approvals.go, internal/box/project_build.go, internal/forkctl/rm.go, internal/forkctl/merge.go, internal/cli/fork_approval_snapshot_test.go, internal/box/fork_approvals_test.go, internal/networkstate/fork_approvals_test.go, internal/box/uses.go, internal/box/project_mcp.go]
 check: "go test ./internal/cli -run 'TestForkApprovalSnapshot|TestForkApprovalRecoveryFollowsTheRefusal|TestForkFreshTakesTheParentsApprovalsAgain|TestForkApprovalSnapshotCopiesUsesAndMCP'"
-updated: 2026-12-17
+updated: 2026-12-28
 ---
 
 # Snapshot approved inputs when creating a fork
@@ -34,6 +34,7 @@ Removing a fork retires what it holds through its own markers before the checkou
 (`box.RetireForkApprovals`), keeping withdrawal barriers and the parent's grants.
 
 ## Changelog
+- 2026-12-28 — A new fork also takes the approvals of tracked files by content, and its removal retires them.
 - 2026-12-17 — Checked independent clones, ordinary worktrees, managed forks, service startup and both withdrawal paths. Legacy linked forks keep their original boundary.
 - 2026-12-14 — the `uses:` and `mcp:` approvals (the uses state file) were not copied, so every
   fork box ran without the project's dependencies and MCP servers until `coop approve` in the fork.

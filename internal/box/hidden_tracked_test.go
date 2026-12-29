@@ -360,37 +360,62 @@ func TestHiddenTrackedEnvNamesEveryPathOrNone(t *testing.T) {
 	}
 }
 
-// docs/secrets.md: a name decides, not Git. A tracked public certificate under a built-in name is
-// hidden from the box, from the project's image build and from the sharing exception, while a
-// recognized bundle name is in all of them. This pins what happens today, not a settled rule: whether a
-// tracked public certificate should stay hidden waits for the owner's decision in task
-// 2026-12-28-a-tracked-public-pem-file-is-hidden-from-the-box.
+// docs/secrets.md: a name decides, not Git, until a person approves the file's exact content. A
+// tracked public certificate under a built-in name is hidden from the box and from the project's image
+// build. An approval shows that content in both, and other content is hidden again. The bundle name
+// beside it was never hidden, and the private key next to it stays hidden throughout.
 func TestATrackedPublicCertificateIsHiddenByItsName(t *testing.T) {
+	pinHome(t)
+	t.Setenv(ServiceStateRootEnv, t.TempDir())
 	repo, git := gitrepo.New(t)
-	const list, bundle = "marker/trust/C2PA-TRUST-LIST.pem", "marker/trust/ca-bundle.pem"
+	const list, bundle, key = "marker/trust/C2PA-TRUST-LIST.pem", "marker/trust/ca-bundle.pem", "marker/trust/signing.pem"
 	for _, rel := range []string{list, bundle} {
 		writeRepoFile(t, filepath.Join(repo, rel), "-----BEGIN CERTIFICATE-----\n")
 	}
+	writeRepoFile(t, filepath.Join(repo, key), "-----BEGIN PRIVATE KEY-----\n")
 	writeRepoFile(t, filepath.Join(repo, ".dockerignore"), "!"+list+"\n")
 	git("add", "--", ".")
 	git("commit", "-qm", "fixture")
 
-	entries, err := buildContextSelection(t.Context(), repo)
-	if err != nil {
-		t.Fatal(err)
-	}
-	decide := NewShadowDecider(repo)
-	for rel, want := range map[string]bool{list: true, bundle: false} {
-		hidden, err := decide(rel)
-		if err != nil || hidden != want {
-			t.Errorf("%s hidden from the box = %v, %v; want %v", rel, hidden, err, want)
+	check := func(state string, want map[string]bool) {
+		t.Helper()
+		entries, err := buildContextSelection(t.Context(), repo)
+		if err != nil {
+			t.Fatal(err)
 		}
-		inBuild := slices.ContainsFunc(entries, func(entry contextEntry) bool { return filepath.ToSlash(entry.rel) == rel })
-		if inBuild == want {
-			t.Errorf("%s in the image build = %v, want %v", rel, inBuild, !want)
+		// The long name has more letter-case spellings than one cover list holds.
+		mounts, _, err := launchMounts(&config.Config{AllowCaseExposedSecrets: true}, repo, "/work")
+		if err != nil {
+			t.Fatal(err)
+		}
+		hidden := mountHiddenPaths(mounts, "/work")
+		for rel, visible := range want {
+			if got := !slices.Contains(hidden, rel); got != visible {
+				t.Errorf("%s: %s visible in the box = %v, want %v", state, rel, got, visible)
+			}
+			if got := slices.ContainsFunc(entries, func(entry contextEntry) bool { return filepath.ToSlash(entry.rel) == rel }); got != visible {
+				t.Errorf("%s: %s in the image build = %v, want %v", state, rel, got, visible)
+			}
 		}
 	}
+	approve := func() {
+		t.Helper()
+		if err := ApproveTrackedFile(t.Context(), repo, list, "", func(HiddenFile) bool { return true }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check("before an approval", map[string]bool{list: false, bundle: true, key: false})
 	if err := checkIgnoredShare(repo, list); err == nil {
 		t.Error("the exception for Git-ignored files takes a tracked secret name")
 	}
+	approve()
+	check("approved", map[string]bool{list: true, bundle: true, key: false})
+	writeRepoFile(t, filepath.Join(repo, list), "-----BEGIN CERTIFICATE-----\nanother\n")
+	check("changed", map[string]bool{list: false, bundle: true, key: false})
+	approve()
+	check("approved again", map[string]bool{list: true, bundle: true, key: false})
+	if err := WithdrawTrackedFile(t.Context(), repo, list, "", func() bool { return true }); err != nil {
+		t.Fatal(err)
+	}
+	check("withdrawn", map[string]bool{list: false, bundle: true, key: false})
 }

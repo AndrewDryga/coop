@@ -3132,7 +3132,46 @@ pub fn approval_json(w: &World, project: &str) -> Option<serde_json::Value> {
         let doc = doc.get_or_insert_with(|| serde_json::json!({"version": 2, "project": project, "pending": false}));
         doc["host_files"] = host_files_json();
     }
+    // So are the tracked files their names hide. Only orbit-web has some.
+    let changed = w.project(project)?.unapproved.iter().any(|n| n == "hidden_files");
+    if changed || project == "orbit-web" {
+        let doc = doc.get_or_insert_with(|| serde_json::json!({"version": 2, "project": project, "pending": false}));
+        doc["hidden_files"] = hidden_files_json(changed);
+    }
     doc
+}
+
+/// What `coop approve --json` lists under `hidden_files`: a public certificate shown to boxes, or
+/// `changed` since, a certificate they do not see, one deep in the project, a private key and an
+/// environment file.
+pub fn hidden_files_json(changed: bool) -> serde_json::Value {
+    serde_json::json!([
+        {"path": "certs/partner-ca.pem", "path_display": "certs/partner-ca.pem", "size": 1492, "approved": !changed, "changed": changed,
+         "digest": "6b1f3c0c2c8f0b6f6a2b1f6f4c0d6a7d5b8f1d3b9e6a4c2f7e1d0b9a8c7f6e5d"},
+        {"path": "certs/public.pem", "path_display": "certs/public.pem", "size": 1310,
+         "digest": "0f4e8a1c9d2b7e6f5a3c8b1d4e7f0a2c6d9b3e5f8a1c4d7e0b2f5a8c1d4e7f0a"},
+        {"path": "infrastructure/environments/production-eu-central-1/load-balancers/certificates/intermediate-authority-2026.pem",
+         "path_display": "infrastructure/environments/production-eu-central-1/load-balancers/certificates/intermediate-authority-2026.pem", "size": 2310,
+         "digest": "a1c9d2b7e6f50f4e8a3c8b1d4e7f0a2c6d9b3e5f8a1c4d7e0b2f5a8c1d4e7f0a"},
+        {"path": "test/fixtures/server.key", "path_display": "test/fixtures/server.key", "size": 1704, "private_key": true, "secret": true,
+         "digest": "c4d7e0b2f5a8c1d4e7f0a0f4e8a1c9d2b7e6f5a3c8b1d4e7f0a2c6d9b3e5f8a1"},
+        {"path": "web/.env.test", "path_display": "web/.env.test", "size": 212, "secret": true,
+         "digest": "9e6a4c2f7e1d0b9a8c7f6e5d6b1f3c0c2c8f0b6f6a2b1f6f4c0d6a7d5b8f1d3b"},
+    ])
+}
+
+/// A file a person showed to boxes changed: it waits in Needs you and in the approval panel.
+pub fn hidden_file_changed(w: &mut World, project: &str) {
+    let Some(p) = w.projects.iter_mut().find(|p| p.name == project) else { return };
+    p.unapproved = vec!["hidden_files".into()];
+    approval_needs(w);
+}
+
+/// The person answered every changed one.
+pub fn hidden_files_answered(w: &mut World, project: &str) {
+    let Some(p) = w.projects.iter_mut().find(|p| p.name == project) else { return };
+    p.unapproved.retain(|n| n != "hidden_files");
+    approval_needs(w);
 }
 
 /// What `coop approve --json` lists under `host_files`: a changed settings file, a new hook, and
@@ -3193,7 +3232,7 @@ pub fn host_files_answered(w: &mut World, project: &str) {
 fn access_approval_json(w: &World, project: &str) -> Option<serde_json::Value> {
     let mut doc = network_approval_json(w, project);
     let unapproved = &w.project(project)?.unapproved;
-    if unapproved.is_empty() || doc.as_ref().is_some_and(|d| d.get("service_rules").is_some()) {
+    if unapproved.iter().all(|n| n == "hidden_files") || doc.as_ref().is_some_and(|d| d.get("service_rules").is_some()) {
         return doc;
     }
     let doc = doc.get_or_insert_with(|| serde_json::json!({"version": 2, "project": project, "pending": true, "digest": "b83e5a0c71d4"}));

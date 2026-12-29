@@ -55,7 +55,7 @@ func NewMergeGateCheckout(ctx context.Context, cfg *config.Config, parent, ws, f
 	if err != nil {
 		return nil, err
 	}
-	shares := &checkShares{source: ws}
+	shares := &checkShares{source: ws, approved: trackedShares(ws)}
 	g, err := NewGateCheckout(cfg, parent, ws, ws, func(dir string) error {
 		return copyRebaseCheckout(ctx, ws, dir, head, nil, private, &withheld, shares)
 	})
@@ -158,7 +158,7 @@ func newWorkerCheckout(cfg *config.Config, spec RunSpec, head, onto string, work
 		}
 		private = review.effective()
 	}
-	shares := &checkShares{source: ws}
+	shares := &checkShares{source: ws, approved: trackedShares(ws)}
 	populate := func(dir string, omitted []string, verify func(*filesystemSnapshot) error) error {
 		// Only a live editor can reuse listings. Its baseline still rechecks
 		// every directory and derives the sharing policy again under lock.
@@ -283,8 +283,13 @@ func copyAndVerifyCheckout(ctx context.Context, source, dst, head string, queues
 		skip[key(serviceApprovalMarker)] = true
 		skip[key(networkstate.ProjectApprovalMarker)] = true
 	}
+	// The copy holds an approved file as a person approved it. There, too, only the approval shows it:
+	// the copy's own launch hides the name and mounts the approved bytes over it (visibleShares).
+	approved := visibleShares(source, source, shares.approved)
 	for rel := range snap.secretPaths() {
-		skip[key(rel)] = true
+		if approved[rel] == "" {
+			skip[key(rel)] = true
+		}
 	}
 	for _, rel := range slices.Concat(private, snap.unreadable, snap.unlinked) {
 		skip[key(rel)] = true
@@ -486,7 +491,13 @@ func copyAndVerifyCheckout(ctx context.Context, source, dst, head string, queues
 		git.Go(func() { gitErr = prepareGit() })
 	}
 	copyErr := visitCheckoutFiles(ctx, files, func(name string) error {
-		return snap.copyCheckoutFile(root, name, filepath.Join(dst, name))
+		if err := snap.copyCheckoutFile(root, name, filepath.Join(dst, name)); err != nil || approved[name] == "" {
+			return err
+		}
+		if data, err := readTrackedShareAt(dst, name); err != nil || composeDigest(data) != approved[name] {
+			return errors.Join(fmt.Errorf("%s changed while the checkout was copied, so it is hidden again. Start again", name), err)
+		}
+		return nil
 	})
 	git.Wait()
 	if err := errors.Join(gitErr, copyErr); err != nil {
@@ -567,8 +578,9 @@ func copyCheckLink(root *os.File, name, target string) error {
 type checkShares struct {
 	source, dir string
 	paths       []string
-	unreadable  []string // folders the copy went without
-	unlinked    []string // files it went without (unaccountedLinks)
+	unreadable  []string       // folders the copy went without
+	unlinked    []string       // files it went without (unaccountedLinks)
+	approved    []approvedFile // what a private copy for a box may hold; a service's copy has none
 	settings    []forkspace.ModuleSetting
 }
 

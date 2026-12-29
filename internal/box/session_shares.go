@@ -16,6 +16,7 @@ type sessionShares struct {
 	repo, source    string
 	checkout        serviceCheckout
 	shared, private []string
+	approved        []approvedFile
 	captured        bool
 }
 
@@ -30,6 +31,14 @@ func newSessionShares(repo string) *sessionShares {
 func (s *sessionShares) record(repo string, files []string) {
 	if s != nil && s.source == repo {
 		s.shared, s.captured = files, true
+	}
+}
+
+// recordApproved keeps the approvals of tracked hidden files the launch read. An approval changed
+// after that no longer matches what SessionSharing reads next, so the box is replaced.
+func (s *sessionShares) recordApproved(repo string, files []approvedFile) {
+	if s != nil && s.source == repo {
+		s.approved = files
 	}
 }
 
@@ -58,7 +67,8 @@ func (s *sessionShares) digest() string {
 	data, err := json.Marshal(struct {
 		Repo           string
 		Files, Private []string
-	}{canonicalWorkspace(s.repo), append([]string{}, s.shared...), append([]string{}, s.private...)})
+		Approved       []approvedFile `json:",omitempty"`
+	}{canonicalWorkspace(s.repo), append([]string{}, s.shared...), append([]string{}, s.private...), s.approved})
 	if err != nil {
 		return ""
 	}
@@ -93,5 +103,6 @@ func SessionSharing(repo string, cache bool) string {
 		view.private = review.effective()
 	}
 	view.record(repo, sharedIgnoredFiles(repo))
+	view.recordApproved(repo, trackedShares(repo))
 	return view.digest()
 }

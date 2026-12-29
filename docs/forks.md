@@ -86,7 +86,7 @@ A new fork also gets a copy of your project's approvals:
 - network approvals
 - service approvals
 - project-build approvals
-- file approvals from `coop approve --case-exposure` and [`coop approve --share-file`](box.md#local-editor-settings)
+- file approvals from `coop approve --case-exposure` and `coop approve --share-file`, for [ignored](box.md#local-editor-settings) and [tracked](secrets.md#show-one-tracked-file) files
 - [accounts selected by the project](agents.md#accounts-selected-by-a-project) and [private folder settings](box.md#private-folders-boxprivate)
 - [`uses:`](box.md#using-another-projects-dev-server) and [`mcp:`](integrations.md#project-mcp-servers) approvals, with
   your `coop uses set` answers

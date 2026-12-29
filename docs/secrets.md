@@ -39,9 +39,31 @@ still hide any of these files.
 
 The rules look at names, not at Git: a tracked file that matches is hidden too. A project image build
 leaves out every file that is hidden in the box, so `COPY` can't find it. It also leaves out `.git`,
-`.agent/project.yaml`, files Git ignores and what the build's `.dockerignore` excludes. No setting
-shows one tracked file that a built-in name hides. `coop approve --share-file` works only for
-[Git-ignored files](box.md#local-editor-settings) that no built-in name or `.coopignore` rule hides.
+`.agent/project.yaml`, files Git ignores and what the build's `.dockerignore` excludes.
+
+### Show one tracked file
+
+To show a tracked file that a built-in name hides, such as a public certificate list, approve its
+present content. Run this in a terminal on your computer from the checkout:
+
+```bash
+coop approve --share-file marker/trust/C2PA-TRUST-LIST.pem
+```
+
+New boxes and image builds can then read that version. A box cannot change the file. When the file
+changes, it is hidden again until you approve the new version: `coop approve` asks about it, and a
+launch names it. In the Mac app, select the project, open **Loadout** and **Secrets**, and use
+**Hidden files**.
+
+The approval is for one path in one checkout, and it stays on your computer, out of every box's
+reach. New forks take a copy. The file must be in the last commit and at most 1 MiB. A hidden folder, a
+[`box.private`](box.md#private-folders-boxprivate) folder or a `.coopignore` rule still hides it, and a project service still needs
+[its own approval](box.md#secret-files-in-services). To hide the file again, run
+`coop approve --unshare-file` with its path.
+
+A private key, or a file with another secret name such as `.env`, can be shown the same way. The
+question then says that it is a secret. In the Mac app, **Show** asks for a second press. A program
+that answers with `--digest <digest> --yes` must add `--secret`.
 
 co:op also hides [Git-ignored dotfiles and local editor settings](box.md#local-editor-settings).
 An ordinary ignored file such as `serviceAccount.json` can still be readable. Add it to

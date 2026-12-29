@@ -845,6 +845,33 @@ fn need(entry: &SecretEntry) -> u8 {
 /// The secrets of the Loadout page: one table with a row per saved value, the rows that need the person first.
 /// A selected project keeps the rows it is in.
 pub fn table(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<Shell>) -> Div {
+    let hidden = shell.scope.project.as_deref().and_then(|name| w.project(name)).map(|p| hidden_files_card(p, cx));
+    div().flex().flex_col().gap(px(theme::SPACE_16)).child(values(shell, w, window, cx)).children(hidden)
+}
+
+/// The selected project's tracked files that boxes do not see because of their names. The panel it
+/// opens reads them from coop and answers for each.
+fn hidden_files_card(p: &Project, cx: &mut Context<Shell>) -> Div {
+    let (project, waits) = (p.name.clone(), p.hidden_files_wait());
+    let open = ButtonSize::REGULAR.button("hidden-files-open", "Review", waits).role(gpui::Role::Button).aria_label("Review hidden files");
+    panel().flex_none().child(
+        panel_head(
+            crate::model::HIDDEN_FILES,
+            div()
+                .flex()
+                .items_center()
+                .gap(px(theme::SPACE_12))
+                .when(waits, |d| d.child(chip("1 needs you", theme::attention())))
+                .child(
+                    crate::controls::probe(open, || "hidden files")
+                        .tipped("Opens the tracked files that boxes do not see because of their names.")
+                        .on_click(cx.listener(move |this, _, _, cx| this.open_hidden_files(&project, cx))),
+                ),
+        ),
+    )
+}
+
+fn values(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<Shell>) -> Div {
     let only = shell.scope.project.as_deref();
     let mut all = named(w, only);
     // A deleted row goes at the press, not when coop's next reading arrives.
@@ -2655,6 +2682,19 @@ impl Shell {
             }
             "close" => self.close_secret(cx),
             "review" => self.open_approval_here(value, cx),
+            "hidden" => self.open_hidden_files(value, cx),
+            "hidden-changed" => {
+                self.demo.update(|w| crate::demo::hidden_file_changed(w, value));
+                self.open_approval(value, cx);
+            }
+            // coop could not list the files: "hidden-unread=<project>|<why>".
+            "hidden-unread" => {
+                self.open_hidden_files(parts[0], cx);
+                let doc = serde_json::json!({"version": 2, "pending": false, "hidden_files_error": parts.get(1)});
+                self.approve = Some(crate::approve::Session::simulated(parts[0], Some(doc)));
+            }
+            // One press of the row's own button.
+            "hidden-show" => self.press_hidden_file(value, true, cx),
             "approve" => self.answer_approval(true, cx),
             "decline" => self.answer_approval(false, cx),
             _ => eprintln!("coop-gui: COOP_GUI_SECRETS has no step named {name:?}"),

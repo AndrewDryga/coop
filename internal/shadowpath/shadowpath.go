@@ -745,6 +745,40 @@ func shadowedHere(relSlash string, enclosing []enclosingPolicy, loadDir func(str
 	return secretname.Hidden(name) || shadowedByCoopignore(relSlash, enclosing, loadDir)
 }
 
+// OnlyNameHides reports whether the built-in list hides relSlash by its own name and nothing else
+// does: no folder above it is hidden and no .coopignore rule reaches it. A person's approval of a
+// file's content answers for that name alone. A .coopignore it cannot read is an error.
+func OnlyNameHides(repo, relSlash string) (bool, error) {
+	parts, err := cleanParts(relSlash)
+	if err != nil || len(parts) == 0 || !secretname.Hidden(parts[len(parts)-1]) {
+		return false, err
+	}
+	canonical, err := filepath.EvalSymlinks(repo)
+	if err != nil {
+		return false, err
+	}
+	enclosing, _, err := enclosingPolicies(canonical)
+	if err != nil {
+		return false, err
+	}
+	policies := map[string]UserGlobs{}
+	for i := range parts {
+		dir := strings.Join(parts[:i], "/")
+		data, err := readRepoPolicy(canonical, dir)
+		if err != nil {
+			return false, err
+		}
+		policies[dir] = ParseUserGlobs(data)
+	}
+	load := func(dir string) UserGlobs { return policies[dir] }
+	for i := 1; i < len(parts); i++ {
+		if shadowedHere(strings.Join(parts[:i], "/"), enclosing, load) {
+			return false, nil
+		}
+	}
+	return !shadowedByCoopignore(strings.Join(parts, "/"), enclosing, load), nil
+}
+
 func cleanSlash(relSlash string) string {
 	return filepath.ToSlash(filepath.Clean(filepath.FromSlash(relSlash)))
 }

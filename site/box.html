@@ -318,6 +318,8 @@ stay private. <strong>Your editor can load tracked edits before you review them.
 <p>To share one existing file, run this in a terminal on your computer from the checkout.</p>
 <div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Local editor settings code example" tabindex="0"><code class="language-bash">coop approve --share-file .vscode/tasks.json
 </code></pre></div>
+<p>For a tracked file that a built-in secret name hides, the same command
+<a href="secrets.html#show-one-tracked-file">approves one version of it</a> instead.</p>
 <p>This lets new boxes and project services read and change that file, including future
 versions at the same path. It leaves siblings alone. New forks inherit the choice at
 creation. To remove it, run <code>coop approve --unshare-file .vscode/tasks.json</code> in the

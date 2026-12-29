@@ -61,6 +61,15 @@ type approveReviewJSON struct {
 	// MoreHostFiles are the other groups of files that wait, each with a digest and answer of its
 	// own: HostFiles is only the first.
 	MoreHostFiles []*approveHostFilesJSON `json:"more_host_files,omitempty"`
+	// HiddenFiles is each tracked file that only a built-in secret name hides, and each approval of
+	// one. Like HostFiles it is no part of Pending or Digest: a person decides file by file, with
+	// coop approve --share-file or --unshare-file <path> --digest <digest> --yes, and --secret to share
+	// a file marked so.
+	HiddenFiles []approveHiddenFileJSON `json:"hidden_files,omitempty"`
+	// MoreHiddenFiles is how many more such files there are past the list's bound.
+	MoreHiddenFiles int `json:"more_hidden_files,omitempty"`
+	// HiddenFilesError says why hidden_files could not be read.
+	HiddenFilesError string `json:"hidden_files_error,omitempty"`
 	// NeedsTerminal says why only coop approve at a terminal can answer this review: a path JSON
 	// cannot carry exactly. --yes refuses it.
 	NeedsTerminal string `json:"needs_terminal,omitempty"`
@@ -74,6 +83,34 @@ type approveReviewJSON struct {
 	// ServicesMissingFiles is coop net's field of that name, set when nothing is pending.
 	ServicesMissingFiles []netMissingServiceFileJSON `json:"services_missing_files,omitempty"`
 	Digest               string                      `json:"digest,omitempty"`
+}
+
+type approveHiddenFileJSON struct {
+	Path        string `json:"path"`
+	PathDisplay string `json:"path_display"` // hidden characters escaped
+	// Digest is the SHA-256 of the file as it is now, which an answer takes back. For a file that is
+	// gone it is the approved one's.
+	Digest string `json:"digest"`
+	Size   int64  `json:"size,omitempty"`
+	// Approved: boxes can read it as it is now. Changed: another version was approved, so it is hidden
+	// again. Gone: an approval stands, and no file it could show is there.
+	Approved bool `json:"approved,omitempty"`
+	Changed  bool `json:"changed,omitempty"`
+	Gone     bool `json:"gone,omitempty"`
+	// PrivateKey is set when the content has a PEM private key in it.
+	PrivateKey bool `json:"private_key,omitempty"`
+	// Secret is set for a private key and for a name that is not only a certificate's, such as .env or
+	// id_rsa. --yes shows such a file only beside --secret.
+	Secret bool `json:"secret,omitempty"`
+}
+
+func hiddenFilesDocument(files []box.HiddenFile) []approveHiddenFileJSON {
+	var rows []approveHiddenFileJSON
+	for _, f := range files {
+		rows = append(rows, approveHiddenFileJSON{Path: f.Path, PathDisplay: ui.SafeInline(f.Path), Digest: f.Digest, Size: f.Size,
+			Approved: f.Approved, Changed: f.Changed, Gone: f.Gone, PrivateKey: f.PrivateKey, Secret: f.Secret})
+	}
+	return rows
 }
 
 // approveAccessJSON is a network approval as it is saved: the mode, the rules, the digest of each
@@ -313,6 +350,7 @@ type approveProjectReviews struct {
 	usesErr        error
 	accounts       *box.ProjectAccountReview
 	folders        *box.PrivateFolderReview
+	hidden         []box.HiddenFile // approved files that changed
 	mcp            *box.ProjectMCPReview
 	shared, native []string // the names of the person's own MCP servers
 }
@@ -336,6 +374,7 @@ func (a *app) reviewProjectDependencies(ctx context.Context, repo string) (appro
 	if len(folders.Shared) > 0 {
 		reviews.folders = &folders
 	}
+	reviews.hidden = box.ChangedTrackedFiles(repo)
 	reviews.serve = p.Serve
 	if len(p.Uses) != 0 {
 		uses, err := box.ReviewUses(ctx, repo, p)
@@ -389,6 +428,9 @@ func (r approveProjectReviews) pending() []string {
 	}
 	if r.accounts != nil {
 		names = append(names, "project_accounts")
+	}
+	if len(r.hidden) != 0 {
+		names = append(names, "hidden_files")
 	}
 	return names
 }
@@ -571,6 +613,11 @@ func (a *app) approveJSON(repo string, caseExposure bool) (int, error) {
 		} else {
 			doc.MoreHostFiles = append(doc.MoreHostFiles, hostFilesDocument(group))
 		}
+	}
+	if files, more, err := box.TrackedHiddenFiles(context.Background(), repo); err != nil {
+		doc.HiddenFilesError = ui.SafeInline(err.Error())
+	} else {
+		doc.HiddenFiles, doc.MoreHiddenFiles = hiddenFilesDocument(files), more
 	}
 	body, err := json.MarshalIndent(doc, "", "  ")
 	if err != nil {

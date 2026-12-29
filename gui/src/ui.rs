@@ -977,6 +977,8 @@ pub struct Shell {
     pub approval_fork: Option<(String, String)>,
     /// The open request is the project's file-access review (`coop approve --case-exposure`).
     pub approval_files: bool,
+    /// The panel shows the project's hidden files and nothing else of its review.
+    pub approval_hidden: bool,
     /// The form that saves a secret's value, open beside the Network page.
     pub secret_form: Option<views::secrets::SecretForm>,
     /// The open form of a project's checks or box settings.
@@ -2476,6 +2478,7 @@ impl Shell {
             approval: None,
             approval_fork: None,
             approval_files: false,
+            approval_hidden: false,
             approve: None,
             start_review: None,
             start_handed: None,
@@ -10689,6 +10692,7 @@ impl Shell {
         self.approval_hold = None;
         self.approval_fork = None;
         self.approval_files = false;
+        self.approval_hidden = false;
         self.approve = None;
         // A start that waited for that approval starts nothing.
         self.start_after_access = None;
@@ -11382,9 +11386,36 @@ impl Shell {
         }
     }
 
-    /// Opens a project's waiting access request beside its Network page.
+    /// Opens what a project waits for: its access request beside its Network page, or its hidden files
+    /// when only they wait.
     pub fn open_approval(&mut self, project: &str, cx: &mut Context<Self>) {
+        let hidden = {
+            let world = self.shared().world.lock().unwrap_or_else(|e| e.into_inner());
+            world.project(project).is_some_and(|p| p.only_hidden_files_wait())
+        };
+        if hidden {
+            return self.open_hidden_files(project, cx);
+        }
+        self.open_network_settings(project, cx);
+    }
+
+    pub fn open_network_settings(&mut self, project: &str, cx: &mut Context<Self>) {
         self.open_review(project, None, false, cx);
+    }
+
+    /// Opens the project's tracked files that boxes do not see because of their names, beside its
+    /// secrets on the Loadout page.
+    pub fn open_hidden_files(&mut self, project: &str, cx: &mut Context<Self>) {
+        self.clear_network_panel();
+        self.activity.open = false;
+        self.set_scope(Some(project.to_string()), None, cx);
+        self.page = Page::Loadout;
+        self.loadout.tab = Some(views::loadout::Kind::Secrets);
+        self.approval = Some(project.to_string());
+        self.approval_here = true;
+        self.approval_hidden = true;
+        self.review_approval(cx);
+        cx.notify();
     }
 
     /// Opens a project's access request beside the Loadout page, which keeps its place and its
@@ -11415,13 +11446,14 @@ impl Shell {
     fn open_review(&mut self, project: &str, fork: Option<(String, String)>, files: bool, cx: &mut Context<Self>) {
         self.activity.open = false;
         self.page = Page::Network;
-        let same = self.approval.as_deref() == Some(project) && self.approval_fork == fork && self.approval_files == files;
+        let same = !self.approval_hidden && self.approval.as_deref() == Some(project) && self.approval_fork == fork && self.approval_files == files;
         if same && self.approve.as_ref().is_some_and(|s| s.done().is_none()) {
             return;
         }
         self.set_scope(Some(project.to_string()), None, cx);
         self.approval = Some(project.to_string());
         self.approval_here = false;
+        self.approval_hidden = false;
         self.approval_fork = fork;
         self.approval_files = files;
         self.service_refused = None;

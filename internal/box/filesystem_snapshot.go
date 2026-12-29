@@ -175,6 +175,7 @@ type filesystemSnapshot struct {
 	linkTargets map[string]bool
 	taskViews   []string
 	shared      []string
+	approved    []approvedFile // the standing approvals of tracked hidden files, which change no rule here
 	root        string
 	policy      fsfilter.Policy
 	objects     map[string]filesystemObject
@@ -272,6 +273,9 @@ func (scope snapshotScope) capture(root string, profile fsfilter.Profile, grants
 	}
 	s.policy.Ignored = inventory.ignored.steps
 	s.shared = inventory.shared
+	if scope.sourceOnly {
+		_, s.approved = scope.shares.approvedFor(root)
+	}
 	for _, rel := range inventory.paths {
 		// Folder governs a path only. Retaining it by inode would carry
 		// the old name's constraint to a different directory on a rescan.

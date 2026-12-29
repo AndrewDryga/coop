@@ -3,12 +3,14 @@ package cli
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -1171,6 +1173,121 @@ func TestApproveIndividualHiddenFile(t *testing.T) {
 		}
 		if hidden != tc.hidden {
 			t.Fatalf("share %v, hidden %v", tc, hidden)
+		}
+	}
+}
+
+// A tracked file that a secret name hides is approved by its content: at a terminal by a yes, from a
+// program by the digest coop approve --json shows for it, and by nothing else.
+func TestApproveTrackedHiddenFileByItsContent(t *testing.T) {
+	repo, git := gitrepo.New(t)
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv(box.ServiceStateRootEnv, t.TempDir())
+	const name = "trust/list.pem"
+	write := func(body string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Join(repo, "trust"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(repo, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("-----BEGIN PRIVATE KEY-----\n")
+	git("add", ".")
+	// A file that is only staged is in no commit a person made, and a box can write the index.
+	if code, err := approveSharedFile(t.Context(), repo, name, "", true, false, func(string) bool { t.Error("asked about a staged file"); return true }); code != 1 || err == nil || !strings.Contains(err.Error(), "last commit") {
+		t.Fatalf("a staged file: %d, %v; want a refusal that names the last commit", code, err)
+	}
+	git("commit", "-qm", "list")
+	row := func() approveHiddenFileJSON {
+		t.Helper()
+		files, _, err := box.TrackedHiddenFiles(t.Context(), repo)
+		if err != nil || len(files) != 1 {
+			t.Fatalf("files = %+v, %v", files, err)
+		}
+		return hiddenFilesDocument(files)[0]
+	}
+	var asked []string
+	answer := func(yes bool) func(string) bool {
+		return func(prompt string) bool { asked = append(asked, prompt); return yes }
+	}
+	if code, err := approveSharedFile(t.Context(), repo, name, "", true, false, answer(false)); code != 0 || err != nil || row().Approved {
+		t.Fatalf("declined: %d, %v, %+v", code, err, row())
+	}
+	if len(asked) != 1 || !strings.Contains(asked[0], "It is a private key or another secret.") || !strings.Contains(asked[0], name) {
+		t.Fatalf("question = %q, want the path and the private key named", asked)
+	}
+	shown := row().Digest
+	if code, err := approveSharedFile(t.Context(), repo, name, shown, true, false, nil); code != 1 || err == nil || !strings.Contains(err.Error(), "--secret") || row().Approved {
+		t.Fatalf("a private key without --secret: %d, %v, %+v", code, err, row())
+	}
+	if code, err := approveSharedFile(t.Context(), repo, name, shown, true, true, nil); code != 0 || err != nil || !row().Approved || !row().Secret {
+		t.Fatalf("a private key with --secret: %d, %v, %+v", code, err, row())
+	}
+	if code, err := approveSharedFile(t.Context(), repo, name, shown, false, false, nil); code != 0 || err != nil || row().Approved {
+		t.Fatalf("withdrawn: %d, %v, %+v", code, err, row())
+	}
+	write("public\n")
+	if code, err := approveSharedFile(t.Context(), repo, name, shown, true, false, nil); code != 1 || !errors.Is(err, box.ErrHiddenFileChanged) || row().Approved {
+		t.Fatalf("an old digest: %d, %v, %+v", code, err, row())
+	}
+	if code, err := approveSharedFile(t.Context(), repo, name, row().Digest, true, false, nil); code != 0 || err != nil || !row().Approved || row().PrivateKey {
+		t.Fatalf("the shown digest: %d, %v, %+v", code, err, row())
+	}
+	if code, err := approveChangedFiles(t.Context(), repo, answer(true)); code != 0 || err != nil || len(asked) != 1 {
+		t.Fatalf("nothing changed, yet it asked: %d, %v, %q", code, err, asked)
+	}
+	write("next\n")
+	a := &app{cfg: &config.Config{RepoOverride: repo}}
+	reviews, err := a.reviewProjectDependencies(t.Context(), repo)
+	if err != nil || !slices.Equal(reviews.pending(), []string{"hidden_files"}) || !row().Changed || row().Approved {
+		t.Fatalf("after a change: waits %q, %v, %+v", reviews.pending(), err, row())
+	}
+	if code, err := approveChangedFiles(t.Context(), repo, answer(true)); code != 0 || err != nil || len(asked) != 2 || !row().Approved {
+		t.Fatalf("coop approve about the change: %d, %v, %q, %+v", code, err, asked, row())
+	}
+	if code, err := approveSharedFile(t.Context(), repo, name, shown, false, false, nil); code != 1 || !row().Approved {
+		t.Fatalf("withdrawn by a digest nobody showed: %d, %v", code, err)
+	}
+	if code, err := approveSharedFile(t.Context(), repo, name, row().Digest, false, false, nil); code != 0 || err != nil || row().Approved || row().Changed {
+		t.Fatalf("withdrawn: %d, %v, %+v", code, err, row())
+	}
+	// A damaged record approves nothing and is named; --unshare-file starts a new one.
+	if code, err := approveSharedFile(t.Context(), repo, name, row().Digest, true, false, nil); code != 0 || err != nil {
+		t.Fatalf("approved again: %d, %v", code, err)
+	}
+	records, err := filepath.Glob(filepath.Join(os.Getenv(box.ServiceStateRootEnv), "tracked-file-approvals", "*.json"))
+	if err != nil || len(records) != 1 {
+		t.Fatalf("records = %q, %v", records, err)
+	}
+	if err := os.WriteFile(records[0], []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var doc approveReviewJSON
+	out := captureStdout(t, func() {
+		if code, err := a.approveJSON(repo, false); code != 0 || err != nil {
+			t.Errorf("the review: %d, %v", code, err)
+		}
+	})
+	if err := json.Unmarshal([]byte(out), &doc); err != nil || !strings.Contains(doc.HiddenFilesError, records[0]) || len(doc.HiddenFiles) != 0 {
+		t.Errorf("hidden_files_error = %q, %v; want the record named", doc.HiddenFilesError, err)
+	}
+	asked = nil
+	if code, err := approveSharedFile(t.Context(), repo, name, "", false, false, answer(true)); code != 0 || err != nil || row().Approved || row().Changed {
+		t.Fatalf("reset: %d, %v, %+v", code, err, row())
+	}
+	if len(asked) != 1 || !strings.Contains(asked[0], "every") {
+		t.Errorf("question = %q, want every approval named", asked)
+	}
+	// The digest form never opens a Git-ignored file, which is approved as a path.
+	if code, err := approveSharedFile(t.Context(), repo, ".local", shown, true, false, nil); code != 1 || err == nil {
+		t.Fatalf("a digest for another kind of file: %d, %v", code, err)
+	}
+	for _, args := range [][]string{{"--share-file", name, "--digest", shown}, {"--share-file", name, "--digest", shown, "--yes", "--share-folders"}, {"--share-file", name, "--share-file", name}, {"--share-file", name, "--secret"}, {"--unshare-file", name, "--digest", shown, "--yes", "--secret"}, {"--yes", "--digest", shown, "--secret"}} {
+		var refusal *ui.UsageError
+		if code, err := (&app{}).cmdApprove(args); code != 2 || !errors.As(err, &refusal) {
+			t.Errorf("%q: %d, %v, want a usage refusal", args, code, err)
 		}
 	}
 }

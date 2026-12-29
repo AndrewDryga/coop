@@ -2949,6 +2949,61 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     let _ = window.update(cx, |shell, _, cx| shell.answer_approval(true, cx));
     cx.background_executor().timer(Duration::from_millis(300)).await;
     check("approving them in the panel settles them", !unapproved(cx));
+
+    // Tracked files their names hide: a file shown to boxes that changed waits in Needs you, and each
+    // row's own button answers for that file and the content listed, in the panel.
+    let _ = window.update(cx, |shell, _, cx| {
+        shell.close_approval(cx);
+        shell.demo.update(|w| demo::hidden_file_changed(w, "orbit-web"));
+        shell.open_approval("orbit-web", cx);
+    });
+    cx.background_executor().timer(Duration::from_millis(200)).await;
+    let hidden = |cx: &mut gpui::AsyncApp| {
+        window
+            .update(cx, |shell, _, _| shell.approve.as_ref().map(|s| (s.review().hidden_files.files.iter().map(|f| (f.shown, f.changed)).collect::<Vec<_>>(), s.hidden_file_args())))
+            .ok()
+            .flatten()
+            .unwrap_or_default()
+    };
+    let digests: Vec<String> = demo::hidden_files_json(true).as_array().into_iter().flatten().map(|f| f["digest"].as_str().unwrap_or_default().to_string()).collect();
+    let before = hidden(cx).0;
+    let (at, shown) = ((false, true), (true, false));
+    let own = window
+        .update(cx, |shell, _, _| {
+            let world = shell.shared().world.lock().unwrap_or_else(|e| e.into_inner());
+            let network = world.project("orbit-web").is_some_and(|p| p.waits_on_network());
+            shell.page == Page::Loadout && shell.approval_hidden && !network && crate::views::loadout::waiting(&world, Some("orbit-web")) > 0
+        })
+        .unwrap_or(false);
+    check("a shown file that changed is hidden again and waits", before == [at, (false, false), (false, false), (false, false), (false, false)] && unapproved(cx));
+    check("changed hidden files wait on the Loadout page, not among the network requests", own);
+    snap(cx, "hidden-files-changed");
+    // One press shows a certificate. A private key takes two, and only its answer names it a secret.
+    for (key, flag, path, digest, rows, waits) in [
+        ("hidden-show certs/public.pem", "--share-file", "certs/public.pem", 1, [at, shown, (false, false), (false, false)], true),
+        ("hidden-show certs/partner-ca.pem", "--share-file", "certs/partner-ca.pem", 0, [shown, shown, (false, false), (false, false)], false),
+        ("hidden-hide certs/public.pem", "--unshare-file", "certs/public.pem", 1, [shown, (false, false), (false, false), (false, false)], false),
+        ("hidden-show test/fixtures/server.key", "--share-file", "test/fixtures/server.key", 3, [shown, (false, false), (false, false), shown], false),
+    ] {
+        let secret = path.ends_with(".key");
+        let was = hidden(cx);
+        let mut pressed = press_drawn(cx, key).await;
+        if secret {
+            cx.background_executor().timer(Duration::from_millis(300)).await;
+            check("the first press on a private key shows nothing", hidden(cx) == was);
+            snap(cx, "hidden-files-armed");
+            pressed &= press_drawn(cx, key).await;
+        }
+        cx.background_executor().timer(Duration::from_millis(300)).await;
+        let (after, args) = hidden(cx);
+        let mut wanted = vec!["approve", flag, path, "--digest", &digests[digest], "--yes"];
+        wanted.extend(secret.then_some("--secret"));
+        check(
+            &format!("{key} answers for that file and its content alone"),
+            pressed && after[..4] == rows && after[4] == (false, false) && args == wanted && unapproved(cx) == waits,
+        );
+    }
+    snap(cx, "hidden-files-answered");
     let _ = window.update(cx, |shell, _, cx| {
         shell.close_approval(cx);
         shell.scope = Default::default();

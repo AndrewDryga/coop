@@ -259,6 +259,13 @@ func retireForkServiceApprovals(fork, root string) error {
 	if err := os.Remove(shares); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
+	tracked, err := trackedShareRecord(anchor)
+	if err != nil {
+		return err
+	}
+	if err := os.Remove(tracked); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
 	caseExposure, err := caseExposurePath(anchor)
 	if err != nil {
 		return err
@@ -331,7 +338,11 @@ func snapshotForkServiceApprovals(parent, fork, root string) (undo func() error,
 	if err != nil {
 		return undo, err
 	}
-	if len(approvals) == 0 && exposure == nil && len(shared) == 0 {
+	tracked, err := readTrackedShares(anchor)
+	if err != nil {
+		return undo, err
+	}
+	if len(approvals) == 0 && exposure == nil && len(shared) == 0 && len(tracked) == 0 {
 		return undo, nil
 	}
 	forkAnchor, err := serviceApprovalAnchor(fork, true)
@@ -375,6 +386,16 @@ func snapshotForkServiceApprovals(parent, fork, root string) (undo func() error,
 		}
 		written = append(written, file)
 		if err := writePathList(file, shared); err != nil {
+			return undo, err
+		}
+	}
+	if len(tracked) != 0 {
+		file, err := trackedShareRecord(forkAnchor)
+		if err != nil {
+			return undo, err
+		}
+		written = append(written, file)
+		if err := writeTrackedShares(file, tracked); err != nil {
 			return undo, err
 		}
 	}

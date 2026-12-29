@@ -58,10 +58,12 @@ func readIgnoredShares(anchor string) ([]string, error) {
 }
 
 func validIgnoredShare(name string) bool {
+	return validSharePath(name) && (strings.HasPrefix(name, ".") || strings.Contains(name, "/."))
+}
+
+// validSharePath is a path in the checkout that an approval may name.
+func validSharePath(name string) bool {
 	if name == "." || !fs.ValidPath(name) || len(name) > 4095 || !utf8.ValidString(name) || strings.ContainsAny(name, "*?[]\\") || strings.ContainsFunc(name, func(r rune) bool { return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) }) {
-		return false
-	}
-	if !strings.HasPrefix(name, ".") && !strings.Contains(name, "/.") {
 		return false
 	}
 	for part := range strings.SplitSeq(name, "/") {
@@ -152,53 +154,7 @@ func ReviewIgnoredFileShare(ctx context.Context, repo, name string, share bool, 
 			return err
 		}
 	}
-	before, err := os.Stat(repo)
-	if err != nil {
-		return err
-	}
-	anchor, err := serviceApprovalAnchor(repo, false)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	if !confirm() {
-		return nil
-	}
-	if ctx.Err() != nil {
-		return ctx.Err()
-	}
-	if errors.Is(err, os.ErrNotExist) {
-		if !share {
-			return nil
-		}
-		unlock, err := lockApprovalTransition(ctx, repo)
-		if err != nil {
-			return err
-		}
-		defer unlock()
-		if after, e := os.Stat(repo); e != nil || !os.SameFile(before, after) {
-			return errors.New("the checkout changed, run coop approve again")
-		}
-		anchor, err = serviceApprovalAnchor(repo, true)
-		if err != nil {
-			return err
-		}
-	}
-	file, err := ignoredShareRecord(anchor)
-	if err != nil {
-		return err
-	}
-	if err := networkstate.CheckPathExposure(filepath.Dir(file), []string{repo}); err != nil {
-		return err
-	}
-	return withHiddenFilesLock(ctx, repo, func() error {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		actual, err := serviceApprovalAnchor(repo, false)
-		after, statErr := os.Stat(repo)
-		if err != nil || actual != anchor || statErr != nil || !os.SameFile(before, after) {
-			return errors.New("the checkout changed, run coop approve again")
-		}
+	return changeFileApproval(ctx, repo, share, confirm, ignoredShareRecord, func(anchor, file string) error {
 		paths, err := readIgnoredShares(anchor)
 		if err != nil {
 			return err
@@ -219,5 +175,60 @@ func ReviewIgnoredFileShare(ctx context.Context, repo, name string, share bool, 
 			paths = slices.Delete(paths, i, i+1)
 		}
 		return writePathList(file, paths)
+	})
+}
+
+// changeFileApproval asks, then changes one host record of approved files under the checkout's lock.
+// The answer belongs to the checkout the question named: another one at its path is refused. create
+// gives a checkout without approvals its identity; without it there is nothing to withdraw.
+func changeFileApproval(ctx context.Context, repo string, create bool, confirm func() bool, record func(anchor string) (string, error), change func(anchor, file string) error) error {
+	before, err := os.Stat(repo)
+	if err != nil {
+		return err
+	}
+	anchor, err := serviceApprovalAnchor(repo, false)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if !confirm() {
+		return nil
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if errors.Is(err, os.ErrNotExist) {
+		if !create {
+			return nil
+		}
+		unlock, err := lockApprovalTransition(ctx, repo)
+		if err != nil {
+			return err
+		}
+		defer unlock()
+		if after, e := os.Stat(repo); e != nil || !os.SameFile(before, after) {
+			return errors.New("the checkout changed, run coop approve again")
+		}
+		anchor, err = serviceApprovalAnchor(repo, true)
+		if err != nil {
+			return err
+		}
+	}
+	file, err := record(anchor)
+	if err != nil {
+		return err
+	}
+	if err := networkstate.CheckPathExposure(filepath.Dir(file), []string{repo}); err != nil {
+		return err
+	}
+	return withHiddenFilesLock(ctx, repo, func() error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		actual, err := serviceApprovalAnchor(repo, false)
+		after, statErr := os.Stat(repo)
+		if err != nil || actual != anchor || statErr != nil || !os.SameFile(before, after) {
+			return errors.New("the checkout changed, run coop approve again")
+		}
+		return change(anchor, file)
 	})
 }

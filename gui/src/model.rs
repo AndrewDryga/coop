@@ -1387,6 +1387,10 @@ pub struct Run {
 
 /// Needs you's row when files a box proposes to change on this computer wait for an answer.
 pub const HOST_FILES_WAIT: &str = "Files that run on this computer wait for review";
+/// The section of tracked files whose names look like secrets, and the row when some that a person
+/// showed to boxes changed.
+pub const HIDDEN_FILES: &str = "Hidden files";
+pub const HIDDEN_FILES_WAIT: &str = "Files shown to boxes changed";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum NeedKind {
@@ -5820,9 +5824,22 @@ impl Project {
     }
 
     /// The sidebar and Network header count the same requests without
-    /// building their details. Always `network_ask().is_some()`.
+    /// building their details. `network_ask().is_some()`, less the hidden files, which wait on the
+    /// Loadout page.
     pub fn waits_on_network(&self) -> bool {
-        self.waits_for_approval() || self.policy.as_ref().is_some_and(|p| p.services_need_rules)
+        (self.waits_for_approval() && !self.only_hidden_files_wait()) || self.policy.as_ref().is_some_and(|p| p.services_need_rules)
+    }
+
+    /// Files shown to boxes changed, and nothing else waits for `coop approve`.
+    pub fn only_hidden_files_wait(&self) -> bool {
+        self.hidden_files_wait()
+            && self.unapproved.iter().all(|n| n == "hidden_files")
+            && self.host_files.is_empty()
+            && self.policy.as_ref().is_none_or(|p| p.pending.is_none() && !p.services_need_rules)
+    }
+
+    pub fn hidden_files_wait(&self) -> bool {
+        self.unapproved.iter().any(|n| n == "hidden_files")
     }
 
     /// The Network page's waiting row for this project, with whether it is network access, which
@@ -5877,6 +5894,9 @@ impl Project {
                 "Review folder access".into(),
                 "Boxes keep using private copies until you approve sharing folders from this computer".into(),
             ),
+            (false, false) if self.unapproved.iter().any(|n| n == "hidden_files") => {
+                (HIDDEN_FILES_WAIT.into(), "Boxes cannot read them until you show the new versions".into())
+            }
             (false, false) => return self.host_files_words().map(|detail| (HOST_FILES_WAIT.into(), detail)),
         })
     }
@@ -8228,6 +8248,9 @@ mod network_ask_tests {
         p.unapproved = vec!["private_folders".into()];
         let ask = p.network_ask().map(|(pending, network)| (pending.headline, network));
         assert_eq!(ask, Some(("Review folder access".into(), false)));
+        p.unapproved = vec!["hidden_files".into()];
+        let ask = p.network_ask().map(|(pending, network)| (pending.headline, network));
+        assert_eq!(ask, Some((HIDDEN_FILES_WAIT.into(), false)));
         p.unapproved = vec!["mcp".into()];
         let ask = p.network_ask().map(|(pending, network)| (pending.headline, network));
         assert_eq!(ask, Some(("MCP servers are not approved".into(), false)));

@@ -53,6 +53,7 @@ fn groups<'a>(needs: &[&'a Need]) -> Vec<Group<'a>> {
         let family = match n.kind {
             NeedKind::Approval if n.argv.iter().any(|a| a == crate::approve::FILES_FLAG) => "File access",
             NeedKind::Approval if n.title == crate::model::HOST_FILES_WAIT => "Proposed files",
+            NeedKind::Approval if n.title == crate::model::HIDDEN_FILES_WAIT => crate::model::HIDDEN_FILES,
             NeedKind::Approval => "Network access",
             NeedKind::Build | NeedKind::Files => "Box setup",
             NeedKind::Host => "Outside a box",

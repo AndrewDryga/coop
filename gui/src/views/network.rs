@@ -1369,7 +1369,7 @@ pub fn header_action(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Optio
             if let Some((name, dir)) = &target {
                 this.open_fork_approval(&project, name, dir, cx);
             } else {
-                this.open_approval(&project, cx);
+                this.open_network_settings(&project, cx);
             }
         }
     };
@@ -1389,7 +1389,7 @@ pub fn header_action(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Optio
         let hint = match fork {
             Some(f) => f.approval.as_ref().map(|a| format!("{} / {} · {}", p.name, f.name, a.reason)),
             None => {
-                p.network_ask().map(|(a, _)| format!("{} · {}", p.name, a.reason)).or_else(|| p.policy.as_ref().map(|p| p.summary.clone()))
+                p.network_ask().filter(|_| p.waits_on_network()).map(|(a, _)| format!("{} · {}", p.name, a.reason)).or_else(|| p.policy.as_ref().map(|p| p.summary.clone()))
             }
         };
         return Some(wrap.child(
@@ -1409,7 +1409,7 @@ pub fn header_action(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Optio
                 let (name, kind, ask) = match fork {
                     Some(f) => (format!("{} / {}", p.name, f.name), "Fork", f.approval.as_deref().cloned()),
                     None => {
-                        (p.name.clone(), if p.worktree_of.is_empty() { "Project" } else { "Worktree" }, p.network_ask().map(|(a, _)| a))
+                        (p.name.clone(), if p.worktree_of.is_empty() { "Project" } else { "Worktree" }, p.network_ask().filter(|_| p.waits_on_network()).map(|(a, _)| a))
                     }
                 };
                 // A project with nothing waiting has no label.
@@ -2034,6 +2034,157 @@ fn host_files_section(shell: &Shell, files: &crate::approve::HostFiles, answered
         .children(buttons)
 }
 
+/// Hidden files past this many are folded, unless a person showed them to boxes before.
+const HIDDEN_ROWS: usize = 6;
+
+/// The project's tracked files that boxes do not see because of their names, in a panel of their own.
+fn hidden_files_panel(shell: &Shell, w: &World, name: String, review: &crate::approve::Review, cx: &mut Context<Shell>) -> Option<Div> {
+    w.project(&name)?;
+    let hidden = &review.hidden_files;
+    let status = match hidden {
+        _ if !review.loaded && !review.unread => ("Reading files", theme::muted()),
+        h if h.waiting() > 0 => ("Needs approval", theme::attention()),
+        _ => ("Project", theme::muted()),
+    };
+    let blank = |glyph: Glyph, says: &'static str| empty_state(glyph, says, "").id("hidden-blank").role(gpui::Role::Label).aria_value(says).py(px(theme::SPACE_32));
+    let body = div()
+        .id("approval-body")
+        .flex_1()
+        .min_h_0()
+        .overflow_y_scroll()
+        .px(px(theme::SPACE_20))
+        .pb(px(theme::SPACE_20))
+        .map(|d| match hidden {
+            _ if review.unread => d.child(blank(Glyph::File, "Could not read the files")),
+            _ if !review.loaded => d,
+            h if h.files.is_empty() && h.unread.is_none() && h.failed.is_none() => d.child(blank(Glyph::File, "No tracked file has a name like a secret’s")),
+            h => d.child(hidden_files_section(shell, h, false, cx)),
+        })
+        .scrolled(&shell.scroll("approval-body"));
+    let close = icon_button("close-approval", Glyph::Close, "Closes the panel.").on_click(cx.listener(|this, _, _, cx| this.close_approval(cx)));
+    Some(review_frame(status, name, None, close, crate::model::HIDDEN_FILES.into(), body, None))
+}
+
+/// The tracked files boxes do not see because of their names, each with its own answer: the files are
+/// apart from everything else the panel asks. `titled` is for a panel about something else too.
+fn hidden_files_section(shell: &Shell, hidden: &crate::approve::HiddenFiles, titled: bool, cx: &mut Context<Shell>) -> gpui::Stateful<Div> {
+    const FOLD: &str = "hidden files";
+    let open = shell.approval_folds.contains(FOLD);
+    let folded = |i: usize, f: &crate::approve::HiddenFile| i >= HIDDEN_ROWS && !f.shown && !f.changed && !f.gone;
+    let rest = hidden.files.iter().enumerate().filter(|(i, f)| folded(*i, f)).count();
+    let answer = |id: &'static str, at: usize, label: &'static str, show: bool, primary: bool, effect: &'static str, file: &crate::approve::HiddenFile, cx: &mut Context<Shell>| {
+        let id = (id, at);
+        if hidden.busy.is_some() {
+            return ButtonSize::SMALL.idle(id, label, "co:op is saving another answer").role(gpui::Role::Label).aria_value(format!("{label} {}, unavailable", file.display));
+        }
+        let path = file.path.clone();
+        let button = ButtonSize::SMALL.button(id, label, primary).role(gpui::Role::Button).aria_label(format!("{label} {}", file.display)).aria_description(effect).tipped(effect);
+        let key = hidden_file_key(&file.path, show);
+        // A box may send on a secret it read, so showing one takes a second press.
+        let twice = show && file.secret;
+        let armed = twice && shell.delete_waits(&key);
+        let button = if twice {
+            let (at, base) = (key.clone(), if armed { ButtonSize::SMALL.danger(id, label) } else { ButtonSize::SMALL.button(id, label, primary) });
+            let base = base.role(gpui::Role::Button).aria_label(format!("{label} {}", file.display)).aria_description(effect);
+            crate::ui::tipped_twice(base, armed, move |s| s.delete_waits(&at), effect, "Press again to show this secret to boxes", cx)
+        } else {
+            button
+        };
+        // A yes that lets boxes read a file is held like every other approval.
+        // "Show" and "Hide" are as wide as each other: the row's other button keeps its place.
+        let button = button.min_w(px(52.));
+        let button = if show { crate::controls::grants(button, format!("hidden-show {}", file.path)) } else { button };
+        crate::controls::probe(button, move || key).on_click(cx.listener(move |this, e: &gpui::ClickEvent, _, cx| {
+            if e.click_count() == 1 {
+                this.press_hidden_file(&path, show, cx);
+            }
+        }))
+    };
+    let rows = hidden.files.iter().enumerate().filter(|(i, f)| open || !folded(*i, f)).map(|(i, file)| {
+        // The state and the version have a line each in every row, so an answer moves no other row's
+        // button under the pointer.
+        let (state, color) = match file {
+            f if f.changed => ("Changed since it was shown", theme::attention()),
+            f if f.gone => ("Cannot be shown", theme::muted()),
+            f if f.shown => ("Shown", theme::success()),
+            _ => ("Hidden", theme::muted()),
+        };
+        let path = file.path.clone();
+        const SHOW: &str = "Lets new boxes read this version. Hidden again if the file changes.";
+        div()
+            .id(("hidden-file", i))
+            .px(px(theme::SPACE_12))
+            .py(px(theme::SPACE_8))
+            .when(i > 0, |d| d.border_t_1().border_color(theme::rule()))
+            .flex()
+            .items_center()
+            .gap(px(theme::SPACE_8))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .child(crate::pieces::mono(file.display.clone()).type_base().text_color(if file.gone { theme::muted() } else { theme::text() }).whole())
+                    .child(
+                        div()
+                            .flex()
+                            .gap(px(theme::SPACE_8))
+                            .type_sm()
+                            .child(div().text_color(color).child(gpui::text!(id = ("hidden-state", i), state)))
+                            .when(file.secret, |d| {
+                                let kind = if file.private_key { "Private key" } else { "Secret file" };
+                                d.child(div().text_color(theme::danger()).child(gpui::text!(id = ("hidden-key", i), kind)))
+                            }),
+                    )
+                    .child(div().type_sm().text_color(theme::muted()).child(gpui::text!(id = ("hidden-version", i), file.version()))),
+            )
+            .when(!file.gone, |d| {
+                d.child(icon_button(("hidden-open", i), Glyph::File, format!("Opens the file in {}", crate::live::editor_name())).on_click(cx.listener(move |this, _, _, cx| {
+                    if let Some(dir) = this.approval.clone().and_then(|p| this.approval_dir(&p)) {
+                        this.open_file(&dir, &path, 1, cx);
+                    }
+                })))
+            })
+            .map(|d| match file {
+                f if hidden.busy.as_ref() == Some(&f.path) => d.child(ButtonSize::SMALL.busy(("hidden-busy", i), "Saving…").role(gpui::Role::Label).aria_value("Saving")),
+                f if f.changed => d
+                    .child(answer("hidden-hide", i, "Hide", false, false, "Removes your earlier approval.", f, cx))
+                    .child(answer("hidden-show", i, "Show", true, true, SHOW, f, cx)),
+                f if f.gone => d.child(answer("hidden-hide", i, "Remove", false, false, "Removes your earlier approval.", f, cx)),
+                f if f.shown => d.child(answer("hidden-hide", i, "Hide", false, false, "Hides the file from new boxes.", f, cx)),
+                f => d.child(answer("hidden-show", i, "Show", true, false, SHOW, f, cx)),
+            })
+    });
+    let rows: Vec<_> = rows.collect();
+    let more = (rest > 0).then(|| {
+        let label = if open { "Show fewer".to_string() } else { format!("Show {rest} more") };
+        ButtonSize::SMALL.button("hidden-more", label.clone(), false).role(gpui::Role::Button).aria_label(label).aria_expanded(open).on_click(cx.listener(|this, _, _, cx| {
+            if !this.approval_folds.remove(FOLD) {
+                this.approval_folds.insert(FOLD.into());
+            }
+            cx.notify();
+        }))
+    });
+    div()
+        .id("hidden-files")
+        .mt(px(if titled { theme::SPACE_24 } else { theme::SPACE_16 }))
+        .when(titled, |d| d.child(div().type_md().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(gpui::text!(crate::model::HIDDEN_FILES))))
+        .children(hidden.unread.clone().map(|why| review_notice(Tone::Fail, "Could not list the hidden files", why)))
+        .when(!rows.is_empty(), |d| {
+            d.child(div().when(titled, |d| d.mt(px(theme::SPACE_4))).type_base().text_color(theme::muted()).child(gpui::text!("Their names look like secrets. Boxes read only the ones you show.")))
+                .child(panel().mt(px(theme::SPACE_8)).bg(theme::bg()).flex().flex_col().children(rows))
+        })
+        .children(more.map(|more| div().mt(px(theme::SPACE_8)).flex().child(more)))
+        .when(hidden.more > 0, |d| d.child(div().mt(px(theme::SPACE_8)).type_sm().text_color(theme::muted()).child(gpui::text!(format!("{} more are not listed", hidden.more)))))
+        .children(hidden.failed.clone().map(|why| review_notice(Tone::Fail, "Nothing was saved", why).mt(px(theme::SPACE_12))))
+}
+
+/// Names a hidden file's button: for a test, and for the first of its two presses.
+fn hidden_file_key(path: &str, show: bool) -> String {
+    format!("hidden-{} {path}", if show { "show" } else { "hide" })
+}
+
 /// The decision in one line: what a yes to this review allows.
 fn asked_words(review: &crate::approve::Review, changed: &[crate::approve::Part]) -> String {
     let files = review.host_files.as_ref().filter(|f| !f.changes.is_empty());
@@ -2302,6 +2453,9 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
             review = was.clone();
         }
     }
+    if shell.approval_hidden {
+        return hidden_files_panel(shell, w, name, &review, cx);
+    }
     // The access is saved and files came in meanwhile: they are a request of their own, asked below
     // what was just saved.
     if review.done == Some(true) && !shell.approval_here && review.host_files.as_ref().is_some_and(|f| !f.changes.is_empty()) {
@@ -2377,6 +2531,12 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
     let files_below = personal.is_some() && review.done.is_none() && (first_question || review.settled);
     // Files a box proposes to change on this computer wait, and nothing else does.
     let files_wait = review.host_files.as_ref().is_some_and(|f| !f.changes.is_empty()) && review.settled && preview.is_none() && review.done.is_none();
+    // Files shown to boxes that changed since wait beside a request, and in a fork's review, which is
+    // the only place that answers for its files. The project's settings leave them to their own panel.
+    let hidden_waits = review.hidden_files.waiting() > 0 && preview.is_none() && !shell.approval_files;
+    let only_hidden_waits = hidden_waits && review.settled && !files_wait && review.done.is_none();
+    let hidden = (hidden_waits && (fork.is_some() || !only_hidden_waits)).then_some(&review.hidden_files);
+    let only_hidden_waits = only_hidden_waits && fork.is_some();
     // While a request waits, what it changes comes first and the rest is folded below it.
     let asking = preview.is_none() && !(review.settled && !files_wait) && (review.loaded || !review.parts.is_empty()) && !review.unread;
     let why = review.parts.iter().find(|p| asking && p.title == crate::approve::WHY_TITLE).map(|p| p.rows.iter().map(|r| r.text.clone()).collect::<Vec<_>>().join(" "));
@@ -2393,7 +2553,9 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
     }
     // One section needs no title: the headline is already about it.
     let alone = asking && fork.is_none() && review.done.is_none() && !review.service_rules && changed.iter().filter(|p| !p.rows.is_empty()).count() + review.host_files.as_ref().map_or(0, |f| file_groups(&f.changes).count()) == 1;
-    let headline = if let Some(fork) = &fork {
+    let headline = if let Some(fork) = fork.as_ref().filter(|_| only_hidden_waits) {
+        format!("{} · {fork}", crate::model::HIDDEN_FILES)
+    } else if let Some(fork) = &fork {
         format!("Network access · {fork}")
     } else if review.settings.as_ref().is_none_or(|s| !s.changed()) && asking && review.done.is_none() && (files_wait || !review.service_rules) && (personal.is_some() || changed.iter().any(|p| !p.rows.is_empty())) {
         asked_words(&review, &changed)
@@ -2408,7 +2570,7 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
     } else {
         pending
             .map(|p| p.headline.clone())
-            .or_else(|| project.unapproved_words().map(|(headline, _)| headline))
+            .or_else(|| project.unapproved_words().filter(|_| project.waits_on_network()).map(|(headline, _)| headline))
             .unwrap_or_else(|| "Network settings".into())
     };
     // The person's no to the review itself, not a later question about host keys.
@@ -2418,7 +2580,7 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
         Some(false) if declined => ("Declined", theme::muted()),
         Some(false) => ("Not approved", theme::danger()),
         _ if preview.is_some() => ("Preview", theme::cyan()),
-        _ if files_wait => ("Needs approval", theme::attention()),
+        _ if files_wait || only_hidden_waits => ("Needs approval", theme::attention()),
         _ if review.settled || review.working.is_some() => ("Project", theme::muted()),
         _ if !review.loaded && pending.is_some_and(|p| p.refused) => ("Cannot start", theme::danger()),
         _ if !review.loaded => ("Reading settings", theme::muted()),
@@ -2442,6 +2604,7 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
         .children((!asking).then(|| settings.take()).flatten())
         .children(preview.filter(|s| s.changed()).map(settings_preview))
         .children(changed.iter().filter(|p| !p.rows.is_empty()).enumerate().map(|(i, p)| review_part_as(p, !alone).id(("review-change", i))))
+        .children(hidden.map(|hidden| hidden_files_section(shell, hidden, !only_hidden_waits, cx)))
         .children(current.iter().enumerate().map(|(i, p)| review_part_as(p, true).id(("review-current", i))))
         .children(review.host_files.as_ref().filter(|_| preview.is_none()).map(|files| host_files_section(shell, files, files_below, !alone, cx)))
         .when(review.unread, |d| d.child(empty_state(Glyph::Network, "Could not read the review", "").id("review-unread").role(gpui::Role::Label).aria_value("Could not read the review").py(px(theme::SPACE_32))))
@@ -3600,6 +3763,26 @@ impl Shell {
         cx.notify();
     }
 
+    /// A press of a hidden file's button: showing a private key or another secret waits for a second one.
+    pub fn press_hidden_file(&mut self, path: &str, show: bool, cx: &mut Context<Self>) {
+        let secret = self.approve.as_ref().is_some_and(|s| s.review().hidden_files.files.iter().any(|f| f.path == path && f.secret));
+        let key = hidden_file_key(path, show);
+        if show && secret && !self.delete_waits(&key) {
+            return self.arm(key, cx);
+        }
+        self.delete_armed = None;
+        self.answer_hidden_file(path, show, cx);
+    }
+
+    /// One hidden file shown to boxes or hidden again, apart from every review beside it.
+    pub fn answer_hidden_file(&mut self, path: &str, show: bool, cx: &mut Context<Self>) {
+        if let Some(session) = &self.approve {
+            session.answer_hidden_file(path, show);
+        }
+        self.watch_approval(cx); // a simulated answer is settled at once
+        cx.notify();
+    }
+
     pub fn close_approval(&mut self, cx: &mut Context<Self>) {
         // A start that waited for this approval starts nothing.
         self.start_after_access = None;
@@ -3611,6 +3794,7 @@ impl Shell {
         self.approval_kept.borrow_mut().take();
         self.approval_fork = None;
         self.approval_files = false;
+        self.approval_hidden = false;
         self.approve = None;
         cx.notify();
     }
@@ -3644,6 +3828,13 @@ impl Shell {
         if session.take_host_files_answered() {
             match self.mode {
                 Mode::Demo => self.demo.update(|w| demo::host_files_answered(w, &project)),
+                Mode::Live => self.live.poke.store(true, Ordering::Relaxed),
+            }
+        }
+        if session.take_hidden_file_answered() {
+            match self.mode {
+                Mode::Demo if session.review().hidden_files.waiting() == 0 => self.demo.update(|w| demo::hidden_files_answered(w, &project)),
+                Mode::Demo => {}
                 Mode::Live => self.live.poke.store(true, Ordering::Relaxed),
             }
         }

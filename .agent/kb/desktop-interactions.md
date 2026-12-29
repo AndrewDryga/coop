@@ -1246,6 +1246,14 @@ awaited when it draws the words.
 
 ## Network settings
 
+Hidden files have their own panel (`Shell::open_hidden_files`, `approval_hidden`), opened from Loadout →
+Secrets. It reads the same `coop approve --json` and draws only that list. The access review has the
+section only when a file shown to boxes changed, beside a request or in a fork. `open_approval` goes to
+the panel when only hidden files wait, and `waits_on_network` leaves them out. A row coop marks `secret`
+takes two presses and adds `--secret`. Each answer carries that file's path and
+digest, and the refresh replaces only this list, so the digest of the review beside it still names
+what the person read.
+
 Keep ports together in a policy rule. The loading panel and the final review
 use the same destination formatter. Only the map splits a rule into endpoints.
 It tracks each host and port separately so traffic on one port leaves the other
@@ -1400,6 +1408,7 @@ live together in the options menu for leads and Codex helpers.
 - 2026-12-17 — Kept the Actions panel in place while job lists load.
 - 2026-12-17 — Added on-demand workflow jobs and scoped the agent snapshot to the reviewed revision.
 - 2026-12-17 — Checked Actions results on shared commit rows and the linked PR head. Confirmed missing PR numbers on historical runs.
+- 2026-12-28 — Checked the hidden-file list alone, beside a request and after a refused answer.
 - 2026-12-17 — Traced the PR watch through focus, local refresh, retries and publication.
 - 2026-12-17 — Traced the branch restore and the separate fast-forward after GitHub confirms the PR is open.
 - 2026-12-17 — Checked the shared branch label, draft controls, screenshot cards and clean checkout timer in Review.

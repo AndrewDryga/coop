@@ -749,6 +749,7 @@ type contextEntry struct {
 	mode   fs.FileMode // fs.ModeDir, fs.ModeSymlink, or a regular file's permission bits
 	target string      // a symlink's target
 	file   fs.FileInfo // a regular file as the selection saw it: a later read must be this same file
+	sum    string      // the content a person approved for a file its name hides, or ""
 }
 
 // buildContextSelection is the one decision about what a project build may read: every path under
@@ -767,6 +768,7 @@ type contextEntry struct {
 // box.dockerfile, is bound by itself (projectBuildReview).
 func buildContextSelection(ctx context.Context, repo string) ([]contextEntry, error) {
 	shadowed := NewShadowDecider(repo)
+	approved := visibleShares(repo, repo, trackedShares(repo))
 	ignored := ignoredBuildPaths(repo)
 	rules, err := readBuildExclusions(repo)
 	if err != nil {
@@ -798,6 +800,8 @@ func buildContextSelection(ctx context.Context, repo string) ([]contextEntry, er
 		if err != nil {
 			return err
 		}
+		sum := approved[slash]
+		hidden = hidden && sum == ""
 		if d.IsDir() {
 			if hidden || ignored(slash) {
 				return fs.SkipDir // source control, secrets, and generated output never enter the context
@@ -828,7 +832,7 @@ func buildContextSelection(ctx context.Context, repo string) ([]contextEntry, er
 			}
 			entries = append(entries, contextEntry{rel: rel, mode: fs.ModeSymlink, target: target})
 		case info.Mode().IsRegular():
-			entries = append(entries, contextEntry{rel: rel, mode: info.Mode().Perm(), file: info})
+			entries = append(entries, contextEntry{rel: rel, mode: info.Mode().Perm(), file: info, sum: sum})
 		}
 		return nil
 	})
@@ -930,6 +934,9 @@ func contextDigestFiles(ctx context.Context, repo string, entries []contextEntry
 		file.Close()
 		if err != nil {
 			return "", nil, err
+		}
+		if entry.sum != "" && hex.EncodeToString(content.Sum(nil)) != entry.sum {
+			return "", nil, fmt.Errorf("%s changed during the build, so it is hidden again. Build again", rel)
 		}
 		record(rel, fmt.Sprintf("file\x00%s\x00%o\x00%x\x00", rel, contextFileMode(entry.mode), content.Sum(nil)))
 	}

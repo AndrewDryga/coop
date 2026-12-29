@@ -4,7 +4,7 @@ description: the desktop app answers every approval in its own panel from coop's
 scope: architecture
 sources: [internal/cli/net_settings.go, gui/src/approve/settings.rs, gui/src/approve.rs, gui/src/start.rs, gui/src/views/network.rs, gui/src/ui.rs, internal/cli/net_approve_json.go, internal/cli/net_approve.go, internal/cli/up_review_json.go, internal/cli/services_cmd.go, internal/cli/up_serve.go, internal/cli/uses_start.go, gui/src/ui/box_review.rs, internal/box/build_review.go, internal/cli/build_review.go, internal/networkstate/project_builds.go]
 check: make desktop-test
-updated: 2026-12-25
+updated: 2026-12-28
 ---
 
 # Answer approvals in the desktop app's own panel, not in a terminal
@@ -131,3 +131,5 @@ for its first snapshot. Report a failed read only after the reader fails.
 - 2026-12-25 — Checked chat, Needs you, task instructions, setup, diagnostics
   and background builds. Changed project inputs open the same native diff.
   Setup retains its combined review. An already approved rebuild stays automatic.
+- 2026-12-28 — Tracked files hidden by name are shown or hidden in their own panel under Loadout → Secrets, each row by its
+  own path and digest (`coop approve --share-file <path> --digest <digest> --yes`).

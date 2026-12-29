@@ -30,7 +30,8 @@ const (
 	DirDecoy
 	// Decoy overlays an empty read-only file, shadowing a secret file.
 	Decoy
-	// Policy overlays a readable .coopignore or root Git file as read-only.
+	// Policy overlays a readable .coopignore or root Git file as read-only, or the copy of a hidden
+	// file whose exact content a person approved (Sum).
 	Policy
 	// Private mounts a box.private folder's volume, named by Source, over a folder of the checkout
 	// (privateFolderMounts).
@@ -47,6 +48,8 @@ type Mount struct {
 	// way. A disk that ignores letter case (a Mac's) opens the file under any of them, and a cover
 	// hides only the spelling it sits on.
 	Spellings []string
+	// Sum is the SHA-256 of the content a person approved for this Policy mount (tracked_share.go).
+	Sum string
 }
 
 // ComputeMounts is the security core: it returns the mounts that bind the repo
@@ -148,6 +151,7 @@ type mountAdmission struct {
 	hookSeed                 *[sha256.Size]byte
 	root                     serviceCheckout
 	repo, workdir            string
+	approved                 []approvedFile
 	views, shared, uncovered []string
 	rules                    []fsfilter.IgnoreStep
 	covers                   []Mount
@@ -290,6 +294,12 @@ func (a *mountAdmission) walk(repo, workdir string, expandSpellings bool, rememb
 			mounts = append(mounts, Mount{Kind: Policy, Source: filepath.Join(repo, pointer), Target: workdir + "/" + pointer, RO: true})
 		}
 	}
+	// Last, so the launch still remembers the file's identity and covers its aliases as hidden ones.
+	if a != nil {
+		var rules string
+		rules, a.approved = source.approvedFor(repo)
+		showApproved(mounts, repo, workdir, visibleShares(repo, rules, a.approved))
+	}
 	// Allocate the spelling budget in final walk order. The first walk
 	// discovers hard links last, the next one already knows their names.
 	if !expandSpellings {
@@ -421,6 +431,7 @@ func (a *mountAdmission) prepare(cfg *config.Config, repo, workdir string, share
 		return nil, nil, err
 	}
 	a.root = root
+	defer func() { shares.recordApproved(repo, a.approved) }()
 	mounts, err := a.walk(repo, workdir, true, func(hidden []Mount, shared []string) (rememberedHidden, error) {
 		shares.record(repo, shared)
 		if err := RememberHiddenFiles(repo, workdir, hidden); err != nil {
@@ -506,7 +517,7 @@ func (a *mountAdmission) revalidate(ctx context.Context, cfg *config.Config) err
 	}
 	changed := errors.New("checkout file protection changed during setup. Start the box again")
 	same := slices.EqualFunc(a.covers, covers, func(x, y Mount) bool {
-		return x.Kind == y.Kind && x.Target == y.Target && x.Source == y.Source && x.RO == y.RO && slices.Equal(x.Spellings, y.Spellings)
+		return x.Kind == y.Kind && x.Target == y.Target && x.Source == y.Source && x.RO == y.RO && x.Sum == y.Sum && slices.Equal(x.Spellings, y.Spellings)
 	})
 	if a.git != current.git || !a.sameHooks() {
 		return changed

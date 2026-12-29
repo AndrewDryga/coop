@@ -1900,7 +1900,8 @@ Guide:   https://coop.dryga.com/box.html#using-another-projects-dev-server</code
            [--trust-host-keys] [--trust-changed-key &lt;host:port&gt;]...]
        coop approve --host-files-digest &lt;digest&gt; --yes
        coop approve --host-files-digest &lt;digest&gt; --no
-       coop approve --share-file &lt;path&gt; | --unshare-file &lt;path&gt;
+       coop approve --share-file &lt;path&gt; [--digest &lt;digest&gt; --yes [--secret]]
+       coop approve --unshare-file &lt;path&gt; [--digest &lt;digest&gt; --yes]
 
   Shows the access set in .agent/project.yaml, compared with your last approval.
   Confirm the changes to allow new runs to use them.
@@ -1933,9 +1934,18 @@ Guide:   https://coop.dryga.com/box.html#using-another-projects-dev-server</code
   those files. A change it cannot show whole, or cannot apply to the file
   as it is now, is listed with the reason and left out.
 
+  For a file Git tracks that a built-in secret name hides, such as a public
+  certificate in a .pem file, --share-file approves its present content. New
+  boxes and image builds can read that version and cannot change it. Another
+  version is hidden until you approve it. The last commit must have the file.
+  A .coopignore rule, a hidden folder or a box.private folder still hides it.
+
 OPTIONS
-  --share-file &lt;path&gt;    let new boxes read and edit one Git-ignored hidden file
-  --unshare-file &lt;path&gt;  remove that exception for new boxes
+  --share-file &lt;path&gt;    let new boxes read one tracked file that a secret name
+                         hides, or read and edit one Git-ignored hidden file
+  --unshare-file &lt;path&gt;  hide that file from new boxes again
+  --secret               with --share-file and --yes, accept that the file is a
+                         private key or another secret
   --case-exposure        additionally review file exposure with mount protection
   --json                 print the review and its digest as JSON; saves nothing
   --digest &lt;digest&gt;      with --yes, save the review only if it has this digest
@@ -1959,6 +1969,11 @@ OPTIONS
   accounts and include --use-accounts with --yes to approve.
   When private_folders is present, show which folders will be shared and
   which will stay private. Include --share-folders with --yes to approve.
+  hidden_files lists the tracked files a secret name hides, each with its
+  own digest. Answer for one with --share-file &lt;path&gt; or --unshare-file
+  &lt;path&gt;, that --digest and --yes. A row with &#34;secret&#34; is a private key or
+  another secret: show that to the person and add --secret to share it.
+  hidden_files_error says why the files could not be listed.
   When the review reads box.ssh host keys after the yes, the program runs
   --digest &lt;digest&gt; --host-keys between the two, and --yes saves the answers
   only while the servers offer the keys it printed. A host left untrusted

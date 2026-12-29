@@ -353,6 +353,7 @@ enum Act {
     Approve(String),
     Secret(String, String),
     Mcp(String),
+    Hidden(String),
 }
 
 struct Wait {
@@ -407,6 +408,17 @@ fn waits(w: &World, only: Option<&str>) -> Vec<Wait> {
         project: s.project,
         name: s.name,
     }));
+    for project in w.projects.iter().filter(|p| p.hidden_files_wait() && only.is_none_or(|name| name == p.name)) {
+        all.push(Wait {
+            kind: Kind::Secrets,
+            name: crate::model::HIDDEN_FILES.into(),
+            words: "Needs approval",
+            why: "Files shown to boxes changed, so boxes cannot read them.".into(),
+            place: String::new(),
+            project: project.name.clone(),
+            act: Act::Hidden(project.name.clone()),
+        });
+    }
     for project in l.projects.iter().filter(here) {
         let name = project_label(w, &project.folder);
         for host in project.ssh.iter().filter(|h| !h.approved) {
@@ -739,6 +751,7 @@ fn overview(shell: &Shell, w: &World, beside: bool, cx: &mut Context<Shell>) -> 
             Act::Secret(..) if n.words != "Needs a value" => ("Open", "Opens the secret’s form".to_string()),
             Act::Secret(..) => ("Add the value", "Opens the form where you type the value. No agent sees it.".to_string()),
             Act::Mcp(_) => ("Add the token", "Opens the server’s settings".to_string()),
+            Act::Hidden(project) => ("Review", format!("Opens the hidden files of {project}")),
         };
         let act = n.act.clone();
         table_row(("loadout-wait", i))
@@ -751,6 +764,7 @@ fn overview(shell: &Shell, w: &World, beside: bool, cx: &mut Context<Shell>) -> 
                     Act::Approve(project) => this.open_approval_here(project, cx),
                     Act::Secret(project, name) => this.open_secret(project, name, cx),
                     Act::Mcp(name) => this.open_mcp(Some(name), cx),
+                    Act::Hidden(project) => this.open_hidden_files(project, cx),
                 },
             ))))
     });

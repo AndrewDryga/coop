@@ -23,12 +23,15 @@ import (
 
 const approveUsage = "coop approve [--case-exposure] [--json | --digest <digest> --host-keys | --digest <digest> --yes [--share-folders] [--use-accounts] " +
 	"[--use-agent-key <host:port>]... [--host-keys-digest <digest> [--trust-host-keys] [--trust-changed-key <host:port>]...] | " +
-	"--host-files-digest <digest> --yes | --host-files-digest <digest> --no | --share-file <path> | --unshare-file <path>]"
+	"--host-files-digest <digest> --yes | --host-files-digest <digest> --no | --share-file <path> [--digest <digest> --yes [--secret]] | --unshare-file <path> [--digest <digest> --yes]]"
+
+// secretFlag is a program's word that the person saw the file is a private key or another secret.
+const secretFlag = "--secret"
 
 // approveOptions is every option of coop approve; approveValueOptions the ones that take a value.
 var (
 	approveOptions = []string{"--case-exposure", "--json", "--digest", "--yes", "--host-keys", "--host-keys-digest",
-		"--trust-host-keys", "--trust-changed-key", "--use-agent-key", hostFilesDigestFlag, "--no", shareFoldersFlag, useAccountsFlag, "--share-file", "--unshare-file"}
+		"--trust-host-keys", "--trust-changed-key", "--use-agent-key", hostFilesDigestFlag, "--no", shareFoldersFlag, useAccountsFlag, secretFlag, "--share-file", "--unshare-file"}
 	approveValueOptions = []string{"--digest", "--host-keys-digest", "--trust-changed-key", "--use-agent-key", hostFilesDigestFlag, "--share-file", "--unshare-file"}
 )
 
@@ -41,8 +44,16 @@ var (
 // A review that reads box.ssh host keys after the yes takes one more: --digest
 // <digest> --host-keys reads them, and --yes saves them by their own digest.
 func (a *app) cmdApprove(args []string) (int, error) {
-	var caseExposure, asJSON, yes, no, hostKeys, shareFolders, useAccounts bool
+	var caseExposure, asJSON, yes, no, hostKeys, shareFolders, useAccounts, secret bool
 	var digest, hostKeysDigest, hostFilesDigest *string
+	var shareFlag, sharePath string
+	alone := func(name string) error {
+		return &ui.UsageError{
+			Headline: fmt.Sprintf("Use %q on its own in %q", name, "coop approve"),
+			Cause:    "Give one path relative to the checkout.",
+			Rows:     [][2]string{{"Usage:", "coop approve " + name + " <path>"}, {"From a program:", "coop approve " + name + " <path> --digest <digest> --yes"}},
+		}
+	}
 	var ssh approveSSHFlags
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
@@ -52,23 +63,10 @@ func (a *app) cmdApprove(args []string) (int, error) {
 			}
 			switch name {
 			case "--share-file", "--unshare-file":
-				if len(args) != n {
-					return 2, &ui.UsageError{
-						Headline: fmt.Sprintf("Use %q on its own in %q", name, "coop approve"),
-						Cause:    "Give one path relative to the checkout.",
-						Rows:     [][2]string{{"Usage:", "coop approve " + name + " <path>"}},
-					}
+				if shareFlag != "" {
+					return 2, alone(name)
 				}
-				if !ui.IsTerminal(os.Stdin) || !ui.IsTerminal(os.Stderr) {
-					return 2, netTerminalOnly("coop approve " + name)
-				}
-				repo, err := netApprovalProject(a.cfg.RepoOverride)
-				if err != nil {
-					return 1, err
-				}
-				ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-				defer stop()
-				return approveIgnoredFile(ctx, repo, value, name == "--share-file", func(s string) bool { return confirmTerminalPrompt(ctx, s) })
+				shareFlag, sharePath = name, value
 			case "--digest", "--host-keys-digest", hostFilesDigestFlag:
 				target := &digest
 				switch name {
@@ -99,6 +97,8 @@ func (a *app) cmdApprove(args []string) (int, error) {
 			flag = &useAccounts
 		case shareFoldersFlag:
 			flag = &shareFolders
+		case secretFlag:
+			flag = &secret
 		case "--case-exposure":
 			flag = &caseExposure
 		case "--json":
@@ -118,6 +118,33 @@ func (a *app) cmdApprove(args []string) (int, error) {
 			return 2, ui.RepeatedOption(arg, "coop approve")
 		}
 		*flag = true
+	}
+	switch {
+	case secret && shareFlag != "--share-file":
+		return 2, ui.OptionNeedsAnother(secretFlag, "--share-file", "coop approve")
+	case secret && !yes:
+		return 2, ui.OptionNeedsAnother(secretFlag, "--yes", "coop approve")
+	}
+	if shareFlag != "" {
+		// Beside the path only the digest a review showed and its yes, together, and secretFlag.
+		others := caseExposure || asJSON || no || hostKeys || shareFolders || useAccounts || hostKeysDigest != nil ||
+			hostFilesDigest != nil || ssh.trust || len(ssh.trustChanged) != 0 || len(ssh.useAgentKey) != 0
+		if others || yes != (digest != nil) {
+			return 2, alone(shareFlag)
+		}
+		if !yes && (!ui.IsTerminal(os.Stdin) || !ui.IsTerminal(os.Stderr)) {
+			return 2, netTerminalOnly("coop approve "+shareFlag, [2]string{"From a program:", "coop approve --json"})
+		}
+		repo, err := netApprovalProject(a.cfg.RepoOverride)
+		if err != nil {
+			return 1, err
+		}
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		if yes {
+			return approveSharedFile(ctx, repo, sharePath, *digest, shareFlag == "--share-file", secret, nil)
+		}
+		return approveSharedFile(ctx, repo, sharePath, "", shareFlag == "--share-file", false, func(s string) bool { return confirmTerminalPrompt(ctx, s) })
 	}
 	answered := hostKeysDigest != nil || ssh.trust || len(ssh.trustChanged) != 0 || len(ssh.useAgentKey) != 0
 	switch {
@@ -192,6 +219,82 @@ func (a *app) cmdApprove(args []string) (int, error) {
 	})
 }
 
+// approveSharedFile answers for one hidden file: a tracked one that a built-in secret name hides is
+// approved by its exact content, a Git-ignored one as a path. digest is the answer of a program,
+// which only the first kind takes, with secret for a private key or another secret; without it confirm
+// asks. A damaged record of the first kind is reset by withdrawing any file no other approval names.
+func approveSharedFile(ctx context.Context, repo, name, digest string, share, secret bool, confirm func(string) bool) (int, error) {
+	tracked := false
+	var err error
+	if share {
+		tracked, err = box.IsTrackedHiddenFile(repo, name)
+	} else {
+		tracked = box.HasTrackedShare(repo, name) ||
+			box.TrackedSharesDamaged(repo) && !slices.Contains(box.SharedHiddenFiles(repo), name)
+	}
+	if err != nil {
+		return 1, err
+	}
+	if tracked {
+		return approveTrackedFile(ctx, repo, name, digest, share, secret, confirm)
+	}
+	if digest != "" {
+		return 1, errors.New("--digest answers only for a file coop approve --json lists under hidden_files, so nothing changed")
+	}
+	return approveIgnoredFile(ctx, repo, name, share, confirm)
+}
+
+func approveTrackedFile(ctx context.Context, repo, name, digest string, share, secret bool, confirm func(string) bool) (int, error) {
+	accepted := false
+	ask := func(prompt string) bool {
+		accepted = digest != "" || confirm(prompt)
+		return accepted
+	}
+	var err, refused error
+	done := "Boxes and image builds can read this version. Open boxes keep what they started with."
+	if share {
+		err = box.ApproveTrackedFile(ctx, repo, name, digest, func(file box.HiddenFile) bool {
+			prompt := fmt.Sprintf("Let new boxes and image builds read this version of %q in %q?", name, repo)
+			if file.Secret {
+				if digest != "" && !secret {
+					refused = fmt.Errorf("%q is a private key or another secret, so --yes needs %s beside it", name, secretFlag)
+					return false
+				}
+				prompt += " It is a private key or another secret."
+			}
+			return ask(prompt + " Boxes cannot change it. Another version is hidden until you approve it.")
+		})
+	} else {
+		done = "Hidden from new boxes and image builds."
+		question := fmt.Sprintf("Hide %q in %q from new boxes and image builds?", name, repo)
+		if box.TrackedSharesDamaged(repo) {
+			done = "Every approval of a tracked hidden file in this checkout is gone."
+			question = fmt.Sprintf("The record of approved hidden files in %q is damaged. Remove every approval in it?", repo)
+		}
+		err = box.WithdrawTrackedFile(ctx, repo, name, digest, func() bool {
+			return ask(question)
+		})
+	}
+	if err := errors.Join(err, refused); err != nil {
+		return 1, err
+	}
+	if accepted {
+		ui.OK("%s", done)
+	}
+	return 0, nil
+}
+
+// approveChangedFiles asks again about each approved file whose content changed.
+func approveChangedFiles(ctx context.Context, repo string, confirm func(string) bool) (int, error) {
+	for _, file := range box.ChangedTrackedFiles(repo) {
+		ui.Note("%s changed after you approved it, so it is hidden.", ui.SafeInline(file.Path))
+		if code, err := approveTrackedFile(ctx, repo, file.Path, "", true, false, confirm); err != nil {
+			return code, err
+		}
+	}
+	return 0, nil
+}
+
 func approveIgnoredFile(ctx context.Context, repo, value string, share bool, confirm func(string) bool) (int, error) {
 	action := "Stop sharing"
 	done := "Removed the sharing exception for new boxes."
@@ -246,11 +349,12 @@ func (a *app) approveProject(ctx context.Context, repo string, caseExposure bool
 	accountCode, accountErr := approveAccountRequests(ctx, os.Stderr, a.cfg, repo, confirm)
 	folderCode, folderErr := approvePrivateFolders(ctx, os.Stderr, repo, confirm)
 	filesCode, filesErr := a.approveHostFiles(ctx, os.Stderr, repo, confirm)
+	hiddenCode, hiddenErr := approveChangedFiles(ctx, repo, confirm)
 	code, err := a.approveProjectAccess(ctx, repo, caseExposure, confirm)
 	if err != nil || code != 0 {
-		return code, errors.Join(err, usesErr, mcpErr, accountErr, folderErr, filesErr)
+		return code, errors.Join(err, usesErr, mcpErr, accountErr, folderErr, filesErr, hiddenErr)
 	}
-	return max(usesCode, mcpCode, accountCode, folderCode, filesCode), errors.Join(usesErr, mcpErr, accountErr, folderErr, filesErr)
+	return max(usesCode, mcpCode, accountCode, folderCode, filesCode, hiddenCode), errors.Join(usesErr, mcpErr, accountErr, folderErr, filesErr, hiddenErr)
 }
 
 func (a *app) approveProjectAccess(ctx context.Context, repo string, caseExposure bool, confirm func(string) bool) (int, error) {
@@ -375,6 +479,9 @@ func (a *app) approveWithoutTerminal(caseExposure bool) (int, error) {
 func showApprovedAccess(ctx context.Context, a *app, repo string) error {
 	for _, name := range box.SharedHiddenFiles(repo) {
 		ui.Note("Boxes can read and change %q. To remove this exception, use coop approve --unshare-file.", name)
+	}
+	for _, name := range box.ApprovedTrackedFiles(repo) {
+		ui.Note("Boxes can read the approved version of %q. To hide it, use coop approve --unshare-file.", name)
 	}
 	access, err := box.ProjectNetworkAccess(ctx, a.cfg, repo)
 	if err != nil {

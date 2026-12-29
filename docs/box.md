@@ -190,6 +190,9 @@ To share one existing file, run this in a terminal on your computer from the che
 coop approve --share-file .vscode/tasks.json
 ```
 
+For a tracked file that a built-in secret name hides, the same command
+[approves one version of it](secrets.md#show-one-tracked-file) instead.
+
 This lets new boxes and project services read and change that file, including future
 versions at the same path. It leaves siblings alone. New forks inherit the choice at
 creation. To remove it, run `coop approve --unshare-file .vscode/tasks.json` in the

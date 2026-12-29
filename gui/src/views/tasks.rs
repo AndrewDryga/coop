@@ -6068,7 +6068,7 @@ pub fn queued(shell: &Shell, to: crate::queue::To, cx: &mut Context<Shell>) -> O
                 d.child(
                     crate::controls::link("queued-network")
                         .type_sm()
-                        .on_click(cx.listener(move |this, _, _, cx| this.open_approval(&project, cx)))
+                        .on_click(cx.listener(move |this, _, _, cx| this.open_network_settings(&project, cx)))
                         .child("Network settings"),
                 )
             })

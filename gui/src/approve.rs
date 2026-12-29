@@ -95,6 +95,13 @@ struct State {
     /// The proposed files changed under the person while another answer was saved: Apply waits
     /// until they say they read the new ones.
     files_moved: bool,
+    /// The tracked file coop is showing to boxes or hiding again now, and why it refused the last.
+    hidden_busy: Option<String>,
+    hidden_failed: Option<String>,
+    /// An answer about one finished since the window last asked.
+    hidden_answered: bool,
+    /// The arguments of the last one, for the self-test.
+    hidden_args: Vec<String>,
 }
 
 /// A box.ssh question a terminal asks after the yes.
@@ -178,9 +185,60 @@ pub struct HostFiles {
     pub moved: bool,
 }
 
+/// One file Git tracks that boxes do not see, because its name looks like a secret, or that they
+/// see since a person showed it to them.
+#[derive(Clone, Default)]
+pub struct HiddenFile {
+    /// The path an answer names, and the same as coop prints it for a person.
+    pub path: String,
+    pub display: String,
+    /// The content the answer is about: coop refuses it once the file holds anything else.
+    digest: String,
+    /// Boxes can read this content.
+    pub shown: bool,
+    /// Another content was shown, so the file is hidden again and waits for the person.
+    pub changed: bool,
+    /// It was shown, and no approval can show what is there now.
+    pub gone: bool,
+    pub private_key: bool,
+    /// More than a certificate: a private key, or another name for a secret such as `.env`.
+    pub secret: bool,
+    pub size: u64,
+}
+
+impl HiddenFile {
+    /// Which version the row is about: its size and the start of its digest.
+    pub fn version(&self) -> String {
+        let digest: String = self.digest.chars().take(12).collect();
+        if self.gone { digest } else { format!("{} · {digest}", crate::model::fmt_bytes(self.size as f64)) }
+    }
+}
+
+/// The tracked files with secret-looking names, each answered on its own.
+#[derive(Clone, Default)]
+pub struct HiddenFiles {
+    pub files: Vec<HiddenFile>,
+    /// How many more there are than coop listed.
+    pub more: u64,
+    /// The path of the one coop is saving now.
+    pub busy: Option<String>,
+    /// Why coop refused the last answer.
+    pub failed: Option<String>,
+    /// Why coop could not list the files.
+    pub unread: Option<String>,
+}
+
+impl HiddenFiles {
+    /// How many wait for the person: shown before, and changed since.
+    pub fn waiting(&self) -> usize {
+        self.files.iter().filter(|f| f.changed).count()
+    }
+}
+
 /// What the panel draws.
 #[derive(Clone, Default)]
 pub struct Review {
+    pub hidden_files: HiddenFiles,
     /// The files boxes propose to change, while any wait or an answer to them is shown.
     pub host_files: Option<HostFiles>,
     pub settings: Option<Settings>,
@@ -668,10 +726,82 @@ impl Session {
         self.lock().files_args.clone()
     }
 
+    /// Shows one hidden file to boxes, or hides it again: for the content the panel listed, which
+    /// coop checks. It answers nothing else, and the list is read again after it.
+    pub fn answer_hidden_file(self: &Arc<Session>, path: &str, show: bool) {
+        let args = {
+            let mut state = self.lock();
+            let Some(file) = state.doc.as_ref().and_then(|doc| hidden_files(doc).into_iter().find(|f| f.path == path)) else { return };
+            // Only what its row offers: a file not there now cannot be shown, one already hidden has nothing to hide.
+            let can = if show { !file.shown && !file.gone } else { file.shown || file.changed || file.gone };
+            if state.hidden_busy.is_some() || file.digest.is_empty() || !can {
+                return;
+            }
+            let args = hidden_file_args(&file, show);
+            state.hidden_args = args.clone();
+            state.hidden_failed = None;
+            if self.dir.is_empty() {
+                state.hidden_answered = true;
+                let rows = state.doc.as_mut().and_then(|doc| doc["hidden_files"].as_array_mut());
+                for row in rows.into_iter().flatten().filter(|r| r["path"] == path) {
+                    row["approved"] = Value::Bool(show);
+                    row["changed"] = Value::Bool(false);
+                }
+                return;
+            }
+            state.hidden_busy = Some(path.to_string());
+            args
+        };
+        let shared = self.clone();
+        std::thread::spawn(move || {
+            let args: Vec<&str> = args.iter().map(String::as_str).collect();
+            let failed = match shared.coop(&args) {
+                Ok((true, ..)) => None,
+                Ok((false, stdout, stderr)) => Some(crate::model::command_failure(stdout.as_bytes(), stderr.as_bytes()).unwrap_or_else(|| "co:op saved nothing.".into())),
+                Err(err) => Some(format!("Could not run coop: {err}")),
+            };
+            let next = shared.read_review();
+            let mut state = shared.lock();
+            state.hidden_busy = None;
+            state.hidden_answered = true;
+            // Only this list is replaced: a review beside it keeps the digest shown.
+            match (next, state.doc.as_mut().and_then(Value::as_object_mut)) {
+                (Ok(mut next), Some(doc)) => {
+                    for key in HIDDEN_FILES_KEYS {
+                        match next.get_mut(key).map(Value::take) {
+                            Some(now) => drop(doc.insert(key.into(), now)),
+                            None => drop(doc.remove(key)),
+                        }
+                    }
+                    state.hidden_failed = failed;
+                }
+                (Err(why), _) => state.hidden_failed = failed.or(Some(why)),
+                _ => state.hidden_failed = failed,
+            }
+        });
+    }
+
+    /// An answer about a hidden file finished since the last call.
+    pub fn take_hidden_file_answered(&self) -> bool {
+        std::mem::take(&mut self.lock().hidden_answered)
+    }
+
+    /// The arguments of the last answer about a hidden file, for the self-test.
+    pub fn hidden_file_args(&self) -> Vec<String> {
+        self.lock().hidden_args.clone()
+    }
+
     pub fn review(&self) -> Review {
         let state = self.lock();
         let mut review =
             Review { done: state.done, after: state.after.clone(), earlier: state.earlier.clone(), yes: "Approve", ..Default::default() };
+        review.hidden_files = HiddenFiles {
+            files: state.doc.as_ref().map(hidden_files).unwrap_or_default(),
+            more: state.doc.as_ref().and_then(|doc| doc["more_hidden_files"].as_u64()).unwrap_or_default(),
+            busy: state.hidden_busy.clone(),
+            failed: state.hidden_failed.clone(),
+            unread: state.doc.as_ref().and_then(|doc| doc["hidden_files_error"].as_str()).filter(|why| !why.is_empty()).map(String::from),
+        };
         // A review of its own: shown whatever the access review beside it is doing.
         let changes = state.doc.as_ref().map(host_files_changes).unwrap_or_default();
         if !changes.is_empty() || !state.files_after.is_empty() || state.files_answer.is_some() {
@@ -874,6 +1004,43 @@ const FILES_CHANGED: &str = "The proposed files changed after you read them, so 
 /// at once, and coop saves the answer to each by its own digest.
 fn file_groups(doc: &Value) -> Vec<&Value> {
     doc.get("host_files").into_iter().chain(list(doc, "more_host_files")).filter(|g| g.is_object()).collect()
+}
+
+const HIDDEN_FILES_KEYS: [&str; 3] = ["hidden_files", "more_hidden_files", "hidden_files_error"];
+
+/// The tracked files whose names look like secrets, in the order coop printed, so an answer moves
+/// no row.
+fn hidden_files(doc: &Value) -> Vec<HiddenFile> {
+    list(doc, "hidden_files")
+        .iter()
+        .filter_map(|f| {
+            let words = |key: &str| f.get(key).and_then(Value::as_str).unwrap_or_default().to_string();
+            let is = |key: &str| f.get(key).and_then(Value::as_bool).unwrap_or(false);
+            let (path, display) = (words("path"), words("path_display"));
+            // A path coop did not escape is never drawn as if it were the file's name.
+            (!path.is_empty() && !display.is_empty()).then(|| HiddenFile {
+                digest: words("digest"),
+                shown: is("approved"),
+                changed: is("changed"),
+                gone: is("gone"),
+                private_key: is("private_key"),
+                secret: is("secret"),
+                size: f.get("size").and_then(Value::as_u64).unwrap_or_default(),
+                path,
+                display,
+            })
+        })
+        .collect()
+}
+
+/// `coop approve --share-file <path> --digest <digest> --yes`, with `--secret` for a private key or
+/// another secret, or `--unshare-file`.
+fn hidden_file_args(file: &HiddenFile, show: bool) -> Vec<String> {
+    let mut args = ["approve", if show { "--share-file" } else { "--unshare-file" }, &file.path, "--digest", &file.digest, "--yes"].map(String::from).to_vec();
+    if show && file.secret {
+        args.push("--secret".into());
+    }
+    args
 }
 
 /// The digests of the proposed files, which name what a yes to them applies; empty when the review
@@ -2802,6 +2969,74 @@ esac
         let _ = std::fs::remove_dir_all(dir);
     }
 
+
+    /// One hidden file is shown by its own path and digest. A file that changed is refused by coop,
+    /// listed again as it is now, and answered with the new digest; the access review stays as it was.
+    #[test]
+    fn a_hidden_file_is_answered_by_its_own_content() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("coop-gui-approve-hidden-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let review = |digest: &str, approved: bool| {
+            json!({"version": 2, "project": "/p", "pending": true, "digest": if approved { "later" } else { "d1" }, "mcp": {"servers": [{"name": "db", "command_line": "db"}]}, "more_hidden_files": 3, "hidden_files": [
+                {"path": "a.pem", "path_display": "a.pem", "digest": digest, "approved": approved},
+                {"path": "gone.pem", "path_display": "gone.pem", "digest": "old", "gone": true},
+                {"path": "bad\u{1b}.pem", "digest": "x"}]})
+            .to_string()
+        };
+        std::fs::write(dir.join("one"), review("one", false)).unwrap();
+        std::fs::write(dir.join("two"), review("two", false)).unwrap();
+        std::fs::write(dir.join("shown"), review("two", true)).unwrap();
+        std::fs::write(
+            dir.join("coop"),
+            r#"#!/bin/sh
+d=$(dirname "$0")
+case "$*" in
+  "approve --json") if [ -f "$d/saved" ]; then cat "$d/shown"; elif [ -f "$d/changed" ]; then cat "$d/two"; else cat "$d/one"; fi ;;
+  "net settings --json") echo '{"mode":"filtered","services":true,"from_mode":"filtered","from_services":true}' ;;
+  "approve --share-file a.pem --digest one --yes") touch "$d/changed"; echo "✗ the file changed after it was reviewed, so nothing was saved" >&2; exit 1 ;;
+  "approve --share-file a.pem --digest two --yes") touch "$d/saved" ;;
+  *) echo "unexpected: $*" >&2; exit 2 ;;
+esac
+"#,
+        )
+        .unwrap();
+        std::fs::set_permissions(dir.join("coop"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        let session = Session::start_with("p", dir.to_str().unwrap(), dir.join("coop"));
+        let first = wait_for(&session, |r| !r.hidden_files.files.is_empty()).hidden_files;
+        assert_eq!((first.files.len(), first.more, first.waiting()), (2, 3, 0), "a path coop did not escape is not drawn");
+        // Only what a row offers is answered.
+        session.answer_hidden_file("gone.pem", true);
+        session.answer_hidden_file("a.pem", false);
+        session.answer_hidden_file("other.pem", true);
+        assert!(session.hidden_file_args().is_empty());
+        session.answer_hidden_file("a.pem", true);
+        let refused = wait_for(&session, |r| r.hidden_files.busy.is_none() && r.hidden_files.failed.is_some());
+        assert!(refused.hidden_files.failed.unwrap().contains("changed after it was reviewed") && !refused.hidden_files.files[0].shown);
+        session.answer_hidden_file("a.pem", true);
+        let shown = wait_for(&session, |r| r.hidden_files.files[0].shown);
+        assert_eq!((shown.hidden_files.failed, shown.question.is_some(), shown.done), (None, true, None));
+        assert_eq!(session.hidden_file_args(), ["approve", "--share-file", "a.pem", "--digest", "two", "--yes"]);
+        assert_eq!(session.doc().map(|d| digest(&d)), Some("d1".into()), "the access review beside it was replaced unseen");
+        assert!(session.take_hidden_file_answered() && !session.take_hidden_file_answered());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A private key or another secret carries the flag that says so, and only when it is shown. The
+    /// row names the version, and a list coop could not read says why.
+    #[test]
+    fn a_hidden_secret_is_shown_with_its_own_flag() {
+        let digest = "c4d7e0b2f5a8c1d4e7f0a0f4e8a1c9d2b7e6f5a3c8b1d4e7f0a2c6d9b3e5f8a1";
+        let files = hidden_files(&json!({"hidden_files": [
+            {"path": ".env", "path_display": ".env", "digest": digest, "size": 1704, "secret": true},
+            {"path": "a.pem", "path_display": "a.pem", "digest": digest, "gone": true}]}));
+        assert_eq!(hidden_file_args(&files[0], true), ["approve", "--share-file", ".env", "--digest", digest, "--yes", "--secret"]);
+        assert_eq!(hidden_file_args(&files[0], false), ["approve", "--unshare-file", ".env", "--digest", digest, "--yes"]);
+        assert_eq!((files[0].version().as_str(), files[1].version().as_str()), ("1.70\u{a0}kB · c4d7e0b2f5a8", "c4d7e0b2f5a8"));
+        let unread = Session::simulated("p", Some(json!({"pending": false, "hidden_files_error": "damaged record"}))).review();
+        assert_eq!((unread.hidden_files.unread.as_deref(), unread.settled), (Some("damaged record"), true));
+    }
 
     /// What a box chose reaches its row whole, however long: the end of a host is what is allowed,
     /// and the end of a path is the file. The rows draw these strings wrapped

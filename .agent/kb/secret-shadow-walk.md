@@ -2,8 +2,8 @@
 name: secret-shadow-walk
 description: every launch walks the whole checkout from a real-folder root (a linked root is refused, though a box that writes the root's parent can still swap it), gitignored task folders included, to hide secrets; its cost grows with local clutter, so the decider remembers directory verdicts, lstats for .coopignore and pre-filters its globs; the .coopignore files above the repository, short of home, apply too
 subsystem: box
-sources: [internal/box/rebase_checkout.go, internal/forkspace/check_copy.go, internal/safefile/safefile.go, internal/safefile/strict_darwin.go, internal/safefile/strict_linux.go, internal/box/ignored_hidden.go, internal/box/ignored_patterns.go, internal/box/ignored_share.go, internal/box/filesystem_walk.go, internal/box/filesystem_snapshot.go, internal/box/mounts.go, internal/box/hidden_files.go, internal/box/hidden_files_linux.go, internal/box/fork_approvals.go, internal/box/gone_checkout_sweep.go, internal/shadowpath/shadowpath.go, internal/shadowpath/homepath_darwin.go, internal/shadowpath/homepath_linux.go, internal/shadowpath/shadowpath_test.go, internal/box/run.go, internal/box/repo.go, internal/box/sourcecopies.go, internal/forkctl/merge.go, internal/sessionsvc/review_scan.go, internal/cli/desktop_commit.go, tools/lifecyclebench]
-updated: 2026-12-25
+sources: [internal/box/rebase_checkout.go, internal/forkspace/check_copy.go, internal/safefile/safefile.go, internal/safefile/strict_darwin.go, internal/safefile/strict_linux.go, internal/box/ignored_hidden.go, internal/box/ignored_patterns.go, internal/box/ignored_share.go, internal/box/tracked_share.go, internal/box/filesystem_walk.go, internal/box/filesystem_snapshot.go, internal/box/mounts.go, internal/box/hidden_files.go, internal/box/hidden_files_linux.go, internal/box/fork_approvals.go, internal/box/gone_checkout_sweep.go, internal/shadowpath/shadowpath.go, internal/shadowpath/homepath_darwin.go, internal/shadowpath/homepath_linux.go, internal/shadowpath/shadowpath_test.go, internal/box/run.go, internal/box/repo.go, internal/box/sourcecopies.go, internal/forkctl/merge.go, internal/sessionsvc/review_scan.go, internal/cli/desktop_commit.go, tools/lifecyclebench]
+updated: 2026-12-28
 ---
 
 A private working checkout can prepare its Git store alongside regular-file
@@ -31,6 +31,14 @@ scratch clone is still a secret. An ordinary fork ignores its whole `.coop/` fol
 the worker's assigned queue and proposal snapshots under `.coop/task-executions/` need
 that same task policy, plus traversal to their mount points. Keep neighboring assignments
 hidden. Explicit secret rules and `.coopignore` still apply within both snapshots.
+
+**An approved tracked file is a copy, not an exception.** `coop approve --share-file` on a tracked
+file records its path and SHA-256 in the host-only service state (`tracked_share.go`). The deciders
+and the kernel policy keep hiding the path on every backend. The launch mounts a read-only copy of the
+approved bytes over it and checks the digest again when it takes the copy. So a file that changes, or a
+box that writes the path, can never show other bytes. A person is asked only about files in HEAD,
+because a box can write the index. An approval shows nothing in a `box.private` folder. Services, fork review and secret scans still
+treat the file as hidden.
 
 **What a launch hid stays hidden after a box moves it.** Rules decide by path, and a box can
 `mv config cfg` (out of a `config/*.yml` rule) or move a folder out of a nested `.coopignore`'s
@@ -210,6 +218,9 @@ builds alternated, load 8 to 10), a filtered start in this checkout took 2.62 s 
 and a clean clone 2.30 s; on 2026-10-04 the same checkout took 8.1 s.
 
 ## Changelog
+
+- 2026-12-28 — Added approvals of tracked files by content. Checked mounts.go, run.go,
+  filesystem_snapshot.go and image.go.
 
 - 2026-12-25 — Recorded checkout ordering and strict path lookup.
 
