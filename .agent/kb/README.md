@@ -116,6 +116,7 @@ card is still TRUE; only reading it against its `sources` does that.
 - [native-broker-dropped-queries](native-broker-dropped-queries.md) — a route may admit a query parameter and not forward it; only a filtered run drops it, because open runs share the broker (Codex installed-plugin download links)
 - [native-broker-codex-plugin-discovery](native-broker-codex-plugin-discovery.md) — exact Codex startup plugin reads and an offline capture that needs no credential file
 - [native-broker-managed-policy](native-broker-managed-policy.md) — Claude policy retrieval needs its exact native settings route and must retain genuine upstream policy and errors
+- [native-broker-claude-messages-prefix](native-broker-claude-messages-prefix.md) — a Claude subscription sign-in may POST to any path under /v1/messages/; the API-key family and every other method stay exact
 - [native-broker-marketplace](native-broker-marketplace.md) — Claude's cold interactive official-marketplace bootstrap uses pointer-gated, bounded public routes on downloads.claude.ai while preserving ordinary policy on every other request
 - [native-broker-codex-backends](native-broker-codex-backends.md) — a Codex account bound to OpenRouter or a self-hosted server; the box sends a model alias and the trusted hop rewrites it and refuses every other model, path and method
 - [native-broker-images](native-broker-images.md) — Codex generation and editing require exact image routes for each provider credential family

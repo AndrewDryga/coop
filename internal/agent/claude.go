@@ -143,6 +143,13 @@ func claudeBrokerRoutes(selection string) ([]NativeBrokerRoute, error) {
 	}
 	out := []NativeBrokerRoute{
 		{Host: "api.anthropic.com", Method: "POST", Path: "/v1/messages", Query: "beta=true"},
+		// A subscription client behind a proxy or a custom CA, which every box is, posts some model
+		// requests to paths under /v1/messages/ (Claude Code changelog, 2.1.352; every paid
+		// subscription from 2027-01-05). The changelog names the prefix and no query, so beta=true
+		// is admitted and not required. 2.1.358 holds /v1/messages/threads/{id}/messages and
+		// already posts /v1/messages/count_tokens?beta=true.
+		{Host: "api.anthropic.com", Method: "POST", Path: "/v1/messages/", Segment: "segments",
+			Queries: []NativeBrokerQuery{{Name: "beta", Values: []string{"true"}, Optional: true}}},
 		{Host: "api.anthropic.com", Method: "GET", Path: "/v1/mcp_servers", Query: "limit=1000&include_additional_installs=true"},
 		{Host: "api.anthropic.com", Method: "GET", Path: "/api/claude_code/policy_limits"},
 		{Host: "api.anthropic.com", Method: "GET", Path: "/api/claude_code/settings"},

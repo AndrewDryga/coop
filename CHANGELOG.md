@@ -4,6 +4,7 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- **Keep a Claude subscription working in a box after January 5, 2027.** From that date Claude Code sends some model requests to paths under `/v1/messages/`, and co:op refused them. A Claude subscription sign-in can now post to the paths under `/v1/messages/`. A subscription's token counts, which co:op also refused, now work.
 - **Keep independent edits in the same file.** When you and an agent in your editor save different parts of a text file at the same time, co:op can now combine both edits in both folders. Your staged copy stays as it was. If the edits conflict, co:op keeps both versions.
 - **The Mac app's build review no longer reads for ever.** When co:op hung before it listed the build files, the review stayed on its loading state. The app now stops co:op after 10 minutes and says so, with **Show output** and **Review again** in the panel.
 - **A Git command that hangs no longer keeps the Mac app waiting.** A push, a branch switch or a commit that Git never finished, for example on a disk that did not answer, left its button or form busy until you quit the app. The app now stops Git after an hour for a push, a branch change or removing a worktree, and after 10 minutes for each step of a commit or discard, and says so.
