@@ -794,9 +794,18 @@ func IgnoredPaths(ctx context.Context, repo string, names []string) (map[string]
 // IgnoredFolders returns the folders that the repository's ignore rules cover
 // and that hold no tracked file, not even one Git no longer finds on disk.
 func IgnoredFolders(ctx context.Context, repo string, names []string) (map[string]bool, error) {
-	ignored, err := IgnoredPaths(ctx, repo, names)
+	// The slash says it is a folder, also when repo does not have it.
+	folders := make([]string, len(names))
+	for i, name := range names {
+		folders[i] = name + "/"
+	}
+	found, err := IgnoredPaths(ctx, repo, folders)
 	if err != nil {
 		return nil, err
+	}
+	ignored := map[string]bool{}
+	for name := range found {
+		ignored[strings.TrimSuffix(name, "/")] = true
 	}
 	delete(ignored, "")
 	tracked := func(names ...string) (bool, error) {

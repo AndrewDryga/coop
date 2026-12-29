@@ -208,6 +208,10 @@ folder covers it, and the launch names it. Editor sessions leave it out of their
 such as `./pgdata:/var/lib/postgresql/data`, gets the empty folder too, so its database does not
 start until your user can read the folder. A service that mounts a folder or file inside it is refused.
 
+A service can also close a folder in its own copy of the project, as a database does with its data
+folder. When your project ignores the folder, the service keeps it and starts again. Files in it no
+longer sync with your project.
+
 A file that the box could read elsewhere in the project may be a hard link to a hidden file in the
 folder. co:op hides each file with a hard link it cannot find, and says how many there are and which
 ignored folders hold most of them. pnpm can link every file in `node_modules` to a store outside the

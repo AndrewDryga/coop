@@ -174,8 +174,11 @@ mount there. Mount protection walks first as always, and only a permission
 error starts the second walk around a full listing (`folderGap`). No launch
 remembers these paths as hidden, but while such a folder exists it keeps
 every identity it cannot find: a box can `chmod` a folder for one launch
-and back for the next. A service's private view stays strict, since only a
-service can have made a folder unreadable there. More than 1,000 folders
+and back for the next. In a service's private view a folder that the
+project's Git ignores stays as it is, with no cover and no rule: only a
+service can have closed it, and it holds the service's own data. The relay
+moves nothing in or out of it (`sourceEdits.kept`). Any other closed folder
+there still stops the start and the relay. More than 1,000 folders
 and links refuse a mount plan (`folderGap.covered`), because each needs a
 mount. `coop approve --share-file` and the review of a session's own update
 in the project follow the same rule (`inventoryAround`, `reviewGitUpdate`).

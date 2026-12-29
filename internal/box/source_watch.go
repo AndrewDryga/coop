@@ -132,8 +132,10 @@ func (files sourceCensus) walk(ctx context.Context, dir *os.File, base string, s
 				if errors.Is(err, os.ErrNotExist) {
 					continue
 				}
-				if side == 0 && errors.Is(err, os.ErrPermission) {
-					if err := e.skipFolder(name, err); err != nil {
+				// A service can close its own data folder in its copy.
+				closable := side == 0 || e.service != nil
+				if closable && errors.Is(err, os.ErrPermission) {
+					if err := e.skipFolder(side, name, err); err != nil {
 						return err
 					}
 					continue
@@ -142,16 +144,16 @@ func (files sourceCensus) walk(ctx context.Context, dir *os.File, base string, s
 					return err
 				}
 				_, err = safefile.LstatMode(child, ".git")
-				if side == 0 {
+				if closable {
 					// Some folders list their names but open none of them.
 					if errors.Is(err, os.ErrPermission) {
 						child.Close()
-						if err := e.skipFolder(name, err); err != nil {
+						if err := e.skipFolder(side, name, err); err != nil {
 							return err
 						}
 						continue
 					}
-					e.skipped.readable(name)
+					e.closed(side).readable(name)
 				}
 				// A nested store has its own Git baseline.
 				if !errors.Is(err, os.ErrNotExist) {
@@ -484,6 +486,13 @@ func (w *sourceWatch) exchange(ctx context.Context) error {
 	}
 	var names []string
 	for name := range w.pending {
+		if w.edits.kept.covers(name) {
+			// The service's own data, and no save that waits for a review. An
+			// opened folder gives each file a new stamp here.
+			delete(w.pending, name)
+			delete(w.edits.conflicts, name)
+			continue
+		}
 		if w.edits.service != nil && !w.edits.service.covers(name) || !w.edits.authority.allows(name) {
 			w.edits.holdName(name, files[name])
 			delete(w.pending, name)

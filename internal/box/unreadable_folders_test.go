@@ -411,12 +411,103 @@ func TestDirectMountRefusesTooManyUnreadableFolders(t *testing.T) {
 	}
 }
 
-// A folder a service made unreadable in its own private copy is its own data.
+// A database can make its data folder readable only by itself. In a service's
+// private copy that is the service's own data: the next start goes on, and
+// the service keeps the folder.
 func TestServiceKeepsItsOwnUnreadableFolder(t *testing.T) {
-	repo, _ := unreadableProject(t)
-	scope := snapshotScope{service: true, shares: &checkShares{source: t.TempDir(), dir: repo}}
-	if _, err := scope.capture(repo, ignoredProfile(repo), nil, nil); !errors.Is(err, os.ErrPermission) {
-		t.Fatalf("an empty folder would hide the service's data: %v", err)
+	repo, _, _, git := sourcePair(t)
+	putHostFile(t, repo, ".gitignore", "pgdata/\nmade/\n", 0644)
+	git("add", ".gitignore")
+	git("commit", "-qm", "ignore data")
+	putHostFile(t, repo, "pgdata/base", "from the project", 0644)
+	src, dir := serviceSources{Dirs: []string{"."}}, hostFilesProject(t.TempDir())
+	work := filepath.Join(dir, "tree")
+	run := func(resume bool, fn func()) error {
+		e, err := src.open(t.Context(), repo, dir, nil, resume)
+		if err != nil {
+			return err
+		}
+		defer e.close()
+		stop, err := e.watch(t.Context())
+		if err != nil {
+			return err
+		}
+		fn()
+		err = stop()
+		if len(e.pending) != 0 || len(e.conflicts) != 0 { // the relay would ask for a review
+			t.Errorf("waiting files %v, conflicts %v", e.pending, e.conflicts)
+		}
+		return err
+	}
+	var unlocks []func()
+	if err := run(false, func() {
+		putHostFile(t, work, "made/rows", "rows", 0600) // the project has no such folder
+		waitForServiceSave(t, repo, "made/rows", "rows")
+		if err := os.RemoveAll(filepath.Join(repo, "made")); err != nil {
+			t.Fatal(err)
+		}
+		for until := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+			if _, err := os.Lstat(filepath.Join(work, "made/rows")); errors.Is(err, os.ErrNotExist) {
+				break
+			} else if time.Now().After(until) {
+				t.Fatal("the removal did not arrive")
+			}
+		}
+		if err := os.MkdirAll(filepath.Join(work, "made"), 0700); err != nil {
+			t.Fatal(err)
+		}
+		// Files that nobody can read are not files the service removed.
+		unlocks = append(unlocks, lockFolder(t, work, "pgdata", 0), lockFolder(t, work, "made", 0600))
+		putHostFile(t, work, "source", "while running", 0644)
+		waitForServiceSave(t, repo, "source", "while running")
+	}); err != nil {
+		t.Fatalf("a running service lost its file sync: %v", err)
+	}
+	capture := func() (*filesystemSnapshot, error) {
+		scope := snapshotScope{service: true, shares: &checkShares{source: repo, dir: work}}
+		return scope.capture(work, ignoredProfile(work), nil, nil)
+	}
+	s, err := capture()
+	if err != nil {
+		t.Fatalf("the next start: %v", err)
+	}
+	if hidden := s.secretPaths(); hidden["pgdata"] || hidden["made"] || len(s.emptyFolders()) != 0 {
+		t.Errorf("the service lost its data: %v %v", hidden, s.emptyFolders())
+	}
+	if err := s.revalidate(); err != nil {
+		t.Errorf("an unchanged copy: %v", err)
+	}
+	if err := run(true, func() {
+		putHostFile(t, repo, "pgdata/base", "a later save", 0644)
+		putHostFile(t, work, "source", "after a restart", 0644)
+		waitForServiceSave(t, repo, "source", "after a restart")
+	}); err != nil {
+		t.Fatalf("the next start: %v", err)
+	}
+	assertSource(t, repo, "pgdata/base", "a later save")
+	for _, unlock := range unlocks {
+		unlock()
+	}
+	assertSource(t, work, "pgdata/base", "from the project")
+	// An opened folder syncs again.
+	if err := run(true, func() {}); err != nil {
+		t.Fatal(err)
+	}
+	assertSource(t, work, "pgdata/base", "a later save")
+	// Any other folder can hold project files the service would no longer save.
+	putHostFile(t, work, "other/new", "from the service", 0644)
+	putHostFile(t, work, ".git/info/exclude", "other/\n", 0644) // the service's own rule
+	unlock := lockFolder(t, work, "other", 0)
+	if _, err := capture(); !errors.Is(err, os.ErrPermission) {
+		t.Errorf("the service decided what the project ignores: %v", err)
+	}
+	unlock()
+	lockFolder(t, work, "src", 0)
+	if _, err := capture(); !errors.Is(err, os.ErrPermission) {
+		t.Errorf("rules without a project folder: %v", err)
+	}
+	if err := run(true, func() {}); !errors.Is(err, os.ErrPermission) {
+		t.Errorf("sync without a project folder: %v", err)
 	}
 }
 

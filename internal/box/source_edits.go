@@ -285,6 +285,7 @@ type sourceEdits struct {
 	keptFolders    map[string]keptFolder
 	held           heldFiles
 	skipped        skippedSource
+	kept           skippedSource // folders a service closed in its own copy
 	views, private []string
 }
 

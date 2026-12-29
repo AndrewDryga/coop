@@ -355,16 +355,26 @@ func (s *skippedSource) covers(name string) bool {
 	return false
 }
 
-// skipFolder lets a scan go on without a project folder it may not read, by
-// the same rule as the walk for a whole checkout.
-func (e *sourceEdits) skipFolder(name string, err error) error {
-	if e.skipped.covers(name) {
+// closed is the set of folders a scan goes without on one side.
+func (e *sourceEdits) closed(side int) *skippedSource {
+	if side == 1 {
+		return &e.kept
+	}
+	return &e.skipped
+}
+
+// skipFolder lets a scan go on without a folder it may not read, by the same
+// rule as the walk for a whole checkout. The project's rules decide for the
+// private copy too. Nothing moves in or out of a folder closed on either side:
+// a file whose folder does not open is neither saved nor counted as removed.
+func (e *sourceEdits) skipFolder(side int, name string, err error) error {
+	if e.closed(side).covers(name) {
 		return nil
 	}
 	if _, err := skippedFolders(e.roots[0].Name(), map[string]error{name: err}); err != nil {
 		return err
 	}
-	e.skipped.add(name)
+	e.closed(side).add(name)
 	return nil
 }
 

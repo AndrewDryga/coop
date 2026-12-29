@@ -251,14 +251,17 @@ func (scope snapshotScope) capture(root string, profile fsfilter.Profile, grants
 	if s.protected == nil {
 		s.protected = map[fileIdentity]uint32{}
 	}
+	// Only a service can have made a folder unreadable in its private copy, so
+	// it keeps the folder: an empty one would hide its own data. The copy never
+	// had a hidden file of the project, so no link can lead to one either. The
+	// service can write the copy's ignore rules, so the project's decide.
+	own, rules := scope.service && scope.shares != nil && scope.shares.dir == root, root
+	if own {
+		rules = scope.shares.source
+	}
 	walk := inventoryCheckout
-	switch {
-	case scope.live:
+	if scope.live {
 		walk = inventorySource
-	case scope.service && scope.shares != nil && scope.shares.dir == root:
-		// Only a service can have made a folder unreadable in its private
-		// copy. An empty folder over it would hide the service's own data.
-		walk = func(root string, _ *directoryListings) (*filesystemInventory, error) { return filesystemObjects(root) }
 	}
 	inventory, err := walk(root, scope.listings)
 	if err != nil {
@@ -266,7 +269,7 @@ func (scope snapshotScope) capture(root string, profile fsfilter.Profile, grants
 	}
 	inventory.gateCheckout, inventory.shares = scope.gateCheckout, scope.shares
 	s.objects = inventory.objects
-	if s.unreadable, err = skippedFolders(root, inventory.unreadable); err != nil {
+	if s.unreadable, err = skippedFolders(rules, inventory.unreadable); err != nil {
 		return nil, err
 	}
 	flags, err := filesystemNamedFlags(root, inventory, before, profile, taskViews...)
@@ -300,10 +303,12 @@ func (scope snapshotScope) capture(root string, profile fsfilter.Profile, grants
 		}
 	}
 	if len(s.unreadable) != 0 && !scope.live { // a live save moves no file with a second name
-		if s.unlinked, err = unaccountedLinks(root, inventory, flags); err != nil {
-			return nil, err
+		if !own {
+			if s.unlinked, err = unaccountedLinks(root, inventory, flags); err != nil {
+				return nil, err
+			}
 		}
-		if !scope.sourceOnly {
+		if !own && !scope.sourceOnly {
 			s.apart = map[string]bool{}
 			for _, rel := range s.unreadable {
 				if flags[rel]&fsfilter.Secret == 0 {
