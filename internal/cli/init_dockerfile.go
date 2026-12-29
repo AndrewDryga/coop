@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 
@@ -45,8 +46,10 @@ func (a *app) offerDockerfile(ask *bufio.Scanner, repo string) error {
 	if ui.ConfirmationResponse(answer, false) {
 		return scaffold.RewriteDockerfile(repo, keep)
 	}
-	declined[repo] = offer
-	writeDeclinedDockerfiles(a.cfg, declined)
+	if declined != nil {
+		declined[repo] = offer
+		writeDeclinedDockerfiles(a.cfg, declined)
+	}
 	return nil
 }
 
@@ -69,14 +72,19 @@ func declinedDockerfilesPath(cfg *config.Config) string {
 // readDeclinedDockerfiles reads that record, never through a link or waiting on a FIFO. One it cannot
 // read only means the question comes again.
 func readDeclinedDockerfiles(cfg *config.Config) map[string]string {
-	var record declinedDockerfiles
-	if cfg.LocalHome() != "" {
-		if data, err := forkspace.ReadRecord(declinedDockerfilesPath(cfg), "declined Dockerfile record", declinedDockerfilesBytes); err == nil && json.Unmarshal(data, &record) == nil &&
-			record.Version == declinedDockerfilesVersion && record.Declined != nil {
-			return record.Declined
-		}
+	if cfg.LocalHome() == "" {
+		return nil
 	}
-	return map[string]string{}
+	data, err := forkspace.ReadRecord(declinedDockerfilesPath(cfg), "declined Dockerfile record", declinedDockerfilesBytes)
+	if errors.Is(err, os.ErrNotExist) {
+		return map[string]string{}
+	}
+	// A decline in one project must not replace a newer or unreadable record.
+	var record declinedDockerfiles
+	if err != nil || json.Unmarshal(data, &record) != nil || record.Version != declinedDockerfilesVersion {
+		return nil
+	}
+	return record.Declined
 }
 
 // writeDeclinedDockerfiles saves the record without the projects that are gone. A failure is silent:

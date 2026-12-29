@@ -53,3 +53,22 @@ func TestReadDeclinedDockerfilesReadsOnlyItsOwnRecord(t *testing.T) {
 		})
 	}
 }
+
+func TestDeclinedDockerfilesPreserveUnknownRecords(t *testing.T) {
+	cfg := &config.Config{BoxHome: t.TempDir()}
+	file := declinedDockerfilesPath(cfg)
+	if err := os.MkdirAll(filepath.Dir(file), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if readDeclinedDockerfiles(cfg) == nil {
+		t.Fatal("cannot create the initial record")
+	}
+	for _, data := range []string{`{"version":2,"declined":{"/work/app":"abc"}}`, `{"version":1`} {
+		if err := os.WriteFile(file, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if readDeclinedDockerfiles(cfg) != nil {
+			t.Error("allowed replacing an unknown record")
+		}
+	}
+}
