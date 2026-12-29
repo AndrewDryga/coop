@@ -1960,7 +1960,11 @@ DEV SERVER: .agent/project.yaml
 
   The command is split into words like gate:, never run by a shell; for
   shell syntax, use bash -c '...'. The box gets each port's host URL in
-  COOP_SERVE_URL_<port> and prints the URLs as it starts. serve.watch globs
+  COOP_SERVE_URL_<port> and prints the URLs as it starts. A program on this
+  computer reads them from coop status --json: serve_ports lists each box
+  port with its host port, and published is true while a box publishes it.
+  Another box, such as a coop run, never takes these host ports: it prints
+  ports of its own. serve.watch globs
   are relative to the repository: * matches within a folder, ** across
   folders. A port can carry a name for projects that use this one, as
   {port: 5173, name: api, ready: /health, scheme: http}.

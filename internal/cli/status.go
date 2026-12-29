@@ -88,12 +88,15 @@ type statusJSON struct {
 	Problems []string `json:"problems,omitempty"`
 }
 
-// The runtime listing tells the desktop which of these addresses were actually published.
+// statusServePort is one serve.ports entry and the stable host port its dev server is reached at.
 type statusServePort struct {
 	Host   int    `json:"host"`
 	Port   int    `json:"port"`
 	Name   string `json:"name,omitempty"`
 	Scheme string `json:"scheme"`
+	// Published: a running box of the project publishes Host now, as coop up --serve's does. An
+	// editor session forwards the port itself, so it publishes nothing here.
+	Published bool `json:"published"`
 }
 
 // statusBoxBuild distinguishes a rebuild from a request for new approval.
@@ -920,6 +923,14 @@ func (doc statusJSON) withTasks(snapshot tasks.ProjectSnapshot, read statusConta
 			doc.Runs[i].Containers = nonNil(byRun[doc.Runs[i].ID])
 		}
 		doc.StrayContainers = strays
+		doc.ServePorts = slices.Clone(doc.ServePorts) // an earlier copy of the document may be printing
+		for i := range doc.ServePorts {
+			doc.ServePorts[i].Published = slices.ContainsFunc(doc.Runs, func(run statusRun) bool {
+				return slices.ContainsFunc(run.Containers, func(c statusContainer) bool {
+					return slices.ContainsFunc(c.PublishedPorts, func(entry string) bool { return publishesHostPort(entry, doc.ServePorts[i].Host) })
+				})
+			})
+		}
 	}
 	return doc
 }

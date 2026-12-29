@@ -2151,6 +2151,11 @@ merge, publishes none of these ports and doesn&#39;t reach the dev server: its c
 of the work and serve nothing.</li>
 <li>Publishing needs networking: <code>filtered</code> (the default), which publishes the port on the run&#39;s
 gateway, or <code>open</code>. See <a href="networking.html">filtered networking</a>.</li>
+<li>When the project sets <a href="#running-the-dev-server-yourself"><code>serve.command</code></a>, the stable host ports
+belong to its dev server: the box of <code>coop up --serve</code>, or of a <code>coop run</code> with the same command.
+Every other terminal box, such as <code>coop claude</code> or <code>coop run -- npm test</code>, publishes on free host
+ports that differ between launches, prints those links, and reaches the dev server at
+<code>COOP_SERVE_URL_&lt;port&gt;</code>.</li>
 <li>co:op skips a host port that is already in use. <code>COOP_SERVE_URL_&lt;port&gt;</code> still holds the
 workspace&#39;s assigned URL. When two boxes start in one workspace at the same moment, one gets the
 host ports and the other starts without them.</li>
@@ -2180,6 +2185,8 @@ command&#39;s.</p>
 <p>A filtered box starts only the services its approved network rules name, on its own network, so in
 a filtered project the box starts them and <code>coop up --serve</code> skips <code>coop up</code>. An offline project
 starts no services.</p>
+<p>A program reads the published addresses from <code>coop status --json</code>: each entry of <code>serve_ports</code> has
+the <code>port</code> in the box, the <code>host</code> port, and <code>published</code>, which is true while the box publishes it.</p>
 <p>A program starts the dev server with the digest of its review, as
 <a href="#reviewed-starts-for-programs">Reviewed starts for programs</a> describes.</p>
 <p><code>serve.command</code> is split into words like <code>gate:</code> and never runs through a shell. For pipes,
@@ -2229,9 +2236,9 @@ when the box started. The project needs no <code>uses:</code> entry and no appro
 project&#39;s own <code>serve.ports</code>, and only to the box that holds their host ports, over the kind of
 private network <a href="#using-another-projects-dev-server">another project&#39;s dev server</a> uses.</p>
 <ul>
-<li>The box that holds any of the host ports is the one the others reach. Usually that is the box
-<code>coop up --serve</code> runs, but a box that starts first takes the ports, as
-<a href="#dev-servers-in-your-browser">dev servers in your browser</a> says.</li>
+<li>The box that holds any of the host ports is the one the others reach. In a project with a
+<code>serve.command</code> that is the box <code>coop up --serve</code> runs, or an editor session&#39;s. Without one, the
+first box takes the ports, as <a href="#dev-servers-in-your-browser">dev servers in your browser</a> says.</li>
 <li>In another box, <code>localhost:&lt;box port&gt;</code>, such as <code>localhost:3000</code>, stays that box&#39;s own, so a test
 server there still works. Use the URL in <code>COOP_SERVE_URL_&lt;port&gt;</code>.</li>
 <li>A dev server that starts after the box answers at its URL without a box restart. The box&#39;s

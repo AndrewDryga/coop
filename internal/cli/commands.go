@@ -400,7 +400,11 @@ func (a *app) cmdRun(args []string) (int, error) {
 		// `coop run` runs a raw command; it does not default to an agent (use `coop claude`).
 		return 2, ui.MissingArgument("command", "coop run", "coop run [<options>] -- <command> [<args>...]")
 	}
-	return a.runInCheckout(command, "", nil, false, "", resume)
+	label := ""
+	if os.Getenv(serveRunEnv) != "" {
+		label = box.DevServerLabel
+	}
+	return a.runInCheckout(command, "", nil, false, label, resume)
 }
 
 func (a *app) listCheckouts() (int, error) {

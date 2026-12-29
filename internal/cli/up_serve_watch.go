@@ -49,6 +49,11 @@ var (
 	serveChildCommand func(args ...string) (*exec.Cmd, error)
 )
 
+// serveRunEnv tells a watch's coop run child that its command is the dev server, so it gets what the box
+// of a plain coop up --serve gets. The command alone cannot: serve.command may change while the watch
+// runs.
+const serveRunEnv = "COOP_SERVE_RUN"
+
 // serveChildCmd is one child: this coop binary with args, or the test stand-in.
 func serveChildCmd(args ...string) (*exec.Cmd, error) {
 	if serveChildCommand != nil {
@@ -272,6 +277,9 @@ func (w *serveWatch) start(args ...string) (*serveChild, error) {
 	cmd, err := serveChildCmd(args...)
 	if err != nil {
 		return nil, err
+	}
+	if args[0] == "run" {
+		cmd.Env = append(cmd.Environ(), serveRunEnv+"=1")
 	}
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}

@@ -3,7 +3,7 @@ name: box-host-port-window-is-contended
 description: coop's deterministic serve host ports sit inside the OS ephemeral range, so any process can be holding one — publishing is best-effort, and a test must never claim one for real
 subsystem: box
 sources: [internal/project/project.go, internal/cli/acp_serve.go, internal/cli/acp_serve_watch.go, internal/box/run.go, internal/box/services_note.go, internal/box/filtered_services.go, internal/box/filtered_launch.go, internal/forkspace/execution.go, internal/runtime/docker_lifecycle.go, internal/box/publish_test.go]
-updated: 2026-12-13
+updated: 2026-12-28
 ---
 
 `project.HostPortFor` hashes repo+key into `[hostPortBase, hostPortBase+hostPortSpan)` = **[20000,
@@ -35,7 +35,7 @@ container still `created`), which coop printed as `Docker container mutation fai
 unknown`. So the probe of a filtered box takes the workspace's publish claim first
 (`claimedPortFree` over `forkspace.ClaimServePublish`, a lock that never waits) and the box keeps it
 until its cleanup: while one box holds it, another box of that workspace publishes nothing and
-starts anyway. Editor-session boxes (`ServeBinds`) claim nothing. An open box (`appendPublish`,
+starts anyway. Editor-session boxes and boxes beside a dev server (`ServeBinds`, up-serve card) claim nothing. An open box (`appendPublish`,
 `docker run -p`) takes no claim; Docker's client prints its own refusal there. When Docker still
 refuses a helper's start, `runtime.StartContainer` returns `ErrDockerStartRefused` (with
 `ErrDockerPortTaken` when the reply said so) only after it observed the container never ran, and
@@ -63,6 +63,7 @@ thread with no link, and the 5 s retry runs only while the box still serves. The
 to the box port, because a dev server would log that.
 
 ## Changelog
+- 2026-12-28 — a box beside the project's dev server publishes on private ports and claims nothing.
 - 2026-12-13 — two filtered boxes started together no longer both publish: the probe takes a
   workspace claim held until cleanup, and a refused helper start names the helper and the port.
 - 2026-11-27 — an editor session takes a stable port only while its live box serves it, so an idle

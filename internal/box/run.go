@@ -85,7 +85,8 @@ type RunSpec struct {
 	appleMeter    *networkgateway.AppleMeter
 	appleServices *appleServiceScope
 	// ServeBinds maps a serve port to the host port this box publishes it on, when an editor session
-	// forwards the stable port to whichever of its boxes is live. Empty publishes on the stable port.
+	// forwards the stable port to whichever of its boxes is live. Empty publishes on the stable port,
+	// except in a box beside the project's dev server, which Run gives private ports of its own.
 	ServeBinds map[int]int
 	ServeTaken map[int]bool // the serve ports whose stable port something else holds, for the agent's note
 	Image      string
@@ -175,6 +176,7 @@ type RunSpec struct {
 	ForwardStdin    bool               // coop run/shell: attach a piped or redirected stdin (-i) for the command to read
 	Serve           bool               // publish .agent/project.yaml serve.ports so a dev server in the box is reachable from the host
 	servePorts      []int              // validated project policy carried into argument assembly by Run
+	serveBeside     bool               // ServeBinds are this box's own, beside the project's dev server (besideDevServer)
 	servePlan       []servePublication // each serve port's outcome, decided once by Run for the note and the publish args
 	usesEnv         UsesEnvironment    // what this run's approved uses: give it, resolved once by Run
 	native          *nativeRun         // host-only canonical account broker for this exact run
@@ -912,6 +914,12 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		spec.projectEnv = nil
 		spec.Network, spec.Serve, spec.Cache = false, false, false
 		spec.LoopPresentation, spec.Quiet = false, true
+	}
+	if spec.besideDevServer(p.Serve) {
+		if spec.ServeBinds, err = privateServeBinds(spec.serveWorkspace(), spec.servePorts); err != nil {
+			return -1, err
+		}
+		spec.serveBeside = true
 	}
 	// Apply project policy before this last fail-closed check. Callers normally
 	// admit first (which marks the resolved mode explicit), but a missed caller
@@ -4965,7 +4973,7 @@ func (sections *launchSections) announceServePlan(plan []servePublication, serve
 			if width > 0 {
 				label = fmt.Sprintf("%-*s  ", width, port.Name)
 			}
-			ui.Note("  %s%s://localhost:%d → box port %d", label, port.URLScheme(), s.Host, s.Port)
+			ui.Note("  %s%s://localhost:%d → box port %d", label, port.URLScheme(), s.browser(), s.Port)
 		}
 	}
 }

@@ -64,9 +64,12 @@ type ownServe struct {
 // race for the one fixed address, and the session moves its link between them, so each waits on
 // the networks at an address Docker picks, and the session moves the fixed one to the box its link
 // points at (ownServeHold).
+//
+// A box beside the dev server (RunSpec.besideDevServer) publishes its own server on a private port,
+// and reaches the dev server like a box that publishes nothing.
 func ownServeFor(repo string, ports []int, plan []servePublication, filtered, serve bool) ownServe {
 	own := ownServe{filtered: filtered, urls: !serve}
-	if slices.ContainsFunc(plan, func(s servePublication) bool { return s.Published && (s.Bind == 0 || !s.HostTaken) }) {
+	if slices.ContainsFunc(plan, func(s servePublication) bool { return s.Published && !s.Beside && (s.Bind == 0 || !s.HostTaken) }) {
 		for _, s := range plan {
 			if s.Published && s.Bind != 0 {
 				own.standby = append(own.standby, s.Port)

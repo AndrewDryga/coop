@@ -53,13 +53,20 @@ type launchSections struct {
 // launchNow is the narration's clock; tests replace it to pin the durations it prints.
 var launchNow = time.Now
 
+// DevServerLabel is the ActivityLabel of the box coop up --serve runs serve.command in.
+const DevServerLabel = "Dev server"
+
+func (spec RunSpec) isDevServer() bool {
+	return spec.Agent == "" && spec.ActivityLabel == DevServerLabel
+}
+
 func newLaunchSections(spec RunSpec) *launchSections {
 	interactive := spec.interactive()
 	begun := spec.CommandStarted
 	if begun.IsZero() {
 		begun = launchNow()
 	}
-	devServer := spec.Agent == "" && spec.ActivityLabel == "Dev server"
+	devServer := spec.isDevServer()
 	if devServer {
 		spec.Subject = "dev server"
 	}

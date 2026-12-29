@@ -74,7 +74,9 @@ func devServerHeading(command string) {
 }
 
 // serveLaunch is the launch the dev server gets: coop run's. Tests replace it.
-var serveLaunch = func(a *app, argv []string) (int, error) { return a.runInBoxMode(argv, "", nil, false, "Dev server") }
+var serveLaunch = func(a *app, argv []string) (int, error) {
+	return a.runInBoxMode(argv, "", nil, false, box.DevServerLabel)
+}
 
 // serveCommand is serve.command as the words `coop run --` takes, split the way gate: is.
 func serveCommand(p *project.Project) ([]string, error) {

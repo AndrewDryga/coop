@@ -2,7 +2,9 @@ package box
 
 import (
 	"fmt"
+	"net"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 
@@ -17,6 +19,7 @@ type servePublication struct {
 	Bind       int // the host port this box binds when it is not Host: an editor session forwards Host to it
 	Published  bool
 	HostTaken  bool // an editor session could not take Host, so a browser does not reach this box there yet
+	Beside     bool // this box is not the project's dev server, so it leaves Host to that one and is reached at Bind
 	Unassigned bool // added after the editor session started, so the session gave it no port to bind
 }
 
@@ -24,7 +27,7 @@ type servePublication struct {
 // holds the stable port, so a port it gave this box no private one for, because it was added after the
 // session started, stays unpublished rather than racing the session's other boxes.
 func (spec RunSpec) servePublicationFor(port int, free func(int) bool) servePublication {
-	s := servePublication{Port: port, Host: project.HostPort(spec.serveWorkspace(), port), Bind: spec.ServeBinds[port], HostTaken: spec.ServeTaken[port]}
+	s := servePublication{Port: port, Host: project.HostPort(spec.serveWorkspace(), port), Bind: spec.ServeBinds[port], HostTaken: spec.ServeTaken[port], Beside: spec.serveBeside}
 	if spec.ServeBinds == nil || s.Bind != 0 {
 		s.Published = free(s.bound())
 	} else {
@@ -39,6 +42,71 @@ func (s servePublication) bound() int {
 		return s.Bind
 	}
 	return s.Host
+}
+
+// browser is the host port a browser reaches this box at.
+func (s servePublication) browser() int {
+	if s.Beside {
+		return s.bound()
+	}
+	return s.Host
+}
+
+// besideDevServer reports whether this box leaves the project's stable host ports to its dev server.
+// A project with a serve.command has one, coop up --serve, and any other box holding those ports, such
+// as a coop run left in the background, would keep it from getting them. A box that runs the same
+// command is that dev server however it was started. An editor session decides its own boxes' ports.
+func (spec RunSpec) besideDevServer(serve project.Serve) bool {
+	if !spec.Serve || len(spec.servePorts) == 0 || spec.ServeBinds != nil || serve.Command == "" {
+		return false
+	}
+	return !spec.isDevServer() && !slices.Equal(spec.Cmd, config.ShellSplit(serve.Command))
+}
+
+// privateServeBinds picks a private host port for each serve port of a box beside the dev server.
+// Docker binds it when the box starts; a port lost before that is the skipped port any publish can meet.
+func privateServeBinds(repo string, ports []int) (map[int]int, error) {
+	stable := make(map[int]bool, len(ports))
+	for _, port := range ports {
+		stable[project.HostPort(repo, port)] = true
+	}
+	binds := make(map[int]int, len(ports))
+	// Held together until all are picked, so no two ports of this box get the same one.
+	for _, port := range ports {
+		listener, err := PickPrivatePort(ListenLoopback, stable)
+		if err != nil {
+			return nil, fmt.Errorf("pick a private host port: %w", err)
+		}
+		defer listener.Close()
+		binds[port] = listener.Addr().(*net.TCPAddr).Port
+	}
+	return binds, nil
+}
+
+// ListenLoopback asks the kernel for any free loopback port.
+func ListenLoopback() (net.Listener, error) { return net.Listen("tcp", "127.0.0.1:0") }
+
+// PickPrivatePort returns a listener from listen on a free port that is none of the stable ports. A
+// stable port nothing holds yet is free, and the kernel may hand it out; a box published on it would
+// keep its owner from ever taking it. A rejected pick stays open until a good one comes back, so the
+// kernel cannot offer it again.
+func PickPrivatePort(listen func() (net.Listener, error), stable map[int]bool) (net.Listener, error) {
+	var rejected []net.Listener
+	defer func() {
+		for _, l := range rejected {
+			_ = l.Close()
+		}
+	}()
+	for {
+		listener, err := listen()
+		if err != nil {
+			return nil, err
+		}
+		if !stable[listener.Addr().(*net.TCPAddr).Port] {
+			return listener, nil
+		}
+		rejected = append(rejected, listener)
+	}
 }
 
 type serviceLaunchState int
@@ -199,6 +267,10 @@ func serveLines(serve []servePublication) []string {
 	var lines []string
 	for _, s := range serve {
 		if s.Published {
+			if s.Beside {
+				lines = append(lines, fmt.Sprintf("- your port %d is published: a browser on the host reaches it at http://localhost:%d. COOP_SERVE_URL_%d is the URL of this project's dev server, which `coop up --serve` runs in another box", s.Port, s.browser(), s.Port))
+				continue
+			}
 			if s.HostTaken {
 				lines = append(lines, fmt.Sprintf("- your port %d is published, but a browser on the host does not reach it yet: host port %d is in use by another program", s.Port, s.Host))
 				continue

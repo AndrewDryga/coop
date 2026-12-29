@@ -18,6 +18,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/box"
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/forkspace"
+	"github.com/AndrewDryga/coop/internal/project"
 	"github.com/AndrewDryga/coop/internal/runtime"
 	"github.com/AndrewDryga/coop/internal/tasks"
 )
@@ -477,6 +478,11 @@ func TestStatusRunsReportUsage(t *testing.T) {
 // supervised by this process, and docker stats with the running box's use.
 func fakeStatusRuntime(t *testing.T, repo, run string) runtime.Runtime {
 	t.Helper()
+	return fakeStatusRuntimePublishing(t, repo, run, "127.0.0.1:4000->4000/tcp")
+}
+
+func fakeStatusRuntimePublishing(t *testing.T, repo, run, ports string) runtime.Runtime {
+	t.Helper()
 	host := box.WorkspaceSupervisorLabel(repo)
 	if host == "" {
 		t.Skip("this host has no stable process identity, so no box can be labeled")
@@ -498,7 +504,7 @@ func fakeStatusRuntime(t *testing.T, repo, run string) runtime.Runtime {
 		line, _ := json.Marshal(values)
 		return string(line) + "\n"
 	}
-	return runtime.Runtime{Name: fakeRuntimeScript(t, row("boxid", "127.0.0.1:4000->4000/tcp", run)+row("stray", "", "gone"),
+	return runtime.Runtime{Name: fakeRuntimeScript(t, row("boxid", ports, run)+row("stray", "", "gone"),
 		`["boxid","2.50%","10MiB / 1GiB"]`+"\n")}
 }
 
@@ -1273,5 +1279,39 @@ func TestClosingCommitsOfOneIDInTwoQueuesGoToTheTaskDoneAfterThem(t *testing.T) 
 	// With no done note in the log, the task's last change is its done time.
 	if got := taskClosedAt(tasks.ProjectTaskSnapshot{UpdatedAt: at(7)}); !got.Equal(at(7)) {
 		t.Errorf("done time without a note = %v", got)
+	}
+}
+
+// A program finds a dev server's address without reading its output: each serve port has its host port,
+// and says whether a running box publishes it.
+func TestStatusSaysWhichServePortsArePublished(t *testing.T) {
+	repo := initRepo(t)
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	t.Setenv(forkspace.TestExecutionRegistryRootEnv, t.TempDir())
+	writeProjectYAML(t, repo, "serve:\n  command: npm run dev\n  ports: [3000, 4000]\n")
+	server, err := forkspace.BeginExecution(repo, forkspace.ExecutionSpec{Kind: forkspace.ExecutionInteractive, Role: forkspace.ExecutionRoleSandbox, Workspace: repo})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = forkspace.EndExecution(repo, server) })
+	host := project.HostPort(repo, 4000)
+	a := &app{cfg: freshConfig(t), rt: fakeStatusRuntimePublishing(t, repo, server.ID, fmt.Sprintf("127.0.0.1:%d->4000/tcp", host)), rtSet: true}
+	statusContainerCache.Lock()
+	statusContainerCache.at = time.Time{}
+	statusContainerCache.Unlock()
+	want := []statusServePort{
+		{Host: project.HostPort(repo, 3000), Port: 3000, Scheme: "http"},
+		{Host: host, Port: 4000, Scheme: "http", Published: true},
+	}
+	if doc := a.statusDocument(repo); !slices.Equal(doc.ServePorts, want) {
+		t.Fatalf("serve_ports = %+v, want %+v (problems %v)", doc.ServePorts, want, doc.Problems)
+	}
+	for entry, published := range map[string]bool{
+		"127.0.0.1:4000->4000/tcp": true, "[::1]:4000->80/tcp": true, "127.0.0.1:3999-4001->3999-4001/tcp": true,
+		"127.0.0.1:40000->4000/tcp": false, "4000/tcp": false, "": false,
+	} {
+		if publishesHostPort(entry, 4000) != published {
+			t.Errorf("publishesHostPort(%q, 4000) = %v", entry, !published)
+		}
 	}
 }

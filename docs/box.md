@@ -1771,6 +1771,11 @@ Available on this host
   of the work and serve nothing.
 - Publishing needs networking: `filtered` (the default), which publishes the port on the run's
   gateway, or `open`. See [filtered networking](networking.md).
+- When the project sets [`serve.command`](#running-the-dev-server-yourself), the stable host ports
+  belong to its dev server: the box of `coop up --serve`, or of a `coop run` with the same command.
+  Every other terminal box, such as `coop claude` or `coop run -- npm test`, publishes on free host
+  ports that differ between launches, prints those links, and reaches the dev server at
+  `COOP_SERVE_URL_<port>`.
 - co:op skips a host port that is already in use. `COOP_SERVE_URL_<port>` still holds the
   workspace's assigned URL. When two boxes start in one workspace at the same moment, one gets the
   host ports and the other starts without them.
@@ -1808,6 +1813,9 @@ command's.
 A filtered box starts only the services its approved network rules name, on its own network, so in
 a filtered project the box starts them and `coop up --serve` skips `coop up`. An offline project
 starts no services.
+
+A program reads the published addresses from `coop status --json`: each entry of `serve_ports` has
+the `port` in the box, the `host` port, and `published`, which is true while the box publishes it.
 
 A program starts the dev server with the digest of its review, as
 [Reviewed starts for programs](#reviewed-starts-for-programs) describes.
@@ -1863,9 +1871,9 @@ when the box started. The project needs no `uses:` entry and no approval: co:op 
 project's own `serve.ports`, and only to the box that holds their host ports, over the kind of
 private network [another project's dev server](#using-another-projects-dev-server) uses.
 
-- The box that holds any of the host ports is the one the others reach. Usually that is the box
-  `coop up --serve` runs, but a box that starts first takes the ports, as
-  [dev servers in your browser](#dev-servers-in-your-browser) says.
+- The box that holds any of the host ports is the one the others reach. In a project with a
+  `serve.command` that is the box `coop up --serve` runs, or an editor session's. Without one, the
+  first box takes the ports, as [dev servers in your browser](#dev-servers-in-your-browser) says.
 - In another box, `localhost:<box port>`, such as `localhost:3000`, stays that box's own, so a test
   server there still works. Use the URL in `COOP_SERVE_URL_<port>`.
 - A dev server that starts after the box answers at its URL without a box restart. The box's

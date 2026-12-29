@@ -6,11 +6,13 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/project"
+	"github.com/AndrewDryga/coop/internal/runtime"
 )
 
 func TestServiceSecretNoticePathsStayOnOneLine(t *testing.T) {
@@ -274,5 +276,97 @@ func TestEditorServePortStates(t *testing.T) {
 	busy := servePublicationPlan(&config.Config{Egress: "open"}, spec, func(int) bool { return false })
 	if note := servicesNote(serviceLaunchOutcome{state: servicesNotConfigured}, nil, false, busy[:1]); !strings.Contains(note, "host port 41234 is already in use") {
 		t.Fatalf("busy note = %s", note)
+	}
+}
+
+// A project with a serve.command has a dev server, and any other box holding its host ports, such as a
+// coop run left in the background, kept coop up --serve from getting them. Such a box now publishes
+// on ports of its own, says so, and reaches the dev server; the dev server gets the stable ports, by
+// its label, as a watch restarts it, or by its command.
+func TestABoxBesideTheDevServerLeavesItsHostPorts(t *testing.T) {
+	const file = "serve:\n  command: npm run dev\n  ports: [%d, %d]\n"
+	for _, tc := range []struct {
+		name, file string
+		spec       RunSpec
+		stable     bool
+	}{
+		{"another command", file, RunSpec{Cmd: []string{"sleep", "60"}}, false},
+		{"the serve command", file, RunSpec{Cmd: []string{"npm", "run", "dev"}}, true},
+		{"coop up --serve", file, RunSpec{Cmd: []string{"npm", "run", "old-dev"}, ActivityLabel: DevServerLabel}, true},
+		{"no serve.command", "serve:\n  ports: [%d, %d]\n", RunSpec{Cmd: []string{"sleep", "60"}}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("XDG_STATE_HOME", t.TempDir())
+			repo := t.TempDir()
+			// Two box ports whose stable host ports are free and below the range the kernel hands out.
+			var ports []int
+			for port := 3000; len(ports) < 2; port++ {
+				if host := project.HostPort(repo, port); host < 32768 && hostPortFree(host) {
+					ports = append(ports, port)
+				}
+			}
+			if err := os.MkdirAll(filepath.Join(repo, ".agent"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(repo, ".agent", "project.yaml"), fmt.Appendf(nil, tc.file, ports[0], ports[1]), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			calls := filepath.Join(t.TempDir(), "calls")
+			shim := filepath.Join(t.TempDir(), "runtime")
+			if err := os.WriteFile(shim, []byte("#!/bin/sh\n[ \"$1\" = run ] && printf '%s\\n' \"$@\" > '"+calls+"'\nexit 0\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			spec := tc.spec
+			spec.Image, spec.Repo, spec.Workdir, spec.Serve, spec.Quiet = "i", repo, "/workspace", true, true
+			cfg := &config.Config{ConfigDir: t.TempDir(), HomeInBox: "/home/node", Egress: "open"}
+			var code int
+			var err error
+			out := captureStderr(t, func() { code, err = Run(cfg, runtime.Runtime{Name: shim}, spec) })
+			if code != 0 || err != nil {
+				t.Fatalf("Run = %d, %v", code, err)
+			}
+			body, err := os.ReadFile(calls)
+			if err != nil {
+				t.Fatal(err)
+			}
+			args := strings.Split(string(body), "\n")
+			for _, port := range ports {
+				stable := project.HostPort(repo, port)
+				published := 0
+				for i, arg := range args {
+					if host, ok := strings.CutSuffix(arg, fmt.Sprintf(":%d", port)); ok && args[i-1] == "-p" {
+						published, _ = strconv.Atoi(strings.TrimPrefix(host, "127.0.0.1:"))
+					}
+				}
+				if published == 0 || (published == stable) != tc.stable {
+					t.Errorf("port %d is published on %d, stable %d; want the stable one: %v", port, published, stable, tc.stable)
+				}
+				if want := fmt.Sprintf("COOP_SERVE_URL_%d=http://localhost:%d", port, stable); !slices.Contains(args, want) {
+					t.Errorf("the box did not get %s", want)
+				}
+				if link := fmt.Sprintf("http://localhost:%d → box port %d", published, port); !strings.Contains(out, link) {
+					t.Errorf("the launch did not print %q:\n%s", link, out)
+				}
+			}
+		})
+	}
+}
+
+// The agent beside the dev server hears its own address and whose the assigned one is, and its box
+// takes no claim on the workspace's ports, so coop up --serve finds them free.
+func TestABoxBesideTheDevServerReachesItAndClaimsNothing(t *testing.T) {
+	spec := RunSpec{Repo: "/src/web", Serve: true, servePorts: []int{3000}, ServeBinds: map[int]int{3000: 41234}, serveBeside: true}
+	refuse := func(string) (func(), bool, error) {
+		t.Fatal("a box beside the dev server claimed the workspace's ports")
+		return nil, false, nil
+	}
+	plan, release := claimedLaunchServePlan(&config.Config{Egress: "open"}, spec, nil, func(int) bool { return true }, refuse)
+	release()
+	if own := ownServeFor("/src/web", []int{3000}, plan, false, true); len(own.reach) != 1 || len(own.standby) != 0 || len(stableServePorts(plan)) != 0 {
+		t.Fatalf("own serve = %+v, stable ports %v", own, stableServePorts(plan))
+	}
+	note := servicesNote(serviceLaunchOutcome{state: servicesNotConfigured}, nil, false, plan)
+	if !strings.Contains(note, "reaches it at http://localhost:41234. COOP_SERVE_URL_3000 is the URL of this project's dev server") {
+		t.Fatalf("note = %s", note)
 	}
 }

@@ -544,8 +544,10 @@ also has its `version`, 2, the project's folder as `project`, and `generated_at`
 For what `coop up` can start, `auto_services` is true when a `uses:` dependency has `start: auto`, and
 `auto_service_projects` lists the projects it starts. `dev_server` is true when
 [`serve:`](box.md#running-the-dev-server-yourself) names a command. `serve_ports` lists the ports under `serve:`: each has its `port`
-in the box, the `host` port co:op publishes it on, its `name` and its `scheme`. A run's
-`published_ports`, below, say which are open now.
+in the box, its stable `host` port on this computer, its `name` and its `scheme`. `published` is
+true while a running box publishes that host port, as the box of `coop up --serve` does, so its URL is
+`<scheme>://localhost:<host>`. An editor session forwards the host port itself, so there `published`
+stays false.
 
 When the Mac app reads the document, it also has `secrets` (the project's secrets and what an agent
 asked for, without values), `fork_approvals` (by fork folder, what waits for approval there: its

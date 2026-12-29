@@ -138,6 +138,20 @@ func TestServeWatchRestartsACrashAfterAGrowingDelay(t *testing.T) {
 	}
 }
 
+// A watch's child is told that it runs the dev server, whatever serve.command says by then, so its box
+// gets the project's stable host ports; a build child is not.
+func TestServeWatchTellsItsChildItIsTheDevServer(t *testing.T) {
+	h := newWatchHarness(t, "filtered", `echo "start $`+serveRunEnv+`" >> "$LOG"; exit 0`)
+	captureTerminal(t, func() {
+		h.run()
+		wait.For(t, "the start", func() bool { return h.count("start") == 1 })
+		h.interrupt()
+	})
+	if got := h.lines()[0]; got != "start 1" {
+		t.Errorf("the child read %q, want start 1", got)
+	}
+}
+
 // A change to a file serve.watch matches stops the dev server with SIGTERM and starts it again. A
 // change no glob matches does not, and Ctrl-C reaches the dev server as SIGINT and starts nothing.
 func TestServeWatchRestartsOnAWatchedChange(t *testing.T) {

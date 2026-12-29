@@ -1150,8 +1150,10 @@ also has its <code>version</code>, 2, the project&#39;s folder as <code>project<
 <p>For what <code>coop up</code> can start, <code>auto_services</code> is true when a <code>uses:</code> dependency has <code>start: auto</code>, and
 <code>auto_service_projects</code> lists the projects it starts. <code>dev_server</code> is true when
 <a href="box.html#running-the-dev-server-yourself"><code>serve:</code></a> names a command. <code>serve_ports</code> lists the ports under <code>serve:</code>: each has its <code>port</code>
-in the box, the <code>host</code> port co:op publishes it on, its <code>name</code> and its <code>scheme</code>. A run&#39;s
-<code>published_ports</code>, below, say which are open now.</p>
+in the box, its stable <code>host</code> port on this computer, its <code>name</code> and its <code>scheme</code>. <code>published</code> is
+true while a running box publishes that host port, as the box of <code>coop up --serve</code> does, so its URL is
+<code>&lt;scheme&gt;://localhost:&lt;host&gt;</code>. An editor session forwards the host port itself, so there <code>published</code>
+stays false.</p>
 <p>When the Mac app reads the document, it also has <code>secrets</code> (the project&#39;s secrets and what an agent
 asked for, without values), <code>fork_approvals</code> (by fork folder, what waits for approval there: its
 <code>reason</code>, <code>refused</code>, and <code>runs_on_approval</code> when agents still start with the access approved before)

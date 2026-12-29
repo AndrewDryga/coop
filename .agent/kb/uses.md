@@ -3,7 +3,7 @@ name: uses
 description: how uses: resolves another project's dev server on the host, where its per-machine state lives, what coop approve records for it, how a project's other boxes reach its own serve box, and how a producer learns its consumers' URLs
 subsystem: box/services
 sources: [internal/cli/desktop_services.go, internal/box/desktop_services.go, internal/runtime/service_observation.go, gui/src/live.rs, internal/box/own_serve.go, internal/cli/acp_serve.go, internal/box/gone_checkouts.go, internal/box/filtered_cleanup.go, internal/project/uses.go, internal/box/uses.go, internal/box/known_projects.go, internal/cli/uses_cmd.go, internal/cli/uses_start.go, internal/cli/services_cmd.go, internal/cli/up_review_json.go, internal/cli/status.go, gui/src/views/boxes.rs, gui/src/start.rs, internal/cli/net_approve.go, internal/cli/net_approve_json.go, internal/cli/uses_start_test.go, internal/box/uses_env.go, internal/box/run.go, internal/box/services.go, internal/forkctl/ls.go, internal/box/uses_network.go, internal/networkgateway/uses_routes.go, internal/box/filtered.go, internal/box/filtered_launch.go, internal/box/filesystem_execution.go, internal/box/project_mcp.go, internal/box/fork_approvals.go, internal/box/uses_consumers.go]
-updated: 2026-12-23
+updated: 2026-12-28
 ---
 `uses:` (consumer) and named `serve.ports` / `provides:` (producer) are parsed in
 `internal/project/uses.go`. `Serve` has a hand-written `UnmarshalYAML` because a port is an int or a
@@ -207,6 +207,8 @@ The spare master lets a shared foreground server outlive the window without a ha
 The explicit `down --with-deps` command has broader scope and is never used for quit.
 
 ## Changelog
+- 2026-12-28 — a box beside the dev server (`servePublication.Beside`) publishes on private ports and still
+  gets `reach`: `ownServeFor` counts it as holding nothing.
 
 - 2026-12-23 — clarified producer port approval, readiness and the JSON review.
 - 2026-12-18 — checks boxes (gate, review) take no serve ports: no publication, no warnings

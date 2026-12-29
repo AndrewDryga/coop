@@ -2,6 +2,8 @@ package cli
 
 import (
 	"context"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -129,6 +131,19 @@ func statusContainers(repo string, runs []statusRun, listed []runtime.ListedCont
 		stray = append(stray, statusStray{ID: c.ID, Name: c.Name, Role: c.Role, PublishedPorts: nonNil(c.Ports), Labels: c.Labels})
 	}
 	return out, stray
+}
+
+// publishesHostPort reports whether entry, one published port as the runtime lists it, publishes host:
+// 127.0.0.1:8080->80/tcp, or a range for neighboring ports, 127.0.0.1:8080-8081->80-81/tcp.
+func publishesHostPort(entry string, host int) bool {
+	address, _, _ := strings.Cut(entry, "->")
+	first, last, ranged := strings.Cut(address[strings.LastIndexByte(address, ':')+1:], "-")
+	if !ranged {
+		last = first
+	}
+	low, lowErr := strconv.Atoi(first)
+	high, highErr := strconv.Atoi(last)
+	return lowErr == nil && highErr == nil && low <= host && host <= high
 }
 
 func nonNil[T any](list []T) []T {
