@@ -8,6 +8,7 @@ import (
 	"io"
 	"maps"
 	"os"
+	"path"
 	"slices"
 	"strings"
 	"sync"
@@ -199,7 +200,8 @@ func (e *sourceEdits) sameUnsupported(ctx context.Context, name string, bySize b
 	return string(sums[0].Sum(nil)) == string(sums[1].Sum(nil))
 }
 
-// holdLinks compares only the links that changed since the last scan.
+// holdLinks compares only the links that changed since the last scan. The
+// first scan has them all, and a package manager makes many in one folder.
 func (e *sourceEdits) holdLinks(before, now linkCensus) {
 	changed := map[string]bool{}
 	for side := range now {
@@ -214,19 +216,40 @@ func (e *sourceEdits) holdLinks(before, now linkCensus) {
 			}
 		}
 	}
-	for _, name := range slices.Sorted(maps.Keys(changed)) {
+	var dirs [2]*os.File
+	var at string
+	leave := func() {
+		for side, dir := range dirs {
+			if dir != nil {
+				dir.Close()
+				dirs[side] = nil
+			}
+		}
+	}
+	defer leave()
+	for _, name := range slices.SortedFunc(maps.Keys(changed), func(a, b string) int {
+		return cmp.Or(cmp.Compare(path.Dir(a), path.Dir(b)), cmp.Compare(a, b))
+	}) {
 		if !e.authority.allows(name) {
 			continue
+		}
+		if parent := path.Dir(name); parent != at {
+			leave()
+			at = parent
 		}
 		var targets [2]string
 		for side, root := range e.roots {
 			if _, found := now[side][name]; !found {
 				continue
 			}
-			if dir, leaf, err := openParentAt(root, name, false); err == nil {
-				targets[side], _ = safefile.ReadLink(dir, leaf)
-				dir.Close()
+			if dirs[side] == nil {
+				dir, _, err := openParentAt(root, name, false)
+				if err != nil {
+					continue
+				}
+				dirs[side] = dir
 			}
+			targets[side], _ = safefile.ReadLink(dirs[side], path.Base(name))
 		}
 		reason := ""
 		if targets[0] != targets[1] {

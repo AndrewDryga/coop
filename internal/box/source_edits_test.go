@@ -581,6 +581,63 @@ func BenchmarkRetryHeld(b *testing.B) {
 	}
 }
 
+func TestHeldLinksByFolder(t *testing.T) {
+	host, work, stage, _ := sourcePair(t)
+	e := seedSourcePair(t, host, work, stage)
+	e.editor, e.conflicts = true, map[string]bool{}
+	link := func(dir, name, target string) {
+		t.Helper()
+		putHostFile(t, dir, filepath.Dir(name)+"/file", "same", 0644)
+		if err := os.Symlink(target, filepath.Join(dir, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{"a/one", "a/two", "a.b/one", "a/c/one"} {
+		link(host, name, "file")
+		link(work, name, map[bool]string{true: "other", false: "file"}[name == "a/two" || name == "a/c/one"])
+	}
+	link(host, "only/host", "file")
+	link(work, "work/only", "file")
+	w := sourceWatch{edits: e, last: e.first, pending: map[string]bool{}}
+	if err := w.exchange(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"a/two": heldLink, "a/c/one": heldLink, "only/host": heldLink, "work/only": heldLink}
+	if !maps.Equal(e.held.files, want) {
+		t.Fatalf("held %v, want %v", e.held.files, want)
+	}
+}
+
+// The first scan of a session reads every link, as pnpm makes them.
+func BenchmarkHoldLinks(b *testing.B) {
+	e := &sourceEdits{authority: sourcePolicy{excludes: func(string) (bool, error) { return false, nil }}}
+	var links linkCensus
+	for side := range e.roots {
+		dir := b.TempDir()
+		links[side] = map[string]sourceStamp{}
+		for i := range 5000 {
+			name := fmt.Sprintf("node_modules/.pnpm/p%d/node_modules/dep%d", i/50, i%50)
+			if err := os.MkdirAll(filepath.Join(dir, filepath.Dir(name)), 0755); err != nil {
+				b.Fatal(err)
+			}
+			if err := os.Symlink("../../target", filepath.Join(dir, name)); err != nil {
+				b.Fatal(err)
+			}
+			links[side][name] = sourceStamp{size: 1}
+		}
+		var err error
+		if e.roots[side], err = safefile.OpenRoot(dir); err != nil {
+			b.Fatal(err)
+		}
+		defer e.roots[side].Close()
+	}
+	for b.Loop() {
+		if e.holdLinks(linkCensus{}, links); len(e.held.files) != 0 {
+			b.Fatal(e.held.files)
+		}
+	}
+}
+
 func TestEditorLiveSaveCadence(t *testing.T) {
 	// Each side can answer the other as soon as a write lands. A slow
 	// policy check in one direction must not delay the next reply.

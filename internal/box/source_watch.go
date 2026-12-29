@@ -41,6 +41,11 @@ func (e *sourceEdits) census(ctx context.Context) (sourceCensus, error) {
 // linkCensus lists the symbolic links on each side. Sync never carries one.
 type linkCensus [2]map[string]sourceStamp
 
+// next is an empty census with room for as many links as the last one.
+func (l linkCensus) next() *linkCensus {
+	return &linkCensus{make(map[string]sourceStamp, len(l[0])), make(map[string]sourceStamp, len(l[1]))}
+}
+
 func (e *sourceEdits) watchedCensus(ctx context.Context, subscribe func(*os.File), links *linkCensus) (sourceCensus, error) {
 	files := make(sourceCensus, len(e.Original))
 	for i, r := range e.roots {
@@ -394,7 +399,7 @@ func (w *sourceWatch) exchange(ctx context.Context) error {
 	}
 	var links *linkCensus
 	if w.edits.editor {
-		links = &linkCensus{{}, {}}
+		links = w.links.next()
 	}
 	files, err := w.edits.watchedCensus(ctx, subscribe, links)
 	// Descriptor pressure must never turn optional hints into a failed save.
@@ -402,7 +407,7 @@ func (w *sourceWatch) exchange(ctx context.Context) error {
 		w.disarm()
 		w.pollOnly = true
 		if links != nil {
-			links = &linkCensus{{}, {}}
+			links = w.links.next()
 		}
 		files, err = w.edits.watchedCensus(ctx, nil, links)
 	}
