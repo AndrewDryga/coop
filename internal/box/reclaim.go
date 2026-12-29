@@ -224,10 +224,12 @@ func familyTag(family, definition string) string {
 // own, by interruptedLeftoverTimeout at most.
 func leftoverContext(build context.Context) (context.Context, context.CancelFunc) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(build), leftoverTimeout)
+	// Read here: the function below can still start after the removal is done.
+	wait := interruptedLeftoverTimeout
 	stop := context.AfterFunc(build, func() {
 		select {
 		case <-ctx.Done():
-		case <-time.After(interruptedLeftoverTimeout):
+		case <-time.After(wait):
 			cancel()
 		}
 	})
