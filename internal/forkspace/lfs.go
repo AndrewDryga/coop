@@ -110,11 +110,11 @@ func CopyLandedLFS(ctx context.Context, source, repository, history, from, to st
 			_ = store.root.Close()
 		}
 	}()
-	brought, absent := map[string]bool{}, map[string]bool{}
+	brought, absent := map[string]bool{}, map[string]int64{}
 	if err := visitLandedLFSPointers(ctx, history, from, to, func(pointer LFSPointer) error {
 		held := heldLFSStore(payloads, pointer)
 		if held < 0 {
-			absent[pointer.OID] = true
+			absent[pointer.OID] = pointer.Size
 			return nil
 		}
 		if store.root == nil {
@@ -128,7 +128,7 @@ func CopyLandedLFS(ctx context.Context, source, repository, history, from, to st
 	}); err != nil {
 		return elsewhere, err
 	}
-	return elsewhere, withholdLFS(ctx, repository, history, from, brought, absent)
+	return elsewhere, withholdLFS(ctx, repository, history, from, to, brought, absent)
 }
 
 // WithholdAbsentLFS is the record CopyLandedLFS makes, for commits from..to that a box made in the private
@@ -139,21 +139,19 @@ func WithholdAbsentLFS(ctx context.Context, source, project, from, to string) er
 		return err
 	}
 	defer closeLFSStores(payloads)
-	brought, absent := map[string]bool{}, map[string]bool{}
+	whole, absent := map[string]bool{}, map[string]int64{}
 	if err := visitLandedLFSPointers(ctx, source, from, to, func(pointer LFSPointer) error {
-		if held := heldLFSStore(payloads, pointer); held < 0 {
-			absent[pointer.OID] = true
-		} else if !brought[pointer.OID] {
-			brought[pointer.OID] = lfsFileMatches(ctx, payloads[held].root, payloads[held].object(pointer.OID), pointer)
-			absent[pointer.OID] = !brought[pointer.OID]
+		if !whole[pointer.OID] {
+			if _, whole[pointer.OID] = lfsStoreWith(ctx, payloads, pointer); !whole[pointer.OID] {
+				absent[pointer.OID] = pointer.Size
+			}
 		}
 		return ctx.Err()
 	}); err != nil {
 		return err
 	}
-	maps.DeleteFunc(brought, func(_ string, whole bool) bool { return !whole })
-	maps.DeleteFunc(absent, func(_ string, missing bool) bool { return !missing })
-	return withholdLFS(ctx, project, source, from, brought, absent)
+	maps.DeleteFunc(whole, func(_ string, whole bool) bool { return !whole })
+	return withholdLFS(ctx, project, source, from, to, whole, absent)
 }
 
 // heldLFSStore is the first of a box's stores with anything in the payload's place, or -1.
@@ -230,27 +228,36 @@ func bringLFSObject(ctx context.Context, own, store landedLFS, pointer LFSPointe
 	return nil
 }
 
-// withholdLFS updates the project's record for commits onto from that brought some payloads and name
-// others that are absent from the box's copy. history holds from.
-func withholdLFS(ctx context.Context, project, history, from string, brought, absent map[string]bool) error {
+// withholdLFS updates the project's record for the commits from..to that brought some payloads and name
+// others, by hash and size, that are absent from the box's copy. history holds both.
+func withholdLFS(ctx context.Context, project, history, from, to string, brought map[string]bool, absent map[string]int64) error {
 	if len(brought) == 0 && len(absent) == 0 {
 		return nil
 	}
-	return changeWithheldLFS(ctx, project, func(withheld map[string]bool) error {
-		maps.DeleteFunc(withheld, func(oid string, _ bool) bool { return brought[oid] })
-		// One already on record stays, although from may name it: an earlier land put it there.
-		maps.DeleteFunc(absent, func(oid string, _ bool) bool { return brought[oid] || withheld[oid] })
-		if len(absent) == 0 {
-			return nil
+	return changeWithheldLFS(ctx, project, func(withheld map[string][]string) error {
+		landed := map[string]bool{}
+		if len(absent) > 0 {
+			log, err := GitCommand(ctx, history, "log", "-z", "--format=%H", to, "--not", from, "--")
+			if err != nil {
+				return err
+			}
+			if err := VisitGitRecords(log, func(commit string) error {
+				landed[commit] = true
+				return nil
+			}); err != nil {
+				return err
+			}
+			if err := visitTreeLFSPointers(ctx, history, from, func(pointer LFSPointer) error {
+				// One already on record stays, although from may name it: an earlier land put it there.
+				if _, listed := withheld[pointer.OID]; !listed {
+					delete(absent, pointer.OID)
+				}
+				return nil
+			}); err != nil {
+				return err
+			}
 		}
-		if err := visitTreeLFSPointers(ctx, history, from, func(pointer LFSPointer) error {
-			delete(absent, pointer.OID)
-			return nil
-		}); err != nil {
-			return err
-		}
-		maps.Copy(withheld, absent)
-		return nil
+		return listAbsentLFS(ctx, project, withheld, brought, absent, landed)
 	})
 }
 

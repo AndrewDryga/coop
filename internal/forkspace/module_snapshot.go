@@ -117,7 +117,7 @@ func CopyWorkingModule(ctx context.Context, root, super, source, dst, target str
 	if m.store == "" {
 		return errors.New("invalid working module store")
 	}
-	if err := seedWorkingStore(ctx, source, dst, m.store, nil); err != nil {
+	if err := seedWorkingStore(ctx, source, dst, m.store, nil, source, root); err != nil {
 		return err
 	}
 	// An in-place .git directory has no backlink, so its worktree

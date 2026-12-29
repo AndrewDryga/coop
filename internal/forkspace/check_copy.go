@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -228,10 +229,10 @@ func SeedWorkingGit(ctx context.Context, source, dst string, visible func(string
 	if err != nil {
 		return err
 	}
-	return seedWorkingStore(ctx, source, dst, common, visible)
+	return seedWorkingStore(ctx, source, dst, common, visible, source)
 }
 
-func seedWorkingStore(ctx context.Context, source, dst, common string, visible func(string) bool) error {
+func seedWorkingStore(ctx context.Context, source, dst, common string, visible func(string) bool, records ...string) error {
 	id, err := ObserveGit(ctx, dst, "rev-parse", "--verify", "HEAD^{commit}")
 	head := strings.TrimSuffix(string(id), "\n")
 	if err != nil {
@@ -281,9 +282,13 @@ func seedWorkingStore(ctx context.Context, source, dst, common string, visible f
 	} else if err != nil {
 		return err
 	}
-	withheld, err := readWithheldLFS(source)
-	if err != nil {
-		return err
+	withheld := map[string]bool{}
+	for _, repository := range records {
+		listed, err := readWithheldLFS(ctx, repository)
+		if err != nil {
+			return err
+		}
+		maps.Copy(withheld, listed)
 	}
 	to, err := openLFSMetadata(dst)
 	if err != nil {

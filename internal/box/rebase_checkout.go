@@ -269,11 +269,9 @@ func copyAndVerifyCheckout(ctx context.Context, source, dst, head string, queues
 		return err
 	}
 	defer root.Close()
-	var payloads *forkspace.WithheldLFS
-	if modules != folderFiles {
-		if payloads, err = forkspace.OpenWithheldLFS(source); err != nil {
-			return err
-		}
+	payloads, err := forkspace.OpenWithheldFiles(source, modules != folderFiles)
+	if err != nil {
+		return err
 	}
 	shares.paths, shares.unreadable, shares.unlinked = slices.Clone(snap.shared), outsideFolders(snap.unreadable, private), outsideFolders(snap.unlinked, private)
 	key := func(name string) string { return fsfilter.NormalizeName(name, snap.policy.Profile) }
@@ -489,10 +487,17 @@ func copyAndVerifyCheckout(ctx context.Context, source, dst, head string, queues
 	if parallel {
 		git.Go(func() { gitErr = prepareGit() })
 	}
+	var mu sync.Mutex
+	var pointers []string
 	copyErr := visitCheckoutFiles(ctx, files, func(name string) error {
 		err := snap.copyCheckoutFile(root, name, filepath.Join(dst, name))
 		if err == nil {
-			err = pointWithheldFile(ctx, payloads, dst, name)
+			var pointed bool
+			if pointed, err = pointWithheldFile(ctx, payloads, dst, name); pointed {
+				mu.Lock()
+				pointers = append(pointers, name)
+				mu.Unlock()
+			}
 		}
 		if err != nil || approved[name] == "" {
 			return err
@@ -504,6 +509,9 @@ func copyAndVerifyCheckout(ctx context.Context, source, dst, head string, queues
 	})
 	git.Wait()
 	if err := errors.Join(gitErr, copyErr); err != nil {
+		return err
+	}
+	if err := payloads.SettleIndex(ctx, dst, pointers); err != nil {
 		return err
 	}
 	for _, name := range symlinks {
@@ -539,35 +547,36 @@ func (s *filesystemSnapshot) copyCheckoutFile(root *os.File, name, dst string) e
 
 // pointWithheldFile puts the committed pointer in the place of a payload that the project withholds from
 // boxes. It looks at the copy, so a file that the person's Git LFS fills meanwhile is not missed.
-func pointWithheldFile(ctx context.Context, payloads *forkspace.WithheldLFS, dst, name string) error {
-	if any, err := payloads.Any(); err != nil || !any {
-		return err
+// pointed reports that it did.
+func pointWithheldFile(ctx context.Context, payloads *forkspace.WithheldFiles, dst, name string) (pointed bool, err error) {
+	if any, err := payloads.Any(name); err != nil || !any {
+		return false, err
 	}
 	target := filepath.Join(dst, name)
 	file, err := os.Open(target)
 	if err != nil {
-		return err
+		return false, err
 	}
 	hash := sha256.New()
 	_, err = io.Copy(hash, file)
 	if err := errors.Join(err, file.Close()); err != nil {
-		return err
+		return false, err
 	}
 	pointer, err := payloads.Pointer(ctx, name, hex.EncodeToString(hash.Sum(nil)))
 	if err != nil || pointer == nil {
-		return err
+		return false, err
 	}
 	info, err := os.Lstat(target)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if err := os.Remove(target); err != nil {
-		return err
+		return false, err
 	}
 	if err := os.WriteFile(target, pointer, 0600); err != nil {
-		return err
+		return false, err
 	}
-	return os.Chmod(target, info.Mode().Perm())
+	return true, os.Chmod(target, info.Mode().Perm())
 }
 
 // Only regular files are independent. Limit simultaneous reads and join

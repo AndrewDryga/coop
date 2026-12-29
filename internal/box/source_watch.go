@@ -524,6 +524,9 @@ func (w *sourceWatch) exchange(ctx context.Context) error {
 		delete(w.edits.conflicts, name)
 		delete(w.edits.conflicts, w.edits.sharedName(name))
 	}
+	for _, name := range result.Unlisted {
+		w.pending[name] = true
+	}
 	if w.edits.service != nil {
 		for _, name := range result.Private {
 			w.edits.conflicts[name] = true

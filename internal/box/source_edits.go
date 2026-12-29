@@ -727,8 +727,13 @@ func readWorkingSource(root *os.File, name string, review bool) (hostFileState, 
 // a file whose payload the project withholds from boxes. The box has the pointer, so both sides are equal,
 // and an edit of either still travels. Every read of the project's file for its content goes through here.
 func (e *sourceEdits) sharedView(root *os.File, name string, state hostFileState, ok bool) (hostFileState, bool) {
-	if !ok || !state.exists || root != e.roots[0] {
+	if root != e.roots[0] || ok && !state.exists {
 		return state, ok
+	}
+	if !ok {
+		if state, ok = e.largeWithheld(name); !ok {
+			return state, false
+		}
 	}
 	pointer, err := e.withheld.Pointer(context.Background(), name, state.sha256)
 	if err != nil {
@@ -739,6 +744,20 @@ func (e *sourceEdits) sharedView(root *os.File, name string, state hostFileState
 		state.filled, state.data, state.sha256 = state.sha256, pointer, hex.EncodeToString(sum[:])
 	}
 	return state, true
+}
+
+// largeWithheld reads a project's file over the size that sync reads. Only the pointer of a withheld payload
+// travels, so its size does not matter, and without it neither side of the file could ever be compared.
+func (e *sourceEdits) largeWithheld(name string) (hostFileState, bool) {
+	st, found, err := lstatSource(e.roots[0], name)
+	if err != nil || !found || st.Mode&unix.S_IFMT != unix.S_IFREG || st.Size <= maxHostFileBytes {
+		return hostFileState{}, false
+	}
+	if withheld, err := e.withheld.WithholdsAt(context.Background(), name, st.Size); err != nil || !withheld {
+		return hostFileState{}, false
+	}
+	state, err := copySourceLimited(e.roots[0], name, io.Discard, -1)
+	return state, err == nil && state.exists
 }
 
 // readProject is readWorkingSource for the project's file.
@@ -851,7 +870,12 @@ func copySourceLimited(root *os.File, name string, out io.Writer, limit int64) (
 	return hostFileState{stamp: stamp, exists: true, data: data, mode: fs.FileMode(st.Mode).Perm(), sha256: hex.EncodeToString(sum[:])}, nil
 }
 
-type sourceChanges struct{ Sent, Received, Conflicts, Private, Unsupported []string }
+type sourceChanges struct {
+	Sent, Received, Conflicts, Private, Unsupported []string
+	// Unlisted are unsupported while the record of withheld Git LFS files cannot be read, so they get
+	// another try without a change.
+	Unlisted []string
+}
 
 // Reconcile a set of independent editor saves. A checkout or staging
 // transition is handled separately, as one operation. Names are hints,
@@ -866,10 +890,9 @@ func (e *sourceEdits) reconcileAt(ctx context.Context, names []string, observed 
 			return result, ErrHostFilesChanged
 		}
 	}
-	// One unreadable record would hold every file back. Stop with the reason instead.
-	if _, err := e.withheld.Any(); err != nil {
-		return result, err
-	}
+	// Without the record only the Git LFS files wait.
+	unlisted := e.withheld.Readable() != nil
+	e.saveBoxPointers(ctx, names)
 	host := e.roots[0].Name()
 	scope := snapshotScope{sourceOnly: true, live: true}
 	if e.editor && useDirectoryListings(host) {
@@ -940,6 +963,9 @@ func (e *sourceEdits) reconcileAt(ctx context.Context, names []string, observed 
 		if !ok {
 			result.Private = append(result.Private, name)
 			result.Unsupported = append(result.Unsupported, name)
+			if unlisted {
+				result.Unlisted = append(result.Unlisted, name)
+			}
 			continue
 		}
 		b, ok := e.readEdit(e.roots[1], name)
@@ -980,6 +1006,12 @@ func (e *sourceEdits) reconcileAt(ctx context.Context, names []string, observed 
 			result.Conflicts = append(result.Conflicts, name)
 			continue
 		}
+		if errors.Is(err, forkspace.ErrWithheldLFSUnreadable) {
+			result.Private = append(result.Private, name)
+			result.Unsupported = append(result.Unsupported, name)
+			result.Unlisted = append(result.Unlisted, name)
+			continue
+		}
 		// Only live sync can accept an immediate reply. Keep the bytes
 		// we actually transferred as the base for the next comparison.
 		if err != nil && err != errHostFileSuperseded {
@@ -1009,6 +1041,26 @@ func (e *sourceEdits) reconcileAt(ctx context.Context, names []string, observed 
 		}
 	}
 	return result, e.saveVersions(next, outside, received, names)
+}
+
+// saveBoxPointers puts the Git LFS pointers among a set of saves on record with one search. An agent can
+// restore many pictures at once. The transfer of each file does it again for what it really installs, so an
+// error here can wait for that.
+func (e *sourceEdits) saveBoxPointers(ctx context.Context, names []string) {
+	var saves []forkspace.LFSSave
+	for _, name := range names {
+		st, found, err := lstatSource(e.roots[1], name)
+		if err != nil || !found || st.Mode&unix.S_IFMT != unix.S_IFREG || st.Size > forkspace.LFSPointerLimit {
+			continue
+		}
+		file, ok := readSource(e.roots[1], name)
+		if save := (forkspace.LFSSave{Start: file.data, Sum: file.sha256}); ok && file.exists && e.Common[e.sharedName(name)].Sum != file.sha256 && save.Names() {
+			saves = append(saves, save)
+		}
+	}
+	if len(saves) > 1 {
+		_ = e.withheld.Save(ctx, e.roots[1].Name(), saves...)
+	}
 }
 
 func cloneReceived(received map[string][]sourceVersion) map[string][]sourceVersion {
@@ -1147,9 +1199,14 @@ func (e *sourceEdits) transfer(ctx context.Context, dst int, name string, from, 
 	}
 	putBack := func() {}
 	install := hostFileInstall{create: !to.exists, expected: to.onDisk(), expectedMode: to.mode,
-		step: func(step string, _ *os.File, _ string) error {
+		step: func(step string, staged *os.File, temporary string) error {
 			if step != "staged" {
 				return nil
+			}
+			if dst == 0 {
+				if err := e.saveFromBox(ctx, staged, temporary, from.sha256); err != nil {
+					return err
+				}
 			}
 			err := check()
 			if err == nil && !to.exists {
@@ -1175,6 +1232,20 @@ func (e *sourceEdits) transfer(ctx context.Context, dst int, name string, from, 
 		putBack()
 	}
 	return err
+}
+
+// saveFromBox tells the record what the box puts into the project, before it is there.
+func (e *sourceEdits) saveFromBox(ctx context.Context, dir *os.File, name, sum string) error {
+	file, err := safefile.OpenRegular(dir, name)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	start, err := io.ReadAll(io.LimitReader(file, forkspace.LFSPointerLimit))
+	if err != nil {
+		return err
+	}
+	return e.withheld.Save(ctx, e.roots[1].Name(), forkspace.LFSSave{Start: start, Sum: sum})
 }
 
 func holdsFolder(root *os.File, name string) bool {

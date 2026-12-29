@@ -108,7 +108,7 @@ func setupContext(ctx context.Context, repo, name, commit string, kind checkoutK
 		return ws, err
 	}
 	// Git LFS copies every payload a clone checks out from the project's store, withheld ones too.
-	withheld, err := readWithheldLFS(repo)
+	withheld, err := readWithheldLFS(ctx, repo)
 	if err != nil {
 		return ws, err
 	}
@@ -193,7 +193,7 @@ func setupContext(ctx context.Context, repo, name, commit string, kind checkoutK
 	if kind == ordinaryFork && len(withheld) == 0 {
 		// A land records what it withholds before the branch moves. One that came after the first look can be
 		// in this clone, so its files are not to be trusted.
-		if withheld, err = readWithheldLFS(repo); err != nil {
+		if withheld, err = readWithheldLFS(ctx, repo); err != nil {
 			return ws, err
 		}
 		if len(withheld) > 0 {

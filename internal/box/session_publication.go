@@ -410,6 +410,9 @@ func (e *sourceEdits) prepareSession(ctx context.Context, initial, declined stri
 		if err := forkspace.WithholdAbsentLFS(ctx, draft, host, p.Base.Head, p.Tip); err != nil {
 			return p, err
 		}
+		if err := e.withheld.SaveStaged(ctx, draft, initial, index); err != nil {
+			return p, err
+		}
 	}
 	trees := []string{p.Tip, initial, index}
 	if len(owners) != 0 {

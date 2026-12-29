@@ -125,11 +125,18 @@ func (e *sourceEdits) holdFiles(ctx context.Context, names []string, result sour
 	for _, name := range result.Conflicts {
 		e.held.set(name, heldConflict)
 	}
+	unlisted := ""
+	if err := e.withheld.Readable(); err != nil && len(result.Unlisted) != 0 {
+		unlisted = "is a Git LFS file, and " + err.Error()
+	}
 	budget := int64(sourceFileBudget)
 	for _, name := range result.Unsupported {
 		reason := ""
 		for _, root := range e.roots {
 			reason = cmp.Or(reason, unsupportedReason(root, name))
+		}
+		if reason == "" && slices.Contains(result.Unlisted, name) {
+			reason = unlisted
 		}
 		if reason != "" && !e.sameUnsupported(ctx, name, first, &budget) {
 			e.held.set(name, reason)

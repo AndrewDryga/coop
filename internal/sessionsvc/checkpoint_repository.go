@@ -176,7 +176,7 @@ func writePortableRepository(ctx context.Context, workspace, base, upstream, hea
 					return err
 				}
 			}
-			if withheld, err := payloads.Withholds(pointer.OID); err != nil {
+			if withheld, err := payloads.Withholds(ctx, pointer.OID); err != nil {
 				return err
 			} else if withheld {
 				return fmt.Errorf("%q is a Git LFS pointer from a box that did not have its contents, so co:op does not send them. Remove the file or commit different contents, then try again", pointer.Path)

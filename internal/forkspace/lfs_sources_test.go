@@ -33,6 +33,7 @@ var lfsStoreReaders = map[string]struct {
 
 	"lfs.go:CopyLandedLFS":                  {2, "Reads the fork's store and writes the project's."},
 	"lfs.go:WithholdAbsentLFS":              {1, "Only asks what the box's own copy holds."},
+	"lfs_withheld.go:Save":                  {1, "Only asks what the box's own copy holds."},
 	"lfs.go:fillNewFork":                    {1, "Writes the fork's store. The project's payloads come from the gate."},
 	"lfs.go:DehydrateLFSFiles":              {1, "Writes the project's store."},
 	"lfs.go:DehydrateForkLFSFiles":          {1, "Writes the fork's store."},
@@ -115,14 +116,14 @@ func TestWithheldPayloadsAreOneRecordForAllWorktrees(t *testing.T) {
 	linked := filepath.Join(t.TempDir(), "linked")
 	git("worktree", "add", "-q", "-b", "linked", linked)
 	hash := strings.Repeat("ab", 32)
-	if err := changeWithheldLFS(t.Context(), linked, func(withheld map[string]bool) error {
-		withheld[hash] = true
+	if err := changeWithheldLFS(t.Context(), linked, func(withheld map[string][]string) error {
+		withheld[hash] = nil
 		return nil
 	}); err != nil {
 		t.Fatal(err)
 	}
 	for _, dir := range []string{repo, linked} {
-		if withheld, err := readWithheldLFS(dir); err != nil || !withheld[hash] {
+		if withheld, err := readWithheldLFS(t.Context(), dir); err != nil || !withheld[hash] {
 			t.Fatalf("%s withholds %v, %v", dir, withheld, err)
 		}
 	}
@@ -138,7 +139,7 @@ func TestWithheldPayloadsAreOneRecordForAllWorktrees(t *testing.T) {
 	defer sources.close()
 	if _, _, err := sources.each(t.Context(), LFSPointer{OID: hash}, func(landedLFS) (bool, error) {
 		return false, errors.New("read the project's store")
-	}); err == nil || !strings.Contains(err.Error(), "read which Git LFS payloads") {
+	}); err == nil || !strings.Contains(err.Error(), "cannot read which Git LFS files") {
 		t.Fatalf("with an unreadable record = %v", err)
 	}
 }
@@ -181,20 +182,20 @@ func TestOpenWithheldLFSSeesLaterChanges(t *testing.T) {
 	}
 	first, second := strings.Repeat("a", 64), strings.Repeat("b", 64)
 	for _, step := range []struct {
-		change func(map[string]bool) error
+		change func(map[string][]string) error
 		want   [2]bool
 	}{
-		{func(withheld map[string]bool) error { return nil }, [2]bool{false, false}},
-		{func(withheld map[string]bool) error { withheld[first] = true; return nil }, [2]bool{true, false}},
-		{func(withheld map[string]bool) error { withheld[second] = true; return nil }, [2]bool{true, true}},
-		{func(withheld map[string]bool) error { delete(withheld, first); return nil }, [2]bool{false, true}},
-		{func(withheld map[string]bool) error { delete(withheld, second); return nil }, [2]bool{false, false}},
+		{func(withheld map[string][]string) error { return nil }, [2]bool{false, false}},
+		{func(withheld map[string][]string) error { withheld[first] = nil; return nil }, [2]bool{true, false}},
+		{func(withheld map[string][]string) error { withheld[second] = nil; return nil }, [2]bool{true, true}},
+		{func(withheld map[string][]string) error { delete(withheld, first); return nil }, [2]bool{false, true}},
+		{func(withheld map[string][]string) error { delete(withheld, second); return nil }, [2]bool{false, false}},
 	} {
 		if err := changeWithheldLFS(t.Context(), repo, step.change); err != nil {
 			t.Fatal(err)
 		}
 		for i, oid := range []string{first, second} {
-			if got, err := open.Withholds(oid); err != nil || got != step.want[i] {
+			if got, err := open.Withholds(t.Context(), oid); err != nil || got != step.want[i] {
 				t.Errorf("payload %d is withheld: %t, %v, want %t", i, got, err, step.want[i])
 			}
 		}

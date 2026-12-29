@@ -69,12 +69,15 @@ const withheldLFSLock = ".lfs-withheld"
 
 const withheldLFSLimit = 16 << 20
 
-// withheldLFS is the hashes that landed commits name in pointers whose payloads their forks did not
-// have. The project's stores may hold one, as another branch's or another project's file. Without this
+// withheldLFS is the hashes that a box named in pointers, in commits that landed or in files it saved, without
+// having their payloads. The project's stores may hold one, as another branch's or another project's file. Without this
 // record the landed commit would make it look like the project's own, and every later fork could read it.
 type withheldLFS struct {
 	Project  string   `json:"project"` // so that co:op can tell whose folder this is once the project is gone
 	Payloads []string `json:"payloads"`
+	// Earlier has commits of the project that named a payload when it went on record. While the checked-out
+	// branch contains one, the payload is the project's own file (withheldNow).
+	Earlier map[string][]string `json:"earlier,omitempty"`
 }
 
 // withheldLFSProject is the folder whose records hold the project's list. Its linked worktrees share one
@@ -91,17 +94,27 @@ func withheldLFSProject(repo string) (string, error) {
 	return fsidentity.StoredPath(common)
 }
 
-func readWithheldLFS(repo string) (map[string]bool, error) {
+// readWithheldLFS is the hashes that boxes must not get from the project now.
+func readWithheldLFS(ctx context.Context, repo string) (map[string]bool, error) {
 	project, err := withheldLFSProject(repo)
 	if err != nil {
 		return nil, err
 	}
-	return readWithheldLFSOf(project)
+	listed, err := listWithheldLFS(project)
+	if err != nil {
+		return nil, err
+	}
+	return withheldNow(ctx, repo, listed)
 }
 
-func readWithheldLFSOf(project string) (map[string]bool, error) {
-	withheld := map[string]bool{}
-	data, err := ReadRecord(filepath.Join(StateDir(project), withheldLFSName), "record of withheld Git LFS payloads", withheldLFSLimit)
+// ErrWithheldLFSUnreadable is a record that is there and cannot be read. Nothing it may list goes to a box.
+var ErrWithheldLFSUnreadable = errors.New("co:op cannot read which Git LFS files to keep from boxes")
+
+// listWithheldLFS is the whole record: the hashes, each with its earlier commits.
+func listWithheldLFS(project string) (map[string][]string, error) {
+	withheld := map[string][]string{}
+	path := filepath.Join(StateDir(project), withheldLFSName)
+	data, err := ReadRecord(path, "record of withheld Git LFS payloads", withheldLFSLimit)
 	if errors.Is(err, os.ErrNotExist) {
 		return withheld, nil
 	}
@@ -110,17 +123,18 @@ func readWithheldLFSOf(project string) (map[string]bool, error) {
 		err = json.Unmarshal(data, &record)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("read which Git LFS payloads forks named without having them: %w", err)
+		return nil, fmt.Errorf("%w: %s: %w. Restore that file from a backup. If you have none, delete it: "+
+			"boxes can then get every file it listed", ErrWithheldLFSUnreadable, path, err)
 	}
 	for _, oid := range record.Payloads {
-		withheld[oid] = true
+		withheld[oid] = record.Earlier[oid]
 	}
 	return withheld, nil
 }
 
 // changeWithheldLFS replaces the list with what change makes of it. Two worktrees of the project can land
 // at once, so it holds the list's own lock.
-func changeWithheldLFS(ctx context.Context, repo string, change func(map[string]bool) error) error {
+func changeWithheldLFS(ctx context.Context, repo string, change func(map[string][]string) error) error {
 	project, err := withheldLFSProject(repo)
 	if err != nil {
 		return err
@@ -130,20 +144,22 @@ func changeWithheldLFS(ctx context.Context, repo string, change func(map[string]
 		return err
 	}
 	defer unlock()
-	withheld, err := readWithheldLFSOf(project)
+	withheld, err := listWithheldLFS(project)
 	if err != nil {
 		return err
 	}
 	before := maps.Clone(withheld)
-	if err := change(withheld); err != nil || maps.Equal(before, withheld) {
+	if err := change(withheld); err != nil || maps.EqualFunc(before, withheld, slices.Equal) {
 		return err
 	}
 	if len(withheld) == 0 {
 		return removeStateFile(project, withheldLFSName)
 	}
-	data, err := json.Marshal(withheldLFS{Project: project, Payloads: slices.Sorted(maps.Keys(withheld))})
+	record := withheldLFS{Project: project, Payloads: slices.Sorted(maps.Keys(withheld)), Earlier: maps.Clone(withheld)}
+	maps.DeleteFunc(record.Earlier, func(_ string, commits []string) bool { return len(commits) == 0 })
+	data, err := json.Marshal(record)
 	if err == nil && len(data) >= withheldLFSLimit {
-		err = errors.New("the fork names too many Git LFS files that it does not have")
+		err = errors.New("boxes named too many Git LFS files that they did not have")
 	}
 	if err != nil {
 		return err
