@@ -58,6 +58,16 @@ func initImage() string {
 }
 
 func Ensure(ctx context.Context, rt runtime.Runtime, local string, out io.Writer) (Boot, error) {
+	return ensure(ctx, rt, local, out, func(message string) { fmt.Fprintln(out, message) })
+}
+
+// EnsureForLaunch reports the slow first-run steps without mixing compiler
+// output into the box's terminal or an editor's protocol stream.
+func EnsureForLaunch(ctx context.Context, rt runtime.Runtime, local string, progress func(string)) (Boot, error) {
+	return ensure(ctx, rt, local, io.Discard, progress)
+}
+
+func ensure(ctx context.Context, rt runtime.Runtime, local string, out io.Writer, progress func(string)) (Boot, error) {
 	if !rt.AppleReady() || !filepath.IsAbs(local) {
 		return Boot{}, errors.New("the Apple Container boot assets need a private state directory")
 	}
@@ -68,7 +78,7 @@ func Ensure(ctx context.Context, rt runtime.Runtime, local string, out io.Writer
 	kernel := filepath.Join(dir, "Image-"+kernelHash[:32])
 	image := initImage()
 	if verifyKernel(kernel) != nil {
-		fmt.Fprintln(out, "Building the Apple Container kernel with filesystem protection (first run)")
+		progress("Building the Apple Container kernel with filesystem protection (first run)")
 		if err := buildKernel(ctx, rt, dir, kernel, out); err != nil {
 			return Boot{}, err
 		}
@@ -76,7 +86,7 @@ func Ensure(ctx context.Context, rt runtime.Runtime, local string, out io.Writer
 	record := filepath.Join(dir, strings.TrimPrefix(image, "coop-vminit:")+".id")
 	id := rt.ImageIDContext(ctx, image)
 	if id == "" || !check(record, []byte(id)) {
-		fmt.Fprintln(out, "Preparing Apple Container startup protection")
+		progress("Preparing Apple Container startup protection")
 		if err := buildInit(ctx, rt, dir, image, out); err != nil {
 			return Boot{}, err
 		}

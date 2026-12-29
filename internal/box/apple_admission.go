@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"math"
 	"os"
 	"path/filepath"
@@ -54,7 +53,7 @@ func appleGuardPlan(spec RunSpec, restricted bool, mounts []Mount) (bool, []Moun
 }
 
 func prepareAppleGuest(ctx context.Context, rt runtime.Runtime, cfg *config.Config, parent string, mounts []Mount, progress func(string), rules string, scope snapshotScope, grants []string, taskViews ...string) (*appleAdmission, error) {
-	boot, err := applevm.Ensure(ctx, rt, cfg.LocalDir, io.Discard)
+	boot, err := applevm.EnsureForLaunch(ctx, rt, cfg.LocalDir, progress)
 	if err != nil {
 		return nil, fmt.Errorf("prepare Apple Container protection: %w", err)
 	}

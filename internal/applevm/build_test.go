@@ -24,6 +24,12 @@ func TestAppleBootAssets(t *testing.T) {
 	if verifyKernel(boot.Kernel) != nil || rt.ImageID(boot.Image) == "" {
 		t.Fatal("missing boot assets")
 	}
+	again, err := EnsureForLaunch(t.Context(), rt, dir, func(message string) {
+		t.Errorf("unexpected warm preparation: %s", message)
+	})
+	if err != nil || again != boot {
+		t.Fatalf("warm launch returned %+v, %v, want %+v", again, err, boot)
+	}
 	t.Log(boot)
 }
 
