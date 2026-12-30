@@ -1,14 +1,9 @@
 # Changelog
 
-## Unreleased
-
-<!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
+## 20.2.0
 
 - **Tell one refused request from the next in the Mac app.** In **Network**, the list of all blocked tries now shows the route a refused request asked for under the site, where every row used to repeat the port. The reason takes the rest of the row.
 - **Keep the Tasks toolbar on one line in Screens and Timeline.** The Mac app hides the grouping switch on **Screens**, which has one order, and moves the release menu to the second row only when the window is too narrow for it.
-
-## 20.2.0
-
 - **See which account a conversation moved to in the Mac app.** When a usage limit moved a conversation to another account, the **Account** menu kept its mark on the default account. It now marks the account in use. The notice of the move is one line, such as "personal reached its limit. Now on personal_backup."
 - **See how many hidden files boxes can read.** In the Mac app, the **Secrets** tile on the **Loadout** page now ends with how many of them you let boxes read, such as **15/16 files**.
 - **Reach a secret's value with Tab in the Mac app.** Tab went past the value field of a secret, a server's token, an account's API key and a sign-in code. It now stops there.
