@@ -1772,6 +1772,13 @@ pub fn run_pickers(shell: &Shell, w: &World, at: u8, dir: String, cx: &mut Conte
     let server = base.server(run_account.as_deref()).filter(|_| !preset);
     // A session open on this target says which effort levels its model takes and which is in use,
     // so the menu never offers one the model refuses. Before any session: every level coop knows.
+    // With no account picked, coop moves a session to another account when one reaches its limit.
+    // The menu marks the account the session runs on, not the default it started on.
+    let account_now = run_account.clone().or_else(|| {
+        let spec = run_spec(&target, run_model.as_deref(), run_effort.as_deref(), None);
+        let threads = shell.project_threads.values().chain(shell.threads.values()).chain(shell.fork_threads.values());
+        threads.filter(|t| t.spec.dir == dir && t.current_spec().argv.last() == Some(&spec)).find_map(|t| t.account())
+    });
     let (efforts, effort_now) = {
         let spec = run_spec(&target, run_model.as_deref(), run_effort.as_deref(), run_account.as_deref());
         let threads = shell.project_threads.values().chain(shell.threads.values()).chain(shell.fork_threads.values());
@@ -1974,7 +1981,7 @@ pub fn run_pickers(shell: &Shell, w: &World, at: u8, dir: String, cx: &mut Conte
                                 a.name.clone(),
                                 // The account coop uses when none is picked says so, quietly.
                                 if !a.ok { Some("signed out".to_string()) } else { a.default.then(|| "default".to_string()) },
-                                run_account.as_deref() == Some(a.name.as_str()) || (run_account.is_none() && a.default),
+                                account_now.as_deref() == Some(a.name.as_str()) || (account_now.is_none() && a.default),
                             );
                             // A signed-out account would only fail at start: it leads to Accounts,
                             // as a preset that needs a sign-in does.

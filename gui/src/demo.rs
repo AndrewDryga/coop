@@ -3518,6 +3518,8 @@ pub fn loadout(w: &mut World, project: &str) {
         name: folder.clone(),
         digest: "demo".into(),
         ssh: if *folder == mine { vec![staging.clone()] } else if *folder == other { vec![staging.clone(), mac.clone()] } else { Vec::new() },
+        // The files of `hidden_files_json`, in the project whose panel lists them.
+        hidden: folder.ends_with("orbit-web").then_some((1, 5)),
         ..Default::default()
     });
     w.loadout = std::sync::Arc::new(Loadout {

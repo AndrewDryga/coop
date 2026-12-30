@@ -132,6 +132,9 @@ pub struct ProjectLoadout {
     /// Its own MCP servers, as (name, program).
     pub mcp: Vec<(String, String)>,
     pub mcp_waits: bool,
+    /// Its tracked files that boxes do not see because of their names: how many a person showed, of
+    /// how many. None when it has no such file or coop could not list them.
+    pub hidden: Option<(u64, u64)>,
     pub error: String,
 }
 
@@ -228,6 +231,7 @@ pub fn parse(out: &str) -> Option<Loadout> {
             .collect(),
         mcp: list(p, "mcp").iter().map(|s| (text(s, "name"), text(s, "program"))).collect(),
         mcp_waits: p["mcp_waits"] == true,
+        hidden: p["hidden_files"]["total"].as_u64().filter(|total| *total > 0).map(|total| (p["hidden_files"]["shown"].as_u64().unwrap_or(0).min(total), total)),
         error: text(p, "error"),
     });
     let mut mcp: Vec<(String, Use)> = v["mcp"].as_object().map(|all| all.iter().map(|(name, u)| (name.clone(), usage(u))).collect()).unwrap_or_default();
@@ -388,12 +392,13 @@ mod tests {
         let out = r#"{"version":1,"mcp":{"sentry":{"uses":3,"refused":1,"last_use":"2026-12-23T10:00:00Z","hours":[{"at":"2026-12-23T10:00:00Z","uses":3,"refused":1}]}},
             "ssh":[{"project":"/p/a","server":"h:22","uses":1,"refused":0}],"ssh_refused":[{"project":"/p/a","what":"root@h","reason":"No.","count":2,"last":"2026-12-23T10:00:00Z"}],
             "servers":[{"name":"sentry","url":"https://mcp.sentry.dev/mcp","token":"saved","counted":true,"testable":true,"all":false,"projects":["/p/a"]}],"servers_digest":"d",
-            "projects":[{"folder":"/p/a","name":"/p/a","digest":"x","ssh":[{"host":"h","port":2222,"approved":true}],"mcp":[{"name":"db","program":"npx db"}],"mcp_waits":true}]}"#;
+            "projects":[{"folder":"/p/a","name":"/p/a","digest":"x","ssh":[{"host":"h","port":2222,"approved":true}],"mcp":[{"name":"db","program":"npx db"}],"mcp_waits":true,"hidden_files":{"shown":2,"total":5}}]}"#;
         let l = parse(out).unwrap();
         assert_eq!(l.mcp_use("sentry").unwrap().hours[0].1, 3);
         assert_eq!((l.servers[0].token, l.servers[0].projects.len(), l.digest.as_str()), (Token::Saved, 1, "d"));
         let p = l.project("/p/a").unwrap();
         assert_eq!((p.ssh[0].shown().as_str(), p.mcp[0].1.as_str(), p.mcp_waits), ("h:2222", "npx db", true));
+        assert_eq!(p.hidden, Some((2, 5)));
         assert_eq!(l.refused[0].count, 2);
         assert!(parse("{}").is_none() && parse("no").is_none());
     }

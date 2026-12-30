@@ -2285,7 +2285,7 @@ func (c *Control) cacheModels(models []agents.Model) {
 // preset shows only Preset because its ladder owns the full lead target.
 func (c *Control) coopOptions() []json.RawMessage {
 	c.mu.Lock()
-	sel, lead, creds := c.sel, c.lead, c.creds
+	sel, lead, creds, auto := c.sel, c.lead, c.creds, c.autoAccount
 	c.mu.Unlock()
 	var presetTarget agents.Target
 	if sel.Preset != "" {
@@ -2345,8 +2345,14 @@ func (c *Control) coopOptions() []json.RawMessage {
 	for _, cr := range creds {
 		aopts = append(aopts, Option{Value: cr, Name: cr, Description: "Switch to account " + cr + " — the conversation is preserved"})
 	}
-	out = append(out, marshalSelect(CoopAccountID, "Account",
-		"The plain lead's login — switching is transparent (shared session store)", acct, aopts))
+	account := marshalSelect(CoopAccountID, "Account",
+		"The plain lead's login — switching is transparent (shared session store)", acct, aopts)
+	if acct == "auto" && auto != "" {
+		// Auto stays the selection after a limit moves the session to another account. An editor that
+		// lists the accounts itself reads here which one the session runs on now.
+		account = withOptionMeta(account, map[string]any{"account": auto})
+	}
+	out = append(out, account)
 	return out
 }
 
@@ -2435,6 +2441,17 @@ func marshalSelect(id, name, desc, current string, opts []Option) json.RawMessag
 		"id": id, "name": name, "description": desc,
 		"category": "coop", "type": "select", "currentValue": current, "options": opts,
 	}
+	b, _ := json.Marshal(co)
+	return b
+}
+
+// withOptionMeta adds coop's own facts to a config option, under `_meta.coop`.
+func withOptionMeta(option json.RawMessage, facts map[string]any) json.RawMessage {
+	var co map[string]any
+	if json.Unmarshal(option, &co) != nil {
+		return option
+	}
+	co["_meta"] = map[string]any{"coop": facts}
 	b, _ := json.Marshal(co)
 	return b
 }

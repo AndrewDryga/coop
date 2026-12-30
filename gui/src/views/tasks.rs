@@ -7622,6 +7622,26 @@ fn setting_refused(text: &str) -> Option<(String, String)> {
     Some((format!("The agent did not accept {what}. It keeps its own setting."), detail))
 }
 
+/// coop's notice that a usage limit moved the session to another account or model, in a few words.
+/// `Claude Code account "a" reached its usage limit. Trying Claude Code account "b". …` reads
+/// "a reached its limit. Now on b."
+fn limit_move(text: &str) -> Option<String> {
+    let (from, rest) = text.split_once(" reached its usage limit. Trying ")?; // text: coop's notice, matched
+    let to = rest.split_once(". Your message will send automatically.")?.0; // text: coop's notice, matched
+    // An account is quoted after its provider's name. A preset's step is named whole.
+    let name = |side: &str| side.split_once(" account \"").and_then(|(_, a)| a.strip_suffix('"')).unwrap_or(side).to_string(); // text: coop's notice, matched
+    Some(format!("{} reached its limit. Now on {}.", name(from), name(to)))
+}
+
+#[test]
+fn a_limit_move_is_said_in_a_few_words() {
+    let account = "Claude Code account \"personal\" reached its usage limit. Trying Claude Code account \"personal_backup\". Your message will send automatically."; // text: coop's notice
+    assert_eq!(limit_move(account).as_deref(), Some("personal reached its limit. Now on personal_backup."));
+    let preset = "Claude Opus reached its usage limit. Trying Codex GPT-5. Your message will send automatically.";
+    assert_eq!(limit_move(preset).as_deref(), Some("Claude Opus reached its limit. Now on Codex GPT-5."));
+    assert_eq!(limit_move("Claude Code account \"a\" reached its usage limit. Switched to Claude Code account \"b\". Send your last message again."), None); // text: coop's notice
+}
+
 fn quiet_line(glyph: Glyph, text: String) -> Div {
     quiet_note(glyph, theme::muted(), text)
 }
@@ -8416,6 +8436,10 @@ pub fn said(
                         .tipped(format!("Copy checkout ID {key}"))
                         .on_click(cx.listener(move |this, _, _, cx| this.copy(&key, cx)))
                         .into_any_element()
+                } else if let Some(says) = limit_move(text) {
+                    // coop's sentence names the provider twice and promises a resend, for other
+                    // editors. Here it is one quiet line: which account ran out and which took over.
+                    quiet_line(Glyph::Accounts, says).into_any_element()
                 } else if text.contains("moved this session to a new box") {
                     // coop's own sentence is three lines long: the app says the same in one.
                     quiet_line(Glyph::Ticked, "Moved to a new box with the access you approved".to_string()).into_any_element()

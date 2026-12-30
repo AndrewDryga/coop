@@ -1571,3 +1571,4 @@ live together in the options menu for leads and Codex helpers.
 - 2026-12-29 — the desktop status watch beats, and a silent one is started again.
 - 2026-12-29 — git commands of presses have limits too: `Run::output`, `live::local_git`.
 - 2026-12-29 — hidden files: one line per file under a folder line, no fold, one press for a secret too, `ButtonSize::busy_mark` keeps the saving button as wide as Show and Hide.
+- 2026-12-29 — an Auto session's account: coop names it in `_meta.coop.account` of the `coop_account` option, `Thread::account` reads it and the Account menu marks it; `limit_move` draws coop's limit notice as one quiet line; `__desktop-loadout` counts each project's hidden files for the Secrets tile.

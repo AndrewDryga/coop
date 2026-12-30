@@ -2304,6 +2304,12 @@ impl Thread {
         efforts_of(&locked(&self.wire).as_ref()?.options)
     }
 
+    /// The account this session runs on now, as coop says it: the one picked, or the one coop moved
+    /// to after a usage limit while none was picked.
+    pub fn account(&self) -> Option<String> {
+        account_of(&locked(&self.wire).as_ref()?.options)
+    }
+
     fn prompt(self: &Arc<Self>, text: String, child: &Arc<Mutex<std::process::Child>>) {
         let Some(text) = self.begin_switch(text, child) else { return };
         // Wait for the adapter's reply before sending a prompt at a different
@@ -3082,6 +3088,25 @@ impl Thread {
         self.set(State::Working);
         self.prompt(pending.text, child);
     }
+}
+
+/// The account in coop's own option list: its current value, or under Auto the account coop names
+/// beside it.
+fn account_of(options: &Value) -> Option<String> {
+    let option = options.as_array()?.iter().find(|o| o["id"] == "coop_account")?;
+    match option["currentValue"].as_str()? {
+        "auto" => option.pointer("/_meta/coop/account")?.as_str().map(String::from),
+        picked => Some(picked.to_string()),
+    }
+}
+
+#[test]
+fn a_session_names_the_account_coop_moved_it_to() {
+    let options = |current: &str, meta: Value| serde_json::json!([{"id": "coop_account", "currentValue": current, "_meta": meta}]);
+    assert_eq!(account_of(&options("auto", serde_json::json!({"coop": {"account": "backup"}}))).as_deref(), Some("backup"));
+    assert_eq!(account_of(&options("work", Value::Null)).as_deref(), Some("work"));
+    assert_eq!(account_of(&options("auto", Value::Null)), None, "an older coop names no account under Auto");
+    assert_eq!(account_of(&Value::Null), None);
 }
 
 /// Why coop says this conversation's box could not start, from its own notice: the first line of

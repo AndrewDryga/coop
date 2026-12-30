@@ -1,11 +1,42 @@
 package cli
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/AndrewDryga/coop/internal/box"
 	"github.com/AndrewDryga/coop/internal/sshagent"
+	"github.com/AndrewDryga/coop/internal/testutil/gitrepo"
 )
+
+// The Secrets tile says how many of a project's hidden tracked files are shown to boxes. A project
+// with no such file has no count.
+func TestLoadoutCountsShownHiddenFiles(t *testing.T) {
+	repo, git := gitrepo.New(t)
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv(box.ServiceStateRootEnv, t.TempDir())
+	if got := loadoutHiddenFiles(repo); got != nil {
+		t.Fatalf("a project without hidden files counts %+v", got)
+	}
+	for _, name := range []string{"ca.pem", "server.pem", "plain.txt"} {
+		if err := os.WriteFile(filepath.Join(repo, name), []byte(name+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	git("add", ".")
+	git("commit", "-qm", "certificates")
+	if got := loadoutHiddenFiles(repo); got == nil || *got != (desktopHiddenFiles{Shown: 0, Total: 2}) {
+		t.Fatalf("before an approval: %+v, want 0 of 2", got)
+	}
+	if code, err := approveSharedFile(t.Context(), repo, "ca.pem", "", true, false, func(string) bool { return true }); code != 0 || err != nil {
+		t.Fatalf("approve: %d, %v", code, err)
+	}
+	if got := loadoutHiddenFiles(repo); got == nil || *got != (desktopHiddenFiles{Shown: 1, Total: 2}) {
+		t.Fatalf("after an approval: %+v, want 1 of 2", got)
+	}
+}
 
 // The dashboard counts sign-ins and refusals by project, server and hour, from the last seven days.
 func TestSSHLoadoutCountsByServerAndHour(t *testing.T) {

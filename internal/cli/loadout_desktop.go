@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"maps"
 	"os"
@@ -63,8 +64,37 @@ type desktopLoadoutProject struct {
 	SSH     []desktopSSHHost    `json:"ssh"`
 	MCP     []desktopProjectMCP `json:"mcp"`
 	MCPWait bool                `json:"mcp_waits,omitempty"` // its servers wait for coop approve
-	Error   string              `json:"error,omitempty"`
+	// Hidden counts the tracked files that boxes do not see because of their names, and how many of
+	// them a person showed. It is absent when the project has none or they could not be listed.
+	Hidden *desktopHiddenFiles `json:"hidden_files,omitempty"`
+	Error  string              `json:"error,omitempty"`
 }
+
+type desktopHiddenFiles struct {
+	Shown int `json:"shown"`
+	Total int `json:"total"`
+}
+
+// loadoutHiddenFiles counts a project's hidden tracked files. The page shows the list itself from
+// coop approve --json, where a failure to list them is told.
+func loadoutHiddenFiles(folder string) *desktopHiddenFiles {
+	ctx, cancel := context.WithTimeout(context.Background(), loadoutHiddenWait)
+	defer cancel()
+	files, more, err := box.TrackedHiddenFiles(ctx, folder)
+	if err != nil || len(files)+more == 0 {
+		return nil
+	}
+	count := desktopHiddenFiles{Total: len(files) + more}
+	for _, f := range files {
+		if f.Approved {
+			count.Shown++
+		}
+	}
+	return &count
+}
+
+// loadoutHiddenWait bounds the count in one project: the page is read again every few seconds.
+const loadoutHiddenWait = 5 * time.Second
 
 type desktopSSHHost struct {
 	Host     string `json:"host"`
@@ -157,6 +187,7 @@ func (a *app) loadoutProject(folder string, shared []string) desktopLoadoutProje
 	if out.Name, err = box.SecretProject(folder); err != nil {
 		return fail(err)
 	}
+	out.Hidden = loadoutHiddenFiles(folder)
 	settings, err := scaffold.ReadProjectSettings(folder)
 	if err != nil {
 		return fail(err)

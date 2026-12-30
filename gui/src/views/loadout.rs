@@ -568,6 +568,16 @@ fn kind_line(w: &World, only: Option<&str>, kind: Kind, week: bool) -> Line {
     }
 }
 
+/// How many hidden files are shown to boxes, of how many: in the project looked at, or in all of
+/// them when none is.
+fn hidden_shown(w: &World, only: Option<&str>, project: Option<&ProjectLoadout>) -> Option<(u64, u64)> {
+    if only.is_some() {
+        return project?.hidden;
+    }
+    let (shown, total) = w.loadout.projects.iter().filter_map(|p| p.hidden).fold((0, 0), |sum, n| (sum.0 + n.0, sum.1 + n.1));
+    (total > 0).then_some((shown, total))
+}
+
 fn line_words(kind: Kind, uses: u64, refused: u64) -> String {
     let used = plural(uses, match kind {
         Kind::Mcp => "request",
@@ -659,16 +669,19 @@ fn tiles(shell: &Shell, w: &World, beside: bool, cx: &mut Context<Shell>) -> Div
             Kind::Presets => presets_from.clone(),
             // co:op cannot see an agent open a skill, so the tile says where they come from.
             Kind::Skills => super::skills::sources(w, project),
-            _ => {
-                line_words(kind, line.uses, line.refused)
-            }
+            // Beside the uses: how many of the files that names hide are shown to boxes.
+            Kind::Secrets => match hidden_shown(w, only, project) {
+                Some((shown, total)) => format!("{} · {shown}/{total} shown", line_words(kind, line.uses, line.refused)),
+                None => line_words(kind, line.uses, line.refused),
+            },
+            _ => line_words(kind, line.uses, line.refused),
         };
         let chart = (!matches!(kind, Kind::Skills | Kind::Presets)).then(|| crate::charts::use_line(line.values, theme::cyan(), theme::danger()).size_full());
         let meaning = match kind {
             Kind::Presets => "A preset pairs a lead agent with helpers. A project’s own preset takes priority over a global one with the same name.",
             Kind::Skills => "Skills give agents instructions for specific jobs. Open a skill to choose projects or share a copy.",
             Kind::Mcp => "Requests in the last 24 hours, counted by server name across projects. One tool call can send several requests.",
-            Kind::Secrets => "Uses in the last 24 hours across projects that share each secret. Open a secret to review where agents can use it.",
+            Kind::Secrets => "Uses in the last 24 hours across projects that share each secret. Open a secret to review where agents can use it. Shown counts the files that their names hide and you let boxes read.",
             Kind::Ssh => "SSH sign-ins in the last 24 hours. Open a server to review its login and project access.",
         };
         let action = if on { "Return to requests and refusals." } else { "Open the list." };

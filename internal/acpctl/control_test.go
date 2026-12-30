@@ -1760,6 +1760,42 @@ func TestACPControlAccountSelectorOmitsAccountAbsentFromHost(t *testing.T) {
 	}
 }
 
+// Auto stays selected after a limit moves a session to another account, so the option names the
+// account in use for an editor that marks it in its own list. A picked account needs no such note.
+func TestACPControlAutoAccountOptionNamesTheAccountInUse(t *testing.T) {
+	cfg := &config.Config{ConfigDir: t.TempDir()}
+	c := New(cfg, "claude", "", "", t.TempDir(), Selection{}, nil, nil,
+		withTestAccounts(testHost(), map[string][]string{"claude": {"personal", "personal_backup"}}))
+	account := func() map[string]any {
+		t.Helper()
+		for _, raw := range c.coopOptions() {
+			var option map[string]any
+			if err := json.Unmarshal(raw, &option); err != nil {
+				t.Fatal(err)
+			}
+			if option["id"] == CoopAccountID {
+				return option
+			}
+		}
+		t.Fatal("no account option")
+		return nil
+	}
+	if option := account(); option["_meta"] != nil {
+		t.Fatalf("an Auto session that has not started names an account: %v", option["_meta"])
+	}
+	c.autoAccount = "personal_backup"
+	option := account()
+	meta, _ := option["_meta"].(map[string]any)
+	coop, _ := meta["coop"].(map[string]any)
+	if option["currentValue"] != "auto" || coop["account"] != "personal_backup" {
+		t.Fatalf("account option = %v, want Auto with personal_backup in use", option)
+	}
+	c.sel.Account = "personal"
+	if option := account(); option["currentValue"] != "personal" || option["_meta"] != nil {
+		t.Fatalf("picked account option = %v, want personal and no note", option)
+	}
+}
+
 // A Grok session whose login the service rejects gets the same credential policy as any provider's
 // authentication failure: Auto moves to the next signed-in account and resends, and a pinned
 // account is told how to sign in again instead of seeing the client's raw payload.
