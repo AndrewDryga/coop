@@ -3973,7 +3973,12 @@ impl Shell {
             match self.mode {
                 Mode::Demo if session.review().hidden_files.waiting() == 0 => self.demo.update(|w| demo::hidden_files_answered(w, &project)),
                 Mode::Demo => {}
-                Mode::Live => self.live.poke.store(true, Ordering::Relaxed),
+                Mode::Live => {
+                    self.live.poke.store(true, Ordering::Relaxed);
+                    // The Secrets tile counts the shown files, so it is read again now, not at
+                    // the next quarter of a minute.
+                    cx.background_executor().spawn(async { crate::live::refresh_loadout() }).detach();
+                }
             }
         }
         let fork = self.approval_fork.as_ref().map(|(name, _)| name.clone());

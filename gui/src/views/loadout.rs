@@ -671,7 +671,7 @@ fn tiles(shell: &Shell, w: &World, beside: bool, cx: &mut Context<Shell>) -> Div
             Kind::Skills => super::skills::sources(w, project),
             // Beside the uses: how many of the files that names hide are shown to boxes.
             Kind::Secrets => match hidden_shown(w, only, project) {
-                Some((shown, total)) => format!("{} · {shown}/{total} shown", line_words(kind, line.uses, line.refused)),
+                Some((shown, total)) => format!("{} · {shown}/{total} files", line_words(kind, line.uses, line.refused)),
                 None => line_words(kind, line.uses, line.refused),
             },
             _ => line_words(kind, line.uses, line.refused),
@@ -681,7 +681,7 @@ fn tiles(shell: &Shell, w: &World, beside: bool, cx: &mut Context<Shell>) -> Div
             Kind::Presets => "A preset pairs a lead agent with helpers. A project’s own preset takes priority over a global one with the same name.",
             Kind::Skills => "Skills give agents instructions for specific jobs. Open a skill to choose projects or share a copy.",
             Kind::Mcp => "Requests in the last 24 hours, counted by server name across projects. One tool call can send several requests.",
-            Kind::Secrets => "Uses in the last 24 hours across projects that share each secret. Open a secret to review where agents can use it. Shown counts the files that their names hide and you let boxes read.",
+            Kind::Secrets => "Uses in the last 24 hours across projects that share each secret. Open a secret to review where agents can use it. The files are the ones their names hide: how many you let boxes read, of how many.",
             Kind::Ssh => "SSH sign-ins in the last 24 hours. Open a server to review its login and project access.",
         };
         let action = if on { "Return to requests and refusals." } else { "Open the list." };
