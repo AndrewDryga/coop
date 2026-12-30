@@ -3134,9 +3134,13 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
     // second row, the row is kept with the panel closed too, so the board does not move.
     let panel = has_detail(shell, w);
     let down_with_panel = down_at(if panel { total } else { (total - PANEL_WIDTH).max(1.0) });
-    // Leave room for compact Search and New task. Screens and Timeline have extra controls.
-    let release_down = has_releases && (matches!(shell.task_group, TaskGroup::Screens | TaskGroup::Timeline)
-        || (total >= 1. && total < segments_w + backlog_w + release_w + 136.));
+    // Leave room for compact Search and New task, and for the controls only Screens and Timeline have.
+    let extras_w = match shell.task_group {
+        TaskGroup::Timeline => 270.,
+        TaskGroup::Screens => 230.,
+        _ => 0.,
+    };
+    let release_down = has_releases && total >= 1. && total < segments_w + backlog_w + release_w + extras_w + 136.;
     let release_top = if release_down { None } else { release_chip.take().map(|(slot, _)| slot) };
     let reserved = (if release_down { release_w + 9.0 } else { 0.0 }) + if backlog_down { backlog_w } else { 0.0 };
     // One line at most: the picked labels come first, then the most used that fit, then a chip
@@ -3235,8 +3239,11 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
                                         .gap(px(theme::SPACE_6))
                                         .when(with_new > 0, |d| d.child(num(with_new.to_string()).text_color(theme::cyan()))),
                                 ]))
-                                .child(segmented(TaskGroup::GROUPINGS.map(|(g, label)| grouping(cx, g, label)))),
+                                // Screens has one order, so it shows no grouping.
+                                .when(shell.task_group != TaskGroup::Screens, |d| d.child(segmented(TaskGroup::GROUPINGS.map(|(g, label)| grouping(cx, g, label))))),
                         )
+                        .when(by_state_group && !backlog_down, |d| d.child(backlog_chip(cx)))
+                        .children(release_top)
                         .when(shell.task_group == TaskGroup::Screens && shell.screens_pick.is_some(), |d| {
                             let count = shell.screens_pick.as_ref().map(Vec::len);
                             d.child(
@@ -3269,8 +3276,6 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
                                     })),
                             )
                         })
-                        .when(by_state_group && !backlog_down, |d| d.child(backlog_chip(cx)))
-                        .children(release_top)
                         .when(shell.task_group == TaskGroup::Timeline, |d| d.child(super::timeline::range_controls(shell, cx)))
                 )
                 .child(div().flex_1())
