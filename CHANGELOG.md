@@ -1,14 +1,9 @@
 # Changelog
 
-## Unreleased
-
-<!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
+## 20.2.0
 
 - **See which account a conversation moved to in the Mac app.** When a usage limit moved a conversation to another account, the **Account** menu kept its mark on the default account. It now marks the account in use. The notice of the move is one line, such as "personal reached its limit. Now on personal_backup."
 - **See how many hidden files boxes can read.** In the Mac app, the **Secrets** tile on the **Loadout** page now ends with a count such as **15/16 shown**.
-
-## 20.2.0
-
 - **Reach a secret's value with Tab in the Mac app.** Tab went past the value field of a secret, a server's token, an account's API key and a sign-in code. It now stops there.
 - **Keep a Claude subscription working in a box after January 5, 2027.** From that date Claude Code sends some model requests to paths under `/v1/messages/`, and co:op refused them. A Claude subscription sign-in can now post to the paths under `/v1/messages/`. A subscription's token counts, which co:op also refused, now work.
 - **Keep independent edits in the same file.** When you and an agent in your editor save different parts of a text file at the same time, co:op can now combine both edits in both folders. Your staged copy stays as it was. If the edits conflict, co:op keeps both versions.
