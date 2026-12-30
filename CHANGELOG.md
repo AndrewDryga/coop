@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+<!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
+
 ## 20.2.0
 
 - **See which account a conversation moved to in the Mac app.** When a usage limit moved a conversation to another account, the **Account** menu kept its mark on the default account. It now marks the account in use. The notice of the move is one line, such as "personal reached its limit. Now on personal_backup."
