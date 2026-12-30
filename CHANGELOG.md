@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+<!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
+
 ## 20.2.0
 
 - **Tell one refused request from the next in the Mac app.** In **Network**, the list of all blocked tries now shows the route a refused request asked for under the site, where every row used to repeat the port. The reason takes the rest of the row.
