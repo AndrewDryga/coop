@@ -641,6 +641,9 @@ fn tried_by(projects: &[String], agents: &[&String], setup: bool) -> Div {
         )
 }
 
+/// The agent column of All tries. The site and the reason share the rest of the row.
+const TRY_AGENT: f32 = 190.;
+
 fn table_row(i: usize, results: &Results, hosts: bool, cx: &mut Context<Shell>) -> gpui::Stateful<Div> {
     let host = hosts.then(|| &results.hosts[i]);
     let row = &results.attempts[host.map_or(i, |h| h.latest)];
@@ -658,6 +661,13 @@ fn table_row(i: usize, results: &Results, hosts: bool, cx: &mut Context<Shell>) 
         (false, 0) => kind.to_string(),
         (false, port) if kind.is_empty() => format!("port {port}"),
         (false, port) => format!("{kind} · port {port}"),
+    };
+    // A refused request says which route was asked for: that tells one try from the next, where
+    // the port is the same on every row.
+    let under = match (e.request.is_empty(), e.port) {
+        (true, _) => port,
+        (false, 0 | 443) => e.request.clone(),
+        (false, other) => format!("{} · port {other}", e.request),
     };
     let filter = Filter::Host(e.host.clone());
     // A click opens the site's panel, where it is reviewed and allowed, for the checkout that
@@ -773,9 +783,9 @@ fn table_row(i: usize, results: &Results, hosts: bool, cx: &mut Context<Shell>) 
         let projects = if run.setup { Vec::new() } else { vec![run.home.clone()] };
         let agents: Vec<&String> = if run.agent.is_empty() { Vec::new() } else { vec![&run.agent] };
         item.child(when(e.at))
-            .child(div().flex_1().min_w(px(180.)).flex().flex_col().gap(px(theme::SPACE_2)).child(label(place).font_family(MONO).type_base()).when(!port.is_empty(), |d| d.child(caption(port))))
-            .child(div().w(px(220.)).flex_shrink(1.).min_w(px(120.)).child(tried_by(&projects, &agents, run.setup)))
-            .child(div().w(px(240.)).flex_shrink(1.).min_w(px(120.)).child(div().text_color(theme::body()).clipped(row.reason.clone())))
+            .child(div().flex_1().min_w(px(180.)).flex().flex_col().gap(px(theme::SPACE_2)).child(label(place).font_family(MONO).type_base()).when(!under.is_empty(), |d| d.child(caption(under).font_family(MONO))))
+            .child(div().w(px(TRY_AGENT)).flex_shrink(1.).min_w(px(120.)).child(tried_by(&projects, &agents, run.setup)))
+            .child(div().flex_1().min_w(px(180.)).child(div().text_color(theme::body()).clipped(row.reason.clone())))
     }
 }
 
@@ -949,8 +959,8 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
                         })),
                 )
                 .child(div().flex_1().min_w(px(180.)).child(head("Site")))
-                .child(div().w(px(220.)).flex_shrink(1.).min_w(px(120.)).child(head("Agent")))
-                .child(div().w(px(240.)).flex_shrink(1.).min_w(px(120.)).child(head("Reason")))
+                .child(div().w(px(TRY_AGENT)).flex_shrink(1.).min_w(px(120.)).child(head("Agent")))
+                .child(div().flex_1().min_w(px(180.)).child(head("Reason")))
             }
         });
     let filtered = !a.filters.is_empty() || !a.query(cx).trim().is_empty();

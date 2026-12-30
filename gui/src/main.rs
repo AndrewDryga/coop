@@ -3652,6 +3652,10 @@ fn loading_pictures(shell: &Shell, cx: &mut gpui::App) -> Vec<String> {
         }
         // No viewer: the pictures among the uncommitted changes, when that page is open.
         let late = if shell.page == Page::Review { shell.checkout_pictures_late(cx) } else { 0 };
+        // Blocked activity reads its history when it opens: the frame waits for the list.
+        if shell.page == Page::Network && shell.activity.open && shell.activity.loading {
+            return vec!["blocked history".to_string()];
+        }
         return vec!["changed picture".to_string(); late];
     };
     let marks = view.diff.as_ref().filter(|_| view.marks && view.pair().is_some());
